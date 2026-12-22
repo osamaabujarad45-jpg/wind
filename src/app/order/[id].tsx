@@ -50,6 +50,7 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
+import { DoneArt } from '../../art-scene';
 import { layers, motion, radius, sheet, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
@@ -724,12 +725,16 @@ function OrderDetail({ me }: { me: Me | null }) {
       onClose={() => setCallTarget(null)} />}
     {!focusedPanel && <>
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
+      <Row gap={12}><View style={{ flex: 1, minWidth: 0 }}>
       <Row gap={8}>
         <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
       <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      </View>
+      <DoneArt name={order.shop ? 'bag' : order.service === 'ride' ? 'car' : order.service === 'freight' ? 'truck' : 'parcel'} size={92} rtl={rtl} fresh={now - (order.completedAt ?? order.updatedAt) < 10 * 60_000} />
+      </Row>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>

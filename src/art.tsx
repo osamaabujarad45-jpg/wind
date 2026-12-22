@@ -58,8 +58,27 @@ export const artSources = {
 export type ArtName = keyof typeof artSources;
 export const isArt = (name: string): name is ArtName => Object.hasOwn(artSources, name);
 
-/** A square 3D object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones. */
-export function Art({ name, size, style }: { name: ArtName; size: number; style?: StyleProp<ImageStyle> }) {
-  return <Image source={artSources[name]} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"
-    fadeDuration={0} style={[{ width: size, height: size }, style]} />;
+/** The few objects that stand big on a screen, at 480 px. */
+export const heroSources = {
+  car: require('../assets/art/hero/car.webp'),
+  parcel: require('../assets/art/hero/parcel.webp'),
+  bag: require('../assets/art/hero/bag.webp'),
+  store: require('../assets/art/hero/store.webp'),
+  pin: require('../assets/art/hero/pin.webp'),
+  gift: require('../assets/art/hero/gift.webp'),
+  cash: require('../assets/art/hero/cash.webp'),
+  shield: require('../assets/art/hero/shield.webp'),
+  scooter: require('../assets/art/hero/scooter.webp'),
+  basket: require('../assets/art/hero/basket.webp'),
+} as const;
+export type HeroName = keyof typeof heroSources;
+
+// Vehicles were rendered facing right; in Arabic the road runs the other way.
+const facing = new Set<string>(['car', 'van', 'truck', 'scooter']);
+
+/** A square 3D object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones and pass
+ *  `hero` above that. `rtl` turns a vehicle to face the way the page reads. */
+export function Art({ name, size, style, rtl, hero }: { size: number; style?: StyleProp<ImageStyle>; rtl?: boolean } & ({ name: ArtName; hero?: false } | { name: HeroName; hero: true })) {
+  return <Image source={hero ? heroSources[name] : artSources[name]} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"
+    fadeDuration={0} style={[{ width: size, height: size }, rtl && facing.has(name) && { transform: [{ scaleX: -1 }] }, style]} />;
 }

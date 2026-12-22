@@ -22,7 +22,7 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -238,9 +238,9 @@ export default function Home() {
   const [stripContent, setStripContent] = useState(0);
   const remaining = (peekSpace ?? 0) - stripContent;
   const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
-  // P-Home: ServiceTabs (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
+  // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
   const services = choice && <View style={styles.services}>
-    <ServiceTabs label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
+    <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
     <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {

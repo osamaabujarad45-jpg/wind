@@ -4,6 +4,7 @@ import {
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Art, type ArtName } from './art';
 import Animated, { css, cubicBezier, FadeInDown, useReducedMotion } from './motion';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
@@ -808,11 +809,25 @@ export function Radar({ color: given, size: s = 120, children }: { color?: strin
   </View>;
 }
 
-export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
+// An empty screen shows the thing it will hold. Glyphs with no object (search, people, chat) stay glyphs, and so do the offline
+// screens: a picture that itself needs the network would be missing exactly then.
+const emptyArt: Partial<Record<IconName, ArtName>> = {
+  'receipt-outline': 'parcel', 'cube-outline': 'parcel', 'file-tray-outline': 'bag', 'basket-outline': 'basket', 'storefront-outline': 'store', 'pricetags-outline': 'produce', 'wallet-outline': 'wallet', 'cash-outline': 'cash',
+  'bookmark-outline': 'pin', 'map-outline': 'pin', 'location-outline': 'pin', 'trail-sign-outline': 'car', 'hourglass-outline': 'clock', 'shield-checkmark-outline': 'shield', 'sparkles-outline': 'gift', 'eye-off-outline': 'pin', 'checkmark-done-outline': 'shield',
+};
+/** The picture of an empty state, for lists that write their own words. */
+export function EmptyArt({ icon }: { icon: IconName }) {
   const { palette } = useTheme();
   const styles = useStyles();
+  const { rtl } = useCopy();
+  const art = emptyArt[icon];
+  return art ? <Art name={art} size={96} rtl={rtl} /> : <View style={styles.emptyIcon}><Ionicons name={icon} size={26} color={palette.olive} /></View>;
+}
+
+export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
+  const styles = useStyles();
   return <Appear style={styles.empty}>
-    <View style={styles.emptyIcon}><Ionicons name={icon} size={26} color={palette.olive} /></View>
+    <EmptyArt icon={icon} />
     <Txt variant="h2" center>{title}</Txt>
     {body && <Txt center style={{ maxWidth: 300 }}>{body}</Txt>}
     {action && <View style={{ alignSelf: 'stretch', marginTop: 8 }}>{action}</View>}

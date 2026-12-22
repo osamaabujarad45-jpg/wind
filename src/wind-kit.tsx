@@ -7,7 +7,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service, ShopCategory } from './model';
 import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import Moving, { css, useReducedMotion } from './motion';
+import { Art, type ArtName } from './art';
+import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
@@ -34,28 +35,43 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
     : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;
 }
 
-/** Ride · Send · Shop: underline tabs, each glyph in its service line's colour. Only enabled lines are passed (ONE-13).
- *  It reads as a radio group: picking a line is one choice that changes the search question, not a switch between panels. */
-export function ServiceTabs({ value, onChange, items, label: groupLabel }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string }) {
+/** What each line looks like in 3D, everywhere it is offered: Home, Welcome and the booking's own options. */
+export const lineArt: Record<Line, ArtName> = { ride: 'car', send: 'parcel', shop: 'bag' };
+// The chosen object arrives in its own way: the car drives in, the parcel drops, the bag swings on its handles.
+const drive = (from: number) => ({ from: { transform: [{ translateX: from }] }, '70%': { transform: [{ translateX: -from / 9 }] }, to: { transform: [{ translateX: 0 }] } });
+const arrival = {
+  ride: drive(-26), rideRtl: drive(26),
+  send: { from: { transform: [{ translateY: -18 }, { rotate: '-7deg' }] }, '60%': { transform: [{ translateY: 2 }, { rotate: '2deg' }] }, to: { transform: [{ translateY: 0 }, { rotate: '0deg' }] } },
+  shop: { from: { transform: [{ rotate: '-13deg' }] }, '45%': { transform: [{ rotate: '8deg' }] }, '75%': { transform: [{ rotate: '-3deg' }] }, to: { transform: [{ rotate: '0deg' }] } },
+} as const;
+const { lift } = css.create({ lift: { transitionProperty: 'transform', transitionDuration: '260ms', transitionTimingFunction: cubicBezier(0.34, 1.45, 0.64, 1) } });
+
+/** The three lines on Home as a radio group of 3D tiles (only enabled lines). The chosen one wears an ink edge and its object
+ *  stands taller, so the choice never depends on colour. `compact` keeps one short row beside live orders and on short windows. */
+export function ServiceTiles({ value, onChange, items, label: groupLabel, compact = false }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; compact?: boolean }) {
   const { palette, colors, lines } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   const [focused, setFocused] = useState<Line | null>(null);
   const reduced = useReducedMotion();
-  // Large text: tabs take the width their words need and wrap, instead of squeezing three labels into thirds.
-  const large = useWindowDimensions().fontScale > wrapAbove;
-  // Browser text enlargement can leave fontScale at 1. Let flex layout measure each
-  // icon and word together before deciding how many equal tabs fit on the row.
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tabs, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
+  // Large text: tiles take the width their words need and wrap, instead of squeezing three labels into thirds.
+  const large = useWindowDimensions().fontScale > wrapAbove, flat = compact || large;
+  // Browser text enlargement can leave fontScale at 1. Let flex layout measure each object and word together before
+  // deciding how many equal tiles fit on the row.
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
-        style={({ pressed }) => [webNoOutline, styles.tab, large ? styles.tabLarge : styles.tabEqual, { flexDirection: row }, focused === line && focusRing(colors.focus),
+        style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
+          { backgroundColor: on ? lines[line].tint : palette.card, borderColor: on ? palette.ink : palette.line }, focused === line && focusRing(colors.focus),
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
-        <Ionicons name={lineIcon[line]} size={iconSize.md} color={lines[line].color} />
-        <Txt variant="label" style={{ color: on ? palette.ink : palette.secondary }}>{label}</Txt>
-        {on && <View style={[styles.tabLine, { backgroundColor: palette.forest }]} />}
+        <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
+          <Moving.View key={on ? 'on' : 'off'} style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
+            <Art name={lineArt[line]} size={flat ? 34 : 76} rtl={rtl} />
+          </Moving.View>
+        </Moving.View>
+        <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
       </Pressable>;
     })}
   </View>;
@@ -102,12 +118,12 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
 }
 
 /** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px forest edge. */
-export function OptionRow({ service, icon, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
-  service?: Service; icon?: IconName; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
+export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
+  service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
   const { palette, lines } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   const large = useWindowDimensions().fontScale > wrapAbove;
   const line = service ? lineOf[service] : null;
   const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
@@ -116,8 +132,9 @@ export function OptionRow({ service, icon, title, subtitle, price, selected, onP
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
     style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
       borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
-    {(line || icon) && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
-      <Ionicons name={icon ?? lineIcon[line as Line]} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
+    {art || (line && !icon) ? <Art name={art ?? (service === 'freight' ? 'truck' : lineArt[line!])} size={subtitle ? 52 : 40} rtl={rtl} />
+      : !!icon && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
+        <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
       {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
@@ -367,12 +384,15 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   chip: { minHeight: sizes.touchMin, borderRadius: radius.pill, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
-  tabs: { borderBottomWidth: 1, borderBottomColor: palette.hair },
-  // Equal thirds, or (large text) each tab as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
-  tab: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[2], paddingVertical: space[2] },
-  tabEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
-  tabLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
-  tabLine: { position: 'absolute', left: 16, right: 16, bottom: -1, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
+  tiles: { gap: space[2] },
+  tilesTall: { paddingTop: space[3] }, // the objects stand taller than their tiles
+  // Equal thirds, or (large text) each tile as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
+  service: { borderWidth: 2, borderRadius: radius.xl, alignItems: 'center' },
+  serviceTall: { minHeight: 96, justifyContent: 'flex-end', paddingHorizontal: space[1], paddingBottom: space[1] },
+  serviceFlat: { minHeight: sizes.control, justifyContent: 'center', gap: space[1], paddingHorizontal: space[2], paddingVertical: space[1], borderRadius: radius.lg },
+  serviceEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
+  serviceLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
+  serviceArt: { marginTop: -space[4] },
   search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
   strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)

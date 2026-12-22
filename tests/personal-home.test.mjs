@@ -80,7 +80,7 @@ function harness(opts = {}) {
     'src/wind-kit.tsx': kit({
       Banner: ({ text, action, onAction }) => element('Banner', { text, action, onAction }),
       LiveStrip: 'LiveStrip',
-      ServiceTabs: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
+      ServiceTiles: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
         children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, 'aria-checked': item.line === value, onPress: () => onChange(item.line) })) }),
       SearchPill: ({ label, accessibilityLabel, onPress }) => element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) }),
       MapChip: ({ label, accessibilityLabel, onPress, leading }) => onPress
@@ -397,16 +397,16 @@ test('An order-ID shortcut restores only this account’s usable Shop delivery',
 
 test('The kit gives Home the semantics this harness draws it with', () => {
   const source = readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8');
-  const tabs = source.slice(source.indexOf('export function ServiceTabs'), source.indexOf('export function SearchPill'));
-  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(groupLabel\)\}/, 'ServiceTabs is a named radio group');
+  const tabs = source.slice(source.indexOf('export function ServiceTiles'), source.indexOf('export function SearchPill'));
+  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(groupLabel\)\}/, 'ServiceTiles is a named radio group');
   assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{aloud\(label\)\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
   assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
   assert.match(tabs, /aria-checked=\{on\}/, 'react-native-web reads the checked state from aria-checked');
-  assert.match(tabs, /large \? styles\.tabLarge : styles\.tabEqual/, 'equal or word-sized tabs, never both (native flex: 1 overrides flexBasis auto)');
-  assert.doesNotMatch(source.slice(source.indexOf('  tab: {'), source.indexOf('  tabEqual:')), /flex: 1/, 'the shared tab style has no flex: 1');
+  assert.match(tabs, /large \? styles\.serviceLarge : styles\.serviceEqual/, 'equal or word-sized tiles, never both (native flex: 1 overrides flexBasis auto)');
+  assert.doesNotMatch(source.slice(source.indexOf('  service: {'), source.indexOf('  serviceEqual:')), /flex: 1/, 'the shared tile styles have no flex: 1');
   const pill = source.slice(source.indexOf('export function SearchPill'), source.indexOf('export function StateMark'));
   assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'the search pill is named by its question, or by its spoken form');
-  const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTabs'));
+  const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTiles'));
   assert.match(chip, /\? <Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a pressable MapChip is named by its label');
   assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{aloud\(accessibilityLabel\)\}>/, 'a MapChip without an action is not a control and speaks only a given label');
   const profile = source.slice(source.indexOf('export function ProfileChip'), source.indexOf('const useStyles'));
