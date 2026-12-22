@@ -1,8 +1,11 @@
 import { Redirect } from 'expo-router';
-import { useApi } from '../../api';
+import { View } from 'react-native';
+import { api, useApi } from '../../api';
 import { MerchantDaysOff, MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { isolate, type Merchant } from '../../model';
+import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
+import { ShopCover } from '../../shop-pictures';
 import { ErrorText, Header, Loading, Screen, Txt, useCopy } from '../../ui';
 import { space } from '../../theme';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
@@ -22,7 +25,10 @@ export default function ShopSettings() {
     footer={canPause ? <MerchantControls merchant={merchant} reload={reload} pinned /> : undefined}>
     <Header title={isolate(merchant.name)} />
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    <Txt variant="label" style={{ marginBottom: space[4] }}>{merchantStatus(merchant, c)}</Txt>
+    <Txt variant="label" style={{ marginBottom: space[3] }}>{merchantStatus(merchant, c)}</Txt>
+    <PhotoField photo={merchant.cover ?? null} label={c.merchantCover} height={168} onChange={async photo => { await api('/merchant/settings', { cover: photo }); await reload(); }}>
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}><ShopCover merchant={{ ...merchant, cover: undefined, open: true }} height={168} /></View>
+    </PhotoField>
     <MerchantHours merchant={merchant} reload={reload} />
     <MerchantDaysOff merchant={merchant} reload={reload} />
     <MerchantPrep merchant={merchant} reload={reload} />

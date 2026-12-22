@@ -40,6 +40,11 @@ export function qtyLabel(qtyMilli: number, byWeight: boolean, c: Record<string, 
   return byWeight ? fill(c.shopKg, { n: String(qtyMilli / 1000) }) : fill(c.shopTimes, { n: qtyMilli / 1000 });
 }
 
+/** What one of an item costs, before any option. */
+export function itemPrice(item: Pick<MerchantItem, 'priceAgorot' | 'byWeight'>, c: Record<string, string>, money: (shekels: number) => string) {
+  return item.byWeight ? fill(c.shopPerKg, { r: money(item.priceAgorot / 100) }) : money(item.priceAgorot / 100);
+}
+
 export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true, removable = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean; /** false before the item is in the cart: the count stops at its minimum */ removable?: boolean }) {
   const { palette } = useTheme();
   const { c, row } = useCopy();

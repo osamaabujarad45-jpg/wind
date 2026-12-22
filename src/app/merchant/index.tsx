@@ -9,8 +9,8 @@ import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type 
 import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, type CityId, type Merchant, type Order, type Point } from '../../model';
-import { shopKinds } from '../../shop-kinds';
-import { Art } from '../../art';
+import { shopKindByKey } from '../../shop-kinds';
+import { KindGrid } from '../../shop-pictures';
 import { localAlert, useNewIds } from '../../local-alert';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
@@ -171,10 +171,9 @@ function InboxRow({ order }: { order: Order }) {
 /** ACC-06: shop name, category, pin, phone, trade licence and its expiry. An admin approves it (MER-08). */
 function Apply({ onDone }: { onDone: () => void }) {
   const { c, language, err } = useCopy();
-  const { palette } = useTheme();
   const { me, switchMode } = useSession();
   const [name, setName] = useState('');
-  const [kind, setKind] = useState(shopKinds.find(value => value.key === 'grocery') ?? shopKinds[0]!);
+  const [kind, setKind] = useState(() => shopKindByKey('grocery')!);
   const [town, setTown] = useState<CityId>('tulkarm');
   const [point, setPoint] = useState<Point | null>(null);
   const [picking, setPicking] = useState(false);
@@ -212,12 +211,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
     <Txt variant="label">{c.merchantCategory}</Txt>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginBottom: space[2] }} accessibilityRole="radiogroup">
-      {shopKinds.map(option => <Press key={option.key} onPress={() => setKind(option)} accessibilityRole="radio" accessibilityState={{ selected: option.key === kind.key }} accessibilityLabel={language === 'ar' ? option.nameAr : option.nameEn}
-        style={{ width: '31%', minHeight: 96, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderRadius: 16, borderColor: option.key === kind.key ? palette.clay : palette.line, backgroundColor: option.key === kind.key ? palette.muted : palette.paper }}>
-        <Art name={option.art} size={48} /><Txt variant="caption" style={{ textAlign: 'center' }}>{language === 'ar' ? option.nameAr : option.nameEn}</Txt>
-      </Press>)}
-    </View>
+    <KindGrid value={kind.key} onChange={setKind} label={c.merchantCategory} />
     <Txt variant="label" style={{ marginTop: space[2] }}>{c.merchantTown}</Txt>
     <Choices label={c.merchantTown} value={town} onChange={t => { setTown(t); setPoint(null); }} items={serviceCities.map(x => ({ key: x.id, label: x[language] }))} />
     <Button title={point ? c.shopPinChange : c.merchantPinSet} variant={point ? 'outline' : 'soft'} icon="storefront-outline" onPress={() => setPicking(true)} />
