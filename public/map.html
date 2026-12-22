@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DKZRtDri2o9cO3WWGGEJPL4vu5mXWw10BJM6lJSwy5E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-wu8ib3RG5LYFUuct3Q0a8Yf7Sr0U8RR91+n296TqJDE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -304,7 +304,25 @@ window.windTileFailed = false;
 const nextTiles = () => { window.windBaseTile = false; window.windTileFailed = false; };
 map.on('movestart', nextTiles);
 map.on('resize', nextTiles);
-map.on('idle', () => { if (baseTileLoaded && map.areTilesLoaded()) window.windBaseTile = true; });
+map.on('idle', () => { if (baseTileLoaded && map.areTilesLoaded()) window.windBaseTile = true; if (lost.size) window.windTileFailed = true; });
+// MapLibre never asks again for a tile that failed: on a weak connection its square stays blank. Ask until it draws.
+const lost = new Map();
+let retryTimer = 0, retryWait = 2000;
+const tileKey = c => `${c.z}/${c.x}/${c.y}`;
+const retryTiles = () => {
+  clearTimeout(retryTimer); retryTimer = 0;
+  const tiles = [...lost.values()];
+  lost.clear();
+  if (tiles.length && !failed) map.refreshTiles('openmaptiles', tiles);
+};
+map.on('error', e => {
+  const c = e.tile?.tileID?.canonical;
+  if (!c) return;
+  window.windTileFailed = true;
+  lost.set(tileKey(c), { z: c.z, x: c.x, y: c.y });
+  if (!retryTimer) { retryTimer = setTimeout(retryTiles, retryWait); retryWait = Math.min(retryWait * 2, 30000); }
+});
+addEventListener('online', () => { retryWait = 2000; retryTiles(); });
 const announceReady = () => {
   if (failed || !mapLoaded || !baseTileLoaded || announcedReady) return;
   announcedReady = true;
@@ -314,8 +332,12 @@ const announceReady = () => {
 };
 map.on('sourcedata', e => {
   if (e.source?.type !== 'vector' || !e.coord) return;
-  if (e.tile?.state === 'errored') window.windTileFailed = true;
-  if (e.tile?.state === 'loaded') { baseTileLoaded = window.windBaseTile = true; announceReady(); }
+  if (e.tile?.state === 'loaded') {
+    baseTileLoaded = window.windBaseTile = true;
+    lost.delete(tileKey(e.coord.canonical));
+    if (!lost.size) { window.windTileFailed = false; if (!retryTimer) retryWait = 2000; }
+    announceReady();
+  }
 });
 map.once('load', () => { mapLoaded = true; announceReady(); });
 let gesture = false, padLater = false, padEasing = false;
