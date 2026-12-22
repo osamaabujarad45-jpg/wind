@@ -31,14 +31,15 @@ export default function Profile() {
   const changed = name.trim() !== user.name && name.trim().length > 0;
 
   async function save() {
+    if (busy || !changed) return;
     setBusy(true);
     setError('');
     try {
       await api<Me>('/me', { name: name.trim() });
+      await refresh();
       haptic.success();
       setSaved(true);
       announce(c.nameSaved); // the confirmation is drawn under the field; a screen reader hears it too
-      await refresh();
     } catch (e) {
       haptic.error();
       setError(err(e));
@@ -63,9 +64,9 @@ export default function Profile() {
   const section = { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 16 };
   return <PhoneCard key={user.id} layout={(phoneContent, phoneAction, phoneEditing) =>
     <EmailCard key={user.id} layout={(emailContent, emailAction, emailEditing) => {
-      const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} disabled={!changed} />;
+      const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} />;
       const primary = (phoneEditing && phoneAction) || (emailEditing && emailAction)
-        || (changed && saveName) || phoneAction || emailAction || saveName;
+        || (changed && saveName) || phoneAction || emailAction;
       const inline = (action?: ContactAction) => action && (action === primary ? action : cloneElement(action, { variant: 'outline' }));
       return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Screen>
@@ -73,7 +74,7 @@ export default function Profile() {
             <Row gap={12} style={{ paddingVertical: 12 }}>
               <Avatar name={name.trim() || user.name} size={48} />
               <View style={{ flex: 1 }}>
-                <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name"
+                <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name" disabled={busy}
                   onSubmitEditing={changed ? save : undefined} />
                 {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption">
                   {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}
@@ -82,7 +83,7 @@ export default function Profile() {
             </Row>
             <ErrorText>{error}</ErrorText>
             {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
-            {(changed || primary === saveName) && inline(saveName)}
+            {changed && inline(saveName)}
             <View style={section}>{phoneContent(inline(phoneAction))}</View>
             <View style={section}>{emailContent(inline(emailAction))}</View>
             {me.rideOfferSeconds !== undefined && <View style={section}>

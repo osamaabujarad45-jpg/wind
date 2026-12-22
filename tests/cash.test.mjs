@@ -533,10 +533,44 @@ try {
   await call(`/orders/${senderRet.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderRet.pickupCode, collectedCents: dueCents } });
   await call(`/orders/${senderRet.id}/exception`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
   await call(`/admin/orders/${senderRet.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Return to sender' } });
-  const senderRetCode = (await call(`/orders/${senderRet.id}`, { token: customer.token })).returnCode;
+  const returningView = await call(`/orders/${senderRet.id}`, { token: customer.token });
+  assert.deepEqual(returningView.returnCash, { cents: dueCents, from: 'captain' }, 'the sender sees the cash that comes back with the parcel');
+  assert.equal(returningView.collected, undefined, 'the door-cash record itself stays with the captain and support');
+  assert.deepEqual((await call(`/orders/${senderRet.id}`, { token: other.token })).returnCash, { cents: dueCents, from: 'captain' });
+  const owedBefore = (await call('/driver/cash', { token: other.token })).owedCents;
+  const senderRetCode = returningView.returnCode;
   const senderReturned = await call(`/orders/${senderRet.id}/advance`, { token: other.token, body: { expectedStatus: 'returning', requestId: randomUUID(), code: senderRetCode } });
   assert.equal(senderReturned.status, 'returned');
   assert.deepEqual((await adminView(senderRet.id)).collected, { cents: dueCents, reason: null }, 'pickup door cash survives return untouched');
+  // The captain gives the fare back with the parcel, so Wind's books carry only his pay for the trip and the return leg.
+  const fareCents = Math.round(senderRet.price * 100);
+  assert.equal((await call('/driver/cash', { token: other.token })).owedCents, owedBefore - 2 * fareCents, 'a handback adds no debt');
+  assert.deepEqual((await call(`/orders/${senderRet.id}`, { token: customer.token })).returnCash, { cents: dueCents, from: 'captain' });
+
+  // The same parcel left at the office: the captain still holds the fare, so he owes it, and the office pays the sender.
+  const officeRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  await advance(other.token, await call(`/jobs/${officeRet.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${officeRet.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: officeRet.pickupCode, collectedCents: dueCents } });
+  await call(`/orders/${officeRet.id}/exception`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
+  await call(`/admin/orders/${officeRet.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Return to sender' } });
+  const beforeOffice = (await call('/driver/cash', { token: other.token })).owedCents;
+  await call(`/admin/orders/${officeRet.id}/resolve`, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'captain', reason: 'Received at office' } });
+  assert.equal((await call('/driver/cash', { token: other.token })).owedCents, beforeOffice - 3 * fareCents + dueCents, 'the fare he still holds is owed to Wind');
+  await call(`/admin/orders/${officeRet.id}/resolve`, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'captain', reason: 'Received at office' }, expect: 409 });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM cash_entries WHERE order_id = ? AND source IS NULL').get(officeRet.id).n, 1, 'the fare is charged once');
+  for (const token of [customer.token, admin.token])
+    assert.deepEqual((await call(`/orders/${officeRet.id}`, { token })).returnCash, { cents: dueCents, from: 'office' });
+
+  // A sender who paid nothing at pickup: the return is recorded at zero, and nobody owes anybody the fare.
+  const unpaidRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  await advance(other.token, await call(`/jobs/${unpaidRet.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${unpaidRet.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: unpaidRet.pickupCode, collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' } });
+  await call(`/orders/${unpaidRet.id}/exception`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
+  await call(`/admin/orders/${unpaidRet.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Return to sender' } });
+  await call(`/admin/orders/${unpaidRet.id}/resolve`, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'captain', reason: 'Received at office' } });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM cash_entries WHERE order_id = ? AND source IS NULL').get(unpaidRet.id).n, 0, 'no fare, no charge');
+  assert.deepEqual(db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH'").all(unpaidRet.id).map(row => JSON.parse(row.detail)), [{ cents: 0, from: 'office' }]);
+  assert.equal((await call(`/orders/${unpaidRet.id}`, { token: customer.token })).returnCash, undefined);
 
   // Recipient-paid parcel requires pickup code at pickup, refuses cash at pickup, and collects door cash at delivery.
   const recipParcel = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'recipient' } });
