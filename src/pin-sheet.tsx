@@ -7,6 +7,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { isolate, type Point, aloud } from './model';
 import { pickupErrorKey } from './customer-location';
 import { placeDetail, type EnrichedMapHit } from './place-detail';
+import { useAerialMode } from './map-aerial';
+import { PostcodeLine } from './postcode-line';
 import { reverseKey, reversePlace } from './reverse-place';
 import { PinMap, usePinZoom } from './route-map';
 import { Button, fill, IconButton, Txt, useCopy } from './ui';
@@ -18,7 +20,7 @@ import { themedStyles, useTheme } from './theme-context';
 /** Reserved bottom clearance for the floating Confirm pill at 100% text; grows with OS text size only. */
 export const PIN_SHEET_FLOAT = 76, PIN_SHEET_FLOAT_GROWTH = 18;
 const PIN_SHEET_ADDRESS = 48;
-const ZOOM = { start: 16, min: 8, max: 18 };
+const ZOOM = { start: 16, min: 8, max: 19 };
 
 export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, pointIssue, onLocate, autoLocate = false }: {
   title: string; hint?: string; unavailable?: string; start: Point; onClose: () => void; onConfirm: (point: Point) => void;
@@ -43,6 +45,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const [locationError, setLocationError] = useState('');
   const [selected, setSelected] = useState(!autoLocate);
   const [zoom, setZoom] = useState(ZOOM.start);
+  const { aerial, toggle: toggleAerial, fallback: aerialFallback } = useAerialMode();
   const [answer, setAnswer] = useState<{ key: string; hit: EnrichedMapHit | null } | null>(null);
   const [topHeight, setTopHeight] = useState(0);
   const [creditsOpen, setCreditsOpen] = useState(false);
@@ -134,7 +137,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
     <View style={styles.frame} accessibilityViewIsModal>
       {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
       <View style={StyleSheet.absoluteFill}>
-        <PinMap fill height={height} center={point} zoom={zoom} onCredits={setCreditsOpen} insets={{ top: topHeight, bottom: pinFloat, left: safe?.left, right: safe?.right }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
+        <PinMap fill height={height} center={point} zoom={zoom} aerial={aerial} onAerialFallback={aerialFallback} onCredits={setCreditsOpen} insets={{ top: topHeight, bottom: pinFloat, left: safe?.left, right: safe?.right }} onZoom={next => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)))}
           onChange={next => {
             const target = cameraTarget.current;
             if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
@@ -167,6 +170,9 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         </View>
       </SafeAreaView>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={topHeight} bottom={pinFloat} onError={setLocationError} />}
+      {!locationError && !creditsOpen && !dragging && !failed && settled && !issue && <View pointerEvents="box-none" style={[styles.postcodeDock, { top: topHeight + 4, left: 60 + (safe?.left ?? 0), right: 16 + (safe?.right ?? 0) }]}>
+        <PostcodeLine point={point} address={label?.name || title} tone="pill" compact />
+      </View>}
       {/* UX-03: locate and zoom float in the end corner above Confirm and recede while dragging so the full map stays open. */}
       <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
         style={[styles.controls, end, { bottom: pinFloat + 4 }, dragging && styles.hidden]}>
@@ -174,6 +180,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
         {onLocate && <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
         {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
         {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
+        {zoomable && <IconButton compact icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!ready} onPress={() => { if (!aerial && zoom < 15) zoomTo(16); toggleAerial(); }} />}
         {screenReader && <>
           <IconButton compact icon="chevron-up" label={c.pinNudgeNorth} disabled={!ready} onPress={() => nudgePin(0.0004, 0)} />
           <IconButton compact icon="chevron-down" label={c.pinNudgeSouth} disabled={!ready} onPress={() => nudgePin(-0.0004, 0)} />
@@ -222,6 +229,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 8 },
   topRow: { alignItems: 'center', gap: 8 },
   topCard: { flex: 1, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 22, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+  postcodeDock: { position: 'absolute', alignItems: 'flex-start' },
   notice: { position: 'absolute', borderRadius: 12, backgroundColor: palette.card },
   noticeCard: { gap: 8, padding: 8 },
   controls: { position: 'absolute' },

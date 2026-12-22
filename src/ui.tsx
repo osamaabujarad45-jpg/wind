@@ -234,12 +234,14 @@ export function Header({ title, back = false, right, subtitle }: { title: string
   </View>;
 }
 
-export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact }: {
+export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact, pressed }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'card' | 'muted' | 'forest'; disabled?: boolean;
   /** A 1px control edge while enabled: a card-tone button sitting on a card has no fill contrast of its own. */
   edge?: boolean;
   /** Floating map controls: keep the full 48dp hit box while drawing a 40dp visual disc (theme sizes.controlSm) so the map breathes. */
   compact?: boolean;
+  /** Toggle buttons: exposes pressed/selected state to screen readers and web aria-pressed. */
+  pressed?: boolean;
 }) {
   const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
@@ -252,17 +254,20 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
     onBlur: () => setRing(false),
     onPressIn: () => { if (!isKeyboardFocus()) setRing(false); },
   };
+  const toggleProps = pressed !== undefined
+    ? { accessibilityState: { disabled: !!disabled, selected: pressed }, ...(Platform.OS === 'web' && { 'aria-pressed': pressed }) } as object
+    : undefined;
   if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }} {...focusProps}
-    style={({ pressed }) => [webNoOutline, styles.iconButton, pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
+    style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
     <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
       !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }, ring && focusRing(colors.focus)]}>
       {glyph}
     </View>
   </Pressable>;
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }} {...focusProps}
-    style={({ pressed }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
+    style={({ pressed: active }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), active && { opacity: 0.7 }]}>
     {glyph}
   </Pressable>;
 }

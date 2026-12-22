@@ -5,7 +5,7 @@
 // upstream request a second. Only places inside the served area come back, so every hit can become a pin; with `near`
 // (the booking's pin or town) the closest come first, so the Manara roundabout in Ramallah beats the one in Hebron.
 // ponytail: public Nominatim suits a small pilot; point GEOCODER_URL at a self-hosted Nominatim when traffic grows.
-import { city, crowKm, servedCity, type Point } from '../../src/model.ts';
+import { city, crowKm, foldPlace, servedCity, type Point } from '../../src/model.ts';
 
 type Register = (method: string, path: string, handler: (ctx: { user: { id: number }; query: URLSearchParams }) => Promise<unknown>) => unknown;
 type Guards = {
@@ -17,9 +17,23 @@ export type PlaceHit = { name: string; detail: string; latitude: number; longitu
 type Row = { lat?: unknown; lon?: unknown; name?: unknown; display_name?: unknown; address?: Record<string, unknown> };
 
 const DAY = 86_400_000;
+const MERGE_DEDUPE_KM = 0.12; // drop smart-autocomplete duplicates within 120 m with the same folded name
 const inRange = (v: number, max: number) => Number.isFinite(v) && v >= -max && v <= max;
 // OSM names the same kind of square دوار, ميدان or ساحة (Ramallah's Manara is ميدان المنارة, Hebron's is دوار المنارة).
 const SQUARE = /^(?:دوار|ميدان|ساحة)\s+/;
+
+/** Merges secondary served-area hits (e.g. ministry smart-autocomplete) into Nominatim results, dropping folded-name duplicates within 120 m. */
+export function mergeSearchHits(base: PlaceHit[], extra: PlaceHit[]): PlaceHit[] {
+  const merged = [...base];
+  for (const hit of extra) {
+    if (!inRange(hit.latitude, 90) || !inRange(hit.longitude, 180) || !servedCity(hit)) continue;
+    const folded = foldPlace(hit.name);
+    if (!folded) continue;
+    const duplicate = merged.some(existing => foldPlace(existing.name) === folded && crowKm(existing, hit) <= MERGE_DEDUPE_KM);
+    if (!duplicate) merged.push(hit);
+  }
+  return merged;
+}
 
 // The detail line is up to two of street/neighbourhood/village, then always our served town. OSM's `city`/`county` are
 // skipped: for Ramallah streets they name an Israeli settlement regional council and an Oslo area, not an address.
@@ -37,7 +51,12 @@ function toHits(rows: Row[], lang: 'ar' | 'en'): PlaceHit[] {
   });
 }
 
-export function registerPlaceSearchRoutes(route: Register, guards: Guards, geocoderUrl = 'https://nominatim.openstreetmap.org'): void {
+export function registerPlaceSearchRoutes(
+  route: Register,
+  guards: Guards,
+  geocoderUrl = 'https://nominatim.openstreetmap.org',
+  smartAutocomplete?: (q: string, lang: 'ar' | 'en') => Promise<PlaceHit[] | null>,
+): void {
   const base = geocoderUrl.trim().replace(/\/+$/, '');
   const cache = new Map<string, { at: number; hits: PlaceHit[] }>(); // insertion order = age
   const inFlight = new Map<string, Promise<{ hits: PlaceHit[]; complete: boolean }>>(); // identical concurrent searches share one lookup
@@ -59,17 +78,22 @@ export function registerPlaceSearchRoutes(route: Register, guards: Guards, geoco
     } catch { return guards.fail(503, 'search_unavailable'); }
   };
 
-  // A square query also asks once for the bare name and keeps only the squares carrying it. The second lookup is best
-  // effort: if it fails the first answer is returned but not cached, so the next search tries again.
+  // A square query also asks once for the bare name and keeps only the squares carrying it. Smart-autocomplete runs
+  // in parallel on a best-effort basis and never fails the search. Incomplete replies are returned without caching.
   const search = async (q: string, lang: 'ar' | 'en') => {
+    const autoPromise = smartAutocomplete ? smartAutocomplete(q, lang).catch(() => null) : Promise.resolve<PlaceHit[] | null>([]);
     const hits = await lookup(q, lang);
     const bare = SQUARE.test(q) ? q.replace(SQUARE, '') : '';
-    if (bare.replace(/^ال/, '').length < 3) return { hits, complete: true }; // "ساحة ال" must not fetch every square
-    const seen = new Set(hits.map(h => `${h.latitude},${h.longitude}`));
-    const more = await lookup(bare, lang).catch(() => null);
-    for (const h of more ?? [])
-      if (SQUARE.test(h.name) && h.name.includes(bare) && !seen.has(`${h.latitude},${h.longitude}`)) hits.push(h);
-    return { hits, complete: more !== null };
+    let more: PlaceHit[] | null = [];
+    if (bare.replace(/^ال/, '').length >= 3) { // "ساحة ال" must not fetch every square
+      const seen = new Set(hits.map(h => `${h.latitude},${h.longitude}`));
+      more = await lookup(bare, lang).catch(() => null);
+      for (const h of more ?? [])
+        if (SQUARE.test(h.name) && h.name.includes(bare) && !seen.has(`${h.latitude},${h.longitude}`)) hits.push(h);
+    }
+    const extra = await autoPromise;
+    const merged = extra && extra.length ? mergeSearchHits(hits, extra) : hits;
+    return { hits: merged, complete: more !== null && extra !== null };
   };
 
   route('GET', '/api/places/search', async ({ user, query }) => {

@@ -21,6 +21,8 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPriceSection, pinSupportDra
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
+import { useAerialMode } from '../map-aerial';
+import { PostcodeLine } from '../postcode-line';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
@@ -98,6 +100,7 @@ function BookForm() {
   // aloud. Coordinates, a Google Maps link or a Plus Code go in Search (GEO-03's parser), which opens this pin at the point,
   // so a typed point still waits for the same confirm button and is never booked unseen.
   const [pinZoomState, setPinZoomState] = useState<{ stop: TripField; zoom: number }>({ stop: 'dropoff', zoom: 15 });
+  const { aerial, toggle: toggleAerial, fallback: aerialFallback } = useAerialMode();
   const pinZoom = pinZoomState.stop === pinFor ? pinZoomState.zoom : 15;
   const setPinZoom = (next: number | ((z: number) => number)) =>
     setPinZoomState(cur => ({ stop: pinFor, zoom: typeof next === 'function' ? next(cur.stop === pinFor ? cur.zoom : 15) : next }));
@@ -1204,6 +1207,7 @@ function BookForm() {
     <View style={[StyleSheet.absoluteFill, Platform.OS === 'web' && step === 'search' && ({ visibility: 'hidden' } as object)]}
       pointerEvents={step === 'search' ? 'none' : 'box-none'} accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} tiltHidden={step === 'trip' && sheetOpen && !side} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
+        aerial={step === 'pin' && aerial} onAerialFallback={aerialFallback}
         pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         onCredits={setCreditsOpen}
         insets={step === 'pin'
@@ -1219,7 +1223,7 @@ function BookForm() {
           setPinMoved(true); setPinMoving(true); setPinLabel(null);
         }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
-        onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
+        onZoom={zoom => setPinZoom(Math.max(8, Math.min(19, zoom)))}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); setCreditsOpen(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />
     </View>
 
@@ -1272,8 +1276,9 @@ function BookForm() {
               {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
               {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
               <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-              <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
+              <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 19} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(19, Math.floor(z) + 1)); }} />
               <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
+              <IconButton compact icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!mapReady} onPress={() => { if (!aerial && pinZoom < 15) { if (pinPoint) setPinCenter(pinPoint); setPinZoom(16); } toggleAerial(); }} />
             </ScrollView>
           </View>
         </View>
@@ -1305,6 +1310,9 @@ function BookForm() {
         </SafeAreaView>
       </View>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinClear} onError={setLocationError} />}
+      {!locationError && !creditsOpen && !pinMoving && !mapFailed && mapReady && !locating && !!pinServed && !!pinPoint && <View pointerEvents="box-none" style={[styles.pinPostcodeDock, { top: pinTopHeight + space[1], left: safe.left + 60, right: safe.right + space[4] }]}>
+        <PostcodeLine point={pinPoint} address={pinNote || pinLabel?.name || city(pinServed)[language]} tone="pill" compact />
+      </View>}
     </>}
 
     {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
@@ -1586,6 +1594,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   pinTopRow: { alignItems: 'center', gap: space[2] },
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
+  pinPostcodeDock: { position: 'absolute', alignItems: 'flex-start', zIndex: layers.topBar },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', bottom: 0, maxHeight: '100%' },

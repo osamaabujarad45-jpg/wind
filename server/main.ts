@@ -49,6 +49,8 @@ import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof
 import { registerRoutingStatusRoutes } from './domain/routing-status.ts';
 import { createGoogleRoutes, registerGoogleRouteRoutes } from './domain/google-routing.ts';
 import { registerPlaceSearchRoutes } from './domain/place-search.ts';
+import { createPostcodeService, registerPostcodeRoutes } from './domain/postcode.ts';
+import { createAerialTileHandler } from './domain/aerial.ts';
 import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.ts';
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
@@ -5434,8 +5436,14 @@ route('GET', '/api/route', async ({ user, query }) => {
   return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
 });
 
-// Map search (real OpenStreetMap places, server/domain/place-search.ts).
-registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined);
+// Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).
+const postcodeService = createPostcodeService({ baseUrl: process.env.POSTCODE_URL || undefined });
+const aerialTiles = createAerialTileHandler({
+  baseUrl: process.env.AERIAL_URL || undefined,
+  limitIp: req => readRateLimit(identityKey('map-aerial', clientAddress(req)), 600, 10 * 60_000),
+});
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
+registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
   available: async (driverId, service, vehicle) => {
     const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
@@ -6611,6 +6619,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       return;
     }
     if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
+    if (req.method === 'GET' && await aerialTiles.handle(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
     const hasBody = req.method === 'POST' || req.method === 'PATCH';
