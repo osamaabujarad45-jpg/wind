@@ -47,7 +47,7 @@ export default function AdminPlaces() {
         {/* Named, because the place's own phone and its sender's look the same; only the first is published. */}
         {!!item.phone && <Txt variant="caption" selectable>{c.placeSuggestPhone} · {ltr(item.phone)}</Txt>}
         {!!item.website && <Txt variant="caption" selectable>{c.placeSuggestWebsite} · {ltr(item.website)}</Txt>}
-        {!!item.hours && <Txt variant="caption" selectable>{c.placeSuggestHours} · {ltr(item.hours)}</Txt>}
+        {!!item.hours && <Txt variant="caption" selectable>{c.placeSuggestHours} · {isolate(item.hours)}</Txt>}
         {!!item.authorPhone && <Txt variant="caption" selectable>{c.customer} · {ltr(item.authorPhone)}</Txt>}
         <Row gap={8} style={{ marginTop: 10 }}>
           {status === 'pending' && <View style={{ flex: 1 }}><Button title={c.approve} label={`${c.approve}: ${language === 'ar' ? item.nameAr : item.nameEn || item.nameAr}`} loading={busy === `${item.id}:approve`} disabled={!!busy} onPress={() => confirm(`${c.approve}: ${isolate(language === 'ar' ? item.nameAr : item.nameEn || item.nameAr)}${qm}`, () => void decide(item.id, 'approve'), c.approve, c.cancel, false)} /></View>}
