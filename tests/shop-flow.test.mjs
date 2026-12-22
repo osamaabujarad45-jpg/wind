@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { pendingShopRequests } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
-import { apiCaller } from './support/api.mjs';
+import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -585,6 +585,8 @@ try {
       assert.equal((await one('SELECT amount_agorot FROM shop_ledger WHERE business_ref = ?', `shop-trip-${recovered.id}`)).amount_agorot, 1000);
     } finally { proxy.close(); delete process.env.WIND_CONTROL_OWNER_ID; }
   }
+
+  if (persistence.backend === 'sqlite') assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
 
   console.log('Shop flow: place, edit, accept, weighed and substituted lines with consent, ceiling, packing, pickup code lockout and reset, handover exception, sealed delivery with door cash, money rows, captain cash, payout after handover, ratings and order-again passed');
 } finally {

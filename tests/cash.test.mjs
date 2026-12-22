@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { defaultSettings as standard, quote } from '../src/model.ts';
 import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
-import { apiCaller } from './support/api.mjs';
+import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
 import { checkCompletedReattempt, checkPickupPay } from './support/shipping-pay.mjs';
 // The ledger maths below were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
 const defaultSettings = { ...standard, parcelPrice: 49 };
@@ -590,6 +590,13 @@ try {
   const adjustment = await call('/admin/cash/adjustment', { token: admin.token, body: adjusted });
   const adjustmentReceipt = (await call(`/admin/cash/commands/${adjusted.requestId}`, { token: admin.token, method: 'GET' })).entry;
   assert.deepEqual([adjustmentReceipt.id, adjustmentReceipt.kind, adjustmentReceipt.reference], [adjustment.id, 'adjustment', null]);
+  // Settled returns are not stranded cash, and the shift report agrees with the app for every captain.
+  assert.ok(db.prepare("SELECT 1 FROM security_events WHERE action = 'RETURN_CASH'").get());
+  const settled = db.prepare("SELECT id, driver_id FROM orders WHERE cash_payer = 'sender' AND collected_cents > 0 AND status = 'returned' AND id IN (SELECT order_id FROM security_events WHERE action = 'RETURN_CASH')").all();
+  assert.ok(settled.length > 0);
+  const shift = await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH);
+  const inHand = db.prepare("SELECT COALESCE(SUM(collected_cents), 0) n FROM orders WHERE driver_id IS NOT NULL AND cash_payer = 'sender' AND status NOT IN ('completed', 'returned')").get().n;
+  assert.equal(shift.totals.strandedSenderCashCents, inHand);
   console.log('cash: ok');
 } finally {
   await shutdown();

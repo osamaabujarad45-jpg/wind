@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluateChange, openAt } from '../server/domain/shop.ts';
 import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
-import { apiCaller } from './support/api.mjs';
+import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
 // ---- pure rules first ----
@@ -257,6 +257,8 @@ try {
   assert.equal(db.prepare('SELECT status FROM merchants WHERE id = ?').get(merchant.id).status, 'paused');
   await err('/orders', { token: customer.token, body: { service: 'shop', merchantId: merchant.id, lines: [{ itemId: rice.id, qtyMilli: 2000, policy: 'remove' }],
     dropoffCity: 'tulkarm', dropoffPoint: home, dropoffNote: 'Gate', contact: '0599520003' } }, 409, 'shop_paused');
+
+  assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
 
   console.log('Shop rules: change evaluator, hours, typed reject, accept timer and extension, free cancel window, consent timeout below minimum, no-captain flag and T21 exclusion, cash cap with goods, captain cannot cancel, hold and return to the shop, captain trip pay, fault and unsellable credit, PAY-09 pause and review, licence pause passed');
 } finally {
