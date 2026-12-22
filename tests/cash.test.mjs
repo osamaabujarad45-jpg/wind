@@ -102,6 +102,7 @@ try {
   assert.equal(new Set(taps.map(entry => entry.id)).size, 1);
   await call(`/driver/cash/${taps[0].id}/confirm`, { token: driver.token, body: { decision: 'dispute' } });
   await call(`/driver/cash/${wrong.id}/confirm`, { token: driver.token, body: { decision: 'dispute' } });
+  assert.equal((await call(`/driver/cash/${wrong.id}/confirm`, { token: driver.token, body: { decision: 'dispute' } })).status, 'disputed', 'a repeated dispute reads back');
   cash = await call('/driver/cash', { token: driver.token });
   assert.equal(cash.owedCents, commissionCents - 500); // disputed never counts
   assert.equal(cash.pendingCents, 0);

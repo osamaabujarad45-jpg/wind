@@ -4481,7 +4481,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   return { version: 1, jobs: result, nextCursor };
 });
 
-/** A captain who lost the reply to their own accept already has the job: the resend answers with it, never "another driver took it". */
+/** A captain who lost the reply to their own accept already has the job: the resend answers with it, never "another driver took it".
+ *  The fee saved by the first accept stands, even if the resend names another. */
 const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
   && order.driverId === driverId && activeStatuses.includes(order.status);
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
