@@ -365,9 +365,11 @@ export default function Jobs() {
   const needsTracking = assigned && work.known && !located;
   // A failed send (no answer or a non-2xx) is not "starting": say Wind cannot be reached (K18).
   const trackingLabel = located ? c.sharingLocation : locating && work.diagnostics.lastSendFailed ? c.offline : locating ? c.locationStarting : c.locationOff;
+  // The standard build stops sharing when Wind is left, so its healthy status is the instruction itself: one line that the closed sheet has room for.
+  const foregroundOnly = Platform.OS !== 'web' && !backgroundLocationEnabled();
   const trackingStatus = <Row gap={8} style={{ alignItems: 'flex-start' }}>
     <Ionicons name={located ? 'locate' : 'location-outline'} size={16} color={located ? palette.olive : palette.warn} style={{ marginTop: 3 }} />
-    <Txt variant="label" style={{ flex: 1, color: located ? palette.olive : palette.warn }}>{trackingLabel}</Txt>
+    <Txt variant="label" style={{ flex: 1, color: located ? palette.olive : palette.warn }}>{located && foregroundOnly ? c.keepWindOpen : trackingLabel}</Txt>
   </Row>;
   const changeAvailability = profile?.captain?.state === 'approved' && <Button title={profile.captainOnline ? c.captainGoOffline : c.captainGoOnline}
     variant={profile.captainOnline ? 'ghost' : needsTracking ? 'outline' : 'primary'} loading={availabilityPending} onPress={toggleAvailability} />;
@@ -486,8 +488,7 @@ export default function Jobs() {
               : null}
           <ErrorText>{actionError || ((error || work.error || cash.error) && err(error || work.error || cash.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
-            {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
-            {Platform.OS !== 'web' && !backgroundLocationEnabled() && <Txt variant="caption">{c.keepWindOpen}</Txt>}
+            {located ? <Press accessibilityLabel={foregroundOnly ? `${trackingLabel}. ${c.keepWindOpen}` : trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
               <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>
               <Button title={c.presence_open_settings} variant="ghost" size="sm" icon="settings-outline"
