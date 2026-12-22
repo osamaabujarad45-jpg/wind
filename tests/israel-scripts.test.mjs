@@ -23,6 +23,7 @@ writeFileSync(helper, `import { DatabaseSync } from 'node:sqlite';
 const [cmd, file, tag] = process.argv.slice(2);
 const db = new DatabaseSync(file);
 if (cmd === 'write') db.prepare('INSERT INTO orders (note) VALUES (?)').run(tag);
+if (cmd === 'replay') db.exec('DROP TABLE IF EXISTS deletion_replay');
 if (cmd === 'poison') process.exit(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'poison'").get() ? 0 : 1);
 db.close();
 `);
@@ -47,6 +48,7 @@ case "$1" in
         WIND_FIREBASE_RESET_LINKS="$FAKE_START_RESET_LINKS" /bin/sh -c "$RESTORE_GUARD" || exit 1
       fi
       if [ "$u" = wind-api ] && [ -e "$LIVE/STARTFAIL" ]; then exit 1; fi
+      if [ "$u" = wind-api ] && [ -s "$DB" ] && [ -z "$FAKE_NO_REPLAY" ]; then "$NODE" "$HELPER" replay "$DB"; fi
       if [ "$u" = wind-api ] && [ -e "$LIVE/MIGRATE" ]; then "$NODE" "$HELPER" write "$DB" migrated; fi
       if [ "$u" = wind-api ] && [ -n "$FAKE_RESTART_DB_PATH" ]; then printf 'DB_PATH=%s\\0' "$FAKE_RESTART_DB_PATH" > "$PROCESS_ENV"; fi
       echo active > "$STATE/$u"
@@ -668,11 +670,26 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.ok(readFileSync(hold, 'utf8').endsWith(earlierHold));
   rmSync(hold);
 
+  writeFileSync(join(data, 'deletions.jsonl'), '{}');
   setUnits();
   r = spawnSync('bash', [restore, 'copy-clean.db', '--open'], { encoding: 'utf8', cwd: root, env: env({}) });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(notes(db), ['first', 'from-copy']);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['active', false], 'the clean snapshot can reopen when no earlier hold exists');
+  rmSync(join(data, 'deletions.jsonl'));
+  setUnits(); freshDb(db);
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /no deletion ledger/);
+  assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress when the ledger is gone');
+  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '{}');
+  // A release that cannot replay deletions would put deleted accounts back in service, so ingress waits for the operator.
+  setUnits(); freshDb(db);
+  r = run(restore, [cleanCopy, '--open'], { FAKE_NO_REPLAY: '1' });
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /did not replay deletions/);
+  assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for an API without the replay');
+  rmSync(hold);
   for (const suffix of ['', '-wal', '-shm']) rmSync(db + suffix, { force: true });
   writeFileSync(join(state, 'wind-api'), 'inactive\n');
   assert.ok(existsSync(join(data, '.wind-db-expected')));

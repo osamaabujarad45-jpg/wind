@@ -4,9 +4,9 @@
 // S-10 (Caddyfile header hygiene), S-11b (session idle check in native-push/presence), S-13 (LIKE escape, Entra hash,
 // phone recovery limits, ops LIMIT), and S-14 (deep-link allowlist).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -235,8 +235,9 @@ try {
   const ledgerLines = readFileSync(ledgerPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(ledgerLines.length, 2);
 
-  // A backup from before the deletions brings everything back; the restore replays the ledger with the script's own code.
-  const copy = join(dir, 'before-deletion.db');
+  // A backup from before the deletions brings everything back. restore.sh marks the copy, and the API erases again before it listens.
+  const data = join(dir, 'restored'); mkdirSync(data);
+  const copy = join(data, 'wind.db');
   db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`);
   const old = new DatabaseSync(copy);
   old.prepare("UPDATE users SET phone = ?, status = 'active' WHERE id = ?").run('0599560002', customer.user.id);
@@ -245,31 +246,77 @@ try {
     VALUES (1, ?, 'Old Shop', 'grocery', 'ramallah', 31.9, 35.2, '0599560002', 'active', 0, 0, 0, 0, 20, 'TL-1', 9, 1, 1)`).run(customer.user.id);
   old.prepare(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, goods_estimate_agorot, goods_cap_agorot, delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code)
     VALUES (?, 1, 1, 1, 1, 0, 0, 0, '1234')`).run(order.id);
-  old.prepare("UPDATE orders SET pickup_contact = '0599560002' WHERE id = ?").run(order.id);
+  old.prepare("UPDATE orders SET pickup_contact = '0599560002', contact = '0599560002', recipient_phone = '0599560002', pickup_note = 'Private Gate', pickup_lat = 31.9 WHERE id = ?").run(order.id);
+  // An account deleted by a release that kept no ledger.
+  old.prepare("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES (900, 'deleted-900', '—', '', 'customer', 'blocked', 1)").run();
   old.close();
+  // The ledger also holds deletions by other people who had a living customer's id, before and after them, and a line a crash cut short.
+  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}\n{"schemaVersion":2,"us`);
+  // From here the API finds the ledger where production keeps it: beside the database.
+  const liveLedger = join(data, 'deletions.jsonl');
+  copyFileSync(ledgerPath, liveLedger);
   const restore = read('../infra/vm-israel/restore.sh');
   const emailJs = /EMAIL_RECORDS_JS='([\s\S]*?)'\n/.exec(restore)[1];
-  const replay = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
-  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const staging = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
+  execFileSync(process.execPath, ['-e', staging], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const boot = () => new Promise((done, fail) => {
+    const api = spawn(process.execPath, ['server/main.ts'], { cwd: new URL('../', import.meta.url), env: { PATH: process.env.PATH, HOME: process.env.HOME,
+      NODE_ENV: 'production', DB_PATH: copy, PORT: '0', HOST: '127.0.0.1', TZ: 'Asia/Hebron', WIND_ENABLED_SERVICES: 'parcel', WIND_DRIVER_PRESENCE: 'off',
+      WIND_IDENTITY_MODE: 'self-service', SUPPORT_CONTACT: '+972597127547', WIND_TRUST_PROXY: '1', WIND_PUSH_SUBJECT: 'https://wind.example.invalid' } });
+    let out = '';
+    const timer = setTimeout(() => { api.kill('SIGKILL'); fail(Error(`API did not start: ${out}`)); }, 40_000);
+    const seen = chunk => { out += chunk; if (out.includes('Wind API on')) api.kill('SIGTERM'); };
+    api.stdout.on('data', seen); api.stderr.on('data', seen);
+    api.on('exit', () => { clearTimeout(timer); if (out.includes('Wind API on')) done(out); else fail(Error(out)); });
+  });
+  assert.match(await boot(), /Restored backup: 1 deleted accounts erased again/);
   const restored = new DatabaseSync(copy, { readOnly: true });
-  assert.equal(restored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
+  const phoneOf = id => restored.prepare('SELECT phone FROM users WHERE id = ?').get(id).phone;
+  assert.equal(phoneOf(customer.user.id), `deleted-${customer.user.id}`);
+  assert.doesNotMatch(phoneOf(other.user.id), /^deleted-/, 'a reused id is not erased for its previous holder');
   assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM driver_doc_vehicles WHERE plate = 'P0F-OLD'").get().n, 0);
   assert.deepEqual({ ...restored.prepare('SELECT status, phone, licence_no FROM merchants WHERE id = 1').get() }, { status: 'paused', phone: null, licence_no: '—' });
-  assert.equal(restored.prepare('SELECT pickup_contact FROM orders WHERE id = ?').get(order.id).pickup_contact, '');
+  assert.deepEqual({ ...restored.prepare('SELECT pickup_contact, contact, recipient_phone, pickup_note, pickup_lat FROM orders WHERE id = ?').get(order.id) },
+    { pickup_contact: '', contact: '', recipient_phone: null, pickup_note: '', pickup_lat: null });
   assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM push_outbox').get().n, 0);
+  assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 0);
   restored.close();
+  const recorded = () => readFileSync(liveLedger, 'utf8').split('\n').filter(line => line.includes('"userId":900')).map(line => JSON.parse(line).reason);
+  assert.deepEqual(recorded(), ['recorded_later']);
+  assert.doesNotMatch(await boot(), /erased again/, 'an ordinary start replays nothing');
+  assert.deepEqual(recorded(), ['recorded_later'], 'and records nothing twice');
+  // An unreadable ledger never stops an ordinary start, and always stops a restored one.
+  rmSync(liveLedger); mkdirSync(liveLedger);
+  await boot();
+  const marked = new DatabaseSync(copy);
+  marked.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  marked.close();
+  await assert.rejects(boot());
 
-  // An older backup can hold a table without its partner; the replay skips what is missing and still erases the rest.
-  const older = new DatabaseSync(copy);
-  older.exec('PRAGMA foreign_keys = OFF; DROP TABLE driver_doc_eligibility; DROP TABLE shop_orders');
-  older.prepare("UPDATE users SET phone = '0599560002' WHERE id = ?").run(customer.user.id);
-  older.prepare("UPDATE merchants SET phone = '0599560002' WHERE id = 1").run();
-  older.close();
-  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
-  const olderRestored = new DatabaseSync(copy, { readOnly: true });
-  assert.equal(olderRestored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
-  assert.equal(olderRestored.prepare('SELECT phone FROM merchants WHERE id = 1').get().phone, null);
-  olderRestored.close();
+  // A link in place of the ledger is refused, the file it leads to is untouched, and the account stays.
+  if (process.platform !== 'win32') {
+    const linked = await call('/auth/register', { body: { phone: '0599560007', name: 'Linked', password: 'secret1' } });
+    const kept = join(dir, 'kept-ledger'), target = join(dir, 'target');
+    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched', { mode: 0o644 });
+    for (const link of [symlinkSync, linkSync]) {
+      link(target, ledgerPath);
+      await call('/me/delete', { token: linked.token, body: { password: 'secret1' }, expect: 500 });
+      rmSync(ledgerPath);
+    }
+    assert.equal(readFileSync(target, 'utf8'), 'untouched');
+    assert.equal(statSync(target).mode & 0o777, 0o644);
+    assert.equal((await call('/me', { token: linked.token })).user.id, linked.user.id);
+    renameSync(kept, ledgerPath);
+  }
+
+  // A deletion that fails at the commit is taken back in the ledger, so no later restore erases the account.
+  const stays = await call('/auth/register', { body: { phone: '0599560006', name: 'Stays', password: 'secret1' } });
+  db.exec(`CREATE TABLE commit_fails (id INTEGER REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER commit_fails_now AFTER DELETE ON sessions WHEN OLD.user_id = ${stays.user.id} BEGIN INSERT INTO commit_fails VALUES (-1); END;`);
+  await call('/me/delete', { token: stays.token, body: { password: 'secret1' }, expect: 500 });
+  db.exec('DROP TRIGGER commit_fails_now; DROP TABLE commit_fails');
+  assert.equal((await call('/me', { token: stays.token })).user.id, stays.user.id);
+  assert.deepEqual(readFileSync(ledgerPath, 'utf8').split('\n').filter(line => line.includes(`"userId":${stays.user.id},`)).map(line => JSON.parse(line).reason), ['self', 'not_deleted']);
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');
