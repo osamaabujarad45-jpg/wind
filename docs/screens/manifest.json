@@ -857,6 +857,35 @@
     "session": "admin"
   },
   {
+    "id": "admin-cash",
+    "group": "Admin",
+    "name": "Cash · owner money by service, captain cash balances and handovers",
+    "route": "/admin/cash",
+    "file": "src/app/admin/cash.tsx",
+    "ar": [
+      "ar/admin-cash.png"
+    ],
+    "en": [
+      "en/admin-cash.png"
+    ],
+    "session": "admin"
+  },
+  {
+    "id": "admin-cash-night",
+    "group": "Admin",
+    "name": "Cash · Night theme",
+    "route": "/admin/cash",
+    "file": "src/app/admin/cash.tsx",
+    "theme": "night",
+    "ar": [
+      "ar/admin-cash-night.png"
+    ],
+    "en": [
+      "en/admin-cash-night.png"
+    ],
+    "session": "admin"
+  },
+  {
     "id": "admin-approvals",
     "group": "Admin",
     "name": "Approvals: captains, plan requests and shops waiting for a decision",
@@ -1043,5 +1072,19 @@
       "en/admin-settings.png"
     ],
     "session": "admin"
+  },
+  {
+    "id": "roads",
+    "group": "Customer",
+    "name": "Roads · intercity corridor reliability board and checkpoints",
+    "route": "/roads",
+    "file": "src/app/roads.tsx",
+    "ar": [
+      "ar/roads.png"
+    ],
+    "en": [
+      "en/roads.png"
+    ],
+    "session": "customer"
   }
 ]
