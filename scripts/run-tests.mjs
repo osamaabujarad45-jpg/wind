@@ -13,6 +13,7 @@ const suites = [
   "native-runtime.test.mjs",
   "large-text.test.mjs",
   "design-budget.test.mjs",
+  "web-speed-budget.test.mjs",
   "confirmation-layout.test.mjs",
   "parcel-acceptance.test.mjs",
   "type-face.test.mjs",

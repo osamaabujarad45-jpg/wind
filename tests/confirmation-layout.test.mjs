@@ -45,7 +45,7 @@ test('each locked cash row has one local reason for all its entry actions', () =
 test('shop acceptance discloses timeout outcome and both timers use the server interval', () => {
   const shop = read('src/shop-ui.tsx');
   const merchant = read('src/app/merchant/order/[id].tsx');
-  const copy = read('src/copy.ts');
+  const copy = read('src/copy-en.ts');
   assert.match(shop, /shopAcceptTimer, \{ t: ltr\(t.text\) \}/);
   assert.match(shop, /shopAcceptTimer[^\n]*c.merchantAcceptTimeout/);
   assert.match(copy, /merchantAcceptTimeout: 'If time runs out, the order is cancelled at no charge\.'/);

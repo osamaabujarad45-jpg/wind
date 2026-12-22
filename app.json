@@ -40,7 +40,7 @@
       "output": "single"
     },
     "plugins": [
-      "expo-router",
+      ["expo-router", { "asyncRoutes": { "web": true, "default": false } }],
       ["expo-image-picker", { "cameraPermission": "Wind uses your camera to take shop and item photos.", "microphonePermission": false, "photosPermission": false }],
       [
         "expo-location",

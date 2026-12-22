@@ -3,7 +3,6 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import * as Font from 'expo-font';
 import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
@@ -20,21 +19,22 @@ import { ThemeProvider, useTheme } from '../theme-context';
 import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
 import { ProfileDock } from '../profile-dock';
+import { CrashGuard } from '../crash-guard';
 
 SplashScreen.preventAutoHideAsync();
-// Native builds embed the heading fonts (expo-font plugin in app.json); the web loads them separately.
-if (Platform.OS === 'web') Font.loadAsync({
-  'ReadexPro-Regular': require('../../assets/fonts/ReadexPro-Regular.ttf'),
-  'ReadexPro-Medium': require('../../assets/fonts/ReadexPro-Medium.ttf'),
-  'ReadexPro-Bold': require('../../assets/fonts/ReadexPro-Bold.ttf'),
-  'ReadexPro-SemiBold': require('../../assets/fonts/ReadexPro-SemiBold.ttf'),
-}).catch(() => { /* headings fall back to the system font at regular weight: still the largest, darkest text on screen */ });
+// Native faces are embedded by expo-font. The web shell declares the same four families.
 
 export default function RootLayout() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    // Keep push registered when disabling the shell cache for troubleshooting.
+    const disabled = new URLSearchParams(window.location.search).get('sw') === 'off';
+    void navigator.serviceWorker.register(disabled ? '/sw.js?off' : '/sw.js', { scope: '/' }).catch(() => { /* offline shell is an enhancement, never a startup gate */ });
+  }, []);
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
     <ThemedStatusBar />
-    <DriverWorkProvider><Routes /><ProfileDock /></DriverWorkProvider>
+    <CrashGuard><DriverWorkProvider><Routes /><ProfileDock /></DriverWorkProvider></CrashGuard>
     <IntroOverlay />
   </ThemeProvider></SessionProvider>;
 }
