@@ -265,6 +265,10 @@ test('standard native builds hide background consent while web keeps its optiona
   const active = makeOrder(42, 'parcel', { status: 'in_transit' });
   assert.equal(walk(harness({ carrying: [active], backgroundEnabled: false }).render()).some(n => n.type === 'BackgroundLocationAction'), false);
   assert.equal(walk(harness({ carrying: [active], backgroundEnabled: false, platform: 'web' }).render()).some(n => n.type === 'BackgroundLocationAction'), true);
+  // Standard build: the closed sheet's one status line tells the captain to stay in Wind; with background GPS it reports sharing.
+  const says = (options, text) => JSON.stringify(walk(harness({ carrying: [active], ...options }).render()).filter(n => n.type === 'Txt').map(n => n.props.children)).includes(text);
+  assert.ok(says({ backgroundEnabled: false }, 'أبقِ ويند مفتوحاً') && !says({ backgroundEnabled: false }, 'مشاركة الموقع نشطة'));
+  assert.ok(says({}, 'مشاركة الموقع نشطة') && !says({}, 'أبقِ ويند مفتوحاً'));
 });
 
 test('C-ToPickup (G4): the next stop names the cash to collect, except on a return to the sender', () => {
