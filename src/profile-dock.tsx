@@ -1,186 +1,181 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+// Hold your picture in the tab bar and your profiles slide open above it. Keep the finger down, slide to one, let go: the app
+// turns into that profile. Letting go in place leaves the rows open to tap; the account tab itself still opens with a tap.
+// It stands over the whole app (src/app/_layout.tsx), so it outlives the navigation it causes.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BackHandler, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useProfileSwitch, captainStateLabel, shopStateLabel } from './profile-switch';
-import { useSession } from './session';
-import { aloud, type AccountMode } from './model';
-import { haptic, Button, Txt, useCopy, type IconName } from './ui';
+import { Art, type ArtName, type HeroName } from './art';
+import { ArtScene } from './art-scene';
+import type { Copy } from './copy';
+import { isolate, type AccountMode } from './model';
+import Moving, { cubicBezier, useReducedMotion } from './motion';
+import { dockRelease, profileDock, type DockRow } from './profile-dock-state';
+import { captainStateLabel, shopStateLabel, useProfileSwitch } from './profile-switch';
+import { useSession, type Me } from './session';
+import { motion, radius, space } from './theme';
 import { useTheme } from './theme-context';
-import { face, radius, sizes, space } from './theme';
-import { maxScale } from './text-scale';
-import { fill } from './copy';
+import { Avatar, Button, fill, haptic, Press, Txt, useCopy } from './ui';
 
-export type DockGestureState = 'idle' | 'holding' | 'open' | 'selected' | 'cancelled';
-export type DockGestureEvent =
-  | { type: 'press' }
-  | { type: 'hold' }
-  | { type: 'move'; index: number | null }
-  | { type: 'release'; index: number | null }
-  | { type: 'cancel' }
-  | { type: 'secondFinger' }
-  | { type: 'unmount' };
+const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
+/** The scene each profile opens with. */
+const scene: Record<AccountMode, { main: HeroName; side: ArtName }> = { personal: { main: 'pin', side: 'bag' }, captain: { main: 'car', side: 'key' }, shop: { main: 'store', side: 'basket' } };
 
-/** The dock gesture has no UI dependencies, so a cancelled touch cannot commit a switch. */
-export function dockGestureTransition(state: DockGestureState, event: DockGestureEvent): DockGestureState {
-  if (event.type === 'unmount' || event.type === 'cancel' || event.type === 'secondFinger') return 'cancelled';
-  if (state === 'idle' && event.type === 'press') return 'holding';
-  if (state === 'holding' && event.type === 'hold') return 'open';
-  if (state === 'open' && event.type === 'move' && event.index !== null) return 'selected';
-  if (state === 'selected' && event.type === 'move') return event.index === null ? 'open' : 'selected';
-  if ((state === 'open' || state === 'selected') && event.type === 'release') return event.index === null ? 'open' : 'selected';
-  return state;
+export interface DockEntry { key: string; mode?: AccountMode; to?: '/captain-apply' | '/merchant'; name: string; state?: string; art?: ArtName; disabled?: boolean }
+
+/** Always in the same places: Personal nearest the thumb, then Captain, then the shop. One not opened yet offers to open. */
+export function dockEntries(me: Me | null, c: Copy): DockEntry[] {
+  const profile = me?.accountProfile;
+  if (!me || !profile) return [];
+  const personal = profile.mode === 'personal';
+  const entries: (DockEntry | false)[] = [
+    profile.shop ? { key: 'shop', mode: 'shop', art: 'store', name: profile.shop.name,
+      state: shopStateLabel(c, profile.shop.state) ?? (profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : c.profileShop) }
+      : personal && !!me.capabilities?.enabledServices?.includes('shop') && { key: 'open-shop', to: '/merchant', art: 'store', name: c.merchantApplyTitle },
+    profile.captain ? { key: 'captain', mode: 'captain', art: 'car', name: c.profileCaptain, disabled: !profile.captain.available && profile.mode !== 'captain',
+      state: profile.captain.state === 'approved' ? profile.mode === 'captain' ? profile.captainOnline ? c.captainOnline : c.captainOffline : undefined : captainStateLabel(c, profile.captain.state) }
+      : personal && { key: 'open-captain', to: '/captain-apply', art: 'car', name: c.profileApplyCaptain },
+    { key: 'personal', mode: 'personal', name: me.user.name, state: c.profilePersonal },
+  ];
+  return entries.filter((entry): entry is DockEntry => !!entry);
 }
 
-type ProfileEntry = {
-  key: string;
-  mode?: AccountMode;
-  name: string;
-  state?: string;
-  icon: 'person' | 'car' | 'storefront' | 'add';
-  disabled?: boolean;
-};
+const rise = { from: { opacity: 0, transform: [{ translateY: 46 }, { scale: 0.86 }] }, to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] } };
+const appear = { from: { opacity: 0 }, to: { opacity: 1 } }, vanish = { from: { opacity: 1 }, to: { opacity: 0 } };
+const ease = cubicBezier(...motion.ease);
+/** The row under the finger comes forward. */
+const lift = { transitionProperty: 'transform', transitionDuration: '140ms', transitionTimingFunction: ease } as const;
+const TURN_MS = 460, LEAVE_MS = 260;
 
-export function buildProfileEntries(me: ReturnType<typeof useSession>['me'], c: ReturnType<typeof useCopy>['c']): ProfileEntry[] {
-  if (!me?.accountProfile) return [];
-  const profile = me.accountProfile;
-  const entries: ProfileEntry[] = [{ key: 'personal', mode: 'personal', name: me.user.name, icon: 'person' }];
-  if (profile.captain) entries.push({ key: 'captain', mode: 'captain', name: c.profileCaptain, icon: 'car',
-    state: profile.captain.state === 'approved' ? profile.captainOnline ? c.captainOnline : c.captainOffline : captainStateLabel(c, profile.captain.state),
-    disabled: !profile.captain.available });
-  if (profile.shop) entries.push({ key: 'shop', mode: 'shop', name: profile.shop.name, icon: 'storefront',
-    state: shopStateLabel(c, profile.shop.state) ?? (profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined) });
-  if (profile.mode === 'personal' && (!profile.captain || (!profile.shop && me.capabilities?.enabledServices.includes('shop'))))
-    entries.push({ key: 'add', name: c.profileApplyCaptain, icon: 'add', state: c.merchantApplyTitle });
-  return entries;
-}
-
-const home: Record<AccountMode, '/' | '/driver' | '/merchant'> = { personal: '/', captain: '/driver', shop: '/merchant' };
-
-function Disc({ entry, current, selected, onPress, onHover, large = false }: {
-  entry: ProfileEntry; current: boolean; selected: boolean; onPress: () => void; onHover?: () => void; large?: boolean;
-}) {
-  const { palette, colors } = useTheme();
-  const { rtl, c } = useCopy();
-  const disabled = !!entry.disabled;
-  const size = large ? 88 : 64;
-  const label = entry.mode ? entry.name : `${c.profileApplyCaptain}, ${entry.state}`;
-  const icon: IconName = (entry.icon === 'person' ? 'person' : entry.icon === 'car' ? 'car-sport' : entry.icon === 'storefront' ? 'storefront' : 'add') as IconName;
-  return <Pressable accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ selected: current || selected, disabled }} disabled={disabled}
-    onPress={onPress} onHoverIn={onHover} style={[styles.discPress, { flexDirection: rtl ? 'row-reverse' : 'row' }, rtl ? { alignItems: 'flex-start' } : { alignItems: 'flex-end' }]}>
-    <View style={[styles.disc, { width: size, height: size, borderRadius: size / 2, backgroundColor: current || selected ? palette.forest : palette.card,
-      borderColor: selected ? colors.focus : palette.field, transform: [{ scale: selected ? 1.08 : current ? 1 : 0.94 }], opacity: disabled ? 0.48 : 1 }]}> 
-      {entry.icon === 'person' && <Text maxFontSizeMultiplier={maxScale} style={[styles.initial, { color: current || selected ? palette.lime : palette.ink }]}>{Array.from(entry.name.trim())[0] || '•'}</Text>}
-      {entry.icon !== 'person' && <Ionicons name={icon} size={large ? 32 : 24} color={current || selected ? palette.lime : palette.ink} />}
-    </View>
-    <View style={styles.discCopy}>
-      <Txt variant="label" numberOfLines={2} style={{ textAlign: rtl ? 'right' : 'left' }}>{entry.name}</Txt>
-      {!!entry.state && <Txt variant="caption" numberOfLines={2} style={{ textAlign: rtl ? 'right' : 'left' }}>{entry.state}</Txt>}
-    </View>
-  </Pressable>;
-}
-
-export function ProfileDiscs({ entries, current, selected, onSelect, onPreview, large = true }: {
-  entries: ProfileEntry[]; current?: AccountMode; selected?: AccountMode; onSelect: (entry: ProfileEntry) => void; onPreview?: (entry: ProfileEntry) => void; large?: boolean;
-}) {
-  return <View accessibilityRole="radiogroup" style={styles.stack}>{entries.map(entry => <Disc key={entry.key} entry={entry} current={entry.mode === current}
-    selected={entry.mode !== undefined && entry.mode === selected} large={large} onPress={() => onSelect(entry)} onHover={onPreview ? () => onPreview(entry) : undefined} />)}</View>;
-}
-
-export function ProfileDock({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function ProfileDock() {
+  const { phase, over, anchor } = useSyncExternalStore(profileDock.subscribe, profileDock.get, profileDock.get);
   const { me } = useSession();
-  const { c, rtl } = useCopy();
-  const { palette } = useTheme();
-  const { select, confirm, setConfirm, error, busy, done, setDone, profile } = useProfileSwitch();
-  const entries = useMemo(() => buildProfileEntries(me, c), [me, c]);
-  const [selected, setSelected] = useState<AccountMode | undefined>(profile?.mode);
-  const [transitioning, setTransitioning] = useState<AccountMode | null>(null);
-  const state = useRef<DockGestureState>('idle');
-  const target = entries.find(entry => entry.mode === selected);
-  useEffect(() => { if (!visible) return; state.current = dockGestureTransition(state.current, { type: 'hold' }); haptic.tap();
-    AccessibilityInfo.announceForAccessibility?.(c.profileSwitch); return () => { state.current = dockGestureTransition(state.current, { type: 'unmount' }); }; }, [visible, c.profileSwitch]);
-  useEffect(() => {
-    if (!done || done === profile?.mode) return;
-    setTransitioning(done);
-    const timer = setTimeout(() => { router.replace(home[done]); onClose(); setDone(null); }, 180);
-    return () => clearTimeout(timer);
-  }, [done, onClose, profile?.mode, setDone]);
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'android') return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
-    return () => sub.remove();
-  }, [onClose, visible]);
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const listener = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
-  }, [onClose, visible]);
-  if (!me?.accountProfile) return null;
-  const activeProfile = me.accountProfile;
-  const choose = (entry: ProfileEntry) => {
-    if (!entry.mode || entry.disabled) {
-      if (!entry.mode) router.push('/captain-apply');
-      return;
-    }
-    const previous = selected;
-    setSelected(entry.mode);
-    if (previous !== entry.mode) haptic.tap();
-    state.current = dockGestureTransition(state.current, { type: 'move', index: entries.indexOf(entry) });
-    void select(entry.mode);
-  };
-  const preview = (entry: ProfileEntry) => {
-    if (!entry.mode || entry.disabled) return;
-    if (selected !== entry.mode) haptic.tap();
-    setSelected(entry.mode);
-    state.current = dockGestureTransition(state.current, { type: 'move', index: entries.indexOf(entry) });
-  };
-  const confirmTarget = entries.find(entry => entry.mode === confirm);
-  const sentence = confirmTarget ? fill(c.profileSwitchTo, { profile: confirmTarget.name }) : '';
-  const warning = profile?.mode === 'shop' ? fill(c.profileShopSwitch, { n: profile.shopOrdersOpen ?? 0 }) : c.profileOfflineSwitch;
-  const ground = transitioning === 'captain' ? palette.bluePale : transitioning === 'shop' ? palette.olivePale : palette.paper;
-  return <Modal transparent visible={visible} animationType="none" onRequestClose={onClose} accessibilityViewIsModal>
-    <View style={styles.modal}>
-      <Pressable accessibilityRole="button" accessibilityLabel={c.close} onPress={onClose} style={styles.backdrop} />
-      <View style={[styles.dock, rtl ? { left: space[3] } : { right: space[3] }]} accessible accessibilityLabel={c.profiles}>
-        <View style={[styles.dockHeader, { flexDirection: rtl ? 'row-reverse' : 'row' }]}>
-          <Txt variant="h2" header style={{ flex: 1 }}>{c.profiles}</Txt>
-          <Pressable accessibilityRole="button" accessibilityLabel={c.close} onPress={onClose} style={styles.close}><Ionicons name="close" size={22} color={palette.ink} /></Pressable>
-        </View>
-        <ProfileDiscs entries={entries} current={activeProfile.mode} selected={selected} onSelect={choose} onPreview={preview} />
-        {!!confirm && <View style={styles.confirm} accessibilityLiveRegion="polite">
-          <Txt variant="label">{sentence}</Txt><Txt variant="caption">{warning}</Txt>
-          <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', gap: space[2] }}>
-            <Button title={c.profileSwitch} loading={busy} disabled={busy} onPress={() => { if (confirm) void select(confirm, true); }} />
-            <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} />
-          </View>
-        </View>}
-        {!!error && <Txt variant="caption" style={{ color: palette.error }}>{error}</Txt>}
-        <Txt variant="caption" style={{ color: palette.secondary }}>{target?.name ?? c.profileSwitch}</Txt>
-      </View>
-      {!!transitioning && <View style={[StyleSheet.absoluteFill, styles.transition, { backgroundColor: ground }]} accessibilityLiveRegion="polite">
-        <View style={styles.transitionDisc}><Txt variant="display" style={{ color: palette.ink }}>{entries.find(entry => entry.mode === transitioning)?.name}</Txt></View>
-      </View>}
-    </View>
-  </Modal>;
-}
+  const { c, row, rtl } = useCopy();
+  const { palette, colors, lines, floatShadow } = useTheme();
+  const { height } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const { select, confirm, setConfirm, error, clearError, pending, done, setDone, profile } = useProfileSwitch();
+  const entries = useMemo(() => dockEntries(me, c), [me, c]);
+  const [leaving, setLeaving] = useState<AccountMode | null>(null);
+  const stack = useRef<View>(null), boxes = useRef(new Map<string, { y: number; height: number }>()), started = useRef(0), before = useRef<HTMLElement | null>(null);
+  const shown = phase !== 'closed' || !!confirm || !!error;
 
-export function dockMoveFromTouch(event: GestureResponderEvent) {
-  return event.nativeEvent.pageY;
+  const close = useCallback(() => { setConfirm(null); clearError(); profileDock.close(); }, [clearError, setConfirm]);
+  const choose = useCallback((key: string) => {
+    const entry = entries.find(item => item.key === key);
+    if (!entry || entry.disabled) return;
+    if (entry.to) { close(); router.push(entry.to); return; }
+    if (!entry.mode || entry.mode === profile?.mode) { close(); return; }
+    haptic.tap();
+    void select(entry.mode);
+  }, [close, entries, profile?.mode, select]);
+  useEffect(() => { dockRelease.current = choose; return () => { dockRelease.current = null; }; }, [choose]);
+
+  // The rows tell the gesture where they stand; the finger is compared with that on every move, without a render.
+  const place = useCallback(() => {
+    stack.current?.measureInWindow((_x, top) => profileDock.place(entries.flatMap((entry): DockRow[] => {
+      const box = boxes.current.get(entry.key);
+      return box ? [{ key: entry.key, top: top + box.y, bottom: top + box.y + box.height, disabled: entry.disabled }] : [];
+    })));
+  }, [entries]);
+
+  // A tick under the finger for every profile it crosses.
+  useEffect(() => { if (over) haptic.tap(); }, [over]);
+
+  // The new profile fills the screen while the server answers, then the app is already there behind it.
+  useEffect(() => { if (pending) started.current = Date.now(); }, [pending]);
+  useEffect(() => {
+    if (!done) return;
+    const turned = setTimeout(() => {
+      router.replace(home[done]);
+      haptic.success();
+      setLeaving(done); setDone(null); close();
+    }, reduced ? 0 : Math.max(0, TURN_MS - (Date.now() - started.current)));
+    return () => clearTimeout(turned);
+  }, [close, done, reduced, setDone]);
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(null), reduced ? 0 : LEAVE_MS + 120);
+    return () => clearTimeout(timer);
+  }, [leaving, reduced]);
+
+  useEffect(() => {
+    if (!shown || Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { if (!pending) close(); return true; });
+    return () => back.remove();
+  }, [close, pending, shown]);
+  // Web: Escape closes, the first row takes the keyboard when the rows are buttons, and focus goes back where it was.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !shown) return;
+    before.current = document.activeElement as HTMLElement | null;
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('keydown', key); before.current?.focus?.({ preventScroll: true }); };
+  }, [close, shown]);
+  useEffect(() => {
+    if (Platform.OS === 'web' && phase === 'open') (stack.current as unknown as HTMLElement | null)?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus({ preventScroll: true });
+  }, [phase]);
+
+  const turning = pending ?? done ?? leaving;
+  const target = entries.find(entry => entry.mode === turning);
+  const asked = entries.find(entry => entry.mode === confirm);
+  if (!profile || (!shown && !turning)) return null;
+  const ground = turning === 'captain' ? lines.ride.tint : turning === 'shop' ? lines.shop.tint : palette.paper;
+  const slide = (index: number) => reduced ? undefined : { animationName: rise, animationDuration: `${motion.appear.ms + 60}ms`,
+    animationDelay: `${(entries.length - 1 - index) * 34}ms`, animationTimingFunction: ease, animationFillMode: 'both' as const };
+
+  return <View style={[StyleSheet.absoluteFill, { zIndex: 20 }]} pointerEvents={leaving ? 'none' : 'auto'} accessibilityViewIsModal={!leaving}>
+    {shown && !turning && <>
+      <Moving.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(18,14,10,0.62)' }, !reduced && { animationName: appear, animationDuration: '180ms' }]}>
+        <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={c.close} style={{ flex: 1 }} />
+      </Moving.View>
+      <View pointerEvents="box-none" style={[styles.place, { bottom: Math.max(space[4], height - (anchor || height) + space[2]) }]}>
+        {asked ? <View style={[styles.panel, { backgroundColor: palette.card }, floatShadow]} accessibilityLiveRegion="polite">
+          <Txt variant="title">{fill(c.profileSwitchTo, { profile: isolate(asked.name) })}</Txt>
+          <Txt>{profile.mode === 'shop' ? fill(c.profileShopSwitch, { n: profile.shopOrdersOpen ?? 0 }) : c.profileOfflineSwitch}</Txt>
+          <Button title={c.profileSwitch} onPress={() => { if (confirm) void select(confirm, true); }} />
+          <Button title={c.cancel} variant="ghost" onPress={close} />
+        </View> : <>
+          {!!error && <View style={[styles.panel, { backgroundColor: palette.card }, floatShadow]} accessibilityLiveRegion="assertive"><Txt style={{ color: palette.error }}>{error}</Txt></View>}
+          <View ref={stack} onLayout={place} accessibilityRole="radiogroup" accessibilityLabel={c.profileSwitch} style={{ gap: space[2] }}>
+            {entries.map((entry, index) => {
+              const current = entry.mode === profile.mode, under = over === entry.key;
+              return <View key={entry.key} onLayout={event => { boxes.current.set(entry.key, event.nativeEvent.layout); place(); }}>
+                <Moving.View style={slide(index)}>
+                  <Moving.View style={[{ transform: [{ scale: under ? 1.05 : 1 }] }, !reduced && lift]}>
+                    <Press onPress={() => choose(entry.key)} disabled={entry.disabled} accessibilityRole={entry.to ? 'button' : 'radio'} accessibilityState={entry.to ? undefined : { checked: current }}
+                      accessibilityLabel={[entry.name, entry.state, current ? c.profileInUse : undefined].filter(Boolean).join(', ')}
+                      style={[styles.row, { flexDirection: row, backgroundColor: under ? colors.action : palette.card }, floatShadow]}>
+                      <Moving.View style={[styles.face, { transform: [{ scale: under ? 1.16 : 1 }] }, !reduced && lift]}>
+                        {entry.art ? <Art name={entry.art} size={60} rtl={rtl} /> : <Avatar name={entry.name} size={48} />}
+                      </Moving.View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Txt variant="title" numberOfLines={2} style={under && { color: colors.onAction }}>{isolate(entry.name)}</Txt>
+                        {!!entry.state && <Txt variant="caption" numberOfLines={2} style={under && { color: colors.onAction }}>{entry.state}</Txt>}
+                      </View>
+                      {current ? <Ionicons name="checkmark-circle" size={24} color={under ? colors.onAction : palette.olive} />
+                        : entry.to ? <Ionicons name="add" size={24} color={under ? colors.onAction : palette.secondary} /> : null}
+                    </Press>
+                  </Moving.View>
+                </Moving.View>
+              </View>;
+            })}
+          </View>
+        </>}
+      </View>
+    </>}
+    {!!turning && <Moving.View accessibilityLiveRegion="polite" style={[StyleSheet.absoluteFill, styles.turn, { backgroundColor: ground },
+      !reduced && { animationName: leaving ? vanish : appear, animationDuration: `${leaving ? LEAVE_MS : 160}ms`, animationFillMode: 'both' as const, animationTimingFunction: ease }]}>
+      <ArtScene {...scene[turning]} size={196} rtl={rtl} />
+      <Txt variant="h1" style={{ textAlign: 'center' }}>{isolate(target?.name ?? '')}</Txt>
+    </Moving.View>}
+  </View>;
 }
 
 const styles = StyleSheet.create({
-  modal: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, justifyContent: 'flex-end' },
-  backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(26,22,18,0.34)' },
-  dock: { marginBottom: 76, width: 320, maxWidth: '92%', borderRadius: radius.lg, padding: space[3], backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
-  dockHeader: { minHeight: sizes.touchMin, alignItems: 'center', gap: space[2], marginBottom: space[2] },
-  close: { width: sizes.touchMin, height: sizes.touchMin, alignItems: 'center', justifyContent: 'center' },
-  stack: { gap: space[2] },
-  discPress: { minHeight: 72, alignItems: 'center', gap: space[2] },
-  disc: { borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  initial: { fontSize: 30, lineHeight: 52, fontFamily: face.semibold },
-  discCopy: { flex: 1, minWidth: 0 },
-  confirm: { gap: space[2], paddingTop: space[3], marginTop: space[2], borderTopWidth: 1, borderTopColor: '#E8E0D5' },
-  transition: { alignItems: 'center', justifyContent: 'center' },
-  transitionDisc: { maxWidth: '80%', alignItems: 'center' },
+  place: { position: 'absolute', left: space[4], right: space[4], maxWidth: 440, gap: space[2] },
+  row: { minHeight: 80, borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[2], alignItems: 'center', gap: space[3] },
+  face: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center' },
+  panel: { borderRadius: radius.xl, padding: space[5], gap: space[3] },
+  turn: { alignItems: 'center', justifyContent: 'center', gap: space[4], padding: space[6] },
 });

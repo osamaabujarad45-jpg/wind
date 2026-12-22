@@ -19,6 +19,7 @@ import type { OfflineSummary } from '../offline-summary';
 import { ThemeProvider, useTheme } from '../theme-context';
 import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
+import { ProfileDock } from '../profile-dock';
 
 SplashScreen.preventAutoHideAsync();
 // Native builds embed the heading fonts (expo-font plugin in app.json); the web loads them separately.
@@ -33,7 +34,7 @@ export default function RootLayout() {
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
     <ThemedStatusBar />
-    <DriverWorkProvider><Routes /></DriverWorkProvider>
+    <DriverWorkProvider><Routes /><ProfileDock /></DriverWorkProvider>
     <IntroOverlay />
   </ThemeProvider></SessionProvider>;
 }

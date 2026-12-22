@@ -139,7 +139,6 @@ export default function Profiles() {
         <Avatar name={me.user.name} size={52} />
         <Txt variant="display" header style={{ flex: 1 }}>{isolate(me.user.name)}</Txt>
       </Row>}
-      <ProfileDiscs profile={profile} name={me?.user.name ?? ''} c={c} current={profile.mode} selected={confirm ?? undefined} onSelect={mode => { void select(mode); }} />
       {primary !== 'update' && switchUpdate}
       {!noticeRef && profile.updates?.ref && <ListGroup bare><ListRow icon="notifications-outline"
         label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })} disabled={busy}
@@ -187,21 +186,4 @@ export default function Profiles() {
       {!!notice && <View accessibilityLiveRegion="polite"><Txt>{notice}</Txt></View>}
     </Screen>
   </KeyboardAvoidingView>;
-}
-
-/** The page keeps the same thumb-sized profile choices visible before the settings rows. */
-function ProfileDiscs({ profile, name, c, current, selected, onSelect }: {
-  profile: NonNullable<ReturnType<typeof useSession>['me']>['accountProfile']; name: string; c: ReturnType<typeof useCopy>['c'];
-  current: AccountMode; selected?: AccountMode; onSelect: (mode: AccountMode) => void;
-}) {
-  if (!profile) return null;
-  const choices: { mode: AccountMode; label: string; state?: string }[] = [{ mode: 'personal', label: name }];
-  if (profile.captain) choices.push({ mode: 'captain', label: c.profileCaptain,
-    state: profile.captain.state === 'approved' ? profile.captainOnline ? c.captainOnline : c.captainOffline : captainStateLabel(c, profile.captain.state) });
-  if (profile.shop) choices.push({ mode: 'shop', label: profile.shop.name,
-    state: shopStateLabel(c, profile.shop.state) ?? (profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined) });
-  return <Row style={{ flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-    {choices.map(choice => <Button key={choice.mode} title={`${choice.label}${choice.state ? ` · ${choice.state}` : ''}`} size="lg"
-      variant={choice.mode === (selected ?? current) ? 'primary' : 'outline'} onPress={() => onSelect(choice.mode)} />)}
-  </Row>;
 }

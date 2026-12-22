@@ -1,10 +1,10 @@
 // The switcher's entry points and row states (FLOWS-2026-11-26 §2.2). Everything here renders only when the server sends
 // account profiles, so a single-profile build looks as before.
+import { useCallback, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import type { Copy } from './copy';
-import type { CaptainProfileState, ProfilePreview } from './model';
-import { useCallback, useRef, useState } from 'react';
+import type { AccountMode, CaptainProfileState, ProfilePreview } from './model';
 import { useSession } from './session';
 import { useTheme } from './theme-context';
 import { fill, IconButton, useCopy } from './ui';
@@ -56,7 +56,7 @@ export function useProfileSwitch() {
   const { c, err } = useCopy();
   const [confirm, setConfirm] = useState<AccountMode | null>(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<AccountMode | null>(null);
   const [done, setDone] = useState<AccountMode | null>(null);
   const sending = useRef(false);
 
@@ -73,7 +73,7 @@ export function useProfileSwitch() {
     if (profile.mode === 'captain' && profile.captainOnline && !agreed) { setConfirm(mode); return false; }
     if (profile.mode === 'shop' && (profile.shopOrdersOpen ?? 0) > 0 && !agreed) { setConfirm(mode); return false; }
     sending.current = true;
-    setBusy(true);
+    setPending(mode);
     setConfirm(null);
     try {
       await switchMode(mode);
@@ -84,11 +84,11 @@ export function useProfileSwitch() {
       return false;
     } finally {
       sending.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }, [c, err, me?.accountProfile, switchMode]);
 
-  return { select, confirm, setConfirm, error, busy, done, setDone, profile: me?.accountProfile };
+  const clearError = useCallback(() => setError(''), []);
+  /** `pending`: the profile the server is being asked for. `done`: the one it just gave. */
+  return { select, confirm, setConfirm, error, clearError, pending, busy: !!pending, done, setDone, profile: me?.accountProfile };
 }
-
-export type AccountMode = import('./model').AccountMode;

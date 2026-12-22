@@ -1,7 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
-  type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
+  type ColorValue, type GestureResponderEvent, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Art, type ArtName } from './art';
@@ -16,6 +16,7 @@ import { formatMoney } from './format-money';
 import { activeMarket } from './market-pack';
 import { resolveMarketPaymentRails } from './payment-rails';
 import { ApiError, errorCode } from './api';
+import { profileDock, releaseDock } from './profile-dock-state';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
 import { face, journeyState, motion as themeMotion, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
@@ -844,14 +845,31 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 
 // ---------- tabs ----------
 
+/** A held tab: no text selection, no callout, no browser scroll while the finger slides up to a profile. */
+const webHold = Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none', WebkitTouchCallout: 'none' } as unknown as ViewStyle : undefined;
+
 // Docked bar (Uber/Careem pattern): compact, label under icon, a lime pill marks the current tab.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
-export function TabBar({ state, descriptors, navigation, onAccountLongPress }: BottomTabBarProps & { onAccountLongPress?: () => void }) {
+export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, language, rtl, c } = useCopy();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  const longPress = useRef(false);
+  const dockable = !!useSession().me?.accountProfile;
+  const accountTab = useRef<View>(null), taken = useRef(false), down = useRef(false);
+  // The hold belongs to the account tab. The row around it takes the finger over from the press at its first move, so one touch
+  // can go from the tab up to a profile; `touchAction` keeps the browser from reading the slide as a scroll.
+  const slide = {
+    onMoveShouldSetResponderCapture: () => profileDock.get().phase === 'held' && (taken.current = true),
+    onResponderTerminationRequest: () => false,
+    onResponderMove: (event: GestureResponderEvent) => { if (event.nativeEvent.touches.length > 1) profileDock.cancel(); else profileDock.move(event.nativeEvent.pageY); },
+    onResponderRelease: () => { down.current = false; releaseDock(); }, onResponderTerminate: () => { down.current = false; profileDock.cancel(); },
+  };
+  const holdDock = (event: GestureResponderEvent) => {
+    const y = event.nativeEvent.pageY;
+    haptic.success();
+    accountTab.current?.measureInWindow((_x, top) => { if (down.current && Number.isFinite(y)) profileDock.hold(top, y); else profileDock.open(top); });
+  };
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
@@ -864,18 +882,17 @@ export function TabBar({ state, descriptors, navigation, onAccountLongPress }: B
       const focused = state.index === index, here = route.key === marked;
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
-      const account = route.name === 'account';
-      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
-        accessibilityActions={account ? [{ name: 'longpress', label: c.profileSwitch }] : undefined}
-        onAccessibilityAction={account ? event => { if (event.nativeEvent.actionName === 'longpress') onAccountLongPress?.(); } : undefined}
-        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (account) longPress.current = false; if (!isKeyboardFocus()) setFocusedKey(null); }}
-        onLongPress={account && onAccountLongPress ? () => { longPress.current = true; haptic.tap(); onAccountLongPress(); } : undefined} delayLongPress={280}
-        onPressOut={() => { if (account) setTimeout(() => { longPress.current = false; }, 0); }}
+      const account = route.name === 'account', holds = account && dockable;
+      const tab = <Pressable key={route.key} ref={account ? accountTab : undefined} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
+        accessibilityActions={holds ? [{ name: 'longpress', label: c.profileSwitch }] : undefined}
+        onAccessibilityAction={holds ? event => { if (event.nativeEvent.actionName === 'longpress') router.push('/profiles'); } : undefined}
+        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)}
+        onPressIn={() => { taken.current = false; down.current = true; if (!isKeyboardFocus()) setFocusedKey(null); }} delayLongPress={260}
+        onLongPress={holds ? holdDock : undefined} onPressOut={() => { if (taken.current) return; down.current = false; if (holds) releaseDock(); }}
         onPress={() => {
-          if (account && longPress.current) return;
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
-        }} style={[webNoOutline, styles.barItem, focusedKey === route.key && focusRing(colors.focus)]}>
+        }} style={[webNoOutline, styles.barItem, holds && webHold, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
           {account ? <ProfileMark /> : options.tabBarIcon?.({ focused, color, size: 21 })}
@@ -883,6 +900,7 @@ export function TabBar({ state, descriptors, navigation, onAccountLongPress }: B
         </View>
         <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
       </Pressable>;
+      return holds ? <View key={route.key} style={{ flex: 1 }} {...slide}>{tab}</View> : tab;
     })}
   </View></SafeAreaView>;
 }
