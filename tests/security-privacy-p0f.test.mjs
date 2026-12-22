@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -292,6 +292,22 @@ try {
   marked.exec('CREATE TABLE deletion_replay (id INTEGER)');
   marked.close();
   await assert.rejects(boot());
+
+  // A link in place of the ledger is refused, the file it leads to is untouched, and the account stays.
+  if (process.platform !== 'win32') {
+    const linked = await call('/auth/register', { body: { phone: '0599560007', name: 'Linked', password: 'secret1' } });
+    const kept = join(dir, 'kept-ledger'), target = join(dir, 'target');
+    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched', { mode: 0o644 });
+    for (const link of [symlinkSync, linkSync]) {
+      link(target, ledgerPath);
+      await call('/me/delete', { token: linked.token, body: { password: 'secret1' }, expect: 500 });
+      rmSync(ledgerPath);
+    }
+    assert.equal(readFileSync(target, 'utf8'), 'untouched');
+    assert.equal(statSync(target).mode & 0o777, 0o644);
+    assert.equal((await call('/me', { token: linked.token })).user.id, linked.user.id);
+    renameSync(kept, ledgerPath);
+  }
 
   // A deletion that fails at the commit is taken back in the ledger, so no later restore erases the account.
   const stays = await call('/auth/register', { body: { phone: '0599560006', name: 'Stays', password: 'secret1' } });

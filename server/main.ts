@@ -2202,8 +2202,11 @@ const deletionLedger = process.env.WIND_DELETION_LEDGER_PATH?.trim()
 type DeletionEntry = { userId: number; createdAt: number; reason: 'admin' | 'self' | 'recorded_later' | 'not_deleted' };
 function recordDeletion(entry: DeletionEntry) {
   if (!deletionLedger) return;
-  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, 0o600);
+  // The service user owns the folder: a link planted there must never lead a root-run command to another file.
+  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0), 0o600);
   try {
+    const file = fstatSync(fd);
+    if (!file.isFile() || file.nlink !== 1) throw new Error('The deletion ledger must be a plain file');
     if (process.platform !== 'win32') {
       fchmodSync(fd, 0o600);
       if (process.getuid?.() === 0) { // an operator's command run as root must not lock the service out of the file
