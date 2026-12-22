@@ -246,7 +246,7 @@ try {
   assert.equal(job.dropoffNote, '');
   assert.equal(job.customerName, '');
   await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
-  await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {}, expect: 409 });
+  assert.equal((await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} })).driverId, driver.user.id, 'a resend reads back the captain\'s own job');
   // A fix taken more than 15 s before this assignment never shows on this job; a fix inside
   // the grace window is covered positively in map.test and active-gps.mjs.
   assert.equal((await call('/location', { token: driver.token, body: { latitude: 31.9, longitude: 35.2, age: 20_000 } })).accepted, false);

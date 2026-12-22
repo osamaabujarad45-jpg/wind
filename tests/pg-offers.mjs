@@ -208,7 +208,8 @@ try {
   await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, {
     token: customer.token, body: { expectedPrice: cheapest }, expect: 409 });
 
-  // A direct captain accept and a customer offer accept still serialize to one winner.
+  // A direct captain accept and a customer offer accept still serialize to one assignment. The captain has the job either way,
+  // so their reply is always the job; the customer's is refused when the captain's own accept came first.
   const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, contact: otherRider.user.phone, quotedPrice: rec.price, requestId: randomUUID() } });
   await call(`/jobs/${raceOrder.id}/offer`, { token: rami.token, body: { price: rec.price } });
   const raceOffer = (await call(`/orders/${raceOrder.id}`, { token: otherRider.token })).offers.find(o => o.driverId === rami.user.id);
@@ -217,7 +218,11 @@ try {
     fetch(`${base}/orders/${raceOrder.id}/offers/${rami.user.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherRider.token}` },
       body: JSON.stringify({ expectedPrice: rec.price, expectedRevision: raceOffer.revision }) }),
   ]);
-  assert.deepEqual([direct.status, customerAccept.status].sort(), [200, 409]);
+  assert.equal(direct.status, 200);
+  assert.ok([200, 409].includes(customerAccept.status), String(customerAccept.status));
+  const wonBy = await persistence.one('SELECT driver_id, price, accepted_offer_revision FROM orders WHERE id = ?', raceOrder.id);
+  assert.deepEqual([wonBy.driver_id, wonBy.price], [rami.user.id, rec.price]);
+  assert.equal(wonBy.accepted_offer_revision, customerAccept.status === 200 ? raceOffer.revision : null, 'one accept wrote the assignment');
 
   // ---- the customer rates the driver and the price separately, once each ----
   promo = await advance(sami.token, promo);
