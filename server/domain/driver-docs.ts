@@ -48,14 +48,15 @@ const parseTs = (raw: unknown, fail: Fail) => {
  * renews it before that. A paper that was stopped, refused or never recorded has no date to warn about; Users shows it. */
 export async function papersEndingBy(db: Persistence, until: number): Promise<{ driverId: number; name: string; endsAt: number }[]> {
   if (db.backend !== 'sqlite') return [];
-  const vehiclePaper = (kind: string) => `(SELECT CASE WHEN outcome = 'approved' AND vehicle_revision = v.revision THEN expires_at END
+  const now = Date.now(); // a paper that starts later does not count yet, as in driverDocumentRefusal
+  const vehiclePaper = (kind: string) => `(SELECT CASE WHEN outcome = 'approved' AND valid_from <= ? AND vehicle_revision = v.revision THEN expires_at END
     FROM driver_doc_checks WHERE vehicle_id = v.id AND kind = '${kind}' ORDER BY id DESC LIMIT 1)`;
   const rows = await db.all(`SELECT * FROM (SELECT u.id, u.name, MIN(e.valid_until, v.valid_until,
-      (SELECT CASE WHEN outcome = 'approved' THEN expires_at END FROM driver_doc_checks WHERE driver_id = u.id AND kind = 'driver_license' ORDER BY id DESC LIMIT 1),
+      (SELECT CASE WHEN outcome = 'approved' AND valid_from <= ? THEN expires_at END FROM driver_doc_checks WHERE driver_id = u.id AND kind = 'driver_license' ORDER BY id DESC LIMIT 1),
       ${vehiclePaper('vehicle_registration')}, ${vehiclePaper('vehicle_inspection')}) AS ends_at
     FROM driver_doc_eligibility e JOIN users u ON u.id = e.driver_id JOIN driver_doc_vehicles v ON v.id = e.vehicle_id
     WHERE e.enrolled = 1 AND e.state <> 'suspended' AND v.state <> 'suspended' AND v.class = u.vehicle AND u.role = 'driver' AND u.status = 'active')
-    WHERE ends_at <= ? ORDER BY ends_at, id`, until);
+    WHERE ends_at <= ? ORDER BY ends_at, id`, now, now, now, until);
   return rows.map(r => ({ driverId: Number(r.id), name: String(r.name), endsAt: Number(r.ends_at) }));
 }
 

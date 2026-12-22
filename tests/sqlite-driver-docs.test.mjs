@@ -82,6 +82,8 @@ try {
   assert.equal((await ending())[0].endsAt, now + 12 * 86_400_000, 'the earliest paper decides, not the account date');
   await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: { ...validPayload, checks: validPayload.checks.map(c => ({ ...c, validFrom: now - 9_000, expiresAt: now - 1_000 })) } });
   assert.equal((await ending())[0].endsAt, now - 1_000, 'an ended paper stays listed until it is renewed');
+  await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: { ...validPayload, checks: validPayload.checks.map(c => ({ ...c, validFrom: now + 86_400_000 })) } });
+  assert.deepEqual(await ending(), [], 'a paper that starts tomorrow has not started, so it is not one that ends soon');
   await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: validPayload });
   assert.ok((await call('/jobs', { token: d2.token })).some(j => j.id === order1.id), 'verified captain sees open parcel');
 

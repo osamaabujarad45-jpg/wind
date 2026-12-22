@@ -306,7 +306,7 @@ function ReviewLink({ href, label, children }: { href: Href; label: string; chil
   if (Platform.OS === 'web') {
     return <Link href={href} accessibilityLabel={aloud(label)} style={[styles.reviewLink, styles.reviewWebLink, { textAlign: align }]}>{children}</Link>;
   }
-  return <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => router.push(href)} style={styles.reviewPress}>
+  return <Press accessibilityRole="link" accessibilityLabel={aloud(label)} onPress={() => router.push(href)} style={styles.reviewPress}>
     <Txt variant="label" style={styles.reviewLink}>{children}</Txt>
   </Press>;
 }
