@@ -11,21 +11,15 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Wind" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preload" href="/fonts/readex-pro-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/ReadexPro-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=mark4b" />
     <title>%WEB_TITLE%</title>
     <!-- The react-native-web reset keeps the mobile app layout full height. -->
     <style id="expo-reset">
-      /* Web uses two glyph subsets. The aliases match the native theme faces, while a single variable file is shared by
-         all weights through the browser cache. The Arabic subset is preloaded because it is the first screen language. */
-      @font-face { font-family: ReadexPro-Regular; src: url('/fonts/readex-pro-arabic.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+20AA; }
-      @font-face { font-family: ReadexPro-Regular; src: url('/fonts/readex-pro-latin.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AA, U+2190-2199, U+FEFF, U+FFFD; }
-      @font-face { font-family: ReadexPro-Medium; src: url('/fonts/readex-pro-arabic.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+20AA; }
-      @font-face { font-family: ReadexPro-Medium; src: url('/fonts/readex-pro-latin.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AA, U+2190-2199, U+FEFF, U+FFFD; }
-      @font-face { font-family: ReadexPro-SemiBold; src: url('/fonts/readex-pro-arabic.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+20AA; }
-      @font-face { font-family: ReadexPro-SemiBold; src: url('/fonts/readex-pro-latin.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AA, U+2190-2199, U+FEFF, U+FFFD; }
-      @font-face { font-family: ReadexPro-Bold; src: url('/fonts/readex-pro-arabic.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+20AA; }
-      @font-face { font-family: ReadexPro-Bold; src: url('/fonts/readex-pro-latin.woff2') format('woff2'); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AA, U+2190-2199, U+FEFF, U+FFFD; }
+      @font-face { font-family: ReadexPro-Regular; src: url('/fonts/ReadexPro-Regular.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-Medium; src: url('/fonts/ReadexPro-Medium.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-SemiBold; src: url('/fonts/ReadexPro-SemiBold.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-Bold; src: url('/fonts/ReadexPro-Bold.woff2') format('woff2'); font-display: swap; }
       :root {
         --sat: env(safe-area-inset-top, 0px);
         --sab: env(safe-area-inset-bottom, 0px);

@@ -3,7 +3,6 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import * as Font from 'expo-font';
 import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
@@ -21,14 +20,7 @@ import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
 
 SplashScreen.preventAutoHideAsync();
-// Native builds embed the heading fonts (expo-font plugin in app.json). Web fonts are declared by the HTML shell so
-// the first screen can preload one Arabic subset without importing four TTF files into the JavaScript graph.
-if (Platform.OS !== 'web') Font.loadAsync({
-  'ReadexPro-Regular': require('../../assets/fonts/ReadexPro-Regular.ttf'),
-  'ReadexPro-Medium': require('../../assets/fonts/ReadexPro-Medium.ttf'),
-  'ReadexPro-Bold': require('../../assets/fonts/ReadexPro-Bold.ttf'),
-  'ReadexPro-SemiBold': require('../../assets/fonts/ReadexPro-SemiBold.ttf'),
-}).catch(() => { /* headings fall back to the system font at regular weight: still the largest, darkest text on screen */ });
+// Native faces are embedded by expo-font. The web shell declares the same four families.
 
 export default function RootLayout() {
   useEffect(() => {
