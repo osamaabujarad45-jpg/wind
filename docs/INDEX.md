@@ -19,9 +19,9 @@ Start here to find the **single canonical file** for any question. Rules in [`AG
 - **`docs/design/SYSTEM.md` vs `docs/SYSTEM.md`:**
   - [`docs/design/SYSTEM.md`](design/SYSTEM.md) is the **canonical UI design system** (Wind 4 tokens, components, map contract, §7.5 screen-frame rules, accessibility, verification checklist).
   - [`docs/SYSTEM.md`](SYSTEM.md) is the **historical system requirements / licensing / delivery-plan document**. For live behaviour, check the SRS (`docs/requirements/`) and current code.
-- **3-line product vision vs parcel-only controlled pilot:**
+- **Three lines, all on (owner instruction, 23 December 2026):**
   - Wind is designed as **one app for three lines** (`ride`, `send`, `shop`; Arabic first, English second) — see `AGENTS.md` and `docs/design/SYSTEM.md`.
-  - The **selected controlled-pilot runtime scope** (owner decision C73, 17 Dec 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). Ride and shop remain excluded from the controlled pilot until a new owner decision authorizes a multi-line PostgreSQL cutover (`tasks/pilot-gap-register.md`).
+  - The owner asked for the full app with every line on. Production runs `WIND_ENABLED_SERVICES=parcel,ride,shop` on SQLite. This replaces decision C73 of 17 December 2026 (parcel only). What still needs PostgreSQL stays off and is listed in `tasks/pilot-gap-register.md`.
 - **Live origin & versioning (22 December 2026):**
   - Web/API origin: `https://20.217.202.98.sslip.io` (release `/opt/wind-releases/20261222200601`, `master` `2ab332b0`, PR #361, web `1.1.19`, SQLite `user_version=3`; fallback `/opt/wind-releases/20261222193113` at `38dc9ba2`).
   - Signed Android APK `1.1.19` `vc78` is published at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797959264000`); `wind-1.1.18-vc77.apk` is kept for rollback.
