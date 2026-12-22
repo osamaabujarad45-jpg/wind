@@ -66,6 +66,7 @@ try {
   const proposal = await move(booked);
   assert.deepEqual(proposal.pickupPoint, near);
   assert.deepEqual(proposal.pendingPickup.point, booked);
+  assert.equal((await move(booked)).pendingPickup.id, proposal.pendingPickup.id, 'a resend keeps the request the captain already has');
   assert.equal(proposal.pendingPickup.note, 'Side gate');
   const captainView = () => call(`/orders/${order.id}`, { token: driver.token });
   assert.deepEqual((await captainView()).pendingPickup, proposal.pendingPickup);

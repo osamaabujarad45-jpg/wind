@@ -224,6 +224,11 @@ try {
   order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, extend: true } });
   await err(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, extend: true } }, 409, 'already_extended');
   order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, decision: 'approve' } });
+  // The reply was lost and the customer taps again: the same order, one substitute, one record. Another answer stays refused.
+  const approvedAgain = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, decision: 'approve' } });
+  assert.deepEqual(approvedAgain.shop.lines, order.shop.lines);
+  await err(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, decision: 'decline' } }, 409, 'consent_closed');
+  assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CHANGE_APPROVED'", order.id)).n), 1);
   assert.equal(order.shop.state, 'preparing');
   assert.equal(order.shop.goodsCapAgorot, goodsCapFor(estimate, defaultSettings.shopAgreeLimit), 'approving a lower total never lowers the cap');
   order = await call(`/orders/${order.id}`, { token: owner.token });
@@ -234,6 +239,8 @@ try {
   assert.equal(order.shop.state, 'awaiting_approval');
   const pending = (await call(`/orders/${order.id}`, { token: customer.token })).shop.change;
   order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: pending.id, decision: 'decline' } });
+  assert.deepEqual((await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: pending.id, decision: 'decline' } })).shop.lines, order.shop.lines);
+  await err(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: pending.id, decision: 'approve' } }, 409, 'consent_closed');
   assert.equal(order.shop.state, 'preparing');
   assert.equal(order.shop.goodsAgorot, 1000 + 2000, 'the declined line came off');
 
@@ -390,7 +397,8 @@ try {
   await err(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } }, 409, 'insufficient_balance');
   const remit = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: cash.owedCents, requestId: randomUUID() } });
   await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
-  await err(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } }, 409, 'already_decided');
+  assert.equal((await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } })).status, 'confirmed', 'a resend reads back the saved answer');
+  await err(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } }, 409, 'already_decided');
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", order.id)).n), 1);
   if (persistence.backend === 'sqlite') {
     assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);

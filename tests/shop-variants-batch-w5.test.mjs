@@ -355,6 +355,12 @@ try {
   });
   assert.equal(afterPartial.shop.state, 'preparing');
   assert.equal(afterPartial.shop.goodsAgorot, 1500 + 2400);
+  // The same line-by-line answer again (lost reply) reads back the order; a different one stays closed.
+  const partialAgain = (milk, oil, expect = 200) => call(`/orders/${afterPartial.id}/shop/consent`, { token: buyer.token, expect,
+    body: { changeId: paused.shop.change.id, decision: 'partial', lineDecisions: { [String(lineMilk1.id)]: milk, [String(lineOil1.id)]: oil } } });
+  assert.deepEqual((await partialAgain('approve', 'decline')).shop.lines, afterPartial.shop.lines);
+  assert.equal((await partialAgain('approve', 'approve', 409)).error, 'consent_closed');
+  assert.equal((await partialAgain('decline', 'decline', 409)).error, 'consent_closed');
   assert.equal(afterPartial.shop.lines.find(l => l.id === lineOil1.id).removed, true);
   assert.equal(afterPartial.shop.lines.find(l => l.substituteFor === lineMilk1.id).itemId, milkAlt.id);
 
