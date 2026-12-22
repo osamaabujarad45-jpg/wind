@@ -270,6 +270,7 @@ const suites = [
   "map-cancel-ui-qa.test.mjs",
   "parcel-scope-gate.test.mjs",
   "sqlite-driver-docs.test.mjs",
+  "papers-expire-midshift.test.mjs",
   "captain-papers.test.mjs",
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",

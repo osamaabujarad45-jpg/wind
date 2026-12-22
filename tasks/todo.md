@@ -27,7 +27,7 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [ ] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip.
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
-- [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
+- [x] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs. Evidence: `tests/sqlite-driver-docs.test.mjs` (stopped papers), `tests/papers-expire-midshift.test.mjs` (papers that run out during a shift, reassignment, hand-back, renewal, simultaneous claims and a stop racing an accept), `tests/cancel-race.test.mjs` (cancellation). In production only enrolled captains are checked until the owner sets `WIND_SQLITE_DRIVER_DOCS=required`.
 - [ ] **P0 C** — Capture installed-client fixtures and verify restart, uncertain writes, actor changes and one durable outcome for every supported action.
 - [ ] **P0 E** — Reconcile price, proof, missing pieces, returns, disputed collections and corrections with zero unexplained agorot.
 - [ ] **P0 F** — Prove privileged access, privacy, safety hold, escalation, deletion and owner-only financial control.
