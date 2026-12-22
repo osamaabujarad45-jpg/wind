@@ -35,6 +35,7 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
+import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -2112,6 +2113,7 @@ const placeCodeSharesExist = async () => persistence.backend === 'postgres'
 // Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
 async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
   if (await shopTables(persistence)) {
+    await deleteShopMedia(persistence, userId);
     // Customers keep the shop's name on their past orders. Its phone and licence go, and shopOwnerActive() hides it everywhere else.
     await run("UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE owner_user_id = ?", Date.now(), userId);
     // Each order copied the shop's phone as its pickup contact. Empty, not NULL: NULL falls back to the customer's own number.
@@ -6588,6 +6590,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   let status = 200, payload: unknown;
   const correlationId = randomUUID();
   try {
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
+      if (serveMedia(url.pathname, req, res)) return;
+      res.writeHead(404).end(); return;
+    }
     await persistence.scope(async () => {
     if (draining) fail(503, 'unavailable');
     if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
@@ -6608,11 +6614,13 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
     const hasBody = req.method === 'POST' || req.method === 'PATCH';
+    const rawMediaUpload = req.method === 'POST' && url.pathname === '/api/merchant/photos';
     let user = !match.isPublic ? (await authenticate(req)) ?? fail(401, 'unauthorized') : null;
     // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
     const perAddress = publicAuthLimits[url.pathname];
     if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
-    const body = hasBody ? await readBody(req) : {};
+    // Photo uploads are the sole raw-byte API. The media domain applies its own 700 KB stream cap and image parser.
+    const body = hasBody && !rawMediaUpload ? await readBody(req) : {};
     if (hasBody) {
       user = await authenticate(req); // a slow body cannot retain authority revoked while it was uploading
       if (!match.isPublic && !user) fail(401, 'unauthorized');
