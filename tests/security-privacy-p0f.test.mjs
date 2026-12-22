@@ -4,10 +4,12 @@
 // S-10 (Caddyfile header hygiene), S-11b (session idle check in native-push/presence), S-13 (LIKE escape, Entra hash,
 // phone recovery limits, ops LIMIT), and S-14 (deep-link allowlist).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { defaultSettings, quote } from '../src/model.ts';
 import { isPublicIp, assertPublicHost } from '../server/domain/ssrf-guard.ts';
 import { resolveSharedLink, LinkError } from '../server/domain/place-link.ts';
@@ -203,6 +205,7 @@ try {
   await call(`/admin/driver-docs/${captains[0].user.id}`, { token: admin.token, body: papers('P0F-CAR-1') });
   await call(`/admin/driver-docs/${captains[1].user.id}`, { token: admin.token, body: papers('P0F-CAR-1'), expect: 409 });
   await call('/me/delete', { token: captains[0].token, body: { password: 'secret1' } });
+  await call(`/admin/driver-docs/${captains[0].user.id}`, { token: admin.token, body: papers('P0F-CAR-9'), expect: 404 });
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM driver_doc_vehicles WHERE plate = 'P0F-CAR-1'").get().n, 0, 'plate erased on deletion');
   await call(`/admin/driver-docs/${captains[1].user.id}`, { token: admin.token, body: papers('P0F-CAR-1') });
 
@@ -231,6 +234,30 @@ try {
 
   const ledgerLines = readFileSync(ledgerPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(ledgerLines.length, 2);
+
+  // A backup from before the deletions brings everything back; the restore replays the ledger with the script's own code.
+  const copy = join(dir, 'before-deletion.db');
+  db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`);
+  const old = new DatabaseSync(copy);
+  old.prepare("UPDATE users SET phone = ?, status = 'active' WHERE id = ?").run('0599560002', customer.user.id);
+  old.prepare("UPDATE driver_doc_vehicles SET plate = 'P0F-OLD' WHERE id = (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)").run(captains[0].user.id);
+  old.prepare(`INSERT INTO merchants (id, owner_user_id, name, category, city, lat, lng, phone, status, min_order_agorot, delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes, licence_no, licence_expires_at, created_at, updated_at)
+    VALUES (1, ?, 'Old Shop', 'grocery', 'ramallah', 31.9, 35.2, '0599560002', 'active', 0, 0, 0, 0, 20, 'TL-1', 9, 1, 1)`).run(customer.user.id);
+  old.prepare(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, goods_estimate_agorot, goods_cap_agorot, delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code)
+    VALUES (?, 1, 1, 1, 1, 0, 0, 0, '1234')`).run(order.id);
+  old.prepare("UPDATE orders SET pickup_contact = '0599560002' WHERE id = ?").run(order.id);
+  old.close();
+  const restore = read('../infra/vm-israel/restore.sh');
+  const emailJs = /EMAIL_RECORDS_JS='([\s\S]*?)'\n/.exec(restore)[1];
+  const replay = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
+  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const restored = new DatabaseSync(copy, { readOnly: true });
+  assert.equal(restored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
+  assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM driver_doc_vehicles WHERE plate = 'P0F-OLD'").get().n, 0);
+  assert.deepEqual({ ...restored.prepare('SELECT status, phone, licence_no FROM merchants WHERE id = 1').get() }, { status: 'paused', phone: null, licence_no: '—' });
+  assert.equal(restored.prepare('SELECT pickup_contact FROM orders WHERE id = ?').get(order.id).pickup_contact, '');
+  assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM push_outbox').get().n, 0);
+  restored.close();
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');

@@ -293,6 +293,9 @@ try {
   await err('/orders', order, 409, 'shop_paused');
   assert.deepEqual({ ...db.prepare('SELECT status, name, phone, licence_no FROM merchants WHERE id = ?').get(merchant.id) },
     { status: 'paused', name: 'Corner Grocery', phone: null, licence_no: '—' }, 'past orders keep the shop name; its phone and licence go');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM orders WHERE service = 'shop' AND pickup_contact <> ''").get().n, 0, 'the shop phone goes from the orders it received');
+  await err(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active' } }, 404, 'not_found');
+  assert.ok((await call('/admin/merchants', { token: admin.token })).merchants.some(m => m.id === merchant.id), 'admin still sees its history');
 
   console.log('Shop rules: change evaluator, hours, typed reject, accept timer and extension, free cancel window, consent timeout below minimum, no-captain flag and T21 exclusion, cash cap with goods, captain cannot cancel, hold and return to the shop, captain trip pay, fault and unsellable credit, PAY-09 pause and review, licence pause passed');
 } finally {

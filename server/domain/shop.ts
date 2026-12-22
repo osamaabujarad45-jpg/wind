@@ -1488,6 +1488,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     need(user, 'admin'); await available();
     needStaff(await staffActor(db, user as never), fail);
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
+    if (await db.one("SELECT 1 FROM users WHERE id = ? AND phone LIKE 'deleted-%'", m.owner_user_id)) fail(404, 'not_found'); // nobody is left to run it
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
     const now = Date.now();
     const status = body.status === undefined ? m.status : ['active', 'paused'].includes(body.status) ? body.status : fail(400, 'invalid_input');
@@ -1504,7 +1505,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.licenceNo !== undefined) updates.push(['licence_no', text(body.licenceNo, 60)]);
     for (const [column, value] of updates) await db.run(`UPDATE merchants SET ${column} = ? WHERE id = ?`, value as string | number, m.id);
     await db.run('UPDATE merchants SET updated_at = ? WHERE id = ?', now, m.id);
-    await audit(user.id, null, m.status === 'pending' && status === 'active' ? 'MERCHANT_APPROVED' : 'MERCHANT_UPDATED', { merchantId: Number(m.id), changes: Object.fromEntries(updates) });
+    await audit(user.id, null, m.status === 'pending' && status === 'active' ? 'MERCHANT_APPROVED' : 'MERCHANT_UPDATED', { merchantId: Number(m.id), changes: Object.fromEntries(updates.map(([column, value]) => [column, column === 'licence_no' ? 'changed' : value])) }); // the log outlives the account
     if (m.status === 'pending' && status === 'active') await push([m.owner_user_id], 'approved', 0, '/merchant');
     return { ...(await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true)), ...(await statement(Number(m.id))) };
   }));

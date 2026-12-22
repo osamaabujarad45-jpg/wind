@@ -72,6 +72,21 @@ try {
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM place_code_shares WHERE owner_user_id = ?', customer.user.id)).n), 0);
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', customer.user.id, customer.user.id)).n), 0);
 
+  assert.deepEqual({ ...await persistence.one('SELECT status, phone, licence_no FROM merchants WHERE owner_user_id = ?', customer.user.id) }, { status: 'paused', phone: null, licence_no: '—' });
+
+  // 4. A deleted captain's plate is erased, unless another captain still drives that vehicle.
+  const leaving = await call('/auth/register', { body: { phone: '0599640004', name: 'Leaving V64', password: 'synthetic-v64-password', role: 'driver', vehicle: 'car' } });
+  const vehicle = async (plate, ...drivers) => {
+    const { id } = await persistence.one(`INSERT INTO vehicles (plate, class, state, seats, usable_grams, usable_cm3, length_mm, width_mm, height_mm, max_pieces, equipment, valid_until, reviewer_id, evidence_ref, reason, updated_at)
+      VALUES (?, 'car', 'approved', 4, 1, 1, 1, 1, 1, 1, '[]'::jsonb, ?, ?, 'DOC-V64', 'Synthetic vehicle', 1) RETURNING id`, plate, Date.now() + 86_400_000, admin.user.id);
+    for (const d of drivers) await persistence.run("INSERT INTO driver_vehicles (driver_id, vehicle_id, reviewer_id, reason, created_at) VALUES (?, ?, ?, 'Synthetic link', 1)", d.user.id, id, admin.user.id);
+    return async () => (await persistence.one('SELECT plate, state FROM vehicles WHERE id = ?', id));
+  };
+  const own = await vehicle('V64-OWN', leaving), shared = await vehicle('V64-SHARED', leaving, driver);
+  await call('/me/delete', { token: leaving.token, body: { password: 'synthetic-v64-password' } });
+  assert.match((await own()).plate, /^deleted-/);
+  assert.deepEqual({ ...await shared() }, { plate: 'V64-SHARED', state: 'approved' });
+
   console.log('PG v64 migration: merchant_kds_state and user_pair_blocks CRUD, place_code_shares and account erasure passed');
 } finally {
   await shutdown();

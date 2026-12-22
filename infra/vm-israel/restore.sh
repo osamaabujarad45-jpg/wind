@@ -252,6 +252,7 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" 
   const before = { users: count('users'), orders: count('orders'), cash: count('cash_entries') }; // a file that is not a Wind database throws here
   $EMAIL_RECORDS_JS
   db.exec('BEGIN; DELETE FROM sessions; DELETE FROM push_subscriptions; DELETE FROM native_push_tokens');
+  if (hasTable('push_outbox')) db.exec('DELETE FROM push_outbox');
   if (hasTable('email_codes')) db.exec('DELETE FROM email_codes');
   if (hasTable('firebase_resets')) db.exec('DELETE FROM firebase_resets');
   if (hasTable('firebase_email_attempts')) db.prepare(
@@ -274,6 +275,11 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" 
         if (hasTable('hidden_recipients')) db.prepare('DELETE FROM hidden_recipients WHERE user_id = ?').run(entry.userId);
         if (hasTable('driver_locations')) db.prepare('DELETE FROM driver_locations WHERE driver_id = ?').run(entry.userId);
         if (hasTable('recovery_email_proofs')) db.prepare('DELETE FROM recovery_email_proofs WHERE user_id = ?').run(entry.userId);
+        if (hasTable('driver_doc_vehicles')) db.prepare(\"UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended' WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)\").run(entry.userId);
+        if (hasTable('merchants')) {
+          db.prepare(\"UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)\").run(entry.userId);
+          db.prepare(\"UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—' WHERE owner_user_id = ?\").run(entry.userId);
+        }
         if (res.changes) tombstonesReplayed++;
       }
     }
