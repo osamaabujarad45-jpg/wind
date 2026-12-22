@@ -13,7 +13,7 @@ process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
 process.env.WIND_PUSH_SUBJECT = 'mailto:owner-alerts@example.invalid';
 process.env.WIND_ALERT_USER_ID = '2'; // the second account registered below
-const { shutdown, server, db, promote, sqliteOutbox, remindOpenIncidents } = await import('../server/main.ts');
+const { shutdown, server, db, promote, sqliteOutbox, remindOpenIncidents, alertAccountProblem } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const realFetch = globalThis.fetch;
@@ -36,13 +36,21 @@ try {
   await register('0599580001', 'Admin');
   await promote('0599580001');
   const admin = await call('/auth/login', { body: { phone: '0599580001', password: 'secret1' } });
+  assert.match(await alertAccountProblem(), /does not exist/);
   const owner = await register('0599580002', 'Owner phone');
   assert.equal(owner.user.id, 2);
   const customer = await register('0599580003', 'Rana');
   const driver = await register('0599580004', 'Omar', { role: 'driver', vehicle: 'van' });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
+  assert.match(await alertAccountProblem(), /notifications/);
   for (const [who, name] of [[admin, 'admin'], [owner, 'owner']])
     await call('/push/subscribe', { token: who.token, body: { endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, ...keys() } });
+  assert.equal(await alertAccountProblem(), null);
+  for (const [set, back, says] of [["role = 'admin'", "role = 'customer'", /administrator/], ["status = 'blocked'", "status = 'active'", /not active/]]) {
+    db.exec(`UPDATE users SET ${set} WHERE id = 2`);
+    assert.match(await alertAccountProblem(), says);
+    db.exec(`UPDATE users SET ${back} WHERE id = 2`);
+  }
   const body = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599580003', detail: 'Box' };
   const order = await call('/orders', { token: customer.token, body: { ...body, quotedPrice: quote(defaultSettings, body) } });

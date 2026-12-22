@@ -2881,6 +2881,17 @@ export async function alertMissedBackup(now = Date.now()) {
   if (sent) await flushPush();
   return sent;
 }
+/** A duty account that cannot be alerted fails in silence, so the log says so at start and every hour. The server still runs: a missed alert is not an outage. */
+export async function alertAccountProblem() {
+  if (alertUserId === null) return null;
+  const account = await one('SELECT role, status FROM users WHERE id = ?', alertUserId);
+  const problem = !account ? 'does not exist' : account.role === 'admin' ? 'is an administrator, who gets no push' : account.status !== 'active' ? 'is not active'
+    : !await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', alertUserId)
+      && !(await nativePushAvailable(persistence) && await one('SELECT 1 FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', alertUserId))
+      ? 'has no phone or browser with notifications on' : null;
+  if (problem) console.error(`Wind API: WIND_ALERT_USER_ID ${alertUserId} ${problem}; nobody is alerted to safety reports`);
+  return problem;
+}
 /** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
 export async function remindOpenIncidents(now = Date.now()) {
   const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
@@ -7011,7 +7022,8 @@ if (import.meta.main) {
     const erased = await persistence.scope(replayDeletions);
     if (erased) console.log(`Restored backup: ${erased} deleted accounts erased again`);
     (await pruneExpired());
-    const maintenance = async () => { (await pruneExpired()); (await alertMissedBackup()); };
+    await persistence.scope(alertAccountProblem);
+    const maintenance = async () => { (await pruneExpired()); (await alertMissedBackup()); await alertAccountProblem(); };
     // Five minutes after start too, so a restart does not wait an hour to notice a stale backup (and a stale alert allowance is
     // cleared before the next outage; Haiku PR #103 recheck 5). An install's dry run is stopped within about four minutes (60 tries
     // of a 3 s probe and 1 s pause), so it never gets here; even if it did, its database copy has every push target removed.
