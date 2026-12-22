@@ -207,6 +207,7 @@ function orderExceptions(db, hasShop, toMs) {
 export function reconcileShift(dbPath, fromMs, toMs, drawerDeltaCents = null) {
   const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
   try {
+    db.exec('BEGIN'); // one snapshot: an order finished or refunded while this runs cannot look half written. Closing the connection ends it.
     const shopTables = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('shop_orders', 'shop_ledger')").get().n;
     if (shopTables === 1) throw new Error('Only one of shop_orders and shop_ledger exists');
     const hasShop = shopTables === 2;
