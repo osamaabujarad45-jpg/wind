@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Image, KeyboardAvoidingView, Platform, TextInput, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Image, KeyboardAvoidingView, Platform, TextInput, useWindowDimensions, View } from 'react-native';
 import { router, useIsFocused } from 'expo-router';
 import { api, errorCode, privacyUrl, SUPPORT_URL, TERMS_URL } from '../api';
 import { isValidPhone, normalizeEmail, normalizePhone, vehicles, type Vehicle } from '../model';
@@ -227,6 +227,12 @@ export default function Auth() {
 
   const authBlocked = blocked && !!error && !!SUPPORT_URL;
   const supportUrl = SUPPORT_URL;
+  // Android Back returns to sign-in from sign-up or a reset, as the on-screen link does, instead of closing Wind. A running request keeps the screen.
+  useEffect(() => {
+    if (!focused || mode === 'in') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { changeMode('in'); return true; });
+    return () => sub.remove();
+  });
   const submitButton = <Button title={mode === 'in' ? c.signIn : c.createAccount} onPress={submit}
     size="lg" variant={authBlocked ? 'outline' : 'primary'} loading={busy} disabled={!!upMissing} reason={upMissing ? err(upMissing) : undefined} />;
   const supportButton = supportUrl && <Button title={c.support} icon="mail-outline" onPress={() => openLink(supportUrl)} />;
