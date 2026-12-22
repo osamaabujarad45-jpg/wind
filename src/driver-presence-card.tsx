@@ -11,6 +11,7 @@ import { Button, type IconName, Reason, Row, Txt, useCopy } from './ui';
 import { Banner, Note } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
 import { space } from './theme';
+import { backgroundLocationEnabled } from './background-location';
 
 // The server accepts only consentVersion 1; the consent text in copy.ts is version 1.
 export const PRESENCE_CONSENT_VERSION = 1;
@@ -62,6 +63,7 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
   const showDisconnect = state === 'online' || state === 'stale' || state === 'reconnecting' || state === 'busy' || state === 'starting';
   const connectHeld = waiting || !!blocker || startDisabled;
   const connectReason = waiting ? c.presence_reason_pending : blocker ? c[blocker] : startDisabled ? startReason : undefined;
+  const showBackgroundConsent = Platform.OS === 'web' || backgroundLocationEnabled();
 
   const status = <View accessibilityLiveRegion="polite">
     <Row gap={space[2]}>
@@ -81,8 +83,10 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
     <Txt variant="body">{c.presence_consent_job_body}</Txt>
     <Txt variant="label" style={styles.gap}>{c.presence_consent_permission_h}</Txt>
     <Txt variant="body">{c.presence_consent_foreground}</Txt>
-    <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
-    <Txt variant="body">{c.presence_consent_background}</Txt>
+    {showBackgroundConsent && <>
+      <Txt variant="label" style={styles.gap}>{c.presence_consent_background_h}</Txt>
+      <Txt variant="body">{c.presence_consent_background}</Txt>
+    </>}
     <View style={styles.actions}>
       <Button title={c.presence_consent_agree} icon="checkmark-circle-outline" disabled={connectHeld || state !== 'offline'}
         reason={connectReason} onPress={() => { onConsentOpenChange(false); onConsentAndEnable(); }} />

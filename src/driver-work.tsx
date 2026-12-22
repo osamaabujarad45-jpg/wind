@@ -63,6 +63,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const webReceipt = useRef<{ actor: number; orderId: number; session: number; receipt: TrackingReceipt } | null>(null);
   const [trackingResult, setTrackingResult] = useState<{ actor: number; orderId: number; value: Exclude<Tracking, 'idle'>;
     diagnostics?: DriverLocationDiagnostics; revision?: number; session?: number }>();
+  const [trackingRetry, setTrackingRetry] = useState(0);
   const [presenceResult,setPresenceResult]=useState<{actor:number|null;revision:number;state:PresenceState|'permission_denied'}>();
   const [bgResult, setBgResult] = useState<{ actor: number | null; granted: boolean } | null>(null);
   const [presenceError,setPresenceError]=useState<string|ApiError>();
@@ -170,7 +171,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       if (!current()) return false;
       enabled = await refreshServices();
     }
-    return current() && enabled;
+    const ready = current() && enabled;
+    if (ready) setTrackingRetry(value => value + 1);
+    return ready;
   }, [actor, foreground, permission, refreshServices, requestPermission]);
   // The caller must show its own explanation before invoking this optional OS prompt.
   const requestBackgroundPermission=useCallback(async()=>{
@@ -410,7 +413,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const status = () => {
       const session = apiSessionRevision();
       return Promise.all([backgroundLocationState(),
-        backgroundLocationDiagnostics(actor, nativeOrderId).catch(() => driverLocationDiagnostics(null, null, null, Platform.OS))]).then(([value, diagnostics]) => {
+        backgroundLocationDiagnostics(actor, nativeOrderId).catch(() => driverLocationDiagnostics(null, null, null, Platform.OS, backgroundLocationEnabled()))]).then(([value, diagnostics]) => {
         // The poll runs every three seconds: keep the same object while nothing changed, so consumers do not re-render for nothing.
         if (!cancelled && actorRef.current === actor && apiSessionRevision() === session) setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === value
           && previous.revision === lifecycle.revision && previous.session === session && sameDiagnostics(previous.diagnostics, diagnostics)
@@ -421,26 +424,36 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     if (!backgroundLocationEnabled()) {
       let stopped = false, failed = false;
       let subscription: Location.LocationSubscription | undefined;
-      const stop = () => { stopped = true; cancelled = true; subscription?.remove(); void stopBackgroundLocation().catch(() => {}); };
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const publishOff = () => setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off'
+        ? previous : { actor, orderId: nativeOrderId, value: 'off', revision: lifecycle.revision, session: apiSessionRevision() });
       const setOff = () => {
         if (stopped) return;
+        stopped = true;
+        cancelled = true;
         failed = true;
-        setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off'
-          ? previous : { actor, orderId: nativeOrderId, value: 'off', revision: lifecycle.revision, session: apiSessionRevision() });
+        if (timer) clearInterval(timer);
+        subscription?.remove();
+        void stopBackgroundLocation().catch(() => {});
+        publishOff();
       };
       void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
-        () => !stopped && !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision, language).then(async () => {
+        () => !stopped && !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision, language).then(async armed => {
         if (stopped || cancelled) return;
+        if (!armed) { setOff(); return; }
         await status();
         if (stopped || cancelled) return;
-        subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0 }, fix => {
+        subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0, mayShowUserSettingsDialog: false }, fix => {
           if (stopped || cancelled) return;
-          void deliverForegroundDriverFix(fix).then(status).catch(setOff);
+          void deliverForegroundDriverFix(fix).then(async () => {
+            await status();
+            if (!stopped && (await backgroundLocationState()) === 'off') setOff();
+          }).catch(() => {});
         }, setOff);
         if (stopped || cancelled) subscription.remove();
       }).catch(setOff);
-      const timer = setInterval(() => { if (!failed) void status(); }, 3_000);
-      return () => { clearInterval(timer); stop(); };
+      timer = setInterval(() => { if (!failed) void status(); }, 3_000);
+      return () => { cancelled = true; stopped = true; if (timer) clearInterval(timer); subscription?.remove(); void stopBackgroundLocation().catch(() => {}); };
     }
     void Location.getBackgroundPermissionsAsync().then(p => {
       if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
@@ -453,12 +466,13 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     });
     const timer = setInterval(status, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language]);
+  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language,
+    backgroundLocationEnabled() ? 0 : trackingRetry]);
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
   const hasOrder = !!order;
-  const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS), [hasOrder]);
+  const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS, backgroundLocationEnabled()), [hasOrder]);
   const diagnostics = trackingResult?.actor === actor && trackingResult.orderId === order?.id && trackingResult.revision === lifecycle.revision
     && trackingResult.session === apiSessionRevision() && foreground && permission?.granted && servicesEnabled && trackingResult.diagnostics
     ? trackingResult.diagnostics : fallbackDiagnostics;

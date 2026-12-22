@@ -487,6 +487,7 @@ export default function Jobs() {
           <ErrorText>{actionError || ((error || work.error || cash.error) && err(error || work.error || cash.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
+            {Platform.OS !== 'web' && !backgroundLocationEnabled() && <Txt variant="caption">{c.presence_bg_not_on}</Txt>}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
               <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>
               <Button title={c.presence_open_settings} variant="ghost" size="sm" icon="settings-outline"

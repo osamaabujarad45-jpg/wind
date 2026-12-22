@@ -45,6 +45,7 @@ const serial = <T,>(action: () => Promise<T>): Promise<T> => {
   return next;
 };
 async function stopNativeLocation() {
+  if (!backgroundLocationEnabled()) return;
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
 }
 export function stopBackgroundLocation(expectedId?: string) {
@@ -63,9 +64,9 @@ export function stopBackgroundLocation(expectedId?: string) {
 export function startBackgroundLocation(actor: number, orderId: number, orderIds?: number[], valid: () => boolean = () => true, lang?: 'ar' | 'en') {
   const generation = authorityGeneration;
   const modeRevision = apiModeRevision();
-  return serial(async () => {
+  return serial(async (): Promise<boolean> => {
     const token = await SecureStore.getItemAsync('token');
-    if (!token || generation !== authorityGeneration || !valid()) return;
+    if (!token || generation !== authorityGeneration || !valid()) { trackingEnabled = false; return false; }
     // The single context envelope binds the existing session token to this assignment.
     const previous = await read<TrackingContext>(CONTEXT);
     let context: TrackingContext;
@@ -95,9 +96,9 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
           },
         });
       } catch (error) { await SecureStore.deleteItemAsync(CONTEXT); throw error; }
-      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) return;
+      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
       const saved = await read<{ sessionId: string; seq: number }>(SEQUENCE);
-      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) return;
+      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
       if (saved?.sessionId === activeGps.sessionId && Number.isSafeInteger(saved.seq)) activeGps.seq = Math.max(activeGps.seq, saved.seq);
       if (previous?.token === token && previous.activeGps?.sessionId === activeGps.sessionId)
         activeGps.seq = Math.max(activeGps.seq, previous.activeGps.seq);
@@ -109,10 +110,10 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
     await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
-    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return;
+    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
     // The standard binary has no background capability. Its foreground watcher uses this same
     // authority envelope and delivery path, without requesting or registering a background task.
-    if (!backgroundLocationEnabled()) { trackingEnabled = true; return; }
+    if (!backgroundLocationEnabled()) { trackingEnabled = true; return true; }
     // Registration can survive process replacement while its Android foreground service does not.
     // Re-register from the foreground so Expo refreshes the consumer and restarts that service.
     try {
@@ -129,6 +130,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
           notificationColor: '#1A1612', killServiceOnDestroy: false,
         },
       });
+      return true;
     } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
   });
 }
@@ -145,13 +147,13 @@ export async function backgroundLocationState(): Promise<'off' | 'starting' | 's
 export async function backgroundLocationDiagnostics(actor: number, orderId: number) {
   const generation = authorityGeneration, context = await read<TrackingContext>(CONTEXT);
   if (!context || context.actor !== actor || context.orderId !== orderId || await SecureStore.getItemAsync('token') !== context.token)
-    return driverLocationDiagnostics(null, false, null, Platform.OS);
-  const registered = await Location.hasStartedLocationUpdatesAsync(TASK).catch(() => null);
+    return driverLocationDiagnostics(null, false, null, Platform.OS, backgroundLocationEnabled());
+  const registered = backgroundLocationEnabled() ? await Location.hasStartedLocationUpdatesAsync(TASK).catch(() => null) : null;
   const receipt = await read<TrackingReceipt>(RECEIPT);
   if (generation !== authorityGeneration || (await read<TrackingContext>(CONTEXT))?.id !== context.id ||
       await SecureStore.getItemAsync('token') !== context.token)
-    return driverLocationDiagnostics(null, false, null, Platform.OS);
-  return driverLocationDiagnostics(receipt?.id === context.id ? receipt : null, trackingEnabled, registered, Platform.OS);
+    return driverLocationDiagnostics(null, false, null, Platform.OS, backgroundLocationEnabled());
+  return driverLocationDiagnostics(receipt?.id === context.id ? receipt : null, trackingEnabled, registered, Platform.OS, backgroundLocationEnabled());
 }
 
 const deliveryIO = {

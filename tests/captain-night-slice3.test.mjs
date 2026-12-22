@@ -16,7 +16,7 @@ import { themeModules } from './theme-mock.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile } = {}) {
+function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile, backgroundEnabled = true, platform = 'android' } = {}) {
   let states = [], effects = [], cursor = 0, changed = false;
   const jsx = (type, props) => ({ type, props });
   const c = copy[language];
@@ -38,7 +38,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
         return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; changed = true; }];
       },
     },
-    'react-native': { Linking: { openSettings: async () => {}, openURL: async () => {}, sendIntent: async () => {} }, Platform: { OS: 'android' }, StyleSheet: { create: x => x, hairlineWidth: 1 }, View: 'View' },
+    'react-native': { Linking: { openSettings: async () => {}, openURL: async () => {}, sendIntent: async () => {} }, Platform: { OS: platform }, StyleSheet: { create: x => x, hairlineWidth: 1 }, View: 'View' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-router': { router: { push() {} }, useFocusEffect() {} },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
@@ -48,6 +48,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../driver-map': { DriverMap: 'DriverMap' },
     '../../pickup-location': { pickupLocation: async () => { throw new Error('unused'); } },
     '../../driver-work': { acceptPosition: async () => null, useDriverWork: () => ({ orders: carrying, known: true, tracking, presenceState, presenceConsentAccepted: true, presencePending: false, presenceError: null, permission: { granted: true, canAskAgain: true }, diagnostics: {}, reload: async () => {}, update() {}, prepareTracking: async () => true, enablePresence: async () => {}, disablePresence: async () => {}, requestBackgroundTracking: async () => 'granted' }) },
+    '../../background-location': { backgroundLocationEnabled: () => backgroundEnabled },
     '../../freight-details': { FreightDetails: 'FreightDetails' },
     '../../ride-flow': rideFlow,
     '../../driver-presence-card': { BackgroundLocationAction: 'BackgroundLocationAction', useDriverPresencePanel: () => ({ status: null, disclosure: null, connect: null, disconnect: null }) },
@@ -258,6 +259,12 @@ test('Fixture 5: with location off, the collapsed sheet still opens the active j
   assert.equal(openSheet.props.open, true);
   assert.equal(walk(openSheet.props.header).find(n => n.props.testID === 'captain-active-order'), undefined);
   assert.equal(walk(opened).filter(label).length, 1, 'expanded, the row moves into the sheet body instead of repeating');
+});
+
+test('standard native builds hide background consent while web keeps its optional action', () => {
+  const active = makeOrder(42, 'parcel', { status: 'in_transit' });
+  assert.equal(walk(harness({ carrying: [active], backgroundEnabled: false }).render()).some(n => n.type === 'BackgroundLocationAction'), false);
+  assert.equal(walk(harness({ carrying: [active], backgroundEnabled: false, platform: 'web' }).render()).some(n => n.type === 'BackgroundLocationAction'), true);
 });
 
 test('C-ToPickup (G4): the next stop names the cash to collect, except on a return to the sender', () => {
