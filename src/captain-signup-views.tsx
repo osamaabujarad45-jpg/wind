@@ -5,7 +5,9 @@ import { Modal, Platform, StyleSheet, Switch, TextInput, View } from 'react-nati
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, ltr, type Vehicle } from './model';
 import {
+  CAPTAIN_PAPERS_AT_SIGNUP,
   CAPTAIN_VEHICLE_ORDER,
+  captainSignupSteps,
   carStepReady,
   clampSeats,
   evaluatePaperImage,
@@ -21,29 +23,31 @@ import { themedStyles, useTheme } from './theme-context';
 import { Button, Card, ErrorText, Field, fill, maxScale, Press, Row, Txt, useCopy } from './ui';
 import { SafetyRow } from './wind-kit';
 
-/** 4-step sign-up progress bar: You -> Car -> Papers -> Review. */
-export function CaptainSignupSteps({ active }: { active: 2 | 3 | 4 }) {
+/** Sign-up progress bar: You -> Car -> (Papers, while sign-up asks for them) -> Review. */
+export function CaptainSignupSteps({ active }: { active: 'car' | 'papers' | 'review' }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
-  const steps = [c.captainStepYou, c.captainStepCar, c.captainStepPapers, c.captainStepReview];
+  const steps = captainSignupSteps();
+  const labels = { you: c.captainStepYou, car: c.captainStepCar, papers: c.captainStepPapers, review: c.captainStepReview };
   return <Row gap={space[2]} style={{ marginBottom: space[3] }}>
-    {steps.map((label, idx) => {
-      const done = idx + 1 <= active;
-      return <View key={label} style={styles.stepCol}>
+    {steps.map((step, idx) => {
+      const done = idx <= steps.indexOf(active);
+      return <View key={step} style={styles.stepCol}>
         <View style={[styles.stepBar, { backgroundColor: done ? palette.ink : palette.line }]} />
-        <Txt variant="micro" style={{ color: done ? palette.ink : palette.secondary }}>{label}</Txt>
+        <Txt variant="micro" style={{ color: done ? palette.ink : palette.secondary }}>{labels[step]}</Txt>
       </View>;
     })}
   </Row>;
 }
 
-/** Q-CaptainCar (Step 2 of 4): Car, Van, Small truck; make/colour/year/plate; seats stepper; shared-rides toggle. */
-export function CaptainCarStep({ value, onChange, onNext, busy }: {
+/** Q-CaptainCar: Car, Van, Small truck; make/colour/year/plate; seats stepper; shared-rides toggle. */
+export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
   value: CarStepInput;
   onChange: (next: CarStepInput) => void;
   onNext: () => void;
   busy?: boolean;
+  error?: string;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -123,13 +127,14 @@ export function CaptainCarStep({ value, onChange, onNext, busy }: {
     </Row>}
 
     <Txt variant="caption">{c.captainCarVisibleNote}</Txt>
-    <Button title={c.captainNextPapers} disabled={busy || !ready}
+    <ErrorText>{error}</ErrorText>
+    <Button title={CAPTAIN_PAPERS_AT_SIGNUP ? c.captainNextPapers : c.captainSubmitForReview} loading={busy} disabled={busy || !ready}
       reason={!ready ? c.captainCarIncomplete : undefined}
       onPress={onNext} />
   </View>;
 }
 
-/** Q-CaptainPapers (Step 3 of 4): Licence, Registration, Photo; Insurance is "Not needed for now · Later". */
+/** Q-CaptainPapers: Licence, Registration, Photo; Insurance is "Not needed for now · Later". */
 export function CaptainPapersStep({ papers, busy, error, onOpenCamera, onSubmit }: {
   papers: Partial<Record<CaptainPaperKey, CaptainPaperCapture>>;
   busy: boolean;

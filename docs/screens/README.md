@@ -40,6 +40,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Receipt | `/receipt/1` | `src/app/receipt/[id].tsx` | [receipt.png](ar/receipt.png) | [receipt.png](en/receipt.png) |
 | Account | `/account` | `src/parts.tsx (AccountScreen)` | [account.png](ar/account.png) | [account.png](en/account.png) |
 | Profile switcher · a captain application is under review | `/profiles` | `src/app/profiles.tsx` | [profiles.png](ar/profiles.png) | [profiles.png](en/profiles.png) |
+| Become a captain · car details, no papers | `/captain-apply` | `src/app/captain-apply.tsx` | [captain-apply.png](ar/captain-apply.png) | [captain-apply.png](en/captain-apply.png) |
+| Become a captain · sent for review | `/captain-apply` | `src/app/captain-apply.tsx` | [captain-apply-sent.png](ar/captain-apply-sent.png) | [captain-apply-sent.png](en/captain-apply-sent.png) |
 | Account · Night theme (Appearance: Automatic stays Day for customers) | `/account` | `src/parts.tsx (ThemeRow)` | [account-night.png](ar/account-night.png) | [account-night.png](en/account-night.png) |
 | My orders · Night theme | `/orders` | `src/app/(customer)/orders.tsx` | [orders-night.png](ar/orders-night.png) | [orders-night.png](en/orders-night.png) |
 | Edit profile | `/profile` | `src/app/profile.tsx` | [profile.png](ar/profile.png) | [profile.png](en/profile.png) |

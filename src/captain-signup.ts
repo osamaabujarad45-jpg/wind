@@ -1,6 +1,10 @@
 // Pure validation and state helpers for Wind 4 Captain sign-up (Group 7: Q-CaptainCar, Q-CaptainPapers, Q-DocCamera).
 import type { Vehicle } from './model';
 
+/** Owner decision, 22 Dec 2026: captains join without papers for now. Sign-up goes Car -> Review; set this to true to
+ *  put the papers step back when papers become a rule. */
+export const CAPTAIN_PAPERS_AT_SIGNUP: boolean = false;
+
 export const REQUIRED_CAPTAIN_PAPERS = ['licence', 'registration', 'selfie'] as const;
 export type CaptainPaperKey = (typeof REQUIRED_CAPTAIN_PAPERS)[number];
 
@@ -63,6 +67,11 @@ export function carStepReady(input: CarStepInput, nowYear = new Date().getFullYe
   const [minSeats, maxSeats] = seatBounds(input.vehicle);
   if (maxSeats > 0 && (!Number.isInteger(input.seats) || input.seats < minSeats || input.seats > maxSeats)) return false;
   return true;
+}
+
+/** The sign-up steps in order. Papers are listed only while sign-up asks for them. */
+export function captainSignupSteps(papers = CAPTAIN_PAPERS_AT_SIGNUP): ('you' | 'car' | 'papers' | 'review')[] {
+  return papers ? ['you', 'car', 'papers', 'review'] : ['you', 'car', 'review'];
 }
 
 /** Required papers still missing on Q-CaptainPapers (insurance is explicitly NOT required). */

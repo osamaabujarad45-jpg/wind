@@ -319,6 +319,8 @@ const screens = [
   { id: 'receipt', group: 'Customer', name: 'Receipt', route: `/receipt/${completed.id}`, file: 'src/app/receipt/[id].tsx', role: 'customer' },
   { id: 'account', group: 'Customer', name: 'Account', route: '/account', file: 'src/parts.tsx (AccountScreen)', role: 'customer' },
   { id: 'profiles', group: 'Customer', name: 'Profile switcher · a captain application is under review', route: '/profiles', file: 'src/app/profiles.tsx', role: 'customer', state: 'profiles' },
+  { id: 'captain-apply', group: 'Customer', name: 'Become a captain · car details, no papers', route: '/captain-apply', file: 'src/app/captain-apply.tsx', role: 'customer', state: 'captain-apply' },
+  { id: 'captain-apply-sent', group: 'Customer', name: 'Become a captain · sent for review', route: '/captain-apply', file: 'src/app/captain-apply.tsx', role: 'customer', state: 'captain-apply' },
   { id: 'account-night', group: 'Customer', name: 'Account · Night theme (Appearance: Automatic stays Day for customers)', route: '/account', file: 'src/parts.tsx (ThemeRow)', role: 'customer', theme: 'night', clicks: ['themeTitle'] },
   { id: 'orders-night', group: 'Customer', name: 'My orders · Night theme', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'customer', theme: 'night' },
   { id: 'profile', group: 'Customer', name: 'Edit profile', route: '/profile', file: 'src/app/profile.tsx', role: 'customer' },
@@ -1147,6 +1149,44 @@ for (const language of ['ar', 'en']) {
       assert.equal(await captain.getAttribute('aria-expanded'), 'true');
     },
   });
+  // Sign-up asks for the car only (no papers, owner 22 Dec 2026): one screen, then review.
+  for (const id of ['captain-apply', 'captain-apply-sent']) {
+    const apply = pickScreen(id);
+    if (!apply) continue;
+    let sent = null, account = null;
+    await scenarioShot(apply, language, layla.token, {
+      tall: true,
+      setup: async page => {
+        const withProfile = async route => {
+          account ??= await (await route.fetch()).json(); // the first request is the app's own /api/me
+          await route.fulfill({ json: { ...account, accountProfile: {
+            mode: 'personal', revision: 1, role: 'customer', captainOnline: false, workInHand: false,
+            captain: sent ? { state: 'under_review', available: false } : null, shop: null,
+          } } });
+        };
+        await page.route(url => url.pathname === '/api/me', withProfile);
+        await page.route(url => url.pathname === '/api/captain/application', async route => {
+          sent = route.request().postDataJSON();
+          await withProfile(route);
+        });
+      },
+      run: async page => {
+        const send = page.getByRole('button', { name: t.captainSubmitForReview });
+        await send.waitFor();
+        assert.equal(await page.getByText(t.captainStepPapers, { exact: true }).count(), 0, `${language}: sign-up shows no papers step`);
+        await page.getByLabel(t.captainMakeModel).fill('Hyundai Accent');
+        await page.getByLabel(t.captainColour).fill(language === 'ar' ? 'رمادي' : 'Grey');
+        await page.getByLabel(t.captainYear).fill('2016');
+        await page.getByLabel(t.plate).fill('9-4410-91');
+        assert.equal(await send.isEnabled(), true, `${language}: car details are enough to send`);
+        if (id === 'captain-apply') return;
+        await send.click();
+        await page.getByText(t.captainReviewTitle, { exact: true }).waitFor();
+        assert.equal(sent.plate, '9-4410-91');
+        assert.equal(sent.documents, undefined, `${language}: no papers are sent`);
+      },
+    });
+  }
   const ready = pickScreen('profile-phone-ready');
   if (ready) await scenarioShot(ready, language, layla.token, {
     setup: async page => {

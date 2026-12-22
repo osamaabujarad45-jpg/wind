@@ -1,10 +1,12 @@
-// Wind 4 Captain sign-up flow (Group 7): Q-CaptainCar -> Q-CaptainPapers (+ Q-DocCamera) -> Review (D-Pending).
+// Wind 4 Captain sign-up flow (Group 7): Q-CaptainCar -> Review (D-Pending).
+// Q-CaptainPapers (+ Q-DocCamera) sits between them only while CAPTAIN_PAPERS_AT_SIGNUP is on.
 import { useEffect, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from '../api';
 import {
+  CAPTAIN_PAPERS_AT_SIGNUP,
   carStepReady,
   missingCaptainPapers,
   type CaptainPaperCapture,
@@ -24,7 +26,7 @@ export default function CaptainApply() {
   const profile = me?.accountProfile;
   const once = useOnce();
 
-  const [step, setStep] = useState<2 | 3 | 4>(profile?.captain ? 4 : 2);
+  const [step, setStep] = useState<'car' | 'papers' | 'review'>(profile?.captain ? 'review' : 'car');
   const [car, setCar] = useState<CarStepInput>({
     vehicle: 'car',
     make: '',
@@ -39,11 +41,11 @@ export default function CaptainApply() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Android hardware Back closes document camera or returns from Step 3 to Step 2 instead of discarding car info & photos.
+  // Android hardware Back closes document camera or returns from papers to the car step instead of discarding car info & photos.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (cameraDoc) { setCameraDoc(null); return true; }
-      if (step === 3 && !busy) { setStep(2); return true; }
+      if (step === 'papers' && !busy) { setStep('car'); return true; }
       return false;
     });
     return () => sub.remove();
@@ -57,7 +59,7 @@ export default function CaptainApply() {
     : cameraDoc === 'selfie' ? c.captainPaperSelfie : '';
 
   async function submitApplication() {
-    if (busy || !carStepReady(car) || missingCaptainPapers(papers).length > 0) return;
+    if (busy || !carStepReady(car) || (CAPTAIN_PAPERS_AT_SIGNUP && missingCaptainPapers(papers).length > 0)) return;
     await once(async () => {
       setBusy(true);
       setError('');
@@ -77,10 +79,10 @@ export default function CaptainApply() {
             seats: car.seats,
             sharedRides: car.sharedRides,
           },
-          documents,
+          ...(CAPTAIN_PAPERS_AT_SIGNUP && { documents }),
         });
         await refresh().catch(() => undefined);
-        setStep(4);
+        setStep('review');
       } catch (e) {
         setError(err(e));
       } finally {
@@ -93,17 +95,20 @@ export default function CaptainApply() {
     <Screen>
       <Header title={c.captainSignupTitle} back />
       <CaptainSignupSteps active={step} />
-      {step === 2 && <CaptainCarStep value={car} onChange={setCar} busy={busy}
-        onNext={() => { setError(''); setStep(3); }} />}
-      {step === 3 && <>
+      {step === 'car' && <CaptainCarStep value={car} onChange={setCar} busy={busy} error={error}
+        onNext={() => {
+          if (!CAPTAIN_PAPERS_AT_SIGNUP) { void submitApplication(); return; }
+          setError(''); setStep('papers');
+        }} />}
+      {step === 'papers' && <>
         <CaptainPapersStep papers={papers} busy={busy} error={error}
           onOpenCamera={key => setCameraDoc(key)}
           onSubmit={() => { void submitApplication(); }} />
         <View style={{ marginTop: 8 }}>
-          <Button title={c.back} variant="ghost" disabled={busy} onPress={() => setStep(2)} />
+          <Button title={c.back} variant="ghost" disabled={busy} onPress={() => setStep('car')} />
         </View>
       </>}
-      {step === 4 && <Card style={{ gap: 12 }}>
+      {step === 'review' && <Card style={{ gap: 12 }}>
         <Row gap={10}>
           <Ionicons name="time-outline" size={24} color={palette.warn} />
           <Txt variant="h2" header style={{ flex: 1 }}>{c.captainReviewTitle}</Txt>
