@@ -2525,6 +2525,9 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
+  // A notice queued after its change commits is lost if the process stops in between, and the retry finds the change already made.
+  // Production still sends it; everywhere else this fails, so a new caller is caught by the tests.
+  if (!persistence.inTransaction && !production) throw new Error(`queuePush(${kind}) outside its change's transaction`);
   // Capture the shop's step inside the event's transaction, before any delivery can queue behind other pushes.
   const shopStep = accountModes && order && path?.startsWith('/merchant')
     ? (await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order))?.merchant_state ?? null
@@ -2794,7 +2797,7 @@ export async function alertMissedBackup(now = Date.now()) {
   if (!backupMarker) return false;
   const savedAt = lastBackupAt();
   const alertKey = identityKey('backup-alert', 'system');
-  const sent = await persistence.atomic({ purpose: 'backup_alert' }, async () => {
+  const sent = await persistence.atomic({ purpose: 'backup_alert' }, () => emailTransaction(async () => {
     if (!isBackupStale(now, savedAt)) {
       await run('DELETE FROM request_limits WHERE key = ?', alertKey);
       return false;
@@ -2806,7 +2809,7 @@ export async function alertMissedBackup(now = Date.now()) {
     try { await limit(alertKey, 1, DAY); } catch { return false; }
     await queuePush(admins, 'attention', 0, '/admin');
     return true;
-  });
+  }));
   if (sent) await flushPush();
   return sent;
 }
@@ -2967,7 +2970,7 @@ async function reofferReleased(service: Service, orderId: number, customerId: nu
 /** Scheduled orders reach drivers when they are released (30 minutes before pickup), once. */
 /** SHIP-19: the daily office reminders, with each push and its OFFICE_REMINDED record in one transaction. */
 export async function remindOfficeJobs(now = Date.now()) {
-  return persistence.atomic({ purpose: 'office_reminders' }, () => remindOffice(persistence, queuePush, now));
+  return persistence.atomic({ purpose: 'office_reminders' }, () => emailTransaction(() => remindOffice(persistence, queuePush, now)));
 }
 export async function alertReleasedJobs(now = Date.now()) {
   return persistence.atomic({ purpose: 'scheduled_job_release' }, () => releaseJobAlerts(now));
@@ -2977,7 +2980,7 @@ export async function alertReleasedJobs(now = Date.now()) {
  * An order a driver released (assigned_at kept, updated_at = release time) ages from its return to the board,
  * not from its booking, so it is never cancelled the minute it comes back. */
 export async function expireStaleDemand(now = Date.now()) {
-  return persistence.atomic({ purpose: 'stale_demand_expiry' }, async () => {
+  return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => emailTransaction(async () => {
     if (draining) return 0;
     const before = now - SEARCH_EXPIRY_MS;
     const staleWhere = `status = 'searching' AND service <> 'shop' AND driver_id IS NULL AND COALESCE(scheduled_for, created_at) < ?
@@ -2992,7 +2995,7 @@ export async function expireStaleDemand(now = Date.now()) {
       await queuePush([o.customer_id as number], 'cancelled', o.id as number); // the sender learns why their order left the board
     }
     return expired;
-  }).then(expired => { void (async () => { if (expired) await flushPush(); })(); return expired; });
+  })).then(expired => { void (async () => { if (expired) await flushPush(); })(); return expired; });
 }
 async function releaseJobAlerts(now: number) {
   if (draining) return;
@@ -4012,17 +4015,19 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   };
   if (await resent()) return (await getOrder(r.id, user));
   if (!finishedStatuses.includes(r.status) || Date.now() - (r.completed_at ?? r.updated_at) > 7 * DAY) fail(409, 'cannot_dispute');
-  const inserted = (await run('INSERT INTO order_disputes (order_id, customer_id, reason, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
-    r.id, user.id, reason, Date.now())).changes;
-  if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
-  else {
-    // Advance the order version by one tick instead of jumping updated_at to Date.now(), so
-    // neither customer/driver contact windows nor public /track timing are reopened on dispute.
-    const nextVersion = Number(r.updated_at) + 1;
-    await run('UPDATE orders SET updated_at = ? WHERE id = ?', nextVersion, r.id);
-    wakeOrderLive(r.id);
-    await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
-  }
+  await emailTransaction(async () => {
+    const inserted = (await run('INSERT INTO order_disputes (order_id, customer_id, reason, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
+      r.id, user.id, reason, Date.now())).changes;
+    if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
+    else {
+      // Advance the order version by one tick instead of jumping updated_at to Date.now(), so
+      // neither customer/driver contact windows nor public /track timing are reopened on dispute.
+      const nextVersion = Number(r.updated_at) + 1;
+      await run('UPDATE orders SET updated_at = ? WHERE id = ?', nextVersion, r.id);
+      wakeOrderLive(r.id);
+      await queuePush((await adminIds()), 'attention', r.id, '/admin/orders');
+    }
+  });
   return (await getOrder(r.id, user));
 });
 
@@ -4172,21 +4177,23 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
   const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
     r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
-  try {
-    await (persistence.inTransaction ? persistence.savepoint(insertMessage) : insertMessage());
-  } catch (error) {
-    const code = (error as { code?: string })?.code;
-    const msg = String((error as { message?: unknown })?.message ?? '');
-    if (requestId && (code === '23505' || /UNIQUE constraint failed/i.test(msg))) {
-      const replayed = await one('SELECT order_id, body FROM order_messages WHERE sender_id = ? AND request_id = ?', user.id, requestId);
-      if (replayed) {
-        if (replayed.order_id !== r.id || replayed.body !== message) fail(409, 'idempotency_conflict');
-        return (await chat(user, r.id, r.driver_id));
+  await emailTransaction(async () => {
+    try {
+      await persistence.savepoint(insertMessage);
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const msg = String((error as { message?: unknown })?.message ?? '');
+      if (requestId && (code === '23505' || /UNIQUE constraint failed/i.test(msg))) {
+        const replayed = await one('SELECT order_id, body FROM order_messages WHERE sender_id = ? AND request_id = ?', user.id, requestId);
+        if (replayed) {
+          if (replayed.order_id !== r.id || replayed.body !== message) fail(409, 'idempotency_conflict');
+          return; // the first send already told the other person
+        }
       }
+      throw error;
     }
-    throw error;
-  }
-  await queuePush([role === 'customer' ? r.driver_id : r.customer_id], 'message', r.id);
+    await queuePush([role === 'customer' ? r.driver_id : r.customer_id], 'message', r.id);
+  });
   return (await chat(user, r.id, r.driver_id));
 });
 
@@ -4610,37 +4617,34 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
   need(user, 'driver'); needActive(user);
   const releaseReason = body?.reason;
   if (releaseReason !== undefined && (typeof releaseReason !== 'string' || !captainReleaseReasons.has(releaseReason))) fail(400, 'invalid_input');
-  const order = await (async () => {
-    (await persistence.exec('BEGIN IMMEDIATE'));
-    try {
-      if (persistence.backend === 'postgres') await one('SELECT id FROM orders WHERE id = ? FOR UPDATE', Number(params[0])); // a concurrent goods COD waits (ADM-12)
-      if ((await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', Number(params[0]), user.id))) {
-        (await persistence.exec('COMMIT'));
-        return null; // the original release succeeded, possibly before the connection dropped
-      }
-      const current = (await getOrder(Number(params[0]), user));
-      if (current.driverId !== user.id || !['assigned', 'at_pickup'].includes(current.status)) fail(409, 'cannot_release'); // nothing collected yet
-      await shop.guardCaptainExit({ id: current.id, service: current.service, status: current.status }, 'release');
-      (await safetyFree(current.id));
-      const now = Date.now();
-      // Never raise the customer's agreed fare after release without a new yes (7 Dec 2026); lowering back to the recommendation is allowed.
-      const restoredPrice = Math.min(current.price, await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price));
-      const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
-      (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
-        job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
-      (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', current.id, user.id, now));
-      if (typeof releaseReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_RELEASED_BY_DRIVER', ?, ?)`, user.id, current.id, JSON.stringify({ reason: releaseReason }), now));
-      (await run('DELETE FROM proof_attempts WHERE order_id = ?', current.id));
-      await rideLifecycle.clearAssignment(current.id);
-      if (accountModes) await closeCaptainIfSettled(user.id);
+  (await persistence.exec('BEGIN IMMEDIATE'));
+  try {
+    if (persistence.backend === 'postgres') await one('SELECT id FROM orders WHERE id = ? FOR UPDATE', Number(params[0])); // a concurrent goods COD waits (ADM-12)
+    if ((await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', Number(params[0]), user.id))) {
       (await persistence.exec('COMMIT'));
-      return current;
-    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
-  })();
-  if (!order) return { ok: true };
-  await queuePush([order.customerId!], 'released', order.id);
-  await reofferReleased(order.service, order.id, order.customerId!, user.id);
-  return { ok: true };
+      return { ok: true }; // the original release succeeded, possibly before the connection dropped
+    }
+    const current = (await getOrder(Number(params[0]), user));
+    if (current.driverId !== user.id || !['assigned', 'at_pickup'].includes(current.status)) fail(409, 'cannot_release'); // nothing collected yet
+    await shop.guardCaptainExit({ id: current.id, service: current.service, status: current.status }, 'release');
+    (await safetyFree(current.id));
+    const now = Date.now();
+    // Never raise the customer's agreed fare after release without a new yes (7 Dec 2026); lowering back to the recommendation is allowed.
+    const restoredPrice = Math.min(current.price, await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price));
+    const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
+    (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
+      job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
+    (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', current.id, user.id, now));
+    if (typeof releaseReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_RELEASED_BY_DRIVER', ?, ?)`, user.id, current.id, JSON.stringify({ reason: releaseReason }), now));
+    (await run('DELETE FROM proof_attempts WHERE order_id = ?', current.id));
+    await rideLifecycle.clearAssignment(current.id);
+    if (accountModes) await closeCaptainIfSettled(user.id);
+    // With the release, not after it: a retry answers from order_releases above and never gets here again.
+    await queuePush([current.customerId!], 'released', current.id);
+    await reofferReleased(current.service, current.id, current.customerId!, user.id);
+    (await persistence.exec('COMMIT'));
+    return { ok: true };
+  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
 });
 
 async function advanceOrder(user: User, id: number, body: Row, requestId: string, oldCaptainApp = false) {
@@ -5688,14 +5692,16 @@ route('POST', '/api/subscriptions', async ({ user, req }) => {
   if ((await latestSubscription(user.id, user.role))) fail(409, 'already_subscribed');
   const s = (await settings());
   try {
-    (await run("INSERT INTO subscriptions (user_id, plan, status, price, created_at) VALUES (?, ?, 'pending', ?, ?)",
-      user.id, plan, plan === 'plus' ? s.plusPrice : s.proPrice, Date.now()));
+    await emailTransaction(async () => {
+      (await run("INSERT INTO subscriptions (user_id, plan, status, price, created_at) VALUES (?, ?, 'pending', ?, ?)",
+        user.id, plan, plan === 'plus' ? s.plusPrice : s.proPrice, Date.now()));
+      await queuePush((await adminIds()), 'attention', 0, '/admin/subscriptions');
+    });
   } catch (error) {
     // T22: a concurrent double tap committed its pending row first; the unique index turns it into one record.
     if ((error as { code?: string }).code === '23505') fail(409, 'already_subscribed');
     throw error;
   }
-  await queuePush((await adminIds()), 'attention', 0, '/admin/subscriptions');
   return me(user, false, sha(bearer(req)!));
 });
 
@@ -6026,15 +6032,15 @@ const editUser: Handler = async ({ user, params, body }) => {
         user.id, o.id, JSON.stringify({ driverId: target.id, from: o.status, assignmentEpoch: o.assignment_epoch, custody: !o.requeued && o.service !== 'ride' && !o.supportHolds }), now));
     }
     if (closingCaptain) await closeCaptainIfSettled(target.id);
+    for (const o of carrying) {
+      if (o.requeued) { await queuePush([o.customer_id], 'released', o.id); await reofferReleased(o.service as Service, Number(o.id), Number(o.customer_id), target.id); }
+      else if (o.service === 'ride') await queuePush([o.customer_id], 'cancelled', o.id);
+      else if (o.status !== 'returning') await queuePush([o.customer_id], 'returning', o.id);
+    }
+    if (addingCaptain && !recheck && status === 'active') await queuePush([target.id], 'approved', 0, '/profiles');
+    else if (role === 'driver' && status === 'active' && target.status !== 'active') await queuePush([target.id], 'approved', 0, '/driver');
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
-  for (const o of carrying) {
-    if (o.requeued) { await queuePush([o.customer_id], 'released', o.id); await reofferReleased(o.service as Service, Number(o.id), Number(o.customer_id), target.id); }
-    else if (o.service === 'ride') await queuePush([o.customer_id], 'cancelled', o.id);
-    else if (o.status !== 'returning') await queuePush([o.customer_id], 'returning', o.id);
-  }
-  if (addingCaptain && !recheck && status === 'active') await queuePush([target.id], 'approved', 0, '/profiles');
-  else if (role === 'driver' && status === 'active' && target.status !== 'active') await queuePush([target.id], 'approved', 0, '/driver');
   return (await toUser((await one('SELECT * FROM users WHERE id = ?', target.id)) ?? fail(404, 'not_found')));
 };
 // PostgreSQL 39 can review rides and shop orders. Shipping reviews require SQLite's additive table or PostgreSQL 40.

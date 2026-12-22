@@ -106,7 +106,7 @@ assert.ok(cashReceiptsSrc.includes('WHERE request_id = ? AND recorded_by = ?'), 
 const serverMainSrc = read('server/main.ts');
 assert.ok(serverMainSrc.includes("route('GET', '/api/admin/incidents', async ({ user }) => {\n  need(user, 'admin');\n  needStaff(await staffActor(persistence, user), fail, 'support');"), 'GET /api/admin/incidents requires support scope');
 assert.ok(serverMainSrc.includes("route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body }) => {\n  need(user, 'admin');\n  needStaff(await staffActor(persistence, user), fail, 'support');"), 'POST /api/admin/incidents/:id/resolve requires support scope');
-assert.ok(serverMainSrc.includes("persistence.inTransaction ? persistence.savepoint(insertMessage) : insertMessage()"), 'chat insert handles concurrent unique violation inside savepoint');
+assert.ok(serverMainSrc.includes("await persistence.savepoint(insertMessage);"), 'chat insert handles concurrent unique violation inside savepoint');
 
 // 11. Driver tracking sheet wait cap raised above 2s with session/mount bailout.
 const driverWorkSrc = read('src/driver-work.tsx');
