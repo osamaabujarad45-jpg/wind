@@ -766,3 +766,10 @@ Use the current physical CPH2127 identifier from `adb devices -l` for `OPPO_SERI
   1. **Physical OPPO `CPH2127` acceptance & `1.1.19` signed APK publication:** required before deploying Wave 7 or opening invitations (at that time live web/API was `33801bf9` and the APK `1.1.18` `vc77`). **22 Dec 2026: not followed in full.** Web/API `99454248` went live before the 1.1.19 APK was published, because this line was missed. The OPPO walk covered only the captain's location, return and sign-out flows on a QA build. Two pre-deploy reviews had checked 1.1.18 compatibility, and there were no open orders. The signed 1.1.19 `vc78` APK was published the same day at 17:07 UTC, after an in-place upgrade from `vc77` on the OPPO; no captain has signed in on it yet. The gate still holds for opening invitations.
   2. **Live external provider proofs & staffed P67/P68 operational rehearsal:** live SMS/email/FCM/APNs delivery, live VM backup/rollback check, staffed 50-user shift + Drills 01–13, and E02 consented field discovery.
   3. **Worker B `/` disk cleanup (`100%` full):** requires explicit owner sign-off per `AGENTS.md` before cleaning leftover `wp0*` schemas/images.
+
+## Release `1502a0e5` · 22 December 2026, 18:37 UTC
+
+- **Scope:** PRs #345 to #353, web and server only. The APK stays 1.1.19 `vc78`.
+- **Install:** dry run on a copy of the live data, then the stopped-database checkpoint, then the switch; exit 0. Release record and hashes: `docs/operations/deploy.md`.
+- **Live checks:** `check-deployment.mjs` 10/10; services active; one ledger entry for one deleted account of 11; no ledger warnings; backup verified after the switch.
+- **Not proven by this release:** a captain signed in on 1.1.19, a real alert on a phone, and P67/P68. Invitations stay closed.
