@@ -199,6 +199,7 @@ const suites = [
   "driver-foreground-gps.test.mjs",
   "phone-test.test.mjs",
   "phone-test-build.test.mjs",
+  "stable-view-mounting.test.mjs",
   "phone-evidence.test.mjs",
   "check-test-apk.test.mjs",
   "phone-test-state.test.mjs",
