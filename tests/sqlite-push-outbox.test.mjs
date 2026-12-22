@@ -16,7 +16,7 @@ process.env.WIND_ENABLED_SERVICES = 'parcel';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-p0g-suite@example.invalid';
 delete process.env.OSRM_URL;
 
-const { shutdown, server, promote, db, persistence, sqliteOutbox } = await import('../server/main.ts');
+const { shutdown, server, promote, db, persistence, sqliteOutbox, expireStaleDemand } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const realFetch = globalThis.fetch;
@@ -234,6 +234,20 @@ try {
   await failThenRetry({ path: `/admin/support/${thread}/reply`, token: admin.token, body: { body: 'We are calling the captain', requestId: randomUUID() } },
     () => assert.equal(db.prepare('SELECT COUNT(*) n FROM support_messages WHERE from_staff = 1').get().n, 0));
   assert.equal(answers(), 1);
+  // And a plan request.
+  await failThenRetry({ path: '/subscriptions', token: customer.token, body: {} }, () => assert.equal(db.prepare('SELECT COUNT(*) n FROM subscriptions').get().n, 0));
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM push_outbox WHERE path = '/admin/subscriptions'").get().n, 1);
+
+  // And a background job: an order is never cancelled for waiting too long without its sender hearing it.
+  const stale = await book();
+  db.prepare('UPDATE orders SET created_at = 1 WHERE id = ?').run(stale.id);
+  db.exec("CREATE TRIGGER notice_fails BEFORE INSERT ON push_outbox BEGIN SELECT RAISE(ABORT, 'notice write failed'); END");
+  try { await assert.rejects(expireStaleDemand()); } finally { db.exec('DROP TRIGGER notice_fails'); }
+  assert.equal(state(stale.id).status, 'searching');
+  assert.equal(await expireStaleDemand(), 1);
+  assert.equal(state(stale.id).status, 'cancelled');
+  assert.deepEqual(notices(stale.id, 'cancelled'), [customer.user.id]);
+
   await sqliteOutbox.drainBatch(Date.now());
   assert.equal((await sqliteOutbox.summary()).pending, 0, 'every notice above settles');
 
