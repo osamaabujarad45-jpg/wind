@@ -354,7 +354,10 @@ try {
 
   // Profits
   const stats = await call('/admin/stats', { token: admin.token });
-  assert.equal(stats.commission, done.commission);
+  // What Wind keeps: the commission less what it paid captains for cancelled pickups (DRV-18).
+  const captainPay = db.prepare("SELECT COALESCE(SUM(amount_cents), 0) n FROM cash_entries WHERE source IN ('trip_pay', 'pickup_pay')").get().n;
+  assert.equal(captainPay, -334, 'the cancelled partner pickup is the only captain pay in this suite');
+  assert.equal(stats.commission, Math.round(done.commission * 100 + captainPay) / 100);
   assert.equal(stats.subscriptions, defaultSettings.proPrice + defaultSettings.plusPrice + (decided[0] === 'activated' ? defaultSettings.plusPrice : 0), 'the spare race decision counts once');
   assert.equal(stats.profit, stats.commission + stats.subscriptions);
   assert.equal(stats.daily.length, 14);

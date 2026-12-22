@@ -572,6 +572,11 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(reader, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
+  // The fare a returned sender-paid parcel owes back, and who gives it: the captain with the parcel, or Wind's office.
+  const returnCash = (owner || assigned) && ['returning', 'returned'].includes(r.status) && returnCashCents(r) > 0
+    ? r.status === 'returning' ? { cents: returnCashCents(r), from: custody?.supportHasGoods || custody?.custodyBlocked ? 'office' as const : 'captain' as const }
+      : auditDetail(await reader.one("SELECT detail FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH' ORDER BY id DESC LIMIT 1", r.id) ?? {}) as { cents?: number; from?: 'captain' | 'office' }
+    : null;
   const nowMs = Date.now();
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
@@ -633,6 +638,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     }),
     // Support took the goods from this assignment's captain mid-return (CUSTODY_TAKEN): the captain's return code no longer closes
     // the order, and only office intake by support remains (Sol recheck of PR #101, HIGH 1).
+    ...(returnCash?.cents && returnCash.from && { returnCash: { cents: returnCash.cents, from: returnCash.from } }),
     ...(custody && (viewer.role === 'admin' || assigned) && { supportHasGoods: custody.supportHasGoods }),
     ...(viewer.role === 'admin' && custody && (custody.supportHasGoods || custody.custodyBlocked) && { supportReturnRequired: true }),
     ...(viewer.role === 'admin' && await canStartSupportReturn(r, batch?.shopBatch) && { canSupportTakeover: true as const }),
@@ -1219,6 +1225,24 @@ async function shippingTripPay(o: Row, status: 'completed' | 'returned', actorId
   const trips = Math.max(1, attempts);
   const returnLegs = supportHasGoods ? 0 : deliveredToOffice ? 2 : 1;
   await captainPay(o.id, o.driver_id, (trips + returnLegs) * fareCents(o), 'trip_pay', actorId);
+}
+// A sender-paid parcel collects its fare at pickup, and a return charges no fare (DRV-17). A captain who hands the parcel back to
+// the sender hands that cash back with it. When the parcel ends at the office the captain still holds the cash, so he owes it to
+// Wind and the office pays the sender. One RETURN_CASH event records the amount and who gives it back.
+const returnCashCents = (o: Row) => o.service === 'parcel' && o.cash_payer === 'sender' ? Number(o.collected_cents ?? 0) : 0;
+async function settleReturnCash(o: Row, actorId: number, toOffice: boolean) {
+  if (o.service !== 'parcel' || o.cash_payer !== 'sender' || o.collected_cents == null || o.driver_id == null) return;
+  const cents = returnCashCents(o); // zero when the sender paid nothing: recorded, nothing to give back
+  if (await one("SELECT 1 FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH'", o.id)) return; // one return, one settlement
+  const now = Date.now();
+  if (toOffice && cents > 0) {
+    await lockCashDriver(o.driver_id);
+    const id = Number((await run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, order_id)
+      VALUES (?, 'adjustment', ?, ?, 'confirmed', ?, ?, ?)`, o.driver_id, cents, `Sender fare held order ${o.id}`, actorId, now, o.id)).lastInsertRowid);
+    await postCashJournal(id);
+  }
+  await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'RETURN_CASH', ?, ?)",
+    actorId, o.id, JSON.stringify({ cents, from: toOffice ? 'office' : 'captain' }), now);
 }
 const pickupFixAge = 120_000;
 function pickupDistance(order: Row, fix: { latitude: number; longitude: number }) {
@@ -4654,6 +4678,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       if (noCode) (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RIDE_ENDED_WITHOUT_CODE', ?)`, user.id, r.id, now));
       await shop.afterFinish(r, next, user.id, body);
       await shippingTripPay(r, next, user.id);
+      if (next === 'returned') await settleReturnCash(r, user.id, false);
       await postOrderJournals(r.id); // T29: balanced commission/discount journals in the same transaction
     });
   } else {
@@ -4758,7 +4783,7 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   const id = Number(params[0]);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
+    const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at, cash_payer, collected_cents FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
     if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
     if (order.service === 'ride') fail(409, 'cannot_resolve'); // SRS §2.1: rides never hold or return
@@ -4802,6 +4827,7 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
       if (carrier === 'support') await recordCustody();
       await shop.afterFinish(order, 'returned', user.id, {}, officeLeg);
       await shippingTripPay(order, 'returned', user.id, officeLeg);
+      await settleReturnCash(order, user.id, handoff === 'office');
       await postOrderJournals(id); // the cash screen counts this order, as it does a return the courier confirmed
     }
     else {
@@ -5457,6 +5483,7 @@ async function closeCaptainIfSettled(userId: number) {
 function cashEntryNote(r: Row) {
   if (r.source === 'trip_pay') return `Trip pay · أجر الرحلة · order ${r.order_id}`;
   if (r.source === 'pickup_pay') return `Pickup trip pay · أجر التوجّه إلى الاستلام · order ${r.order_id}`;
+  if (r.source == null && r.order_id != null) return `Sender's fare to hand over · أجرة المرسل للتسليم · order ${r.order_id}`;
   return r.note;
 }
 const cashEntry = (r: Row) => ({ id: r.id, kind: r.kind, amountCents: r.amount_cents, note: cashEntryNote(r), status: r.status,
