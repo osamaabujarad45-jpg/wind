@@ -55,15 +55,19 @@ try {
   // Count distinct orders, not repeated earnings in the selected summary and sticky footer.
   const cards = page.locator('[data-testid^="captain-job-choice-"], [data-testid^="captain-job-decision-"]');
   const band = amount => cards.filter({ has: page.getByText(new RegExp('^[\\u2066-\\u2069]*₪[\\s\\u2066-\\u2069]*' + amount + '[\\u2066-\\u2069]*$')) });
-  async function checkPage(amount) {
+  async function checkPage(amount, expectedDecisions = 0) {
     await band(amount).first().waitFor({ timeout: 30000 });
     const ids = await band(amount).evaluateAll(rows => rows.map(row => row.dataset.testid));
-    assert.equal(ids.filter(id => id.startsWith('captain-job-decision-')).length, 1);
+    assert.equal(ids.filter(id => id.startsWith('captain-job-decision-')).length, expectedDecisions);
     assert.equal(ids.length, 20);
     assert.equal(new Set(ids.map(id => id.split('-').at(-1))).size, 20);
     assert.equal(await cards.count(), 20, 'no other price band leaks onto this page');
   }
-  await checkPage(17);
+  await checkPage(17, 0);
+  // C-Online is row-first: tapping a choice row opens its decision card while keeping all 20 distinct orders on the page.
+  await band(17).first().getByRole('button').click();
+  await page.locator('[data-testid^="captain-job-decision-"]').first().waitFor({ timeout: 10000 });
+  await checkPage(17, 1);
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
   await checkPage(34);
   await page.getByRole('button', { name: 'Show next jobs', exact: true }).click();
