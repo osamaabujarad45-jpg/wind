@@ -777,7 +777,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (await sameConsent(r.id, c, body)) return getOrder(r.id, user);
     if (c.status !== 'pending' || s.merchant_state !== 'awaiting_approval' || Number(c.expires_at) <= Date.now()) fail(409, 'consent_closed');
     if (body.extend === true) { // A11Y-08: one extension, announced on screen
-      if (c.extended) fail(409, 'already_extended');
+      if (c.extended) return getOrder(r.id, user); // sent again after a lost reply: the one extension is already there
       await db.run('UPDATE shop_changes SET extended = 1, expires_at = expires_at + ? WHERE id = ?', (await settings()).shopConsentMinutes * MINUTE, c.id);
       return getOrder(r.id, user);
     }
@@ -971,7 +971,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/merchant/orders/:id/extend', async ({ user, params }) => inTx(async () => {
     const { r, s } = await merchantOrder(user, Number(params[0]));
     if (r.status !== 'requested' || s.merchant_state || Number(s.accept_deadline) <= Date.now()) fail(409, 'accept_expired');
-    if (s.accept_extended) fail(409, 'already_extended');
+    if (s.accept_extended) return getOrder(r.id, user); // sent again after a lost reply: the one extension is already there
     await db.run('UPDATE shop_orders SET accept_extended = 1, accept_deadline = accept_deadline + ? WHERE order_id = ?', (await settings()).shopAcceptMinutes * MINUTE, r.id);
     return getOrder(r.id, user);
   }));

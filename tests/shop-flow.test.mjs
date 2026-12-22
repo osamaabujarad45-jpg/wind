@@ -222,7 +222,11 @@ try {
   await err(`/merchant/orders/${order.id}/ready`, { token: owner.token, body: { packages: [{ sealed: true }] } }, 409, 'change_pending');
   await err(`/merchant/orders/${order.id}/lines/${lineOf(bread.id).id}`, { token: owner.token, body: { remove: true } }, 409, 'shop_state');
   order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, extend: true } });
-  await err(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, extend: true } }, 409, 'already_extended');
+  const extendedOnce = order.shop.change;
+  assert.equal(extendedOnce.extended, true);
+  // The reply was lost and the customer taps again: the same one extension, not a second one and not an error.
+  order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, extend: true } });
+  assert.deepEqual([order.shop.change.id, order.shop.change.expiresAt], [extendedOnce.id, extendedOnce.expiresAt]);
   order = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, decision: 'approve' } });
   // The reply was lost and the customer taps again: the same order, one substitute, one record. Another answer stays refused.
   const approvedAgain = await call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: customerView.shop.change.id, decision: 'approve' } });

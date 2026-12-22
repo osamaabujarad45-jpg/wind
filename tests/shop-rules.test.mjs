@@ -82,7 +82,7 @@ try {
   assert.equal(awaiting.shop.acceptExtensionMinutes, 7, 'merchant sees the configured extension');
   const extended = await call(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} });
   assert.equal(extended.shop.acceptDeadline - awaiting.shop.acceptDeadline, 7 * MIN);
-  await err(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} }, 409, 'already_extended');
+  assert.equal((await call(`/merchant/orders/${o.id}/extend`, { token: owner.token, body: {} })).shop.acceptDeadline, extended.shop.acceptDeadline, 'a resend adds no second extension');
   await shopSweep(Date.now() + 8 * MIN);
   assert.equal(row(o.id).status, 'requested', 'the extension holds');
   await shopSweep(Date.now() + 15 * MIN);
