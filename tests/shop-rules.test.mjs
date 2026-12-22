@@ -267,8 +267,11 @@ try {
     dropoffCity: 'tulkarm', dropoffPoint: home, dropoffNote: 'Gate', contact: '0599520003' } };
   const ownerStatus = status => db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, owner.user.id);
   assert.equal(await listed(), true);
+  const again = () => [`/orders/${o.id}/shop/again`, { token: customer.token, body: {} }];
+  await call(...again());
   ownerStatus('blocked');
   assert.equal(await listed(), false);
+  await err(...again(), 404, 'not_found');
   await err(`/shop/merchants/${merchant.id}`, { token: customer.token }, 404, 'not_found');
   await err('/orders', order, 409, 'shop_paused');
   ownerStatus('active');

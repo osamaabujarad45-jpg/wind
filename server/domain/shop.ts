@@ -874,7 +874,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-18: order again rebuilds the cart from today's prices and stock and says what changed; it never places by itself.
   route('POST', '/api/orders/:id/shop/again', async ({ user, params }) => {
     const { r, s } = await customerOrder(user, Number(params[0]));
-    const m = await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id);
+    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id);
     if (!m || (m.status !== 'active' && m.status !== 'paused') || (deps.profileModes && m.published_at == null)) fail(404, 'not_found');
     if (!isServiceCity(m!.city)) fail(409, 'shop_town_closed');
     const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason = 'placement' ORDER BY id LIMIT 1", r.id))!.body).lines as ShopLine[];
