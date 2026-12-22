@@ -2203,7 +2203,7 @@ type DeletionEntry = { userId: number; createdAt: number; reason: 'admin' | 'sel
 function recordDeletion(entry: DeletionEntry) {
   if (!deletionLedger) return;
   // The service user owns the folder: a link planted there must never lead a root-run command to another file.
-  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0), 0o600);
+  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
   try {
     const file = fstatSync(fd);
     if (!file.isFile() || file.nlink !== 1) throw new Error('The deletion ledger must be a plain file');

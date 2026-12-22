@@ -291,10 +291,6 @@ if [[ "$OPEN" = --open && -z "$RECONCILE" && -e "$DB" ]]; then
     RECONCILE=1
   fi
 fi
-if ! grep -q deletion_replay /opt/windapi/server/main.ts; then
-  say "this API release does not replay deletions; erase accounts deleted after the backup by hand"
-  RECONCILE=1
-fi
 # Without the ledger the replay has nothing to go by. It is missing on a new disk, or before the first deletion.
 if [ ! -s "$DATA/deletions.jsonl" ]; then
   say "no deletion ledger at $DATA/deletions.jsonl; erase accounts deleted after the backup by hand"
@@ -314,6 +310,16 @@ systemctl start wind-api
 ready || { journalctl -u wind-api -n 20 --no-pager >&2; say "the API did not become ready on the restored database"; exit 1; }
 trap '' INT TERM HUP # the tail always completes (Sonnet L2, Sol recheck 5)
 PHASE=live
+# The API drops this table in the same transaction that erases the accounts, so while it is there nothing was erased.
+if ! as_wind env DB="$DB" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(process.env.DB, { readOnly: true });
+  if (db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get('deletion_replay')) process.exitCode = 1;
+  db.close();
+"; then
+  say "this API release did not replay deletions; erase accounts deleted after the backup by hand"
+  RECONCILE=1
+fi
 resume_backup_timer || { fatal "the restored database is ready but the backup timer has no confirmed run"; exit 2; }
 if [[ "$OPEN" = --open && -z "$RECONCILE" ]]; then
   rm -f -- "$HOLD"; sync
