@@ -97,7 +97,7 @@ open_sender_cash AS (
   SELECT driver_id, COALESCE(SUM(collected_cents), 0) AS stranded_pickup_cash_cents
   FROM orders
   WHERE driver_id IS NOT NULL AND cash_payer='sender' AND collected_cents IS NOT NULL AND status <> 'completed'
-    AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = orders.id AND e.action = 'RETURN_CASH')
+    AND NOT (status = 'returned' AND EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = orders.id AND e.action = 'RETURN_CASH'))
   GROUP BY driver_id
 )
 SELECT
@@ -137,7 +137,9 @@ ORDER BY d.driver_id;
 export function reconcileShift(dbPath, fromMs, toMs, drawerDeltaCents = null) {
   const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
   try {
-    const hasShop = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shop_orders'").get();
+    const shopTables = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('shop_orders', 'shop_ledger')").get().n;
+    if (shopTables === 1) throw new Error('Only one of shop_orders and shop_ledger exists');
+    const hasShop = shopTables === 2;
     const rows = db.prepare(shiftReconcileSql(hasShop)).all({ T0: fromMs, T1: toMs });
     const totals = rows.reduce((acc, r) => ({
       openingOwedCents: acc.openingOwedCents + Number(r.opening_owed_cents),

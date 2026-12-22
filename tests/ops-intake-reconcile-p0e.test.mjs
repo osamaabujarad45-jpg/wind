@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { reconcileShift } from '../scripts/shift-reconcile.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-p0e-'));
 const dbPath = join(dir, 'wind.db');
@@ -190,12 +192,29 @@ try {
   assert.equal(drawerBad.status, 1);
   assert.equal(JSON.parse(drawerBad.stdout).drawerVarianceCents, 500);
 
+  // The app counts a finished order without a completion time, so a report that cannot place it in a shift must fail.
+  // A database from before shops has no shop tables and still reconciles; half of the pair is refused.
+  const copyPath = join(dir, 'reconcile-copy.db');
+  db.exec(`VACUUM INTO '${copyPath.replaceAll("'", "''")}'`);
+  const copy = new DatabaseSync(copyPath);
+  copy.exec("PRAGMA foreign_keys = OFF; DROP TABLE shop_ledger");
+  assert.throws(() => reconcileShift(copyPath, shiftStart, shiftEnd), /Only one of/);
+  copy.exec('DROP TABLE shop_orders');
+  assert.deepEqual(reconcileShift(copyPath, shiftStart, shiftEnd).totals, cleanReport.totals);
+  copy.prepare('UPDATE orders SET completed_at = NULL WHERE id = ?').run(orderId);
+  const undated = reconcileShift(copyPath, shiftStart, shiftEnd);
+  copy.close();
+  assert.deepEqual([undated.ok, undated.totals.undatedFinishedOrders], [false, 1]);
+
   // Simulate stranded sender-paid pickup cash on a non-completed order -> CLI MUST flag it and exit 1.
   db.prepare(`UPDATE orders SET driver_id = ?, status = 'on_hold', cash_payer = 'sender', collected_cents = 2500 WHERE id = ?`)
     .run(driver.user.id, partnerOrder.json.id);
   const stranded = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, '--db', dbPath, '--from', String(shiftStart), '--to', String(shiftEnd), '--json'], { encoding: 'utf8' });
   assert.equal(stranded.status, 1);
   assert.equal(JSON.parse(stranded.stdout).totals.strandedSenderCashCents, 2500);
+  // A settlement event clears it only once the parcel is returned.
+  db.prepare("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'RETURN_CASH', '{}', ?)").run(driver.user.id, partnerOrder.json.id, Date.now());
+  assert.equal(reconcileShift(dbPath, shiftStart, shiftEnd).totals.strandedSenderCashCents, 2500);
 
   console.log('ops-intake-reconcile-p0e: ok');
 } finally {
