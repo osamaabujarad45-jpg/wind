@@ -183,8 +183,12 @@ await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, he
 // A separate driver carries one parcel with locked code attempts for the admin recovery flow.
 const recoveryDriver = await register('0599000006', 'يوسف عودة', { role: 'driver', vehicle: 'van' });
 await call(`/admin/users/${recoveryDriver.user.id}/approve`, boss.token, {});
-const idleDriver = await register('0599000007', 'كريم علي', { role: 'driver', vehicle: 'car' });
+const idleDriver = await register('0599000007', 'كريم علي', { role: 'driver', vehicle: 'car', plate: '6-4821-T' });
 await call(`/admin/users/${idleDriver.user.id}/approve`, boss.token, {});
+// Karim's papers: all current, his car registration ending within the 30-day warning.
+await call(`/admin/driver-docs/${idleDriver.user.id}`, boss.token, { plate: idleDriver.user.plate, vehicleClass: 'car', validUntil: Date.now() + 400 * 86_400_000,
+  evidenceRef: 'WIND-2026-031', reason: 'Checked at the office', checks: [['driver_license', 400], ['vehicle_registration', 21], ['vehicle_inspection', 160]]
+    .map(([kind, days]) => ({ kind, validFrom: Date.now() - 86_400_000, expiresAt: Date.now() + days * 86_400_000 })) });
 await call(`/jobs/${searching.id}/offer`, idleDriver.token, { price: searching.price - 3 }); // Layla sees one driver offer
 const proofRecovery = await order(layla, true, { service: 'parcel', pickupCity: 'bireh', dropoffCity: 'nablus', recipientName: 'هدى سمارة', recipientPhone: '0599123456',
   pickupNote: 'مكتبة الجامعة', dropoffNote: 'دوار الشهداء', detail: 'طرد هدية', option: 'small' });
@@ -368,6 +372,7 @@ const screens = [
   { id: 'admin-orders', group: 'Admin', name: 'All orders', route: '/admin/orders', file: 'src/app/admin/orders.tsx', role: 'admin' },
   { id: 'admin-order', group: 'Admin', name: 'Parcel · delivery code recovery', route: `/order/${proofRecovery.id}`, file: 'src/app/order/[id].tsx', role: 'admin' },
   { id: 'admin-users', group: 'Admin', name: 'Users', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
+  { id: 'admin-captain-papers', group: 'Admin', name: 'Captain papers', route: '/admin/users', file: 'src/captain-papers-card.tsx', role: 'admin' },
   { id: 'admin-more', group: 'Admin', name: 'More: the pages that leave the phone tab bar', route: '/admin/more', file: 'src/app/admin/more.tsx', role: 'admin' },
   { id: 'admin-places', group: 'Admin', name: 'Public places: a suggestion waiting for review, with its author\'s phone (staff only), to approve or hide', route: '/admin/places', file: 'src/app/admin/places.tsx', role: 'admin' },
   { id: 'admin-subscriptions', group: 'Admin', name: 'Subscriptions', route: '/admin/subscriptions', file: 'src/app/admin/subscriptions.tsx', role: 'admin' },
@@ -378,7 +383,9 @@ const tokens = { customer: layla.token, rider: nour.token, driver: ahmad.token, 
 
 // ---------- 4. capture ----------
 const { chromium } = await import('playwright');
-const browser = await chromium.launch(process.env.SCREENS_CHROMIUM ? { executablePath: process.env.SCREENS_CHROMIUM } : {});
+// Without a named GL backend the headless compositor drops the top of a full-screen map canvas: the canvas is whole, the PNG is not.
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  ...(process.env.SCREENS_CHROMIUM && { executablePath: process.env.SCREENS_CHROMIUM }) });
 const shots = [];
 // Wait for any visible map iframe to finish drawing the route the app sent it.
 async function waitForMaps(targetPage, where = 'map') {
@@ -527,6 +534,12 @@ for (const language of ['ar', 'en']) {
     }
     if (screen.motion) await page.waitForTimeout(900); // mid-ripple
     const words = copy[language];
+    if (screen.id === 'admin-captain-papers') {
+      await page.getByRole('button', { name: /^كريم علي/ }).click();
+      await page.getByRole('button', { name: `${words.captainPapers}: كريم علي`, exact: true }).click();
+      await page.getByRole('button', { name: `${words.papersRecord}: كريم علي`, exact: true }).click();
+      await page.getByRole('textbox', { name: words.docCameraRefLabel, exact: true }).scrollIntoViewIfNeeded();
+    }
     if (screen.id === 'shop-item') {
       const name = item => language === 'ar' ? item.nameAr : item.nameEn;
       await page.getByRole('button', { name: words.shopAddItem.replace('{item}', name(manakish)), exact: true }).click();

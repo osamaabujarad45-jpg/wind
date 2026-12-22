@@ -4,6 +4,7 @@ import { FlatList, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
+import { CaptainPapersCard } from '../../captain-papers-card';
 import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -149,6 +150,7 @@ export default function Users() {
             {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
             <Txt variant="micro">{date(user.createdAt)}</Txt>
           </View>}
+          {openId === user.id && user.role === 'driver' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}
           {openId === user.id && user.role !== 'admin' && me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt && <View style={{ marginTop: 12 }}>
             <Txt variant="label">{c.identityTitle}</Txt>
             {identity?.id === user.id && identity.confirmedAt
