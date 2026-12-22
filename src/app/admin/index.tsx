@@ -20,6 +20,7 @@ import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
+  arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
   pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
   pickupPayReviewsOpen: number;
@@ -249,6 +250,7 @@ export default function Dashboard() {
             [c.promoCost, money(data.discounts)],
             [c.gmv, money(data.gmv)],
             [c.completedCount, String(data.completed)],
+            ...(data.arrivals?.total ? [[c.arrivedOnTime, ltr(`${data.arrivals.onTime} / ${data.arrivals.total}`), c.supportLast30Days]] : []),
           ]).map(([label, value, detail]) => <View key={label} style={{ flexBasis: columns ? 120 : '43%', flexGrow: 1 }}>
             <Txt variant="caption">{label}</Txt>
             <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{value}</Txt>
