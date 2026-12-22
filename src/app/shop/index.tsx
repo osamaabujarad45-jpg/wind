@@ -11,7 +11,7 @@ import { useSession } from '../../session';
 import { kindOf } from '../../shop-art';
 import { useCart, cartGoods } from '../../shop-cart';
 import { shopKinds } from '../../shop-kinds';
-import { ItemPicture, KindRail, ShopCover } from '../../shop-pictures';
+import { ItemPicture, KindRail, ShopCover, ShopFacts } from '../../shop-pictures';
 import { itemPrice, todayHours } from '../../shop-ui';
 import { Badge, Button, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, Txt, useCopy, usePullRefresh } from '../../ui';
 import { radius, space } from '../../theme';
@@ -36,7 +36,7 @@ function ShopCard({ shop, onPress }: { shop: Merchant; onPress: () => void }) {
         <Badge label={shop.open ? c.shopOpen : c.shopClosed} status={shop.open ? 'completed' : 'requested'} icon={shop.open ? 'checkmark-circle-outline' : 'time-outline'} />
       </Row>
       <Txt variant="caption">{[title, town, hours].filter(Boolean).join(' · ')}</Txt>
-      <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{[prep, ...[fee, least].map(part => part.replaceAll(' ', '\u00a0'))].join(' · ')}</Txt>
+      <ShopFacts shop={shop} />
     </View>
   </Press>;
 }

@@ -1,6 +1,7 @@
-// The shop line's pictures: a shop's cover, an item's photo, the rail of shop kinds. A photo the shop took always wins; until there
+// The shop line's shared pieces: a shop's cover, an item's photo, the rail of shop kinds, what a shop costs and takes. A photo the shop took always wins; until there
 // is one, a 3D object stands on the shop line's tint, so no shop and no item is ever a blank row.
 import { useState } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image, Platform, Pressable, StyleSheet, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { API_URL } from './api';
 import { Art, type ArtName } from './art';
@@ -9,7 +10,7 @@ import { itemArt, kindOf } from './shop-art';
 import { shopKinds, type ShopKind } from './shop-kinds';
 import { radius, sizes, space } from './theme';
 import { useTheme } from './theme-context';
-import { Press, Rail, Txt, useCopy } from './ui';
+import { fill, iconSize, Press, Rail, Row, Txt, useCopy } from './ui';
 import { Awning } from './wind-kit';
 
 /** Where a photo lives. The server names it `/media/<hash>.jpg`; a form holds the bare file name until it is saved. */
@@ -22,6 +23,20 @@ export function MediaPhoto({ photo, style, label }: { photo: string; style?: Sty
   return <Image source={{ uri: mediaUrl(photo) }} resizeMode="cover" fadeDuration={160} onError={() => setFailed(photo)}
     accessible={!!label} accessibilityLabel={aloud(label)} {...(!label && { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const, 'aria-hidden': true })}
     {...(Platform.OS === 'web' && { loading: 'lazy' })} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }, style]} />;
+}
+
+/** What it costs and takes to have a shop here. Each fact keeps its icon and its words together when the row wraps. */
+export function ShopFacts({ shop }: { shop: Pick<Merchant, 'prepMinutes' | 'deliveryFeeAgorot' | 'minOrderAgorot'> }) {
+  const { palette } = useTheme();
+  const { c, money } = useCopy();
+  const facts = [['time-outline', fill(c.shopPrepTime, { n: shop.prepMinutes })], ['bicycle-outline', fill(c.shopDeliveryFee, { r: money(shop.deliveryFeeAgorot / 100) })],
+    ['basket-outline', fill(c.shopMinimum, { r: money(shop.minOrderAgorot / 100) })]] as const;
+  return <Row style={{ flexWrap: 'wrap', columnGap: space[4], rowGap: space[1] }}>
+    {facts.map(([icon, text]) => <Row key={icon} gap={space[1]}>
+      <Ionicons name={icon} size={iconSize.sm} color={palette.secondary} />
+      <Txt variant="label" style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>{text}</Txt>
+    </Row>)}
+  </Row>;
 }
 
 /** An item's square picture. */

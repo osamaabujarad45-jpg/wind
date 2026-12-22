@@ -10,12 +10,11 @@ import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, setVariantQuantity, useCart } from '../../shop-cart';
 import { priceItemWithVariants, unitRange, type VariantSelection } from '../../shop-variants';
 import { ShopItemSheet } from '../../shop-item-sheet';
-import { ItemPicture, ShopCover } from '../../shop-pictures';
+import { ItemPicture, ShopCover, ShopFacts } from '../../shop-pictures';
 import { kindOf } from '../../shop-art';
 import type { ShopKind } from '../../shop-kinds';
 import { qtyLabel, QtyControl, todayHours } from '../../shop-ui';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, iconSize, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh, type IconName } from '../../ui';
+import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh } from '../../ui';
 import { useTheme } from '../../theme-context';
 import { space } from '../../theme';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
@@ -73,14 +72,6 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
 });
 
 /** One fact about the shop: its icon and its words. */
-function Fact({ icon, children }: { icon: IconName; children: string }) {
-  const { palette } = useTheme();
-  return <Row gap={space[1]}>
-    <Ionicons name={icon} size={iconSize.sm} color={palette.secondary} />
-    <Txt variant="label" style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>{children}</Txt>
-  </Row>;
-}
-
 export default function ShopStore() {
   const { palette } = useTheme();
   const { id, destinationOrder, item: opened } = useLocalSearchParams<{ id: string; destinationOrder?: string; item?: string }>();
@@ -172,11 +163,7 @@ export default function ShopStore() {
         {!!hours && <Txt variant="caption" style={{ flexShrink: 1 }}>{hours}</Txt>}
       </Row>
       {!m.open && <Txt>{c.shopClosedBody}</Txt>}
-      <Row style={{ flexWrap: 'wrap', columnGap: space[4], rowGap: space[1] }}>
-        <Fact icon="time-outline">{fill(c.shopPrepTime, { n: m.prepMinutes })}</Fact>
-        <Fact icon="bicycle-outline">{fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) })}</Fact>
-        <Fact icon="basket-outline">{fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) })}</Fact>
-      </Row>
+      <ShopFacts shop={m} />
     </View>
     {error && <ErrorText>{err(error)}</ErrorText>}
     {data.items.length >= SEARCH_FROM && <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} icon="search-outline" />}
