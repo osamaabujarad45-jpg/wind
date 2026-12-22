@@ -43,6 +43,8 @@ export type PinMapProps = { center: Point; onChange: (point: Point) => void; onG
   fill?: boolean; insets?: MapInsets; user?: UserDot | null; onCredits?: (open: boolean) => void;
   /** Baseline only: the camera zoom, and the zoom the user's pinch settled on (the zoom buttons of a full-screen pin). */
   zoom?: number; onZoom?: (zoom: number) => void;
+  /** Baseline pin only: show the GeoMOLG aerial orthophoto raster layer under roads and labels. */
+  aerial?: boolean; onAerialFallback?: () => void;
   /** Public surfaces draw the baseline renderer only. */
   forceBaseline?: boolean };
 

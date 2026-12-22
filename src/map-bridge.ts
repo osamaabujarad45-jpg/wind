@@ -5,12 +5,13 @@ import { mapReadyMs } from './runtime-config';
 
 /** A mapped place the user tapped in browse mode (P-Place); the map does not move. */
 export type MapPlaceTap = Point & { name: string; class: string };
-export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number }
+export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' | 'aerial-fallback' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number }
   | { type: 'credits'; open: boolean }
   | ({ type: 'poi' } & MapPlaceTap);
 export type MapEvents = {
   onCenter?: (point: Point) => void; onZoom?: (zoom: number) => void; onGesture?: () => void; onMoving?: () => void; onFail: () => void; onReady?: () => void;
   onCredits?: (open: boolean) => void;
+  onAerialFallback?: () => void;
   onPoi?: (place: MapPlaceTap) => void;
 };
 
@@ -127,6 +128,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
       setState('drawing');
     }
     else if (m.type === 'credits' && typeof m.open === 'boolean') events.onCredits?.(m.open);
+    else if (m.type === 'aerial-fallback') events.onAerialFallback?.();
     else if (m.type === 'gesture') { expectedCenter.current = null; events.onGesture?.(); }
     else if (m.type === 'moving') { expectedCenter.current = null; events.onMoving?.(); }
     else if (m.type === 'zoom' && Number.isFinite(m.zoom)) { reportedZoom.current = m.zoom; events.onZoom?.(m.zoom); }

@@ -79,6 +79,7 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
       onFail: () => { store.status = 'failed'; const on = live(); if (on) on.props.onFail?.(); else store.reset(); },
       onCenter: (point: Parameters<NonNullable<SceneMapProps['onCenter']>>[0]) => touched()?.props.onCenter?.(point),
       onCredits: (open: boolean) => live()?.props.onCredits?.(open),
+      onAerialFallback: () => live()?.props.onAerialFallback?.(),
       onZoom: (zoom: number) => touched()?.props.onZoom?.(zoom),
       onGesture: () => touched()?.props.onGesture?.(),
       onMoving: () => touched()?.props.onMoving?.(),
