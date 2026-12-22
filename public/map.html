@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-9M+NZlHKGvX8O6xa4+Mezynfxgr00Q8hmatWMDxrAKg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DKZRtDri2o9cO3WWGGEJPL4vu5mXWw10BJM6lJSwy5E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -104,7 +104,7 @@
 <body>
 <div id="map"></div>
 <div id="pin-base" hidden></div>
-<div id="pin" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#E05A2B" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg></div>
+<div id="pin" hidden></div>
 <button id="recenter" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
 <button id="tilt" type="button" hidden>3D</button>
 <script type="module">
@@ -114,21 +114,18 @@ let config;
 try { config = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { send({ type: 'failed' }); throw new Error('bad config'); }
 if (!config || typeof config !== 'object') { send({ type: 'failed' }); throw new Error('bad config'); }
 document.documentElement.lang = config.language === 'ar' ? 'ar' : 'en';
-const defaultColors = { forest: '#1A1612', olive: '#436B2A', clay: '#E05A2B', blue: '#2A5FBF' }; // palette from src/ui.tsx (Wind 4)
-// The public page can be opened with an arbitrary URL fragment. These values
-// reach SVG markup and CSS, so accept only the app's six-digit hex colors.
+const defaultColors = { forest: '#1A1612', olive: '#436B2A', clay: '#E05A2B', blue: '#2A5FBF' };
 const incomingColors = config.colors && typeof config.colors === 'object' && !Array.isArray(config.colors) ? config.colors : {};
 const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback]) => [key,
   typeof incomingColors[key] === 'string' && incomingColors[key].length === 7 && /^#[0-9a-f]{6}$/i.test(incomingColors[key]) ? incomingColors[key] : fallback]));
 const NIGHT = config.theme === 'night';
-// Both palettes stay loaded: the app switches Day and Night on a live map (window.wind({ theme })) without reloading it.
 const THEMES = {
   night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingLow: '#211B16', buildingHigh: '#332A22', buildingOpacity: 0.68 },
   day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingLow: '#F5EFE5', buildingHigh: '#D7B58A', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
-const paintGround = () => { for (const el of [document.documentElement, document.body, document.getElementById?.('map')]) if (el?.style) el.style.background = M.land; }; // no light flash before Night tiles draw
+const paintGround = () => { for (const el of [document.documentElement, document.body, document.getElementById?.('map')]) if (el?.style) el.style.background = M.land; };
 paintGround();
 if (night) document.documentElement.classList?.add('night');
 if (config.still) document.documentElement.classList.add('still');
@@ -220,11 +217,11 @@ function onRoad(p, line, metres = 40) {
 
 let failed = false;
 const fail = () => { if (!failed) { failed = true; send({ type: 'failed' }); } };
-const readyTimeout = Number.isSafeInteger(config.readyMs) && config.readyMs >= 5000 && config.readyMs <= 30000 ? config.readyMs : 20000; // the app's mapReadyTimeoutMs
-let timer = setTimeout(fail, readyTimeout); // map never became usable: blocked or offline (tiles on slow mobile data take a while)
+const readyTimeout = Number.isSafeInteger(config.readyMs) && config.readyMs >= 5000 && config.readyMs <= 30000 ? config.readyMs : 20000;
+let timer = setTimeout(fail, readyTimeout);
 let ml;
 try { ml = await import('/vendor/maplibre-6.12.0/maplibre-gl.mjs'); }
-catch { clearTimeout(timer); fail(); await new Promise(() => {}); } // the app shows its fallback and Retry; nothing more this page can do
+catch { clearTimeout(timer); fail(); await new Promise(() => {}); }
 ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined);
 
 const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
@@ -235,14 +232,13 @@ const free = () => state.mode !== 'route';
 const minZoom = () => free() ? 7 : 0;
 const firstPoints = free() ? [state.center] : [state.pickup, state.dropoff, ...(state.driver ? [state.driver] : [])];
 if (!firstPoints.every(validPoint)) { clearTimeout(timer); fail(); throw new Error('bad points'); }
-let padding = config.padding ?? 0; // a shared map host carries one page from screen to screen: each screen sends its own margin
+let padding = config.padding ?? 0;
 const mapEl = document.getElementById('map');
 mapEl.classList.toggle('driver-controls-right', config.controlsSide === 'right');
 mapEl.classList.toggle('credits-hidden', config.creditsHidden === true);
 const hasStopLabel = () => !!(state.labels?.pickup || state.labels?.dropoff || state.eta);
 const stripWidth = () => mapEl.clientWidth - (state.insets.left ?? 0) - (state.insets.right ?? 0);
 const labelTop = () => hasStopLabel() ? (state.eta && stripWidth() < 220 ? 68 : 44) : 0;
-// Leave 40px for the route between endpoints, even beside a landscape sheet.
 const sidePadding = labelled => Math.min(labelled ? Math.max(padding, 90) : padding, Math.max(0, Math.floor((stripWidth() - 40) / 2)));
 const sizeStopLabels = () => {
   const side = sidePadding(true);
@@ -259,7 +255,6 @@ const insetCss = () => {
   document.documentElement.style.setProperty('--inset-left', `${state.insets.left ?? 0}px`);
   document.documentElement.style.setProperty('--inset-right', `${state.insets.right ?? 0}px`);
 };
-// The drawn pin follows the map's padding, never the insets ahead of it: snap when the padding snaps, ease with its 240ms ease.
 let pinPad = { top: 0, bottom: 0, left: 0, right: 0 };
 const pinAt = (p, ease = false) => {
   const root = document.documentElement;
@@ -274,19 +269,15 @@ const map = new ml.Map({
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
   attributionControl: { compact: true },
   locale: { 'AttributionControl.ToggleAttribution': config.language === 'ar' ? 'مصادر الخريطة' : 'Map credits' },
-  // North up, no finger tilt (MAP.md): only the 3D control pitches the camera, and never past 45°.
   dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 45, maxZoom: 18, minZoom: minZoom(), renderWorldCopies: false,
-  pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // a 2.8× phone draws twice the pixels for no visible gain on a map
+  pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 150,
 });
-// Missing POI sprites must leave labels visible.
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
 });
 map.touchZoomRotate.disableRotation();
-// MapLibre closes the panel on outside clicks as well as on the toggle. Keep
-// the drag hint out of the way of its links in both WebViews and frames.
 const credits = mapEl.querySelector('.maplibregl-ctrl-attrib');
 const reportCredits = () => {
   const open = !!credits?.classList.contains('maplibregl-compact-show');
@@ -298,21 +289,18 @@ function closeCredits() {
   reportCredits();
 }
 if (credits) {
-  // MapLibre toggles the class on click. Stop the summary's second, native
-  // toggle so it cannot invert the state the observer just synchronized.
   credits.querySelector('summary')?.addEventListener('click', event => event.preventDefault());
   new MutationObserver(reportCredits).observe(credits, { attributes: true, attributeFilter: ['class'] });
 }
 const canvasLabel = () => map.getCanvas().setAttribute('aria-label', !pinning() ? (config.language === 'ar' ? 'الخريطة' : 'Map')
   : config.language === 'ar' ? 'الخريطة. حرّكها أو اضغط على مكان لوضع الدبوس.' : 'Map. Move it or tap a place to position the pin.');
 canvasLabel();
-window.windMap = map; // the browser gates read the real camera
-window.windState = state; // and what the app sent (screens.mjs: a route is required only when the app gave one)
+window.windMap = map;
+window.windState = state;
 let webglLost = false;
-map.on('webglcontextlost', () => { webglLost = true; fail(); }); // a lost GPU context never draws again; the app retries
+map.on('webglcontextlost', () => { webglLost = true; fail(); });
 let mapLoaded = false, baseTileLoaded = false, announcedReady = false;
 window.windTileFailed = false;
-// A camera change starts a new tile-readiness check.
 const nextTiles = () => { window.windBaseTile = false; window.windTileFailed = false; };
 map.on('movestart', nextTiles);
 map.on('resize', nextTiles);
@@ -324,46 +312,30 @@ const announceReady = () => {
   send({ type: 'ready' });
   closeCredits();
 };
-// MapLibre can emit load even when every vector source request failed. Require
-// an actual basemap tile, not a GeoJSON overlay, before enabling the pin.
 map.on('sourcedata', e => {
   if (e.source?.type !== 'vector' || !e.coord) return;
-  if (e.tile?.state === 'errored') window.windTileFailed = true; // areTilesLoaded() treats an errored tile as finished
-  if (e.tile?.state === 'loaded') { baseTileLoaded = window.windBaseTile = true; announceReady(); } // screens.mjs waits on windBaseTile
+  if (e.tile?.state === 'errored') window.windTileFailed = true;
+  if (e.tile?.state === 'loaded') { baseTileLoaded = window.windBaseTile = true; announceReady(); }
 });
 map.once('load', () => { mapLoaded = true; announceReady(); });
-// MAP-2 (design system 2026-12): a finger on the map owns the camera. Padding that arrives mid-gesture (a sheet settling,
-// a panel resizing) waits for moveend, then eases in 240ms with the pin's CSS, so the point under the finger never jumps.
 let gesture = false, padLater = false, padEasing = false;
 const padTo = p => { if (still() || !announcedReady) { padEasing = false; map.setPadding(p); pinAt(p); } else { padEasing = true; map.easeTo({ padding: p, duration: 240, easing: t => 1 - Math.pow(1 - t, 3) }); pinAt(p, true); } };
 const samePad = (a, b) => ['top', 'bottom', 'left', 'right'].every(k => Math.abs((a[k] ?? 0) - (b[k] ?? 0)) < 0.5);
-// A finger stops an ease mid-way: the drawn pin stops with the map's padding, not at the ease's target.
 map.on('movestart', e => { if (!e.originalEvent) return; gesture = true; const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); });
-// Free modes always want freePadding(); this also finishes an ease a finger or another camera move interrupted.
 const settlePad = () => {
   if (!free()) return;
   if (!samePad(map.getPadding(), freePadding())) padTo(freePadding());
-  else if (!samePad(pinPad, freePadding())) pinAt(freePadding(), true); // the map arrived without a stop: bring the pin too
+  else if (!samePad(pinPad, freePadding())) pinAt(freePadding(), true);
 };
-// A press owns the camera from first contact, before it moves: MapLibre arms its drag then, and any camera call before the
-// first move resets the handlers and loses the drag. dragPan.isActive() is true from touchstart/mousedown until release.
-// A finger still down after a pinch is a press too, though MapLibre no longer drags with it; every touchstart recounts.
 let fingers = 0;
 for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(type, e => { fingers = e.touches?.length ?? 0; }, true);
 const held = () => gesture || fingers > 0 || map.isMoving() || map.dragPan.isActive();
 map.on('moveend', () => {
   if (!gesture && !padLater && !padEasing) return;
-  // A stopped padding ease stops the drawn pin with it: its CSS ease would run on under the finger, then jump back at the
-  // first move. (A finished ease already matches.)
   if (padEasing) { const now = map.getPadding(); if (!samePad(now, pinPad)) pinAt(now); }
   gesture = padLater = padEasing = false;
-  // MapLibre fires moveend inside the stop of whatever comes next (a landing press, a jumpTo, a new ease), before that has
-  // happened, so never ease here: a padding ease started inside the stop would reset an armed drag or carry the old centre
-  // back over a jump. A frame later a press or a moving camera owns it (release or that move's moveend re-pads); otherwise
-  // the padding is finished.
   requestAnimationFrame(() => { if (held()) padLater = true; else settlePad(); });
 });
-// A press that never moved ends with no moveend: its release settles what waited for it.
 const afterPress = () => requestAnimationFrame(() => { if (padLater && !held()) { padLater = false; settlePad(); } });
 for (const type of ['touchend', 'touchcancel', 'mouseup', 'pointerup', 'pointercancel']) document.addEventListener(type, afterPress, true);
 
@@ -375,7 +347,6 @@ window.wind = update => {
   else if (typeof update.label === 'string') { mapEl.setAttribute('role', 'img'); mapEl.setAttribute('aria-label', update.label); }
   const refit_ = 'insets' in update && JSON.stringify(update.insets) !== JSON.stringify(state.insets);
   const oldLabelTop = labelTop();
-  // The shared host handed the page to another screen (FLOWS D7): it starts from a clean camera, not the last screen's.
   const newScene = update.scene !== undefined && update.scene !== drawnScene;
   if (newScene) drawnScene = update.scene;
   Object.assign(state, update);
@@ -390,10 +361,9 @@ window.wind = update => {
   if (free() && update.center) pinDragged = false;
   if (ready) {
     if (newScene) enterScene();
-    if ('tilt' in update) applyThreeD(false); // a screen without the 3D control is flat at once; before any reframe below
+    if ('tilt' in update) applyThreeD(false);
     applyMode();
     if (refit_ && free()) {
-      // An untouched pin or a new centre jumps with its padding; anything else eases, or waits for the finger to lift.
       if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
       else if (held()) padLater = true;
       else padTo(freePadding());
@@ -432,11 +402,11 @@ const fade = () => {
 function stopMarker(color, square) {
   const el = document.createElement('div');
   el.className = 'stop';
-  el.style.cssText = 'width:18px;height:18px;z-index:2'; // over the car, which is larger: both still read when it reaches the stop
+  el.style.cssText = 'width:18px;height:18px;z-index:2';
   el.innerHTML = `<div style="width:18px;height:18px;box-sizing:border-box;border-radius:${square ? 4 : 9}px;background:${square ? color : '#fff'};border:${square ? 3 : 5}px solid ${square ? '#fff' : color};box-shadow:0 1px 4px rgba(0,0,0,.35)"></div><div class="stop-label" hidden></div>`;
   return el;
 }
-function noEntry() { // closed checkpoint
+function noEntry() {
   const el = document.createElement('div');
   el.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#B3261E" stroke="#fff" stroke-width="2"/><rect x="5.5" y="9.5" width="11" height="3" rx="1" fill="#fff"/></svg>';
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
@@ -452,14 +422,14 @@ function driverIcon(withArrow) {
   return el;
 }
 const halo = (meters, lat) => {
-  const base = meters / metersPerPixelAtCoordinate(lat, 0); // WebView map circles use CSS pixels, not physical screen pixels.
+  const base = meters / metersPerPixelAtCoordinate(lat, 0);
   return ['interpolate', ['exponential', 2], ['zoom'], 0, base, 22, base * 2 ** 22];
 };
 const empty = { type: 'FeatureCollection', features: [] };
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || config.still;
 const recenter = document.getElementById('recenter');
 recenter.setAttribute('aria-label', config.recenter ?? 'Recenter');
-if (config.language === 'ar') { recenter.style.right = 'auto'; recenter.style.left = 'calc(var(--inset-left) + 10px)'; } // mirrored like the app's useCopy().rtl
+if (config.language === 'ar') { recenter.style.right = 'auto'; recenter.style.left = 'calc(var(--inset-left) + 10px)'; }
 recenter.style.color = M.control;
 function drawPin() {
   const kind = state.pinKind === 'pickup' ? 'pickup' : 'dropoff';
@@ -470,13 +440,12 @@ function drawPin() {
 }
 drawPin();
 
-// The style's own paint, kept the first time a theme overrides it, so going back to Day restores it exactly.
 const stylePaint = new Map(), hiddenAtNight = new Map();
 const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard']);
 let buildingLayers = [], labelsDone = false;
 function restyle() {
   buildingLayers = [];
-  const set = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch { /* the style changed: leave its own colour */ } };
+  const set = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch {} };
   for (const [key, value] of stylePaint) { const cut = key.indexOf('\n'); set(key.slice(0, cut), key.slice(cut + 1), value); }
   for (const [id, shown] of hiddenAtNight) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown);
   hiddenAtNight.clear();
@@ -487,10 +456,10 @@ function restyle() {
   };
   for (const layer of map.getStyle().layers) {
     const { id, type } = layer;
-    if (OWN_LAYERS.has(id)) continue; // ours take their theme colours in setTheme, never the basemap's
+    if (OWN_LAYERS.has(id)) continue;
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', labelField(config.language));
-    if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id); // shown only by the 3D control (applyThreeD)
+    if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
     if (type === 'fill-extrusion' || id.includes('shield')) { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (type === 'background') paint(id, 'background-color', M.land);
     else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
@@ -502,11 +471,11 @@ function restyle() {
       paint(id, 'line-color', casing ? M.casing : main ? M.major : M.road);
     } else if (type === 'symbol' && id.startsWith('poi')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); paint(id, 'icon-opacity', 0.75); }
     else if (type === 'symbol' && id.startsWith('highway-name')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); }
-    else if (type === 'symbol' && night) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); } // place names: light on the dark ground
+    else if (type === 'symbol' && night) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); }
     else if (night && type === 'fill') {
-      if (layer.paint?.['fill-pattern']) { hiddenAtNight.set(id, map.getLayoutProperty(id, 'visibility') ?? 'visible'); map.setLayoutProperty(id, 'visibility', 'none'); } // a Day texture would glare on the dark ground
+      if (layer.paint?.['fill-pattern']) { hiddenAtNight.set(id, map.getLayoutProperty(id, 'visibility') ?? 'visible'); map.setLayoutProperty(id, 'visibility', 'none'); }
       else { paint(id, 'fill-color', /water/.test(id) ? M.water : M.resid); paint(id, 'fill-outline-color', M.blockLine); }
-    } else if (night && type === 'line') paint(id, 'line-color', /water/.test(id) ? M.water : M.casing); // waterways, park outlines, runways, tracks
+    } else if (night && type === 'line') paint(id, 'line-color', /water/.test(id) ? M.water : M.casing);
   }
   labelsDone = true;
 }
@@ -523,13 +492,10 @@ function setTheme(next) {
   restyle();
   for (const [id, color] of [['road-casing', M.routeCasing], ['road', M.route], ['approach-casing', M.routeCasing], ['approach', M.approach]]) if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color);
   applyThreeD(false);
-  // The pickup ring is drawn in the theme's colour: rebuild both stops with their labels.
   for (const stop of [startMarker, endMarker]) { const name = stop?.getElement().querySelector('.stop-label span'); if (name) landmarkWidths.unobserve(name); stop?.remove(); }
   startMarker = endMarker = undefined;
   if (!free()) drawStops();
 }
-// 3D buildings (OpenFreeMap's extrusion layer): only while the 3D control is on, never in pin mode, with reduced motion,
-// or after the GPU context is lost. Day limestone and Night charcoal fade in from zoom 15 to 16.
 let threeD = false;
 const extrude = () => threeD && !!state.tilt && state.mode !== 'pin' && !still() && !webglLost && !failed;
 const LIGHTS = {
@@ -539,11 +505,10 @@ const LIGHTS = {
 };
 function applyThreeD(animate = true) {
   const on = extrude();
-  // One paint expression for all existing extrusion layers. Missing heights use the low-rise shade.
   const color = on && M.buildingLow && M.buildingHigh
     ? ['interpolate', ['linear'], ['to-number', ['get', 'render_height'], 0], 0, M.buildingLow, 12, M.building, 48, M.buildingHigh]
     : M.building;
-  if (!webglLost) try { map.setLight?.(on ? LIGHTS[night ? 'night' : 'day'] : LIGHTS.flat); } catch { /* styles without light support stay flat */ }
+  if (!webglLost) try { map.setLight?.(on ? LIGHTS[night ? 'night' : 'day'] : LIGHTS.flat); } catch {}
   for (const buildingLayer of buildingLayers) if (map.getLayer(buildingLayer)) {
     map.setLayoutProperty(buildingLayer, 'visibility', on ? 'visible' : 'none');
     if (on) {
@@ -571,7 +536,6 @@ function drawTilt() {
 tilt.onclick = () => { threeD = !threeD; applyThreeD(); };
 
 let startMarker, endMarker;
-// Visibility preserves the measured width. ResizeObserver also handles rotation and a late Readex font load.
 const landmarkWidths = new ResizeObserver(entries => {
   for (const { target, contentRect } of entries) target.classList.toggle('too-short', contentRect.width < 40 && target.scrollWidth > target.clientWidth);
 });
@@ -587,7 +551,7 @@ const placeStop = (existing, point, color, square) => {
 };
 function drawStops() {
   startMarker = placeStop(startMarker, state.pickup, M.ring, false);
-  endMarker = placeStop(endMarker, state.dropoff, C.clay, true); // design system v2: clay means where it is going
+  endMarker = placeStop(endMarker, state.dropoff, C.clay, true);
   const guards = [state.pickup, state.dropoff].filter(validPoint), guardKey = guards.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (guardKey !== drawnGuard) {
     drawnGuard = guardKey;
@@ -600,7 +564,6 @@ function drawStops() {
     const eta = stop === etaAt ? state.eta : null;
     el.classList.toggle('other-stop', !!state.driver && !!state.focus && stop !== etaAt);
     el.hidden = !text && !eta;
-    // Keep unchanged nodes so a GPS update does not restart font measurement.
     const oldName = el.querySelector('span');
     if (oldName?.textContent === (text || undefined) && el.querySelector('b')?.textContent === (eta || undefined)) continue;
     if (oldName) landmarkWidths.unobserve(oldName);
@@ -618,7 +581,7 @@ function applyMode() {
   pinEl.hidden = pinBase.hidden = !pinning();
   mapEl.classList.toggle('placing-pin', pinning());
   canvasLabel();
-  applyThreeD(false); // pin mode is flat and plain: pitch 0 and no buildings, at once. First: a pitch jump would cancel the refit below.
+  applyThreeD(false);
   if (free()) {
     pinDragged = false;
     landmarkWidths.disconnect();
@@ -637,7 +600,7 @@ function applyMode() {
   }
 }
 
-map.once('style.load', () => { // style parsed: draw now, tiles stream in after
+map.once('style.load', () => {
   ready = true;
   send({ type: 'drawing' });
   restyle();
@@ -654,7 +617,6 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   map.addSource('user-accuracy', { type: 'geojson', data: empty });
   map.addLayer({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy', paint: { 'circle-color': '#2F6FED', 'circle-opacity': 0.12,
     'circle-stroke-color': '#2F6FED', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
-  // Nearby cars draw on the GPU (one symbol layer), not as DOM markers with CSS shadows that repaint on every pan frame.
   const car = carImage();
   if (car) map.addImage('nearby-car', car, { pixelRatio: 2 });
   map.addSource('cars', { type: 'geojson', data: empty });
@@ -664,14 +626,13 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   map.addSource('stop-guard', { type: 'geojson', data: empty });
   map.addLayer({ id: 'stop-guard', type: 'symbol', source: 'stop-guard',
     layout: { 'icon-image': 'stop-guard', 'icon-anchor': 'bottom', 'icon-offset': [0, 9], 'icon-allow-overlap': true } });
-  map.on('movestart', e => { if (pinning() && e.originalEvent) { pinDragged = true; pinEl.classList.add('lift'); send({ type: 'moving' }); } }); // keyboard pans too
+  map.on('movestart', e => { if (pinning() && e.originalEvent) { pinDragged = true; pinEl.classList.add('lift'); send({ type: 'moving' }); } });
   map.on('dragstart', () => { if (pinning()) { pinDragged = true; send({ type: 'gesture' }); } else userMoved(); });
   map.on('zoomstart', e => { if (e.originalEvent) { if (pinning()) { pinDragged = true; send({ type: 'gesture' }); } else userMoved(); } });
   map.on('click', e => {
-    if (!pinning()) { if (state.mode === 'browse') placeTap(e); return; } // a tap on a place opens its details; the map stays where it is
+    if (!pinning()) { if (state.mode === 'browse') placeTap(e); return; }
     pinDragged = true;
     send({ type: 'gesture' });
-    // Report the tap before the camera animation ends.
     const point = { latitude: e.lngLat.lat, longitude: e.lngLat.lng };
     send({ type: 'center', ...point });
     centerPin(point, undefined, true);
@@ -687,7 +648,7 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   recenter.onclick = () => {
     moved = false; recenter.style.display = 'none';
     const car = shown ?? state.driver;
-    drawnDriver = ''; // the next draw reframes
+    drawnDriver = '';
     previousOverview = null;
     if (car && state.follow) map.easeTo({ center: [car.longitude, car.latitude], zoom: FOLLOW_ZOOM + 1, offset: followOffset(), duration: still() ? 0 : 800 });
     else if (car) drawDriver();
@@ -695,7 +656,6 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   };
   map.on('resize', () => {
     sizeStopLabels();
-    // A GPS update can read the new DOM size before MapLibre resizes its camera.
     previousOverview = null;
     if (state.mode !== 'route' || moved) return;
     if (state.driver) {
@@ -709,16 +669,13 @@ map.once('style.load', () => { // style parsed: draw now, tiles stream in after
   draw(); drawUser(); fade();
 });
 
-// P-Place: a tap on a mapped place (shop, clinic, mosque…) names it for the app. Roads, land and water are not places.
 const HEBREW = /[֐-׿]/;
-// The name as the reader's label shows it; never a Hebrew-only one.
 const placeName = p => p && [config.language === 'ar' ? p['name:ar'] : p['name:en'], p['name:en'], p['name:ar'], p['name:latin'], p.name]
   .find(n => typeof n === 'string' && n.trim() && !HEBREW.test(n));
 function placeTap(e) {
   const layers = map.getStyle().layers.filter(l => l.type === 'symbol' && /^(poi|airport)/.test(l.id)).map(l => l.id);
   if (!layers.length) return;
   const { x, y } = e.point;
-  // 44x44 px WCAG touch target; pick the closest named POI when multiple sit inside the finger box.
   const named = map.queryRenderedFeatures([[x - 22, y - 22], [x + 22, y + 22]], { layers }).filter(f => placeName(f.properties));
   const hit = named.length > 1 && typeof map.project === 'function'
     ? named.slice().sort((a, b) => {
@@ -738,7 +695,6 @@ let previousOverview = null;
 let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
 let linesRef = [], framedRef = [], drawnRoadOpacity = null, drawnGuard = '', drawnCars = '', drawnUser = '';
 const framePoints = () => routeFramePoints(state);
-// A new screen on the shared page: nothing the last one framed, panned, followed or glided carries over.
 function enterScene() {
   moved = false; recenter.style.display = 'none';
   previousOverview = null; framed = ''; framedRef = []; drawnDriver = '';
@@ -747,7 +703,7 @@ function enterScene() {
   map.getSource('accuracy')?.setData(empty);
 }
 function refit(duration) {
-  if (state.mode !== 'route' || state.driver) return; // the car is on screen: the camera follows it, it does not frame the stops
+  if (state.mode !== 'route' || state.driver) return;
   const points = framePoints().filter(validPoint);
   if (!points.length) return;
   framed = JSON.stringify(points);
@@ -757,8 +713,7 @@ function refit(duration) {
 }
 function draw(paddingChanged = false) {
   if (free()) { drawDriver(); return; }
-  // The app re-sends a line only when it changed: the same arrays skip the stringify of every point.
-  const linesKey = linesRef[0] === state.road && linesRef[1] === state.approach ? drawnLines : JSON.stringify([state.road, state.approach]); // every point: a reroute can keep its length and ends
+  const linesKey = linesRef[0] === state.road && linesRef[1] === state.approach ? drawnLines : JSON.stringify([state.road, state.approach]);
   linesRef = [state.road, state.approach];
   if (linesKey !== drawnLines) {
     drawnLines = linesKey;
@@ -785,14 +740,12 @@ function draw(paddingChanged = false) {
   drawDriver();
   if (!state.driver && !moved && (paddingChanged || frameChanged())) refit(still() ? 0 : 800);
 }
-// Same stops, car, focus and lines (by reference) cannot frame differently: only a change pays for the stringify.
 function frameChanged() {
   const inputs = [state.pickup, state.dropoff, state.driver, state.focus, state.road, state.approach];
   if (inputs.every((value, i) => value === framedRef[i])) return false;
   framedRef = inputs;
   return JSON.stringify(framePoints()) !== framed;
 }
-// The nearby-car glyph, drawn once with its shadow baked in (the old DOM marker's look, without a per-frame CSS filter).
 function carImage() {
   try {
     const canvas = document.createElement('canvas'), size = 60;
@@ -805,7 +758,7 @@ function carImage() {
     g.shadowColor = 'transparent'; g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(body);
     g.fillStyle = '#BFE3EE'; g.fill(new Path2D('M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z'));
     return g.getImageData(0, 0, size, size);
-  } catch { return null; } // no canvas: no car glyphs, the map still works
+  } catch { return null; }
 }
 function drawCars() {
   const source = map.getSource('cars');
@@ -830,7 +783,7 @@ function drawUser() {
     userMarker.setLngLat([user.longitude, user.latitude]).addTo(map);
   }
   const userKey = `${user.latitude},${user.longitude},${user.accuracy}`;
-  if (userKey === drawnUser) return; // a repeated fix changes nothing on the GPU
+  if (userKey === drawnUser) return;
   drawnUser = userKey;
   userMarker.setLngLat([user.longitude, user.latitude]);
   source?.setData(user.accuracy != null ? { type: 'Feature', geometry: { type: 'Point', coordinates: [user.longitude, user.latitude] }, properties: {} } : empty);
@@ -847,7 +800,7 @@ function drawDriver() {
   drawnDriver = key;
   const source = map.getSource('accuracy');
   if (!driver) {
-    if (frame) cancelAnimationFrame(frame); // a glide still running would bring back the old position
+    if (frame) cancelAnimationFrame(frame);
     marker?.remove(); marker = undefined; shown = undefined; at = undefined; turned = undefined;
     previousOverview = null;
     source.setData(empty);
@@ -894,7 +847,7 @@ function drawDriver() {
     marker?.setLngLat([p.longitude, p.latitude]);
     if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
-    if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) { // ~10 line redraws a second is smooth and cheap
+    if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) {
       lineAt = t;
       map.getSource('approach').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[p.longitude, p.latitude], ...approachLine] } });
     }

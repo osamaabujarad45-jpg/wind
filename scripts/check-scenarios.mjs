@@ -1113,7 +1113,12 @@ async function fullScenario() {
     assert.ok(module, 'map page has an inline module');
     const hash = createHash('sha256').update(module.replace(/\r\n?/g, '\n')).digest('base64');
     const instrumented = html.replace(/'sha256-[^']+'/u, `'sha256-${hash}'`);
-    const headers = response.headers();
+    const headers = { ...response.headers() };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'content-security-policy') {
+        headers[key] = headers[key].replace(/'sha256-[^']+'/u, `'sha256-${hash}'`);
+      }
+    }
     delete headers['content-encoding'];
     delete headers['content-length'];
     await route.fulfill({ status: response.status(), headers, body: instrumented });
