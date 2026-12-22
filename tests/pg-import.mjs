@@ -100,7 +100,16 @@ const photoHash = 'a'.repeat(64), photo = photoHash + '.jpg';
 sqlite.prepare("UPDATE merchants SET kind='bakery',cover=? WHERE id=?").run(photo, merchant);
 sqlite.prepare('UPDATE merchant_items SET photo=? WHERE id=?').run(photo, item);
 sqlite.prepare("INSERT INTO merchant_media VALUES(?,?,'jpg',1234,?)").run(merchant, photoHash, now);
-sqlite.prepare("INSERT INTO merchant_item_batches VALUES(?,'batch-1',?,?)").run(merchant, JSON.stringify({ digest: 'synthetic', response: { items: [] } }), now);
+const batchReply = JSON.stringify({ digest: 'synthetic', response: { items: [{ id: item, photo: '/media/' + photo }] } });
+sqlite.prepare("INSERT INTO merchant_item_batches VALUES(?,'batch-1',?,?)").run(merchant, batchReply, now);
+async function assertMediaImported(database) {
+  assert.deepEqual(await database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: 'bakery', cover: photo });
+  assert.equal((await database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, photo);
+  assert.deepEqual(await database.one('SELECT * FROM merchant_media WHERE merchant_id=?', merchant),
+    { merchant_id: merchant, sha256: photoHash, extension: 'jpg', byte_length: 1234, created_at: now });
+  assert.deepEqual(await database.one('SELECT * FROM merchant_item_batches WHERE merchant_id=?', merchant),
+    { merchant_id: merchant, request_id: 'batch-1', result: batchReply, created_at: now });
+}
 sqlite.prepare("INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,accept_extended,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code,pickup_failures,paused_ms,packing) VALUES(?,?,'ready',?,0,1500,1650,1500,1000,200,0.1,'4821',0,0,'[{\"no\":1,\"sealed\":true,\"lineIds\":[]}]')").run(order,merchant,now);
 sqlite.prepare("INSERT INTO shop_lines(order_id,item_id,name_ar,name_en,policy,by_weight,qty_milli,unit_agorot,estimate_agorot,removed) VALUES(?,?,'خبز','Bread','ask_first',0,3000,500,1500,0)").run(order,item);
 const line=sqlite.prepare('SELECT max(id) id FROM shop_lines').get().id;
@@ -164,6 +173,10 @@ try {
     assert.equal((await legacy.database.one("SELECT count(*) AS n FROM orders WHERE priority<>'standard'")).n,0,'pre-priority snapshots default every order to standard');
     assert.equal((await legacy.database.one('SELECT channel_set FROM native_push_tokens WHERE token_hash=?',pushHash)).channel_set,null,'a token from before 08a imports as an older build');
     assert.equal(legacyReport.reconciliation.mismatches.length,0,'a snapshot without channel_set reconciles');
+    assert.deepEqual(await legacy.database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: null, cover: null });
+    assert.equal((await legacy.database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, null);
+    assert.equal(await legacy.database.one('SELECT 1 FROM merchant_media'), undefined);
+    assert.equal(await legacy.database.one('SELECT 1 FROM merchant_item_batches'), undefined);
   } finally { await legacy.database.close(); }
   const report=await importSnapshot(snapshot,database,schema,join(dir,'report.json'));
   assert.equal(report.ok,true,JSON.stringify(report.errors));
@@ -202,8 +215,7 @@ try {
   assert.equal(await database.one('SELECT id FROM ledger_journals WHERE business_ref=?', `order:${trip.order_id}:discount`), undefined);
   assert.equal((await database.one('SELECT priority FROM orders WHERE id=?',priorityOrder)).priority,'same_day','current snapshot retains parcel priority');
   assert.equal((await database.one("SELECT error FROM order_command_rejections WHERE request_id='00000000-0000-4000-8000-000000000001'")).error,'priority_cutoff','terminal refusal survives import');
-  assert.deepEqual(await database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: 'bakery', cover: photo });
-  assert.equal((await database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, photo);
+  await assertMediaImported(database);
   assert.ok(report.reconciliation.tables.every(t=>t.sourceRows>0),'every legacy table has nonempty import evidence');
   assert.deepEqual(await database.one('SELECT state,approved_at FROM captain_profiles WHERE user_id=?', driver),
     { state: 'approved', approved_at: now });
@@ -291,6 +303,7 @@ try {
   const afterRestore=await reconcile(snapshot,restored);
   assert.equal(afterRestore.ok,true,JSON.stringify(afterRestore.mismatches));
   assert.equal((await restored.one('SELECT priority FROM orders WHERE id=?',priorityOrder)).priority,'same_day','dump/restore retains parcel priority');
+  await assertMediaImported(restored);
   assert.deepEqual(afterRestore.financial,report.reconciliation.financial);
   const restoredLedger = new Ledger(restored, fail);
   assert.equal((await restoredLedger.importLegacy(finance)).journals, 0);
