@@ -22,7 +22,7 @@ Start here to find the **single canonical file** for any question. Rules in [`AG
 - **3-line product vision vs parcel-only controlled pilot:**
   - Wind is designed as **one app for three lines** (`ride`, `send`, `shop`; Arabic first, English second) — see `AGENTS.md` and `docs/design/SYSTEM.md`.
   - The **selected controlled-pilot runtime scope** (owner decision C73, 17 Dec 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). Ride and shop remain excluded from the controlled pilot until a new owner decision authorizes a multi-line PostgreSQL cutover (`tasks/pilot-gap-register.md`).
-- **Live origin & versioning (20 December 2026):**
+- **Live origin & versioning (22 December 2026):**
   - Web/API origin: `https://20.217.202.98.sslip.io` (release `/opt/wind-releases/20261222150615`, `master` `99454248`, PR #344, web `1.1.19`, SQLite `user_version=3`; fallback `/opt/wind-releases/20261220140128` at `a50ceeec`).
-  - Signed Android APK `1.1.18` `vc77` passed in-place upgrade acceptance on physical OPPO `CPH2127` and is published live at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`), unchanged by PR #316 (`1.1.18` JS-only OTA deferred to follow-up release), with `wind-1.1.17-vc76.apk` retained on disk as rollback.
+  - Signed Android APK `1.1.19` `vc78` is published at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797959264000`); `wind-1.1.18-vc77.apk` is kept for rollback.
   - Older hosts (Railway, `4.223.118.16.sslip.io`) are retired/historical.

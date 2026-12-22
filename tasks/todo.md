@@ -24,7 +24,7 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [x] Money corrections (#333) and map tile retry (#334) merged.
 - [x] Merged with approvals and CI: foreground captain location (#335), captain papers (#336), arrivals against quotes (#337), hidden places (#338).
 - [x] Dashboard: days under the chart's bars, captains whose papers end soon, refreshed screenshots (#339).
-- [ ] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip.
+- [x] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip. Walked on 22 Dec with QA builds. Still open: a captain signed in on the published 1.1.19.
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [x] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs. Evidence: `tests/sqlite-driver-docs.test.mjs` (stopped papers), `tests/papers-expire-midshift.test.mjs` (papers that run out during a shift, reassignment, hand-back, renewal, simultaneous claims, a stop racing an accept, and a customer cancelling a trip held without valid papers). `tests/cancel-race.test.mjs` covers cancel races in general, not with ended papers. In production only enrolled captains are checked until the owner sets `WIND_SQLITE_DRIVER_DOCS=required`.

@@ -1,10 +1,13 @@
 # CURRENT WORK — read me first
 
-**22 Dec 2026, evening · Web and server released at `99454248`; the 1.1.19 APK is not built** (record: `docs/operations/deploy.md`).
+**22 Dec 2026, evening · Web and server released at `99454248`; the 1.1.19 APK `vc78` is published** (record: `docs/operations/deploy.md`).
 - **Blank screen (#343):** a captain with a job who left Wind and came back could get a blank screen. React Native's early view creation caused it and is now off. OPPO: 3 of 4 runs failed before, 0 of 10 after.
-- **OPPO walk on the standard build:** sharing resumes on return and after location is switched off and on. "Keep Wind open" is now the status line (#344).
+- **OPPO walk (QA build, standard flavour):** sharing resumes on return and after location is switched off and on. "Keep Wind open" is now the status line (#344).
 - **Papers (owner, 22 Dec):** not required until the owner makes them a rule; sign-up skips them (#342). Keep `WIND_SQLITE_DRIVER_DOCS` unset.
-- **Next:** the signed 1.1.19 APK (EAS free builds return on 1 January, or the owner chooses another way), its upgrade check on the OPPO, then publish it.
+- **Permissions (#346):** the map library put `FOREGROUND_SERVICE` back into the customer app. The build now removes it, and the APK check confirms it.
+- **Sign-up (#347):** Android Back returns to sign-in instead of closing Wind.
+- **Shift cash report (#348):** `scripts/shift-reconcile.mjs` now counts shop cash and settled returns, and tests compare it with the app for every captain.
+- **Next:** a captain signs in on 1.1.19 on a real phone; then the remaining P0 and P1 items in `tasks/todo.md`. Invitations stay closed until P67 and P68.
 
 **22 Dec 2026 · Waves 8 to 11 (all released to web and server with the record above):**
 - **Money (#333, merged):** a parcel sent back returns the fare its sender paid; owner income subtracts captain pay and shop costs.
@@ -20,7 +23,7 @@
 
 **21 Dec 2026: removed, no caller:** servees pass, deadhead matcher, motion engine and pooled ETA, PMTiles/Valhalla geo pipeline and admin probe, place codes API, CSV batch parcel API and `src/app-flavor.ts`. The `place_code_shares` table and its erasure on account deletion stay.
 
-**20 December 2026 · `1.1.18` (web/API since replaced by the 22 December release; the APK is still current) (PR #316 web/API `33801bf9` + published signed APK `1.1.18` `vc77` on OPPO `CPH2127`).**
+**20 December 2026 · `1.1.18`, since replaced by the 22 December release (PR #316 web/API `33801bf9` + published signed APK `1.1.18` `vc77` on OPPO `CPH2127`).**
 - **Web/API on 20 December (PR #316, superseded):** release `/opt/wind-releases/20261220095851` from `master` `33801bf9` (PR #316 `ab901ffa`, tree `c5d1d7e9`), package `wind-316-33801bf9.tar.gz` (SHA-256 `85b58c473dc3faaa0e7af3e90b3866e7dfeebf8d310c79f4b9d21d7f12228081`), `350/350` deployed files verified against `manifest-316.sha256` (`e7aea224…`), stopped-DB checkpoint `/data/backups/pre-install-20261220095851.db`, fallback `/opt/wind-releases/20261220084157` (`663edeb6`), dual cross-family pre-deploy reviews `APPROVED` (`codex / gpt-6.3-astra high` + `antigravity / gemini-helium high`), cloud sandbox `shell/t3-worker-b` passed `typecheck`, `lint`, `design-check`, `npm test` `254/254`, `test:contracts` `4/4`, PR #316 CI `4/4` (`validate`, `verify`, PG18 `persistence`, `image`). Post-install verified: `scripts/check-deployment.mjs --origin https://20.217.202.98.sslip.io` **10/10 PASS** from clean `33801bf9` archive in `shell/t3-worker-b`, live HTTPS bundle `index-41223de7c852dcaec90bcdec850c11d2.js` (`671293fe…`), `sw.js` serving `merchant_order`/`shop_consent`/`shop_update`, `/api/health` ok, `/api/ready` `{"ok":true,"schema":3}`, `wind-api`/`caddy`/`wind-backup.timer`/`wind-osrm` all `active`, `NO_HOLD`. `1.1.18` JS-only OTA deferred to follow-up release (`NO_REMOTE_EAS_CLI` on cloud sandbox). See [deployment](operations/deploy.md) and [the canonical docs index](INDEX.md).
 - **Published Android APK (`1.1.18` `vc77`, unchanged by PR #316):** signed EAS Android APK `1.1.18` `vc77` (EAS build `e91a82b5-3853-4de1-866e-e71a59ce36db`, `110,228,506` bytes, SHA-256 `2691bfe179abdd82697b9a86890863ed68ee6dd792943a6d4a21872be042fd09`, v2 signer `5947bab0…`, 15/15 free builds, 0 overage, 0 `1.1.18` OTAs published) passed in-place upgrade acceptance on physical OPPO `CPH2127` (`192.168.1.15:43131`, Android 12, `uid:10035`, `ceDataInode:591277` & `firstInstallTime` preserved, `L1_CRASHES=0`, `L2_CRASHES=0`, AR/EN verified, `font_scale=1.0`). After dual cross-family publication reviews `APPROVED` (`codex / gpt-6.3-astra` + `antigravity / gemini-helium`), published atomically to `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`, public HTTPS SHA-256 verified); `wind-1.1.17-vc76.apk` (`5db8b539…`) retained on disk as rollback.
 
