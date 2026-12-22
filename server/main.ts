@@ -5435,7 +5435,7 @@ route('GET', '/api/route', async ({ user, query }) => {
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).
 const postcodeService = createPostcodeService({ baseUrl: process.env.POSTCODE_URL || undefined });
-registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined);
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
 registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
   available: async (driverId, service, vehicle) => {

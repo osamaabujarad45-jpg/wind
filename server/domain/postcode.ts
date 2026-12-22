@@ -331,7 +331,7 @@ export function createPostcodeService(options: PostcodeServiceOptions = {}): Pos
   };
 
   const smartAutocomplete = async (query: string, lang: 'ar' | 'en'): Promise<SmartAutocompleteHit[] | null> => {
-    if (!isEnabled()) return null;
+    if (!isEnabled()) return [];
     const trimmed = query.trim();
     if (trimmed.length < 2 || trimmed.length > 100) return [];
     const key = `auto:${lang}:${trimmed.toLowerCase()}`;
