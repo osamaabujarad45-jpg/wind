@@ -780,3 +780,10 @@ Use the current physical CPH2127 identifier from `adb devices -l` for `OPPO_SERI
 - **Tests:** both CI runs green, including PostgreSQL. The first CI runs failed on three older tests that expected the captain's second accept to be refused; they now check one stored assignment for both accept orders.
 - **Live checks:** `check-deployment.mjs` 10/10, services active, three changed files identical to `master`, ledger unchanged, backup verified after the switch. Release record: `docs/operations/deploy.md`.
 - **Not proven:** a lost reply on a real phone. Invitations stay closed.
+
+## Release `38dc9ba2` · 22 December 2026, 19:31 UTC
+
+- **Scope:** PR #358 (a paid fare cannot change; per-order checks in the shift report) and PR #359 (repeated extension and pickup change). Server only; the APK stays 1.1.19 `vc78`.
+- **Tests:** CI green on both, including PostgreSQL. Genuine cash and shop flows give no exceptions; every rule is broken in a copy of the database and caught on that order only.
+- **Live checks:** `check-deployment.mjs` 10/10, services active, three changed files identical to `master`, ledger unchanged, backup verified. The first version of the new report, run read-only on live data before the release: 3 captains, 0 exceptions.
+- **Known limits:** a merchant commission changed equally in both books, or a credit with both entries deleted, leaves nothing saved to compare with. Invitations stay closed.

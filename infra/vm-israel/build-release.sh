@@ -24,6 +24,7 @@ cp -a dist "$T/web"
 cp assets/icon.png "$T/web/wind-icon.png"
 install -m 755 infra/vm-israel/backup.sh "$T/backup.sh" # run by the unprivileged service user; writes the API's last-ok marker
 install -m 755 infra/vm-israel/restore.sh "$T/restore.sh" # shipped with each release: sudo bash /opt/windapi/restore.sh <file>
+mkdir "$T/scripts"; install -m 644 scripts/shift-reconcile.mjs "$T/scripts/" # the end-of-shift cash report, read-only (docs/operations/deploy.md)
 # A release never carries secrets or local databases.
 # -print -quit, not `| grep -q`: under pipefail a SIGPIPE'd find made the pipeline fail and the guard pass (Haiku PR #98 M-1).
 if [ -n "$(find "$T" \( -name '.env' -o -name '.env.*' -o -name '*.db' -o -name '*.sqlite*' -o -name '*.pem' -o -name '*.key' \) -print -quit)" ]; then
@@ -40,8 +41,11 @@ echo $! >/tmp/wind-release-dry.pid
 cd "$WS"
 ok=0; for i in $(seq 1 40); do if curl -fsS http://127.0.0.1:4010/api/ready >/tmp/wind-release-ready.json 2>/dev/null; then ok=1; break; fi; sleep 1; done
 web=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4010/ || true)
+# The packaged cash report must load its own files and read the packaged schema.
+report=0; [ $ok -eq 0 ] || node --disable-warning=ExperimentalWarning "$T/scripts/shift-reconcile.mjs" --db "$DB" >/tmp/wind-release-report.log 2>&1 || report=$?
 kill "$(cat /tmp/wind-release-dry.pid)" 2>/dev/null || true; sleep 1; rm -f "$DB" "$DB"-wal "$DB"-shm
 [ $ok -eq 1 ] || { echo "dry run did not become ready"; tail -30 /tmp/wind-release-dry.log; exit 1; }
+[ $report -eq 0 ] || { echo "packaged cash report failed"; cat /tmp/wind-release-report.log; exit 1; }
 echo "dry run ready: $(cat /tmp/wind-release-ready.json) web=$web"
 [ "$web" = 200 ] || { echo "web root did not answer 200"; exit 1; }
 # Installation takes root ownership. The service must still traverse the tree and read

@@ -1,5 +1,10 @@
 # CURRENT WORK — read me first
 
+**22 Dec 2026, late night · Web and server released at `38dc9ba2` (19:31 UTC)** (record: `docs/operations/deploy.md`).
+- **Paid fare is final (#358):** once a sender has paid at pickup, the destination and its fare can no longer change in the app; support handles it. Before, the difference was never collected or refunded. No live order was affected.
+- **Shift cash report (#358):** it now checks the amounts saved on each finished order and names any that disagree. Live data has none.
+- **Lost replies (#359):** asking for more time, or moving the pickup pin before a captain is assigned, can be tapped again without an error.
+
 **22 Dec 2026, night · Web and server released at `b4b515f3` (19:02 UTC)** (record: `docs/operations/deploy.md`).
 - **Lost replies (#356):** tapping again after a lost reply shows what was saved. A captain who accepted a job sees the job, not "Another driver took this job first". Cash handover answers, pickup changes and shop change answers work the same way.
 
