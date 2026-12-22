@@ -91,6 +91,7 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.deepEqual(refreshed[1], ['openmaptiles', '12/2446/1658'], 'the network coming back asks at once');
   loaded(1658);
   assert.equal(context.window.windTileFailed, false, 'the drawn tile clears the failure');
+  handlers.idle();
   lost(1658);
   assert.equal(timers[2].wait, 2000, 'a later failure starts from the short wait');
   handlers.resize();
