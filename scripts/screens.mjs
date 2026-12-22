@@ -686,6 +686,8 @@ for (const language of ['ar', 'en']) {
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
       assert.equal(await page.getByRole('button', { name: copy[language].proofResetAction, exact: true, includeHidden: true }).count(), 0);
+    if (screen.id === 'admin-order')
+      assert.equal(await page.getByText(copy[language].err_proof_locked, { exact: true }).count(), 0, `${language}: an admin is not told to contact support`);
     if (screen.id === 'admin-order' && language === 'ar') {
       await page.getByRole('button', { name: copy.ar.sheetExpand, exact: true }).first().click();
       const reset = page.getByRole('button', { name: copy.ar.proofResetAction, exact: true });
@@ -1453,7 +1455,16 @@ if (!only || only.includes('booking-narrow')) {
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
       .filter(b => b.getBoundingClientRect().bottom > 0 && b.getBoundingClientRect().top < innerHeight)
       .filter(b => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
-      .map(b => b.textContent.trim()));
+      // Its words must be what sticks out: the road line that joins two stops passes its own row's edge on purpose.
+      .filter(b => {
+        const box = b.getBoundingClientRect(), range = document.createRange(), words = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        while (words.nextNode()) {
+          range.selectNodeContents(words.currentNode);
+          if ([...range.getClientRects()].some(r => r.bottom > box.bottom + 1 || r.top < box.top - 1 || r.right > box.right + 1 || r.left < box.left - 1)) return true;
+        }
+        return false;
+      })
+      .map(b => `${b.textContent.trim()} (${b.scrollWidth}×${b.scrollHeight} in ${b.clientWidth}×${b.clientHeight})`));
     assert.deepEqual(clipped, [], `${where}: clipped buttons`);
     // A row of buttons wider than its card still fits the document: nothing inside a side-scrolling list may reach the screen edge.
     const atEdge = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
