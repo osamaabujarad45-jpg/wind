@@ -1,101 +1,149 @@
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
-import { resolve, join } from 'node:path';
+// Run from the checkout to measure. For the reference run, invoke this script by
+// absolute path from a clean b8da50a7 archive with the same prepared dependencies.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { checkBudget, median } from './web-speed-budget.mjs';
 
-const root = resolve('.');
-const webRoot = resolve('.expo/web-speed');
-const port = 4319;
-const output = resolve('out/web-speed.json');
-const baseline = process.argv.includes('--baseline');
-export const FIRST_LOAD_RATIO = 0.55;
-
-function run(command, args, env = {}) {
-  const result = spawnSync(command, args, { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'inherit' });
-  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed with ${result.status}`);
-}
-
-mkdirSync(resolve('out'), { recursive: true });
-run(process.execPath, [resolve('node_modules/expo/bin/cli'), 'export', '-p', 'web', '--clear', '--max-workers', '1', '--output-dir', webRoot], {
-  EXPO_PUBLIC_API_URL: `http://127.0.0.1:${port}`,
-  WIND_LOCAL_TEST: '1', WIND_RELEASE: '0', WIND_IDENTITY_MODE: 'operator-verified',
-  EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1',
-});
-
-const server = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', 'server/main.ts'], {
-  cwd: root,
-  env: { ...process.env, NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), WEB_ROOT: webRoot,
-    DB_PATH: resolve('.expo/web-speed.sqlite'), WIND_IDENTITY_MODE: 'operator-verified',
-    SUPPORT_CONTACT: 'mailto:qa@example.invalid', WIND_PUSH_SUBJECT: 'mailto:qa@example.invalid', WIND_TRUST_PROXY: '0' },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-const stop = () => { if (!server.killed) server.kill('SIGTERM'); };
-process.on('exit', stop);
-
-async function waitForServer() {
-  for (let i = 0; i < 80; i += 1) {
-    try { const response = await fetch(`http://127.0.0.1:${port}/`); if (response.ok) return; } catch { /* starting */ }
-    await new Promise(resolveDelay => setTimeout(resolveDelay, 100));
-  }
-  throw new Error('web speed server did not start');
-}
-
-function bytesInExport() {
-  let js = 0, fonts = 0;
-  const walk = directory => {
-    for (const name of readdirSync(directory)) {
-      const file = join(directory, name), stat = statSync(file);
-      if (stat.isDirectory()) walk(file);
-      else if (/\.(?:js|mjs)$/.test(name)) js += stat.size;
-      else if (/\.(?:woff2?|ttf)$/.test(name)) fonts += stat.size;
-    }
-  };
-  walk(webRoot);
-  return { js, fonts };
-}
-
-async function measure(browser, pathname) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-  await cdp.send('Network.enable');
-  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 1.6 * 1024 * 1024 / 8, uploadThroughput: 1.6 * 1024 * 1024 / 8, connectionType: 'cellular3g' });
-  await page.addInitScript(() => {
-    window.__speed = { fcp: null, lcp: null };
-    new PerformanceObserver(list => { const entry = list.getEntries().at(-1); if (entry) window.__speed.fcp = entry.startTime; }).observe({ type: 'paint', buffered: true });
-    new PerformanceObserver(list => { const entry = list.getEntries().at(-1); if (entry) window.__speed.lcp = entry.startTime; }).observe({ type: 'largest-contentful-paint', buffered: true });
+const reference = process.argv.includes('--baseline');
+const origin = 'http://127.0.0.1:4319';
+const root = resolve('dist');
+const local = file => import(pathToFileURL(resolve(file)).href);
+const profile = { cpu: 4, latency: 150, bitsPerSecond: 1_600_000 };
+if (!process.argv.includes('--no-build')) {
+  const build = spawnSync(process.execPath, ['node_modules/expo/bin/cli', 'export', '-p', 'web', '--max-workers', '2', '--output-dir', root], {
+    stdio: 'inherit', env: { ...process.env, EXPO_PUBLIC_API_URL: origin, WIND_LOCAL_TEST: '1', WIND_RELEASE: '0' },
   });
-  const responses = [];
-  page.on('response', response => responses.push({ response, url: response.url() }));
-  const started = Date.now();
-  await page.goto(`http://127.0.0.1:${port}${pathname}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await page.waitForTimeout(1_000);
-  const tappable = await page.locator('button, [role="button"], a').first().waitFor({ state: 'visible', timeout: 30_000 }).then(() => Date.now() - started).catch(() => null);
-  const metrics = await page.evaluate(() => ({ fcp: window.__speed.fcp, lcp: window.__speed.lcp, tbt: performance.getEntriesByType('longtask').reduce((sum, item) => sum + Math.max(0, item.duration - 50), 0) }));
-  const assetBytes = { js: 0, fonts: 0 };
-  for (const item of responses) {
-    const type = (await item.response.headerValue('content-type')) ?? '';
-    const length = (await item.response.body().catch(() => Buffer.alloc(0))).byteLength;
-    if (/javascript|ecmascript/.test(type)) assetBytes.js += length;
-    if (/font\//.test(type) || /\.(?:woff2?|ttf)(?:$|\?)/.test(item.url)) assetBytes.fonts += length;
-  }
-  await context.close();
-  return { ...metrics, tappable, js: assetBytes.js, fonts: assetBytes.fonts };
+  assert.equal(build.status, 0, 'web export failed');
+}
+const dbDir = mkdtempSync(join(tmpdir(), 'wind-web-speed-'));
+for (const key of ['WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA', 'DATABASE_URL']) delete process.env[key];
+Object.assign(process.env, { NODE_ENV: 'test', DB_PATH: join(dbDir, 'speed.db'), WEB_ROOT: root, WIND_IDENTITY_MODE: 'self-service' });
+const { server, db } = await local('server/main.ts');
+const { copy } = await local('src/copy.ts');
+await new Promise(resolve => server.listen(4319, '127.0.0.1', resolve));
+
+async function visit(context, customer) {
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu });
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: profile.latency,
+    downloadThroughput: profile.bitsPerSecond / 8, uploadThroughput: profile.bitsPerSecond / 8, connectionType: 'cellular3g' });
+  const requests = new Map();
+  const totals = { js: 0, mapJs: 0, fonts: 0 };
+  let authenticated = false, brotli = false;
+  const assets = [];
+  cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
+    if (!response.url.startsWith(origin + '/')) return;
+    const path = new URL(response.url).pathname;
+    if (path === '/api/me' && response.status === 200) authenticated = true;
+    if (response.status !== 200 || response.fromDiskCache || response.fromServiceWorker) return;
+    const script = type === 'Script' || /javascript/.test(response.mimeType);
+    if (script && path.startsWith('/_expo/') && /"content-encoding":"br"/i.test(JSON.stringify(response.headers))) brotli = true;
+    const key = script ? (path.startsWith('/vendor/') ? 'mapJs' : 'js') : type === 'Font' ? 'fonts' : null;
+    if (key) requests.set(requestId, { key, path });
+  });
+  cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+    const asset = requests.get(requestId);
+    if (asset) {
+      totals[asset.key] += encodedDataLength;
+      assets.push([asset.path, encodedDataLength]);
+    }
+  });
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    const stats = window.__speed = { fcp: null, lcp: null, tasks: [] };
+    for (const type of ['paint', 'largest-contentful-paint', 'longtask']) {
+      new PerformanceObserver(list => {
+        for (const e of list.getEntries()) {
+          if (e.name === 'first-contentful-paint') stats.fcp = e.startTime;
+          if (type === 'largest-contentful-paint') stats.lcp = e.startTime;
+          if (type === 'longtask') stats.tasks.push([e.startTime, e.duration]);
+        }
+      }).observe({ type, buffered: true });
+    }
+  });
+  page.on('pageerror', error => console.error(error.message));
+  await page.goto(origin + (customer ? '/' : '/welcome'), { waitUntil: 'commit' });
+  const label = customer ? copy.ar.personalRoads : copy.ar.welcomeStart;
+  // Timestamp the first hit-testable frame, independent of Playwright's retry backoff.
+  const tappable = await page.waitForFunction(name => {
+    const button = Array.from(document.querySelectorAll('[role="button"]')).find(el => el.getAttribute('aria-label') === name);
+    if (!button || button.getAttribute('aria-disabled') === 'true') return false;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return width && height && button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) && performance.now();
+  }, label, { timeout: 25_000 }).then(value => value.jsonValue());
+  const action = page.getByRole('button', { name: label, exact: true });
+  await action.click({ trial: true, timeout: 25_000 });
+  assert.equal(authenticated, customer, 'unexpected /api/me response');
+  await page.waitForLoadState('load');
+  await page.evaluate(() => document.fonts.ready);
+  if (customer) await page.waitForFunction(() => {
+    const frame = document.querySelector('iframe')?.contentWindow;
+    return frame?.performance.getEntriesByType('resource').some(e => e.name.endsWith('/maplibre-gl.mjs'));
+  }, null, { timeout: 20_000 });
+  await page.waitForTimeout(500);
+  const { fcp, lcp, tasks } = await page.evaluate(() => window.__speed);
+  assert(fcp && lcp, 'missing paint metrics');
+  const tbt = tasks.filter(([start]) => start >= fcp && start <= tappable).reduce((ms, [, duration]) => ms + Math.max(0, duration - 50), 0);
+  await page.close();
+  return { ...totals, fcp, lcp, tappable, tbt, brotli, assets };
 }
 
-await waitForServer();
-const browser = await chromium.launch({ headless: true });
-const repeat = async pathname => [await measure(browser, pathname), await measure(browser, pathname), await measure(browser, pathname)];
-const [welcome, customer] = await Promise.all([repeat('/welcome'), repeat('/')]);
-await browser.close();
-stop();
-const result = { generatedAt: new Date().toISOString(), baseline, exportBytes: bytesInExport(), signedOutWelcome: welcome, signedInCustomerHome: customer,
-  median: values => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)] };
-for (const group of ['signedOutWelcome', 'signedInCustomerHome']) {
-  const values = result[group];
-  result[`${group}Median`] = Object.fromEntries(Object.keys(values[0]).map(key => [key, result.median(values.map(item => item[key]).filter(value => Number.isFinite(value)))]));
+async function sample(browser, token) {
+  const localStorage = [{ name: 'language', value: 'ar' }, { name: 'theme', value: 'day' }];
+  if (token) localStorage.push({ name: 'token', value: token }, { name: 'onboarded', value: '1' });
+  const context = await browser.newContext({ locale: 'ar-PS', viewport: { width: 390, height: 844 },
+    storageState: { cookies: [], origins: [{ origin, localStorage }] } });
+  try {
+    const { assets, brotli, ...cold } = await visit(context, !!token);
+    assert(brotli && cold.js && cold.fonts, 'missing cold Brotli JS or font transfer');
+    const warm = await visit(context, !!token);
+    return { ...cold, repeat: warm.tappable, assets };
+  } finally { await context.close(); }
 }
-writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`);
-console.log(`Initial HTML scripts: ${(readFileSync(join(webRoot, 'index.html'), 'utf8').match(/<script[^>]+src="([^"]+)/g) ?? []).join(', ')}`);
-console.log(JSON.stringify(result, null, 2));
+
+let browser;
+try {
+  const register = await fetch(origin + '/api/auth/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: '0599000001', name: 'ليلى حداد', email: 'speed@example.test', consent: true, password: randomUUID() + 'aA1!' }),
+  });
+  assert.equal(register.status, 200);
+  const { token, user } = await register.json();
+  assert(token && user.role === 'customer');
+  browser = await chromium.launch();
+  const result = { profile, chromium: browser.version(), lane: process.env.WIND_LANE };
+  for (const [name, credential] of [['welcome', null], ['home', token]]) {
+    const runs = [];
+    for (let i = 0; i < 3; i++) {
+      const run = await sample(browser, credential);
+      console.log(name, i + 1, JSON.stringify(run));
+      runs.push(run);
+    }
+    result[name] = { runs, median: median(runs) };
+    console.log(name, result[name].median);
+  }
+  mkdirSync('out', { recursive: true });
+  writeFileSync(reference ? 'out/web-speed-baseline.json' : 'out/web-speed.json', JSON.stringify(result, null, 2) + '\n');
+  if (!reference) {
+    const baseline = JSON.parse(readFileSync(new URL('../docs/quality/web-speed-baseline.json', import.meta.url)));
+    assert.deepEqual(result.profile, baseline.profile);
+    for (const issue of checkBudget(result, baseline)) {
+      console.error(issue);
+      process.exitCode = 1;
+    }
+  }
+} finally {
+  await browser?.close();
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+  await db.close();
+  rmSync(dbDir, { recursive: true, force: true });
+}
