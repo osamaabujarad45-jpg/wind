@@ -673,7 +673,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   route('POST','/api/admin/eligibility/drivers/:id',mutation(async({user,body,params})=>{
     admin(user); e.fields(body,['vehicleId','state','validUntil','expectedRevision','reason','evidenceRef']);
     const id=e.int(Number(params[0]),1),vehicleId=e.int(body.vehicleId,1),state=e.choice(body.state,states),until=e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER),reason=e.reason(body),ref=e.ref(body);
-    const target=await db.one('SELECT * FROM users WHERE id=? FOR UPDATE',id); if (target?.role!=='driver') fail(404,'not_found');
+    const target=await db.one('SELECT * FROM users WHERE id=? FOR UPDATE',id); if (target?.role!=='driver'||String(target.phone).startsWith('deleted-')) fail(404,'not_found');
     if (!await db.one('SELECT id FROM vehicles WHERE id=? FOR UPDATE',vehicleId)) fail(404,'not_found');
     await e.lockPolicy(); // captain and vehicle before the policy row, as an accept takes them
     const old=await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',id);

@@ -4,9 +4,9 @@
 // S-10 (Caddyfile header hygiene), S-11b (session idle check in native-push/presence), S-13 (LIKE escape, Entra hash,
 // phone recovery limits, ops LIMIT), and S-14 (deep-link allowlist).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -235,7 +235,7 @@ try {
   const ledgerLines = readFileSync(ledgerPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(ledgerLines.length, 2);
 
-  // A backup from before the deletions brings everything back; the restore replays the ledger with the script's own code.
+  // A backup from before the deletions brings everything back. restore.sh marks the copy, and the API erases again before it listens.
   const copy = join(dir, 'before-deletion.db');
   db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`);
   const old = new DatabaseSync(copy);
@@ -245,31 +245,40 @@ try {
     VALUES (1, ?, 'Old Shop', 'grocery', 'ramallah', 31.9, 35.2, '0599560002', 'active', 0, 0, 0, 0, 20, 'TL-1', 9, 1, 1)`).run(customer.user.id);
   old.prepare(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, goods_estimate_agorot, goods_cap_agorot, delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code)
     VALUES (?, 1, 1, 1, 1, 0, 0, 0, '1234')`).run(order.id);
-  old.prepare("UPDATE orders SET pickup_contact = '0599560002' WHERE id = ?").run(order.id);
+  old.prepare("UPDATE orders SET pickup_contact = '0599560002', contact = '0599560002', recipient_phone = '0599560002', pickup_note = 'Private Gate', pickup_lat = 31.9 WHERE id = ?").run(order.id);
+  // An account deleted by a release that kept no ledger.
+  old.prepare("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES (900, 'deleted-900', '—', '', 'customer', 'blocked', 1)").run();
   old.close();
+  // The ledger also holds an old deletion whose id now belongs to someone who joined later, and a line a crash cut short.
+  appendFileSync(ledgerPath, `\n${JSON.stringify({ schemaVersion: 1, userId: other.user.id, deletedAt: 1, reason: 'self' })}\n{"schemaVersion":1,"us`);
   const restore = read('../infra/vm-israel/restore.sh');
   const emailJs = /EMAIL_RECORDS_JS='([\s\S]*?)'\n/.exec(restore)[1];
-  const replay = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
-  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const staging = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
+  execFileSync(process.execPath, ['-e', staging], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const boot = () => new Promise((done, fail) => {
+    const api = spawn(process.execPath, ['server/main.ts'], { cwd: new URL('../', import.meta.url), env: { ...process.env, DB_PATH: copy, PORT: '0', HOST: '127.0.0.1' } });
+    let out = '';
+    const timer = setTimeout(() => { api.kill('SIGKILL'); fail(Error(`API did not start: ${out}`)); }, 40_000);
+    const seen = chunk => { out += chunk; if (out.includes('Wind API on')) api.kill('SIGTERM'); };
+    api.stdout.on('data', seen); api.stderr.on('data', seen);
+    api.on('exit', () => { clearTimeout(timer); if (out.includes('Wind API on')) done(out); else fail(Error(out)); });
+  });
+  assert.match(await boot(), /Restored backup: 1 deleted accounts erased again/);
   const restored = new DatabaseSync(copy, { readOnly: true });
-  assert.equal(restored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
+  const phoneOf = id => restored.prepare('SELECT phone FROM users WHERE id = ?').get(id).phone;
+  assert.equal(phoneOf(customer.user.id), `deleted-${customer.user.id}`);
+  assert.doesNotMatch(phoneOf(other.user.id), /^deleted-/, 'a reused id is not erased for its previous holder');
   assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM driver_doc_vehicles WHERE plate = 'P0F-OLD'").get().n, 0);
   assert.deepEqual({ ...restored.prepare('SELECT status, phone, licence_no FROM merchants WHERE id = 1').get() }, { status: 'paused', phone: null, licence_no: '—' });
-  assert.equal(restored.prepare('SELECT pickup_contact FROM orders WHERE id = ?').get(order.id).pickup_contact, '');
+  assert.deepEqual({ ...restored.prepare('SELECT pickup_contact, contact, recipient_phone, pickup_note, pickup_lat FROM orders WHERE id = ?').get(order.id) },
+    { pickup_contact: '', contact: '', recipient_phone: null, pickup_note: '', pickup_lat: null });
   assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM push_outbox').get().n, 0);
+  assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 0);
   restored.close();
-
-  // An older backup can hold a table without its partner; the replay skips what is missing and still erases the rest.
-  const older = new DatabaseSync(copy);
-  older.exec('PRAGMA foreign_keys = OFF; DROP TABLE driver_doc_eligibility; DROP TABLE shop_orders');
-  older.prepare("UPDATE users SET phone = '0599560002' WHERE id = ?").run(customer.user.id);
-  older.prepare("UPDATE merchants SET phone = '0599560002' WHERE id = 1").run();
-  older.close();
-  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
-  const olderRestored = new DatabaseSync(copy, { readOnly: true });
-  assert.equal(olderRestored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
-  assert.equal(olderRestored.prepare('SELECT phone FROM merchants WHERE id = 1').get().phone, null);
-  olderRestored.close();
+  const recorded = () => readFileSync(ledgerPath, 'utf8').split('\n').filter(line => line.includes('"userId":900')).map(line => JSON.parse(line).reason);
+  assert.deepEqual(recorded(), ['recorded_later']);
+  assert.doesNotMatch(await boot(), /erased again/, 'an ordinary start replays nothing');
+  assert.deepEqual(recorded(), ['recorded_later'], 'and records nothing twice');
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');
