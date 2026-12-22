@@ -687,7 +687,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   setUnits(); freshDb(db);
   r = run(restore, [cleanCopy, '--open'], { FAKE_NO_REPLAY: '1' });
   assert.equal(r.status, 0, r.err);
-  assert.match(r.err, /did not replay deletions/);
+  assert.match(r.err, /could not confirm that this API release replayed deletions/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for an API without the replay');
   rmSync(hold);
   for (const suffix of ['', '-wal', '-shm']) rmSync(db + suffix, { force: true });
