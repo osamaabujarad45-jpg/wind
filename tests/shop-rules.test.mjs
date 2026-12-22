@@ -272,9 +272,13 @@ try {
   ownerStatus('blocked');
   assert.equal(await listed(), false);
   await err(...again(), 404, 'not_found');
+  const waiting = db.prepare("SELECT MAX(id) id FROM orders WHERE status = 'requested' AND service = 'shop'").get().id;
+  const edit = { token: customer.token, body: { lines: order.body.lines } };
+  await err(`/orders/${waiting}/shop/edit`, edit, 409, 'shop_paused');
   await err(`/shop/merchants/${merchant.id}`, { token: customer.token }, 404, 'not_found');
   await err('/orders', order, 409, 'shop_paused');
   ownerStatus('active');
+  await call(`/orders/${waiting}/shop/edit`, edit);
   // The owner cannot leave while an order is open or Wind still owes the shop.
   const leave = { token: owner.token, body: { password: 'secret1' } };
   await err('/me/delete', leave, 409, 'active_orders');

@@ -667,7 +667,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');
-      const m = (await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id))!;
+      const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
       const lines = await pricedLines(m.id, lineInputs(body.lines));
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
