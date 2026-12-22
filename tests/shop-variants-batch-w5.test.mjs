@@ -387,6 +387,20 @@ try {
   });
   assert.equal(declinedAll.status, 'cancelled');
   assert.equal(declinedAll.shop.cancelReason, 'below_minimum');
+  // A partial answer that leaves too little also cancels, and its resend reads that back instead of "closed".
+  const small = await placeOrder([
+    { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' },
+    { itemId: oil.id, qtyMilli: 1000, policy: 'ask_first' },
+  ]);
+  const smallLine = id => small.shop.lines.find(l => l.itemId === id).id;
+  const smallPaused = await call(`/merchant/orders/${small.id}/changes/batch`, { token: owner.token, body: { changes: [
+    { lineId: smallLine(milk.id), substituteItemId: milkAlt.id, qtyMilli: 1000 },
+    { lineId: smallLine(oil.id), substituteItemId: oilAlt.id, qtyMilli: 1000 }] } });
+  for (let sent = 0; sent < 2; sent++) {
+    const ended = await call(`/orders/${small.id}/shop/consent`, { token: buyer.token, body: { changeId: smallPaused.shop.change.id, decision: 'partial',
+      lineDecisions: { [String(smallLine(milk.id))]: 'approve', [String(smallLine(oil.id))]: 'decline' } } });
+    assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
+  }
 
   // 5. Auto-apply batch when policies are 'similar' and combined total stays within cap (0 pause).
   const order3 = await placeOrder([
