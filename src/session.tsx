@@ -76,6 +76,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);
   const accountLoaded = useRef(false);
+  const accountReadAt = useRef(0); // when refresh() last brought the account and its configuration
   const firstAccountLoad = useRef(true);
   const locationStopPending = useRef(true);
   const locationStop = useRef<Promise<void> | null>(null);
@@ -180,6 +181,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
+    accountReadAt.current = 0;
     setMe(null);
     setOffline(false);
   }, []);
@@ -353,6 +355,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (configuredRevision !== apiSessionRevision()) return;
       if (!await receiveAccount(data, configuredRevision, readSeq)) return;
       firstAccountLoad.current = false;
+      accountReadAt.current = Date.now();
       setOffline(false);
       setOfflineSummary(null);
       const configRevision = apiSessionRevision();
@@ -491,7 +494,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         applyRuntimeConfig(config, revision);
       }).catch(() => {});
     };
-    quiet();
+    // A launch has just read both. A sign-in has not.
+    if (Date.now() - accountReadAt.current > 5_000) quiet();
     const timer = setInterval(() => {
       quiet();
       if (Date.now() - pushCheckedAt >= 10 * 60_000) { pushCheckedAt = Date.now(); void registerNativePush(language, false); }

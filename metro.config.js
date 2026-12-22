@@ -45,9 +45,16 @@ for (const redirect of redirects) {
   }
 }
 
+// Modules a web build never runs (src/web-absent.ts). The conditions are the ones the app itself checks at run time.
+const absentOnWeb = new Set(['expo-notifications',
+  ...(process.env.EXPO_PUBLIC_ENTRA_TENANT_ID?.trim() ? [] : ['expo-auth-session', 'expo-web-browser']),
+  ...(process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY?.trim() ? [] : ['./google-map.web'])]);
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (platform === 'web' && moduleName === './copy-data.ts' && context.originModulePath === path.resolve(__dirname, 'src/copy.ts'))
     return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/copy-data.web.ts') };
+  if (platform === 'web' && path.dirname(context.originModulePath) === path.resolve(__dirname, 'src') && absentOnWeb.has(moduleName))
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/web-absent.ts') };
   // Leave the native font and its matching glyph map together. Only the web build uses the subset.
   if (platform === 'web' && context.originModulePath.endsWith('Ionicons.js')) {
     if (moduleName === './vendor/react-native-vector-icons/Fonts/Ionicons.ttf')

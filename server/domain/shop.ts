@@ -401,7 +401,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return response;
   }));
   route('POST', '/api/merchant/settings', async ({ user, body }) => {
-    return inTx(async () => {
+    // One tap, one change: a refused part leaves none of the others saved, on PostgreSQL too.
+    return inTx(() => db.savepoint(async () => {
       const m = await catalogueOwner(user);
       if (body.prepMinutes !== undefined) {
         if (!Number.isInteger(body.prepMinutes) || body.prepMinutes < 1 || body.prepMinutes > 180) fail(400, 'invalid_input');
@@ -429,7 +430,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         await db.run('UPDATE merchants SET cover = ?, updated_at = ? WHERE id = ?', cover, Date.now(), m.id);
       }
       return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, false, true) };
-    });
+    }));
   });
 
   // ---------- browse (customer) ----------

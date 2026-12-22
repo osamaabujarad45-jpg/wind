@@ -298,6 +298,12 @@ try {
   order = await captainView();
   assert.equal(order.shop.readySnapshotId, beforeResolution.shop.readySnapshotId, 'the packing snapshot did not change during the hold');
 
+  // ---- shop settings: a refused part leaves the rest of the same tap unsaved ----
+  const shopRow = () => one('SELECT prep_minutes, paused_new FROM merchants WHERE owner_user_id = ?', owner.user.id);
+  const savedShop = await shopRow();
+  await err('/merchant/settings', { token: owner.token, body: { prepMinutes: Number(savedShop.prep_minutes) + 7, paused: true, cover: `${'a'.repeat(64)}.jpg` } }, 403, 'photo_not_owned');
+  assert.deepEqual(await shopRow(), savedShop);
+
   // ---- pickup code: five misses lock it, on its own counter; the reset is audited ----
   for (let i = 0; i < 5; i++) await err(`/orders/${order.id}/shop/handover`, { token: captain.token, body: handoverBody('0000') }, 400, 'wrong_code');
   await err(`/orders/${order.id}/shop/handover`, { token: captain.token, body: handoverBody(pickupCode) }, 409, 'proof_locked');

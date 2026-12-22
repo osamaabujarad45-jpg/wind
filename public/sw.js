@@ -76,6 +76,19 @@ async function assetResponse(event, request) {
   return response;
 }
 
+// Scripts stored while a worker installs are compiled once, ahead of the next visit. The files come from
+// the browser's own cache, because the page has just loaded them.
+async function keepScripts(page, link) {
+  const named = [...page.matchAll(/<script src="([^"]+)"/g), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
+  const cache = await caches.open(STATIC_CACHE);
+  await Promise.all([...new Set(named)].filter(path => immutable.test(path)).map(async path => {
+    const request = new Request(new URL(path, self.location.origin), { credentials: 'omit' });
+    if (await cache.match(request)) return;
+    const response = await fetch(request);
+    if (isPublic(response) && /javascript/i.test(response.headers.get('content-type') || '')) await cache.put(request, response);
+  }));
+}
+
 // Seed public shells on the first visit, before this worker controls any page.
 // Fetch without credentials so the cache can only contain the public entry.
 self.addEventListener('install', event => {
@@ -85,7 +98,8 @@ self.addEventListener('install', event => {
     const response = await fetch(request);
     if (isPublic(response) && response.headers.get('content-type')?.startsWith('text/html')) {
       const cache = await caches.open(SHELL_CACHE);
-      await cache.put(request, response);
+      await cache.put(request, response.clone());
+      await keepScripts(await response.text(), response.headers.get('link') || '');
     }
   })).catch(() => {}));
 });

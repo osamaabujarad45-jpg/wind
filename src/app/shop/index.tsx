@@ -36,7 +36,7 @@ function ShopCard({ shop, onPress }: { shop: Merchant; onPress: () => void }) {
         <Badge label={shop.open ? c.shopOpen : c.shopClosed} status={shop.open ? 'completed' : 'requested'} icon={shop.open ? 'checkmark-circle-outline' : 'time-outline'} />
       </Row>
       <Txt variant="caption">{[title, town, hours].filter(Boolean).join(' · ')}</Txt>
-      <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{[prep, fee, least].join(' · ')}</Txt>
+      <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{[prep, ...[fee, least].map(part => part.replaceAll(' ', '\u00a0'))].join(' · ')}</Txt>
     </View>
   </Press>;
 }

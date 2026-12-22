@@ -7,6 +7,7 @@ import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
+import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { versionedCommand } from './domain/commands.ts';
@@ -169,6 +170,7 @@ function mapPage(file: string) {
   } finally { closeSync(fd); }
 }
 
+let webChunks: WebChunks | undefined;
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
 function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http').ServerResponse) {
@@ -201,6 +203,10 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (map) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
+  // Only the app's own page names its scripts ahead of time; the language is part of the answer, so caches keep both.
+  const link = file === resolve(webRoot, 'index.html') ? preloadLink(webChunks ??= webChunksIn(webRoot), pathname, String(req.headers['accept-language'] ?? '')) : undefined;
+  const vary = link ? 'Accept-Encoding, Accept-Language' : 'Accept-Encoding';
+  if (link) res.setHeader('Link', link);
   const etag = map?.etag;
   const since = req.headers['if-modified-since'];
   // map.html is judged by its bytes only: a release or rollback can leave its timestamp equal or older.
@@ -208,7 +214,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     ? req.headers['if-none-match'] !== undefined && String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
     : since && Date.parse(String(since)) >= Math.floor(modified.getTime() / 1000) * 1000;
   if (matches) {
-    res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();
+    res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: vary, ...(etag && { ETag: etag }) }).end();
     return true;
   }
   const mapMetaCsp = map
@@ -223,7 +229,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     'Cache-Control': cacheControl,
     ...(etag && { ETag: etag }),
     'Last-Modified': modified.toUTCString(),
-    'Vary': 'Accept-Encoding', // always: a shared cache must not hand a brotli body to a client that cannot read it
+    'Vary': vary, // always: a shared cache must not hand a brotli body to a client that cannot read it
     ...(useBrotli ? { 'Content-Encoding': 'br' } : {}),
   });
   if (useBrotli) compressed(file, etag ?? mtimeMs, map?.bytes).then(body => res.end(body), () => res.destroy());
