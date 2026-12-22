@@ -58,19 +58,17 @@ try {
   assert.deepEqual(stats.arrivals, { onTime: 0, total: 0 }, 'orders without a quote are not judged');
   const quoteRow = db.prepare(`INSERT INTO quotes(id,customer_id,service,pickup_city,dropoff_city,dropoff_lat,dropoff_lng,pickup_note,dropoff_note,contact,detail,option,loading_help,shared,
     price_minor,tariff_snapshot,tariff_basis_points,tariff_version,eta_min_seconds,eta_max_seconds,feasibility,reasons,disclosures,lines,itinerary_hash,expires_at,created_at)
-    VALUES(?,?,'parcel','ramallah','nablus',32.22,35.26,'Shop','Home','0599700202','Box','small',0,0,2000,'{}','{}','v1',1800,2100,'uncertain','[]','[]','[]','h',?,?)`);
+    VALUES(?,?,'parcel','ramallah','nablus',?,?,'Shop','Home','0599700202','Box','small',0,0,2000,'{}','{}','v1',1800,2100,'uncertain','[]','[]','[]','h',?,?)`);
   const trip = db.prepare(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,dropoff_lat,dropoff_lng,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,picked_up_at,completed_at,quote_id)
     VALUES(?,'parcel',?,'ramallah',?,?,35.26,'Shop','Home','0599700202','Box','small',0,20,0,?,?,?,?,?,?)`);
   const day = 86_400_000;
-  const arrive = (id, seconds, { shared = 0, city = 'nablus', lat = 32.22, status = 'completed', ago = day } = {}) => {
-    quoteRow.run(id, customer.user.id, fixedNow, fixedNow);
+  const arrive = (id, seconds, { shared = 0, city = 'nablus', lat = 32.22, status = 'completed', ago = day, quoted = 32.22 } = {}) => {
+    quoteRow.run(id, customer.user.id, quoted, quoted && 35.26, fixedNow, fixedNow);
     trip.run(customer.user.id, shared, city, lat, status, fixedNow, fixedNow, fixedNow - ago - seconds * 1000, fixedNow - ago, id);
   };
   arrive('early', 1200); arrive('last-second', 2100); arrive('late', 2101); arrive('one-side-erased', 1200, { lat: null });
   arrive('shared', 1200, { shared: 1 }); arrive('other-city', 1200, { city: 'jenin' }); arrive('moved', 1200, { lat: 32.3 });
-  quoteRow.run('no-pins', customer.user.id, fixedNow, fixedNow);
-  db.prepare("UPDATE quotes SET dropoff_lat = NULL, dropoff_lng = NULL WHERE id = 'no-pins'").run();
-  trip.run(customer.user.id, 0, 'nablus', null, 'completed', fixedNow, fixedNow, fixedNow - day - 1_200_000, fixedNow - day, 'no-pins');
+  arrive('no-pins', 1200, { lat: null, quoted: null });
   arrive('returned', 1200, { status: 'returned' }); arrive('old', 1200, { ago: 31 * day });
   assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 });
   assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 }, 'the cached read agrees');
