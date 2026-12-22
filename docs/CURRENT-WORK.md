@@ -1,5 +1,15 @@
 # CURRENT WORK — read me first
 
+**23 Dec 2026 · 1.1.20 in review, not released** (PR #363, branch `feat/impressive-1222`). Production is still `2ab332b0`.
+- **All three lines (owner, 23 Dec):** ride, send and shop stay on in production. This replaces the parcel-only decision C73.
+- **Shops:** owners add a cover and item photos; a shop without photos shows a 3D object of its kind. Search finds shops and items.
+- **Profiles:** hold the picture in the tab bar, drag, and release on Personal, Captain or Shop.
+- **Web speed:** Home opens in 0.77 s on a return visit (1.30 s before) and 3.74 s on a first visit (4.55 s before), on the slowed test profile (`docs/quality/performance.md`).
+- **Money and safety fixes:** a returned parcel settles its sender's cash once, a cancelled order carries no commission, signed-out phones get no private notices, and boarding help needs support duty.
+- **Backup:** shop photos leave the server with the database. The script ships inside the release.
+- **Postcodes:** `WIND_POSTCODE=on` turns on Palestinian postcode search. Written permission from the ministry is still needed before it is used at scale.
+- **Rides on SQLite:** captain arrival, waiting time and no-show exist only on PostgreSQL. Open.
+
 **22 Dec 2026, late night · Web and server released at `2ab332b0` (20:06 UTC)** (record: `docs/operations/deploy.md`).
 - **Dark map (#361):** in Night, the map no longer shows pale for a moment while it loads. Installed apps get this from the server.
 - **Open job sheet (#361):** its last address line is no longer cut. The web app has it now; phones get it with the next app build.

@@ -582,20 +582,26 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
 
   // 8. Shop photos leave the VM too: before the database that names them, once per change of the set, again weekly, and never half-written ones.
   const media = join(data, 'media'), sentPhotos = join(state, 'photos.tar'), photoSet = join(backups, 'media-ok');
-  const photo = text => { const name = createHash('sha256').update(text).digest('hex') + '.jpg'; writeFileSync(join(media, name), text); return name; };
+  const onDb = sql => { const d = new DatabaseSync(db); d.exec(sql); d.close(); };
+  const photo = text => { const hash = createHash('sha256').update(text).digest('hex'), name = `${hash}.jpg`;
+    writeFileSync(join(media, name), text); onDb(`INSERT INTO merchant_media VALUES (1, '${hash}', 'jpg')`); return name; };
+  const forget = name => { rmSync(join(media, name), { force: true }); onDb(`DELETE FROM merchant_media WHERE sha256 = '${name.slice(0, 64)}'`); };
   const archived = () => spawnSync('tar', ['-tf', sentPhotos], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
   const photoPuts = result => result.calls.filter(c => c.includes('/wind-media-')).length;
   const copyOff = env => run(backup, [], { WIND_BACKUP_ACCOUNT: 'windbak', ...env });
   mkdirSync(media);
   r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'a shop line without photos sends no archive');
+  onDb("CREATE TABLE merchant_media (merchant_id INTEGER, sha256 TEXT, extension TEXT)");
+  r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'nor one whose shops have none yet');
   const bread = photo('bread');
   writeFileSync(join(media, '.0e1c2f7a.tmp'), 'half'); writeFileSync(join(media, 'notes.txt'), 'not a photo');
+  writeFileSync(join(media, 'f'.repeat(64) + '.jpg'), 'no shop has this one');
   // A failed photo copy is a failed backup: admins hear of it, and the next run tries again.
   rmSync(marker); r = copyOff({ FAKE_PHOTO_PUT_FAIL: '1' });
   assert.equal(r.status, 1); assert.ok(!existsSync(marker), 'no marker without the photos'); assert.ok(!existsSync(photoSet));
   assert.ok(r.calls.some(c => /\/wind-\d[\dTZ]*\.db /.test(c)), 'the database is still copied off the VM');
   r = copyOff(); assert.equal(r.status, 0, r.err); assert.ok(existsSync(marker));
-  assert.deepEqual(archived(), [bread], 'only finished photos are archived');
+  assert.deepEqual(archived(), [bread], 'exactly the photos the database names are archived');
   const puts = r.calls.filter(c => c.includes('blob.core.windows.net'));
   assert.deepEqual([puts.length, puts[0].includes('/wind-media-'), puts[1].includes('/wind-media-')], [2, true, false], 'the photos go first, so the database copy is never without them');
   r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'an unchanged set is not sent again');
@@ -609,8 +615,20 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     rmSync(marker); chmodSync(join(media, locked), 0);
     r = copyOff(); assert.equal(r.status, 1, r.err); assert.equal(photoPuts(r), 0); assert.ok(!existsSync(marker));
     assert.equal(readFileSync(photoSet, 'utf8'), before, 'an incomplete archive is not recorded');
-    rmSync(join(media, locked), { force: true });
+    forget(locked);
   }
+  // A photo the snapshot names but the disk lacks or has damaged: the database goes, the marker does not move.
+  for (const [label, harm] of [['missing', path => rmSync(path)], ['damaged', path => writeFileSync(path, 'other bytes')]]) {
+    const before = readFileSync(photoSet, 'utf8'), hurt = photo(label);
+    harm(join(media, hurt)); rmSync(marker, { force: true });
+    r = copyOff(); assert.equal(r.status, 1, label); assert.equal(photoPuts(r), 0, label); assert.ok(!existsSync(marker), label);
+    assert.ok(r.calls.some(c => /\/wind-\d[\dTZ]*\.db /.test(c)), `${label}: the database is still copied`);
+    assert.equal(readFileSync(photoSet, 'utf8'), before, label);
+    forget(hurt);
+  }
+  rmSync(join(media, cake)); // even when the set itself did not change
+  r = copyOff(); assert.equal(r.status, 1); forget(cake);
+  r = copyOff(); assert.equal(r.status, 0, r.err); assert.deepEqual(archived(), [bread], 'a deleted photo leaves the next archive');
   // What a killed run left is cleared by the next one.
   writeFileSync(join(backups, '.media-killed.tmp'), 'half');
   r = copyOff(); assert.equal(r.status, 0, r.err); assert.ok(existsSync(marker));

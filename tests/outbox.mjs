@@ -41,6 +41,8 @@ if (process.argv[2]==='child') {
   };
   const customer=Number((await db.run("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599800001','Synthetic','','customer','active',?)",Date.now())).lastInsertRowid);
   const driver=Number((await db.run("INSERT INTO users(phone,name,password,role,status,vehicle,created_at) VALUES('0599800002','Synthetic','','driver','active','car',?)",Date.now())).lastInsertRowid);
+  // A push goes only to someone still signed in.
+  await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','synthetic-session',customer,Date.now(),Date.now());
   const endpoint='https://fcm.googleapis.com/synthetic-wp04';
   await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint,customer,'synthetic-key','synthetic-auth',Date.now());
   const drained=async(worker,maximum=1000)=>{let n=0;while(await worker.runOnce()){assert.ok(++n<maximum,'bounded drain');}return n;};
@@ -121,8 +123,10 @@ if (process.argv[2]==='child') {
     assert.ok((await db.one("SELECT count(*) n FROM outbox WHERE status='pending'")).n>0);await drained(worker);
     // A private-admin cutover also covers notifications already queued for another device.
     const admin = Number((await db.run("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599800003','Operator','','admin','active',?)",Date.now())).lastInsertRowid);
-    for (const id of [admin,driver])
+    for (const id of [admin,driver]) {
+      await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','synthetic-session-' + id,id,Date.now(),Date.now());
       await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint + id,id,'synthetic-key','synthetic-auth',Date.now());
+    }
     await db.atomic({id:customer},()=>enqueuePush(db,[admin,customer,driver],'attention',0));
     const received = [];
     process.env.WIND_CONTROL_OWNER_ID = String(admin);

@@ -90,13 +90,13 @@ When the command succeeds, check the recovered orders and email changes against 
 
 ## Restore shop photos (Israel host)
 
-The database names each shop photo by its hash; the files are in `/data/media`. `backup.sh` copies them to the same Blob container as one archive, `wind-media-<stamp>.tar`: when the set of photos changed, and at least weekly. A photo missing from the disk only loses that picture; orders and prices are unaffected.
+The database names each shop photo by its hash; the files are in `/data/media`. `backup.sh` copies them to the same Blob container as one archive, `wind-media-<stamp>.tar`: when the set of photos named by the database changed, and at least weekly. The matching archive is the newest one at or before the time in the database copy's own name. A photo missing from the disk only loses that picture; orders and prices are unaffected.
 
-1. Restore the database first. Then download the newest `wind-media-*.tar` with the operator account that reads backups (the VM may only create blobs).
+1. Restore the database first. Then download the newest `wind-media-*.tar` at or before that copy's time with the operator account that reads backups (the VM may only create blobs).
 2. Copy it to the VM and add the files without replacing any that are there: `sudo -u wind mkdir -p /data/media && sudo -u wind tar -C /data/media --skip-old-files -xf wind-media-<stamp>.tar`.
 3. Check every file against its name; this prints nothing when all are intact: `cd /data/media && sudo sha256sum *.jpg *.webp 2>/dev/null | awk '{split($2,n,"."); if ($1!=n[1]) print "damaged: "$2}'`.
 
-Leave `WIND_MEDIA_DIR` unset on this host: the backup and `restore-drill.sh` read `/data/media`. The drill also reports photos the restored database names but the archive lacks.
+Leave `WIND_MEDIA_DIR` unset on this host: the backup and `restore-drill.sh` read `/data/media`. The drill fails when the restored database names a photo that the archive lacks, or when it names photos and no archive was given.
 
 ## Import rehearsal (T34) and the pre-T28 refund carry-forward
 

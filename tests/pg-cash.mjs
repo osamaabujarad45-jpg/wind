@@ -17,7 +17,7 @@ const defaultSettings = { ...standard, parcelPrice: 49 };
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-cash-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
 const { shutdown, server, promote, liveWatcherCount } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
@@ -369,6 +369,22 @@ try {
   assert.equal((await ledgerDb.all('SELECT amount_cents FROM cash_entries WHERE note = ?', blockPayNote)).length, 1);
   await call(`/admin/users/${driver.user.id}`, { token: admin.token, body: { status: 'active' } });
   driver.token = (await call('/auth/login', { body: { phone: '0599300003', password: 'secret1' } })).token;
+
+  // A blocked captain's unfinished ride waits on review at half the booked fare: a promo is Wind's cost, and half never rounds up.
+  {
+    const rideInput = { ...input, service: 'ride', option: '1', detail: '' };
+    let ride = await call('/orders', { token: customer.token, body: { ...rideInput, quotedPrice: quote(defaultSettings, rideInput) } });
+    ride = await call(`/jobs/${ride.id}/accept`, { token: driver.token, body: {} });
+    ride = await advance(driver.token, await advance(driver.token, ride));
+    assert.equal(ride.status, 'in_transit');
+    await ledgerDb.run('UPDATE orders SET price = 40.75, discount = 5 WHERE id = ?', ride.id);
+    await call(`/admin/users/${driver.user.id}`, { token: admin.token, body: { status: 'blocked', recovery: 'return' } });
+    assert.equal(Number((await ledgerDb.one('SELECT trip_pay_cents FROM courier_block_reviews WHERE order_id = ?', ride.id)).trip_pay_cents), 2037);
+    assert.equal((await ledgerDb.one('SELECT commission FROM orders WHERE id = ?', ride.id)).commission, null, 'a cancelled ride carries no commission');
+    await call(`/admin/orders/${ride.id}/block-review`, { token: approver.token, body: { cleared: false, note: 'Synthetic review refused the pay' } });
+    await call(`/admin/users/${driver.user.id}`, { token: admin.token, body: { status: 'active' } });
+    driver.token = (await call('/auth/login', { body: { phone: '0599300003', password: 'secret1' } })).token;
+  }
 
   await checkCompletedReattempt({ call, persistence, input, driver, customer, admin });
   await checkPickupPay({ call, persistence, input, driver, other, customer, admin, liveWatcherCount });

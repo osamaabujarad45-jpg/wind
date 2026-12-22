@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MEDIA_MAX_BYTES, mediaPath, parseMedia } from '../server/domain/shop-media.ts';
+import { MEDIA_MAX_BYTES, mediaPath, parseMedia, writeMediaFile } from '../server/domain/shop-media.ts';
 import { MediaError } from '../server/domain/shop-image.ts';
 import { shopKinds, shopKindForCategory } from '../src/shop-kinds.ts';
 import { apiCaller } from './support/api.mjs';
@@ -35,6 +35,16 @@ for (const bad of [jpeg({ size: 63 }), jpeg({ size: 2049 }), Buffer.alloc(MEDIA_
   Buffer.concat([image, Buffer.from('<html>')]), Buffer.concat([image.subarray(0, 2), Buffer.from('ffe1ffff', 'hex'), image.subarray(2)]),
   Buffer.concat([image.subarray(0, -18), image.subarray(-2)])]) reject(bad);
 assert.throws(() => parseMedia(image, 'image/webp'), MediaError);
+{
+  // Photos stop before the disk they share with the database is full.
+  const before = process.env.WIND_MEDIA_DIR, spare = mkdtempSync(join(tmpdir(), 'wind-media-full-'));
+  process.env.WIND_MEDIA_DIR = spare;
+  try {
+    assert.throws(() => writeMediaFile(parseMedia(image), Number.MAX_SAFE_INTEGER), { code: 'ENOSPC' });
+    assert.deepEqual(readdirSync(spare), [], 'nothing is written');
+    writeMediaFile(parseMedia(image), 0); assert.equal(readdirSync(spare).length, 1);
+  } finally { if (before === undefined) delete process.env.WIND_MEDIA_DIR; else process.env.WIND_MEDIA_DIR = before; rmSync(spare, { recursive: true, force: true }); }
+}
 
 // Chromium canvas export, 64 × 64 solid red.
 const webp = Buffer.from('524946465600000057454250565038204a0000001004009d012a400040003e6d369849242322a1220800800d8969007600fc0000206ea6a00af10b720000fef09b43fffe4172c2eb91affffc80ff901ff203ffe3df16e3a3c71080000000', 'hex');

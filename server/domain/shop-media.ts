@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, createReadStream, fstatSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, createReadStream, fstatSync, fsyncSync, mkdirSync, openSync, renameSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { lstat, opendir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -35,9 +35,14 @@ function unlinkIfPresent(path: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
 
-export function writeMediaFile(parsed: ParsedMedia) {
+// Photos share the database's disk. They stop first, so orders can always be written.
+const MEDIA_FREE_BYTES = 1024 ** 3;
+
+export function writeMediaFile(parsed: ParsedMedia, freeBytes = MEDIA_FREE_BYTES) {
   const root = mediaRoot(), target = mediaPath(parsed.hash, parsed.extension);
   mkdirSync(root, { recursive: true, mode: 0o700 });
+  const disk = statfsSync(root);
+  if (disk.bavail * disk.bsize < freeBytes) throw Object.assign(new Error('media disk nearly full'), { code: 'ENOSPC' });
   const temporary = resolve(root, `.${randomUUID()}.tmp`);
   const fd = openSync(temporary, 'wx', 0o600);
   try {

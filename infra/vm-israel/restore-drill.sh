@@ -12,7 +12,8 @@
 #    removed and no provider settings (the same isolation as the installer's dry run), and waits for /api/ready;
 # 3. prints the observed RPO (age of the blob, from its UTC name) and the restore time (checks + ready; add the download),
 #    then deletes its private copy. It takes no database lock and changes nothing outside its own temp dir.
-# With a photo archive it also unpacks it beside the copy and requires every photo the copy names, each matching its SHA-256 name.
+# When the copy names shop photos the archive is required: the drill unpacks it beside the copy and checks every named photo
+# against its SHA-256 name.
 # A real restore is restore.sh (docs/operations/restore.md).
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo bash restore-drill.sh <copy> <blob-name>" >&2; exit 1; }
@@ -54,8 +55,14 @@ const live = new DatabaseSync(process.env.LIVE, { readOnly: true });
 const now = counts(live); live.close();
 if (quick !== 'ok' || fk !== 0) { console.error(JSON.stringify({ quick, fk })); process.exit(1); }
 console.log(JSON.stringify({ quick, foreignKeyViolations: fk, restored, live: now }));")
-PHOTOS=null
-if [ -n "$PHOTO_TAR" ]; then
+PHOTOS=0
+if [ -z "$PHOTO_TAR" ]; then
+  # A copy that names photos is not restorable without them, so the drill cannot pass by leaving them out.
+  sudo -u wind env COPY="$WORK/wind.db" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.env.COPY, { readOnly: true });
+const n = db.prepare(\"SELECT 1 FROM sqlite_master WHERE name = 'merchant_media'\").get() ? db.prepare('SELECT COUNT(*) AS n FROM merchant_media').get().n : 0; db.close();
+if (n) { console.error('this copy names ' + n + ' shop photos: pass the newest wind-media archive at or before its time'); process.exit(1); }"
+else
   install -d -m 700 -o wind -g wind "$WORK/media" # where the API started below looks for them: beside its database
   sudo -u wind tar --no-same-owner -C "$WORK/media" -xf - < "$PHOTO_TAR"
   PHOTOS=$(sudo -u wind env COPY="$WORK/wind.db" MEDIA="$WORK/media" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "

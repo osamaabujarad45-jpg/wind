@@ -8,10 +8,11 @@
 #    checks (14 days kept on the VM: each run replaces its day's file, so the newest copy of each day stays).
 # 4. The same file is uploaded off the VM to private Azure Blob storage with the VM's managed identity (no key on the VM; the
 #    container keeps 30 days by lifecycle policy, one blob per run). Configured by WIND_BACKUP_ACCOUNT / WIND_BACKUP_CONTAINER (/etc/wind-backup.env).
-# 5. Shop photos live beside the database as /data/media/<sha256>.<jpg|webp> and never change once written. They are read after the
-#    snapshot, so every photo it names is in the archive, and sent before it. One tar holds them all: it is sent when the set of files changed since the last one, and at least weekly, because the
-#    container deletes blobs after 30 days. When the photos cannot be sent the
-#    database still is, but the backup counts as failed.
+# 5. Shop photos live beside the database as /data/media/<sha256>.<jpg|webp> and never change once written. The snapshot names
+#    the photos to copy, and one tar holds exactly those: it is sent, before the database, when that set changed since the last
+#    one, and at least weekly, because the container deletes blobs after 30 days. When a named photo is missing or damaged, or
+#    the archive cannot be sent, the database still is, but the backup counts as failed. So the photos of a database copy whose
+#    backup succeeded are in the newest archive at or before its own time.
 # 6. Only after every off-host copy succeeds is /data/backups/last-ok touched: the API warns admins when it is older than
 #    WIND_BACKUP_MAX_AGE_HOURS (3 on this host),
 #    so a lost disk can never hide behind a good local copy (Sol ops review 21 Nov, HIGH 2; full review item 6).
@@ -58,20 +59,27 @@ AT=$(date -u +%Y%m%dT%H%M%SZ); NAME="wind-$AT.db"
 # The bearer token goes to curl in a private header file, never on its command line (Haiku PR #101 M3).
 HDR=$(mktemp); chmod 600 "$HDR"
 printf 'Authorization: Bearer %s\nx-ms-version: 2023-11-03\nx-ms-blob-type: BlockBlob\nIf-None-Match: *\n' "$TOKEN" > "$HDR"; unset TOKEN
-# Only finished files: an upload in progress has a dot name until it is complete.
-photos() { find "$MEDIA" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9a-f]{64}[.](jpg|webp)' "$@"; }
-list_photos() { photos -printf '%f\n' | LC_ALL=C sort > "$LIST" && SET=$(sha256sum < "$LIST") && SET=${SET%% *}; }
 send_photos() { # called in a condition, where set -e does not act: every step checks itself
-  local need
-  [ -d "$MEDIA" ] && [ -n "$(photos -print -quit)" ] || return 0
-  LIST=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") && list_photos || return 1
+  local need SET
+  # The snapshot says which photos must leave the VM, so an archive that lacks one is never taken for complete.
+  LIST=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") || return 1
+  DB_PATH="$DIR/wind-$STAMP.db" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(process.env.DB_PATH, { readOnly: true });
+const names = db.prepare(\"SELECT 1 FROM sqlite_master WHERE name = 'merchant_media'\").get()
+  ? db.prepare(\"SELECT DISTINCT sha256 || '.' || extension AS name FROM merchant_media ORDER BY 1\").all().map(r => r.name) : [];
+if (names.some(n => !/^[0-9a-f]{64}[.](jpg|webp)$/.test(n))) throw Error('a photo name in the database is not valid');
+process.stdout.write(names.map(n => n + '\\n').join(''));" > "$LIST" || return 1
+  [ -s "$LIST" ] || return 0
+  SET=$(sha256sum < "$LIST") && SET=${SET%% *} || return 1
+  # Missing files are named by stat. A photo its shop deleted since the snapshot fails this run only; the next one is complete.
+  need=$(cd "$MEDIA" && xargs -d '\n' stat -c %s -- < "$LIST" | awk '{ n += $1 + 1024 } END { printf "%.0f", n + 268435456 }') || return 1
   [ "$(cat "$DIR/media-ok" 2>/dev/null)" != "$SET" ] || [ -n "$(find "$DIR/media-ok" -mmin +10080)" ] || return 0
+  # Each file is named by its own SHA-256: a damaged one never replaces the good copy already sent.
+  sed 's/^\([0-9a-f]*\)[.].*/\1  &/' "$LIST" | (cd "$MEDIA" && sha256sum --check --quiet --strict) || return 1
   # The archive waits on the database's own disk, so it is never allowed to fill it.
-  need=$(photos -printf '%s\n' | awk '{ n += $1 + 1024 } END { printf "%.0f", n + 268435456 }') || return 1
   [ "$(df --output=avail -B1 "$DIR" | tail -1)" -gt "$need" ] || { echo "not enough free space beside the database for the photo archive" >&2; return 1; }
-  TAR=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") || return 1
-  # A shop may delete a photo after the list was read: read it once more. A second failure is a photo that cannot be read.
-  tar -C "$MEDIA" -cf "$TAR" -T "$LIST" || { list_photos && tar -C "$MEDIA" -cf "$TAR" -T "$LIST"; } || return 1
+  TAR=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") && tar -C "$MEDIA" -cf "$TAR" -T "$LIST" || return 1
   curl -fsS -m 900 -X PUT -T "$TAR" -H @"$HDR" \
     "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/wind-media-$AT.tar" -o /dev/null || return 1
   rm -f -- "$TAR"; TAR=""
