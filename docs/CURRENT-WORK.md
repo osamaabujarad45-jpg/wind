@@ -1,5 +1,8 @@
 # CURRENT WORK — read me first
 
+**22 Dec 2026, night · Web and server released at `b4b515f3` (19:02 UTC)** (record: `docs/operations/deploy.md`).
+- **Lost replies (#356):** tapping again after a lost reply shows what was saved. A captain who accepted a job sees the job, not "Another driver took this job first". Cash handover answers, pickup changes and shop change answers work the same way.
+
 **22 Dec 2026, night · Web and server released at `1502a0e5` (18:37 UTC)** (record: `docs/operations/deploy.md`).
 - **Account deletion (#351):** closes the person's shop, frees their plate and clears their pickup contact from orders.
 - **Deletions survive a restore (#352):** `/data/deletions.jsonl` records each one, and a restored backup erases those accounts again before it opens.
