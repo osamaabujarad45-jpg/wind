@@ -596,6 +596,20 @@ initializeSqliteAccountProfiles(db);
 const merchantItemCols = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
 if (!merchantItemCols.includes('variant_groups'))
   db.exec('ALTER TABLE merchant_items ADD COLUMN variant_groups TEXT');
+// Shop kinds and content-addressed media are additive. Older clients continue to use category and simply omit photos.
+const merchantColumns = (db.prepare('PRAGMA table_info(merchants)').all() as Row[]).map(r => r.name);
+if (!merchantColumns.includes('kind')) db.exec('ALTER TABLE merchants ADD COLUMN kind TEXT');
+if (!merchantColumns.includes('cover')) db.exec('ALTER TABLE merchants ADD COLUMN cover TEXT');
+const photoItemColumns = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
+if (!photoItemColumns.includes('photo')) db.exec('ALTER TABLE merchant_items ADD COLUMN photo TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS merchant_media (
+  merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, sha256 TEXT NOT NULL,
+  extension TEXT NOT NULL CHECK (extension IN ('jpg','webp')), byte_length INTEGER NOT NULL CHECK (byte_length > 0),
+  created_at INTEGER NOT NULL, PRIMARY KEY (merchant_id, sha256));
+CREATE INDEX IF NOT EXISTS merchant_media_hash ON merchant_media(sha256);
+CREATE TABLE IF NOT EXISTS merchant_item_batches (
+  merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, request_id TEXT NOT NULL,
+  result TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (merchant_id, request_id));`);
 // P63.3 (PR-P0-B): persisted captain document & vehicle eligibility on SQLite (additive; user_version stays 3 for rollback).
 db.exec('BEGIN IMMEDIATE');
 try {

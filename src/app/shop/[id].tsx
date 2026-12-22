@@ -16,6 +16,7 @@ import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Hea
 import { useTheme } from '../../theme-context';
 import { face, space } from '../../theme';
 import { Awning, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Photo } from '../../photo-input';
 
 type CatalogueItemRowProps = {
   item: MerchantItem;
@@ -53,6 +54,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
       <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{priceText}</Txt>
       {!available && <Txt variant="caption" style={{ color: warnColor }}>{unavailableText}</Txt>}
     </View>
+    <Photo uri={item.photo} alt={name} size={56} />
     {!!inCart && <Txt variant="label" style={{ color: inkColor, writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{inCart}</Txt>}
     {choices || qty === 0
       ? <IconButton icon="add" tone="card" edge disabled={!merchantOpen || !available} label={addLabel} onPress={onAdd} />
@@ -138,6 +140,7 @@ export default function ShopStore() {
   const footer = mine ? <Button title={c.shopCart} trailing={total} label={fill(c.shopViewCart, { shop: m.name, total })} icon="basket-outline"
     onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
   return <Screen onRefresh={reload} footer={footer}>
+    <Photo uri={m.cover} alt={m.name} size={320} />
     <View style={{ marginTop: -space[2], marginHorizontal: -size.gutter, marginBottom: space[3] }}><Awning open={m.open} stripes={9} drop={28} /></View>
     <Header title={isolate(m.name)} back />
     <View style={{ gap: space[2], marginBottom: space[5] }}>

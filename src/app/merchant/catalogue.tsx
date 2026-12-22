@@ -16,6 +16,9 @@ import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, Lo
 import { sizes, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
+import { PhotoInput } from '../../photo-input';
+import { Art } from '../../art';
+import { shopKindByKey } from '../../shop-kinds';
 
 export default function MerchantCatalogue() {
   const focused = useIsFocused();
@@ -59,7 +62,8 @@ export default function MerchantCatalogue() {
   const refresh = () => { setRowError(null); return reload(); };
   return <Screen onRefresh={refresh} footer={<Button title={c.merchantAddItem} icon="add" onPress={() => setEditing({ item: null })} />}>
     <Header title={c.merchantCatalogue} back={back} />
-    {!data.items.length && <Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />}
+    {!data.items.length && <><Empty icon="pricetags-outline" title={c.merchantNoItems} body={c.merchantNoItemsBody} />
+      {mine.data?.merchant && <StarterList kind={shopKindByKey(mine.data.merchant.kind)} onAdded={reload} />}</>}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
     {/* Keep the way to clear a filter if a refresh leaves fewer than four items. */}
     {(data.items.length >= 4 || query !== '' || stockFilter !== 'all') && <View style={{ marginBottom: space[3] }}>
@@ -98,6 +102,29 @@ export default function MerchantCatalogue() {
   </Screen>;
 }
 
+function StarterList({ kind, onAdded }: { kind?: ReturnType<typeof shopKindByKey>; onAdded: () => Promise<unknown> }) {
+  const { c, language, err } = useCopy(); const { palette } = useTheme(); const [selected, setSelected] = useState<Record<number, string>>({}); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  if (!kind) return null;
+  const add = async () => {
+    setBusy(true); setError('');
+    try {
+      const items = kind.starterItems.filter((_, index) => selected[index] !== undefined).map((item, index) => ({ section: language === 'ar' ? item.sectionAr : item.sectionEn, nameAr: item.nameAr, nameEn: item.nameEn, priceAgorot: Number(selected[index]), byWeight: !!item.byWeight }));
+      if (!items.length || items.some(item => !Number.isSafeInteger(item.priceAgorot) || item.priceAgorot < 1)) throw new Error('invalid_input');
+      await api('/merchant/items/batch', { requestId: newRequestId(), items }); await onAdded();
+    } catch (cause) { setError(err(cause)); } finally { setBusy(false); }
+  };
+  return <Section title={c.merchantStarterTitle}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
+      {kind.starterItems.map((item, index) => { const chosen = selected[index] !== undefined; return <Press key={`${item.nameEn}-${index}`} onPress={() => setSelected(current => { const next = { ...current }; if (chosen) delete next[index]; else next[index] = ''; return next; })} accessibilityRole="checkbox" accessibilityState={{ checked: chosen }} style={{ width: '47%', minHeight: 92, padding: space[2], borderWidth: 1, borderRadius: 12, borderColor: chosen ? palette.clay : palette.line }}>
+        <Row><Art name={item.art} size={42} /><Txt style={{ flex: 1 }}>{language === 'ar' ? item.nameAr : item.nameEn}</Txt></Row>
+        {chosen && <Field label={c.merchantPrice} value={selected[index]} onChangeText={value => setSelected(current => ({ ...current, [index]: value }))} keyboardType="decimal-pad" />}
+      </Press>; })}
+    </View>
+    {!!error && <ErrorText>{error}</ErrorText>}
+    <Button title={c.merchantStarterAdd} loading={busy} disabled={busy || !Object.keys(selected).length} onPress={() => { void add(); }} />
+  </Section>;
+}
+
 function ItemForm({ item, available, existingSections, category, onRefresh, onCancel, onAdded, onDone }: {
   item: MerchantItem | null; available?: boolean; existingSections: string[]; category?: ShopCategory;
   onRefresh: () => Promise<unknown>; onCancel: () => void; onAdded: () => Promise<unknown>; onDone: () => void;
@@ -107,6 +134,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
   const [nameAr, setNameAr] = useState(item?.nameAr ?? '');
   const [nameEn, setNameEn] = useState(item?.nameEn ?? '');
   const [price, setPrice] = useState(item ? String(item.priceAgorot / 100) : '');
+  const [photo, setPhoto] = useState<string | null>(item?.photo ?? null);
   const [byWeight, setByWeight] = useState(item?.byWeight ?? false);
   const [options, setOptions] = useState(() => optionDrafts(item?.variantGroups));
   const [busy, setBusy] = useState(false);
@@ -128,7 +156,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
       try {
         if (item && available === undefined) throw new ApiError('not_found');
         if (!item) requestId.current ??= newRequestId();
-        await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: names.nameAr, nameEn: names.nameEn,
+        await api(item ? `/merchant/items/${item.id}` : '/merchant/items', { section: section.trim(), nameAr: names.nameAr, nameEn: names.nameEn, photo,
           // Older servers write stock on edits, so echo the current catalogue value for rollback compatibility.
           priceAgorot, byWeight, available: item ? available : true,
           // Only a shop that uses options sends them: an edit without the field leaves the saved ones as they are.
@@ -146,6 +174,7 @@ function ItemForm({ item, available, existingSections, category, onRefresh, onCa
   }
   return <Screen onRefresh={onRefresh}>
     <Header title={item ? c.merchantEditItem : c.merchantAddItem} right={<Button title={c.cancel} variant="ghost" disabled={busy} onPress={onCancel} />} />
+    <PhotoInput value={photo} onChange={setPhoto} disabled={busy} label={c.merchantPhoto} />
     <Field label={c.merchantSection} value={section} onChangeText={v => { setSection(v); setSavedToast(false); }} maxLength={40} disabled={busy} />
     {suggestions.length > 0 && <View style={{ marginBottom: 8 }}>
       <FilterChips label={c.merchantSection} value={section} onChange={v => { setSection(v); setSavedToast(false); }} disabled={busy}
