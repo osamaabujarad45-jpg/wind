@@ -124,7 +124,7 @@ export default function TrackScreen() {
     <View style={styles.map}>
       {/* Anonymous tracking draws the free baseline only: a Google-keyed build still makes zero paid calls here (T15). */}
       <RouteMap forceBaseline pickup={from} dropoff={to} focus={toPickup ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
-        driver={location} driverTitle={data.driver?.firstName} road={etaData?.road} height={location ? 300 : undefined}
+        driver={location} driverVehicle={data.driver?.vehicle} driverTitle={data.driver?.firstName} road={etaData?.road} height={location ? 300 : undefined}
         stale={!!freshness?.stale} approach={location && etaCurrent && etaData?.approach ? fromDriver(etaData.approach, location) : null} />
     </View>
     {location && <Txt variant="caption" style={[styles.note, freshness?.stale && { color: palette.warn }]}>

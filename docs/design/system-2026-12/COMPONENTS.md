@@ -1,6 +1,6 @@
 # Components
 
-Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14; `ServiceTabs`, `SearchPill`, `ProfileChip` and `MapChip` on Home and `OptionRow` on Book since 6 Dec; the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
+Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14; `ServiceTiles` (23 Dec, replacing `ServiceTabs`), `SearchPill`, `ProfileChip` and `MapChip` on Home and `OptionRow` on Book since 6 Dec; the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
 
 ## 1. Token additions (`src/theme.ts`)
 
@@ -40,7 +40,12 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `MapControls` | `wind-kit.tsx` | new | all map screens |
 | `MapChip` | `wind-kit.tsx` | **used** on Home (Roads; the name when profiles are off) | P-Home (Roads), C-* (Report), step titles |
 | `ProfileChip` | `wind-kit.tsx` | **used** on Home | P-Home, C-Offline, C-Online |
-| `ServiceTabs` | `wind-kit.tsx` | **used** — replaced the segmented Ride/Send/Shop on Home | P-Home, P-HomeActive |
+| `ServiceTiles` | `wind-kit.tsx` | **used** — replaced `ServiceTabs` on Home (23 Dec) | P-Home, P-HomeActive |
+| `Art`, `ArtScene` | `art.tsx`, `art-scene.tsx` | **used** — the 3D object set | Home, Book, Shop, Welcome, empty states, done moment, profile switch |
+| `ShopCover`, `ItemPicture`, `KindRail`, `KindGrid` | `shop-pictures.tsx` | **used** — replaced `ShopFront` | P-ShopList, P-Store, S-Items |
+| `PhotoField` | `photo-field.tsx` | **used** | S-Items, S-Settings |
+| `StarterShelf`, `StarterRail` | `merchant-starters.tsx` | **used** | S-Items |
+| `ProfileDock` | `profile-dock.tsx` | **used** | every tab bar |
 | `SearchPill` | `wind-kit.tsx` | **used** on Home | P-Home |
 | `LiveStrip` + `StateMark` | `wind-kit.tsx` | **used** — replaced Home's order card | P-HomeActive |
 | `OptionRow` | `wind-kit.tsx` | **used** — replaced the service `Press` blocks in `book.tsx` | P-Review, P-SendDetails |
@@ -78,7 +83,9 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **MapControls** sit 16 from the end edge and 16 above the sheet’s resting peek. On the right, leave room for the 44-point map credits button plus an 8-point gap. Use 44-point buttons with 8 between them. In landscape add the side sheet’s width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 
-**ServiceTabs** — three equal tabs, 48 tall, underline 3 px forest under the selected one, glyph in the line colour, label ink when selected and ink-secondary otherwise. Only enabled lines appear (ONE-13). The choice is remembered. Each tab has 6 padding on every side. Above `wrapAbove` text size the tabs take the width their words need and wrap, instead of squeezing three labels into thirds. A radio group named by its `label` prop (Home: "Service"); each tab is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
+**ServiceTiles** — three equal tiles, each with its own 3D object (car, parcel, bag) over its name. The chosen tile takes the line's tint and an ink edge; its object grows from 0.94 to 1.1, lifts 5 px and makes its own short entrance (the car drives in, the parcel drops, the bag swings; 460 ms). With an order in progress, or above `wrapAbove`, the tiles are flat: a 34 px object beside the word. Only enabled lines appear (ONE-13). The choice is remembered. Above `wrapAbove` text size the tiles take the width their words need and wrap. A radio group named by its `label` prop (Home: "Service"); each tile is a radio with `checked`, because picking one changes the question and the map, not a panel below it.
+
+**Art** (`src/art.tsx`) — Wind's own 3D objects, rendered from code in `scripts/art` (three.js, offline) to transparent WebP: one light, soft edges, limestone, clay and ink with honest food colours. No text, no brand marks, no people. `Art` is always decorative: it is hidden from screen readers and the words next to it carry the meaning. Use it where a thing is being chosen or celebrated (a service, a vehicle, a kind of shop, an item without a photo, an empty list, a finished order). Never on a row of settings, in a warning, or beside money. `ArtScene` lets one object enter and settle; under reduced motion it is simply there. To add one, add its model and run `node scripts/art/render.mjs <name>` in the sandbox.
 
 **SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. `clamp` caps a long Shop address (Home: 2 lines). When the visible question isolates user text, `accessibilityLabel` gives the spoken form without bidi marks. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
 
@@ -92,7 +99,15 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **Route marks** — one drawing of a route everywhere (route line, search fields, road rail): pickup is a 12 ink ring, destination a 12 clay square (radius 3), and a 4 px ink line joins them. Green is the Send line and money, never a route mark, a tab or a focus edge.
 
-**Awning, ShopFront** — the Shop line's own picture (added 21 Dec 2026). Open: scallops in the Shop colour and tint. Closed: rolled up to a plain bar. `Awning` spans the top of a shop's page; `ShopFront` (64, radius 12) leads each row of the shop list with the category glyph in its doorway. Both are hidden from screen readers, because the Open/Closed `Badge` always says the state in words.
+**Awning** — the Shop line's own mark. Open: scallops in the Shop colour and tint. Closed: rolled up to a plain bar. It is hidden from screen readers, because the Open/Closed `Badge` always says the state in words.
+
+**ShopCover, ItemPicture** (`src/shop-pictures.tsx`, 23 Dec 2026) — a shop leads with its cover photo, or, without one, its kind's 3D object on the Shop tint under the `Awning`. A closed shop's cover is dimmed and its `Badge` says so. An item shows the shop's photo, or the object its name matches (`src/shop-art.ts`), or its kind's object: never a grey box. Photos fade in over the object and fall back to it when they fail, so a slow or broken download never leaves a hole.
+
+**KindRail, KindGrid** — the kinds of shop as objects with names. The rail filters the shop list (radio group, "All" first). The grid is the shop owner's first question: what do you sell?
+
+**PhotoField** (`src/photo-field.tsx`) — one square: the photo or a dashed place for it, with Take a photo and Choose a photo, progress while it uploads, and Remove. The picture is turned upright and shrunk on the phone before it is sent. A failed upload keeps the old photo.
+
+**StarterShelf, StarterRail** (`src/merchant-starters.tsx`) — ready items for the shop's kind, each with its object and an empty price. The owner types prices and adds the ones with a price in one tap. Items already in the shop are not offered again.
 
 **ShopItemSheet** (`src/shop-item-sheet.tsx`) — a shop item with choices opens this sheet instead of going into the cart. Each group is a radio group (one choice) or checkboxes ("Up to N", "2 to 3", or "Choose 2" when the number is fixed), with its extra price at the end of the row. A choice is made for the customer only when there is nothing else to pick. The one primary names the group still missing, then carries the exact price it adds. Items without choices keep the inline quantity control.
 
@@ -110,7 +125,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **ProfileChip** — 44 pill: avatar 32 (with the red dot when another profile needs you), optional state (captain: dot + Online/Offline), name, chevron. Opens Switch profile. The avatar is the shared `Avatar`, whose letter does not scale, so it stays inside the disc at 200%. The name stays on one line and shrinks before the chevron is pushed off. The chip shrinks in its row. The spoken name is the plain first name and how many updates wait in other profiles. `MapChip` and `ProfileChip` use the float shadow and 4 vertical padding.
 
-**Profile dock** (`src/profile-dock.tsx`) — a modal group opened by holding the account tab for 280 ms. It keeps the current profile nearest the thumb, uses 64–88 dp discs with a name and one state line, and selects a disc on hover or slide before release. A release on empty space leaves the dock open. A guarded confirmation stays in the dock with one sentence and two actions. The account tab uses the active Personal initial, Captain car, or Shop mark. The dock closes from its close action, outside press, Android Back, or web Escape. Every disc is a radio with selected and disabled state, and reduced motion leaves the same cross-fade state without movement.
+**ProfileDock** (`src/profile-dock.tsx`, state in `src/profile-dock-state.ts`; rewritten 23 Dec 2026) — hold the account tab for 260 ms, slide up without lifting, let go on a profile. One finger, one movement. The rows (Shop, Captain, Personal, with the nearest to the thumb last) rise from the tab over a scrim; the row under the finger grows and takes ink, and a haptic tick marks each change. Letting go on a row switches with a full-screen moment: the profile's object and name, then its Home. Letting go on empty space leaves the rows open for a normal tap; sliding back to the tab and letting go closes them. A switch that needs a yes (a captain online, an unsaved draft) asks in the same place with one sentence and two actions. A plain tap still opens Account, and Account keeps its Switch row, so nobody has to know the gesture. Screen readers get "Switch profile" as an action on the tab, which opens the list screen. The dock closes on outside press, Android Back and web Escape. Reduced motion: the rows and the moment appear without movement.
 
 **Screen** (`ui.tsx`) **target; V1 open** (`ui.tsx:193-194` still sets `overflow: 'hidden'` on both containers) — the frame every non-map page uses: `KeyboardAvoidingView` > `ScrollView` + optional pinned `footer` and `onRefresh`. Neither container sets `overflow: 'hidden'` (`SYSTEM.md` §7.5, V1): clip paint on a child, never the scroll. The footer (`BoundedFooter`) stays reachable with the keyboard open; a focused field scrolls into view above it.
 

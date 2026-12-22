@@ -1,7 +1,7 @@
 // The shop line's pictures: a shop's cover, an item's photo, the rail of shop kinds. A photo the shop took always wins; until there
 // is one, a 3D object stands on the shop line's tint, so no shop and no item is ever a blank row.
 import { useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, StyleSheet, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { API_URL } from './api';
 import { Art, type ArtName } from './art';
 import { aloud, isolate, type Merchant, type MerchantItem } from './model';

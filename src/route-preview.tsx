@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Point } from './model';
+import type { Point, Vehicle } from './model';
 import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also this component's full-screen prop
 import { face } from './theme';
 import { themedStyles } from './theme-context';
@@ -12,6 +12,8 @@ export type UserDot = Point & { accuracy?: number | null };
 export type RouteMapProps = {
   pickup: Point; dropoff: Point; pickupTitle: string; dropoffTitle: string;
   driver?: (Point & { heading?: number | null; accuracy?: number | null }) | null; driverTitle?: string;
+  /** Draws the captain as the vehicle they drive; without it the map keeps its plain arrow. */
+  driverVehicle?: Vehicle | null;
   /** The fix is old (lost signal): the marker fades so it reads as "last seen here", not live. */
   stale?: boolean;
   /** Which stop the live view frames with the driver: pickup before collection, dropoff after. */

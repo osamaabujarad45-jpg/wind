@@ -31,6 +31,8 @@ Map credits use MapLibre’s own information button with a 44 × 44 touch target
 5. **Labels speak the UI language at every zoom.** In the Arabic UI a place label is its Arabic name or no label; a Latin label ("RESHIT", "OZ TSION") is a bug. Today `labelField` in `public/map.html` coalesces `name:ar` → `name:en` → `name:latin` → a Hebrew-filtered local name, so any town the tiles carry without `name:ar` falls back to Latin. The English UI keeps `name:en` → `name:latin`.
 6. **Every icon the style references loads.** A sprite image the style asks for that is missing (`office`, `sports_centre`, `gate`) is logged as `addImage` failures on every load and ships a hole in the map. Ship the full sprite, or register a `styleimagemissing` resolver (none exists in `map.html` today).
 
+**Vehicles** (23 December). The captain's marker is the vehicle they drive (car, van, truck or motorcycle), a rendered 3D object 68 px wide that turns through 36 drawn headings as it moves. A bicycle, an unknown vehicle or a sheet that has not arrived keeps the drawn arrow, and a captain with no heading keeps the dot: the map never shows a direction it does not know. Nearby cars are limestone, never clay, so your own captain is the only clay car on the map. An old fix fades to 45% as before. The sheets are `public/art/turn-*.webp`, made by `scripts/art/render.mjs --turn`.
+
 ## 3. Pin states (full-screen Uber-style floating pin)
 
 | State | Pin | Top floating pill — line 1 (`label`, 1 line) | Top floating pill — line 2 (`caption`, 1 line) | Bottom floating control |

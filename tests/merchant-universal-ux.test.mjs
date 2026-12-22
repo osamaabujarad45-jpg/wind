@@ -107,9 +107,10 @@ test('copy parity and screen wiring across merchant and customer store screens',
   }
 
   const catalogue = read('src/app/merchant/catalogue.tsx');
-  assert.match(catalogue, /resolveItemNames\(nameAr, nameEn\)/);
-  assert.match(catalogue, /sectionSuggestions\(existingSections, category, language\)/);
-  assert.match(catalogue, /title=\{c\.merchantSaveAndAdd\}/);
+  const itemForm = read('src/merchant-item-form.tsx');
+  assert.match(itemForm, /resolveItemNames\(nameAr, nameEn\)/);
+  assert.match(itemForm, /sectionSuggestions\(existingSections, kind\.category, language\)/);
+  assert.match(itemForm, /title=\{c\.merchantSaveAndAdd\}/);
   assert.match(catalogue, /filterCatalogueItems\(allItems \?\? \[\], query, stockFilter\)/);
 
   const settings = read('src/merchant-settings.tsx');

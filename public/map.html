@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-FA45lhdCCha3OJbf95blc+nrUkq8cmWt3osrvIik0jg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eTKiefwQPgPSM5xvED2YmhVux0LkM3+fKH5+tqGiQsQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -448,6 +448,26 @@ function noEntry() {
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
   return el;
 }
+// Rendered vehicles (scripts/art): 36 headings in a 6 x 6 sheet, frame k = k x 10 degrees clockwise from the top of the map. The map
+// never turns, so a frame is a heading. Until the sheet is here, or if it never comes, the drawn marker turns instead.
+const SHEETS = { car: 'car', van: 'van', truck: 'truck', motorcycle: 'scooter' };
+const headingFrame = degrees => ((Math.round(degrees / 10) % 36) + 36) % 36;
+function faceDriver(el, degrees) {
+  const body = el.firstElementChild, frame = headingFrame(degrees);
+  if (!el.classList.contains('rendered')) body.style.transform = `rotate(${degrees}deg)`;
+  else if (el.dataset.frame !== String(frame)) { el.dataset.frame = frame; body.style.backgroundPosition = `${frame % 6 * 20}% ${Math.floor(frame / 6) * 20}%`; }
+}
+function dressDriver(el, vehicle, heading) {
+  const sheet = Object.hasOwn(SHEETS, vehicle ?? '') ? new Image() : null;
+  if (!sheet) return;
+  sheet.onload = () => {
+    const body = document.createElement('div');
+    body.style.cssText = `width:68px;height:68px;margin:-14px;background:url(${sheet.src}) 0 0 / 600% 600% no-repeat`;
+    el.replaceChildren(body); el.classList.add('rendered'); el.style.filter = '';
+    faceDriver(el, heading());
+  };
+  sheet.src = `/art/turn-${SHEETS[vehicle]}.webp`;
+}
 function driverIcon(withArrow) {
   const el = document.createElement('div');
   el.classList.add('driver-marker');
@@ -866,6 +886,17 @@ function carImage() {
     return g.getImageData(0, 0, size, size);
   } catch { return null; }
 }
+let nearSheet;
+function dressCars() { // the first nearby car brings the rendered sheet
+  if (!nearSheet) { nearSheet = new Image(); nearSheet.onload = dressCars; nearSheet.src = '/art/turn-car-near.webp'; }
+  if (!nearSheet.complete || !nearSheet.naturalWidth || !map.getLayer('cars') || map.hasImage('near-0')) return;
+  const size = nearSheet.naturalWidth / 6, canvas = document.createElement('canvas'), g = canvas.getContext('2d', { willReadFrequently: true });
+  canvas.width = canvas.height = nearSheet.naturalWidth;
+  g.drawImage(nearSheet, 0, 0);
+  for (let k = 0; k < 36; k++) map.addImage(`near-${k}`, g.getImageData(k % 6 * size, Math.floor(k / 6) * size, size, size), { pixelRatio: 2 });
+  map.setLayoutProperty('cars', 'icon-image', ['concat', 'near-', ['to-string', ['get', 'frame']]]);
+  map.setLayoutProperty('cars', 'icon-rotate', 0);
+}
 function drawCars() {
   const source = map.getSource('cars');
   if (!source) return;
@@ -873,7 +904,8 @@ function drawCars() {
   const key = cars.map(car => `${car.latitude},${car.longitude}`).join('|');
   if (key === drawnCars) return;
   drawnCars = key;
-  source.setData({ type: 'FeatureCollection', features: cars.map((car, i) => ({ type: 'Feature', properties: { rotation: (i * 67) % 360 },
+  if (cars.length) dressCars();
+  source.setData({ type: 'FeatureCollection', features: cars.map((car, i) => ({ type: 'Feature', properties: { rotation: (i * 67) % 360, frame: headingFrame((i * 67) % 360) },
     geometry: { type: 'Point', coordinates: [car.longitude, car.latitude] } })) });
 }
 function drawUser() {
@@ -901,7 +933,7 @@ function drawDriver() {
   const target = driver ? (!state.stale && approachLine ? onRoad(driver, approachLine) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
   const stop = !state.follow && (state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null);
   const frameKey = JSON.stringify([state.follow, state.focus, stop?.latitude, stop?.longitude, state.insets, labelTop(), mapEl.clientWidth, mapEl.clientHeight]);
-  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
+  const key = driver ? `${driver.vehicle ?? ''},${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
   if (key === drawnDriver) return;
   drawnDriver = key;
   const source = map.getSource('accuracy');
@@ -915,11 +947,13 @@ function drawDriver() {
   const from = shown;
   const moving = from && Math.abs(from.latitude - target.latitude) + Math.abs(from.longitude - target.longitude) > 0.0001;
   const rotation = driver.heading ?? (moving ? bearing(from, target) : null);
-  if (!marker || arrow !== (rotation !== null)) {
+  const look = `${rotation !== null}${driver.vehicle ?? ''}`;
+  if (!marker || arrow !== look) {
     marker?.remove();
-    marker = new ml.Marker({ element: driverIcon(rotation !== null), rotationAlignment: 'map' })
-      .setLngLat([(from ?? target).longitude, (from ?? target).latitude]).addTo(map);
-    arrow = rotation !== null; turned = undefined;
+    const icon = driverIcon(rotation !== null);
+    marker = new ml.Marker({ element: icon }).setLngLat([(from ?? target).longitude, (from ?? target).latitude]).addTo(map);
+    if (rotation !== null) dressDriver(icon, driver.vehicle, () => turned ?? rotation);
+    arrow = look; turned = undefined;
   }
   const turnFrom = turned ?? rotation;
   const snap = !!from && farJump(from, target);
@@ -951,7 +985,7 @@ function drawDriver() {
     const k = instant || span === 0 ? 1 : (t - start) / span;
     const p = ease(origin, target, k);
     marker?.setLngLat([p.longitude, p.latitude]);
-    if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
+    if (rotation !== null && marker) faceDriver(marker.getElement(), turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
     if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) {
       lineAt = t;

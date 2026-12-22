@@ -15,8 +15,7 @@ export default function Profiles() {
   const switcher = useProfileSwitch();
   const profile = me?.accountProfile;
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
-  const [done, setDone] = useState<AccountMode | null>(null);
-  const { select, confirm, setConfirm, error: switchError, busy: switchBusy, done: switchDone } = switcher;
+  const { select, confirm, setConfirm, error: switchError, busy: switchBusy, done, setDone } = switcher;
   const [pageError, setPageError] = useState('');
   const [notice, setNotice] = useState('');
   const [targetNotice, setTargetNotice] = useState<{ ref: string; mode: AccountMode } | null>(null);
@@ -35,7 +34,6 @@ export default function Profiles() {
   const hasProfile = !!profile;
   const focusGate = useRef({ hasProfile, validNotice, done });
   useEffect(() => { focusGate.current = { hasProfile, validNotice, done }; });
-  useEffect(() => { if (switchDone) setDone(switchDone); }, [switchDone]);
   useEffect(() => () => { mounted.current = false; }, []);
   const refreshOnce = useCallback((onlyWhileFocused = false) => {
     if (sending.current) return;

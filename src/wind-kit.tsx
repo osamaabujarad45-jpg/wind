@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { OrderStatus, Service, ShopCategory } from './model';
+import type { OrderStatus, Service } from './model';
 import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Art, type ArtName } from './art';
@@ -383,7 +383,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  front: { width: sizes.rowTall, height: sizes.rowTall, borderRadius: radius.md, overflow: 'hidden' },
   road: { height: 24, alignItems: 'center' },
   roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
   roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.ink },

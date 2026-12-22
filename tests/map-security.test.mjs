@@ -136,3 +136,22 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.match(screens, /getByText\(t\.quote_failed, \{ exact: true \}\)\.count\(\), 0/, 'and reject a failed quote');
   assert.match(screens, /view\.id\.startsWith\('book-'\)\) assert\.notEqual\(await target\.getAttribute\('aria-disabled'\), 'true'/, 'specific quote errors cannot leave a disabled Request button in evidence');
 }
+{ // Rendered vehicles: a heading picks its frame, only a known vehicle may name a file, and the drawn marker turns until the sheet is here.
+  const sheets = [];
+  const node = () => ({ style: {}, dataset: {}, names: new Set(), classList: { add(n) { this.o.names.add(n); }, contains(n) { return this.o.names.has(n); } }, replaceChildren(c) { this.firstElementChild = c; } });
+  const element = () => { const el = node(); el.classList.o = el; el.firstElementChild = { style: {} }; return el; };
+  const context = { document: { createElement: () => ({ style: {} }) }, Image: class { set src(v) { this.url = v; sheets.push(this); } get src() { return this.url; } } };
+  runInNewContext(page.slice(page.indexOf('const SHEETS ='), page.indexOf('function driverIcon(')) + ';Object.assign(globalThis, { headingFrame, faceDriver, dressDriver });', context);
+  assert.deepEqual([0, 4, 6, 90, 355, 359.9, -10].map(context.headingFrame), [0, 0, 1, 9, 0, 0, 35], 'headings wrap around the 36 frames');
+  const el = element();
+  context.faceDriver(el, 90);
+  assert.equal(el.firstElementChild.style.transform, 'rotate(90deg)', 'the drawn marker turns while the sheet loads');
+  for (const bad of [null, undefined, 'bicycle', '../x', '__proto__', 'constructor']) context.dressDriver(el, bad, () => 0);
+  assert.equal(sheets.length, 0, 'an unknown vehicle asks for nothing');
+  context.dressDriver(el, 'motorcycle', () => 200);
+  assert.equal(sheets[0].url, '/art/turn-scooter.webp');
+  sheets[0].onload();
+  assert.equal(el.firstElementChild.style.backgroundPosition, '40% 60%', 'frame 20 = third column, fourth row');
+  context.faceDriver(el, 0);
+  assert.equal(el.firstElementChild.style.backgroundPosition, '0% 0%');
+}

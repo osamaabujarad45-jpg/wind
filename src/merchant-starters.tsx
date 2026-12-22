@@ -35,6 +35,7 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
   const edit = (next: typeof picked) => { requestId.current = null; setError(''); setPicked(next); }; // another list is another request
   const ready = picked.length > 0 && picked.every(entry => priceOf(entry.price) !== null);
   const add = () => once(async () => {
+    if (!ready) { haptic.error(); setError(c.merchantPriceNeeded); return; }
     setBusy(true); setError('');
     requestId.current ??= newRequestId();
     try {
@@ -70,7 +71,7 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
       </Row>;
     })}
     <ErrorText>{error}</ErrorText>
-    {picked.length > 0 && <Button title={fill(c.merchantStarterAdd, { n: picked.length })} loading={busy} disabled={!ready || busy} reason={ready ? undefined : c.merchantPriceNeeded} onPress={() => { void add(); }} />}
+    {picked.length > 0 && <Button title={fill(c.merchantStarterAdd, { n: picked.length })} loading={busy} disabled={busy} onPress={() => { void add(); }} />}
   </View>;
 }
 

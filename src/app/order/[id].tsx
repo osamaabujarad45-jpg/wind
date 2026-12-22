@@ -802,7 +802,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {!live && <Appear index={1}><View style={styles.map}>
         <RouteMap pickup={pickup} dropoff={dropoff} focus={['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
-          driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
+          driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
           stale={!!location?.stale} height={220} />
       </View></Appear>}
     {live && <>
@@ -1098,7 +1098,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
-      driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
+      driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.
       insets={{ top: topBar, bottom: peek + space[6], ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}

@@ -86,7 +86,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     side,
     rtl,
   });
-  const { grip, peek, footerMax, headerLimit, expanded, travel } = geometry;
+  const { grip, footerMax, headerLimit, expanded, travel } = geometry;
   const rest = restingPeek(geometry, open && scrollHeader);
   const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
   useEffect(() => {

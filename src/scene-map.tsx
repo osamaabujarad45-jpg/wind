@@ -21,7 +21,7 @@ export type SceneMapProps = {
   pinKind?: 'pickup' | 'dropoff';
   center?: Point | null; zoom?: number;
   pickup?: Point | null; dropoff?: Point | null;
-  driver?: RouteMapProps['driver']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
+  driver?: RouteMapProps['driver']; driverVehicle?: RouteMapProps['driverVehicle']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
   focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean;
   night?: boolean; // design system v2: the Night map; follows the app theme when absent
   user?: UserDot | null; insets?: SceneMapInsets; labels?: { pickup?: string; dropoff?: string } | null; eta?: string | null;
@@ -118,7 +118,7 @@ export function SceneMapView(props: SceneMapProps) {
       </Pressable>
     </View>
   </View>;
-  const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
+  const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null, ...(props.driverVehicle && { vehicle: props.driverVehicle }) } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
   const margin = props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))); // markers clear of the edges without zooming a short map out
   const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
@@ -147,7 +147,7 @@ export function SceneMapView(props: SceneMapProps) {
 export function BaselineRoute(props: RouteMapProps) {
   const { c } = useCopy();
   const { pickup, dropoff, driver } = props;
-  return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
+  return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} driverVehicle={props.driverVehicle} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
     stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
     shared={props.shared} tilt={props.tilt} tiltHidden={props.tiltHidden}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}

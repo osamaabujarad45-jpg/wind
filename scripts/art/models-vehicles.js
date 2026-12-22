@@ -89,7 +89,7 @@ export function truck(paint = C.clay) {
   );
 }
 
-function scooter() {
+export function scooter() {
   const paint = gloss(C.clay, { roughness: 0.3 }), dark = mat(C.ink), chrome = metal(C.steel);
   return group(
     place(wheel(0.42, 0.24), [-0.95, 0.42, 0]), place(wheel(0.42, 0.24), [1.08, 0.42, 0]),
