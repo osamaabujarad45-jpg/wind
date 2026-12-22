@@ -151,7 +151,7 @@ const install = script('install-release.sh', [nodeSwap,
   ['SWAP=/etc/wind-db-swap', `SWAP=${swapMarker}`],
   configSwap, processSwap, ["prune /opt 'windapi-old-*'", `prune ${opt} 'windapi-old-*'`]]);
 const backup = script('backup.sh', [nodeSwap, ['DIR=/data/backups; DB=/data/wind.db', `DIR=${data}/backups; DB=${db}`], ['exec 8</data', `exec 8<${data}`]]);
-const restore = script('restore.sh', [nodeSwap, configSwap, processSwap, ['DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap', `DATA=${data}; DB=${db}; HOLD=${hold}; SWAP=${swapMarker}`]]);
+const restore = script('restore.sh', [nodeSwap, configSwap, processSwap, ['DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap', `DATA=${data}; DB=${db}; HOLD=${hold}; SWAP=${swapMarker}`], ['/opt/windapi/server/main.ts', `${live}/server/main.ts`]]);
 const sqliteConfig = [
   'SUPPORT_CONTACT=+972597127547',
   'WIND_PUSH_SUBJECT=mailto:fixture@example.invalid',
@@ -209,6 +209,7 @@ const release = (markers = []) => {
   mkdirSync(join(t, 'server'), { recursive: true }); mkdirSync(join(t, 'web'));
   // The dry run only has to stay up; it records the environment it was given.
   writeFileSync(join(t, 'server', 'main.ts'), `
+// deletion_replay
 if (process.env.PORT === '4010') {
   if (process.env.WIND_BACKUP_MAX_AGE_HOURS === '') throw Error('invalid backup age');
   process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(dryEnv)}, JSON.stringify(process.env));
@@ -266,7 +267,7 @@ try {
   }
   // 1. A host from before the symlink: its /opt/windapi directory becomes legacy-<time>, the checkpoint follows the freeze.
   freshDb(db); setUnits();
-  mkdirSync(join(live, 'server'), { recursive: true }); writeFileSync(join(live, 'server', 'main.ts'), '');
+  mkdirSync(join(live, 'server'), { recursive: true }); writeFileSync(join(live, 'server', 'main.ts'), '// deletion_replay\n');
   let r = run(install, release(), { FAKE_WRITE_ON_STOP: 'acknowledged-at-stop' });
   assert.equal(r.status, 0, r.err);
   assert.ok(statSync(live).isDirectory() && active().startsWith(`${releases}/`), 'the live path is a symlink to a release');
@@ -673,6 +674,14 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(notes(db), ['first', 'from-copy']);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['active', false], 'the clean snapshot can reopen when no earlier hold exists');
+  // A release that cannot replay deletions would put deleted accounts back in service, so ingress waits for the operator.
+  writeFileSync(join(live, 'server', 'main.ts'), '');
+  setUnits(); freshDb(db);
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /does not replay deletions/);
+  assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for an API without the replay');
+  rmSync(hold); writeFileSync(join(live, 'server', 'main.ts'), '// deletion_replay\n');
   for (const suffix of ['', '-wal', '-shm']) rmSync(db + suffix, { force: true });
   writeFileSync(join(state, 'wind-api'), 'inactive\n');
   assert.ok(existsSync(join(data, '.wind-db-expected')));

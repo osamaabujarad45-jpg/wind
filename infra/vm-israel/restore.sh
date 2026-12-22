@@ -241,8 +241,7 @@ EMAIL_RECORDS_JS='
   const needsReview = ["firebase_email_attempts", "recovery_email_proofs", "firebase_resets"].some(
     table => hasTable(table) && db.prepare("SELECT 1 FROM " + table + " LIMIT 1").get());
 '
-STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" WIND_DELETION_LEDGER_PATH="${WIND_DELETION_LEDGER_PATH:-}" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
-  const fs = require('node:fs');
+STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(process.env.DB);
   const want = Number(process.env.EXPECTED_SCHEMA || 3);
@@ -259,36 +258,11 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" 
     'UPDATE firebase_email_attempts SET state = ?, cleanup_at = CASE WHEN state IN (?, ?) THEN 0 ELSE cleanup_at END, ' +
     'retry_until = CASE WHEN state = ? THEN 0 ELSE retry_until END WHERE state IN (?, ?, ?)'
   ).run('retired', 'ready', 'queued', 'queued', 'ready', 'queued', 'sending');
-  let tombstonesReplayed = 0;
-  const ledger = process.env.WIND_DELETION_LEDGER_PATH;
-  if (ledger && fs.existsSync(ledger)) {
-    const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
-    const orderCols = new Set(db.prepare('PRAGMA table_info(orders)').all().map(c => c.name));
-    const extraSets = ['email', 'plate', 'vehicle', 'heading_city', 'heading_until'].filter(c => userCols.has(c)).map(c => c + ' = NULL');
-    const setSql = [\"phone = 'deleted-' || id\", \"name = '—'\", \"status = 'blocked'\", ...(userCols.has('password') ? [\"password = '!'\"] : []), ...extraSets].join(', ');
-    const scrubUser = db.prepare('UPDATE users SET ' + setSql + \" WHERE id = ? AND phone NOT LIKE 'deleted-%'\");
-    const lines = fs.readFileSync(ledger, 'utf8').split(/\r?\n/).filter(Boolean);
-    for (const line of lines) {
-      const entry = JSON.parse(line);
-      if (Number.isSafeInteger(entry.userId) && entry.userId > 0) {
-        const res = scrubUser.run(entry.userId);
-        if (hasTable('saved_places')) db.prepare('DELETE FROM saved_places WHERE user_id = ?').run(entry.userId);
-        if (hasTable('hidden_recipients')) db.prepare('DELETE FROM hidden_recipients WHERE user_id = ?').run(entry.userId);
-        if (hasTable('driver_locations')) db.prepare('DELETE FROM driver_locations WHERE driver_id = ?').run(entry.userId);
-        if (hasTable('recovery_email_proofs')) db.prepare('DELETE FROM recovery_email_proofs WHERE user_id = ?').run(entry.userId);
-        if (hasTable('driver_doc_vehicles') && hasTable('driver_doc_eligibility')) db.prepare(\"UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended' WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)\").run(entry.userId);
-        if (hasTable('merchants')) {
-          if (hasTable('shop_orders') && orderCols.has('pickup_contact')) db.prepare(\"UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)\").run(entry.userId);
-          db.prepare(\"UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—' WHERE owner_user_id = ?\").run(entry.userId);
-        }
-        if (res.changes) tombstonesReplayed++;
-      }
-    }
-  }
+  db.exec('CREATE TABLE IF NOT EXISTS deletion_replay (id INTEGER)'); // the API erases later-deleted accounts from its ledger before it listens (replayDeletions)
   db.exec('COMMIT; PRAGMA wal_checkpoint(TRUNCATE)');
   if (hasTable('email_codes') && count('email_codes') > 0) throw Error('copy retained email codes');
   db.close();
-  console.log('copy ok', JSON.stringify({ ...before, ...(tombstonesReplayed ? { tombstonesReplayed } : {}) }));
+  console.log('copy ok', JSON.stringify(before));
   if (needsReview) console.log('email reconciliation required');
 " 8<&-)
 printf '%s\n' "$STAGED"
@@ -317,6 +291,10 @@ if [[ "$OPEN" = --open && -z "$RECONCILE" && -e "$DB" ]]; then
     RECONCILE=1
   fi
 fi
+if ! grep -q deletion_replay /opt/windapi/server/main.ts; then
+  say "this API release does not replay deletions; erase accounts deleted after the backup by hand"
+  RECONCILE=1
+fi
 # Before anything moves: from now on the API never starts on a fresh empty file (Sonnet M2).
 as_wind touch -- "$DATA/.wind-db-expected"; sync
 PHASE=swapped # from the first move on, recovery puts the previous files back
@@ -337,5 +315,5 @@ if [[ "$OPEN" = --open && -z "$RECONCILE" ]]; then
   systemctl start caddy || { say "restored $COPY, but Caddy did not start ($(state)); what was there is at $KEPT"; exit 1; }
   say "restored $COPY and reopened; what was there is at $KEPT"
 else
-  write_hold "restored $COPY at $(date -u +%FT%TZ): re-apply later blocks, deletions, demotions, password resets and verified email changes, reconcile provider cleanup, then remove this file and start Caddy"
+  write_hold "restored $COPY at $(date -u +%FT%TZ): re-apply later blocks, demotions, password resets and verified email changes, reconcile provider cleanup, then remove this file and start Caddy"
   say "restored $COPY; what was there is at $KEPT. The ingress hold stays (also across reboots): reapply later account changes listed in $HOLD, then: sudo rm $HOLD && sudo systemctl start caddy"; fi
