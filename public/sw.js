@@ -33,7 +33,11 @@ const code = id => `W-${String(id).padStart(5, '0')}`;
 const sameOrigin = value => {
   try { const url = new URL(String(value), self.location.origin); return url.origin === self.location.origin ? url.href : '/'; } catch { return '/'; }
 };
-const STATIC_CACHE = 'wind-static-v1';
+// Bump this when the shell contract changes. Old caches are removed on activate, while immutable chunks remain
+// available in the current cache for a page that was already open during a release.
+const STATIC_CACHE = 'wind-static-v2';
+const SHELL_CACHE = 'wind-shell-v2';
+const CACHE_ENABLED = !new URL(self.location.href).searchParams.has('off');
 const isImmutableAsset = request => {
   if (!request || request.method !== 'GET') return false;
   if (request.mode === 'navigate' || request.destination === 'document') return false;
@@ -45,16 +49,32 @@ const isImmutableAsset = request => {
   return path.startsWith('/vendor/maplibre-') || path === '/vendor/mapbox-gl-rtl-text.js' || path.startsWith('/_expo/static/');
 };
 
+const isShellDocument = request => request?.method === 'GET' && request.mode === 'navigate';
+const timeout = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('shell timeout')), ms))]);
+
 self.addEventListener('activate', event => {
   event.waitUntil(
     (typeof caches === 'undefined' ? Promise.resolve() : caches.keys().then(keys =>
-      Promise.all(keys.filter(key => key !== STATIC_CACHE).map(key => caches.delete(key)))
+      Promise.all(keys.filter(key => key !== STATIC_CACHE && key !== SHELL_CACHE).map(key => caches.delete(key)))
     ).catch(() => {})).then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', event => {
-  if (typeof caches === 'undefined' || !isImmutableAsset(event.request)) return;
+  if (!CACHE_ENABLED || typeof caches === 'undefined') return;
+  if (isShellDocument(event.request)) {
+    event.respondWith(caches.open(SHELL_CACHE).then(async cache => {
+      try {
+        const response = await timeout(fetch(event.request), 2_500);
+        if (response.ok) event.waitUntil(cache.put('/', response.clone()));
+        return response;
+      } catch {
+        return (await cache.match('/')) || (await caches.match('/')) || new Response('Offline', { status: 503 });
+      }
+    }));
+    return;
+  }
+  if (!isImmutableAsset(event.request)) return;
   event.respondWith(
     caches.open(STATIC_CACHE).then(cache =>
       cache.match(event.request).then(cached => {

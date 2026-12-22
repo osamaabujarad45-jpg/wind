@@ -21,8 +21,9 @@ import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
 
 SplashScreen.preventAutoHideAsync();
-// Native builds embed the heading fonts (expo-font plugin in app.json); the web loads them separately.
-if (Platform.OS === 'web') Font.loadAsync({
+// Native builds embed the heading fonts (expo-font plugin in app.json). Web fonts are declared by the HTML shell so
+// the first screen can preload one Arabic subset without importing four TTF files into the JavaScript graph.
+if (Platform.OS !== 'web') Font.loadAsync({
   'ReadexPro-Regular': require('../../assets/fonts/ReadexPro-Regular.ttf'),
   'ReadexPro-Medium': require('../../assets/fonts/ReadexPro-Medium.ttf'),
   'ReadexPro-Bold': require('../../assets/fonts/ReadexPro-Bold.ttf'),
@@ -30,6 +31,12 @@ if (Platform.OS === 'web') Font.loadAsync({
 }).catch(() => { /* headings fall back to the system font at regular weight: still the largest, darkest text on screen */ });
 
 export default function RootLayout() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const disabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('sw=off');
+    if (disabled) { void navigator.serviceWorker.getRegistration('/').then(registration => registration?.unregister()); return; }
+    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* offline shell is an enhancement, never a startup gate */ });
+  }, []);
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
     <ThemedStatusBar />

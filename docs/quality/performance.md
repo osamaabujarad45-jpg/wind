@@ -9,6 +9,8 @@ bump the version. A gate that cannot measure its budget fails; it never passes s
 | Budget | Target | Status | Enforced by |
 | --- | --- | --- | --- |
 | Cold start to first usable screen | ≤ 4,000 ms | Provisional until Checkpoint C | Physical OPPO CPH2127 protocol below |
+| First-load web JavaScript, signed-out Welcome and customer Home | ≤ 55% of the 22 Dec 2026 baseline, measured as the median of 3 | Gated | `scripts/check-web-speed.mjs` and `tests/web-speed-budget.test.mjs` |
+| First-load web font wire bytes | Arabic or Latin WOFF2 subset only, preloaded for the active language | Gated | `scripts/check-web-speed.mjs` |
 | First usable map state | ≤ 3,000 ms | Provisional until Checkpoint C | Physical OPPO CPH2127 protocol below |
 | Cold map wire weight (first-party, Brotli) | ≤ 330 KB, 0 B warm payload | Gated | `scripts/check-scenarios.mjs` (`npm run test:scenarios`) |
 | Local booking p95 (`book-idempotent`, mixed phases 1–30 concurrent) | < 300 ms | Gated | `scripts/check-load.mjs` (`npm run test:load`) |
