@@ -241,14 +241,14 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
         if (!await deps.holdPerson(t.user_id as number)) fail(409, 'person_deleted');
         await run("UPDATE support_threads SET last_from = 'staff', waiting_since = NULL, updated_at = ?, status = 'open', closed_at = NULL, closed_by = NULL WHERE id = ?", now, t.id);
         await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at, request_id) VALUES (?, ?, 1, ?, ?, ?)', t.id, user.id, text, now, requestId);
+        // Support inbox is account-wide at /support: never pass t.order_id here, or cross-profile / shop-linked order filters drop or misroute the reply.
+        await deps.queuePush([t.user_id as number], 'support_reply', 0, '/support');
       });
     } catch (error) {
       if (!uniqueViolation(error)) throw error;
       // The same reply sent twice at once replays; otherwise the person opened a new conversation in the meantime.
       return (await replay()) ?? fail(409, 'already_open');
     }
-    // Support inbox is account-wide at /support: never pass t.order_id here, or cross-profile / shop-linked order filters drop or misroute the reply.
-    await deps.queuePush([t.user_id as number], 'support_reply', 0, '/support');
     return reread(user, t.id as number);
   });
 

@@ -177,7 +177,67 @@ try {
   assert.equal(sent.length, 0, 'mismatched shop_step suppresses delayed push');
   assert.equal(db.prepare("SELECT last_error FROM push_outbox WHERE dedup_key LIKE '%shop-step-test%'").get().last_error, 'superseded_shop_step');
 
-  // 8. Empty/not-yet-due claimBatch takes zero SQLite write locks (must succeed even while an external writer holds BEGIN IMMEDIATE).
+  // 8. The notice commits with its change. When it cannot be written, the change rolls back too, so a retry still tells everyone.
+  const second = await call('/auth/register', { body: { phone: '0599570004', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${second.user.id}/approve`, { token: admin.token, body: {} });
+  await call('/push/subscribe', { token: second.token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/p0g-second', ...browserKeys(), lang: 'en' } });
+  await call('/push/subscribe', { token: admin.token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/p0g-admin', ...browserKeys(), lang: 'en' } });
+  const notices = (order, kind) => db.prepare('SELECT user_id FROM push_outbox WHERE order_id = ? AND kind = ? ORDER BY user_id').all(order, kind).map(r => Number(r.user_id));
+  const failThenRetry = async (request, unchanged) => {
+    db.exec("CREATE TRIGGER notice_fails BEFORE INSERT ON push_outbox BEGIN SELECT RAISE(ABORT, 'notice write failed'); END");
+    try { await call(request.path, { ...request, expect: 500 }); } finally { db.exec('DROP TRIGGER notice_fails'); }
+    unchanged();
+    return call(request.path, request);
+  };
+  const book = () => call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
+  const state = id => db.prepare('SELECT status, driver_id FROM orders WHERE id = ?').get(id);
+  const forget = id => db.prepare('DELETE FROM push_outbox WHERE order_id = ?').run(id);
+
+  db.exec("DELETE FROM request_limits WHERE key LIKE 'job-push:%'"); // the bookings above used this customer's five job alerts
+  const released = await book();
+  await call(`/jobs/${released.id}/accept`, { token: driver.token, body: {} });
+  forget(released.id);
+  await failThenRetry({ path: `/orders/${released.id}/release`, token: driver.token, body: {} },
+    () => assert.equal(state(released.id).status, 'assigned', 'the captain still has the trip'));
+  assert.equal(state(released.id).status, 'searching');
+  assert.deepEqual(notices(released.id, 'released'), [customer.user.id], 'the customer hears the captain left');
+  assert.deepEqual(notices(released.id, 'job'), [second.user.id], 'the trip is offered to the other captain');
+  await call(`/orders/${released.id}/release`, { token: driver.token, body: {} });
+  assert.equal(notices(released.id, 'job').length, 1, 'a resend repeats nothing');
+
+  const talk = await call(`/jobs/${released.id}/accept`, { token: second.token, body: {} });
+  const message = { path: `/orders/${talk.id}/messages`, token: customer.token, body: { body: 'At the gate', requestId: randomUUID() } };
+  await failThenRetry(message, () => assert.equal(db.prepare('SELECT COUNT(*) n FROM order_messages WHERE order_id = ?').get(talk.id).n, 0));
+  assert.deepEqual(notices(talk.id, 'message'), [second.user.id]);
+  await call(message.path, message);
+  assert.equal(notices(talk.id, 'message').length, 1);
+
+  // Blocking a captain who has not collected yet puts the trip back and tells the customer, or changes nothing.
+  forget(talk.id);
+  await failThenRetry({ path: `/admin/users/${second.user.id}`, method: 'PATCH', token: admin.token, body: { status: 'blocked', recovery: 'return' } }, () => {
+    assert.equal(state(talk.id).driver_id, second.user.id);
+    assert.equal(db.prepare('SELECT status FROM users WHERE id = ?').get(second.user.id).status, 'active');
+  });
+  assert.equal(state(talk.id).status, 'searching');
+  assert.deepEqual(notices(talk.id, 'released'), [customer.user.id]);
+
+  // A problem report reaches support, even when the first try failed.
+  db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, driver_id = ? WHERE id = ?").run(Date.now(), driver.user.id, talk.id);
+  await failThenRetry({ path: `/orders/${talk.id}/dispute`, token: customer.token, body: { reason: 'The box arrived open' } },
+    () => assert.equal(db.prepare('SELECT COUNT(*) n FROM order_disputes WHERE order_id = ?').get(talk.id).n, 0));
+  assert.deepEqual(notices(talk.id, 'attention'), [admin.user.id]);
+
+  // So does a support answer.
+  await call('/support/messages', { token: customer.token, body: { body: 'Where is my box?', requestId: randomUUID() } });
+  const thread = db.prepare('SELECT id FROM support_threads WHERE user_id = ?').get(customer.user.id).id;
+  const answers = () => db.prepare("SELECT COUNT(*) n FROM push_outbox WHERE kind = 'support_reply' AND user_id = ?").get(customer.user.id).n;
+  await failThenRetry({ path: `/admin/support/${thread}/reply`, token: admin.token, body: { body: 'We are calling the captain', requestId: randomUUID() } },
+    () => assert.equal(db.prepare('SELECT COUNT(*) n FROM support_messages WHERE from_staff = 1').get().n, 0));
+  assert.equal(answers(), 1);
+  await sqliteOutbox.drainBatch(Date.now());
+  assert.equal((await sqliteOutbox.summary()).pending, 0, 'every notice above settles');
+
+  // 9. Empty/not-yet-due claimBatch takes zero SQLite write locks (must succeed even while an external writer holds BEGIN IMMEDIATE).
   const holder = new DatabaseSync(process.env.DB_PATH);
   try {
     holder.exec('PRAGMA busy_timeout = 2000');
