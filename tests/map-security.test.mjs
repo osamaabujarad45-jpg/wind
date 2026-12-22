@@ -58,22 +58,48 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   const modeChange = page.slice(page.indexOf('function applyMode()'), page.indexOf("map.once('style.load'"));
   assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*(?:applyThreeD\(false\);[^\n]*\s*)?if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
   assert.match(page, /baseTileLoaded = window\.windBaseTile = true/, 'capture readiness requires a real basemap tile');
-  assert.match(page, /e\.tile\?\.state === 'errored'\) window\.windTileFailed = true/, 'a later tile error invalidates earlier success');
 }
 { // Execute the real readiness listeners: old success must not hide a failed camera generation.
   const start = page.indexOf('let mapLoaded ='), end = page.indexOf("map.once('load'", start);
-  const handlers = {}, context = { window: {}, failed: false, timer: null, clearTimeout() {}, send() {},
-    document: { querySelector: () => null }, map: { on: (name, fn) => { handlers[name] = fn; } } };
+  const handlers = {}, online = [], timers = [], refreshed = [];
+  const context = { window: {}, failed: false, timer: null, send() {}, document: { querySelector: () => null },
+    setTimeout: (fn, wait) => timers.push({ fn, wait }), clearTimeout() {}, addEventListener: (name, fn) => { if (name === 'online') online.push(fn); },
+    map: { on: (name, fn) => { handlers[name] = fn; }, areTilesLoaded: () => true, refreshTiles: (source, tiles) => refreshed.push([source, ...tiles.map(t => `${t.z}/${t.x}/${t.y}`)]) } };
   runInNewContext(page.slice(start, end), context);
-  const tile = state => ({ source: { type: 'vector' }, coord: {}, tile: { state } });
-  handlers.sourcedata(tile('loaded'));
+  const id = y => ({ canonical: { z: 12, x: 2446, y } });
+  const loaded = y => handlers.sourcedata({ source: { type: 'vector' }, coord: id(y), tile: { state: 'loaded' } });
+  const lost = y => handlers.error({ error: new Error('network'), tile: { state: 'errored', tileID: id(y) } }); // MapLibre reports a failed tile here, never in sourcedata
+  loaded(1659);
   assert.equal(context.window.windBaseTile, true);
-  handlers.sourcedata(tile('errored'));
+  handlers.error({ error: new Error('style warning') });
+  assert.equal(context.window.windTileFailed, false, 'an error without a tile is not a missing tile');
+  lost(1658);
   assert.equal(context.window.windTileFailed, true, 'an error after an earlier success fails capture readiness');
+  lost(1657);
+  assert.deepEqual(timers.map(t => t.wait), [2000], 'one timer covers every tile that failed together');
+  timers[0].fn();
+  assert.deepEqual(refreshed, [['openmaptiles', '12/2446/1658', '12/2446/1657']], 'the failed tiles are asked for again');
+  loaded(1657);
+  lost(1658);
+  assert.equal(timers[1].wait, 4000, 'a tile that keeps failing waits longer each time');
   handlers.movestart();
   assert.equal(context.window.windBaseTile, false, 'a new camera cannot reuse the old tile success');
   assert.equal(context.window.windTileFailed, false, 'a new camera generation gets a fresh verdict');
-  handlers.sourcedata(tile('errored'));
+  handlers.idle();
+  assert.deepEqual(refreshed[1], ['openmaptiles', '12/2446/1658'], 'the settled view asks at once; MapLibre skips a tile that left it');
+  handlers.idle();
+  assert.equal(context.window.windTileFailed, false, 'a tile that left the view stops counting');
+  lost(1658);
+  handlers.idle();
+  assert.equal(context.window.windTileFailed, true, 'a tile still missing in view keeps failing capture readiness');
+  assert.equal(refreshed.length, 2, 'the same view waits for the timer');
+  online[0]();
+  assert.deepEqual(refreshed[2], ['openmaptiles', '12/2446/1658'], 'the network coming back asks at once');
+  loaded(1658);
+  assert.equal(context.window.windTileFailed, false, 'the drawn tile clears the failure');
+  handlers.idle();
+  lost(1658);
+  assert.equal(timers.at(-1).wait, 2000, 'a later failure starts from the short wait');
   handlers.resize();
   assert.equal(context.window.windTileFailed, false, 'resize also starts a new tile verdict');
 }

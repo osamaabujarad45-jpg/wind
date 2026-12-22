@@ -208,9 +208,9 @@ try {
   o = await adv('in_transit', { code, collectedCents: 3000 + 1000 - 500, varianceReason: 'PARTIAL_PAYMENT' });
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'wind' AND kind = 'door_short' AND order_id = ?").get(o.id).n, -500);
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND kind = 'goods' AND order_id = ?").get(o.id).n, 3000, 'the shop is owed its goods in full');
-  // The owner's figures count the goods and shop commission, then subtract Wind's door-short loss.
+  // The owner's figures count the goods and shop commission, then subtract what Wind paid: the door-short loss, the failed trip (20) and the unsellable goods (28.50).
   const books = (await call('/admin/treasury/summary', { token: admin.token })).byService.shop;
-  assert.deepEqual([books.completedCount, books.gmvMinor, books.commissionMinor], [1, 3000 + 1000, 150 + Math.round(db.prepare('SELECT commission FROM orders WHERE id = ?').get(o.id).commission * 100) - 500]);
+  assert.deepEqual([books.completedCount, books.gmvMinor, books.commissionMinor], [1, 3000 + 1000, 150 + Math.round(db.prepare('SELECT commission FROM orders WHERE id = ?').get(o.id).commission * 100) - 500 - 2000 - 2850]);
   const owedAfter = (await call('/driver/cash', { token: captain.token })).owedCents;
   assert.equal(owedAfter - owedBefore, 3000 - 500 + Math.round(10 * 0.15 * 100), 'the captain owes the goods he collected plus his commission');
   // a shop-fault refund gives back the commission taken on the refunded goods (MER-09)

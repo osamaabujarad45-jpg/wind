@@ -314,6 +314,7 @@ export type Order = {
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order
+  returnCash?: { cents: number; from: 'captain' | 'office' }; // fare a sender-paid parcel gives back when it returns
   supportHasGoods?: boolean; // a returning order whose goods support took from this captain (admin and the captain only)
   driverTrackingEnded?: true; // the Captain is no longer carrying the return, even though the assignment is retained
   supportReturnRequired?: true; // only support can confirm office intake (admin only)

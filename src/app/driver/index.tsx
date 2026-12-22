@@ -324,7 +324,7 @@ export default function Jobs() {
       icon={SUPPORT_URL.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} onPress={() => openLink(SUPPORT_URL!)} />
   </BoundedFooter> : undefined}>
     <View style={styles.approval}>
-      <Ionicons name="shield-checkmark-outline" size={28} color={palette.olive} />
+      <Ionicons name="shield-checkmark-outline" size={28} color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
       <Txt variant="display" header>{c.pendingTitle}</Txt>
       <Txt>{SUPPORT_URL ? c.pendingDesc : fill(c.pendingCallBack, { phone: ltr(me?.user.phone ?? '') })}</Txt>
     </View>

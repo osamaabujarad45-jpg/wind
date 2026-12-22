@@ -53,6 +53,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Shop order · on hold after a failed delivery (the order header names the hold) | `/order/14` | `src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)` | [shop-on-hold.png](ar/shop-on-hold.png) | [shop-on-hold.png](en/shop-on-hold.png) |
 | Shop order · the shop asks before a substitution (approve, decline, add time) | `/order/11` | `src/shop-ui.tsx (ShopCustomerPanel)` | [shop-consent.png](ar/shop-consent.png) | [shop-consent.png](en/shop-consent.png) |
 | Message Wind support (in-app conversation) | `/support` | `src/app/support.tsx` | [support.png](ar/support.png) | [support.png](en/support.png) |
+| Roads · intercity corridor reliability board and checkpoints | `/roads` | `src/app/roads.tsx` | [roads.png](ar/roads.png) | [roads.png](en/roads.png) |
 
 ## Merchant
 
@@ -70,6 +71,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 |---|---|---|---|---|
 | Shops · orders that need attention, terms, licence, payouts | `/admin/merchants` | `src/app/admin/merchants.tsx` | [admin-shops.png](ar/admin-shops.png) | [admin-shops.png](en/admin-shops.png) |
 | Dashboard | `/admin` | `src/app/admin/index.tsx` | [admin-dashboard.png](ar/admin-dashboard.png) | [admin-dashboard.png](en/admin-dashboard.png) |
+| Cash · owner money by service, captain cash balances and handovers | `/admin/cash` | `src/app/admin/cash.tsx` | [admin-cash.png](ar/admin-cash.png) | [admin-cash.png](en/admin-cash.png) |
+| Cash · Night theme | `/admin/cash` | `src/app/admin/cash.tsx` | [admin-cash-night.png](ar/admin-cash-night.png) | [admin-cash-night.png](en/admin-cash-night.png) |
 | Approvals: captains, plan requests and shops waiting for a decision | `/admin/approvals` | `src/app/admin/approvals.tsx` | [admin-approvals.png](ar/admin-approvals.png) | [admin-approvals.png](en/admin-approvals.png) |
 | Approvals on a desktop (side rail) | `/admin/approvals` | `src/app/admin/approvals.tsx` | [admin-approvals-desktop.png](ar/admin-approvals-desktop.png) | [admin-approvals-desktop.png](en/admin-approvals-desktop.png) |
 | Support inbox (conversations waiting first) | `/admin/support` | `src/app/admin/support.tsx` | [admin-support.png](ar/admin-support.png) | [admin-support.png](en/admin-support.png) |

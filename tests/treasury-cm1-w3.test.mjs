@@ -44,6 +44,21 @@ assert.equal(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75), [], false
 assert.deepEqual(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75, 5), [], true), {
   orderId: 1, service: 'parcel', settledAt: 1, completed: false, finished: true, valueMovedMinor: 0, incomeMinor: 0, promoBurnMinor: 0,
 });
+// A failed trip costs Wind the captain's pay, and a cancelled pickup counts only its cost.
+assert.deepEqual(ownerMoneyForOrder(order('parcel', 'returned', 25, 3.75, 5), [], true, -5000), {
+  orderId: 1, service: 'parcel', settledAt: 1, completed: false, finished: true, valueMovedMinor: 0, incomeMinor: -5000, promoBurnMinor: 0,
+});
+assert.deepEqual(ownerMoneyForOrder(order('parcel', 'cancelled', 25, 3.75, 5), [], false, -1200), {
+  orderId: 1, service: 'parcel', settledAt: 1, completed: false, finished: false, valueMovedMinor: 0, incomeMinor: -1200, promoBurnMinor: 0,
+});
+assert.equal(ownerMoneyForOrder(order('parcel', 'completed', 25, 3.75), [], false, -2500).incomeMinor, -2125, 'an extra attempt comes off the commission');
+assert.deepEqual(ownerMoneyForOrder(order('shop', 'returned', 10, 0), [
+  { order_id: 1, book: 'wind', kind: 'opex_trip', amount_agorot: -2000 },
+  { order_id: 1, book: 'wind', kind: 'opex_unsellable', amount_agorot: -900 },
+  { order_id: 1, book: 'wind', kind: 'commission', amount_agorot: 90 },
+], true), {
+  orderId: 1, service: 'shop', settledAt: 1, completed: false, finished: true, valueMovedMinor: 0, incomeMinor: -2810, promoBurnMinor: 0,
+});
 assert.deepEqual(ownerMoneyForOrder(order('shop', 'completed', 10, 0), [
   { order_id: 1, book: 'merchant', kind: 'goods', amount_agorot: 3000 },
   { order_id: 1, book: 'wind', kind: 'service_fee', amount_agorot: 500 },
@@ -151,7 +166,7 @@ try {
     detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
     VALUES(?,?,'ride',0,'ramallah','nablus','Center','Square','0599661101','Ride','private',0,40,0,6,'completed','4321',?,?,?,?)`)
     .run(customer.user.id, driverReg.user.id, recent, recent, recent, recent);
-  // Seed a completed shop order with net-negative Wind income (goods + service_fee + commission + door_short + refund + excluded opex/door_over).
+  // Seed a completed shop order with net-negative Wind income (goods + service_fee + commission + door_short + refund + opex_trip; door_over stays out).
   const shopRow = db.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,
     detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
     VALUES(?,?,'shop',0,'tulkarm','tulkarm','Shop','Door','0599661101','Order','standard',0,10,0,0,'completed','5678',?,?,?,?)`)
@@ -165,6 +180,25 @@ try {
   insertLedger.run('wind', driverReg.user.id, shopOrderId, 'refund', -200, 'wref', null, admin.user.id, `wref-${shopOrderId}`, recent);
   insertLedger.run('wind', driverReg.user.id, shopOrderId, 'door_over', 120, 'over', null, admin.user.id, `over-${shopOrderId}`, recent);
   insertLedger.run('wind', driverReg.user.id, shopOrderId, 'opex_trip', -450, 'opex', null, admin.user.id, `opex-${shopOrderId}`, recent);
+  // A no-fare parcel return and a cancelled pickup, each with captain pay, and a plain cancellation that must not appear.
+  const stopped = status => Number(db.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,
+    detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
+    VALUES(?,?,'parcel',0,'ramallah','nablus','Center','Square','0599661101','Box','small',0,30,0,4,?,'9876',?,?,?,?)`)
+    .run(customer.user.id, driverReg.user.id, status, recent, recent, recent, recent).lastInsertRowid);
+  const pay = db.prepare(`INSERT INTO cash_entries(driver_id,kind,amount_cents,note,status,recorded_by,created_at,source,order_id) VALUES(?,'adjustment',?,'pay','confirmed',?,?,?,?)`);
+  const before = await call('/admin/owner-money?days=7', { token: admin.token });
+  const statsBefore = await call('/admin/stats', { token: admin.token });
+  const sendBefore = before.lines.find(l => l.line === 'send') ?? { finishedOrders: 0, valueMovedMinor: 0, incomeMinor: 0 };
+  const noFareId = stopped('returned');
+  db.prepare("INSERT INTO security_events(actor_id,order_id,action,created_at) VALUES(?,?,'RETURN_NO_FARE',?)").run(admin.user.id, noFareId, recent);
+  pay.run(driverReg.user.id, -6000, admin.user.id, recent, 'trip_pay', noFareId);
+  pay.run(driverReg.user.id, -1500, admin.user.id, recent, 'pickup_pay', stopped('cancelled'));
+  stopped('cancelled');
+  const sendAfter = (await call('/admin/owner-money?days=7', { token: admin.token })).lines.find(l => l.line === 'send');
+  assert.equal(sendAfter.incomeMinor, sendBefore.incomeMinor - 7500, 'captain pay on stopped orders comes off the send line');
+  assert.equal(sendAfter.valueMovedMinor, sendBefore.valueMovedMinor, 'stopped orders move no value');
+  assert.equal(sendAfter.finishedOrders, sendBefore.finishedOrders + 1, 'only the return is a finished order');
+  assert.equal(Math.round((await call('/admin/stats', { token: admin.token })).profit * 100), Math.round(statsBefore.profit * 100) - 7500, 'the dashboard profit carries the same cost');
   // SQL-aggregated dashboard totals must match JS row-level aggregation to the exact agora across parcel, ride, and shop ledger rows.
   const rowAgg = aggregateOwnerMoney(await readOwnerMoneyRows(persistence));
   const sqlTotals = await readOwnerMoneyTotals(persistence);
@@ -181,15 +215,15 @@ try {
   const rideLine = byLine.lines.find(l => l.line === 'ride');
   assert.deepEqual(rideLine, { line: 'ride', finishedOrders: 1, valueMovedMinor: 4000, incomeMinor: 600, promoBurnMinor: 0 });
   const shopLine = byLine.lines.find(l => l.line === 'shop');
-  assert.deepEqual(shopLine, { line: 'shop', finishedOrders: 1, valueMovedMinor: 3950, incomeMinor: -200, promoBurnMinor: 0 });
+  assert.deepEqual(shopLine, { line: 'shop', finishedOrders: 1, valueMovedMinor: 3950, incomeMinor: -650, promoBurnMinor: 0 });
   assert.equal(byLine.total.finishedOrders, byLine.lines.reduce((sum, l) => sum + l.finishedOrders, 0));
   const lineExport = await call('/admin/owner-money/export?days=7', { token: admin.token });
   assert.equal(lineExport.contentType, 'text/csv; charset=utf-8');
   assert.match(lineExport.filename, /^wind-owner-money-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
   assert.match(lineExport.csv, /^line,finished_orders,value_moved_ils,wind_income_ils,promo_burn_ils\n/);
   assert.match(lineExport.csv, /ride,1,40\.00,6\.00,0\.00/);
-  assert.match(lineExport.csv, /shop,1,39\.50,-2\.00,0\.00/);
-  assert.ok(!lineExport.csv.includes("'-2.00"), 'negative numeric amounts export as numbers, not apostrophe-prefixed text');
+  assert.match(lineExport.csv, /shop,1,39\.50,-6\.50,0\.00/);
+  assert.ok(!lineExport.csv.includes("'-6.50"), 'negative numeric amounts export as numbers, not apostrophe-prefixed text');
   assert.ok(!lineExport.csv.includes('0599661101'), 'owner-money CSV export contains zero phone numbers / PII');
 } finally {
   await shutdown();

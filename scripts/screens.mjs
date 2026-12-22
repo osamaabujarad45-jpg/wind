@@ -353,6 +353,8 @@ const screens = [
 
   { id: 'support', group: 'Customer', name: 'Message Wind support (in-app conversation)', route: '/support', file: 'src/app/support.tsx', role: 'customer' },
   { id: 'admin-dashboard', group: 'Admin', name: 'Dashboard', route: '/admin', file: 'src/app/admin/index.tsx', role: 'admin' },
+  { id: 'admin-cash', group: 'Admin', name: 'Cash · owner money by service, captain cash balances and handovers', route: '/admin/cash', file: 'src/app/admin/cash.tsx', role: 'admin' },
+  { id: 'admin-cash-night', group: 'Admin', name: 'Cash · Night theme', route: '/admin/cash', file: 'src/app/admin/cash.tsx', role: 'admin', theme: 'night' },
   { id: 'admin-approvals', group: 'Admin', name: 'Approvals: captains, plan requests and shops waiting for a decision', route: '/admin/approvals', file: 'src/app/admin/approvals.tsx', role: 'admin' },
   { id: 'admin-approvals-desktop', group: 'Admin', name: 'Approvals on a desktop (side rail)', route: '/admin/approvals', file: 'src/app/admin/approvals.tsx', role: 'admin', desktop: true },
   { id: 'admin-support', group: 'Admin', name: 'Support inbox (conversations waiting first)', route: '/admin/support', file: 'src/app/admin/support.tsx', role: 'admin' },
@@ -539,6 +541,11 @@ for (const language of ['ar', 'en']) {
     }
     if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
     if (screen.id === 'admin-places') await page.getByRole('button', { name: new RegExp(`^${words.approve}:`) }).first().waitFor();
+    if (screen.id === 'admin-cash' || screen.id === 'admin-cash-night') {
+      await page.getByText(words.ownerMoneyTitle, { exact: true }).waitFor();
+      await page.getByRole('button', { name: words.ownerMoneyExport, exact: true }).waitFor();
+      await page.getByText(words.ownerMoneyTotal, { exact: true }).waitFor();
+    }
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
       await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();

@@ -15,8 +15,9 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [x] Enforced: "don't match us again" on every path that shows or assigns work; the shop's rush and days off in the storefront, checkout and accept time; support's fault record only by support, on an ended or held order; shop goods and commission in the owner's figures.
 - [x] Rejected: the cap of two open cash orders. It counted shops and offices that send several parcels a day as fraud. The limit on searching orders stays. The unused five-minute stall detector went with it.
 - [x] Several missing items in one question, and one answer per item (#325).
-- [ ] The owner's figures (`/api/admin/treasury/*`) on the admin cash screen (open in #327: 4/4 CI green, Reviewer #1 approved, awaiting Reviewer #2 non-writer money review).
+- [x] The owner's figures (`/api/admin/owner-money*`, `/api/admin/treasury/*`) on the admin cash screen (#327, dual independent non-writer money approvals + 4/4 CI incl. PG18; AR/EN Day+Night `admin-cash` captures verified).
 - [x] Decided and wired: intercity corridor reliability board (`GET /api/corridors/reliability`) on `src/app/roads.tsx`, and failed-push review queue (`GET/POST /api/admin/outbox/*`) plus runtime intake pause/resume (`GET/POST /api/admin/intake`) on `src/app/admin/index.tsx` (zero extra tabs, zero text-budget growth, #326).
+- [x] Post-Wave-7 Gate A remote verification fixes merged: SQLite empty-sweep outbox lock + load harness (#328), `ShopSwap` 180px void + `/roads` readiness locator + Wave 7 screens (#329), row-first `check-jobs-pages` alignment (#330), and `map.html` `<330 KB` wire budget + instrumented map HTTP CSP (#331). Full evidence ledger in [`tasks/evidence.md`](evidence.md).
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.

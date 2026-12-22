@@ -74,7 +74,7 @@ export class Ledger {
     const remittance = entry.kind === 'remittance';
     const other = pay
       ? await this.ensureAccount('platform:operating_expense', 'operating_expense', null)
-      : remittance || entry.source === 'payout'
+      : remittance || entry.source === 'payout' || entry.order_id != null // an order's sender fare is money passing through, not revenue
         ? await this.ensureAccount('platform:provider_clearing', 'provider_clearing', null)
         : await this.ensureAccount('platform:revenue', 'platform_revenue', null);
     const debitReceivable = remittance ? amount < 0 : amount > 0;
