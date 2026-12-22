@@ -168,3 +168,7 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
     sheetRectClosed,
   };
 }
+
+/** The peek this sheet rests at when closed. Open, a scrolling header may be taller than that; the map's padding stays on this one (MAP.md §1). */
+export const restingPeek = (layout: MapSheetGeometry, openScrollHeader: boolean) =>
+  openScrollHeader ? layout.peek - Math.max(0, layout.clampedHeaderHeight - Math.max(0, layout.closedBudget)) : layout.peek;
