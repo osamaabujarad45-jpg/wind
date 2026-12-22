@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { freshPostgres,connect } from './pg-support.mjs';
 import { DurableWorker } from '../server/worker.ts';
@@ -115,6 +114,20 @@ if (process.argv[2]==='child') {
       await drained(worker);
       const done=await db.one('SELECT status,last_error FROM outbox WHERE event_id=?::uuid AND destination=?',row.event_id,row.destination);
       assert.equal(done.status,'delivered',`${kind} ended as ${done.status}/${done.last_error}; the worker allow-list must contain every kind the API enqueues`);
+    }
+    // Two browsers of one person, one sign-in expired: only the live one hears about the order. A browser no sign-in is tied to hears nothing specific.
+    {
+      const old=Date.now()-400*86_400_000, bound='https://fcm.googleapis.com/synthetic-bound', stale='https://fcm.googleapis.com/synthetic-stale';
+      await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','expired-session',customer,old,old);
+      for (const [url,session] of [[bound,'synthetic-session'],[stale,'expired-session']])
+        await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES(?,?,?,?,?,?)',url,customer,'synthetic-key','synthetic-auth',Date.now(),session);
+      const got=new Map();
+      await notification(order);
+      await drained(new DurableWorker(db,{transport:async(subscription,message)=>{got.set(subscription.endpoint,JSON.parse(message));}}));
+      assert.deepEqual([...got.keys()].sort(),[endpoint,bound].sort(),'the expired browser is skipped while another device is signed in');
+      assert.deepEqual([got.get(bound).kind,got.get(bound).order,got.get(bound).url],['message',order,`/order/${order}`]);
+      assert.deepEqual([got.get(endpoint).kind,got.get(endpoint).order,got.get(endpoint).url],['account_update',0,'/']);
+      await db.run('DELETE FROM push_subscriptions WHERE endpoint IN (?,?)',bound,stale);
     }
     // Graceful drain completes current work, then stops claiming with the persisted backlog intact.
     await notification(order);await notification(order);

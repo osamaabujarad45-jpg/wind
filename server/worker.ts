@@ -160,7 +160,9 @@ export class DurableWorker {
       if (isExpo && target && (target as { invalidToken?: boolean }).invalidToken) { await this.db.run('DELETE FROM native_push_tokens WHERE token_hash=?',(target as { token: Row }).token.token_hash); await this.finish(work,'obsolete','invalid_token'); return true; }
       if (!target) { await this.finish(work,'obsolete','expired_or_revoked'); return true; }
       const p=work.payload;
-      const message=JSON.stringify({ kind:isExpo?p.kind:webPushKind(p.kind),order:p.order,url:p.path ?? (p.kind==='job'?'/driver':`/order/${p.order}`),
+      // A browser not tied to one sign-in may belong to an ended one: it hears that something changed, never what (as deliverOutboxWeb).
+      const unbound=!isExpo && !(target as { subscription: Row }).subscription.auth_session_hash;
+      const message=JSON.stringify(unbound ? { kind:'account_update',order:0,url:'/',lang:(target as { subscription: Row }).subscription.lang,eventId:work.event_id } : { kind:isExpo?p.kind:webPushKind(p.kind),order:p.order,url:p.path ?? (p.kind==='job'?'/driver':`/order/${p.order}`),
         lang:(((target as { token?: Row }).token ?? (target as { subscription: Row }).subscription).lang as string),eventId:work.event_id });
       if (isExpo) {
         if (this.options.expoTransport) await this.options.expoTransport((target as { token: Row }).token,message,target.remaining);

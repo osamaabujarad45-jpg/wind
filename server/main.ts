@@ -3129,26 +3129,22 @@ route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   if (key.length !== 65 || key[0] !== 4 || auth.length !== 16) fail(400, 'invalid_input');
   try { createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(key.subarray(1, 33)), y: b64url(key.subarray(33)) }, format: 'jwk' }); }
   catch { fail(400, 'invalid_input'); } // a point off the curve would fail on every send
-  const bind = persistence.backend === 'sqlite';
-  const subscribe = async () => {
-    if (bind && !await authenticate(req, false)) fail(401, 'unauthorized');
+  return emailTransaction(async () => {
+    if (!await authenticate(req, false)) fail(401, 'unauthorized');
     // The updated client records local ownership before asking for session-specific alerts. Older tabs
     // may keep their opt-in and receive neutral alerts without asserting a browser credential.
-    const sessionHash = bind && body.bindSession === true ? sha(bearer(req)!) : null;
-    await run(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, lang, created_at${bind ? ', auth_session_hash' : ''})
-      VALUES (?, ?, ?, ?, ?, ?${bind ? ', ?' : ''})
+    const sessionHash = body.bindSession === true ? sha(bearer(req)!) : null;
+    await run(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, lang, created_at, auth_session_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang,
-      created_at = excluded.created_at${bind ? ', auth_session_hash = excluded.auth_session_hash' : ''}`,
-    endpoint, user.id, b64url(key), b64url(auth), body.lang === 'en' ? 'en' : 'ar', Date.now(), ...(bind ? [sessionHash] : []));
+      created_at = excluded.created_at, auth_session_hash = excluded.auth_session_hash`,
+    endpoint, user.id, b64url(key), b64url(auth), body.lang === 'en' ? 'en' : 'ar', Date.now(), sessionHash);
     await run('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT 5)', user.id, user.id);
     return { ok: true };
-  };
-  return bind ? emailTransaction(subscribe) : subscribe();
+  });
 });
 route('POST', '/api/push/unsubscribe', async ({ user, body, req }) => {
-  const bind = persistence.backend === 'sqlite';
-  await run(`DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?${bind ? ' AND (auth_session_hash IS NULL OR auth_session_hash = ?)' : ''}`,
-    String(body.endpoint ?? ''), user.id, ...(bind ? [sha(bearer(req)!)] : []));
+  await run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND (auth_session_hash IS NULL OR auth_session_hash = ?)',
+    String(body.endpoint ?? ''), user.id, sha(bearer(req)!));
   return { ok: true };
 });
 

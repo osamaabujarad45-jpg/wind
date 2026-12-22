@@ -94,7 +94,18 @@ The database names each shop photo by its hash; the files are in `/data/media`. 
 
 1. Restore the database first. Then download the newest `wind-media-*.tar` at or before that copy's time with the operator account that reads backups (the VM may only create blobs).
 2. Copy it to the VM and add the files without replacing any that are there: `sudo -u wind mkdir -p /data/media && sudo -u wind tar -C /data/media --skip-old-files -xf wind-media-<stamp>.tar`.
-3. Check every file against its name; this prints nothing when all are intact: `cd /data/media && sudo sha256sum *.jpg *.webp 2>/dev/null | awk '{split($2,n,"."); if ($1!=n[1]) print "damaged: "$2}'`.
+3. Check the photos the database names, not just the files that happen to be there. This prints nothing but `photos: <n>` when every one is present and intact:
+
+   ```sh
+   sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+   const { DatabaseSync } = require('node:sqlite'), { createHash } = require('node:crypto'), { readFileSync } = require('node:fs');
+   const rows = new DatabaseSync('/data/wind.db', { readOnly: true }).prepare('SELECT DISTINCT sha256, extension FROM merchant_media').all();
+   for (const r of rows) { const f = r.sha256 + '.' + r.extension;
+     try { if (createHash('sha256').update(readFileSync('/data/media/' + f)).digest('hex') !== r.sha256) console.log('damaged:', f); } catch { console.log('missing:', f); } }
+   console.log('photos:', rows.length);"
+   ```
+
+An unchanged set of photos is sent once a week and the container deletes blobs after 30 days, so a database copy more than 23 days old can outlive its own archive. Then use the oldest archive that is newer than the copy: it lacks only photos deleted in the days between, and step 3 names them. If one of those matters, a storage administrator can undelete the expired archive while the storage account's soft-delete period lasts (`az storage blob undelete`; check with `az storage account blob-service-properties show` that soft delete is on).
 
 Leave `WIND_MEDIA_DIR` unset on this host: the backup and `restore-drill.sh` read `/data/media`. The drill fails when the restored database names a photo that the archive lacks, or when it names photos and no archive was given.
 

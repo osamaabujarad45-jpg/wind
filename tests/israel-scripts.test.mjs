@@ -605,6 +605,13 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   const puts = r.calls.filter(c => c.includes('blob.core.windows.net'));
   assert.deepEqual([puts.length, puts[0].includes('/wind-media-'), puts[1].includes('/wind-media-')], [2, true, false], 'the photos go first, so the database copy is never without them');
   r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'an unchanged set is not sent again');
+  assert.match(readFileSync(photoSet, 'utf8'), /^windbak\/wind-backups [0-9a-f]{64} wind-media-[\dTZ]+\.tar\n$/, 'the record names the target and the archive');
+  for (const WIND_BACKUP_ACCOUNT of ['windother', 'windbak']) { // each target holds a whole copy of its own
+    r = copyOff({ WIND_BACKUP_ACCOUNT }); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 1, WIND_BACKUP_ACCOUNT);
+  }
+  { const path = join(media, bread); rmSync(marker); writeFileSync(path, 'bit rot'); // damage is seen even when nothing new has to be sent
+    r = copyOff(); assert.equal(r.status, 1); assert.ok(!existsSync(marker));
+    writeFileSync(path, 'bread'); r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0); }
   const cake = photo('cake');
   r = copyOff(); assert.equal(photoPuts(r), 1, 'a new photo is'); assert.deepEqual(archived(), [bread, cake].sort());
   { const old = new Date(Date.now() - 8 * 86_400_000); utimesSync(photoSet, old, old); }

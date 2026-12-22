@@ -3,7 +3,7 @@ import {freshPostgres,selectRuntime} from './pg-support.mjs';
 // WP01 installed-client baseline. Uses only a fresh temporary SQLite database and loopback HTTP.
 // Update fixtures deliberately with --record, review the diff, then run again without --record.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createECDH, createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -419,6 +419,16 @@ try {
       await persistence.run('DELETE FROM sessions WHERE token_hash = ?', boundSession);
       assert.equal(await persistence.one('SELECT endpoint FROM push_subscriptions WHERE endpoint = ?', boundEndpoint), undefined,
         'ending a session removes the web push subscription bound to it');
+      // The route itself ties a current browser to its sign-in, and an older one to none.
+      const browser = createECDH('prime256v1'), viaRoute = 'https://fcm.googleapis.com/fcm/send/pg-contract-bound';
+      const keys = { endpoint: viaRoute, p256dh: browser.generateKeys().toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url') };
+      const bound = async () => (await persistence.one('SELECT auth_session_hash FROM push_subscriptions WHERE endpoint = ?', viaRoute))?.auth_session_hash;
+      await call('/push/subscribe', { token: customer.token, body: { ...keys, bindSession: true } });
+      assert.equal(await bound(), createHash('sha256').update(customer.token).digest('hex'));
+      await call('/push/subscribe', { token: customer.token, body: keys });
+      assert.equal(await bound(), null);
+      await call('/push/unsubscribe', { token: customer.token, body: { endpoint: viaRoute } });
+      assert.equal(await bound(), undefined);
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.

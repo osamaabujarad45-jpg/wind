@@ -74,16 +74,17 @@ process.stdout.write(names.map(n => n + '\\n').join(''));" > "$LIST" || return 1
   SET=$(sha256sum < "$LIST") && SET=${SET%% *} || return 1
   # Missing files are named by stat. A photo its shop deleted since the snapshot fails this run only; the next one is complete.
   need=$(cd "$MEDIA" && xargs -d '\n' stat -c %s -- < "$LIST" | awk '{ n += $1 + 1024 } END { printf "%.0f", n + 268435456 }') || return 1
-  [ "$(cat "$DIR/media-ok" 2>/dev/null)" != "$SET" ] || [ -n "$(find "$DIR/media-ok" -mmin +10080)" ] || return 0
-  # Each file is named by its own SHA-256: a damaged one never replaces the good copy already sent.
+  # Each file is named by its own SHA-256: damage is reported by the next backup and never replaces the good copy already sent.
   sed 's/^\([0-9a-f]*\)[.].*/\1  &/' "$LIST" | (cd "$MEDIA" && sha256sum --check --quiet --strict) || return 1
+  SET="$ACCOUNT/$CONTAINER $SET" # a new target starts with a full copy
+  [ "$(cut -d' ' -f1,2 "$DIR/media-ok" 2>/dev/null)" != "$SET" ] || [ -n "$(find "$DIR/media-ok" -mmin +10080)" ] || return 0
   # The archive waits on the database's own disk, so it is never allowed to fill it.
   [ "$(df --output=avail -B1 "$DIR" | tail -1)" -gt "$need" ] || { echo "not enough free space beside the database for the photo archive" >&2; return 1; }
   TAR=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") && tar -C "$MEDIA" -cf "$TAR" -T "$LIST" || return 1
   curl -fsS -m 900 -X PUT -T "$TAR" -H @"$HDR" \
     "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/wind-media-$AT.tar" -o /dev/null || return 1
   rm -f -- "$TAR"; TAR=""
-  printf '%s\n' "$SET" > "$DIR/media-ok" || return 1
+  printf '%s %s\n' "$SET" "wind-media-$AT.tar" > "$DIR/media-ok" || return 1
   echo "shop photos copied off the VM: $(wc -l < "$LIST") -> $ACCOUNT/$CONTAINER/wind-media-$AT.tar"
 }
 PHOTOS=sent; send_photos || PHOTOS=failed # orders and money still leave the VM below
