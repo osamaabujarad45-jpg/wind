@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { checkBudget, median } from '../scripts/web-speed-budget.mjs';
+import { checkBudget, limits, median, repeatLimit } from '../scripts/web-speed-budget.mjs';
 import { usedIcons } from '../scripts/subset-web-fonts.mjs';
 
 const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
@@ -9,13 +9,15 @@ const reference = JSON.parse(read('docs/quality/web-speed-baseline.json'));
 const candidate = structuredClone(reference);
 for (const screen of ['welcome', 'home']) {
   assert.deepEqual(median(reference[screen].runs), reference[screen].median);
-  candidate[screen].median.js = Math.floor(reference[screen].median.js * 0.55);
-  candidate[screen].median.repeat = 999;
+  for (const [key, share] of Object.entries(limits)) candidate[screen].median[key] = Math.floor(reference[screen].median[key] * share);
+  candidate[screen].median.repeat = repeatLimit - 1;
 }
 assert.deepEqual(checkBudget(candidate, reference), []);
 candidate.home.median.js++;
 candidate.welcome.median.repeat++;
-assert.equal(checkBudget(candidate, reference).length, 2);
+candidate.home.median.fonts++;
+candidate.welcome.median.tappable++;
+assert.equal(checkBudget(candidate, reference).length, 4);
 assert.throws(() => median(reference.home.runs.slice(1)), /Missing samples/);
 
 const subset = JSON.parse(read('assets/fonts/IoniconsSubset.json'));

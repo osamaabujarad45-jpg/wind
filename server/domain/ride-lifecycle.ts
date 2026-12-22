@@ -3,6 +3,7 @@ import type { Persistence, Row } from '../db/persistence.ts';
 import type { Journey } from '../../src/journey-contracts.ts';
 import { latinDigits } from '../../src/model.ts';
 import { eligibilityDefaults } from './eligibility.ts';
+import { needStaff, staffActor } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -266,6 +267,7 @@ export class RideLifecycle {
   async overrideArrival(admin: Actor, orderId: number, body: Row) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
+    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
     this.fields(body, ['reason']);
     const reason = this.reason(body);
     const order = await this.loadRideForArrival(orderId);
@@ -281,6 +283,7 @@ export class RideLifecycle {
   async resetBoarding(admin: Actor, orderId: number, body: Row, negotiated = false) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
+    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
     this.fields(body, ['reason', 'rotate', 'expectedAssignmentEpoch', 'expectedPinRevision']);
     const reason = this.reason(body);
     const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');

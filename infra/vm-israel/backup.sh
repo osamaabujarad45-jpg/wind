@@ -8,9 +8,10 @@
 #    checks (14 days kept on the VM: each run replaces its day's file, so the newest copy of each day stays).
 # 4. The same file is uploaded off the VM to private Azure Blob storage with the VM's managed identity (no key on the VM; the
 #    container keeps 30 days by lifecycle policy, one blob per run). Configured by WIND_BACKUP_ACCOUNT / WIND_BACKUP_CONTAINER (/etc/wind-backup.env).
-# 5. Shop photos live beside the database as /data/media/<sha256>.<jpg|webp> and never change once written. They are copied off the VM after the
-#    database, so every photo the snapshot names is in the archive. One tar holds them all: it is sent when the set of files
-#    changed since the last one, and at least weekly, because the container deletes blobs after 30 days.
+# 5. Shop photos live beside the database as /data/media/<sha256>.<jpg|webp> and never change once written. They are read after the
+#    snapshot, so every photo it names is in the archive, and sent before it. One tar holds them all: it is sent when the set of files changed since the last one, and at least weekly, because the
+#    container deletes blobs after 30 days. When the photos cannot be sent the
+#    database still is, but the backup counts as failed.
 # 6. Only after every off-host copy succeeds is /data/backups/last-ok touched: the API warns admins when it is older than
 #    WIND_BACKUP_MAX_AGE_HOURS (3 on this host),
 #    so a lost disk can never hide behind a good local copy (Sol ops review 21 Nov, HIGH 2; full review item 6).
@@ -25,7 +26,9 @@ exec 8</data
 flock -w 900 8 || { echo "the database lock was held for 15 minutes (install or restore); no backup taken" >&2; exit 1; }
 [ -s "$DB" ] || { echo "no database at $DB (missing or empty); the existing backups and last-ok are unchanged" >&2; exit 1; }
 mkdir -p "$DIR"
-find "$DIR" -maxdepth 1 \( -name '.wind-*.db.tmp' -o -name '.media-*.tmp' \) -mmin +60 -delete # left by a run that was killed (Sol recheck L4)
+exec 9>"$DIR/.lock" # one backup at a time, so every temporary file found here was left by a run that was killed (Sol recheck L4)
+flock -n 9 || { echo "another backup is running" >&2; exit 1; }
+find "$DIR" -maxdepth 1 \( -name '.wind-*.db.tmp' -o -name '.media-*.tmp' \) -delete
 STAMP=$(date +%F)
 TMP=$(mktemp --suffix=.db.tmp "$DIR/.wind-XXXXXX") # empty: VACUUM INTO accepts an empty target
 HDR=""; LIST=""; TAR=""
@@ -55,26 +58,30 @@ AT=$(date -u +%Y%m%dT%H%M%SZ); NAME="wind-$AT.db"
 # The bearer token goes to curl in a private header file, never on its command line (Haiku PR #101 M3).
 HDR=$(mktemp); chmod 600 "$HDR"
 printf 'Authorization: Bearer %s\nx-ms-version: 2023-11-03\nx-ms-blob-type: BlockBlob\nIf-None-Match: *\n' "$TOKEN" > "$HDR"; unset TOKEN
+# Only finished files: an upload in progress has a dot name until it is complete.
+photos() { find "$MEDIA" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9a-f]{64}[.](jpg|webp)' "$@"; }
+list_photos() { photos -printf '%f\n' | LC_ALL=C sort > "$LIST" && SET=$(sha256sum < "$LIST") && SET=${SET%% *}; }
+send_photos() { # called in a condition, where set -e does not act: every step checks itself
+  local need
+  [ -d "$MEDIA" ] && [ -n "$(photos -print -quit)" ] || return 0
+  LIST=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") && list_photos || return 1
+  [ "$(cat "$DIR/media-ok" 2>/dev/null)" != "$SET" ] || [ -n "$(find "$DIR/media-ok" -mmin +10080)" ] || return 0
+  # The archive waits on the database's own disk, so it is never allowed to fill it.
+  need=$(photos -printf '%s\n' | awk '{ n += $1 + 1024 } END { printf "%.0f", n + 268435456 }') || return 1
+  [ "$(df --output=avail -B1 "$DIR" | tail -1)" -gt "$need" ] || { echo "not enough free space beside the database for the photo archive" >&2; return 1; }
+  TAR=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX") || return 1
+  # A shop may delete a photo after the list was read: read it once more. A second failure is a photo that cannot be read.
+  tar -C "$MEDIA" -cf "$TAR" -T "$LIST" || { list_photos && tar -C "$MEDIA" -cf "$TAR" -T "$LIST"; } || return 1
+  curl -fsS -m 900 -X PUT -T "$TAR" -H @"$HDR" \
+    "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/wind-media-$AT.tar" -o /dev/null || return 1
+  rm -f -- "$TAR"; TAR=""
+  printf '%s\n' "$SET" > "$DIR/media-ok" || return 1
+  echo "shop photos copied off the VM: $(wc -l < "$LIST") -> $ACCOUNT/$CONTAINER/wind-media-$AT.tar"
+}
+PHOTOS=sent; send_photos || PHOTOS=failed # orders and money still leave the VM below
+[ -z "$TAR" ] || { rm -f -- "$TAR"; TAR=""; }
 curl -fsS -m 300 -X PUT -T "$DIR/wind-$STAMP.db" -H @"$HDR" \
   "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/$NAME" -o /dev/null
-
-PHOTOS=0
-if [ -d "$MEDIA" ]; then
-  LIST=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX")
-  # Only finished files: an upload in progress has a dot name until it is complete.
-  find "$MEDIA" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9a-f]{64}[.](jpg|webp)' -printf '%f\n' | LC_ALL=C sort > "$LIST"
-  PHOTOS=$(wc -l < "$LIST")
-fi
-if [ "$PHOTOS" -gt 0 ]; then
-  SET=$(sha256sum < "$LIST"); SET=${SET%% *}
-  if [ "$(cat "$DIR/media-ok" 2>/dev/null || true)" != "$SET" ] || [ -n "$(find "$DIR/media-ok" -mmin +10080)" ]; then
-    TAR=$(mktemp --suffix=.tmp "$DIR/.media-XXXXXX")
-    tar --ignore-failed-read -C "$MEDIA" -cf "$TAR" -T "$LIST" # a photo its shop deletes meanwhile is skipped with a warning
-    curl -fsS -m 900 -X PUT -T "$TAR" -H @"$HDR" \
-      "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/wind-media-$AT.tar" -o /dev/null
-    printf '%s\n' "$SET" > "$DIR/media-ok"
-    echo "shop photos copied off the VM: $PHOTOS -> $ACCOUNT/$CONTAINER/wind-media-$AT.tar"
-  fi
-fi
+[ "$PHOTOS" = sent ] || { echo "the database was copied off the VM but the shop photos were not; last-ok not updated" >&2; exit 1; }
 touch "$DIR/last-ok"
 echo "backed up, verified and copied off the VM: wind-$STAMP.db -> $ACCOUNT/$CONTAINER/$NAME"
