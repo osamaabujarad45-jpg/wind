@@ -1,5 +1,6 @@
 // Shared JSON client for the server tests: sends one request, asserts the status, returns the parsed body.
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { reconcileShift } from '../../scripts/shift-reconcile.mjs';
 
@@ -34,6 +35,7 @@ export async function assertShiftMatchesApp(call, adminToken, dbPath) {
   for (const row of app)
     assert.equal(Number(report.drivers.find(d => d.driver_id === row.driverId)?.closing_owed_cents), row.owedCents, `captain ${row.driverId}`);
   for (const key of ['ledgerUnexplainedAgorot', 'undatedFinishedOrders', 'floatCommAnomalies']) assert.equal(report.totals[key], 0, key);
+  assert.deepEqual(report.exceptions, []);
   // Split the history at each money time: one shift must open on what the shift before it closed on, with nothing counted twice or lost.
   const db = new DatabaseSync(dbPath, { readOnly: true });
   const shop = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'shop_ledger'").get();
@@ -48,4 +50,23 @@ export async function assertShiftMatchesApp(call, adminToken, dbPath) {
     assert.equal(before.totals.ledgerUnexplainedAgorot + after.totals.ledgerUnexplainedAgorot, 0);
   }
   return report;
+}
+
+/** Damages one saved amount in a copy of the database, and expects the shift report to fail and name that order and rule. */
+export function assertDamageCaught(dbPath, damages) {
+  for (const [rule, orderId, sql] of damages) {
+    const path = `${dbPath}.${rule}.copy`;
+    const db = new DatabaseSync(dbPath);
+    db.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
+    db.close();
+    const copy = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    for (const { name } of copy.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) copy.exec(`DROP TRIGGER "${name}"`); // the app itself refuses these edits
+    assert.ok(copy.prepare(sql).run(orderId).changes > 0, `${rule}: nothing was damaged`);
+    copy.close();
+    const report = reconcileShift(path, 0, Date.now() + 366 * 86_400_000);
+    assert.equal(report.ok, false, rule);
+    assert.ok(report.exceptions.some(e => e.rule === rule && e.orderId === orderId), `${rule} on order ${orderId}: ${JSON.stringify(report.exceptions)}`);
+    assert.ok(report.exceptions.every(e => e.orderId === orderId), `${rule} blamed another order`);
+    rmSync(path);
+  }
 }
