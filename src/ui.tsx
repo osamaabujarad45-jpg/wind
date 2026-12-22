@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
@@ -831,11 +831,12 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 
 // Docked bar (Uber/Careem pattern): compact, label under icon, a lime pill marks the current tab.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
-export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+export function TabBar({ state, descriptors, navigation, onAccountLongPress }: BottomTabBarProps & { onAccountLongPress?: () => void }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
-  const { row, language, rtl } = useCopy();
+  const { row, language, rtl, c } = useCopy();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const longPress = useRef(false);
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
@@ -848,15 +849,21 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       const focused = state.index === index, here = route.key === marked;
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
+      const account = route.name === 'account';
       return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
-        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
+        accessibilityActions={account ? [{ name: 'longpress', label: c.profileSwitch }] : undefined}
+        onAccessibilityAction={account ? event => { if (event.nativeEvent.actionName === 'longpress') onAccountLongPress?.(); } : undefined}
+        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (account) longPress.current = false; if (!isKeyboardFocus()) setFocusedKey(null); }}
+        onLongPress={account && onAccountLongPress ? () => { longPress.current = true; haptic.tap(); onAccountLongPress(); } : undefined} delayLongPress={280}
+        onPressOut={() => { if (account) setTimeout(() => { longPress.current = false; }, 0); }}
         onPress={() => {
+          if (account && longPress.current) return;
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
         }} style={[webNoOutline, styles.barItem, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
-          {options.tabBarIcon?.({ focused, color, size: 21 })}
+          {account ? <ProfileMark /> : options.tabBarIcon?.({ focused, color, size: 21 })}
           {!!options.tabBarBadge && <View style={[styles.barBadge, rtl ? { left: 6 } : { right: 6 }]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
         </View>
         <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
@@ -909,6 +916,23 @@ export const tabIcon =(name: IconName) => function TabIcon({ color, size: s, foc
   const filled = String(name).replace(/-outline$/, '') as IconName;
   return <Ionicons name={focused && filled in Ionicons.glyphMap ? filled : name} size={s} color={color as string} />;
 };
+
+/** The account tab keeps the active profile visible without adding a second tab bar. */
+export const profileTabIcon = tabIcon('person-outline');
+
+function ProfileMark() {
+  const { me } = useSession();
+  const { palette } = useTheme();
+  const profile = me?.accountProfile;
+  const mode = profile?.mode ?? 'personal';
+  const initial = Array.from(me?.user.name?.trim() ?? '')[0] || '•';
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
+    {mode === 'personal' && <Text allowFontScaling={false} style={{ color: palette.lime, fontFamily: face.semibold, fontSize: 16 }}>{initial}</Text>}
+    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.lime} />}
+    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.lime} />}
+  </View>;
+}
 
 // Reanimated CSS transitions: run on the UI thread. Press feedback is the same in both themes; choice tiles take the theme's colours.
 const motion = css.create({
