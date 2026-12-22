@@ -66,8 +66,11 @@ try {
     quoteRow.run(id, customer.user.id, fixedNow, fixedNow);
     trip.run(customer.user.id, shared, city, lat, status, fixedNow, fixedNow, fixedNow - ago - seconds * 1000, fixedNow - ago, id);
   };
-  arrive('early', 1200); arrive('last-second', 2100); arrive('late', 2101); arrive('erased-point', 1200, { lat: null });
+  arrive('early', 1200); arrive('last-second', 2100); arrive('late', 2101); arrive('one-side-erased', 1200, { lat: null });
   arrive('shared', 1200, { shared: 1 }); arrive('other-city', 1200, { city: 'jenin' }); arrive('moved', 1200, { lat: 32.3 });
+  quoteRow.run('no-pins', customer.user.id, fixedNow, fixedNow);
+  db.prepare("UPDATE quotes SET dropoff_lat = NULL, dropoff_lng = NULL WHERE id = 'no-pins'").run();
+  trip.run(customer.user.id, 0, 'nablus', null, 'completed', fixedNow, fixedNow, fixedNow - day - 1_200_000, fixedNow - day, 'no-pins');
   arrive('returned', 1200, { status: 'returned' }); arrive('old', 1200, { ago: 31 * day });
   assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 });
   assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 }, 'the cached read agrees');
