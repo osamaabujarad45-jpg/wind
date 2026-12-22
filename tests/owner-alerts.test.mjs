@@ -13,7 +13,7 @@ process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
 process.env.WIND_PUSH_SUBJECT = 'mailto:owner-alerts@example.invalid';
 process.env.WIND_ALERT_USER_ID = '2'; // the second account registered below
-const { shutdown, server, db, promote, sqliteOutbox, remindOpenIncidents, alertAccountProblem } = await import('../server/main.ts');
+const { shutdown, server, db, promote, sqliteOutbox, remindOpenIncidents, alertAccountProblem, alertAccountId } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const realFetch = globalThis.fetch;
@@ -36,6 +36,9 @@ try {
   await register('0599580001', 'Admin');
   await promote('0599580001');
   const admin = await call('/auth/login', { body: { phone: '0599580001', password: 'secret1' } });
+  // A blank or mistyped setting turns alerts off; it never stops the server.
+  for (const setting of ['', '0', '-2', '2x', '1e3', '0599580002']) assert.equal(alertAccountId(setting), null, setting);
+  assert.equal(alertAccountId('2'), 2);
   assert.match(await alertAccountProblem(), /does not exist/);
   const owner = await register('0599580002', 'Owner phone');
   assert.equal(owner.user.id, 2);

@@ -317,7 +317,7 @@ if ! as_wind env DB="$DB" /opt/node/bin/node --disable-warning=ExperimentalWarni
   if (db.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get('deletion_replay')) process.exitCode = 1;
   db.close();
 "; then
-  say "this API release did not replay deletions; erase accounts deleted after the backup by hand"
+  say "could not confirm that this API release replayed deletions; erase accounts deleted after the backup by hand"
   RECONCILE=1
 fi
 resume_backup_timer || { fatal "the restored database is ready but the backup timer has no confirmed run"; exit 2; }
@@ -326,5 +326,5 @@ if [[ "$OPEN" = --open && -z "$RECONCILE" ]]; then
   systemctl start caddy || { say "restored $COPY, but Caddy did not start ($(state)); what was there is at $KEPT"; exit 1; }
   say "restored $COPY and reopened; what was there is at $KEPT"
 else
-  write_hold "restored $COPY at $(date -u +%FT%TZ): re-apply later blocks, demotions, password resets and verified email changes, reconcile provider cleanup, then remove this file and start Caddy"
+  write_hold "restored $COPY at $(date -u +%FT%TZ): re-apply later blocks, deletions if the restore said they were not replayed, demotions, password resets and verified email changes, reconcile provider cleanup, then remove this file and start Caddy"
   say "restored $COPY; what was there is at $KEPT. The ingress hold stays (also across reboots): reapply later account changes listed in $HOLD, then: sudo rm $HOLD && sudo systemctl start caddy"; fi

@@ -98,7 +98,7 @@ import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
 import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
-import { b64url, encrypt, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
+import { b64url, encrypt, expoPushDelivering, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
 import { performance } from 'node:perf_hooks';
 import { OperationalTelemetry } from './domain/telemetry.ts';
 
@@ -2585,11 +2585,12 @@ async function pushKeys() {
 // path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
 // WIND_ALERT_USER_ID names one ordinary account whose phone rings instead. It learns that something needs review, never what or whose.
-const alertUserId = process.env.WIND_ALERT_USER_ID === undefined ? null : Number(process.env.WIND_ALERT_USER_ID);
-if (alertUserId !== null && !(Number.isSafeInteger(alertUserId) && alertUserId > 0)) throw new Error('WIND_ALERT_USER_ID must be a user id');
+// Blank is off, and a mistyped value is off too, with alertAccountProblem() saying so: a bad setting must not stop the server.
+export const alertAccountId = (setting = process.env.WIND_ALERT_USER_ID?.trim()) => setting && /^[1-9]\d{0,14}$/.test(setting) ? Number(setting) : null;
+const alertUserId = alertAccountId();
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
-  if (alertUserId !== null && path !== '/' && (kind === 'attention' || kind === 'safety')) await queuePush([alertUserId], kind, 0, '/');
+  if (alertUserId !== null && path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) await queuePush([alertUserId], kind, 0, '/');
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
@@ -2883,13 +2884,16 @@ export async function alertMissedBackup(now = Date.now()) {
 }
 /** A duty account that cannot be alerted fails in silence, so the log says so at start and every hour. The server still runs: a missed alert is not an outage. */
 export async function alertAccountProblem() {
-  if (alertUserId === null) return null;
-  const account = await one('SELECT role, status FROM users WHERE id = ?', alertUserId);
-  const problem = !account ? 'does not exist' : account.role === 'admin' ? 'is an administrator, who gets no push' : account.status !== 'active' ? 'is not active'
+  const setting = process.env.WIND_ALERT_USER_ID?.trim();
+  if (!setting) return null;
+  const account = alertUserId === null ? undefined : await one('SELECT role, status FROM users WHERE id = ?', alertUserId);
+  const phones = account && expoPushDelivering() && await nativePushAvailable(persistence)
+    ? await all('SELECT prefs_json FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', alertUserId) : [];
+  const problem = alertUserId === null ? 'is not a user id' : !account ? 'does not exist' : account.role === 'admin' ? 'is an administrator, who gets no push' : account.status !== 'active' ? 'is not active'
     : !await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', alertUserId)
-      && !(await nativePushAvailable(persistence) && await one('SELECT 1 FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', alertUserId))
+      && !phones.some(p => !nativeSuppression(p.prefs_json, 'safety', null))
       ? 'has no phone or browser with notifications on' : null;
-  if (problem) console.error(`Wind API: WIND_ALERT_USER_ID ${alertUserId} ${problem}; nobody is alerted to safety reports`);
+  if (problem) console.error(`Wind API: WIND_ALERT_USER_ID ${alertUserId ?? ''} ${problem}; nobody is alerted to safety reports`);
   return problem;
 }
 /** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
