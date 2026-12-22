@@ -23,7 +23,7 @@ A capability counts only when a person can reach it and the server enforces it. 
 
 - [x] Money corrections (#333) and map tile retry (#334) merged.
 - [x] Merged with approvals and CI: foreground captain location (#335), captain papers (#336), arrivals against quotes (#337), hidden places (#338).
-- [ ] Dashboard: days under the chart's bars, captains whose papers end soon, refreshed screenshots.
+- [x] Dashboard: days under the chart's bars, captains whose papers end soon, refreshed screenshots (#339).
 - [ ] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip.
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
