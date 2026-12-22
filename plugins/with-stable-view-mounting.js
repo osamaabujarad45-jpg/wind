@@ -12,10 +12,11 @@ const LOAD = /^([ \t]*)loadReactNative\(this\)[ \t]*(\r?\n)/m;
 function addStableViewMounting(source) {
   if (source.includes('disableViewPreallocationAndroid')) return source;
   if (!LOAD.test(source)) throw new Error('with-stable-view-mounting could not find loadReactNative(this) in MainApplication.');
-  // load() already set the stable flags; the same set is applied again with the one change, before any surface starts.
+  // load() already set the stable flags, which are these defaults; they are applied again with the one change, before any
+  // surface starts. The stable class itself is final.
   return source.replace(LOAD, (line, pad, eol) => line + [
     `${FLAGS}.ReactNativeFeatureFlags.dangerouslyForceOverride(`,
-    `  object : ${FLAGS}.ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android() {`,
+    `  object : ${FLAGS}.ReactNativeNewArchitectureFeatureFlagsDefaults() {`,
     '    override fun disableViewPreallocationAndroid(): Boolean = true',
     '  })',
   ].map(text => pad + text + eol).join(''));

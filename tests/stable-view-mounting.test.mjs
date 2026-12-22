@@ -19,5 +19,6 @@ assert.match(read('../app.config.js'), /'\.\/plugins\/with-stable-view-mounting'
 const flags = '../node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/internal/featureflags/';
 assert.match(read(`${flags}ReactNativeFeatureFlags.kt`), /public fun dangerouslyForceOverride\(provider: ReactNativeFeatureFlagsProvider\)/);
 assert.match(read(`${flags}ReactNativeFeatureFlagsProvider.kt`), /fun disableViewPreallocationAndroid\(\): Boolean/);
-assert.match(read(`${flags}ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android.kt`), /public class ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android/);
+assert.match(read(`${flags}ReactNativeNewArchitectureFeatureFlagsDefaults.kt`), /public open class ReactNativeNewArchitectureFeatureFlagsDefaults\(/, 'the class the override extends is open');
+assert.match(read(`${flags}ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android.kt`), /class ReactNativeFeatureFlagsOverrides_RNOSS_Stable_Android\(\) :\s*ReactNativeNewArchitectureFeatureFlagsDefaults\(\)\s*$/, 'the stable release adds no flags of its own that the override would lose');
 console.log('stable view mounting ok');
