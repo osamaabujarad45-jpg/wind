@@ -227,9 +227,9 @@ export default function Auth() {
 
   const authBlocked = blocked && !!error && !!SUPPORT_URL;
   const supportUrl = SUPPORT_URL;
-  // Android Back returns to sign-in from sign-up or a reset, as the on-screen link does, instead of closing Wind. A running request keeps the screen.
+  // Android Back returns to sign-in from sign-up or a reset, as the on-screen link does, instead of closing Wind. A running sign-up or email reset keeps the screen.
   useEffect(() => {
-    if (!focused || mode === 'in') return;
+    if (Platform.OS !== 'android' || !focused || mode === 'in') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { changeMode('in'); return true; });
     return () => sub.remove();
   });

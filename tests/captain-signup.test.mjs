@@ -93,7 +93,7 @@ assert.equal(copy.en.docCameraTooDarkTag, 'A bit dark');
 const applyScreen = readFileSync(new URL('../src/app/captain-apply.tsx', import.meta.url), 'utf8');
 const viewsScreen = readFileSync(new URL('../src/captain-signup-views.tsx', import.meta.url), 'utf8');
 const authScreen = readFileSync(new URL('../src/app/auth.tsx', import.meta.url), 'utf8');
-assert.match(authScreen, /if \(!focused \|\| mode === 'in'\) return;\s+const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{ changeMode\('in'\); return true; \}\);\s+return \(\) => sub\.remove\(\);/, 'Android Back on sign-up and reset returns to sign-in instead of leaving Wind');
+assert.match(authScreen, /if \(Platform\.OS !== 'android' \|\| !focused \|\| mode === 'in'\) return;\s+const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{ changeMode\('in'\); return true; \}\);\s+return \(\) => sub\.remove\(\);/, 'Android Back on sign-up and reset returns to sign-in instead of leaving Wind');
 const layoutScreen = readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8');
 const profilesScreen = readFileSync(new URL('../src/app/profiles.tsx', import.meta.url), 'utf8');
 assert.ok(applyScreen.includes('<CaptainCarStep') && applyScreen.includes('<CaptainPapersStep') && applyScreen.includes('<DocCameraModal') && applyScreen.includes('item.dataUrl'), 'captain-apply wires Q-CaptainCar, Q-CaptainPapers, Q-DocCamera, and forwards dataUrl');
