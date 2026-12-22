@@ -11,6 +11,8 @@ import Moving, { css, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
+import { Art } from './art';
+import { shopKindByKey, type ShopKindKey } from './shop-kinds';
 
 export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
@@ -170,13 +172,13 @@ export function Awning({ open, stripes, drop }: { open: boolean; stripes: number
 }
 
 /** A shop's own small front, for lists: awning, then the category's glyph in the doorway. */
-export function ShopFront({ category, open }: { category: ShopCategory; open: boolean }) {
+export function ShopFront({ category, kind, open }: { category: ShopCategory; kind?: ShopKindKey; open: boolean }) {
   const { palette, lines } = useTheme();
   const styles = useStyles();
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.front, { backgroundColor: open ? palette.card : palette.muted }]}>
     <Awning open={open} stripes={5} drop={14} />
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={shopIcon[category] ?? 'bag-handle-outline'} size={iconSize.xl} color={open ? lines.shop.color : palette.faint} />
+      {kind && shopKindByKey(kind) ? <Art name={shopKindByKey(kind)!.art} size={48} /> : <Ionicons name={shopIcon[category] ?? 'bag-handle-outline'} size={iconSize.xl} color={open ? lines.shop.color : palette.faint} />}
     </View>
   </View>;
 }

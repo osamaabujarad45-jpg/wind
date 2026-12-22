@@ -13,6 +13,7 @@ import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, Loading,
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { ShopFront, SkeletonList } from '../../wind-kit';
+import { Photo } from '../../photo-input';
 
 export default function ShopList() {
   const { palette } = useTheme();
@@ -23,8 +24,9 @@ export default function ShopList() {
   const cart = useCart(me?.user.id ?? null);
   const [category, setCategory] = useState<ShopCategory | 'all'>('all');
   const [query, setQuery] = useState('');
+  const search = useApi<{ merchants: Merchant[]; items: Array<{ merchantId: number }> }>(query.trim() ? `/shop/search?q=${encodeURIComponent(query.trim())}` : null, 60_000);
   const allMerchants = data?.merchants;
-  const merchants = useMemo(() => filterMerchants(allMerchants ?? [], category, query), [allMerchants, category, query]);
+  const merchants = useMemo(() => query.trim() ? filterMerchants(search.data?.merchants ?? [], category, '') : filterMerchants(allMerchants ?? [], category, query), [allMerchants, category, query, search.data?.merchants]);
   const refreshControl = usePullRefresh(reload);
   if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   const today = (m: Merchant) => todayHours(m, c, listSep(language));
@@ -53,7 +55,7 @@ export default function ShopList() {
           fill(c.shopMinimum, { r: money(m.minOrderAgorot / 100) }), fill(c.shopDeliveryFee, { r: money(m.deliveryFeeAgorot / 100) }),
           fill(c.shopPrepTime, { n: m.prepMinutes })].filter(Boolean).join(listSep(language))}>
         <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
-          <ShopFront category={m.category} open={m.open} />
+          {m.cover ? <Photo uri={m.cover} alt={m.name} size={72} /> : <ShopFront category={m.category} kind={m.kind} open={m.open} />}
           <View style={{ flex: 1, minWidth: 0 }}>
             <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <Txt variant="h2" style={{ flexShrink: 1 }}>{isolate(m.name)}</Txt>
