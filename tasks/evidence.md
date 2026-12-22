@@ -773,3 +773,10 @@ Use the current physical CPH2127 identifier from `adb devices -l` for `OPPO_SERI
 - **Install:** dry run on a copy of the live data, then the stopped-database checkpoint, then the switch; exit 0. Release record and hashes: `docs/operations/deploy.md`.
 - **Live checks:** `check-deployment.mjs` 10/10; services active; one ledger entry for one deleted account of 11; no ledger warnings; backup verified after the switch.
 - **Not proven by this release:** a captain signed in on 1.1.19, a real alert on a phone, and P67/P68. Invitations stay closed.
+
+## Release `b4b515f3` · 22 December 2026, 19:02 UTC
+
+- **Scope:** PR #356, server only: resends after a lost reply. The APK stays 1.1.19 `vc78`.
+- **Tests:** both CI runs green, including PostgreSQL. The first CI runs failed on three older tests that expected the captain's second accept to be refused; they now check one stored assignment for both accept orders.
+- **Live checks:** `check-deployment.mjs` 10/10, services active, three changed files identical to `master`, ledger unchanged, backup verified after the switch. Release record: `docs/operations/deploy.md`.
+- **Not proven:** a lost reply on a real phone. Invitations stay closed.

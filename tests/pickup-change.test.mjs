@@ -38,6 +38,7 @@ try {
   const initial = await fare();
   assert.ok(initial.tariff_snapshot);
   assert.equal(order.status, 'searching');
+  assert.equal((await move(booked, 400)).error, 'pickup_unchanged');
   const moved = await move(near, 200, 'Side gate');
   assert.deepEqual(moved.pickupPoint, near);
   assert.deepEqual(moved.bookedPickupPoint, booked);
@@ -46,7 +47,8 @@ try {
   // Each leg is ~100 m. Moving another block would put the pickup ~200 m from booking.
   assert.equal((await move(pin(31.9068), 409)).error, 'pickup_too_far');
   assert.equal((await move(pin(31.9036), 409)).error, 'pickup_too_far');
-  assert.equal((await move(near, 400)).error, 'pickup_unchanged');
+  const again = await move(near, 200, 'Side gate');
+  assert.deepEqual([again.pickupPoint, again.bookedPickupPoint, again.updatedAt], [near, booked, moved.updatedAt], 'a resend changes nothing');
   assert.equal((await move(null, 400)).error, 'invalid_location');
   assert.equal((await move(pin(32.22), 400)).error, 'outside_area');
   const other = await call('/auth/register', { body: { phone: '0599771202', name: 'Other', password: 'secret1' } });
@@ -63,6 +65,7 @@ try {
   await call(`/jobs/${order.id}/accept`, { token: driver.token, body: {} });
   const assignedFare = await fare();
   assert.ok(assignedFare.commission > 0);
+  assert.equal((await move(near, 400)).error, 'pickup_unchanged');
   const proposal = await move(booked);
   assert.deepEqual(proposal.pickupPoint, near);
   assert.deepEqual(proposal.pendingPickup.point, booked);

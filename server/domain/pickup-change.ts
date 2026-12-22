@@ -59,7 +59,11 @@ export function registerPickupRoutes(route: Parameters<typeof registerDestinatio
       if (body.note !== undefined && typeof body.note !== 'string') fail(400, 'invalid_input');
       const point = checkPoint(r, body.point);
       const note = body.note === undefined ? r.pickup_note : text(body.note, 200, false);
-      if (point.latitude === r.pickup_lat && point.longitude === r.pickup_lng && note === r.pickup_note) fail(400, 'pickup_unchanged');
+      if (point.latitude === r.pickup_lat && point.longitude === r.pickup_lng && note === r.pickup_note) {
+        // Before a captain is assigned the change applies at once, so the same request after a lost reply is already done.
+        if (r.status !== 'assigned' && r.booked_pickup_lat != null) return getOrder(id, user);
+        fail(400, 'pickup_unchanged');
+      }
       await safetyFree(id);
       const now = Date.now();
       // The same request sent again after a lost reply is still the one waiting: keep it and do not ring the captain twice.
