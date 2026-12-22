@@ -263,6 +263,7 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" 
   const ledger = process.env.WIND_DELETION_LEDGER_PATH;
   if (ledger && fs.existsSync(ledger)) {
     const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map(c => c.name));
+    const orderCols = new Set(db.prepare('PRAGMA table_info(orders)').all().map(c => c.name));
     const extraSets = ['email', 'plate', 'vehicle', 'heading_city', 'heading_until'].filter(c => userCols.has(c)).map(c => c + ' = NULL');
     const setSql = [\"phone = 'deleted-' || id\", \"name = '—'\", \"status = 'blocked'\", ...(userCols.has('password') ? [\"password = '!'\"] : []), ...extraSets].join(', ');
     const scrubUser = db.prepare('UPDATE users SET ' + setSql + \" WHERE id = ? AND phone NOT LIKE 'deleted-%'\");
@@ -275,9 +276,9 @@ STAGED=$(sudo -u wind env DB="$WORK/wind.db" EXPECTED_SCHEMA="$EXPECTED_SCHEMA" 
         if (hasTable('hidden_recipients')) db.prepare('DELETE FROM hidden_recipients WHERE user_id = ?').run(entry.userId);
         if (hasTable('driver_locations')) db.prepare('DELETE FROM driver_locations WHERE driver_id = ?').run(entry.userId);
         if (hasTable('recovery_email_proofs')) db.prepare('DELETE FROM recovery_email_proofs WHERE user_id = ?').run(entry.userId);
-        if (hasTable('driver_doc_vehicles')) db.prepare(\"UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended' WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)\").run(entry.userId);
+        if (hasTable('driver_doc_vehicles') && hasTable('driver_doc_eligibility')) db.prepare(\"UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended' WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)\").run(entry.userId);
         if (hasTable('merchants')) {
-          db.prepare(\"UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)\").run(entry.userId);
+          if (hasTable('shop_orders') && orderCols.has('pickup_contact')) db.prepare(\"UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)\").run(entry.userId);
           db.prepare(\"UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—' WHERE owner_user_id = ?\").run(entry.userId);
         }
         if (res.changes) tombstonesReplayed++;

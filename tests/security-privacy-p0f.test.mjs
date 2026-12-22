@@ -258,6 +258,18 @@ try {
   assert.equal(restored.prepare('SELECT pickup_contact FROM orders WHERE id = ?').get(order.id).pickup_contact, '');
   assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM push_outbox').get().n, 0);
   restored.close();
+
+  // An older backup can hold a table without its partner; the replay skips what is missing and still erases the rest.
+  const older = new DatabaseSync(copy);
+  older.exec('PRAGMA foreign_keys = OFF; DROP TABLE driver_doc_eligibility; DROP TABLE shop_orders');
+  older.prepare("UPDATE users SET phone = '0599560002' WHERE id = ?").run(customer.user.id);
+  older.prepare("UPDATE merchants SET phone = '0599560002' WHERE id = 1").run();
+  older.close();
+  execFileSync(process.execPath, ['-e', replay], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
+  const olderRestored = new DatabaseSync(copy, { readOnly: true });
+  assert.equal(olderRestored.prepare('SELECT phone FROM users WHERE id = ?').get(customer.user.id).phone, `deleted-${customer.user.id}`);
+  assert.equal(olderRestored.prepare('SELECT phone FROM merchants WHERE id = 1').get().phone, null);
+  olderRestored.close();
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');
