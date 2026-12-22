@@ -600,8 +600,7 @@ if (!merchantItemCols.includes('variant_groups'))
 const merchantColumns = (db.prepare('PRAGMA table_info(merchants)').all() as Row[]).map(r => r.name);
 if (!merchantColumns.includes('kind')) db.exec('ALTER TABLE merchants ADD COLUMN kind TEXT');
 if (!merchantColumns.includes('cover')) db.exec('ALTER TABLE merchants ADD COLUMN cover TEXT');
-const photoItemColumns = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
-if (!photoItemColumns.includes('photo')) db.exec('ALTER TABLE merchant_items ADD COLUMN photo TEXT');
+if (!merchantItemCols.includes('photo')) db.exec('ALTER TABLE merchant_items ADD COLUMN photo TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS merchant_media (
   merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, sha256 TEXT NOT NULL,
   extension TEXT NOT NULL CHECK (extension IN ('jpg','webp')), byte_length INTEGER NOT NULL CHECK (byte_length > 0),

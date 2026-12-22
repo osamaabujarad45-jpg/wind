@@ -130,6 +130,12 @@
     },
     {
       "type": "index",
+      "name": "merchant_media_hash",
+      "tableName": "merchant_media",
+      "sql": "CREATE INDEX merchant_media_hash ON merchant_media(sha256)"
+    },
+    {
+      "type": "index",
       "name": "native_push_tokens_user",
       "tableName": "native_push_tokens",
       "sql": "CREATE INDEX native_push_tokens_user ON native_push_tokens(user_id, created_at)"
@@ -502,9 +508,15 @@
     },
     {
       "type": "table",
+      "name": "merchant_item_batches",
+      "tableName": "merchant_item_batches",
+      "sql": "CREATE TABLE merchant_item_batches (\n  merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, request_id TEXT NOT NULL,\n  result TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (merchant_id, request_id))"
+    },
+    {
+      "type": "table",
       "name": "merchant_items",
       "tableName": "merchant_items",
-      "sql": "CREATE TABLE merchant_items (\n  id INTEGER PRIMARY KEY, merchant_id INTEGER NOT NULL REFERENCES merchants(id), section TEXT NOT NULL, name_ar TEXT NOT NULL, name_en TEXT NOT NULL,\n  price_agorot INTEGER NOT NULL CHECK (price_agorot >= 1), by_weight INTEGER NOT NULL DEFAULT 0 CHECK (by_weight IN (0,1)),\n  available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0,1)), sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, variant_groups TEXT)"
+      "sql": "CREATE TABLE merchant_items (\n  id INTEGER PRIMARY KEY, merchant_id INTEGER NOT NULL REFERENCES merchants(id), section TEXT NOT NULL, name_ar TEXT NOT NULL, name_en TEXT NOT NULL,\n  price_agorot INTEGER NOT NULL CHECK (price_agorot >= 1), by_weight INTEGER NOT NULL DEFAULT 0 CHECK (by_weight IN (0,1)),\n  available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0,1)), sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, variant_groups TEXT, photo TEXT)"
     },
     {
       "type": "table",
@@ -514,9 +526,15 @@
     },
     {
       "type": "table",
+      "name": "merchant_media",
+      "tableName": "merchant_media",
+      "sql": "CREATE TABLE merchant_media (\n  merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, sha256 TEXT NOT NULL,\n  extension TEXT NOT NULL CHECK (extension IN ('jpg','webp')), byte_length INTEGER NOT NULL CHECK (byte_length > 0),\n  created_at INTEGER NOT NULL, PRIMARY KEY (merchant_id, sha256))"
+    },
+    {
+      "type": "table",
       "name": "merchants",
       "tableName": "merchants",
-      "sql": "CREATE TABLE merchants (\n  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), name TEXT NOT NULL,\n  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods','restaurant')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0 CHECK (paused_new IN (0,1)),\n  min_order_agorot INTEGER NOT NULL CHECK (min_order_agorot >= 0), delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0),\n  service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0), commission_bps INTEGER NOT NULL CHECK (commission_bps BETWEEN 0 AND 5000),\n  prep_minutes INTEGER NOT NULL CHECK (prep_minutes BETWEEN 1 AND 180), licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE merchants (\n  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), name TEXT NOT NULL,\n  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods','restaurant')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0 CHECK (paused_new IN (0,1)),\n  min_order_agorot INTEGER NOT NULL CHECK (min_order_agorot >= 0), delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0),\n  service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0), commission_bps INTEGER NOT NULL CHECK (commission_bps BETWEEN 0 AND 5000),\n  prep_minutes INTEGER NOT NULL CHECK (prep_minutes BETWEEN 1 AND 180), licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, kind TEXT, cover TEXT)"
     },
     {
       "type": "table",
@@ -2433,6 +2451,55 @@
       ]
     },
     {
+      "name": "merchant_item_batches",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "merchant_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "result",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "merchants",
+          "from": "merchant_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "merchant_items",
       "columns": [
         {
@@ -2522,6 +2589,14 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "photo",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -2575,6 +2650,63 @@
         {
           "cid": 4,
           "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "merchants",
+          "from": "merchant_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "merchant_media",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "merchant_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "sha256",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "extension",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "byte_length",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
           "dflt_value": null,
@@ -2746,6 +2878,22 @@
           "name": "updated_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 19,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 20,
+          "name": "cover",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }

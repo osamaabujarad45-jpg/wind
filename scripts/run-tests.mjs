@@ -166,6 +166,7 @@ const suites = [
   "cash-ceiling.test.mjs",
   "shop-accept-deadline.test.mjs",
   "shop-flow.test.mjs",
+  "shop-media.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
   "pilot50-3in1-flows.test.mjs",
