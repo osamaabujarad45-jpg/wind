@@ -252,10 +252,11 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
     onBlur: () => setRing(false),
     onPressIn: () => { if (!isKeyboardFocus()) setRing(false); },
   };
-  const a11yState = { disabled: !!disabled, ...(pressed !== undefined && { selected: pressed }) };
-  const webPressed = Platform.OS === 'web' && pressed !== undefined ? { 'aria-pressed': pressed } as object : undefined;
+  const toggleProps = pressed !== undefined
+    ? { accessibilityState: { disabled: !!disabled, selected: pressed }, ...(Platform.OS === 'web' && { 'aria-pressed': pressed }) } as object
+    : undefined;
   if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={a11yState} {...webPressed} {...focusProps}
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
     style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
     <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
       !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }, ring && focusRing(colors.focus)]}>
@@ -263,7 +264,7 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
     </View>
   </Pressable>;
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={a11yState} {...webPressed} {...focusProps}
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
     style={({ pressed: active }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), active && { opacity: 0.7 }]}>
     {glyph}
   </Pressable>;

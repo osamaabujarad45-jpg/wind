@@ -125,13 +125,13 @@ export function PostcodeLine({ point, tone = 'default', address, debounceMs = 35
   const key = eligible && point ? postcodeCacheKey(point, language) : '';
   const cached = eligible && point ? cachedPostcode(point, language) : undefined;
   const [fetched, setFetched] = useState<{ key: string; answer: PostcodeAnswer | null } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copied = !!key && copiedKey === key;
 
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
 
   useEffect(() => {
-    setCopied(false);
     if (!eligible || !point || cached) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -159,10 +159,10 @@ export function PostcodeLine({ point, tone = 'default', address, debounceMs = 35
     void copyPostcodeText(copyPayload).then(ok => {
       if (!ok) return;
       haptic.success();
-      setCopied(true);
+      setCopiedKey(key);
       AccessibilityInfo.announceForAccessibility(aloud(c.postcodeCopied));
       if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => setCopied(false), 2000);
+      copyTimer.current = setTimeout(() => setCopiedKey(cur => (cur === key ? null : cur)), 2000);
     });
   };
 

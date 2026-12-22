@@ -23,8 +23,6 @@ export function useAerialMode() {
       void storage.get(KEY).then(raw => {
         if (raw === '1') emit(true);
       }).catch(() => undefined);
-    } else {
-      setAerial(current);
     }
     return () => { listeners.delete(setAerial); };
   }, []);
