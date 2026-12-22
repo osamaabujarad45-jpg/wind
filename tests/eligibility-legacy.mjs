@@ -9,6 +9,7 @@ try {
   const legacy=await f.book();await call(`/jobs/${legacy.id}/accept`,{token:d1.token,body:{}});
   for(const expectedStatus of ['assigned','at_pickup'])await call(`/orders/${legacy.id}/advance`,{token:d1.token,body:{requestId:randomUUID(),expectedStatus}});
   await call(`/orders/${legacy.id}/advance`,{token:d1.token,body:{requestId:randomUUID(),expectedStatus:'in_transit',code:'invalid'},expect:400});
+  await db.run("UPDATE orders SET cash_payer='sender',collected_cents=1700 WHERE id=?",legacy.id); // the sender paid the captain at pickup
   const before=await db.one('SELECT * FROM orders WHERE id=?',legacy.id),proof=await db.one('SELECT * FROM proof_attempts WHERE order_id=?',legacy.id),cash=await db.all('SELECT * FROM cash_entries');
   await f.reviewDriver();await f.check('driver_license',{driverId:d1.user.id});
   for(const kind of ['vehicle_registration','vehicle_inspection'])await f.check(kind,{vehicleId:f.vehicle.id});
@@ -77,7 +78,11 @@ try {
   assert.equal(after.id,before.id);assert.equal(after.driver_id,before.driver_id);assert.equal(after.status,'returned');assert.equal(after.handover_code,before.handover_code);assert.equal(Number(after.commission),0);assert.equal(after.price,before.price);assert.ok(after.completed_at);
   const tripPay = await db.all("SELECT driver_id, kind, amount_cents, status FROM cash_entries WHERE note=?", `DRV-17 trip pay order ${legacy.id}`);
   assert.deepEqual(tripPay,[{driver_id:before.driver_id,kind:'adjustment',amount_cents:-Math.round(Number(before.price)*100),status:'confirmed'}]);
-  assert.equal((await db.one('SELECT count(*) n FROM cash_entries')).n,cash.length+1);
+  // The goods came back by support, but the captain still holds what the sender paid: he owes it, once.
+  assert.deepEqual(await db.all("SELECT driver_id, kind, amount_cents, status FROM cash_entries WHERE note=?", `Sender fare held order ${legacy.id}`),
+    [{driver_id:before.driver_id,kind:'adjustment',amount_cents:1700,status:'confirmed'}]);
+  assert.deepEqual((await db.all("SELECT detail FROM security_events WHERE order_id=? AND action='RETURN_CASH'",legacy.id)).map(row=>JSON.parse(row.detail)),[{cents:1700,from:'office'}]);
+  assert.equal((await db.one('SELECT count(*) n FROM cash_entries')).n,cash.length+2);
   assert.equal((await db.one('SELECT count(*) n FROM capacity_reservations WHERE order_id=?',legacy.id)).n,1);
   console.log('WP05 legacy: unknown load inspection gate, custody/proof/cash preserved, in-place measured overload, shared vehicle accounting, expiry and audited same-order return passed');
 }finally{await f.close();}

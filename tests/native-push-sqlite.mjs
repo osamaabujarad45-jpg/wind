@@ -155,6 +155,16 @@ assert.ok(!/Rana|Lina|0599|Ramallah|Nablus|₪/.test(sent[0].body + sent[0].titl
   await call(`/orders/${gated.id}/cancel`, { token: second.token, body: { reason: 'changed_mind', requestId: randomUUID() } }).catch(() => {});
   await settle();
 
+  // A sign-in past its term gets no alert, even before anything deletes it.
+  const starts = db.prepare('SELECT token_hash, created_at FROM sessions WHERE user_id = ?').all(other.user.id);
+  db.prepare('UPDATE sessions SET created_at = 1 WHERE user_id = ?').run(other.user.id);
+  const unheard = await call('/orders', { token: second.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+  await settle();
+  assert.deepEqual(sent, [], 'an expired sign-in hears nothing');
+  for (const row of starts) db.prepare('UPDATE sessions SET created_at = ? WHERE token_hash = ?').run(row.created_at, row.token_hash);
+  await call(`/orders/${unheard.id}/cancel`, { token: second.token, body: { reason: 'changed_mind', requestId: randomUUID() } }).catch(() => {});
+  await settle();
+
   // Blocking an account ends its sessions, so its alerts stop at the source.
   const blockedDriver = await call('/auth/register', { body: { phone: '0599160007', name: 'Yousef', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${blockedDriver.user.id}/approve`, { token: admin.token, body: {} });

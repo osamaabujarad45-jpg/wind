@@ -252,8 +252,12 @@ try {
   const code = (await k.call(`/orders/${order.id}`, { token: k.customer.token })).ride.boardingCode;
   await k.db.run('UPDATE ride_lifecycle SET assignment_epoch=? WHERE order_id=?', epochBefore, order.id);
   assert.equal((await advance(k, second.driver.token, order.id, 'at_pickup', { boardingCode: code }, 409)).error, 'assignment_changed', 'a stale assignment epoch cannot start the ride');
+  const reset = () => k.call(`/admin/orders/${order.id}/boarding-reset`, { token: k.admin.token, body: { reason: 'Synthetic support recovery' }, expect: 409 });
+  assert.equal((await reset()).error, 'boarding_challenge_changed', 'support cannot unlock a code of an earlier assignment');
+  assert.ok(!(await k.call(`/orders/${order.id}`, { token: k.customer.token })).ride, 'the rider never sees the arrival or code of an earlier captain');
   await k.db.run('UPDATE ride_lifecycle SET assignment_epoch=? WHERE order_id=?', epochAfter, order.id);
   assert.equal((await advance(k, second.driver.token, order.id, 'at_pickup', { boardingCode: code })).status, 'in_transit');
+  assert.equal((await reset()).error, 'boarding_challenge_changed', 'a ride that started has no code to unlock');
   console.log('WP11 ride-lifecycle: release/reassignment custody and stale-epoch start rejection passed');
 } finally { await k.close(); }
 

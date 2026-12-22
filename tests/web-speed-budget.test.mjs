@@ -116,6 +116,21 @@ network = offline;
 assert.equal((await sw.get('/')).body, 'A', 'rollback replaces cached B');
 await sw.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/17' } } });
 assert.equal(sw.opened(), origin + '/order/17');
+// Installing also stores the scripts of the page: those it carries, and those its Link header names. Nothing else.
+{
+  const hash = '0123456789abcdef0123456789abcdef', file = name => `/_expo/static/js/web/${name}-${hash}.js`;
+  const asked = [];
+  network = async request => {
+    const path = new URL(request.url).pathname; asked.push(path);
+    if (path.endsWith('.js')) return response('script', { headers: new Headers({ 'content-type': 'application/javascript' }) });
+    return response('page', { text: async () => `<script src="${file('index')}" defer></script><script src="/other.js"></script>`,
+      headers: new Headers({ 'content-type': 'text/html', link: `<${file('_layout')}>; rel=preload; as=script, <https://other.example${file('x')}>; rel=preload; as=script` }) });
+  };
+  await sw.dispatch('install');
+  assert.deepEqual([...new Set(asked)].sort(), ['/', file('_layout'), file('index'), '/welcome'].sort());
+  network = offline;
+  assert.equal((await sw.get(file('_layout'), { mode: 'no-cors', destination: 'script' })).body, 'script');
+}
 const off = worker('?off');
 await off.dispatch('activate');
 assert.equal(await off.get('/'), undefined);

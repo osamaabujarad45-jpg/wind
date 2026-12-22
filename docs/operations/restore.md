@@ -88,6 +88,16 @@ NODE
 
 When the command succeeds, check the recovered orders and email changes against the incident record. Complete the [SQLite runtime checks](#check-the-sqlite-runtime-before-restore) for that snapshot. Pass the verified `recovered.db` to the reviewed restore script without `--open`. It clears the swap marker after the verified snapshot is in place and synced. Finish [email reconciliation and read-back](#reconcile-restored-recovery-email), start `wind-backup.timer` if needed and verify its next scheduled run before removing the ingress hold.
 
+## Restore shop photos (Israel host)
+
+The database names each shop photo by its hash; the files are in `/data/media`. `backup.sh` copies them to the same Blob container as one archive, `wind-media-<stamp>.tar`: when the set of photos changed, and at least weekly. A photo missing from the disk only loses that picture; orders and prices are unaffected.
+
+1. Restore the database first. Then download the newest `wind-media-*.tar` with the operator account that reads backups (the VM may only create blobs).
+2. Copy it to the VM and add the files without replacing any that are there: `sudo -u wind mkdir -p /data/media && sudo -u wind tar -C /data/media --skip-old-files -xf wind-media-<stamp>.tar`.
+3. Check every file against its name; this prints nothing when all are intact: `cd /data/media && sudo sha256sum *.jpg *.webp 2>/dev/null | awk '{split($2,n,"."); if ($1!=n[1]) print "damaged: "$2}'`.
+
+Leave `WIND_MEDIA_DIR` unset on this host: the backup and `restore-drill.sh` read `/data/media`. The drill also reports photos the restored database names but the archive lacks.
+
 ## Import rehearsal (T34) and the pre-T28 refund carry-forward
 
 The repository rehearses the SQLite→PostgreSQL import continuously: `tests/pg-import.mjs` takes a consistent SQLite snapshot, imports it into an isolated PostgreSQL schema (`server/migrate.ts`), reconciles counts, money totals, open custody and rounding exceptions exactly, then proves `pg_dump`/`pg_restore` restore plus API parity over HTTP; `tests/pg-migration-lock.mjs` proves the migration CLI waits through a concurrent advisory lock and stays retry-safe. A real rehearsal adds the authorized live snapshot and the operator record above — the automated rehearsal alone is not cutover approval.
