@@ -66,6 +66,8 @@ function harness(opts = {}) {
     'src/session.tsx': { useSession: () => ({ me: { user: { id: opts.userId ?? userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
+    'src/art.tsx': { Art: 'Art', ItemArt: 'ItemArt', lineArt: { ride: 'ride', send: 'send', shop: 'shop' } },
+    'src/art-scene.tsx': { ArtScene: 'ArtScene', DoneArt: 'DoneArt' },
     'src/storage.ts': { storage: {
       get: async key => { if (readGate && key.startsWith('wind.homePlaces.')) await readGate; return saved.get(key) ?? null; },
       set: async (key, value) => { if (writeGate) await writeGate; if (key.startsWith('wind.homePlaces.')) writes++; saved.set(key, value); },
@@ -378,7 +380,8 @@ test('Nearby places explains its loading, empty and failed states', () => {
   const source = readFileSync(new URL('../src/app/(customer)/index.tsx', import.meta.url), 'utf8');
   assert.match(source, /nearbyPlaces\.error && err\(nearbyPlaces\.error\)/);
   assert.match(source, /!nearbyPlaces\.data && \(nearbyPlaces\.error \? <Loading failed onRetry=\{nearbyPlaces\.reload\} \/> : <SkeletonList/);
-  assert.match(source, /nearbyPlaces\.data\?\.hits\.length === 0/);
+  assert.match(source, /const bookable = nearbyPlaces\.data\?\.hits\.filter\(hit => servedCity\(hit\)\)/, 'only places that can be booked are listed');
+  assert.match(source, /\{bookable\?\.length === 0/);
   assert.match(source, /Promise\.all\(\[reload\(\), reloadPlaces\(\), nearbyPlaces\.reload\(\)\]\)/);
   assert.match(source, /placePhone\(hit\)/);
   assert.match(source, /placeWebsite\(hit\)/);

@@ -6,6 +6,7 @@ import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { encrypt, isDeviceNotRegistered, pushEndpoint, pushSubject, sendExpoPush, vapid, webPushKind } from './push.ts';
 import { durableProtocolAvailable, subscriptionKey } from './domain/events.ts';
 import { nativeSuppression, PUSH_KINDS, URGENT_KINDS } from './domain/native-push.ts';
+import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { suppressAdminPush } from './domain/owner-control.ts';
 import { Dispatch } from './domain/dispatch.ts';
 import { driverDocumentRefusal, Eligibility } from './domain/eligibility.ts';
@@ -18,6 +19,9 @@ type WorkerOptions = { leaseMs?: number; maxAttempts?: number; baseBackoffMs?: n
   transport?: (subscription: Row, message: string, ttl: number) => Promise<void>;
   expoTransport?: (token: Row, message: string, ttl: number) => Promise<void>;
   afterPublish?: (work: Work) => Promise<void> };
+// Same limits as sign-in (server/main.ts authenticate): an expired sign-in receives nothing, even before the hourly clean-up removes it.
+const liveSession = 's.created_at>? AND COALESCE(s.last_seen_at,s.created_at)>?';
+const sessionFloor = (now = Date.now()) => [now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS];
 /** Separate process; PostgreSQL leases, not API timers, own durable delivery. */
 export class DurableWorker {
   private readonly leaseMs: number;
@@ -113,7 +117,7 @@ export class DurableWorker {
     const valid=await this.validate(work,userId);
     if (!valid) return;
     const token=await this.db.one(`SELECT n.* FROM native_push_tokens n JOIN sessions s ON s.token_hash=n.auth_session_hash AND s.user_id=n.user_id
-      WHERE n.user_id=? AND n.token_hash LIKE ? AND s.created_at>? ORDER BY n.created_at LIMIT 1`,userId,`${match[2]}%`,Date.now()-90*86_400_000);
+      WHERE n.user_id=? AND n.token_hash LIKE ? AND ${liveSession} ORDER BY n.created_at LIMIT 1`,userId,`${match[2]}%`,...sessionFloor());
     if (!token) return;
     if (!/^(?:ExponentPushToken|ExpoPushToken)\[/.test(String(token.expo_push_token))) return { token, remaining: valid.remaining, invalidToken: true };
     const suppressed=nativeSuppression(token.prefs_json,String(work.payload.kind),token.disabled_at);
@@ -127,7 +131,8 @@ export class DurableWorker {
     // One authority check for both transports: validate() owns the kind and order guards.
     const valid=await this.validate(work,userId);
     if (!valid) return;
-    const subscription=(await this.db.all('SELECT * FROM push_subscriptions WHERE user_id=?',userId))
+    const subscription=(await this.db.all(`SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
+      AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`,userId,...sessionFloor()))
       .find(s=>subscriptionKey(s.endpoint)===match[2]);
     return subscription ? { subscription, remaining: valid.remaining } : undefined;
   }

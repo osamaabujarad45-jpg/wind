@@ -32,6 +32,8 @@ import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { PaymentMethodSelector } from '../payment-method-selector';
 import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../payment-rails';
+import { takeFormDraft, useFormDraft } from '../form-draft';
+import { readBookingDraft, type BookingDraft } from '../form-draft-state';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
@@ -264,6 +266,7 @@ function BookForm() {
   const savedKey = pendingKey(accountId);
   const releasable = pendingReleasable(outcome);
   const enabledServices = me?.capabilities?.enabledServices ?? ['parcel'];
+  const servicesNow = useEffectEvent(() => enabledServices);
   const send = bookingService('send', enabledServices);
   const canChangeSendSize = enabledServices.includes('parcel') && enabledServices.includes('freight');
   const available = enabledServices.includes(service);
@@ -629,6 +632,7 @@ function BookForm() {
         try { existing = readBooking(saved); }
         catch { await storage.set(savedKey, null).catch(() => {}); } // an unreadable command must not lock the form forever
       }
+      const draft = existing ? null : readBookingDraft(await takeFormDraft(), servicesNow(), Date.now() + serverOffset());
       if (!mounted) return;
       setCopyFailed(false);
       const selectedPlace = !existing && homeDestination && copied.current !== homeDestination
@@ -652,6 +656,16 @@ function BookForm() {
         setCashPayer(p.cashPayer ?? 'sender'); setRailChoice(p.paymentMethod ?? null);
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
+      } else if (draft) {
+        // The page was dropped mid-form and started again: this is the same form, so what the address asks to copy is not copied over it.
+        copied.current = homeDestination ?? (params.again ? `${params.again}:${params.keep}` : params.toLat ? `map:${params.toLat},${params.toLng}` : params.fromLat ? `pickup:${params.fromLat},${params.fromLng}` : null);
+        const { from, to } = draft;
+        setService(draft.service); setOption(draft.option); setPieceCount(draft.pieces); setLoadingHelp(draft.loadingHelp); setCashPayer(draft.payer);
+        setPickupCity(from.city); setPickupChosen(from.chosen); setPickupPoint(from.point); setPickupNote(from.note); pickupTouched.current = from.chosen;
+        setDropoffCity(to.city); setDropoffChosen(to.chosen); setDropoffPoint(to.point); setDropoffNote(to.note);
+        setContact(draft.contact); setDetail(draft.detail); setRecipientName(draft.recipientName); setRecipientPhone(draft.recipientPhone);
+        setForOther(draft.rider !== null); setRiderPhone(draft.rider ?? ''); setWhen(draft.when); setSlot(draft.slot);
+        setStep(from.chosen && to.chosen ? 'trip' : 'search'); setField(to.chosen ? 'pickup' : 'dropoff');
       } else if (selectedPlace) {
         copied.current = homeDestination;
         applyHomeDestination(selectedPlace);
@@ -719,6 +733,12 @@ function BookForm() {
     }).catch(() => { if (mounted) setError(c.bookingStorageError); });
     return () => { mounted = false; };
   }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.fromCity, params.fromLat, params.fromLng, params.fromNote, params.keep, params.saved, params.to, params.toLat, params.toLng, params.toNote, storageAttempt]);
+
+  // A dropped page brings an unsent form back. Once sent, the saved command above owns it.
+  const typed = dropoffChosen || !!(pickupNote || dropoffNote || detail || recipientName || recipientPhone);
+  useFormDraft(ready && !pending && typed ? { service, from: { city: pickupCity, chosen: pickupChosen, point: pickupPoint, note: pickupNote },
+    to: { city: dropoffCity, chosen: dropoffChosen, point: dropoffPoint, note: dropoffNote }, contact, detail, option, recipientName, recipientPhone,
+    rider: forOther ? riderPhone : null, when, slot, pieces: pieceCount, loadingHelp, payer: cashPayer } satisfies BookingDraft : null);
 
   // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
@@ -1032,7 +1052,7 @@ function BookForm() {
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
     setPickupNote(dropoffNote); setDropoffNote(pickupNote); setInvalid({ ...invalid, pickupNote: invalid.dropoffNote, dropoffNote: invalid.pickupNote });
-    setSwapNotice(fill(c.swapDone, { from: dropoffTitle, to: pickupTitle }));
+    setSwapNotice(fill(c.swapDone, { from: isolate(dropoffTitle), to: isolate(pickupTitle) }));
   };
   const edit_ = (which: TripField) => { if (locked) return; haptic.tap(); setSwapNotice(''); setPinZoomState({ stop: which, zoom: 15 }); setField(which); setStep('search'); };
   const camera = step === 'pin' ? pinCenter ?? previewFrom : here ?? previewFrom;

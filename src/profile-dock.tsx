@@ -33,7 +33,7 @@ export function dockEntries(me: Me | null, c: Copy): DockEntry[] {
       state: shopStateLabel(c, profile.shop.state) ?? (profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : c.profileShop) }
       : personal && !!me.capabilities?.enabledServices?.includes('shop') && { key: 'open-shop', to: '/merchant', art: 'store', name: c.merchantApplyTitle },
     profile.captain ? { key: 'captain', mode: 'captain', art: 'car', name: c.profileCaptain, disabled: !profile.captain.available && profile.mode !== 'captain',
-      state: profile.captain.state === 'approved' ? profile.mode === 'captain' ? profile.captainOnline ? c.captainOnline : c.captainOffline : undefined : captainStateLabel(c, profile.captain.state) }
+      state: profile.captain.state === 'approved' ? profile.mode === 'captain' ? profile.captainOnline ? c.captainOnline : c.captainOffline : profile.captain.available ? undefined : c.err_captain_elsewhere : captainStateLabel(c, profile.captain.state) }
       : personal && { key: 'open-captain', to: '/captain-apply', art: 'car', name: c.profileApplyCaptain },
     { key: 'personal', mode: 'personal', name: me.user.name, state: c.profilePersonal },
   ];
@@ -142,10 +142,11 @@ export function ProfileDock() {
               const current = entry.mode === profile.mode, under = over === entry.key;
               return <View key={entry.key} onLayout={event => { boxes.current.set(entry.key, event.nativeEvent.layout); place(); }}>
                 <Moving.View style={slide(index)}>
-                  <Moving.View style={[{ transform: [{ scale: under ? 1.05 : 1 }] }, !reduced && lift]}>
+                  {/* The card itself stays solid: a profile that cannot open yet dims its words, never lets the page show through. */}
+                  <Moving.View style={[styles.card, { backgroundColor: under ? colors.action : palette.card, transform: [{ scale: under ? 1.05 : 1 }] }, floatShadow, !reduced && lift]}>
                     <Press onPress={() => choose(entry.key)} disabled={entry.disabled} accessibilityRole={entry.to ? 'button' : 'radio'} accessibilityState={entry.to ? undefined : { checked: current }}
                       accessibilityLabel={[entry.name, entry.state, current ? c.profileInUse : undefined].filter(Boolean).join(', ')}
-                      style={[styles.row, { flexDirection: row, backgroundColor: under ? colors.action : palette.card }, floatShadow]}>
+                      style={[styles.row, { flexDirection: row }]}>
                       <Moving.View style={[styles.face, { transform: [{ scale: under ? 1.16 : 1 }] }, !reduced && lift]}>
                         {entry.art ? <Art name={entry.art} size={60} rtl={rtl} /> : <Avatar name={entry.name} size={48} />}
                       </Moving.View>
@@ -174,6 +175,7 @@ export function ProfileDock() {
 
 const styles = StyleSheet.create({
   place: { position: 'absolute', left: space[4], right: space[4], maxWidth: 440, gap: space[2] },
+  card: { borderRadius: radius.xl },
   row: { minHeight: 80, borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[2], alignItems: 'center', gap: space[3] },
   face: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center' },
   panel: { borderRadius: radius.xl, padding: space[5], gap: space[3] },

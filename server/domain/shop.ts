@@ -73,6 +73,8 @@ export type ShopDeps = {
   /** Releases a shop order to captains: the same broadcast a parcel uses. */
   dispatch: (orderId: number, customerId: number) => Promise<unknown>;
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
+  /** The same allowance for a read: it never takes the request's write lock. */
+  readLimit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   identityKey: (kind: string, value: string | number) => string;
   /** What a captain owes Wind in cash now (main.ts cash balances), in agorot. */
   owedCents: (driverId: number) => Promise<number>;
@@ -472,6 +474,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return { merchant: await merchantView(m), items: items.map(itemView) };
   });
   route('GET', '/api/shop/search', async ({ user, query }) => {
+    need(user, 'customer', 'admin'); await available();
+    await deps.readLimit(deps.identityKey('shop-search', user.id), 240, 10 * MINUTE); // each search reads every open shop's names
     const { merchants: visible } = await browse(user, query);
     const q = normalizeSearch(text(query.get('q'), 80, false));
     if (!q) return { merchants: [], items: [] };
@@ -1670,7 +1674,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (reason === 'handover_exception_unresolved' && !handover) fail(400, 'invalid_input');
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');
-    if (handover) needStaff(await staffActor(db, user as never), fail, 'support', 'dispatcher');
+    needStaff(await staffActor(db, user as never), fail, 'support', 'dispatcher'); // every reason can post a captain's trip pay
     if (r.status === 'cancelled') return getOrder(r.id, user);
     if (s.merchant_state === 'handed_over' || !['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status)) fail(409, 'use_hold'); // after collection it is a hold, never a cancel
     const state = s.merchant_state as MerchantState | null;
@@ -1756,9 +1760,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return getOrder(r.id, user);
   }));
   route('POST', '/api/admin/orders/:id/shop/reset-pickup', async ({ user, params, body }) => inTx(async () => {
-    const { r } = await adminOrder(user, Number(params[0]));
+    const { r, s } = await adminOrder(user, Number(params[0]));
+    needStaff(await staffActor(db, user as never), fail, 'support');
     const reason = text(body.reason, 500);
     if (reason.length < 5) fail(400, 'invalid_input');
+    if (r.status !== 'at_pickup' || s.merchant_state === 'handed_over') fail(409, 'shop_state'); // no code is being entered
     await db.run('UPDATE shop_orders SET pickup_failures = 0 WHERE order_id = ?', r.id);
     await audit(user.id, r.id, 'SHOP_PICKUP_RESET', { reason });
     if (r.driver_id) await push([r.driver_id], 'shop_update', r.id);

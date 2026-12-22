@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,7 +84,10 @@ case "$url" in
     create_only=0
     for a; do case "$a" in @*) grep -Fqx 'If-None-Match: *' "\${a#@}" && create_only=1 ;; esac; done
     [ "$create_only" = 1 ] || exit 23
-    [ -z "$FAKE_PUT_FAIL" ] || exit 22; exit 0 ;;
+    [ -z "$FAKE_PUT_FAIL" ] || exit 22
+    case "$url" in */wind-media-*) [ -z "$FAKE_PHOTO_PUT_FAIL" ] || exit 22
+      while [ $# -gt 0 ]; do [ "$1" != -T ] || cp "$2" "$STATE/photos.tar"; shift; done ;; esac
+    exit 0 ;;
   # Ready once the dry run is up. sleep is stubbed out, so the script's 60 tries take no time: wait here (up to 5 s) for the
   # stand-in API to start, or a slow node start fails the dry run (seen 22 Nov in the sandbox).
   *:4010/*) if [ -n "$probe" ]; then echo 000; exit 7; fi; [ -z "$FAKE_DRY_FAIL" ] || exit 7
@@ -152,7 +155,7 @@ const install = script('install-release.sh', [nodeSwap,
   ['RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold', `RELEASES=${releases}; LIVE=${live}; DATA=${data}; DB=${db}; HOLD=${hold}`],
   ['SWAP=/etc/wind-db-swap', `SWAP=${swapMarker}`],
   configSwap, processSwap, ["prune /opt 'windapi-old-*'", `prune ${opt} 'windapi-old-*'`]]);
-const backup = script('backup.sh', [nodeSwap, ['DIR=/data/backups; DB=/data/wind.db', `DIR=${data}/backups; DB=${db}`], ['exec 8</data', `exec 8<${data}`]]);
+const backup = script('backup.sh', [nodeSwap, ['DIR=/data/backups; DB=/data/wind.db', `DIR=${data}/backups; DB=${db}`], ['MEDIA=/data/media', `MEDIA=${data}/media`], ['exec 8</data', `exec 8<${data}`]]);
 const restore = script('restore.sh', [nodeSwap, configSwap, processSwap, ['DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap', `DATA=${data}; DB=${db}; HOLD=${hold}; SWAP=${swapMarker}`]]);
 const sqliteConfig = [
   'SUPPORT_CONTACT=+972597127547',
@@ -576,6 +579,32 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(r.status, 22);
   assert.equal(statSync(marker).mtimeMs, putAt, 'a failed upload leaves the existing marker as it was');
   assert.equal(run(backup, [], { WIND_BACKUP_ACCOUNT: 'bad/name' }).status, 1, 'an invalid account name is refused');
+
+  // 8. Shop photos leave the VM too: after the database, once per change of the set, again weekly, and never half-written ones.
+  const media = join(data, 'media'), sentPhotos = join(state, 'photos.tar'), photoSet = join(backups, 'media-ok');
+  const photo = text => { const name = createHash('sha256').update(text).digest('hex') + '.jpg'; writeFileSync(join(media, name), text); return name; };
+  const archived = () => spawnSync('tar', ['-tf', sentPhotos], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+  const photoPuts = result => result.calls.filter(c => c.includes('/wind-media-')).length;
+  const copyOff = env => run(backup, [], { WIND_BACKUP_ACCOUNT: 'windbak', ...env });
+  mkdirSync(media);
+  r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'a shop line without photos sends no archive');
+  const bread = photo('bread');
+  writeFileSync(join(media, '.0e1c2f7a.tmp'), 'half'); writeFileSync(join(media, 'notes.txt'), 'not a photo');
+  // A failed photo copy is a failed backup: admins hear of it, and the next run tries again.
+  rmSync(marker); r = copyOff({ FAKE_PHOTO_PUT_FAIL: '1' });
+  assert.equal(r.status, 22); assert.ok(!existsSync(marker), 'no marker without the photos'); assert.ok(!existsSync(photoSet));
+  r = copyOff(); assert.equal(r.status, 0, r.err); assert.ok(existsSync(marker));
+  assert.deepEqual(archived(), [bread], 'only finished photos are archived');
+  const puts = r.calls.filter(c => c.includes('blob.core.windows.net'));
+  assert.deepEqual([puts.length, puts[0].includes('/wind-media-'), puts[1].includes('/wind-media-')], [2, false, true], 'the database goes first, so every photo it names is in the archive');
+  r = copyOff(); assert.equal(r.status, 0, r.err); assert.equal(photoPuts(r), 0, 'an unchanged set is not sent again');
+  const cake = photo('cake');
+  r = copyOff(); assert.equal(photoPuts(r), 1, 'a new photo is'); assert.deepEqual(archived(), [bread, cake].sort());
+  { const old = new Date(Date.now() - 8 * 86_400_000); utimesSync(photoSet, old, old); }
+  r = copyOff(); assert.equal(photoPuts(r), 1, 'and an unchanged set again after a week, before the container drops the old copy');
+  assert.ok(!readdirSync(backups).some(n => n.endsWith('.tmp')), 'no staged archive is left');
+  const drill = readFileSync(new URL('../infra/vm-israel/restore-drill.sh', import.meta.url), 'utf8');
+  assert.ok(drill.indexOf('"$WORK/media"') > 0 && drill.indexOf('"$WORK/media"') < drill.indexOf('server/main.ts >'), 'the drill unpacks photos before it starts the copy');
 
   // Recover an acknowledged write from a split WAL before handing a self-contained snapshot to restore.sh.
   {

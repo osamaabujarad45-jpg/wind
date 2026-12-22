@@ -39,7 +39,7 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
   const name = nameOf(item);
   const base = item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100);
   // A shop that closes, or a choice that sells out, while the sheet is open: the button says so instead of naming a price.
-  const stop = !canAdd ? c.shopClosed : !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
+  const stop = !canAdd ? c.shopClosed : item.available === false || !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
   // The item large, as wide as the sheet: its own photo, or the object that stands for it. A short window keeps the room for choices.
   const picture = !!item.photo || !!kind;
   const hero = picture && <View style={{ height: compact ? 132 : Math.min(230, height * 0.28), alignItems: 'center', justifyContent: 'center', backgroundColor: lines.shop.tint }}>

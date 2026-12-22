@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { mergeSearchHits, registerPlaceSearchRoutes } from '../server/domain/place-search.ts';
 import { createPostcodeService } from '../server/domain/postcode.ts';
 
+process.env.WIND_POSTCODE = 'on'; // off by default: only this suite's own stand-in service is asked
+
 // 1. Pure merge helper: drops folded-name duplicates within 120 m, keeps namesakes > 120 m away and distinct neighbours, drops outside served area.
 {
   const base = [{ name: 'صيدلية النور', detail: 'طولكرم', latitude: 32.3104, longitude: 35.0286 }];

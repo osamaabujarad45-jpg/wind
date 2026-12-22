@@ -99,7 +99,7 @@ export default function Profiles() {
       }
     });
     return () => { current = false; };
-  }, [done, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
+  }, [done, setDone, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
 
   if (!profile) return <Redirect href="/" />;
   // "Current · Online": which profile is in use, then what is happening in it.

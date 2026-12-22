@@ -36,8 +36,8 @@ This runbook documents Wind's server-side map data proxies: the Palestinian nati
   - Error: **60 seconds**
 - Circuit breaker: **5 consecutive failures** open the breaker for **2 minutes**, then half-open probes recovery automatically.
 
-### Kill switch
-Set `WIND_POSTCODE=off` in the server environment and restart `wind-api`:
+### Switch
+Off unless the server environment has `WIND_POSTCODE=on`, so tests, CI, restore drills and dry runs never reach the ministry's service. Production sets it in `/etc/wind-api.env`. To stop it, remove the line and restart `wind-api`:
 - `GET /api/places/postcode` immediately returns `{ postcode: null, landmark: '', metres: null }` with zero upstream traffic (client `<PostcodeLine>` renders nothing).
 - `GET /api/places/by-postcode` returns `503 postcode_unavailable`.
 - `GET /api/places/search` skips `smart-autocomplete` and serves Nominatim results alone.

@@ -91,10 +91,10 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
   assert.match(admin, /accessibilityState=\{\{ selected: i === safeSelected \}\}/); // the clamp keeps the reported state in bounds
   const catalogue = readFileSync(new URL('../src/app/merchant/catalogue.tsx', import.meta.url), 'utf8');
-  assert.match(catalogue, /useState<\{ item: MerchantItem \| null \} \| null>/); // each opening of the form has its own identity
+  assert.match(catalogue, /useState<\{ item: MerchantItem \| null; starter\?: StarterItem \} \| null>/); // each opening of the form has its own identity
   assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
   assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
-  assert.match(catalogue, /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
+  assert.match(readFileSync(new URL('../src/merchant-item-form.tsx', import.meta.url), 'utf8'), /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
   const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
   assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
   assert.doesNotMatch(apply, /<Screen footer=/);

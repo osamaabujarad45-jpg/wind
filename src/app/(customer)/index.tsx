@@ -193,6 +193,8 @@ export default function Home() {
   // Nearby discovery is user-initiated by expanding the sheet. Do not spend the map-search allowance on background GPS fixes.
   const placeAt = here && focused && open ? `${here.latitude.toFixed(5)},${here.longitude.toFixed(5)}` : null;
   const nearbyPlaces = useApi<{ hits: EnrichedMapHit[] }>(placeAt ? `/places/nearby?near=${placeAt}&lang=${language}` : null, undefined, { canLoad: canLoadNearby });
+  // A row must be bookable: a place outside every served town is left out instead of doing nothing when tapped.
+  const bookable = nearbyPlaces.data?.hits.filter(hit => servedCity(hit));
   async function locate() {
     if (accountId === null) return;
     locateRequest.current?.abort();
@@ -310,8 +312,8 @@ export default function Home() {
         <Section title={c.personalNearbyPlaces} />
         <ErrorText>{nearbyPlaces.error && err(nearbyPlaces.error)}</ErrorText>
         {!nearbyPlaces.data && (nearbyPlaces.error ? <Loading failed onRetry={nearbyPlaces.reload} /> : <SkeletonList rows={3} />)}
-        {nearbyPlaces.data?.hits.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
-        {nearbyPlaces.data?.hits?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
+        {bookable?.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
+        {bookable?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
             onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
             <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
@@ -324,7 +326,7 @@ export default function Home() {
           {!!placePhone(hit) && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${placePhone(hit)}`} onPress={() => openLink(`tel:${placePhone(hit)}`)} />}
           {!!placeWebsite(hit) && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(placeWebsite(hit))}`} onPress={() => openLink(placeWebsite(hit))} />}
         </View>)}
-        {(nearbyPlaces.data?.hits.length ?? 0) > 0 && <Txt variant="micro">{c.mapCredit}</Txt>}
+        {!!bookable?.length && <Txt variant="micro">{c.mapCredit}</Txt>}
       </>}
     </MapSheet>}
   </View>;

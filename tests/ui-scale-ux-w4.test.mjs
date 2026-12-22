@@ -34,14 +34,14 @@ const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'
 // 2. All 6 unbounded list screens use Screen scroll={false} + FlatList with required tuning & keys.
 const migrated = [
   ['src/app/(customer)/orders.tsx', 1],
-  ['src/app/shop/index.tsx', 1],
+  ['src/app/shop/index.tsx', 1, 5, 6], // tall cards with a picture: five fill a phone, and twelve would load seven unseen covers
   ['src/app/roads.tsx', 1],
   ['src/app/admin/users.tsx', 1],
   ['src/app/admin/orders.tsx', 3], // orders, Incidents, Disputes
   ['src/app/admin/cash.tsx', 1],
 ];
 
-for (const [file, minLists] of migrated) {
+for (const [file, minLists, first = 12, batch = 10] of migrated) {
   const src = read(file);
   assert.match(src, /<Screen scroll=\{false\}/, `${file} disables outer ScrollView`);
   assert.doesNotMatch(src, /<Screen\s+onRefresh=/, `${file} delegates pull-to-refresh to FlatList`);
@@ -54,8 +54,8 @@ for (const [file, minLists] of migrated) {
   assert.equal(src.match(/\brefreshControl=\{refreshControl\}/g)?.length ?? 0, listCount, `${file} wires RefreshControl on every FlatList`);
   assert.equal(src.match(/\bstyle=\{screenScrollStyle\}/g)?.length ?? 0, listCount, `${file} uses shared V1 screenScrollStyle on every FlatList`);
   assert.equal(src.match(/\bcontentContainerStyle=\{screenContentStyle\}/g)?.length ?? 0, listCount, `${file} uses shared screenContentStyle on every FlatList`);
-  assert.equal(src.match(/\binitialNumToRender=\{12\}/g)?.length ?? 0, listCount, `${file} sets initialNumToRender={12}`);
-  assert.equal(src.match(/\bmaxToRenderPerBatch=\{10\}/g)?.length ?? 0, listCount, `${file} sets maxToRenderPerBatch={10}`);
+  assert.equal(src.split(`initialNumToRender={${first}}`).length - 1, listCount, `${file} sets initialNumToRender={${first}}`);
+  assert.equal(src.split(`maxToRenderPerBatch={${batch}}`).length - 1, listCount, `${file} sets maxToRenderPerBatch={${batch}}`);
   assert.equal(src.match(/\bwindowSize=\{7\}/g)?.length ?? 0, listCount, `${file} sets windowSize={7}`);
   assert.equal(src.match(/\bkeyboardShouldPersistTaps="handled"/g)?.length ?? 0, listCount, `${file} keeps keyboardShouldPersistTaps="handled"`);
   assert.equal(src.match(/\bshowsVerticalScrollIndicator=\{false\}/g)?.length ?? 0, listCount, `${file} hides vertical scrollbar`);

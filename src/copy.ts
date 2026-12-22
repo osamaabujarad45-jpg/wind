@@ -13,6 +13,7 @@ export function errorText(language: keyof typeof copy, code: string): string {
   if (code === 'pickup_unchanged') return copy[language].guidePinDrag;
   if (code === 'pickup_expired' || code === 'pickup_change_unavailable') return copy[language].err_order_changed;
   if (code === 'option_unavailable') return copy[language].err_unavailable_item;
+  if (code === 'postcode_unavailable') return copy[language].err_search_unavailable;
   return copy[language][`err_${code}` as CopyKey] ?? (code.endsWith('_unavailable') ? copy[language].err_feature_unavailable : copy[language].err_generic);
 }
 

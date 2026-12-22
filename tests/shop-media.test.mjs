@@ -192,6 +192,11 @@ try {
   process.env.WIND_SHOP_TOWN = 'qalqilya';
   assert.equal((await search('خبز')).items.length, 0);
   delete process.env.WIND_SHOP_TOWN;
+  // Each search reads the names of every open shop, so one account cannot ask without end. Others are not affected.
+  const eager = (await register('0599518009', 'Rami')).token;
+  const asks = await Promise.all(Array.from({ length: 241 }, () => fetch(origin + '/api/shop/search?q=%D8%AE%D8%A8%D8%B2', { headers: { Authorization: `Bearer ${eager}` } })));
+  assert.deepEqual([200, 429].map(status => asks.filter(answer => answer.status === status).length), [240, 1]);
+  assert.equal((await search('خبز')).items.length, 1);
   await settings(a.token, { paused: true });
   assert.equal((await search('الامل')).merchants.length, 0);
   assert.equal((await search('خبز')).items.length, 0);

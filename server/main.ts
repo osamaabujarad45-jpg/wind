@@ -1062,6 +1062,7 @@ registerEligibilityRoutes(route, eligibility, async (order, action, actorId, off
     const row = await one('SELECT * FROM orders WHERE id = ?', order.id);
     if (row?.service === 'shop') await shop.afterFinish(row, 'returned', actorId, {}, officeLeg);
     else if (row) await shippingTripPay(row, 'returned', actorId, officeLeg);
+    if (row) await settleReturnCash(row, actorId, true); // whoever carried it, the captain still holds a sender-paid fare
     await postOrderJournals(order.id);
   }
   await queuePush([order.driver_id], 'decided', order.id);
@@ -2789,7 +2790,7 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
   // Preserve urgency from the source event kind even when cross-profile privacy rewrites target.kind.
   const urgent = isUrgentPushKind(kind);
   const full = { kind, order: orderId, url, urgent };
-  if (!accountModes) return full;
+  if (!accountModes) return await livePushSession(userId, sessionHash) ? full : null; // an expired sign-in receives nothing
   const neutral = (quietKind: string) => ({ kind: quietKind, order: 0, url: '/profiles', urgent });
   const session = await livePushSession(userId, sessionHash);
   if (!session) return null;
@@ -3876,7 +3877,7 @@ async function cancelBeforePickup(id: number, reviewReason: PickupReview['reason
   if (!cancellable.includes(row.status)) fail(409, 'cannot_cancel');
   // On PostgreSQL the active GPS trigger can delete the validated fix when the order leaves the active set.
   if (row.status !== 'searching') await pickupPay(row, actorId, reviewReason);
-  if (!(await run("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
+  if (!(await run("UPDATE orders SET status = 'cancelled', commission = NULL, updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
   await dispatch.cancelForOrder(id);
   return true;
 }
@@ -4710,7 +4711,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
-  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, identityKey,
+  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
 const shop = registerShop(route, shopDeps);
@@ -4864,7 +4865,7 @@ async function reportException(user: User, id: number, body: Row) {
     // Nothing was collected, so there is nothing to hold or return: the pickup fails and the sender is told why.
     await persistence.savepoint(async () => {
       await pickupPay(r, user.id, body.reason);
-      (await run("UPDATE orders SET status = 'cancelled', exception_reason = ?, exception_detail = ?, updated_at = ? WHERE id = ?", body.reason, refusal ? body.detail : null, now, r.id));
+      (await run("UPDATE orders SET status = 'cancelled', commission = NULL, exception_reason = ?, exception_detail = ?, updated_at = ? WHERE id = ?", body.reason, refusal ? body.detail : null, now, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PICKUP_FAILED', ?, ?)`,
         user.id, r.id, JSON.stringify({ reason: body.reason, ...(refusal && { detail: body.detail }), note: text(body.note, 200, false) }), now));
     });
@@ -6128,7 +6129,7 @@ const editUser: Handler = async ({ user, params, body }) => {
         // ponytail: trip so far = half the booked fare; measured distance comes with the active GPS route.
         if (persistence.backend === 'postgres' && await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
           VALUES (?, ?, ?, 'ride', ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING`, o.id, target.id, user.id, o.status,
-          Math.floor(Math.round((Number(o.price) - Number(o.discount ?? 0)) * 100) / 2), now, twoWorkingDays(now));
+          Math.floor(fareCents(o) / 2), now, twoWorkingDays(now)); // a promo is Wind's cost, never the captain's
         await run("UPDATE orders SET status = 'cancelled', commission = NULL, return_code = NULL, updated_at = ? WHERE id = ?", now, o.id);
         await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', ?, ?)",
           user.id, o.id, JSON.stringify({ reason: 'courier_block' }), now);

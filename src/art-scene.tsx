@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { Art, type ArtName, type HeroName } from './art';
 import Moving, { cubicBezier, useReducedMotion } from './motion';
 import { useTheme } from './theme-context';
-import { brand } from './theme';
+import { brand, lines } from './theme';
 
 const hover = { from: { transform: [{ translateY: 0 }] }, '50%': { transform: [{ translateY: -5 }] }, to: { transform: [{ translateY: 0 }] } };
 const land = { from: { opacity: 0, transform: [{ translateY: -34 }, { scale: 0.8 }] }, '55%': { opacity: 1, transform: [{ translateY: 5 }, { scale: 1.04 }] }, to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] } };
@@ -31,7 +31,7 @@ export function ArtScene({ main, side, size, rtl }: { main: HeroName; side?: Art
 // Twelve chips of the brand's colours thrown from behind the object, once. Angles are even; reach and turn vary so it does not look like a clock.
 const CHIPS = Array.from({ length: 12 }, (_, i) => {
   const angle = (i / 12) * Math.PI * 2 + 0.2, reach = 0.62 + (i % 3) * 0.12, x = Math.cos(angle) * reach, y = Math.sin(angle) * reach;
-  return { x, y, turn: (i % 2 ? 1 : -1) * (90 + i * 14), color: [brand.clay, brand.lime, '#5E9440', '#3F78DC'][i % 4], wait: (i % 4) * 25 };
+  return { x, y, turn: (i % 2 ? 1 : -1) * (90 + i * 14), color: [brand.clay, brand.lime, lines.day.send.color, lines.day.ride.color][i % 4], wait: (i % 4) * 25 };
 });
 
 /** The object an order was about, at the moment it is done. `fresh` plays the arrival; reopening an old order shows it still. */

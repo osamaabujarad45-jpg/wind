@@ -376,6 +376,7 @@ function createSessionHarness({
     './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => noop },
     './copy': { copy },
+    './release-reload': { reloadForRelease: () => false },
     './phone/notice': { setAuthNotice() {}, takeAuthNotice: () => null },
     './map-failures': { retryMapProviders() {} },
     './runtime-config': { configureRuntime() {}, effectiveRuntime: () => ({ values: { offlineMaxAgeMs: 60_000 } }), resetRuntime() {} },

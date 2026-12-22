@@ -16,7 +16,7 @@ export const PUSH_KINDS = ['assigned', 'at_pickup', 'in_transit', 'completed', '
   'offer_accepted', 'on_hold', 'returning', 'decided', 'approved', 'support', 'support_reply', 'cash', 'attention', 'safety', 'plan',
   'pickup_request', 'pickup_accepted', 'pickup_declined',
   'destination_request', 'destination_accepted', 'destination_declined', 'admin_assigned', 'admin_unassigned', 'dispatch_assigned',
-  'merchant_order', 'shop_consent', 'shop_update', 'office'];
+  'merchant_order', 'shop_consent', 'shop_update', 'office', 'captain_offline', 'captain_idle'];
 export const NONESSENTIAL_KINDS = ['job', 'offer', 'message', 'released', 'approved', 'support', 'support_reply', 'cash', 'attention', 'plan'];
 /** Kinds that wake the phone at high urgency; every sender reads this one list. */
 export const URGENT_KINDS = ['job', 'message', 'offer', 'offer_accepted', 'on_hold', 'returning', 'decided', 'attention', 'safety',

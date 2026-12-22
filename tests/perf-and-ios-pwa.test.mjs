@@ -370,6 +370,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => noop },
     './copy': { copy: { ar: { sessionEndedNotice: 'ended' }, en: { sessionEndedNotice: 'ended' } } },
+    './release-reload': { reloadForRelease: () => false },
     './phone/notice': { setAuthNotice() {}, takeAuthNotice: () => null },
     './map-failures': { retryMapProviders() {} },
     './runtime-config': { configureRuntime() { runtimeConfigureCount++; }, effectiveRuntime: () => ({ values: { offlineMaxAgeMs: 60_000 } }), resetRuntime() {} },

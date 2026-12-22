@@ -91,6 +91,7 @@ export default function ShopStore() {
   // Scope search and section filters to the active store id so navigating between stores always resets cleanly.
   // The id, not the item: the open sheet follows a price or stock change from the catalogue poll.
   const [choosingId, setChoosing] = useState<number | null>(() => Number(opened) || null); // an item found by search opens on arrival
+  const [seen, setSeen] = useState<MerchantItem | null>(null);
   const [filterState, setFilterState] = useState<{ forId: string | undefined; query: string; section: string }>({ forId: id, query: '', section: '' });
   const query = filterState.forId === id ? filterState.query : '';
   const sectionFilter = filterState.forId === id ? filterState.section : '';
@@ -154,7 +155,10 @@ export default function ShopStore() {
   if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={4} decorative /></View>}</Screen>;
   const m = data.merchant, kind = kindOf(m);
   const mine = cart?.merchantId === m.id ? cart : null;
-  const choosing = data.items.find(i => i.id === choosingId);
+  // An item that sells out leaves the catalogue. Its open sheet stays, says so, and keeps what was chosen in view.
+  const listed = data.items.find(i => i.id === choosingId);
+  if (listed && listed !== seen) setSeen(listed);
+  const choosing = choosingId === null ? undefined : listed ?? (seen?.id === choosingId ? { ...seen, available: false } : undefined);
   const total = money(cartGoods(mine) / 100);
   const hours = todayHours(m, c, listSep(language));
   const footer = mine ? <Button title={c.shopCart} trailing={total} label={fill(c.shopViewCart, { shop: m.name, total })} icon="basket-outline"

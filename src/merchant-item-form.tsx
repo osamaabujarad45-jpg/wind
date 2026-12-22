@@ -74,6 +74,7 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
   if (language === 'en') nameFields.reverse();
   const well = Math.round(Math.min(220, height * 0.26));
   return <Screen onRefresh={onRefresh} footer={<View style={{ gap: space[2] }}>
+    <ErrorText>{error}</ErrorText>
     <Button title={c.save} loading={busy} disabled={!!reason || busy} reason={reason || undefined} onPress={() => submit(false)} />
     {!item && <Button title={c.merchantSaveAndAdd} icon="add" variant="outline" disabled={!!reason || busy} onPress={() => submit(true)} />}
   </View>}>
@@ -92,6 +93,5 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
       <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => { setByWeight(k === 'kg'); setSaved(false); }} disabled={busy} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
       <OptionGroupsEditor value={options} onChange={touched(setOptions)} disabled={busy} />
     </View>}
-    <ErrorText>{error}</ErrorText>
   </Screen>;
 }

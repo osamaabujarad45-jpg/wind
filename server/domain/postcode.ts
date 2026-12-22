@@ -115,7 +115,7 @@ const EMPTY_REVERSE: PostcodeReverseResult = { postcode: null, landmark: '', met
 
 export function createPostcodeService(options: PostcodeServiceOptions = {}): PostcodeService {
   const base = validateBaseUrl(options.baseUrl ?? process.env.POSTCODE_URL ?? DEFAULT_POSTCODE_URL);
-  const isEnabled = options.enabled ?? (() => process.env.WIND_POSTCODE !== 'off');
+  const isEnabled = options.enabled ?? (() => process.env.WIND_POSTCODE === 'on');
   const timeoutMs = options.timeoutMs ?? POSTCODE_TIMEOUT_MS;
   const autocompleteTimeoutMs = options.autocompleteTimeoutMs ?? SMART_AUTOCOMPLETE_TIMEOUT_MS;
   const maxInFlight = options.maxInFlight ?? MAX_IN_FLIGHT;

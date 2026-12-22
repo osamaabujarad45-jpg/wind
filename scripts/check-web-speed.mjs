@@ -16,7 +16,7 @@ const root = resolve('dist');
 const local = file => import(pathToFileURL(resolve(file)).href);
 const profile = { cpu: 4, latency: 150, bitsPerSecond: 1_600_000 };
 if (!process.argv.includes('--no-build')) {
-  const build = spawnSync(process.execPath, ['node_modules/expo/bin/cli', 'export', '-p', 'web', '--max-workers', '2', '--output-dir', root], {
+  const build = spawnSync(process.execPath, ['node_modules/expo/bin/cli', 'export', '-p', 'web', '--max-workers', '2', '--clear', '--output-dir', root], {
     stdio: 'inherit', env: { ...process.env, EXPO_PUBLIC_API_URL: origin, WIND_LOCAL_TEST: '1', WIND_RELEASE: '0' },
   });
   assert.equal(build.status, 0, 'web export failed');

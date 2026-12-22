@@ -132,7 +132,7 @@ test('copy parity and screen wiring across merchant and customer store screens',
     'accept omits prepMinutes while /merchant is still loading so the server uses saved prep_minutes');
 
   const shopIndex = read('src/app/shop/index.tsx');
-  assert.match(shopIndex, /filterMerchants\(allMerchants \?\? \[\], category, query\)/);
+  assert.match(shopIndex, /filterMerchants\(all \?\? \[\], 'all', query\)\.filter\(shop => !kind \|\| kindOf\(shop\)\.key === kind\)/, 'the shared search, then the kind chosen by its picture');
 
   const shopStore = read('src/app/shop\/\[id\]\.tsx');
   assert.match(shopStore, /filterState\.forId === id \? filterState\.query : ''/, 'store search resets when route id changes');

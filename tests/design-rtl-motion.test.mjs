@@ -328,7 +328,7 @@ assert.ok(skeletonListSection.includes("'progressbar'") && skeletonListSection.i
 assert.ok(skeletonCardSection.includes('accessibilityRole="progressbar"') && skeletonCardSection.includes('c.loadingState') && skeletonCardSection.includes('<Skeleton'), 'SkeletonCard announces loading as progressbar and renders Skeleton blocks');
 assert.ok(orderScreenSource.includes('<JourneyRail') && orderScreenSource.includes('<Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note>') && orderScreenSource.includes('<SkeletonCard'), 'order/[id].tsx adopts JourneyRail, Note for safetyPaused, and SkeletonCard');
 const shopListSource = fs.readFileSync(path.join(srcDir, 'app/shop/index.tsx'), 'utf8');
-assert.ok(shopListSource.includes('<Choices tabs="underline"') && shopListSource.includes('<SkeletonList'), 'shop/index.tsx adopts underline Choices tabs and SkeletonList');
+assert.ok(shopListSource.includes('<KindRail') && shopListSource.includes('<SkeletonList'), 'shop/index.tsx picks a kind of shop by its picture (KindRail) and loads with SkeletonList');
 const customerOrdersSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/orders.tsx'), 'utf8');
 const customerHomeSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/index.tsx'), 'utf8');
 assert.ok(customerOrdersSource.includes('<SkeletonList') && customerHomeSource.includes('<SkeletonList') && earningsSource.includes('<SkeletonList'), 'customer orders, customer home, and driver earnings render SkeletonList');

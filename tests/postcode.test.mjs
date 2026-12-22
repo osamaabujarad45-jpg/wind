@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { cleanPostcodeLandmark, formatPostcode, parsePostcode, postcodeDigits, spokenPostcode } from '../src/postcode.ts';
 import { createPostcodeService, registerPostcodeRoutes } from '../server/domain/postcode.ts';
 
+process.env.WIND_POSTCODE = 'on'; // off by default: only this suite's own stand-in service is asked
+
 // 1. Pure parser / formatter / spoken reader (ASCII, Arabic-Indic, Extended Arabic-Indic, spaces, dashes, lowercase p).
 assert.equal(parsePostcode('P3000233'), 'P3000233');
 assert.equal(parsePostcode('p3000233'), 'P3000233');
@@ -195,7 +197,7 @@ try {
   });
   assert.equal(await svc.lookup('P9999999', 'ar'), null, 'fuzzy upstream match 9999989 must be rejected');
 
-  // Kill switch WIND_POSTCODE=off.
+  // Switched off.
   enabled = false;
   hits = [];
   assert.deepEqual(await svc.reverse({ latitude: 32.3108, longitude: 35.028 }, 'ar'), { postcode: null, landmark: '', metres: null });

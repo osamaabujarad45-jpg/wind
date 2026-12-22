@@ -1,4 +1,4 @@
-export type RecoverySlot = 'command' | 'summary' | 'diagnostics' | 'shop-checkout' | 'merchant-orders';
+export type RecoverySlot = 'command' | 'summary' | 'diagnostics' | 'shop-checkout' | 'merchant-orders' | 'form-draft';
 type IO = { read: (key: string) => Promise<string | null>; write: (key: string, value: string | null) => Promise<void>;
   credential: () => Promise<string | null>; revision: () => number; now: () => number;
   namespace: (token: string) => Promise<string>; currentCredential?: (token: string) => Promise<boolean>;
@@ -7,8 +7,9 @@ type IO = { read: (key: string) => Promise<string | null>; write: (key: string, 
   clearDeadlines?: () => Promise<void>;
   seal: (plaintext: string, token: string, slot: RecoverySlot) => Promise<string>;
   open: (ciphertext: string, token: string, slot: RecoverySlot) => Promise<string> };
-const slots: RecoverySlot[] = ['command', 'summary', 'diagnostics', 'shop-checkout', 'merchant-orders'];
-const MAX_CIPHERTEXT = 2000;
+const slots: RecoverySlot[] = ['command', 'summary', 'diagnostics', 'shop-checkout', 'merchant-orders', 'form-draft'];
+// 2000 fits one Keychain or Keystore value on a phone. A form draft lives only in browsers, and long Arabic notes need more.
+const maxCiphertext = (slot: RecoverySlot) => slot === 'form-draft' ? 6000 : 2000;
 const key = (slot: RecoverySlot, namespace: string) => `wind.recovery.v1.${namespace}.${slot}`;
 const INDEX = 'wind.recovery.v1.index';
 
@@ -26,7 +27,7 @@ export function createProtectedRecovery(io: IO) {
     return value;
   };
   const deadline = async (scope: string, slot: RecoverySlot, expiresAt: number | null, remaining: number) => {
-    if (slot === 'shop-checkout' || slot === 'merchant-orders') return; // Receipt recovery runs when the cart is open; the shop's copy only expires.
+    if (slot === 'shop-checkout' || slot === 'merchant-orders' || slot === 'form-draft') return; // Receipt recovery runs when the cart is open; the shop's copy and a draft only expire.
     try { await io.deadline?.(scope, slot, expiresAt, remaining); }
     catch { /* An advisory scheduler failure must never discard an encrypted pending intent. */ }
   };
@@ -49,7 +50,7 @@ export function createProtectedRecovery(io: IO) {
         const ciphertext = await io.read(recordKey); guard(revision);
         if (ciphertext === null) return null;
         // A crypto provider or credential store can fail temporarily. Only discard a record we can validate as unusable.
-        const plaintext = ciphertext.length <= MAX_CIPHERTEXT ? await io.open(ciphertext, token, slot) : null;
+        const plaintext = ciphertext.length <= maxCiphertext(slot) ? await io.open(ciphertext, token, slot) : null;
         guard(revision);
         let envelope;
         try {
@@ -88,7 +89,7 @@ export function createProtectedRecovery(io: IO) {
         const now = io.now(), plaintext = JSON.stringify({ schemaVersion: 1, createdAt: now, expiresAt: now + ttl, data });
         const ciphertext = await io.seal(plaintext, token, slot); guard(revision);
         if (!await same(token)) throw new Error('session_changed');
-        if (ciphertext.length > MAX_CIPHERTEXT) throw new Error('recovery_record_too_large');
+        if (ciphertext.length > maxCiphertext(slot)) throw new Error('recovery_record_too_large');
         await remember(scope); guard(revision);
         await io.write(recordKey, ciphertext);
         if (revision !== io.revision() || !await same(token)) { await io.write(recordKey, null); throw new Error('session_changed'); }

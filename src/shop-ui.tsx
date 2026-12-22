@@ -50,7 +50,12 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
   const { c, row } = useCopy();
   const step = item.byWeight ? WEIGHT_STEP : 1000, max = item.byWeight ? 50_000 : 99_000, min = item.byWeight ? 250 : 1000;
   const shown = qtyLabel(qtyMilli, item.byWeight, c);
-  useEffect(() => { if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(`${name}: ${shown}`)); }, [name, shown]);
+  // Only a change is spoken: a catalogue full of counts must not read itself out as it opens.
+  const spoken = useRef(shown);
+  useEffect(() => {
+    if (spoken.current !== shown && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(`${name}: ${shown}`));
+    spoken.current = shown;
+  }, [name, shown]);
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={disabled} accessibilityState={{ disabled }}
       onPress={() => { haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
