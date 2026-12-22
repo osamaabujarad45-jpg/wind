@@ -1,5 +1,14 @@
 # CURRENT WORK — read me first
 
+**22 Dec 2026 · Waves 8 to 11 (merged is not deployed; production is still `33801bf9` with APK 1.1.18 `vc77`):**
+- **Money (#333, merged):** a parcel sent back returns the fare its sender paid; owner income subtracts captain pay and shop costs.
+- **Map (#334, merged):** a tile that fails to load is asked for again.
+- **Captain location (#335):** builds without background location share the captain's position while Wind is open. Needs a walk on the OPPO before any release.
+- **Captain papers (#336, merged):** recorded, renewed and stopped from Admin → Users. The check itself applies to SQLite when papers exist, or to everyone with `WIND_SQLITE_DRIVER_DOCS=required`.
+- **Arrived on time (#337):** a Dashboard figure that compares trips with their quotes. It stays hidden while `WIND_SQLITE_QUOTES` is off (pricing ticket 08).
+- **Hidden places (#338):** Admin → Public places → Hidden hides any place, or only its contact details, and shows it again.
+- **Next:** signed build and OPPO acceptance, then the deploy runbook.
+
 **22 Dec 2026 · Wave 7 complete (`master` `2892ced8`):** every Wave 7 item and Gate A software/browser regression fix is reviewed, verified in the remote Docker cloud sandbox, and merged: dead-code removal (#321), storefront & choices (#322), `plist` advisory (#323), pair blocks & shop rush/hours enforcement (#324), batched item substitutions (#325), corridor reliability board + admin intake/outbox review (#326), unified owner money by service on Dashboard/Treasury/Cash + numeric CSV export (#327, dual non-writer money approvals), SQLite empty-sweep outbox lock fix (#328, load booking p95 `6.02 ms` and P67 Tier-2 2,500-order soak `5,500` reqs / `0` errors / p95 `24.98 ms`), `ShopSwap` void + `/roads` readiness & gallery refresh (#329), row-first `check-jobs-pages` alignment (#330), and `map.html` cold wire weight `328,198 B <= 330,000 B` + instrumented map HTTP CSP (#331). Integrated `2892ced8` browser/UI/supply-chain evidence (`check-readiness` C73 7/7 + full 9/9, `check-real-user-ui` 222/222 stages 0 findings, `check-full-app-e2e` 41×2 screens, full multi-service + parcel-lifecycle `check-scenarios`, `check:audit` 0 crit/high/low, 43/43 permissive direct licenses, 0 leaked bundle markers, `admin-cash` AR/EN Day+Night captures) is recorded in [`tasks/evidence.md`](../tasks/evidence.md) and [`tasks/todo.md`](../tasks/todo.md). Nothing from Wave 7 is deployed: live is still `33801bf9`, and a deploy + `1.1.19` APK publication waits for acceptance on the physical OPPO `CPH2127` and live provider/shift P67/P68 operational gates.
 
 **21 Dec 2026: removed, no caller:** servees pass, deadhead matcher, motion engine and pooled ETA, PMTiles/Valhalla geo pipeline and admin probe, place codes API, CSV batch parcel API and `src/app-flavor.ts`. The `place_code_shares` table and its erasure on account deletion stay.

@@ -19,13 +19,19 @@ A capability counts only when a person can reach it and the server enforces it. 
 - [x] Decided and wired: intercity corridor reliability board (`GET /api/corridors/reliability`) on `src/app/roads.tsx`, and failed-push review queue (`GET/POST /api/admin/outbox/*`) plus runtime intake pause/resume (`GET/POST /api/admin/intake`) on `src/app/admin/index.tsx` (zero extra tabs, zero text-budget growth, #326).
 - [x] Post-Wave-7 Gate A remote verification fixes merged: SQLite empty-sweep outbox lock + load harness (#328), `ShopSwap` 180px void + `/roads` readiness locator + Wave 7 screens (#329), row-first `check-jobs-pages` alignment (#330), and `map.html` `<330 KB` wire budget + instrumented map HTTP CSP (#331). Full evidence ledger in [`tasks/evidence.md`](evidence.md).
 
+### Waves 8 to 11 · 22 December 2026
+
+- [x] Money corrections (#333) and map tile retry (#334) merged.
+- [ ] Merge with approvals and CI: foreground captain location (#335), captain papers (#336), arrivals against quotes (#337), hidden places.
+- [ ] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip.
+
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
 - [ ] **P0 B** — Reopen P63.3 for real SQLite document expiry. Race board, scheduled, offer, admin and cancellation paths while protecting carried jobs.
 - [ ] **P0 C** — Capture installed-client fixtures and verify restart, uncertain writes, actor changes and one durable outcome for every supported action.
 - [ ] **P0 E** — Reconcile price, proof, missing pieces, returns, disputed collections and corrections with zero unexplained agorot.
 - [ ] **P0 F** — Prove privileged access, privacy, safety hold, escalation, deletion and owner-only financial control.
 - [ ] **P0 G** — Close the post-commit message gap, verify provider identity and record approved channel delivery and outages.
-- [ ] **P1 D** — Verify entrances, checkpoint disruption, ETA quality, freshness and shutdown across roles.
+- [ ] **P1 D** — Verify entrances, checkpoint disruption, ETA quality (a Dashboard figure exists; it needs quotes on), freshness and shutdown across roles.
 - [ ] **P1 H** — Run field discovery and C74 on a pinned signed release. Verify OPPO CPH2127, accessibility, other claimed devices and permission separation.
 - [ ] **P1 I** — Record software, supply chain, load, release, alert, restore and rollback evidence per candidate.
 - [ ] **P1 O** — Rehearse P67, reconcile the shift, and record P68/C75 and phase 20 before any invitation.

@@ -136,6 +136,7 @@ await call('/subscriptions', omar.token, {});
 await call('/subscriptions', ahmad.token, {});
 // Public places (WP18): Layla proposed a missing bakery that waits for review; Wind Control's queue and her own form list it.
 // Seeded here, before the web build: after a long idle gap fetch reuses a keep-alive socket the API has closed (ECONNRESET).
+await call('/admin/place-withdrawals', boss.token, { scope: 'contacts', reason: 'أخفته الإدارة', name: 'صيدلية النور', kind: 'health', latitude: 32.3121, longitude: 35.0277 });
 await call('/me/place-suggestions', layla.token, { city: 'tulkarm', latitude: 32.3105, longitude: 35.0296, nameAr: 'مخبز الأمل', nameEn: 'Al-Amal Bakery',
   phone: '09 267 1234', website: 'amal-bakery.ps', hours: 'Su-Th 06:00-22:00', consent: true });
 
@@ -370,6 +371,7 @@ const screens = [
   { id: 'admin-users', group: 'Admin', name: 'Users', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
   { id: 'admin-captain-papers', group: 'Admin', name: 'Captain papers', route: '/admin/users', file: 'src/captain-papers-card.tsx', role: 'admin' },
   { id: 'admin-more', group: 'Admin', name: 'More: the pages that leave the phone tab bar', route: '/admin/more', file: 'src/app/admin/more.tsx', role: 'admin' },
+  { id: 'admin-places-hidden', group: 'Admin', name: 'Public places: find one to hide, and the hidden ones to show again', route: '/admin/places', file: 'src/hidden-places.tsx', role: 'admin' },
   { id: 'admin-places', group: 'Admin', name: 'Public places: a suggestion waiting for review, with its author\'s phone (staff only), to approve or hide', route: '/admin/places', file: 'src/app/admin/places.tsx', role: 'admin' },
   { id: 'admin-subscriptions', group: 'Admin', name: 'Subscriptions', route: '/admin/subscriptions', file: 'src/app/admin/subscriptions.tsx', role: 'admin' },
   { id: 'admin-settings', group: 'Admin', name: 'Tariffs & settings', route: '/admin/settings', file: 'src/app/admin/settings.tsx', role: 'admin' },
@@ -553,6 +555,12 @@ for (const language of ['ar', 'en']) {
       await page.getByRole('button', { name: new RegExp(`^${words.shopAddMinutes.replace('{n}', '\\W*\\d+\\W*')}$`) }).waitFor();
     }
     if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
+    if (screen.id === 'admin-places-hidden') {
+      await page.getByRole('radio', { name: words.placeSuggestHidden, exact: true }).click();
+      await page.getByLabel(words.placeHideFind, { exact: true }).fill(language === 'ar' ? 'بنك فلسطين' : 'Bank of Palestine');
+      await page.getByRole('button', { name: new RegExp(`^${words.hide}:`) }).first().waitFor();
+      await page.getByRole('button', { name: new RegExp(`^${words.placeShowAgain}:`) }).first().waitFor();
+    }
     if (screen.id === 'admin-places') await page.getByRole('button', { name: new RegExp(`^${words.approve}:`) }).first().waitFor();
     if (screen.id === 'admin-cash' || screen.id === 'admin-cash-night') {
       await page.getByText(words.ownerMoneyTitle, { exact: true }).waitFor();
