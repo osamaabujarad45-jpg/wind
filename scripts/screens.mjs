@@ -29,6 +29,7 @@ const phone = { width: 390, height: 844 };
 // ---------- 1. throwaway API with seeded data ----------
 const dbDir = mkdtempSync(join(tmpdir(), 'wind-screens-'));
 process.env.DB_PATH = join(dbDir, 'screens.db');
+process.env.WIND_MEDIA_DIR = join(dbDir, 'media');
 for (const key of ['WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA', 'DATABASE_URL']) delete process.env[key];
 // Synthetic screenshots also cover gated legacy services; production defaults stay parcel-only.
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight,shop';
@@ -205,7 +206,7 @@ for (const [pickupCity, dropoffCity, pickupNote, dropoffNote, onBoard] of [['ram
 // Shop delivery (SRS §7): a bakery in Tulkarm with a small catalogue. Layla has one order waiting on her answer to a
 // substitution; Omar's order is new in the shop's inbox; a third is packed and waiting for a captain.
 const baker = await register('0599000010', 'مخبز الريحان');
-const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
+const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: '0599000010', licenceNo: 'TK-2291', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${bakery.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
 const shopItem = (section, nameAr, nameEn, priceAgorot, byWeight = false, variantGroups) => call('/merchant/items', baker.token, { section, nameAr, nameEn, priceAgorot, byWeight, ...variantGroups && { variantGroups } });
@@ -243,7 +244,7 @@ await call(`/merchant/orders/${shopReady.id}/preparing`, baker.token, {});
 const everyDay = (open, close) => [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: open, closeMinute: close }));
 await call('/merchant/settings', baker.token, { hours: everyDay(0, 1440) });
 const sweets = await register('0599000021', 'حلويات السلطان');
-const sweetShop = (await call('/merchant/apply', sweets.token, { name: 'حلويات السلطان', category: 'grocery', city: 'tulkarm', point: { latitude: 32.3100, longitude: 35.0300 },
+const sweetShop = (await call('/merchant/apply', sweets.token, { name: 'حلويات السلطان', kind: 'sweets', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3100, longitude: 35.0300 },
   phone: '0599000021', licenceNo: 'TK-3310', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${sweetShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
 const hebron = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(Date.now()).map(x => [x.type, x.value]));
@@ -386,6 +387,46 @@ const { chromium } = await import('playwright');
 // Without a named GL backend the headless compositor drops the top of a full-screen map canvas: the canvas is whole, the PNG is not.
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   ...(process.env.SCREENS_CHROMIUM && { executablePath: process.env.SCREENS_CHROMIUM }) });
+// Draw the repository's own transparent objects on a warm background. Upload
+// through the real API so every captured URL exercises the same serving path.
+const studio = await browser.newPage();
+async function shopPhoto(token, names, background) {
+  const objects = names.map(name => readFileSync(join(root, 'assets', 'art', name + '.webp')).toString('base64'));
+  const base64 = await studio.evaluate(async ({ objects, background }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = objects.length === 1 ? 320 : 800;
+    canvas.height = 320;
+    const context = canvas.getContext('2d');
+    context.fillStyle = background;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    for (const [index, bytes] of objects.entries()) {
+      const image = new Image();
+      image.src = 'data:image/webp;base64,' + bytes;
+      await image.decode();
+      const size = objects.length === 1 || index === 1 ? 272 : 208;
+      context.drawImage(image, (index + 0.5) * canvas.width / objects.length - size / 2, (canvas.height - size) / 2, size, size);
+    }
+    return canvas.toDataURL('image/jpeg', 0.84).split(',')[1];
+  }, { objects, background });
+  const result = await fetch(api + '/merchant/photos', { method: 'POST', body: Buffer.from(base64, 'base64'),
+    headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` } });
+  assert.equal(result.status, 200);
+  return (await result.json()).photo;
+}
+try {
+  for (const [token, cover, items, background] of [
+    [baker.token, ['kaak', 'bread', 'manakish'], ['kaak', 'bread', 'manakish', 'cheese', 'bottle', 'milk'], '#F5E3CB'],
+    [sweets.token, ['cake', 'knafeh', 'cookie'], ['cookie'], '#F4DAD1'],
+  ]) {
+    await call('/merchant/settings', token, { cover: await shopPhoto(token, cover, background) });
+    const catalogue = await call('/merchant/catalogue', token);
+    const sorted = catalogue.items.sort((a, b) => a.id - b.id);
+    assert.equal(sorted.length, items.length);
+    for (const [index, item] of sorted.entries()) {
+      await call('/merchant/items/' + item.id, token, { ...item, photo: await shopPhoto(token, [items[index]], background) });
+    }
+  }
+} finally { await studio.close(); }
 const shots = [];
 // Wait for any visible map iframe to finish drawing the route the app sent it.
 async function waitForMaps(targetPage, where = 'map') {
