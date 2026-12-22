@@ -108,6 +108,7 @@ const suites = [
   "route-quality.test.mjs",
   "route-corpus-calibration.test.mjs",
   "safety.test.mjs",
+  "owner-alerts.test.mjs",
   "order-announcements.test.mjs",
   "places.test.mjs",
   "saved-places-edit.test.mjs",

@@ -2583,8 +2583,13 @@ async function pushKeys() {
   return pushKeyCache;
 }
 // path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
+// Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
+// WIND_ALERT_USER_ID names one ordinary account whose phone rings instead. It learns that something needs review, never what or whose.
+const alertUserId = process.env.WIND_ALERT_USER_ID === undefined ? null : Number(process.env.WIND_ALERT_USER_ID);
+if (alertUserId !== null && !(Number.isSafeInteger(alertUserId) && alertUserId > 0)) throw new Error('WIND_ALERT_USER_ID must be a user id');
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
+  if (alertUserId !== null && path !== '/' && (kind === 'attention' || kind === 'safety')) await queuePush([alertUserId], kind, 0, '/');
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
@@ -2871,6 +2876,19 @@ export async function alertMissedBackup(now = Date.now()) {
     if (!admins.length) return false; // an admin added later today still gets the day's alert
     try { await limit(alertKey, 1, DAY); } catch { return false; }
     await queuePush(admins, 'attention', 0, '/admin');
+    return true;
+  }));
+  if (sent) await flushPush();
+  return sent;
+}
+/** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
+export async function remindOpenIncidents(now = Date.now()) {
+  const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
+  if (!await one(due, now - DAY, now - 15 * 60_000)) return false; // no write lock on a quiet minute
+  const sent = await persistence.atomic({ purpose: 'safety_reminder' }, () => emailTransaction(async () => {
+    if (!await one(due, now - DAY, now - 15 * 60_000)) return false;
+    try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); } catch { return false; }
+    await queuePush(await adminIds(), 'safety', 0, '/admin/orders');
     return true;
   }));
   if (sent) await flushPush();
@@ -7002,6 +7020,7 @@ if (import.meta.main) {
     const port = Number(process.env.PORT ?? 4000);
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
+    scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
     scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
     scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute
