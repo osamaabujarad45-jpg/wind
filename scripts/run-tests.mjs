@@ -196,6 +196,7 @@ const suites = [
   "google-map-web-framing.test.mjs",
   "url-decoder.test.mjs",
   "background-registration.test.mjs",
+  "driver-foreground-gps.test.mjs",
   "phone-test.test.mjs",
   "phone-test-build.test.mjs",
   "phone-evidence.test.mjs",

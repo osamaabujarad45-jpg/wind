@@ -79,6 +79,7 @@ try {
   const startsBeforeMissingFlag=native.starts.length,readsBeforeMissingFlag=native.statusReads??0;
   await location.startBackgroundLocation(2,6);
   assert.equal(native.starts.length,startsBeforeMissingFlag+1,'a missing capability flag keeps background tracking enabled');
+  await location.backgroundLocationState();
   assert.ok((native.statusReads??0)>readsBeforeMissingFlag,'enabled builds may inspect task registration');
   await location.stopBackgroundLocation();
   native.backgroundEnabled=false;native.registered=false;native.foreground=false;native.store.set('token','standard-driver');
@@ -121,9 +122,9 @@ try {
   now-=60_000;
   assert.equal(await location.backgroundLocationState(),'starting','A clock rewind cannot make an old receipt look current');
   now+=90_000;
-  let release; native.blockStart=new Promise(resolve=>{release=resolve;});
+  const startsBeforeBlocked=native.starts.length;let release; native.blockStart=new Promise(resolve=>{release=resolve;});
   const starting=location.startBackgroundLocation(2,3);
-  while(native.starts.length<5) await new Promise(resolve=>setImmediate(resolve));
+  while(native.starts.length===startsBeforeBlocked) await new Promise(resolve=>setImmediate(resolve));
   const stopping=location.stopBackgroundLocation();
   requests=0; globalThis.fetch=async()=>{requests++;return new Response(JSON.stringify({accepted:true}));};
   const callback=native.task({data:{locations:[{...fix,timestamp:now}]}});
