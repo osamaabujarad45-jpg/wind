@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const page = read('../public/map.html'), book = read('../src/app/book.tsx'), copy = read('../src/copy.ts');
+const page = read('../public/map.html'), book = read('../src/app/book.tsx'), ar = read('../src/copy-ar.ts'), copy = ar + read('../src/copy-en.ts');
 const segment = (from, to) => {
   const start = page.indexOf(from), end = page.indexOf(to, start + from.length);
   assert.ok(start >= 0 && end > start, `${from} must be present`);
@@ -106,7 +106,6 @@ assert.match(book, /const hasQuote = !pending && ready && available && routeChos
 assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
 assert.match(book, /const bookingSummary = [\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?holdReason[\s\S]*?header=\{sheetOpen \? null : bookingSummary\}\s*footer=\{<View testID="booking-action"[\s\S]*?title=\{requestTitle\}[\s\S]*?\{sheetOpen && bookingSummary\}/,
   'fare, cash terms, route and blocking reason scroll above a separate, pinned Request action');
-const ar = copy.slice(copy.indexOf('const ar = {'), copy.indexOf('const en: Copy = {'));
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/driver-map.tsx']) {
   assert.match(read(file), /side && \(rtl \? \{ left: SIDE_SHEET \} : \{ right: SIDE_SHEET \}\)/, `${file} reserves the sheet's actual side`);

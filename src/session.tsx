@@ -12,7 +12,7 @@ import { clearHomePlacesCache } from './home-places-cache';
 import { clearHomeDestination } from './personal-services';
 import { deadlineWake } from './deadline-wake';
 import { createDeadlineReconciler } from './deadline-recovery';
-import { copy } from './copy';
+import { copy, webLanguage, loadLanguage } from './copy';
 import { setAuthNotice, takeAuthNotice } from './phone/notice';
 import type { OfflineSummary } from './offline-summary';
 import { retryMapProviders } from './map-failures';
@@ -101,7 +101,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [market, setMarket] = useState<MarketPack>(() => activeMarket());
   const [paymentMethods, setPaymentMethods] = useState<MarketPaymentMethods>(() => resolveMarketPaymentRails(activeMarket()));
   const lastPaymentMethodsJson = useRef<string>(JSON.stringify(resolveMarketPaymentRails(activeMarket())));
-  const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
+  const [language, setLanguageState] = useState<Language>(webLanguage ?? (getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar'));
   useEffect(() => {
     let mounted = true;
     void storage.get('wind.lastEnabledServices').then(raw => {
@@ -396,7 +396,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const [token, saved, seen] = await Promise.all([
         storage.get('token').catch(() => null), storage.get('language').catch(() => null), storage.get('onboarded').catch(() => null),
       ]);
-      if (saved === 'ar' || saved === 'en') setLanguageState(saved);
+      if (!webLanguage && (saved === 'ar' || saved === 'en')) setLanguageState(saved);
       // No session on this device: no recovery record can exist, so no native deadline may outlive it (A14).
       if (!token && !phoneTest) await deadlineWake.clear().catch(() => {});
       // Anyone who ever signed in on this device has seen the app; only a fresh install gets the welcome slides.
@@ -541,9 +541,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setLanguage = useCallback((next: Language) => {
-    languageRef.current = next;
-    setLanguageState(next);
-    void storage.set('language', next).catch(() => {});
+    const apply = () => {
+      languageRef.current = next;
+      setLanguageState(next);
+      void storage.set('language', next).catch(() => {});
+    };
+    if (loadLanguage) void loadLanguage(next).then(apply).catch(() => { /* the web shell handles failed chunks */ });
+    else apply();
   }, []);
 
   const signIn = useCallback(async ({ token, ...data }: Me & { token: string }) => {

@@ -46,6 +46,8 @@ for (const redirect of redirects) {
 }
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === 'web' && moduleName === './copy-data.ts' && context.originModulePath === path.resolve(__dirname, 'src/copy.ts'))
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/copy-data.web.ts') };
   // Leave the native font and its matching glyph map together. Only the web build uses the subset.
   if (platform === 'web' && context.originModulePath.endsWith('Ionicons.js')) {
     if (moduleName === './vendor/react-native-vector-icons/Fonts/Ionicons.ttf')
