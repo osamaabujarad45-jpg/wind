@@ -12,7 +12,7 @@ process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride'; // offers are for rides and freight; Souq partner orders are parcels
 process.env.SOUQ_PARTNER_KEY = 'test-partner-key-that-is-at-least-32-characters';
 delete process.env.OSRM_URL; // no routing here: the straight-line estimate path
-const { shutdown, server, db, promote } = await import('../server/main.ts');
+const { persistence, shutdown, server, db, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -223,16 +223,31 @@ try {
   await call(`/orders/${promo.id}/offers/${sami.user.id}/accept`, {
     token: customer.token, body: { expectedPrice: cheapest }, expect: 409 });
 
-  // A direct captain accept and a customer offer accept still serialize to one winner.
-  const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, contact: otherRider.user.phone, quotedPrice: rec.price, requestId: randomUUID() } });
-  await call(`/jobs/${raceOrder.id}/offer`, { token: rami.token, body: { price: rec.price } });
-  const raceOffer = (await call(`/orders/${raceOrder.id}`, { token: otherRider.token })).offers.find(o => o.driverId === rami.user.id);
-  const [direct, customerAccept] = await Promise.all([
-    fetch(`${base}/jobs/${raceOrder.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rami.token}` }, body: '{}' }),
-    fetch(`${base}/orders/${raceOrder.id}/offers/${rami.user.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${otherRider.token}` },
-      body: JSON.stringify({ expectedPrice: rec.price, expectedRevision: raceOffer.revision }) }),
-  ]);
-  assert.deepEqual([direct.status, customerAccept.status].sort(), [200, 409]);
+  // A direct captain accept and a customer offer accept serialize to one assignment, whichever comes first. The captain has the job
+  // either way, so their reply is always the job; the customer's is refused when the captain's own accept came first.
+  const offered = rec.price + 1; // not the shown price, so the row says whose accept wrote it
+  for (const first of ['captain', 'customer', 'together']) {
+    const raceOrder = await call('/orders', { token: otherRider.token, body: { ...input, contact: otherRider.user.phone, quotedPrice: rec.price, requestId: randomUUID() } });
+    await call(`/jobs/${raceOrder.id}/offer`, { token: rami.token, body: { price: offered } });
+    const raceOffer = (await call(`/orders/${raceOrder.id}`, { token: otherRider.token })).offers.find(o => o.driverId === rami.user.id);
+    const post = (path, token, body) => fetch(`${base}${path}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) }).then(res => res.status);
+    const captainAccept = () => post(`/jobs/${raceOrder.id}/accept`, rami.token, {});
+    const customerAccept = () => post(`/orders/${raceOrder.id}/offers/${rami.user.id}/accept`, otherRider.token, { expectedPrice: offered, expectedRevision: raceOffer.revision });
+    let captain, customerStatus;
+    if (first === 'captain') { captain = await captainAccept(); customerStatus = await customerAccept(); }
+    else if (first === 'customer') { customerStatus = await customerAccept(); captain = await captainAccept(); }
+    else [captain, customerStatus] = await Promise.all([captainAccept(), customerAccept()]);
+    assert.equal(captain, 200, first);
+    if (first === 'together') assert.ok([200, 409].includes(customerStatus), String(customerStatus));
+    else assert.equal(customerStatus, first === 'customer' ? 200 : 409, first);
+    const won = await persistence.one('SELECT driver_id, price, commission, commission_rate, accepted_offer_revision FROM orders WHERE id = ?', raceOrder.id);
+    const price = customerStatus === 200 ? offered : rec.price;
+    assert.deepEqual({ ...won }, { driver_id: rami.user.id, price, commission: commissionOn(price, won.commission_rate), commission_rate: won.commission_rate,
+      accepted_offer_revision: customerStatus === 200 ? raceOffer.revision : null }, `${first}: one accept wrote the assignment`);
+    assert.ok(won.commission > 0);
+    await call(`/orders/${raceOrder.id}/cancel`, { token: otherRider.token, body: {} });
+  }
 
   // ---- the customer rates the driver and the price separately, once each ----
   promo = await advance(sami.token, promo);

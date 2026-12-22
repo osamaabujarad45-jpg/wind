@@ -215,7 +215,7 @@ process.env.WIND_ENABLED_SERVICES = 'parcel,shop';
 process.env.WIND_SHOP_TOWN = 'ramallah';
 process.env.WIND_ACCOUNT_PROFILES = '0';
 
-const { server, promote, shutdown } = await import('../server/main.ts');
+const { server, promote, persistence, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = () => `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(base);
@@ -355,6 +355,12 @@ try {
   });
   assert.equal(afterPartial.shop.state, 'preparing');
   assert.equal(afterPartial.shop.goodsAgorot, 1500 + 2400);
+  // The same line-by-line answer again (lost reply) reads back the order; a different one stays closed.
+  const partialAgain = (milk, oil, expect = 200) => call(`/orders/${afterPartial.id}/shop/consent`, { token: buyer.token, expect,
+    body: { changeId: paused.shop.change.id, decision: 'partial', lineDecisions: { [String(lineMilk1.id)]: milk, [String(lineOil1.id)]: oil } } });
+  assert.deepEqual((await partialAgain('approve', 'decline')).shop.lines, afterPartial.shop.lines);
+  assert.equal((await partialAgain('approve', 'approve', 409)).error, 'consent_closed');
+  assert.equal((await partialAgain('decline', 'decline', 409)).error, 'consent_closed');
   assert.equal(afterPartial.shop.lines.find(l => l.id === lineOil1.id).removed, true);
   assert.equal(afterPartial.shop.lines.find(l => l.substituteFor === lineMilk1.id).itemId, milkAlt.id);
 
@@ -381,6 +387,35 @@ try {
   });
   assert.equal(declinedAll.status, 'cancelled');
   assert.equal(declinedAll.shop.cancelReason, 'below_minimum');
+  // A partial answer that leaves too little also cancels, and its resend reads that back instead of "closed".
+  const small = await placeOrder([
+    { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' },
+    { itemId: oil.id, qtyMilli: 1000, policy: 'ask_first' },
+  ]);
+  const smallLine = id => small.shop.lines.find(l => l.itemId === id).id;
+  const smallPaused = await call(`/merchant/orders/${small.id}/changes/batch`, { token: owner.token, body: { changes: [
+    { lineId: smallLine(milk.id), substituteItemId: milkAlt.id, qtyMilli: 1000 },
+    { lineId: smallLine(oil.id), substituteItemId: oilAlt.id, qtyMilli: 1000 }] } });
+  for (let sent = 0; sent < 2; sent++) {
+    const ended = await call(`/orders/${small.id}/shop/consent`, { token: buyer.token, body: { changeId: smallPaused.shop.change.id, decision: 'partial',
+      lineDecisions: { [String(smallLine(milk.id))]: 'approve', [String(smallLine(oil.id))]: 'decline' } } });
+    assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
+  }
+  // The same for a full approval when the shop's minimum rose while the customer was deciding.
+  const raised = await placeOrder([
+    { itemId: bread.id, qtyMilli: 1000, policy: 'remove' },
+    { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' },
+  ]);
+  const raisedPaused = await call(`/merchant/orders/${raised.id}/lines/${raised.shop.lines.find(l => l.itemId === milk.id).id}`, { token: owner.token,
+    body: { substituteItemId: milkAlt.id, qtyMilli: 1000 } });
+  await persistence.run('UPDATE merchants SET min_order_agorot = 5000');
+  for (let sent = 0; sent < 2; sent++) {
+    const ended = await call(`/orders/${raised.id}/shop/consent`, { token: buyer.token, body: { changeId: raisedPaused.shop.change.id, decision: 'approve' } });
+    assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
+  }
+  await persistence.run('UPDATE merchants SET min_order_agorot = 3000');
+  for (const id of [small.id, raised.id])
+    assert.equal(Number((await persistence.one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CANCELLED'", id)).n), 1);
 
   // 5. Auto-apply batch when policies are 'similar' and combined total stays within cap (0 pause).
   const order3 = await placeOrder([

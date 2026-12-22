@@ -756,9 +756,25 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await audit(actor, r.id, 'SHOP_CHANGE_DECLINED', { changeId: c.id, status });
     await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
   }
+  /** The same answer sent again after a lost reply (declining every line is the same answer as declining the change). A different answer, or one that came after the time ran out, stays closed. */
+  async function sameConsent(orderId: number, c: Row, body: Row) {
+    if (body.extend === true || (c.status !== 'approved' && c.status !== 'declined')) return false;
+    if (body.decision === 'decline') return c.status === 'declined';
+    const partial = body.decision === 'partial';
+    if (!partial && body.decision !== 'approve') return false;
+    const wanted = Object.entries((partial && body.lineDecisions) || {}).filter(([, d]) => d === 'approve').map(([id]) => Number(id)).sort((a, b) => a - b);
+    if (partial && !wanted.length) return c.status === 'declined';
+    const saved = await db.all('SELECT detail FROM security_events WHERE order_id = ? AND action = ?', orderId, partial ? 'SHOP_CHANGE_PARTIAL' : 'SHOP_CHANGE_APPROVED');
+    return saved.some(row => {
+      const detail = typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail;
+      return Number(detail.changeId) === Number(c.id)
+        && (!partial || JSON.stringify([...detail.approvedIds].map(Number).sort((a, b) => a - b)) === JSON.stringify(wanted));
+    });
+  }
   route('POST', '/api/orders/:id/shop/consent', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const c = await db.one("SELECT * FROM shop_changes WHERE id = ? AND order_id = ?", Number(body.changeId), r.id) ?? fail(404, 'not_found');
+    if (await sameConsent(r.id, c, body)) return getOrder(r.id, user);
     if (c.status !== 'pending' || s.merchant_state !== 'awaiting_approval' || Number(c.expires_at) <= Date.now()) fail(409, 'consent_closed');
     if (body.extend === true) { // A11Y-08: one extension, announced on screen
       if (c.extended) fail(409, 'already_extended');
@@ -820,6 +836,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const goods = goodsOf(await linesOf(r.id));
       if (goods + fees > ceiling) fail(409, 'over_cash_ceiling');
       const paused = Math.max(0, now - Number(s.paused_at ?? now));
+      await audit(user.id, r.id, 'SHOP_CHANGE_PARTIAL', { changeId: c.id, approvedIds: resolved.approvedIds, declinedIds: resolved.declinedIds, goods });
       if (goods < Number(m.min_order_agorot) || goods === 0) {
         await snapshot(r.id, 'consent');
         await cancelWith(r, s, 'below_minimum', user.id);
@@ -831,7 +848,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
         dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
       await snapshot(r.id, 'consent');
       await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
-      await audit(user.id, r.id, 'SHOP_CHANGE_PARTIAL', { changeId: c.id, approvedIds: resolved.approvedIds, declinedIds: resolved.declinedIds, goods });
       await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
       return getOrder(r.id, user);
     }
@@ -856,6 +872,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (goods + fees > ceiling) fail(409, 'over_cash_ceiling');
     const m = (await db.one('SELECT min_order_agorot, owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!;
     const paused = Math.max(0, now - Number(s.paused_at ?? now));
+    await audit(user.id, r.id, 'SHOP_CHANGE_APPROVED', { changeId: c.id, goods });
     if (goods < Number(m.min_order_agorot) || goods === 0) {
       await snapshot(r.id, 'consent');
       await cancelWith(r, s, 'below_minimum', user.id);
@@ -867,7 +884,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
       dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
     await snapshot(r.id, 'consent');
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
-    await audit(user.id, r.id, 'SHOP_CHANGE_APPROVED', { changeId: c.id, goods });
     await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
     return getOrder(r.id, user);
   }));

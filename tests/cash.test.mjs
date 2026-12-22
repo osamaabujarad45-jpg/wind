@@ -102,6 +102,7 @@ try {
   assert.equal(new Set(taps.map(entry => entry.id)).size, 1);
   await call(`/driver/cash/${taps[0].id}/confirm`, { token: driver.token, body: { decision: 'dispute' } });
   await call(`/driver/cash/${wrong.id}/confirm`, { token: driver.token, body: { decision: 'dispute' } });
+  assert.equal((await call(`/driver/cash/${wrong.id}/confirm`, { token: driver.token, body: { decision: 'dispute' } })).status, 'disputed', 'a repeated dispute reads back');
   cash = await call('/driver/cash', { token: driver.token });
   assert.equal(cash.owedCents, commissionCents - 500); // disputed never counts
   assert.equal(cash.pendingCents, 0);
@@ -386,6 +387,22 @@ try {
   const waiting = await newOrder();
   const refused = await call(`/jobs/${waiting.id}/accept`, { token: other.token, body: {}, expect: 409 });
   assert.equal(refused.error, 'cash_cap_exceeded');
+  const second = await call('/auth/register', { body: { phone: '0599300029', name: 'Nour', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${second.user.id}/approve`, { token: admin.token, body: {} });
+  // The captain lost the reply to the accept and taps again: the job is still theirs, even at the cash limit, and nothing is counted twice.
+  // Two at once behave the same. Another captain still cannot take it.
+  for (const again of await Promise.all([1, 2].map(() => call(`/jobs/${held.id}/accept`, { token: other.token, body: {} }))))
+    assert.deepEqual([again.id, again.driverId, again.status, again.price], [held.id, other.user.id, 'assigned', held.price]);
+  assert.equal((await call('/driver/cash', { token: other.token })).exposureCents, startExposure + 735);
+  await call(`/jobs/${held.id}/accept`, { token: second.token, body: {}, expect: 404 });
+  const doubleTap = await newOrder();
+  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1000 } });
+  for (const taken of await Promise.all([1, 2].map(() => call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {} }))))
+    assert.equal(taken.driverId, second.user.id, 'a double tap on a new job takes it once and both replies say so');
+  await call(`/orders/${doubleTap.id}/release`, { token: second.token, body: {} });
+  await call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {}, expect: 404 });
+  await call(`/orders/${doubleTap.id}/cancel`, { token: customer.token, body: {} });
+  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } });
   assert.equal((await call(`/orders/${waiting.id}`, { token: customer.token })).status, 'searching', 'a refused accept leaves the job for others');
   held = await advance(other.token, await advance(other.token, held));
   held = await advance(other.token, held, { code: (await call(`/orders/${held.id}`, { token: customer.token })).handoverCode });

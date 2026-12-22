@@ -4481,6 +4481,10 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
   return { version: 1, jobs: result, nextCursor };
 });
 
+/** A captain who lost the reply to their own accept already has the job: the resend answers with it, never "another driver took it".
+ *  The fee saved by the first accept stands, even if the resend names another. */
+const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
+  && order.driverId === driverId && activeStatuses.includes(order.status);
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
@@ -4538,6 +4542,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
     await one('SELECT id FROM orders WHERE id = ? FOR UPDATE', Number(params[0]));
   }
   const order = (await getOrder(Number(params[0]), user));
+  if (alreadyAccepted(order, user.id, body)) { await persistence.exec('COMMIT'); return order; }
   // ponytail: one active job until inspected aggregate load/route policy supports batching.
   const carrying = (await activeLoad(user.id));
   const rate = await driverRate(user.id);
@@ -5675,8 +5680,13 @@ route('POST', '/api/driver/cash/:id/confirm', async ({ user, params, body }) => 
   if (!['confirm', 'dispute'].includes(body.decision)) fail(400, 'invalid_input');
   const entry = (await one("SELECT * FROM cash_entries WHERE id = ? AND driver_id = ? AND kind = 'remittance'", Number(params[0]), user.id)) ?? fail(404, 'not_found');
   await lockCashDriver(entry.driver_id);
-  if (!(await run("UPDATE cash_entries SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
-    body.decision === 'confirm' ? 'confirmed' : 'disputed', Date.now(), entry.id)).changes) fail(409, 'already_decided');
+  const decided = body.decision === 'confirm' ? 'confirmed' : 'disputed';
+  if (!(await run("UPDATE cash_entries SET status = ?, decided_at = ? WHERE id = ? AND status = 'pending'", decided, Date.now(), entry.id)).changes) {
+    // The same answer sent again after a lost reply reads back what was saved; it posts no journal and alerts nobody.
+    const saved = (await one('SELECT * FROM cash_entries WHERE id = ?', entry.id))!;
+    if (saved.status !== decided) fail(409, 'already_decided');
+    return cashEntry(saved);
+  }
   if (body.decision === 'dispute') await queuePush([entry.recorded_by], 'attention', 0, '/admin/cash'); // the admin who recorded it decides
   else await postCashJournal(entry.id); // T30: the confirmed handover settles in the same transaction
   return cashEntry((await one('SELECT * FROM cash_entries WHERE id = ?', entry.id))!);
@@ -6646,8 +6656,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // and admin assign do the same). The fence also refuses before eligibility.guard writes any reservation (review 19 Nov).
         // P63.3: allowLapsedSearching keeps hidden/wrong-vehicle rides 404 here (Sol R2-M1) while lapsed papers hit 409 in eligibility.guard below.
         const work = await getOrder(Number(driverWork[1]), user!, false, false, true);
-        if (driverWork[2] === 'accept') await guardRideAssignment(Number(driverWork[1]));
-        const legacyWork = driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined);
+        // The handler re-reads the order under its lock and answers; the assignment checks below are for a new job.
+        const resent = driverWork[2] === 'accept' && alreadyAccepted(work, user!.id, body);
+        if (driverWork[2] === 'accept' && !resent) await guardRideAssignment(Number(driverWork[1]));
+        const legacyWork = !resent && (driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined));
         if (legacyWork && await hasOpenDispatch(work.id)) fail(409, 'dispatch_offer_required');
         if (legacyWork && boundary) {
           // Lock the captain after the order and rider fence, before checking capacity or writing eligibility.

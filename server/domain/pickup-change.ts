@@ -62,6 +62,10 @@ export function registerPickupRoutes(route: Parameters<typeof registerDestinatio
       if (point.latitude === r.pickup_lat && point.longitude === r.pickup_lng && note === r.pickup_note) fail(400, 'pickup_unchanged');
       await safetyFree(id);
       const now = Date.now();
+      // The same request sent again after a lost reply is still the one waiting: keep it and do not ring the captain twice.
+      if (r.status === 'assigned' && await db.one(`SELECT 1 FROM pickup_changes WHERE order_id = ? AND state = 'pending' AND expires_at > ?
+        AND driver_id = ? AND original = ? AND pickup_lat = ? AND pickup_lng = ? AND pickup_note = ?`,
+        id, now, r.driver_id, pickupOriginal(r), point.latitude, point.longitude, note)) return getOrder(id, user);
       await db.run("UPDATE pickup_changes SET state = 'superseded', decided_at = ? WHERE order_id = ? AND state = 'pending'", now, id);
       if (r.status === 'assigned') {
         await db.run(`INSERT INTO pickup_changes (id, order_id, customer_id, driver_id, original, pickup_lat, pickup_lng,
