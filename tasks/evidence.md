@@ -787,3 +787,22 @@ Use the current physical CPH2127 identifier from `adb devices -l` for `OPPO_SERI
 - **Tests:** CI green on both, including PostgreSQL. Genuine cash and shop flows give no exceptions; every rule is broken in a copy of the database and caught on that order only.
 - **Live checks:** `check-deployment.mjs` 10/10, services active, three changed files identical to `master`, ledger unchanged, backup verified. The first version of the new report, run read-only on live data before the release: 3 captains, 0 exceptions.
 - **Known limits:** a merchant commission changed equally in both books, or a credit with both entries deleted, leaves nothing saved to compare with. Invitations stay closed.
+
+## Captain restart and lost replies · OPPO CPH2127 · 22 December 2026
+
+QA build of 1.1.19 against a test server, through a relay that cut chosen replies after the server had saved the change.
+
+| Step | Fault | Result |
+|---|---|---|
+| Arrived at pickup | App killed 1.5 s after the tap; the reply had already arrived | Reopened on the right step |
+| Parcel picked up | Reply cut twice | The app recovered by itself, with no error |
+| Handover, ₪20 | Reply cut twice, then the app killed | One completed order, ₪20 collected, one ₪3 commission, 0 exceptions in the shift report |
+
+- **Not covered:** accepting a job with its reply lost (no job was offered near the phone; `tests/cash.test.mjs` covers the server side), and a captain signed in on the published 1.1.19.
+- **Found and fixed in #361:** the pale flash and the cut address line. The phone caught one pale frame; later launches could not tell the old page from the new one, so the proof is the Chromium frame measurement. The address line is proven by a layout test, not yet seen on the phone.
+
+## Release `2ab332b0` · 22 December 2026, 20:06 UTC
+
+- **Scope:** PR #360 (cash report in the package) and PR #361 (map and sheet). No server code change; the APK stays 1.1.19 `vc78`.
+- **Tests:** CI green; full suite 290/292 on the sandbox (`audit-gate` and `azure-infra` fail only there).
+- **Live checks:** in `docs/operations/deploy.md`. Invitations stay closed.
