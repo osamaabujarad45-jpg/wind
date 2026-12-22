@@ -199,7 +199,8 @@ assert.ok(phoneQaScript.includes('await button(c.signUp).click()'), 'physical QA
 assert.ok(phoneQaScript.includes("getByRole('link', { name: c.backToSignIn, exact: true }).click()"), 'physical QA returns from registration through the sign-in link');
 assert.match(phoneQaScript, /getByTestId\('booking-action'\)\.getByRole\('button', .*c\.rideRequestCash\.split\('\{p\}'\).*disabled: false.*\.waitFor\(\)/, 'physical QA waits for the enabled cash request action in the booking footer');
 
-assert.ok(order.includes("{isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>"), 'the owner can reset a locked ride or parcel code from the order the Dashboard links to');
+assert.ok(order.includes("{order.proofLocked && (!isAdmin || canReopenProof) && <View"), 'an admin sees the lock only where the reset is offered');
+assert.ok(order.includes("{canReopenProof && <Card>") && order.includes("const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup'));"), 'the owner can reset a locked ride or parcel code from the order the Dashboard links to');
 assert.ok(scene.includes("...(night && { theme: 'night' as const })"), 'scene maps keep the Night theme');
 assert.ok(!scene.split('\n').some(line => line.includes('//') && line.indexOf('//') < line.indexOf('...(night')), 'the Night spread is code, not inside a comment');
 // 15. The captain board's Accept, Offer and Decline are single-flight; only the open job speaks its countdown.
