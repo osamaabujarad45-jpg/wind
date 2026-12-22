@@ -86,14 +86,20 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.equal(context.window.windBaseTile, false, 'a new camera cannot reuse the old tile success');
   assert.equal(context.window.windTileFailed, false, 'a new camera generation gets a fresh verdict');
   handlers.idle();
-  assert.equal(context.window.windTileFailed, true, 'a tile still missing after the move keeps failing capture readiness');
+  assert.deepEqual(refreshed[1], ['openmaptiles', '12/2446/1658'], 'the settled view asks at once; MapLibre skips a tile that left it');
+  handlers.idle();
+  assert.equal(context.window.windTileFailed, false, 'a tile that left the view stops counting');
+  lost(1658);
+  handlers.idle();
+  assert.equal(context.window.windTileFailed, true, 'a tile still missing in view keeps failing capture readiness');
+  assert.equal(refreshed.length, 2, 'the same view waits for the timer');
   online[0]();
-  assert.deepEqual(refreshed[1], ['openmaptiles', '12/2446/1658'], 'the network coming back asks at once');
+  assert.deepEqual(refreshed[2], ['openmaptiles', '12/2446/1658'], 'the network coming back asks at once');
   loaded(1658);
   assert.equal(context.window.windTileFailed, false, 'the drawn tile clears the failure');
   handlers.idle();
   lost(1658);
-  assert.equal(timers[2].wait, 2000, 'a later failure starts from the short wait');
+  assert.equal(timers.at(-1).wait, 2000, 'a later failure starts from the short wait');
   handlers.resize();
   assert.equal(context.window.windTileFailed, false, 'resize also starts a new tile verdict');
 }
