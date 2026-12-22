@@ -59,7 +59,7 @@ export function assertDamageCaught(dbPath, damages) {
     const db = new DatabaseSync(dbPath);
     db.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
     db.close();
-    const copy = new DatabaseSync(path);
+    const copy = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     for (const { name } of copy.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all()) copy.exec(`DROP TRIGGER "${name}"`); // the app itself refuses these edits
     assert.ok(copy.prepare(sql).run(orderId).changes > 0, `${rule}: nothing was damaged`);
     copy.close();

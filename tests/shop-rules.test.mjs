@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { evaluateChange, openAt } from '../server/domain/shop.ts';
 import { ownerMoneyForOrder } from '../server/domain/owner-money.ts';
-import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
+import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
 // ---- pure rules first ----
@@ -259,6 +259,15 @@ try {
     dropoffCity: 'tulkarm', dropoffPoint: home, dropoffNote: 'Gate', contact: '0599520003' } }, 409, 'shop_paused');
 
   assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+  const entry = (book, kind) => db.prepare('SELECT order_id AS id FROM shop_ledger WHERE book = ? AND kind = ? ORDER BY id LIMIT 1').get(book, kind).id;
+  const credited = entry('merchant', 'unsellable'), refunded = db.prepare("SELECT order_id AS id FROM shop_ledger WHERE kind = 'refund' ORDER BY id LIMIT 1").get().id;
+  assertDamageCaught(process.env.DB_PATH, [
+    ['shop_refund', refunded, "UPDATE shop_ledger SET amount_agorot = amount_agorot - 1 WHERE kind = 'refund' AND order_id = ?"],
+    ['shop_refund', refunded, "DELETE FROM shop_ledger WHERE kind = 'refund' AND order_id = ?"],
+    ['shop_unsellable', credited, "UPDATE shop_ledger SET amount_agorot = amount_agorot * 2 WHERE kind IN ('unsellable', 'opex_unsellable') AND order_id = ?"],
+    ['shop_trip_pay', entry('captain', 'trip_pay'), "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'captain' AND kind = 'trip_pay' AND order_id = ?"],
+    ['shop_order_missing', refunded, 'DELETE FROM shop_orders WHERE order_id = ?'],
+  ]);
 
   // ---- a shop whose owner is blocked or deleted is neither shown nor sold from ----
   db.prepare("UPDATE merchants SET status = 'active', licence_expires_at = ? WHERE id = ?").run(Date.now() + 86_400_000, merchant.id);

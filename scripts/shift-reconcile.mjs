@@ -7,6 +7,7 @@
 // no finished order disagrees with itself (`exceptions` names each order, the rule it breaks and both amounts),
 // stranded_sender_cash_cents == 0 (a return that RETURN_CASH settled is not stranded), and (when --drawer-delta-cents is provided) physical drawer matches expected delta.
 import { DatabaseSync } from 'node:sqlite';
+import { varianceAllowed } from '../src/model.ts';
 
 function parseArgs(argv) {
   const out = { db: process.env.DB_PATH || 'wind.db', from: 0, to: Date.now(), drawerDeltaCents: null, json: false };
@@ -146,11 +147,20 @@ function orderExceptions(db, hasShop, toMs) {
       (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_CASH' ORDER BY e.id DESC LIMIT 1) AS return_cash,
       (SELECT COALESCE(SUM(c.amount_cents), 0) FROM cash_entries c WHERE c.order_id = o.id AND c.driver_id = o.driver_id
         AND c.kind = 'adjustment' AND c.source IS NULL AND c.note = 'Sender fare held order ' || o.id) AS held_cents
-    FROM orders o WHERE o.driver_id IS NOT NULL AND o.status IN ('completed', 'returned') AND (o.completed_at IS NULL OR o.completed_at < ?)
+    FROM orders o WHERE ((o.driver_id IS NOT NULL AND o.status IN ('completed', 'returned')) OR (o.service = 'shop' AND o.status = 'cancelled'))
+      AND (o.completed_at IS NULL OR o.completed_at < ?)
     ORDER BY o.id`).all(toMs);
   const shopOf = hasShop && db.prepare('SELECT goods_agorot, delivery_fee_agorot, service_fee_agorot FROM shop_orders WHERE order_id = ?');
   const booksOf = hasShop && db.prepare('SELECT book, kind, SUM(amount_agorot) AS n FROM shop_ledger WHERE order_id = ? GROUP BY book, kind');
+  // What the office approved for each refund, and what each credited line cost, kept apart from the shop's books.
+  const refundsOf = hasShop && db.prepare(`SELECT CASE json_extract(detail, '$.payer') WHEN 'merchant' THEN 'merchant' ELSE 'wind' END AS book, SUM(json_extract(detail, '$.amount')) AS n
+    FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND' AND json_valid(detail) GROUP BY 1`);
+  const creditOf = hasShop && db.prepare(`SELECT COALESCE(SUM(COALESCE(final_agorot, estimate_agorot)), 0) AS n FROM shop_lines l WHERE order_id = ?
+    AND EXISTS (SELECT 1 FROM shop_ledger g WHERE g.business_ref IN ('shop-unsellable-m-' || l.order_id || '-' || l.id, 'shop-unsellable-w-' || l.order_id || '-' || l.id))`);
   const found = [];
+  if (hasShop) for (const row of db.prepare(`SELECT g.order_id, MAX(g.driver_id) AS driver_id, SUM(ABS(g.amount_agorot)) AS n FROM shop_ledger g
+      LEFT JOIN shop_orders s ON s.order_id = g.order_id WHERE g.order_id IS NOT NULL AND s.order_id IS NULL GROUP BY g.order_id`).all())
+    found.push({ orderId: row.order_id, driverId: row.driver_id, rule: 'shop_order_missing', expectedCents: 0, actualCents: Number(row.n) });
   for (const o of orders) {
     const check = (rule, expectedCents, actualCents) => {
       if (expectedCents !== actualCents) found.push({ orderId: o.id, driverId: o.driver_id, rule, expectedCents, actualCents });
@@ -158,13 +168,13 @@ function orderExceptions(db, hasShop, toMs) {
     const completed = o.status === 'completed';
     const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
     if (completed && o.commission_rate != null) check('commission', cents(Math.round(o.price * o.commission_rate * 100) / 100), cents(o.commission));
-    if (!completed && o.no_fare) check('return_commission', 0, cents(o.commission));
+    if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
     if (o.collected_cents != null) {
       const due = o.service !== 'shop' ? cents(o.price - (o.discount ?? 0))
         : shop ? Number(shop.goods_agorot ?? 0) + shop.delivery_fee_agorot + shop.service_fee_agorot : null;
       if (due !== null) check('door_expected', due, o.door_expected_cents);
-      // A difference at the door carries a typed reason, and an exact amount carries none.
-      if ((o.collected_cents === o.door_expected_cents) !== (o.variance_reason == null)) found.push({ orderId: o.id, driverId: o.driver_id,
+      // The same rule the app applies at the door: a difference carries a reason that fits it, and an exact amount carries none.
+      if (!varianceAllowed(o.collected_cents, o.door_expected_cents, o.variance_reason)) found.push({ orderId: o.id, driverId: o.driver_id,
         rule: 'door_reason', expectedCents: o.door_expected_cents, actualCents: o.collected_cents });
     }
     if (o.return_cash != null) {
@@ -178,6 +188,12 @@ function orderExceptions(db, hasShop, toMs) {
       const at = key => books.get(key) ?? 0;
       check('shop_commission', -at('merchant:commission'), at('wind:commission'));
       check('shop_goods', completed ? Number(shop.goods_agorot ?? 0) : 0, at('merchant:goods'));
+      const refunds = new Map(refundsOf.all(o.id).map(row => [row.book, Number(row.n)]));
+      for (const book of ['merchant', 'wind']) check('shop_refund', refunds.get(book) ?? 0, -at(`${book}:refund`));
+      const credit = Number(creditOf.get(o.id).n);
+      check('shop_unsellable', credit, at('merchant:unsellable'));
+      check('shop_unsellable', credit, -at('wind:opex_unsellable'));
+      check('shop_trip_pay', at('captain:trip_pay'), -at('wind:opex_trip'));
       if (completed) {
         check('shop_service_fee', shop.service_fee_agorot, at('wind:service_fee'));
         check('shop_door', Math.max(0, (o.collected_cents ?? 0) - shop.delivery_fee_agorot) - Number(shop.goods_agorot ?? 0) - shop.service_fee_agorot,
