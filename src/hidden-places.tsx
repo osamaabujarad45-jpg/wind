@@ -3,12 +3,12 @@ import { View } from 'react-native';
 import { AdminActions, AdminLine } from './admin-layout';
 import { api, useApi } from './api';
 import { isolate, ltr } from './model';
-import type { PlaceDetail } from './place-detail';
+import type { EnrichedMapHit } from './place-detail';
 import { Button, Card, confirm, Empty, ErrorText, Field, haptic, Loading, Section, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
 import { SkeletonList } from './wind-kit';
 
-type Hit = Pick<PlaceDetail, 'phone' | 'website' | 'hours' | 'placeKey'> & { name: string; detail: string; latitude: number; longitude: number; kind: string };
+type Hit = Pick<EnrichedMapHit, 'phone' | 'website' | 'hours' | 'placeKey'> & { name: string; detail: string; latitude: number; longitude: number; kind: string };
 type Hidden = { id: number; foldedName: string; latitude: number | null; longitude: number | null; scope: 'record' | 'phone' | 'website' | 'hours' | 'contacts' };
 
 /** Any public place, whoever mapped it: hide it from search and the map, or only its phone, website and hours, and show it again. */
@@ -60,7 +60,7 @@ export function HiddenPlaces() {
           <AdminActions>
             <Button title={c.placeShowAgain} label={`${c.placeShowAgain}: ${item.foldedName}`} size="sm" variant="outline" loading={busy === `show:${item.id}`} disabled={!!busy}
               onPress={() => void send(`show:${item.id}`, `/admin/place-withdrawals/${item.id}/restore`, { reason: c.placeShowReason })} />
-            {item.latitude !== null && <Button title={c.map} label={`${c.map}: ${item.foldedName}`} size="sm" variant="ghost" icon="map-outline"
+            {item.latitude !== null && <Button title={c.placeOnMap} label={`${c.placeOnMap}: ${item.foldedName}`} size="sm" variant="ghost" icon="map-outline"
               onPress={() => openLink(`https://www.openstreetmap.org/?mlat=${item.latitude}&mlon=${item.longitude}#map=18/${item.latitude}/${item.longitude}`)} />}
           </AdminActions>
         </AdminLine>)}

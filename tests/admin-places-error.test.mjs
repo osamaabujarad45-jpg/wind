@@ -16,19 +16,26 @@ function find(node, type) {
   }
 }
 
-function renderScreen(relPath, apiMap) {
+function all(node, type, out = []) {
+  if (Array.isArray(node)) node.forEach(n => all(n, type, out));
+  else if (node && typeof node === 'object') { if (node.type === type) out.push(node.props); all(node.props?.children, type, out); }
+  return out;
+}
+
+function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [], dir = '../../' } = {}) {
   const slots = [];
   let cursor = 0;
   const react = {
     useRef(value) { const i = cursor++; return slots[i] ??= { current: value }; },
     useState(value) {
       const i = cursor++;
-      if (!slots[i]) slots[i] = { value: typeof value === 'function' ? value() : value };
+      if (!slots[i]) slots[i] = { value: i in states ? states[i] : typeof value === 'function' ? value() : value };
       return [slots[i].value, next => { slots[i].value = typeof next === 'function' ? next(slots[i].value) : next; }];
     },
   };
   const modules = {
-    react,
+    react: { ...react, useEffect() {} },
+    './admin-layout': { AdminActions: 'AdminActions', AdminLine: 'AdminLine' },
     'react/jsx-runtime': {
       jsx: (type, props) => ({ type, props }),
       jsxs: (type, props) => ({ type, props }),
@@ -38,10 +45,11 @@ function renderScreen(relPath, apiMap) {
     'react-native': { View: 'View', ScrollView: 'ScrollView', Linking: { openURL: async () => {} } },
     '../../admin-layout': { AdminActions: 'AdminActions', AdminLine: 'AdminLine', useAdminColumns: () => false },
     '../../api': {
-      api: async () => ({}),
+      api: async (path, body) => { sent.push([path, body]); return {}; },
       useApi: path => apiMap[path] ?? { data: undefined, error: undefined, reload: async () => {} },
     },
     '../../model': model,
+    '../../hidden-places': { HiddenPlaces: 'HiddenPlaces' },
     '../../use-once': { useOnce: () => work => work() },
     '../../parts': { useFormat: () => ({ date: () => '2026-12-02' }) },
     '../../session': { useSession: () => ({ me: { capabilities: { enabledServices: ['parcel'] } } }) },
@@ -49,16 +57,19 @@ function renderScreen(relPath, apiMap) {
     '../../ui': {
       Button: 'Button', Card: 'Card', Choices: 'Choices', Empty: 'Empty', ErrorText: 'ErrorText', Header: 'Header',
       Loading: 'Loading', Row: 'Row', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
-      confirm() {},
+      Field: 'Field',
+      confirm: (_, yes) => yes(),
       haptic: { success() {}, error() {} },
       fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])),
       useCopy: () => ({
-        language: 'en', rtl: false,
+        language: 'en', rtl: false, openLink() {},
         money: n => `${n} ILS`,
         err: e => `ERR:${String(e)}`,
         c: {
           approvalsTitle: 'Approvals', approvalsAllPlans: 'All plans', approvalsNone: 'Nothing waiting',
           placeSuggestTitle: 'Places', placeSuggestPending: 'Pending', placeSuggestApproved: 'Published',
+          placeHidden: 'Hidden places', placeHiddenNone: 'No hidden places', placeHideNoMatch: 'No match', placeHideContact: 'Hide contact', placeShowAgain: 'Show again', placeOnMap: 'Map',
+          placeHideReason: 'Hidden by staff', placeShowReason: 'Shown again by staff', placeHiddenWhole: 'Whole', placeHiddenContact: 'Contact',
           placeSuggestReviewReason: 'Hidden', placeSuggestNonePublished: 'No published places', approve: 'Approve', hide: 'Hide', cancel: 'Cancel',
           pendingDrivers: 'Drivers', approvalsAllUsers: 'Users', approvalsMore: '+{n}',
           approvalConfirm: 'Approve {name}', subActivateReview: '{n} {p} {a}', subRejectReview: '{n} {p} {a}',
@@ -70,9 +81,10 @@ function renderScreen(relPath, apiMap) {
   const source = ts.transpileModule(readFileSync(new URL(`../src/${relPath}`, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const context = { exports: {}, require: name => modules[name] ?? require(name) };
+  // A component in src/ imports the same modules one level up.
+  const context = { exports: {}, setTimeout, clearTimeout, require: name => modules[name] ?? modules[name.replace(/^\.\//, dir)] ?? require(name) };
   runInNewContext(source, context, { filename: relPath });
-  return context.exports.default();
+  return context.exports[name]();
 }
 
 // 1. admin/approvals.tsx: failed place-suggestions fetch surfaces error and must NOT render "Nothing waiting".
@@ -115,6 +127,25 @@ function renderScreen(relPath, apiMap) {
     '/admin/place-suggestions?status=pending': { data: { suggestions: [] }, error: undefined, reload: async () => {} },
   });
   assert.equal(find(tree, 'Empty')?.title, 'Nothing waiting');
+}
+
+// 5. hidden-places.tsx: a failed list says so, an empty one says so, and each button sends what the server needs.
+{
+  const at = '/admin/place-withdrawals', open = (map, states) => { const sent = []; return { sent, tree: renderScreen('hidden-places.tsx', map, { name: 'HiddenPlaces', states, sent }) }; };
+  const ok = withdrawals => ({ data: { withdrawals }, reload: async () => {} });
+  const failed = open({ [at]: { error: 'network_failed', reload: async () => {} } }).tree;
+  assert.equal(find(failed, 'Loading')?.failed, true); assert.equal(find(failed, 'Empty'), undefined);
+  assert.equal(find(open({ [at]: ok([]) }).tree, 'Empty')?.title, 'No hidden places');
+
+  const hit = { name: 'Noor', detail: 'Tulkarm', latitude: 32.31, longitude: 35.02, kind: 'health', placeKey: 'osm:n12', phone: '09 267 0000' };
+  const search = '/places/suggest?lang=en&q=noor';
+  const { sent, tree } = open({ [search]: { data: { hits: [hit, { ...hit, name: 'Quiet', placeKey: 'osm:n13', phone: undefined }] }, reload: async () => {} },
+    [at]: ok([{ id: 7, foldedName: 'amal', latitude: 32.3, longitude: 35, scope: 'record' }]) }, { 1: 'noor', 2: 'noor' });
+  const buttons = all(tree, 'Button'), press = async label => { buttons.find(b => b.label === label).onPress(); await new Promise(done => setImmediate(done)); };
+  assert.ok(!buttons.some(b => b.label === 'Hide contact: Quiet'), 'no contact details, nothing to hide but the place');
+  await press('Hide: Noor'); await press('Hide contact: Noor'); await press('Show again: amal');
+  const target = { reason: 'Hidden by staff', targetKey: 'osm:n12', name: 'Noor', kind: 'health', latitude: 32.31, longitude: 35.02 };
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [[at, { scope: 'record', ...target }], [at, { scope: 'contacts', ...target }], [`${at}/7/restore`, { reason: 'Shown again by staff' }]]);
 }
 
 console.log('Admin places fetch error handling (approvals + places screens) passed');

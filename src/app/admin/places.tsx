@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { useOnce } from '../../use-once';
+import { HiddenPlaces } from '../../hidden-places';
 import { city, isolate, ltr, type CityId } from '../../model';
 import { Button, Card, Choices, confirm, Empty, ErrorText, Header, Loading, Row, Screen, Section, Txt, useCopy, haptic } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
@@ -13,8 +14,8 @@ export default function AdminPlaces() {
   const once = useOnce();
   const qm = rtl ? '\u061F' : '?';
   // Pending waits for a decision; Published can still be taken down (hide), so a wrong or abused place never stays public.
-  const [status, setStatus] = useState<'pending' | 'approved'>('pending');
-  const list = useApi<{ suggestions: Suggestion[] }>(`/admin/place-suggestions?status=${status}`, 30_000);
+  const [status, setStatus] = useState<'pending' | 'approved' | 'hidden'>('pending');
+  const list = useApi<{ suggestions: Suggestion[] }>(status === 'hidden' ? null : `/admin/place-suggestions?status=${status}`, 30_000);
   const [busy, setBusy] = useState<string | null>(null); // `${id}:${action}`, so only the tapped button spins
   const [failure, setFailure] = useState('');
   const reload = () => list.reload();
@@ -28,7 +29,8 @@ export default function AdminPlaces() {
   return <Screen onRefresh={reload}>
     <Header title={c.placeSuggestTitle} />
     <Choices tabs="underline" label={c.placeSuggestTitle} value={status} onChange={next => { setStatus(next); setFailure(''); }}
-      items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }]} />
+      items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }, { key: 'hidden', label: c.placeHidden }]} />
+    {status === 'hidden' ? <HiddenPlaces /> : <>
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
     {!list.data ? (list.error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : !suggestions.length ? <Empty icon="map-outline" title={status === 'pending' ? c.approvalsNone : c.placeSuggestNonePublished} /> : <View style={{ gap: 8 }}>
       <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
@@ -49,5 +51,6 @@ export default function AdminPlaces() {
         </Row>
       </Card>)}
     </View>}
+    </>}
   </Screen>;
 }
