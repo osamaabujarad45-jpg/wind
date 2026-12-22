@@ -145,7 +145,7 @@ export default function Receipt() {
         {role === 'driver' && <Row style={styles.sub}>
           <Txt>{c.youEarn}</Txt><Txt variant="title" style={{ color: palette.olive }}>{money(order.price - commission)}</Txt>
         </Row>}
-        {role === 'admin' && order.status !== 'cancelled' && order.commission != null && <Row style={styles.sub}>
+        {role === 'admin' && order.commission != null && <Row style={styles.sub}>
           <Txt>{c.commission}</Txt><Txt variant="title">{money(order.commission)}</Txt>
         </Row>}
       </View>

@@ -56,7 +56,8 @@ assert.ok(!earningsSource.includes('PlanCard') && !earningsSource.includes('c.pr
 assert.ok(earningsSource.includes('c.earningsAfterCut') && earningsSource.includes('c.earningsHandInOffice') && earningsSource.includes('c.earningsTipsNote'), 'D-Earnings renders Wind 15% hero, Hand in at Wind office, and tips note');
 assert.ok(earningsSource.includes('bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null'), 'D-Earnings never claims 15% when gross > 0 and commission <= 0');
 assert.ok(partsSource.includes("profile?.mode !== 'shop' && user.role === 'customer'"), 'D-Account hides month-plan card for drivers');
-assert.ok(!receiptSource.includes('proCommission') && !orderSource.includes('proCommission'), 'D-Receipt and order screen use flat cash commission');
+assert.ok(!receiptSource.includes('proCommission'), 'D-Receipt shows the commission the order was charged');
+assert.match(orderSource, /const rate = me\.plan === 'pro' \? me\.settings\.proCommission : me\.settings\.commission;/, 'a job opened from a notification promises the same earnings as the job board and the accept');
 assert.match(adminLayout, /name="subscriptions".*href: null/, 'A-Subscriptions tab hidden in admin layout');
 assert.ok(adminLayout.includes('(data?.pendingSubscriptions ?? 0)'), 'Approvals badge still counts legacy pending subscriptions while Approvals screen lists them');
 assert.ok(!adminMore.includes('/admin/subscriptions'), 'A-Subscriptions link dropped from admin More');

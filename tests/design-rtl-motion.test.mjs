@@ -393,10 +393,10 @@ assert.ok(
 const merchantCatalogueSource = fs.readFileSync(path.join(srcDir, 'app/merchant/catalogue.tsx'), 'utf8');
 assert.ok(
   merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
-  merchantCatalogueSource.includes('minHeight: sizes.touchMin') &&
+  merchantCatalogueSource.includes('minHeight: sizes.rowTall') &&
   merchantCatalogueSource.includes('space[2]') &&
   merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
-  'merchant/catalogue.tsx adopts SkeletonList, sizes.touchMin, space tokens, and error retry',
+  'merchant/catalogue.tsx adopts SkeletonList, tall rows for its pictures, space tokens, and error retry',
 );
 assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
 for (const [name, source] of [

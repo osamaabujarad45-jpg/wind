@@ -66,7 +66,7 @@ function harness(opts = {}) {
     'src/session.tsx': { useSession: () => ({ me: { user: { id: opts.userId ?? userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
-    'src/art.tsx': { Art: 'Art', ItemArt: 'ItemArt', lineArt: { ride: 'ride', send: 'send', shop: 'shop' } },
+    'src/art.tsx': { Art: 'Art' },
     'src/art-scene.tsx': { ArtScene: 'ArtScene', DoneArt: 'DoneArt' },
     'src/storage.ts': { storage: {
       get: async key => { if (readGate && key.startsWith('wind.homePlaces.')) await readGate; return saved.get(key) ?? null; },
@@ -80,6 +80,7 @@ function harness(opts = {}) {
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
+      lineArt: { ride: 'car', send: 'parcel', shop: 'basket' },
       Banner: ({ text, action, onAction }) => element('Banner', { text, action, onAction }),
       LiveStrip: 'LiveStrip',
       ServiceTiles: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
