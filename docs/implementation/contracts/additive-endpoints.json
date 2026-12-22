@@ -920,6 +920,15 @@
       "endpoints": [
         { "method": "GET", "path": "/api/corridors/reliability", "anonymousStatus": 200 }
       ]
+    },
+    {
+      "packet": "map-postcode",
+      "source": "server/domain/postcode.ts",
+      "registrar": "registerPostcodeRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/places/postcode", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/places/by-postcode", "anonymousStatus": 401 }
+      ]
     }
   ]
 }
