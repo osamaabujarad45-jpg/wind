@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { deliverDriverFix } from '../src/location-delivery.ts';
 const now = Date.now();
 const fix = { timestamp: now, coords: { latitude: 32, longitude: 35, heading: -1, accuracy: 8000 } };
@@ -105,3 +106,14 @@ for (const status of [401, 403, 409]) {
   await deliverDriverFix(fix, h.io, now); assert.equal(h.posts.length, 0, 'logout during secure-storage reads prevents upload');
 }
 console.log('PASS background location authority, freshness, stationary updates, expiry, retry and late callbacks');
+
+// The standard binary uses the foreground watcher, while the existing native task remains the captain path.
+const backgroundLocation = readFileSync(new URL('../src/background-location.ts', import.meta.url), 'utf8');
+const driverWork = readFileSync(new URL('../src/driver-work.tsx', import.meta.url), 'utf8');
+assert.match(backgroundLocation, /export function backgroundLocationEnabled\(\)[\s\S]*?return Constants\.expoConfig\?\.extra\?\.backgroundLocationEnabled !== false/, 'missing capability keeps the old background-enabled behavior');
+assert.match(backgroundLocation, /if \(!backgroundLocationEnabled\(\)\) \{ trackingEnabled = true; return; \}/, 'disabled builds skip startLocationUpdatesAsync');
+assert.match(driverWork, /!foreground\|\|!backgroundLocationEnabled\(\)\)return 'unavailable'/, 'disabled builds never request background permission');
+assert.match(driverWork, /Location\.watchPositionAsync\([\s\S]*?deliverForegroundDriverFix\(fix\)/, 'disabled builds deliver foreground fixes through the shared uploader');
+assert.match(driverWork, /subscription\?\.remove\(\)/, 'backgrounding removes the foreground watch');
+assert.match(driverWork, /void stopBackgroundLocation\(\)\.catch/, 'order and session changes revoke foreground tracking authority');
+console.log('PASS foreground fallback capability, watcher cleanup and shared delivery wiring');

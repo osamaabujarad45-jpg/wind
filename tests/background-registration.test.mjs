@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-const native = { store:new Map(), writes:[], registered:true, foreground:false, starts:[], stops:0, fail:false };
+const native = { store:new Map(), writes:[], registered:true, foreground:false, starts:[], stops:0, fail:false, backgroundEnabled:true };
 const originalFetch = globalThis.fetch;
 const originalNow = Date.now;
 let now=originalNow();Date.now=()=>now;
@@ -15,6 +15,7 @@ const modules = {
     export async function stopLocationUpdatesAsync(){n.stops++;n.registered=false;n.foreground=false;}`,
   'expo-task-manager': `export const isTaskDefined=()=>false;export function defineTask(name,task){globalThis.__windNative.task=task;}`,
   'expo-crypto': `let n=0;export const randomUUID=()=>\`synthetic-\${++n}\`;`,
+  'expo-constants': `export default {get expoConfig(){return {extra:{backgroundLocationEnabled:globalThis.__windNative.backgroundEnabled}}}};`,
   'expo-secure-store': `const n=globalThis.__windNative;export const AFTER_FIRST_UNLOCK=8;
     export const getItemAsync=async key=>n.store.get(key)??null;
     export const setItemAsync=async(key,value,options)=>{n.writes.push({key,options});n.store.set(key,value)};
@@ -74,6 +75,18 @@ try {
   assert.equal(native.store.get('wind.tracking'),context,'Reconciliation keeps the same assignment authority');
   await location.stopBackgroundLocation();
   assert.equal(native.foreground,false);assert.equal(native.store.has('wind.tracking'),false);
+  native.backgroundEnabled=false;native.registered=false;native.foreground=false;native.store.set('token','standard-driver');
+  const startsBeforeForegroundFallback=native.starts.length;
+  await location.startBackgroundLocation(2,7);
+  assert.equal(native.starts.length,startsBeforeForegroundFallback,'standard build never registers background updates');
+  let foregroundPosts=0,foregroundBody;
+  globalThis.fetch=async (_url,options)=>{foregroundPosts++;foregroundBody=JSON.parse(options.body);return new Response(JSON.stringify({accepted:true}));};
+  await location.deliverForegroundDriverFix({timestamp:Date.now(),coords:{latitude:32,longitude:35,accuracy:10}});
+  assert.equal(foregroundPosts,1,'foreground fallback reaches the server through the shared delivery path');
+  assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,7);
+  assert.equal(foregroundBody.latitude,32);
+  await location.stopBackgroundLocation();
+  native.backgroundEnabled=true;
   native.store.delete('token');await location.startBackgroundLocation(2,3);assert.equal(native.starts.length,2,'No session cannot restart location');
   native.store.set('token','next-driver');native.fail=true;
   await assert.rejects(location.startBackgroundLocation(2,3),/Native start failed/);

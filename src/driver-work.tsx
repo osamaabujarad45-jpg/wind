@@ -4,7 +4,7 @@ import * as Location from 'expo-location';
 import { api, ApiError, apiSessionRevision, errorCode } from './api';
 import { activeStatuses, type Order } from './model';
 import { useSession } from './session';
-import { activeGpsTestEnabled, backgroundLocationDiagnostics, backgroundLocationState, startBackgroundLocation, stopBackgroundLocation } from './background-location';
+import { activeGpsTestEnabled, backgroundLocationDiagnostics, backgroundLocationEnabled, backgroundLocationState, deliverForegroundDriverFix, startBackgroundLocation, stopBackgroundLocation } from './background-location';
 import { MIN_GAP, locationCadence, movingHeading, type TrackingReceipt } from './location-delivery';
 import { driverLocationDiagnostics, sameDiagnostics, type DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, subscribePresenceError, suspendPresence } from './driver-presence-runtime';
@@ -174,7 +174,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   }, [actor, foreground, permission, refreshServices, requestPermission]);
   // The caller must show its own explanation before invoking this optional OS prompt.
   const requestBackgroundPermission=useCallback(async()=>{
-    if(Platform.OS==='web'||actor===null||!foreground)return 'unavailable' as const;
+    if(Platform.OS==='web'||actor===null||!foreground||!backgroundLocationEnabled())return 'unavailable' as const;
     return requestBackgroundTracking({foreground:prepareTracking,current:Location.getBackgroundPermissionsAsync,
       request:Location.requestBackgroundPermissionsAsync,provider:Location.getProviderStatusAsync,services:Location.hasServicesEnabledAsync});
   },[actor,foreground,prepareTracking]);
@@ -418,6 +418,30 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     };
     if (activeGpsTestEnabled) void stopBackgroundLocation().catch(() => {});
+    if (!backgroundLocationEnabled()) {
+      let stopped = false, failed = false;
+      let subscription: Location.LocationSubscription | undefined;
+      const stop = () => { stopped = true; cancelled = true; subscription?.remove(); void stopBackgroundLocation().catch(() => {}); };
+      const setOff = () => {
+        if (stopped) return;
+        failed = true;
+        setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off'
+          ? previous : { actor, orderId: nativeOrderId, value: 'off', revision: lifecycle.revision, session: apiSessionRevision() });
+      };
+      void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
+        () => !stopped && !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision, language).then(async () => {
+        if (stopped || cancelled) return;
+        await status();
+        if (stopped || cancelled) return;
+        subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0 }, fix => {
+          if (stopped || cancelled) return;
+          void deliverForegroundDriverFix(fix).then(status).catch(setOff);
+        }, setOff);
+        if (stopped || cancelled) subscription.remove();
+      }).catch(setOff);
+      const timer = setInterval(() => { if (!failed) void status(); }, 3_000);
+      return () => { clearInterval(timer); stop(); };
+    }
     void Location.getBackgroundPermissionsAsync().then(p => {
       if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
     }).catch(() => {});

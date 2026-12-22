@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import Constants from 'expo-constants';
 import { API_URL } from './api';
 import { apiModeRevision } from './api-client.ts';
 import { deliverDriverFix, type ActiveGps, type TrackingContext, type TrackingReceipt } from './location-delivery';
@@ -16,6 +17,9 @@ const DEVICE = 'wind.active-gps.device';
 const CANDIDATE = 'wind.active-gps.candidate';
 const SEQUENCE = 'wind.active-gps.sequence';
 export const activeGpsTestEnabled = typeof __DEV__ !== 'undefined' && __DEV__ && process.env.EXPO_PUBLIC_TEST_ACTIVE_GPS === '1';
+export function backgroundLocationEnabled() {
+  return Constants.expoConfig?.extra?.backgroundLocationEnabled !== false;
+}
 const accessible = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
 // T39: the driver screen's 3 s tracking poll re-reads the same context/receipt records every tick. A short
 // per-key cache with write invalidation keeps that poll off SecureStore without weakening freshness: any
@@ -106,6 +110,9 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
     await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
     if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return;
+    // The standard binary has no background capability. Its foreground watcher uses this same
+    // authority envelope and delivery path, without requesting or registering a background task.
+    if (!backgroundLocationEnabled()) { trackingEnabled = true; return; }
     // Registration can survive process replacement while its Android foreground service does not.
     // Re-register from the foreground so Expo refreshes the consumer and restarts that service.
     try {
@@ -128,7 +135,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
 export async function backgroundLocationState(): Promise<'off' | 'starting' | 'sharing'> {
   if (!trackingEnabled) return 'off';
   const context = await read<TrackingContext>(CONTEXT);
-  if (!context || !await Location.hasStartedLocationUpdatesAsync(TASK)) return 'off';
+  if (!context || (backgroundLocationEnabled() && !await Location.hasStartedLocationUpdatesAsync(TASK))) return 'off';
   const receipt = await read<TrackingReceipt>(RECEIPT);
   const age=receipt ? Date.now()-receipt.lastSentAt : -1;
   return receipt?.id === context.id && !receipt.failed && age>=0 && age<60_000 ? 'sharing' : 'starting';
@@ -183,6 +190,10 @@ const deliveryIO = {
       } finally { clearTimeout(timer); }
     },
   } satisfies Parameters<typeof deliverDriverFix>[1];
+
+export function deliverForegroundDriverFix(fix: Location.LocationObject) {
+  return deliverDriverFix(fix, deliveryIO);
+}
 
 // Imported by index.js before Router, including when Expo starts JavaScript without mounting screens.
 if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TASK)) TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data, error }) => {
