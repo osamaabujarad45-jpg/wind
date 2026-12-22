@@ -185,7 +185,26 @@ try {
   // Pre-create ledger with permissive mode 0o644 to verify deleteAccount tightens it to 0o600 on POSIX.
   writeFileSync(ledgerPath, '', { mode: 0o644 });
 
+  db.prepare(`INSERT INTO push_outbox (dedup_key, user_id, transport, destination, kind, occurred_at, expires_at, status)
+    VALUES ('old-notice', ?, 'webpush', 'https://fcm.googleapis.com/fcm/send/their-phone', 'cash', 1, 2, 'delivered')`).run(customer.user.id);
+
   await call('/me/delete', { token: customer.token, body: { password: 'secret1' } });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_outbox WHERE user_id = ?').get(customer.user.id).n, 0, 'push addresses erased on deletion');
+
+  // A deleted captain's plate goes from the papers, and the next driver of that car can register it.
+  const papers = plate => ({ plate, vehicleClass: 'car', validUntil: Date.now() + 7 * 86_400_000, evidenceRef: 'DOC-P0F-1', reason: 'Papers checked at the office',
+    checks: ['driver_license', 'vehicle_registration', 'vehicle_inspection'].map(kind => ({ kind, outcome: 'approved', validFrom: Date.now() - 1000, expiresAt: Date.now() + 7 * 86_400_000 })) });
+  const captains = [];
+  for (const phone of ['0599560004', '0599560005']) {
+    const captain = await call('/auth/register', { body: { phone, name: 'Captain', password: 'secret1', role: 'driver', vehicle: 'car' } });
+    await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
+    captains.push(captain);
+  }
+  await call(`/admin/driver-docs/${captains[0].user.id}`, { token: admin.token, body: papers('P0F-CAR-1') });
+  await call(`/admin/driver-docs/${captains[1].user.id}`, { token: admin.token, body: papers('P0F-CAR-1'), expect: 409 });
+  await call('/me/delete', { token: captains[0].token, body: { password: 'secret1' } });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM driver_doc_vehicles WHERE plate = 'P0F-CAR-1'").get().n, 0, 'plate erased on deletion');
+  await call(`/admin/driver-docs/${captains[1].user.id}`, { token: admin.token, body: papers('P0F-CAR-1') });
 
   if (process.platform !== 'win32') {
     assert.equal(statSync(ledgerPath).mode & 0o777, 0o600, 'tombstone ledger tightened to 0600 even when pre-existing');
@@ -211,7 +230,7 @@ try {
   assert.equal(scrubbedSug.lng, 0, 'pending place_suggestion lng zeroed');
 
   const ledgerLines = readFileSync(ledgerPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(ledgerLines.length, 1);
+  assert.equal(ledgerLines.length, 2);
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');

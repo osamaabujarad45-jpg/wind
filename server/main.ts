@@ -2126,6 +2126,16 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await cashSettled(user.id));
     if ((await one(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, user.id, user.id)))
       fail(409, 'active_orders');
+    // A shop cannot answer orders or settle money once its owner is gone, so open orders and unpaid goods are finished first.
+    const ownedShop = await shopTables(persistence)
+      ? await one(`SELECT id FROM merchants WHERE owner_user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id) : null;
+    if (ownedShop) {
+      if (await one(`SELECT 1 FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql}) LIMIT 1`, ownedShop.id))
+        fail(409, 'active_orders');
+      if (Number((await one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND merchant_id = ?", ownedShop.id))!.n) > 0) fail(409, 'cash_outstanding'); // what Wind owes the shop; a debt to Wind stays in the ledger
+      // Customers keep the shop's name on their past orders. Its phone and licence go, and shopOwnerActive() hides it everywhere else.
+      await run("UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE id = ?", Date.now(), ownedShop.id);
+    }
     if (proof?.oid) await spendEntraProof(proof as EntraProof);
     (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
       approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
@@ -2158,6 +2168,13 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     await clearFirebaseReset(user.id);
     await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', user.id);
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id));
+    if (persistence.backend === 'sqlite') {
+      await run('DELETE FROM push_outbox WHERE user_id = ?', user.id); // each row holds a device's push address
+      // The papers log is append-only and names the vehicle by id, so the record stays and the plate goes. A plate belongs to one captain,
+      // so keeping it would also refuse the car's next driver.
+      await run(`UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended', updated_at = ?
+        WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)`, Date.now(), user.id);
+    }
     (await run('UPDATE referral_codes SET active = 0 WHERE user_id = ?', user.id)); // the code stops working and is never reissued
     (await run("UPDATE checkpoint_reports SET note = '' WHERE reporter_id = ?", user.id));
     (await run("UPDATE order_messages SET body = '—' WHERE sender_id = ?", user.id));

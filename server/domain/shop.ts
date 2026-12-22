@@ -163,6 +163,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!m || (m.status === 'pending' && !(setup && user.accountMode === 'shop'))) fail(403, 'not_merchant');
     return m!;
   };
+  // A shop whose owner is blocked or deleted cannot answer, so customers neither see it nor order from it.
+  const shopOwnerActive = "EXISTS (SELECT 1 FROM users owner WHERE owner.id = merchants.owner_user_id AND owner.status <> 'blocked')";
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
@@ -362,7 +364,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (city !== null && !isServiceCity(city)) fail(400, 'invalid_city');
     const pilot = town();
     const towns = serviceCities.filter(item => (!city || item.id === city) && (!pilot || item.id === pilot));
-    const rows = towns.length ? await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
+    const rows = towns.length ? await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
       AND city IN (${towns.map(() => '?').join(',')}) ORDER BY name LIMIT 200`, ...towns.map(item => item.id)) : [];
     const merchantIds = rows.map(m => Number(m.id));
     const hoursByMerchant = new Map<number, Row[]>();
@@ -390,7 +392,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('GET', '/api/shop/merchants/:id', async ({ user, params }) => {
     need(user, 'customer', 'admin'); await available();
-    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
+    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
     if (!isServiceCity(m.city)) fail(404, 'not_found');
     const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND available = 1 ORDER BY section, sort, id', m.id);
     return { merchant: await merchantView(m), items: items.map(itemView) };
@@ -610,7 +612,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     if (m.status !== 'active' && m.status !== 'paused') fail(404, 'not_found');
     if (!isServiceCity(m.city) || town() && m.city !== town()) fail(409, 'shop_town_closed'); // ONE-14 for the pilot: one town (D-2)
-    if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)) fail(409, 'shop_paused');
+    if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)
+      || !await db.one(`SELECT 1 FROM merchants WHERE id = ? AND ${shopOwnerActive}`, m.id)) fail(409, 'shop_paused');
     if (deps.profileModes && m.published_at == null) fail(409, 'shop_paused');
     if (!openAt(await hoursOf(m.id) as never, now, (await shopDay(db, Number(m.id))).daysOff)) fail(409, 'shop_closed');
     // One town per order: the captain drives inside it, which also keeps bicycles in their town (§2.3).
