@@ -58,11 +58,11 @@ async function mount(options = {}) {
     },
     './api': { api: async () => h.orders, ApiError: class extends Error {}, apiSessionRevision: () => 0, errorCode: () => 'server_error' },
     './model': { activeStatuses: ['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning'] },
-    './session': { useSession: () => ({ me: h.me, ready: true, locationCleanupRequired: false, language: 'ar' }) },
+    './session': { useSession: () => ({ me: h.me, ready: true, signingOut: !!h.signingOut, locationCleanupRequired: false, language: 'ar' }) },
     './background-location': {
       activeGpsTestEnabled: false, backgroundLocationEnabled: () => h.background,
-      deliverForegroundDriverFix: async () => { h.delivered++; if (h.deliveryFails) throw new Error('offline'); },
-      backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: async () => h.state,
+      deliverForegroundDriverFix: async () => { h.delivered++; },
+      backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: () => h.holdState ? h.holdState.promise : Promise.resolve(h.state),
       startBackgroundLocation: async (actor, orderId) => { h.starts.push([actor, orderId]); return h.armed; },
       stopBackgroundLocation: async () => { h.stops++; },
     },
@@ -115,6 +115,7 @@ test('an active order opens exactly one foreground watcher, and re-renders do no
 const exits = {
   'the app leaves the foreground': h => h.appState('background'),
   'the order finishes': h => { h.orders = []; return h.tick(10_000); },
+  'sign-out begins, while the account is still loaded': h => { h.signingOut = true; return h.settle(); },
   'the captain signs out': h => { h.me = null; return h.settle(); },
   'the captain switches to the personal profile': h => { h.me = { ...captain(9), accountProfile: { mode: 'personal' } }; return h.settle(); },
   'location services go off': async h => { h.services = false; h.orders = [job(1)]; await h.work.prepareTracking(); await h.settle(); },
@@ -126,6 +127,7 @@ for (const [name, leave] of Object.entries(exits)) test(`the watcher closes when
   assert.equal(h.watchers.length, 1);
   assert.equal(h.watchers[0].removed, 1);
   assert.ok(h.stops > stops, 'upload authority is withdrawn too');
+  assert.equal(h.starts.length, 1, 'and nothing starts it again');
   h.watchers[0].onFix(fix);
   assert.equal(h.delivered, 0, 'a late fix is not sent');
   assert.equal([...h.timers.values()].filter(t => t.ms === 3_000).length, 0, 'the status poll stops');
@@ -170,19 +172,30 @@ test('a refused or broken watcher reads off, withdraws authority, and a tap trie
   h.watchFails = false;
   assert.equal(await h.work.prepareTracking(), true); await h.settle();
   assert.equal(h.watchers.length, 2);
-  assert.equal(h.live(), 2, 'the refused watcher never handed over a subscription to close');
+  const stops = h.stops;
+  h.holdState = deferred(); await h.tick(3_000); // a status read is under way when the provider is lost
   h.watchers[1].onError('provider lost'); await h.settle();
   assert.equal(h.watchers[1].removed, 1);
+  assert.equal(h.stops, stops + 1);
   assert.equal(h.work.tracking, 'off');
-  await h.tick(3_000);
-  assert.equal(h.work.tracking, 'off', 'a late status read does not turn it back on');
+  h.holdState.resolve('sharing'); await h.settle();
+  assert.equal(h.work.tracking, 'off', 'the late answer does not turn it back on');
+  h.unmount();
+  assert.equal(h.watchers[1].removed, 1, 'closed once'); assert.equal(h.stops, stops + 1, 'withdrawn once');
 });
 
-test('a fix that could not be sent keeps the watcher; one refused by the server ends it', async () => {
-  const h = await mount({ deliveryFails: true });
+test('a tap while sharing works leaves the healthy watcher alone', async () => {
+  const h = await mount(), stops = h.stops;
+  assert.equal(await h.work.prepareTracking(), true); await h.settle();
+  assert.equal(h.watchers.length, 1); assert.equal(h.watchers[0].removed, 0); assert.equal(h.stops, stops);
+});
+
+// What a failed send and a refusal do to the authority itself is proved on the real module in background-registration.test.mjs.
+test('the watcher lives while the authority does, and ends when a send finds it gone', async () => {
+  const h = await mount();
   h.watchers[0].onFix(fix); await h.settle();
   assert.equal(h.live(), 1);
-  h.deliveryFails = false; h.state = 'off';
+  h.state = 'off';
   h.watchers[0].onFix(fix); await h.settle();
   assert.equal(h.delivered, 2);
   assert.equal(h.watchers[0].removed, 1);

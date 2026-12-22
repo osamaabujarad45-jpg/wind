@@ -99,6 +99,17 @@ try {
   assert.equal(foregroundPosts,1,'foreground fallback reaches the server through the shared delivery path');
   assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,7);
   assert.equal(foregroundBody.latitude,32);
+  const answer=async status=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response('{}',{status});};
+    await location.deliverForegroundDriverFix({timestamp:now,coords:{latitude:32,longitude:35,accuracy:10}});return location.backgroundLocationState();};
+  assert.equal(await answer(0),'starting','a send that never left keeps the authority');
+  assert.equal(await answer(503),'starting','so does a server fault');
+  assert.equal(await answer(403),'off','a refusal by the server ends it');
+  // One effect closes and the next opens in the same tick: the old stop must not take the new authority with it.
+  await location.startBackgroundLocation(2,7);
+  const closing=location.stopBackgroundLocation(),opening=location.startBackgroundLocation(2,8);
+  await closing;assert.equal(await opening,true);
+  assert.equal(await location.backgroundLocationState(),'starting');
+  assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,8);
   await location.stopBackgroundLocation();
   native.backgroundEnabled=true;
   native.store.delete('token');await location.startBackgroundLocation(2,3);assert.equal(native.starts.length,3,'No session cannot restart location');
@@ -122,6 +133,12 @@ try {
   now-=60_000;
   assert.equal(await location.backgroundLocationState(),'starting','A clock rewind cannot make an old receipt look current');
   now+=90_000;
+  // The captain leaves the app while a repeated start is under way: the start declines, the live background service stays.
+  const shared=await location.backgroundLocationState(),live=native.store.get('wind.tracking');
+  assert.equal(await location.startBackgroundLocation(2,3,undefined,()=>false),false);
+  let asked=0;assert.equal(await location.startBackgroundLocation(2,3,undefined,()=>++asked<2),false);
+  assert.notEqual(shared,'off');assert.equal(await location.backgroundLocationState(),shared,'a declined start does not end live tracking');
+  assert.equal(native.store.get('wind.tracking'),live);
   const startsBeforeBlocked=native.starts.length;let release; native.blockStart=new Promise(resolve=>{release=resolve;});
   const starting=location.startBackgroundLocation(2,3);
   while(native.starts.length===startsBeforeBlocked) await new Promise(resolve=>setImmediate(resolve));

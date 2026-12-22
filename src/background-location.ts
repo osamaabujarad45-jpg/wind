@@ -66,7 +66,9 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
   const modeRevision = apiModeRevision();
   return serial(async (): Promise<boolean> => {
     const token = await SecureStore.getItemAsync('token');
-    if (!token || generation !== authorityGeneration || !valid()) { trackingEnabled = false; return false; }
+    // A start the caller no longer wants only declines. Authority already granted stays until an explicit stop:
+    // the captain leaving the app mid-start must not end the background service carrying their job.
+    if (!token || generation !== authorityGeneration || !valid()) return false;
     // The single context envelope binds the existing session token to this assignment.
     const previous = await read<TrackingContext>(CONTEXT);
     let context: TrackingContext;
@@ -96,9 +98,9 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
           },
         });
       } catch (error) { await SecureStore.deleteItemAsync(CONTEXT); throw error; }
-      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
+      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
       const saved = await read<{ sessionId: string; seq: number }>(SEQUENCE);
-      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
+      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
       if (saved?.sessionId === activeGps.sessionId && Number.isSafeInteger(saved.seq)) activeGps.seq = Math.max(activeGps.seq, saved.seq);
       if (previous?.token === token && previous.activeGps?.sessionId === activeGps.sessionId)
         activeGps.seq = Math.max(activeGps.seq, previous.activeGps.seq);
@@ -110,7 +112,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
     await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
-    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) { trackingEnabled = false; return false; }
+    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return false;
     // The standard binary has no background capability. Its foreground watcher uses this same
     // authority envelope and delivery path, without requesting or registering a background task.
     if (!backgroundLocationEnabled()) { trackingEnabled = true; return true; }

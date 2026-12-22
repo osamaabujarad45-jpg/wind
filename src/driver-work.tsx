@@ -37,9 +37,10 @@ const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNu
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
-  const { me, ready, locationCleanupRequired, language } = useSession();
+  const { me, ready, signingOut, locationCleanupRequired, language } = useSession();
   const isCaptain = me?.user.role === 'driver' && (!me.accountProfile || me.accountProfile.mode === 'captain');
-  const actor = !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
+  // Signing out ends location first, before the server and push steps that can take seconds.
+  const actor = !signingOut && !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
   const actorRef = useRef(actor);
   useLayoutEffect(() => { actorRef.current = actor; }, [actor]);
   const mounted = useRef(true);
@@ -64,6 +65,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const [trackingResult, setTrackingResult] = useState<{ actor: number; orderId: number; value: Exclude<Tracking, 'idle'>;
     diagnostics?: DriverLocationDiagnostics; revision?: number; session?: number }>();
   const [trackingRetry, setTrackingRetry] = useState(0);
+  const watcherEnded = useRef(false); // the foreground watcher failed or was refused: only then does a tap start another
   const [presenceResult,setPresenceResult]=useState<{actor:number|null;revision:number;state:PresenceState|'permission_denied'}>();
   const [bgResult, setBgResult] = useState<{ actor: number | null; granted: boolean } | null>(null);
   const [presenceError,setPresenceError]=useState<string|ApiError>();
@@ -172,7 +174,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       enabled = await refreshServices();
     }
     const ready = current() && enabled;
-    if (ready) setTrackingRetry(value => value + 1);
+    if (ready && watcherEnded.current) { watcherEnded.current = false; setTrackingRetry(value => value + 1); }
     return ready;
   }, [actor, foreground, permission, refreshServices, requestPermission]);
   // The caller must show its own explanation before invoking this optional OS prompt.
@@ -422,19 +424,24 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     };
     if (activeGpsTestEnabled) void stopBackgroundLocation().catch(() => {});
     if (!backgroundLocationEnabled()) {
-      let stopped = false, failed = false;
+      let stopped = false;
+      watcherEnded.current = false;
       let subscription: Location.LocationSubscription | undefined;
       let timer: ReturnType<typeof setInterval> | undefined;
       const publishOff = () => setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off'
         ? previous : { actor, orderId: nativeOrderId, value: 'off', revision: lifecycle.revision, session: apiSessionRevision() });
+      const close = () => {
+        if (timer) clearInterval(timer);
+        subscription?.remove();
+        subscription = undefined;
+        void stopBackgroundLocation().catch(() => {});
+      };
       const setOff = () => {
         if (stopped) return;
         stopped = true;
         cancelled = true;
-        failed = true;
-        if (timer) clearInterval(timer);
-        subscription?.remove();
-        void stopBackgroundLocation().catch(() => {});
+        watcherEnded.current = true;
+        close();
         publishOff();
       };
       void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
@@ -443,17 +450,17 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         if (!armed) { setOff(); return; }
         await status();
         if (stopped || cancelled) return;
-        subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0, mayShowUserSettingsDialog: false }, fix => {
+        const opened = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0, mayShowUserSettingsDialog: false }, fix => {
           if (stopped || cancelled) return;
           void deliverForegroundDriverFix(fix).then(async () => {
             await status();
             if (!stopped && (await backgroundLocationState()) === 'off') setOff();
           }).catch(() => {});
         }, setOff);
-        if (stopped || cancelled) subscription.remove();
+        if (stopped || cancelled) opened.remove(); else subscription = opened;
       }).catch(setOff);
-      timer = setInterval(() => { if (!failed) void status(); }, 3_000);
-      return () => { cancelled = true; stopped = true; if (timer) clearInterval(timer); subscription?.remove(); void stopBackgroundLocation().catch(() => {}); };
+      timer = setInterval(() => { void status(); }, 3_000);
+      return () => { if (stopped) return; stopped = true; cancelled = true; close(); };
     }
     void Location.getBackgroundPermissionsAsync().then(p => {
       if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
@@ -466,8 +473,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     });
     const timer = setInterval(status, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language,
-    backgroundLocationEnabled() ? 0 : trackingRetry]);
+  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language, trackingRetry]);
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
