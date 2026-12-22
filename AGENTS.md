@@ -18,7 +18,23 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 6. **Stay within the approval.** Credentials/account access, new spending commitments or resources, a new production target, destructive data operations, a database-platform cutover and unrequested provider/feature activation still need the missing owner input or explicit authorization. Existing safety, compatibility, regional and feature gates remain binding. Continue independent work while a genuine input is missing; report the exact blocker instead of asking the owner to fix code, tests or tooling.
 7. **Report the result.** Record reviewer verdicts and scope, commit SHA/branch, checks and device/build identity, PR link when applicable, actual deployed revision or the reason deployment was not applicable/blocked, and the next concrete task from current project knowledge.
 
+## Subagent routes — owner instruction, 23 December 2026
+
+This is the current roster. It replaces the routes, models and failover order in the two sections below; their working discipline (task-matched effort, packed briefs, deadlines, checking each finding in code) still applies. The lead is Claude Opus 5.6.
+
+| Work | `delegate_task` target | Notes |
+| --- | --- | --- |
+| GPT 6.3 Astra: server, money, persistence, cross-file code and its review | `opencode`, `azure-astra/gpt-6.3-astra`, `agent: "build"`, `variant` `low` to `xhigh` by task | The Azure pool carries **one agent at a time**: more ended with "all pool backends failed" (23 Dec). The `critic` agent has no tools and cannot read files. |
+| Gemini 4 Neon or Helium: second review, design and copy, wide reading | the Antigravity instance with quota left, `thought_level` by task | Neon for code review, Helium for bounded work. |
+| Ember 1.1: read-only audits and narrow rechecks | `opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"` | Free. Give it a diff file and exact questions. |
+
+- Not allowed: SubQ, and restricted access modes (children run with full access).
+- Two approvals on authentication, money, persistence or deployment come from two different routes, neither of them the writer.
+- Use the pool efficiently: a brief names the commit, a patch file and numbered questions, so the agent does not search the repo again.
+
 ## Allowed subagents — owner rule, 13 December 2026 (updating 11 December 2026)
+
+> **Superseded for routes and models by the 23 December roster above.**
 
 This rule replaces every route list below, and older ones. Only these four subagent routes are allowed:
 
@@ -156,7 +172,7 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Agent recovery and provider failover (owner rule, 10 Nov 2026)
 
-> Failover moves only between the four routes in "Allowed subagents — owner rule, 13 December 2026 (updating 11 December 2026)".
+> Failover moves only between the routes in "Subagent routes — owner instruction, 23 December 2026".
 
 - Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Subagent models and effort" before dispatch; a one-shot deadline timer is not a poll loop.
 - On a stall, an error, a rate limit or a missed deadline, preserve the task ID, exact error and useful checkpoint, then cancel and move the brief to the next model on the list at once. Skip a model or pool whose quota is exhausted until its reported reset window (`resets_at` / `Retry-After`) — never let a worker sleep silently inside a long `Retry-After` loop; fail fast and advance down the ladder. A wait returning early does not by itself prove the child is stuck.
