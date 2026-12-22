@@ -11,6 +11,7 @@ const script = page.match(/<script type="module">([\s\S]*?)<\/script>/)[1].repla
 const scriptHash = createHash('sha256').update(script).digest('base64');
 assert.equal(page.match(/\bscript-src ([^;]+);/)?.[1], `'self' 'sha256-${scriptHash}'`,
   'the map permits same-origin scripts and only its exact inline module');
+assert.match(script, /map\.setStyle\([^\n]*transition: \{ duration: 0, delay: 0 \}/, 'the provider style must not fade from light under the dark app');
 const start = page.indexOf('<script type="module">') + '<script type="module">'.length;
 const parser = page.slice(start, page.indexOf('// The live camera:', start));
 const stop = page.slice(page.indexOf('function stopMarker('), page.indexOf('function noEntry('));
