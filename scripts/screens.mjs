@@ -171,10 +171,6 @@ await call(`/orders/${completed.id}/advance`, ahmad.token, {});
 await call(`/orders/${completed.id}/advance`, ahmad.token, {});
 await call(`/orders/${completed.id}/advance`, ahmad.token, { code: completed.handoverCode });
 await call(`/orders/${completed.id}/rate`, layla.token, { rating: 5 });
-// The app books on a quote; the owner's Dashboard judges the arrival against it.
-const { quoteId } = await call('/price', layla.token, { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', shared: false, option: 'medium', loadingHelp: false, detail: 'صندوق ملابس وهدية',
-  contact: layla.user.phone, pickupNote: 'محل الزهراء، شارع ركب', dropoffNote: 'دوار الشهداء، بجانب الصيدلية', pricing: 'smart' });
-db.prepare('UPDATE orders SET quote_id = ? WHERE id = ?').run(quoteId, completed.id);
 await call(`/jobs/${inTransit.id}/accept`, ahmad.token, {});
 await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
 await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});

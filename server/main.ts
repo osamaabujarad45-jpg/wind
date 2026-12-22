@@ -5738,7 +5738,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
         FROM orders o JOIN quotes q ON q.id = o.quote_id
         WHERE o.status = 'completed' AND o.shared = 0 AND o.completed_at >= ? AND o.picked_up_at IS NOT NULL AND o.completed_at >= o.picked_up_at
           AND o.dropoff_city = q.dropoff_city
-          AND (o.dropoff_lat IS NULL OR q.dropoff_lat IS NULL
+          AND ((o.dropoff_lat IS NULL AND q.dropoff_lat IS NULL)
             OR (ABS(o.dropoff_lat - q.dropoff_lat) < 0.002 AND ABS(o.dropoff_lng - q.dropoff_lng) < 0.002))`,
       new Date(start).setDate(start.getDate() - 16)))!; // start is 13 days back: 30 calendar days in all
       return { summaryRows, ownerTotals, recentRows, arrivalRow };
