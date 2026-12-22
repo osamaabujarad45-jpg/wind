@@ -25,9 +25,9 @@ SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-    const disabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('sw=off');
-    if (disabled) { void navigator.serviceWorker.getRegistration('/').then(registration => registration?.unregister()); return; }
-    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* offline shell is an enhancement, never a startup gate */ });
+    // Keep push registered when disabling the shell cache for troubleshooting.
+    const disabled = new URLSearchParams(window.location.search).get('sw') === 'off';
+    void navigator.serviceWorker.register(disabled ? '/sw.js?off' : '/sw.js', { scope: '/' }).catch(() => { /* offline shell is an enhancement, never a startup gate */ });
   }, []);
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
