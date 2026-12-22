@@ -407,8 +407,9 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
     } catch (e) { setExportError(err(e)); }
     finally { setExporting(false); }
   };
-  if (error) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
-  if (!data || !Array.isArray(data.lines) || !data.total) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
+  const hasData = !!data && Array.isArray(data.lines) && !!data.total;
+  if (error && !hasData) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></AdminLine>;
+  if (!hasData) return <AdminLine><Txt variant="h2" header>{c.ownerMoneyTitle}</Txt><Loading /></AdminLine>;
   const incomeMax = Math.max(1, ...data.lines.map(line => Math.abs(line.incomeMinor)));
   const lineLabel = (line: OwnerMoneyLine['line']) => line === 'ride' ? c.personalRide : line === 'shop' ? c.personalShop : c.personalSend;
   const periodItems = [
@@ -421,6 +422,7 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
       <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
       <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
     </Row>
+    {error ? <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></Row> : null}
     <ErrorText>{exportError}</ErrorText>
     <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod} items={periodItems}
       value={String(days) as '7' | '30' | '90'} onChange={value => onDays(Number(value) as 7 | 30 | 90)} />

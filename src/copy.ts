@@ -299,7 +299,7 @@ const ar = {
   trips: 'مهامي',
   earnings: 'أرباحي',
   cashTab: 'النقد',
-  ownerMoneyTitle: 'مال ويند حسب الخط',
+  ownerMoneyTitle: 'مال ويند حسب الخدمة',
   ownerMoneyPeriod: 'الفترة',
   ownerMoneyFinished: 'المنتهية',
   ownerMoneyValue: 'القيمة المحرّكة',

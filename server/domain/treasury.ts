@@ -172,16 +172,19 @@ export async function readTreasuryReport(
   });
 }
 
+/** Format an integer count for CSV without quoting or formula prefixes. */
+const csvIntegerCell = (value: number): string => Number.isFinite(value) ? String(Math.trunc(value)) : '0';
+
 export function formatTreasuryCsv(daily: readonly TreasuryDailyRow[]): string {
   const header = ['date_hebron', 'service', 'completed_orders', 'gmv_ils', 'commission_ils', 'promo_burn_ils', 'cm1_net_ils'].join(',');
   const lines = daily.map(row => [
     csvSafeCell(row.dateHebron),
     csvSafeCell(row.service),
-    csvSafeCell(row.completedOrders),
-    csvSafeCell(formatMinorIls(row.gmvMinor)),
-    csvSafeCell(formatMinorIls(row.commissionMinor)),
-    csvSafeCell(formatMinorIls(row.promoBurnMinor)),
-    csvSafeCell(formatMinorIls(row.cm1NetMinor)),
+    csvIntegerCell(row.completedOrders),
+    formatMinorIls(row.gmvMinor),
+    formatMinorIls(row.commissionMinor),
+    formatMinorIls(row.promoBurnMinor),
+    formatMinorIls(row.cm1NetMinor),
   ].join(','));
   return [header, ...lines].join('\n') + '\n';
 }
@@ -189,8 +192,8 @@ export function formatTreasuryCsv(daily: readonly TreasuryDailyRow[]): string {
 export function formatOwnerMoneyCsv(lines: readonly ReturnType<typeof aggregateOwnerLines>[number][]): string {
   const header = ['line', 'finished_orders', 'value_moved_ils', 'wind_income_ils', 'promo_burn_ils'].join(',');
   const rows = lines.map(line => [
-    csvSafeCell(line.line), csvSafeCell(line.finishedOrders), csvSafeCell(formatMinorIls(line.valueMovedMinor)),
-    csvSafeCell(formatMinorIls(line.incomeMinor)), csvSafeCell(formatMinorIls(line.promoBurnMinor)),
+    csvSafeCell(line.line), csvIntegerCell(line.finishedOrders), formatMinorIls(line.valueMovedMinor),
+    formatMinorIls(line.incomeMinor), formatMinorIls(line.promoBurnMinor),
   ].join(','));
   return [header, ...rows].join('\n') + '\n';
 }

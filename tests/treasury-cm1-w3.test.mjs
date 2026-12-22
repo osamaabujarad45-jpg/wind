@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { csvSafeCell, formatMinorIls, formatTreasuryCsv } from '../server/domain/treasury.ts';
+import { csvSafeCell, formatMinorIls, formatOwnerMoneyCsv, formatTreasuryCsv } from '../server/domain/treasury.ts';
 import { aggregateOwnerMoney, ownerMoneyForOrder, readOwnerMoneyRows, readOwnerMoneyTotals } from '../server/domain/owner-money.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -23,11 +23,17 @@ assert.equal(formatMinorIls(2450), '24.50');
 assert.equal(formatMinorIls(-305), '-3.05');
 assert.equal(formatMinorIls(50000), '500.00');
 
-// 3. CSV formatting structure.
+// 3. CSV formatting structure (numeric cells stay plain numbers, including negative losses, so spreadsheet SUM works).
 const csvText = formatTreasuryCsv([
   { dateHebron: '2026-12-20', service: 'parcel', completedOrders: 2, gmvMinor: 4800, commissionMinor: 720, promoBurnMinor: 500, cm1NetMinor: 220 },
+  { dateHebron: '2026-12-21', service: 'shop', completedOrders: 1, gmvMinor: 4000, commissionMinor: -200, promoBurnMinor: 100, cm1NetMinor: -300 },
 ]);
-assert.equal(csvText, 'date_hebron,service,completed_orders,gmv_ils,commission_ils,promo_burn_ils,cm1_net_ils\n2026-12-20,parcel,2,48.00,7.20,5.00,2.20\n');
+assert.equal(csvText, 'date_hebron,service,completed_orders,gmv_ils,commission_ils,promo_burn_ils,cm1_net_ils\n2026-12-20,parcel,2,48.00,7.20,5.00,2.20\n2026-12-21,shop,1,40.00,-2.00,1.00,-3.00\n');
+const ownerCsvText = formatOwnerMoneyCsv([
+  { line: 'ride', finishedOrders: 1, valueMovedMinor: 1800, incomeMinor: 1800, promoBurnMinor: 0 },
+  { line: 'shop', finishedOrders: 1, valueMovedMinor: 4000, incomeMinor: -200, promoBurnMinor: 0 },
+]);
+assert.equal(ownerCsvText, 'line,finished_orders,value_moved_ils,wind_income_ils,promo_burn_ils\nride,1,18.00,18.00,0.00\nshop,1,40.00,-2.00,0.00\n');
 
 // 3b. The shared contribution definition covers paid returns, no-fare returns, promos and shop reversals.
 const order = (service, status, price, commission, discount = 0) => ({ id: 1, service, status, price, commission, discount, settled_at: 1 });
@@ -145,7 +151,21 @@ try {
     detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
     VALUES(?,?,'ride',0,'ramallah','nablus','Center','Square','0599661101','Ride','private',0,40,0,6,'completed','4321',?,?,?,?)`)
     .run(customer.user.id, driverReg.user.id, recent, recent, recent, recent);
-  // SQL-aggregated dashboard totals must match JS row-level aggregation to the exact agora.
+  // Seed a completed shop order with net-negative Wind income (goods + service_fee + commission + door_short + refund + excluded opex/door_over).
+  const shopRow = db.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,
+    detail,option,loading_help,price,discount,commission,status,handover_code,created_at,updated_at,completed_at,assigned_at)
+    VALUES(?,?,'shop',0,'tulkarm','tulkarm','Shop','Door','0599661101','Order','standard',0,10,0,0,'completed','5678',?,?,?,?)`)
+    .run(customer.user.id, driverReg.user.id, recent, recent, recent, recent);
+  const shopOrderId = Number(shopRow.lastInsertRowid);
+  const insertLedger = db.prepare(`INSERT INTO shop_ledger(book,merchant_id,driver_id,order_id,kind,amount_agorot,note,reference,actor_id,business_ref,created_at) VALUES(?,NULL,?,?,?,?,?,?,?, ?,?)`);
+  insertLedger.run('merchant', driverReg.user.id, shopOrderId, 'goods', 3000, 'goods', null, admin.user.id, `goods-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'service_fee', 150, 'fee', null, admin.user.id, `fee-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'commission', 150, 'comm', null, admin.user.id, `comm-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'door_short', -300, 'short', null, admin.user.id, `short-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'refund', -200, 'wref', null, admin.user.id, `wref-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'door_over', 120, 'over', null, admin.user.id, `over-${shopOrderId}`, recent);
+  insertLedger.run('wind', driverReg.user.id, shopOrderId, 'opex_trip', -450, 'opex', null, admin.user.id, `opex-${shopOrderId}`, recent);
+  // SQL-aggregated dashboard totals must match JS row-level aggregation to the exact agora across parcel, ride, and shop ledger rows.
   const rowAgg = aggregateOwnerMoney(await readOwnerMoneyRows(persistence));
   const sqlTotals = await readOwnerMoneyTotals(persistence);
   assert.deepEqual(sqlTotals, {
@@ -160,12 +180,16 @@ try {
   assert.equal(byLine.days, 7);
   const rideLine = byLine.lines.find(l => l.line === 'ride');
   assert.deepEqual(rideLine, { line: 'ride', finishedOrders: 1, valueMovedMinor: 4000, incomeMinor: 600, promoBurnMinor: 0 });
+  const shopLine = byLine.lines.find(l => l.line === 'shop');
+  assert.deepEqual(shopLine, { line: 'shop', finishedOrders: 1, valueMovedMinor: 3950, incomeMinor: -200, promoBurnMinor: 0 });
   assert.equal(byLine.total.finishedOrders, byLine.lines.reduce((sum, l) => sum + l.finishedOrders, 0));
   const lineExport = await call('/admin/owner-money/export?days=7', { token: admin.token });
   assert.equal(lineExport.contentType, 'text/csv; charset=utf-8');
   assert.match(lineExport.filename, /^wind-owner-money-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
   assert.match(lineExport.csv, /^line,finished_orders,value_moved_ils,wind_income_ils,promo_burn_ils\n/);
   assert.match(lineExport.csv, /ride,1,40\.00,6\.00,0\.00/);
+  assert.match(lineExport.csv, /shop,1,39\.50,-2\.00,0\.00/);
+  assert.ok(!lineExport.csv.includes("'-2.00"), 'negative numeric amounts export as numbers, not apostrophe-prefixed text');
   assert.ok(!lineExport.csv.includes('0599661101'), 'owner-money CSV export contains zero phone numbers / PII');
 } finally {
   await shutdown();
