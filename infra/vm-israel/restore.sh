@@ -295,6 +295,11 @@ if ! grep -q deletion_replay /opt/windapi/server/main.ts; then
   say "this API release does not replay deletions; erase accounts deleted after the backup by hand"
   RECONCILE=1
 fi
+# Without the ledger the replay has nothing to go by. It is missing on a new disk, or before the first deletion.
+if [ ! -s "$DATA/deletions.jsonl" ]; then
+  say "no deletion ledger at $DATA/deletions.jsonl; erase accounts deleted after the backup by hand"
+  RECONCILE=1
+fi
 # Before anything moves: from now on the API never starts on a fresh empty file (Sonnet M2).
 as_wind touch -- "$DATA/.wind-db-expected"; sync
 PHASE=swapped # from the first move on, recovery puts the previous files back

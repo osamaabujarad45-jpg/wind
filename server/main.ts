@@ -80,7 +80,7 @@ import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } f
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress } from 'node:zlib';
@@ -2199,41 +2199,68 @@ async function eraseAccount(userId: number, phone: unknown, actorId: number | nu
 // and only this file says who had left.
 const deletionLedger = process.env.WIND_DELETION_LEDGER_PATH?.trim()
   || (production && persistence.backend === 'sqlite' ? resolve(dirname(process.env.DB_PATH!), 'deletions.jsonl') : null);
-function recordDeletion(userId: number, reason: 'admin' | 'self' | 'recorded_later') {
+type DeletionEntry = { userId: number; createdAt: number; reason: 'admin' | 'self' | 'recorded_later' | 'not_deleted' };
+function recordDeletion(entry: DeletionEntry) {
   if (!deletionLedger) return;
   const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, 0o600);
   try {
-    if (process.platform !== 'win32') fchmodSync(fd, 0o600);
-    writeSync(fd, `\n${JSON.stringify({ schemaVersion: 1, userId, deletedAt: Date.now(), reason })}`, undefined, 'utf8'); // a line cut short by a crash cannot swallow this one
+    if (process.platform !== 'win32') {
+      fchmodSync(fd, 0o600);
+      if (process.getuid?.() === 0) { // an operator's command run as root must not lock the service out of the file
+        const folder = statSync(dirname(deletionLedger));
+        fchownSync(fd, folder.uid, folder.gid);
+      }
+    }
+    writeSync(fd, `\n${JSON.stringify({ schemaVersion: 2, ...entry, deletedAt: Date.now() })}`, undefined, 'utf8'); // a line cut short by a crash cannot swallow this one
     fsyncSync(fd);
   } finally { closeSync(fd); }
+}
+/** Who left, by id and sign-up time: after an older backup is restored the same id can belong to someone else. The last line for an account wins. */
+function readDeletions() {
+  const left = new Map<string, boolean>();
+  if (existsSync(deletionLedger!)) for (const line of readFileSync(deletionLedger!, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const { userId, createdAt, reason } = JSON.parse(line);
+      if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
+      left.set(`${userId}:${createdAt}`, reason !== 'not_deleted');
+    } catch { console.error('Wind API: skipped an unreadable line in the deletion ledger'); }
+  }
+  return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
 }
 /** Runs before the server listens. restore.sh leaves a deletion_replay table in the copy it installs; every account the ledger names is
  *  then erased again and the table goes, in one transaction. Accounts deleted before the ledger existed are added to it. */
 export async function replayDeletions() {
   if (persistence.backend !== 'sqlite' || !deletionLedger) return 0;
-  const entries: { userId: number; deletedAt: number }[] = [];
-  if (existsSync(deletionLedger)) for (const line of readFileSync(deletionLedger, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const { userId, deletedAt } = JSON.parse(line);
-      if (Number.isSafeInteger(userId) && Number.isSafeInteger(deletedAt)) entries.push({ userId, deletedAt });
-    } catch { console.error('Wind API: skipped an unreadable line in the deletion ledger'); } // a crash mid-write: that deletion never committed
-  }
-  // Ids are handed out again after an older backup is restored: an account opened after the deletion belongs to someone else.
-  const left = (user: Row) => entries.some(e => e.userId === user.id && e.deletedAt >= Number(user.created_at));
+  const restored = !!await one("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deletion_replay'");
   let erased = 0;
-  if (await one("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deletion_replay'")) await emailTransaction(async () => {
-    for (const user of await all('SELECT id, phone, created_at FROM users')) if (left(user)) {
-      await eraseAccount(Number(user.id), user.phone, null);
-      if (!String(user.phone).startsWith('deleted-')) erased++;
+  try {
+    const left = readDeletions();
+    if (restored) await emailTransaction(async () => {
+      for (const user of await all('SELECT id, phone, created_at FROM users')) if (left(user)) {
+        const id = Number(user.id);
+        // The backup can predate the end of a job. Its other party is still a customer or captain, so support has to finish it.
+        const open = await all(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, id, id);
+        if (open.length) console.error(`Wind API: orders ${open.map(o => o.id).join(', ')} are open for an account that was deleted later; support must close them`);
+        await eraseAccount(id, user.phone, null);
+        if (!String(user.phone).startsWith('deleted-')) erased++;
+      }
+      await run('DROP TABLE deletion_replay');
+    });
+    for (const user of await all('SELECT id, phone, created_at FROM users')) {
+      const gone = String(user.phone).startsWith('deleted-');
+      if (gone && !left(user)) recordDeletion({ userId: Number(user.id), createdAt: Number(user.created_at), reason: 'recorded_later' });
+      // Never erased here: this is a crash between the ledger and the commit, or a database put back without restore.sh. Someone has to look.
+      if (!gone && left(user)) console.error(`Wind API: account ${user.id} is in the deletion ledger but still open; check whether its deletion finished`);
     }
-    await run('DROP TABLE deletion_replay');
-  });
-  for (const user of await all("SELECT id, created_at FROM users WHERE phone LIKE 'deleted-%'")) if (!left(user)) recordDeletion(Number(user.id), 'recorded_later');
+  } catch (error) {
+    if (restored) throw error; // never open a restored backup with deleted accounts in it
+    logServerError('deletion_ledger_failed', error); // an ordinary start goes on; deletions themselves fail until the file can be written
+  }
   return erased;
 }
 async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
+  let recorded: DeletionEntry | undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     await phoneIdentity.serialize();
@@ -2264,10 +2291,12 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       actorId, JSON.stringify({ targetId: user.id }), Date.now()));
     // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
     // and enforce 0600 permissions even when the ledger file already exists.
-    recordDeletion(user.id, actorId !== null && actorId !== user.id ? 'admin' : 'self');
+    recorded = { userId: user.id, createdAt: Number(current!.created_at), reason: actorId !== null && actorId !== user.id ? 'admin' : 'self' };
+    recordDeletion(recorded);
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
+    if (recorded) try { recordDeletion({ ...recorded, reason: 'not_deleted' }); } catch (e) { logServerError('deletion_ledger_failed', e); } // the account stays open
     throw error;
   }
   return { ok: true };

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -236,7 +236,8 @@ try {
   assert.equal(ledgerLines.length, 2);
 
   // A backup from before the deletions brings everything back. restore.sh marks the copy, and the API erases again before it listens.
-  const copy = join(dir, 'before-deletion.db');
+  const data = join(dir, 'restored'); mkdirSync(data);
+  const copy = join(data, 'wind.db');
   db.exec(`VACUUM INTO '${copy.replaceAll("'", "''")}'`);
   const old = new DatabaseSync(copy);
   old.prepare("UPDATE users SET phone = ?, status = 'active' WHERE id = ?").run('0599560002', customer.user.id);
@@ -249,14 +250,19 @@ try {
   // An account deleted by a release that kept no ledger.
   old.prepare("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES (900, 'deleted-900', '—', '', 'customer', 'blocked', 1)").run();
   old.close();
-  // The ledger also holds an old deletion whose id now belongs to someone who joined later, and a line a crash cut short.
-  appendFileSync(ledgerPath, `\n${JSON.stringify({ schemaVersion: 1, userId: other.user.id, deletedAt: 1, reason: 'self' })}\n{"schemaVersion":1,"us`);
+  // The ledger also holds deletions by other people who had a living customer's id, before and after them, and a line a crash cut short.
+  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}\n{"schemaVersion":2,"us`);
+  // From here the API finds the ledger where production keeps it: beside the database.
+  const liveLedger = join(data, 'deletions.jsonl');
+  copyFileSync(ledgerPath, liveLedger);
   const restore = read('../infra/vm-israel/restore.sh');
   const emailJs = /EMAIL_RECORDS_JS='([\s\S]*?)'\n/.exec(restore)[1];
   const staging = /STAGED=\$\([^\n]*-e "\n([\s\S]*?)\n" 8<&-\)/.exec(restore)[1].replaceAll('\\"', '"').replace('$EMAIL_RECORDS_JS', () => emailJs);
   execFileSync(process.execPath, ['-e', staging], { env: { ...process.env, DB: copy, EXPECTED_SCHEMA: '3' } });
   const boot = () => new Promise((done, fail) => {
-    const api = spawn(process.execPath, ['server/main.ts'], { cwd: new URL('../', import.meta.url), env: { ...process.env, DB_PATH: copy, PORT: '0', HOST: '127.0.0.1' } });
+    const api = spawn(process.execPath, ['server/main.ts'], { cwd: new URL('../', import.meta.url), env: { PATH: process.env.PATH, HOME: process.env.HOME,
+      NODE_ENV: 'production', DB_PATH: copy, PORT: '0', HOST: '127.0.0.1', TZ: 'Asia/Hebron', WIND_ENABLED_SERVICES: 'parcel', WIND_DRIVER_PRESENCE: 'off',
+      WIND_IDENTITY_MODE: 'self-service', SUPPORT_CONTACT: '+972597127547', WIND_TRUST_PROXY: '1', WIND_PUSH_SUBJECT: 'https://wind.example.invalid' } });
     let out = '';
     const timer = setTimeout(() => { api.kill('SIGKILL'); fail(Error(`API did not start: ${out}`)); }, 40_000);
     const seen = chunk => { out += chunk; if (out.includes('Wind API on')) api.kill('SIGTERM'); };
@@ -275,10 +281,26 @@ try {
   assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM push_outbox').get().n, 0);
   assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 0);
   restored.close();
-  const recorded = () => readFileSync(ledgerPath, 'utf8').split('\n').filter(line => line.includes('"userId":900')).map(line => JSON.parse(line).reason);
+  const recorded = () => readFileSync(liveLedger, 'utf8').split('\n').filter(line => line.includes('"userId":900')).map(line => JSON.parse(line).reason);
   assert.deepEqual(recorded(), ['recorded_later']);
   assert.doesNotMatch(await boot(), /erased again/, 'an ordinary start replays nothing');
   assert.deepEqual(recorded(), ['recorded_later'], 'and records nothing twice');
+  // An unreadable ledger never stops an ordinary start, and always stops a restored one.
+  rmSync(liveLedger); mkdirSync(liveLedger);
+  await boot();
+  const marked = new DatabaseSync(copy);
+  marked.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  marked.close();
+  await assert.rejects(boot());
+
+  // A deletion that fails at the commit is taken back in the ledger, so no later restore erases the account.
+  const stays = await call('/auth/register', { body: { phone: '0599560006', name: 'Stays', password: 'secret1' } });
+  db.exec(`CREATE TABLE commit_fails (id INTEGER REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED);
+    CREATE TRIGGER commit_fails_now AFTER DELETE ON sessions WHEN OLD.user_id = ${stays.user.id} BEGIN INSERT INTO commit_fails VALUES (-1); END;`);
+  await call('/me/delete', { token: stays.token, body: { password: 'secret1' }, expect: 500 });
+  db.exec('DROP TRIGGER commit_fails_now; DROP TABLE commit_fails');
+  assert.equal((await call('/me', { token: stays.token })).user.id, stays.user.id);
+  assert.deepEqual(readFileSync(ledgerPath, 'utf8').split('\n').filter(line => line.includes(`"userId":${stays.user.id},`)).map(line => JSON.parse(line).reason), ['self', 'not_deleted']);
   assert.equal(ledgerLines[0].userId, customer.user.id);
   assert.equal(ledgerLines[0].reason, 'self');
   assert.ok(!JSON.stringify(ledgerLines[0]).includes('0599'), 'tombstone ledger contains zero phone PII');

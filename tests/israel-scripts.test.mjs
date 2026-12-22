@@ -669,11 +669,19 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.ok(readFileSync(hold, 'utf8').endsWith(earlierHold));
   rmSync(hold);
 
+  writeFileSync(join(data, 'deletions.jsonl'), '{}');
   setUnits();
   r = spawnSync('bash', [restore, 'copy-clean.db', '--open'], { encoding: 'utf8', cwd: root, env: env({}) });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(notes(db), ['first', 'from-copy']);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['active', false], 'the clean snapshot can reopen when no earlier hold exists');
+  rmSync(join(data, 'deletions.jsonl'));
+  setUnits(); freshDb(db);
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.err, /no deletion ledger/);
+  assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress when the ledger is gone');
+  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '{}');
   // A release that cannot replay deletions would put deleted accounts back in service, so ingress waits for the operator.
   writeFileSync(join(live, 'server', 'main.ts'), '');
   setUnits(); freshDb(db);

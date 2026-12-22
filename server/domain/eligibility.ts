@@ -694,7 +694,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if ((kind==='driver_license' && !hasDriver) || (['vehicle_registration','vehicle_inspection'].includes(kind) && !hasVehicle)) fail(400,'invalid_input');
     // The captain with the linked vehicle and its run (lockCaptain), or the vehicle and its run, before the policy row: every
     // accept holds the captain account before the policy, and the assignment trigger re-takes that account FOR UPDATE.
-    if (hasDriver && !(await db.one("SELECT id FROM users WHERE id=? AND role='driver'",id))) fail(404,'not_found');
+    if (hasDriver && !(await db.one("SELECT id FROM users WHERE id=? AND role='driver' AND phone NOT LIKE 'deleted-%'",id))) fail(404,'not_found');
     if (hasDriver) await e.lockCaptain(id);
     const target=hasDriver ? {revision:null} : await db.one('SELECT id,revision FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     if (hasVehicle) await e.lockResources(id);
