@@ -1,5 +1,6 @@
 // Shared JSON client for the server tests: sends one request, asserts the status, returns the parsed body.
 import assert from 'node:assert/strict';
+import { reconcileShift } from '../../scripts/shift-reconcile.mjs';
 
 /**
  * `call(path, { token, partnerKey, body, method, expect })` against the server whose origin `base()` returns.
@@ -20,4 +21,15 @@ export function apiCaller(base, fetchImpl = (...args) => fetch(...args)) {
     assert.equal(res.status, expect, `${path}: ${JSON.stringify(data)}`);
     return data;
   };
+}
+
+/** The shift report must close on exactly what the app shows each captain owes; returns the report. */
+export async function assertShiftMatchesApp(call, adminToken, dbPath) {
+  const report = reconcileShift(dbPath, 0, Date.now() + 366 * 86_400_000);
+  const app = await call('/admin/cash', { token: adminToken });
+  assert.ok(app.length > 0);
+  for (const row of app)
+    assert.equal(Number(report.drivers.find(d => d.driver_id === row.driverId)?.closing_owed_cents), row.owedCents, `captain ${row.driverId}`);
+  assert.equal(report.totals.ledgerUnexplainedAgorot, 0);
+  return report;
 }
