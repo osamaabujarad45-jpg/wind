@@ -1,5 +1,10 @@
 # CURRENT WORK — read me first
 
+**22 Dec 2026, night · Web and server released at `1502a0e5` (18:37 UTC)** (record: `docs/operations/deploy.md`).
+- **Account deletion (#351):** closes the person's shop, frees their plate and clears their pickup contact from orders.
+- **Deletions survive a restore (#352):** `/data/deletions.jsonl` records each one, and a restored backup erases those accounts again before it opens.
+- **Alert phone (#353):** built but off. The owner names the account that should ring.
+
 **22 Dec 2026, evening · Web and server released at `99454248`; the 1.1.19 APK `vc78` is published** (record: `docs/operations/deploy.md`).
 - **Blank screen (#343):** a captain with a job who left Wind and came back could get a blank screen. React Native's early view creation caused it and is now off. OPPO: 3 of 4 runs failed before, 0 of 10 after.
 - **OPPO walk (QA build, standard flavour):** sharing resumes on return and after location is switched off and on. "Keep Wind open" is now the status line (#344).
