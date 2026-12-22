@@ -561,6 +561,17 @@ try {
   for (const token of [customer.token, admin.token])
     assert.deepEqual((await call(`/orders/${officeRet.id}`, { token })).returnCash, { cents: dueCents, from: 'office' });
 
+  // A sender who paid nothing at pickup: the return is recorded at zero, and nobody owes anybody the fare.
+  const unpaidRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
+  await advance(other.token, await call(`/jobs/${unpaidRet.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${unpaidRet.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: unpaidRet.pickupCode, collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' } });
+  await call(`/orders/${unpaidRet.id}/exception`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), reason: 'absent', note: 'No answer' } });
+  await call(`/admin/orders/${unpaidRet.id}/resolve`, { token: admin.token, body: { action: 'return', reason: 'Return to sender' } });
+  await call(`/admin/orders/${unpaidRet.id}/resolve`, { token: admin.token, body: { action: 'confirm_office_return', carrier: 'captain', reason: 'Received at office' } });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM cash_entries WHERE order_id = ? AND source IS NULL').get(unpaidRet.id).n, 0, 'no fare, no charge');
+  assert.deepEqual(db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH'").all(unpaidRet.id).map(row => JSON.parse(row.detail)), [{ cents: 0, from: 'office' }]);
+  assert.equal((await call(`/orders/${unpaidRet.id}`, { token: customer.token })).returnCash, undefined);
+
   // Recipient-paid parcel requires pickup code at pickup, refuses cash at pickup, and collects door cash at delivery.
   const recipParcel = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'recipient' } });
   assert.match(recipParcel.pickupCode, /^\d{4}$/);

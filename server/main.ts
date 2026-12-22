@@ -1231,11 +1231,11 @@ async function shippingTripPay(o: Row, status: 'completed' | 'returned', actorId
 // Wind and the office pays the sender. One RETURN_CASH event records the amount and who gives it back.
 const returnCashCents = (o: Row) => o.service === 'parcel' && o.cash_payer === 'sender' ? Number(o.collected_cents ?? 0) : 0;
 async function settleReturnCash(o: Row, actorId: number, toOffice: boolean) {
-  const cents = returnCashCents(o);
-  if (cents <= 0 || o.driver_id == null) return;
+  if (o.service !== 'parcel' || o.cash_payer !== 'sender' || o.collected_cents == null || o.driver_id == null) return;
+  const cents = returnCashCents(o); // zero when the sender paid nothing: recorded, nothing to give back
   if (await one("SELECT 1 FROM security_events WHERE order_id = ? AND action = 'RETURN_CASH'", o.id)) return; // one return, one settlement
   const now = Date.now();
-  if (toOffice) {
+  if (toOffice && cents > 0) {
     await lockCashDriver(o.driver_id);
     const id = Number((await run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, order_id)
       VALUES (?, 'adjustment', ?, ?, 'confirmed', ?, ?, ?)`, o.driver_id, cents, `Sender fare held order ${o.id}`, actorId, now, o.id)).lastInsertRowid);
