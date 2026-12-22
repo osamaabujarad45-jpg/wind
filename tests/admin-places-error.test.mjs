@@ -22,7 +22,7 @@ function all(node, type, out = []) {
   return out;
 }
 
-function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [], dir = '../../' } = {}) {
+function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, sent = [], fails, dir = '../../' } = {}) {
   const slots = [];
   let cursor = 0;
   const react = {
@@ -34,7 +34,7 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
     },
   };
   const modules = {
-    react: { ...react, useEffect() {} },
+    react: { ...react, useEffect: fn => { fn(); }, useCallback: fn => fn },
     './admin-layout': { AdminActions: 'AdminActions', AdminLine: 'AdminLine' },
     'react/jsx-runtime': {
       jsx: (type, props) => ({ type, props }),
@@ -45,7 +45,7 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
     'react-native': { View: 'View', ScrollView: 'ScrollView', Linking: { openURL: async () => {} } },
     '../../admin-layout': { AdminActions: 'AdminActions', AdminLine: 'AdminLine', useAdminColumns: () => false },
     '../../api': {
-      api: async (path, body) => { sent.push([path, body]); return {}; },
+      api: async (path, body) => { sent.push([path, body]); if (fails) throw fails; return {}; },
       useApi: path => apiMap[path] ?? { data: undefined, error: undefined, reload: async () => {} },
     },
     '../../model': model,
@@ -59,7 +59,7 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
       Loading: 'Loading', Row: 'Row', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
       Field: 'Field',
       confirm: (_, yes) => yes(),
-      haptic: { success() {}, error() {} },
+      haptic: { success() { sent.push('ok'); }, error() { sent.push('failed'); } },
       fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])),
       useCopy: () => ({
         language: 'en', rtl: false, openLink() {},
@@ -68,7 +68,7 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
         c: {
           approvalsTitle: 'Approvals', approvalsAllPlans: 'All plans', approvalsNone: 'Nothing waiting',
           placeSuggestTitle: 'Places', placeSuggestPending: 'Pending', placeSuggestApproved: 'Published',
-          placeHidden: 'Hidden places', placeHiddenNone: 'No hidden places', placeHideNoMatch: 'No match', placeHideContact: 'Hide contact', placeShowAgain: 'Show again', placeOnMap: 'Map',
+          placeSuggestHidden: 'Hidden places', placeHiddenNone: 'No hidden places', placeHideNoMatch: 'No match', placeHideContact: 'Hide contact', placeShowAgain: 'Show again', placeOnMap: 'Map',
           placeHideReason: 'Hidden by staff', placeShowReason: 'Shown again by staff', placeHiddenWhole: 'Whole', placeHiddenContact: 'Contact',
           placeSuggestReviewReason: 'Hidden', placeSuggestNonePublished: 'No published places', approve: 'Approve', hide: 'Hide', cancel: 'Cancel',
           pendingDrivers: 'Drivers', approvalsAllUsers: 'Users', approvalsMore: '+{n}',
@@ -84,7 +84,7 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
   // A component in src/ imports the same modules one level up.
   const context = { exports: {}, setTimeout, clearTimeout, require: name => modules[name] ?? modules[name.replace(/^\.\//, dir)] ?? require(name) };
   runInNewContext(source, context, { filename: relPath });
-  return context.exports[name]();
+  return context.exports[name](props);
 }
 
 // 1. admin/approvals.tsx: failed place-suggestions fetch surfaces error and must NOT render "Nothing waiting".
@@ -131,8 +131,9 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
 
 // 5. hidden-places.tsx: a failed list says so, an empty one says so, and each button sends what the server needs.
 {
-  const at = '/admin/place-withdrawals', open = (map, states) => { const sent = []; return { sent, tree: renderScreen('hidden-places.tsx', map, { name: 'HiddenPlaces', states, sent }) }; };
-  const ok = withdrawals => ({ data: { withdrawals }, reload: async () => {} });
+  const at = '/admin/place-withdrawals', open = (map, states, fails) => { const sent = [], reloader = { current: null }; return { sent, tree: renderScreen('hidden-places.tsx', map, { name: 'HiddenPlaces', props: { onReloader: next => { reloader.current = next; } }, states, sent, fails }), reloader }; };
+  let reloads = 0;
+  const ok = withdrawals => ({ data: { withdrawals }, reload: async () => { reloads++; } });
   const failed = open({ [at]: { error: 'network_failed', reload: async () => {} } }).tree;
   assert.equal(find(failed, 'Loading')?.failed, true); assert.equal(find(failed, 'Empty'), undefined);
   assert.equal(find(open({ [at]: ok([]) }).tree, 'Empty')?.title, 'No hidden places');
@@ -145,7 +146,14 @@ function renderScreen(relPath, apiMap, { name = 'default', states = {}, sent = [
   assert.ok(!buttons.some(b => b.label === 'Hide contact: Quiet'), 'no contact details, nothing to hide but the place');
   await press('Hide: Noor'); await press('Hide contact: Noor'); await press('Show again: amal');
   const target = { reason: 'Hidden by staff', targetKey: 'osm:n12', name: 'Noor', kind: 'health', latitude: 32.31, longitude: 35.02 };
-  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [[at, { scope: 'record', ...target }], [at, { scope: 'contacts', ...target }], [`${at}/7/restore`, { reason: 'Shown again by staff' }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(x => x !== 'ok'))), [[at, { scope: 'record', ...target }], [at, { scope: 'contacts', ...target }], [`${at}/7/restore`, { reason: 'Shown again by staff' }]]);
+  assert.equal(reloads, 3, 'the list is read again after each change');
+
+  const refused = open({ [at]: ok([{ id: 7, foldedName: 'amal', latitude: null, longitude: null, scope: 'contacts' }]) }, {}, new Error('withdrawal_changed'));
+  reloads = 0; await refused.reloader.current(); assert.equal(reloads, 1, 'pull to refresh reads the hidden list');
+  all(refused.tree, 'Button')[0].onPress(); await new Promise(done => setImmediate(done));
+  assert.equal(refused.sent.at(-1), 'failed'); assert.equal(reloads, 1);
+  assert.equal(find(open({}, { 1: 'noor', 2: 'noor' }).tree, 'Loading')?.failed, undefined, 'a search under way shows it');
 }
 
 console.log('Admin places fetch error handling (approvals + places screens) passed');

@@ -556,7 +556,7 @@ for (const language of ['ar', 'en']) {
     }
     if (screen.id === 'place-suggest') await page.getByText(language === 'ar' ? 'مخبز الأمل' : 'Al-Amal Bakery', { exact: false }).first().waitFor(); // her earlier suggestion and its status
     if (screen.id === 'admin-places-hidden') {
-      await page.getByRole('tab', { name: words.placeHidden, exact: true }).click();
+      await page.getByRole('radio', { name: words.placeSuggestHidden, exact: true }).click();
       await page.getByLabel(words.placeHideFind, { exact: true }).fill(language === 'ar' ? 'بنك فلسطين' : 'Bank of Palestine');
       await page.getByRole('button', { name: new RegExp(`^${words.hide}:`) }).first().waitFor();
       await page.getByRole('button', { name: new RegExp(`^${words.placeShowAgain}:`) }).first().waitFor();

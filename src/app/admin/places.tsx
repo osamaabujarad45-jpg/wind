@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { useOnce } from '../../use-once';
@@ -18,7 +18,9 @@ export default function AdminPlaces() {
   const list = useApi<{ suggestions: Suggestion[] }>(status === 'hidden' ? null : `/admin/place-suggestions?status=${status}`, 30_000);
   const [busy, setBusy] = useState<string | null>(null); // `${id}:${action}`, so only the tapped button spins
   const [failure, setFailure] = useState('');
-  const reload = () => list.reload();
+  const reloadHidden = useRef<() => Promise<unknown>>(async () => {});
+  const onReloader = useCallback((next: () => Promise<unknown>) => { reloadHidden.current = next; }, []);
+  const reload = async () => { await (status === 'hidden' ? reloadHidden.current() : list.reload()); };
   const decide = (id: number, action: 'approve' | 'hide') => once(async () => {
     setBusy(`${id}:${action}`); setFailure('');
     try { await api(`/admin/place-suggestions/${id}/${action}`, action === 'hide' ? { reason: c.placeSuggestReviewReason } : {}); haptic.success(); await reload(); }
@@ -29,8 +31,8 @@ export default function AdminPlaces() {
   return <Screen onRefresh={reload}>
     <Header title={c.placeSuggestTitle} />
     <Choices tabs="underline" label={c.placeSuggestTitle} value={status} onChange={next => { setStatus(next); setFailure(''); }}
-      items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }, { key: 'hidden', label: c.placeHidden }]} />
-    {status === 'hidden' ? <HiddenPlaces /> : <>
+      items={[{ key: 'pending', label: c.placeSuggestPending }, { key: 'approved', label: c.placeSuggestApproved }, { key: 'hidden', label: c.placeSuggestHidden }]} />
+    {status === 'hidden' ? <HiddenPlaces onReloader={onReloader} /> : <>
     <ErrorText>{failure || (list.error ? err(list.error) : '')}</ErrorText>
     {!list.data ? (list.error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : !suggestions.length ? <Empty icon="map-outline" title={status === 'pending' ? c.approvalsNone : c.placeSuggestNonePublished} /> : <View style={{ gap: 8 }}>
       <Section title={`${status === 'pending' ? c.placeSuggestPending : c.placeSuggestApproved} · ${suggestions.length}`} />
