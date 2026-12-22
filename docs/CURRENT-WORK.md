@@ -1,14 +1,19 @@
 # CURRENT WORK — read me first
 
-**22 Dec 2026 · Waves 8 to 11 (merged is not deployed; production is still `33801bf9` with APK 1.1.18 `vc77`):**
+**22 Dec 2026, evening · Web and server released at `99454248`; the 1.1.19 APK is not built** (record: `docs/operations/deploy.md`).
+- **Blank screen (#343):** a captain with a job who left Wind and came back could get a blank screen. React Native's early view creation caused it and is now off. OPPO: 3 of 4 runs failed before, 0 of 10 after.
+- **OPPO walk on the standard build:** sharing resumes on return and after location is switched off and on. "Keep Wind open" is now the status line (#344).
+- **Papers (owner, 22 Dec):** not required until the owner makes them a rule; sign-up skips them (#342). Keep `WIND_SQLITE_DRIVER_DOCS` unset.
+- **Next:** the signed 1.1.19 APK (EAS free builds return on 1 January, or the owner chooses another way), its upgrade check on the OPPO, then publish it.
+
+**22 Dec 2026 · Waves 8 to 11 (all released to web and server with the record above):**
 - **Money (#333, merged):** a parcel sent back returns the fare its sender paid; owner income subtracts captain pay and shop costs.
 - **Map (#334, merged):** a tile that fails to load is asked for again.
-- **Captain location (#335, merged):** builds without background location share the captain's position while Wind is open. Needs a walk on the OPPO before any release.
+- **Captain location (#335, merged):** builds without background location share the captain's position while Wind is open. Walked on the OPPO on 22 Dec.
 - **Captain papers (#336, merged):** recorded, renewed and stopped from Admin → Users. The check itself applies to SQLite when papers exist, or to everyone with `WIND_SQLITE_DRIVER_DOCS=required`.
 - **Arrived on time (#337, merged):** a Dashboard figure that compares trips with their quotes. It stays hidden while `WIND_SQLITE_QUOTES` is off (pricing ticket 08).
 - **Hidden places (#338, merged):** Admin → Public places → Hidden hides any place, or only its contact details, and shows it again.
 - **Dashboard (#339, merged):** the 14-day chart shows each day under its bar, and captains whose papers end within 30 days are listed by name; each name opens that captain in Users.
-- **Next:** signed build and OPPO acceptance, then the deploy runbook.
 
 **22 Dec 2026 · Wave 7 complete (`master` `2892ced8`):** every Wave 7 item and Gate A software/browser regression fix is reviewed, verified in the remote Docker cloud sandbox, and merged: dead-code removal (#321), storefront & choices (#322), `plist` advisory (#323), pair blocks & shop rush/hours enforcement (#324), batched item substitutions (#325), corridor reliability board + admin intake/outbox review (#326), unified owner money by service on Dashboard/Treasury/Cash + numeric CSV export (#327, dual non-writer money approvals), SQLite empty-sweep outbox lock fix (#328, load booking p95 `6.02 ms` and P67 Tier-2 2,500-order soak `5,500` reqs / `0` errors / p95 `24.98 ms`), `ShopSwap` void + `/roads` readiness & gallery refresh (#329), row-first `check-jobs-pages` alignment (#330), and `map.html` cold wire weight `328,198 B <= 330,000 B` + instrumented map HTTP CSP (#331). Integrated `2892ced8` browser/UI/supply-chain evidence (`check-readiness` C73 7/7 + full 9/9, `check-real-user-ui` 222/222 stages 0 findings, `check-full-app-e2e` 41×2 screens, full multi-service + parcel-lifecycle `check-scenarios`, `check:audit` 0 crit/high/low, 43/43 permissive direct licenses, 0 leaked bundle markers, `admin-cash` AR/EN Day+Night captures) is recorded in [`tasks/evidence.md`](../tasks/evidence.md) and [`tasks/todo.md`](../tasks/todo.md). Nothing from Wave 7 is deployed: live is still `33801bf9`, and a deploy + `1.1.19` APK publication waits for acceptance on the physical OPPO `CPH2127` and live provider/shift P67/P68 operational gates.
 
