@@ -127,7 +127,7 @@ async function notifyOffice(db: Persistence, push: Deps['push'], order: Row) {
 }
 
 /** Daily reminder to the sender or shop while goods wait at the office, deduplicated by OFFICE_REMINDED events.
- *  Call it inside persistence.atomic: queuePush defers to the transaction, so the reminder and its record commit together. */
+ *  Call it inside a transaction, so the reminder and its record commit together. */
 export async function remindOffice(db: Persistence, push: Deps['push'], now = Date.now()) {
   // ponytail: hourly sweep, so "daily" lands within the same hour each day. The due filter is in SQL, so the LIMIT only caps a burst.
   const due = await db.all(`SELECT o.id, e.actor_id, o.customer_id, o.service
