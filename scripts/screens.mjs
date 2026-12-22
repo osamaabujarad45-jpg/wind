@@ -643,6 +643,16 @@ for (const language of ['ar', 'en']) {
       assert.ok(grounds.has('rgb(18, 16, 13)'), `${screen.id} ${language}: no Night ground on a Night shot`);
       for (const day of ['rgb(245, 239, 229)', 'rgb(255, 255, 255)']) assert.ok(!grounds.has(day), `${screen.id} ${language}: a Day surface (${day}) on a Night shot`);
     }
+    if (screen.id === 'admin-dashboard') {
+      const bar = await page.getByRole('button', { name: new RegExp(`: ${copy[language].commissionRevenue} `) }).last().boundingBox();
+      const label = await page.getByTestId('chart-day').last().boundingBox();
+      assert.ok(label.y >= bar.y + bar.height, `${language}: the chart's days sit under the bars`);
+      assert.ok(Math.abs(label.x + label.width / 2 - bar.x - bar.width / 2) < 2, `${language}: each day sits under its own bar`);
+      assert.ok(label.x >= 0 && label.x + label.width <= 390, `${language}: the newest day is on screen`);
+      await page.getByRole('link', { name: /كريم علي/ }).click(); // Karim's registration ends in 21 days
+      await page.getByText(copy[language].captainPapers, { exact: true }).first().waitFor();
+      assert.equal(await page.getByRole('button', { name: /كريم علي/, expanded: true }).count(), 1, `${language}: the paper warning opens that captain`);
+    }
     if (screen.id === 'admin-desktop') {
       // the tabs are a rail on the reading-start side, not a bottom bar
       const tab = page.getByRole('tab', { name: copy[language].settings }).first();
@@ -676,6 +686,8 @@ for (const language of ['ar', 'en']) {
     // A closed sheet's body is inert: includeHidden keeps this "never offered to a customer" check from passing for that reason alone.
     if (screen.id === 'order-parcel-live')
       assert.equal(await page.getByRole('button', { name: copy[language].proofResetAction, exact: true, includeHidden: true }).count(), 0);
+    if (screen.id === 'admin-order')
+      assert.equal(await page.getByText(copy[language].err_proof_locked, { exact: true }).count(), 0, `${language}: an admin is not told to contact support`);
     if (screen.id === 'admin-order' && language === 'ar') {
       await page.getByRole('button', { name: copy.ar.sheetExpand, exact: true }).first().click();
       const reset = page.getByRole('button', { name: copy.ar.proofResetAction, exact: true });
@@ -695,6 +707,8 @@ for (const language of ['ar', 'en']) {
       assert.equal(current.handover_code, proofRecovery.handoverCode);
       const audit = db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'PROOF_RESET'").get(proofRecovery.id);
       assert.equal(JSON.parse(audit.detail).reason, reason);
+      // Lock it again: the English captures that follow show the same dashboard alert and order as the Arabic ones.
+      db.prepare('INSERT INTO proof_attempts (order_id, failures) VALUES (?, 5)').run(proofRecovery.id);
       console.log('Admin proof recovery UI: verification cancellation, audited reset and required recipient code passed');
     }
     await context.close();
@@ -1340,7 +1354,8 @@ if (!only || only.includes('personal-home-narrow')) {
     assert.equal(body.dropoffCity, 'tulkarm');
     assert.deepEqual(body.dropoffPoint, pin, 'checkout carries the exact Home pin');
     assert.equal(body.dropoffNote, address.trim());
-    assert.deepEqual(body.lines, [{ itemId: cheese.id, qtyMilli: language === 'ar' ? 500 : 1000, policy: 'ask_first' }]);
+    assert.deepEqual(body.lines, [{ itemId: cheese.id, qtyMilli: language === 'ar' ? 500 : 1000, policy: 'ask_first',
+      expectedUnitAgorot: 4500, expectedByWeight: true }]);
     await context.close();
   }
   console.log('Personal home at 360 × 620 and 200% text: sheet controls reachable and exact Shop pin and landmark restored after reload in Arabic and English');
@@ -1440,7 +1455,16 @@ if (!only || only.includes('booking-narrow')) {
     const clipped = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]
       .filter(b => b.getBoundingClientRect().bottom > 0 && b.getBoundingClientRect().top < innerHeight)
       .filter(b => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
-      .map(b => b.textContent.trim()));
+      // Its words must be what sticks out: the road line that joins two stops passes its own row's edge on purpose.
+      .filter(b => {
+        const box = b.getBoundingClientRect(), range = document.createRange(), words = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        while (words.nextNode()) {
+          range.selectNodeContents(words.currentNode);
+          if ([...range.getClientRects()].some(r => r.bottom > box.bottom + 1 || r.top < box.top - 1 || r.right > box.right + 1 || r.left < box.left - 1)) return true;
+        }
+        return false;
+      })
+      .map(b => `${b.textContent.trim()} (${b.scrollWidth}×${b.scrollHeight} in ${b.clientWidth}×${b.clientHeight})`));
     assert.deepEqual(clipped, [], `${where}: clipped buttons`);
     // A row of buttons wider than its card still fits the document: nothing inside a side-scrolling list may reach the screen edge.
     const atEdge = await page.evaluate(() => [...document.querySelectorAll('[role="button"]')]

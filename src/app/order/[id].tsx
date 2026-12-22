@@ -327,6 +327,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
   const rate = me.settings.commission;
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
+  const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')); // as the server's proof-reset allows
   const resetReason = proofReset.id === id ? proofReset.reason : '';
   const decisionReason = decision.id === id ? decision.reason : '';
   const disputeReason = dispute.id === id ? dispute.reason : '';
@@ -986,7 +987,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Card>}
 
     {/* Rides and parcel pickup/delivery codes lock after five wrong tries; "the rider has no code" respects the lock (SHIP-04/05, D-7). */}
-    {isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')) && <Card>
+    {canReopenProof && <Card>
       <Txt variant="title">{c.proofResetTitle}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.proofResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}
@@ -1121,7 +1122,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
     {recoveryBanner?.kind === 'checking' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="sync-outline" text={c.bookingRecoveryChecking} tone="neutral" /></View>}
-    {order.proofLocked && <View style={{ marginBottom: space[2] }}><Banner icon="lock-closed-outline" tone="attention" role="alert" text={c.err_proof_locked} action={c.support} onAction={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} /></View>}
+    {order.proofLocked && (!isAdmin || canReopenProof) && <View style={{ marginBottom: space[2] }}><Banner icon="lock-closed-outline" tone="attention" role="alert" {...isAdmin ? { text: c.proofResetHint } // the admin is support: the reset is on this page
+      : { text: c.err_proof_locked, action: c.support, onAction: () => router.push({ pathname: '/support', params: { order: String(order.id) } }) }} /></View>}
     {recoveryBanner?.kind === 'pending' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="cloud-upload-outline" text={c.err_driver_command_pending} tone="attention" action={c.retry} onAction={() => { setActionError(''); void (error ? reload() : driverRecovery.retry()); }} /></View>}
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}

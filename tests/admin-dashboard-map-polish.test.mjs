@@ -38,7 +38,8 @@ test('A9: ProfitChart provides 44dp scrollable bars, >=3:1 selected highlight, s
   assert.match(admin, /hit:\s*\{[^}]*minWidth:\s*sizes\.touchMin/);
   assert.match(admin, /hitSelected:\s*\{[^}]*backgroundColor:\s*palette\.card[^}]*borderColor:\s*palette\.forest/);
   assert.doesNotMatch(admin, /i === safeSelected && \{ backgroundColor: palette\.muted \}/, 'selected bar never uses palette.muted (<3:1 WCAG 1.4.11 contrast)');
-  assert.match(admin, /<ScrollView[\s\S]*?day\(daily\[0\]\.date\)[\s\S]*?day\(daily\[daily\.length - 1\]\.date\)[\s\S]*?<\/ScrollView>/, 'X-axis endpoints stay aligned inside the horizontal ScrollView');
+  assert.match(admin, /<ScrollView[\s\S]*?contentContainerStyle=\{styles\.track\}[\s\S]*?testID="chart-day"[\s\S]*?<\/ScrollView>/, 'X-axis days scroll with their bars');
+  assert.match(admin, /track: \{[^}]*flexDirection: 'column'/, 'the day line sits under the bars, not beside them (measured in scripts/screens.mjs)');
 
   // Verify chartScrollOffset math directly in both EN (today at x=624) and AR (today at x=0, oldest at x=624).
   const fnMatch = admin.match(/export function chartScrollOffset\([^\n]*\): number \{([\s\S]*?)\n\}/);

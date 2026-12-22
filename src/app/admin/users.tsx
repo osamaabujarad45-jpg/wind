@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from '../../session';
 import { FlatList, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
@@ -40,6 +41,13 @@ export default function Users() {
   const [actionError, setActionError] = useState('');
   // One user open at a time: a closed row is a scannable line (design review 17 Nov: ~300 px and four buttons per user).
   const [openId, setOpenId] = useState<number | null>(null);
+  // A Dashboard paper warning names one captain. The names are used once, so the same link works again after this list was searched.
+  const { captain, name: captainName } = useLocalSearchParams<{ captain?: string; name?: string }>();
+  useFocusEffect(useCallback(() => {
+    if (!captain || !captainName) return;
+    setRole('driver'); setQ(captainName); setAsked(captainName.trim()); setOpenId(Number(captain));
+    router.setParams({ captain: undefined, name: undefined });
+  }, [captain, captainName]));
   // The list is long and the error line sits above it: a failed action scrolls up to it, the card stays open as it was.
   const list = useRef<FlatList<User>>(null);
   const fail = (message: string) => { setActionError(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };

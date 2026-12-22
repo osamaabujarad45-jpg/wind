@@ -38,6 +38,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
       return [slots[index], value => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
     },
     useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useCallback: fn => fn,
     useEffect(run, deps) {
       const index = cursor++, previous = slots[index];
       if (effects && (!deps || !previous || deps.some((dep, i) => !Object.is(dep, previous[i])))) { slots[index] = deps; run(); }
@@ -112,7 +113,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     '../../use-once': { useOnce: () => { const busy = react.useRef(false); return async work => { if (busy.current) return; busy.current = true; try { return await work(); } finally { busy.current = false; } }; } },
     '../../wind-kit': { SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList', lineIcon: { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' } },
     ...themeModules('../../'),
-    'expo-router': { router: {} },
+    'expo-router': { router: {}, useFocusEffect() {}, useLocalSearchParams: () => ({}) },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   };
   const context = { exports: {}, require: name => { assert.ok(name in modules, `unexpected import ${name}`); return modules[name]; } };

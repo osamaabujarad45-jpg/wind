@@ -2,12 +2,12 @@ import { useSession } from '../../session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Link, router } from 'expo-router';
+import { Link, router, type Href } from 'expo-router';
 import { AdminLine, useAdminColumns } from '../../admin-layout';
 import { buildIntakeSubmit, openIntakeDraft, type IntakeDraft } from '../../admin-intake';
 import { api, useApi } from '../../api';
 import { OfficeShelf } from '../../office-ui';
-import { PushRow } from '../../parts';
+import { PushRow, useFormat } from '../../parts';
 import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
@@ -23,6 +23,7 @@ type Stats = {
   arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
   pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
+  papersEndingCount?: number; papersEnding?: { driverId: number; name: string; endsAt: number }[]; // absent from an older server
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
   adminPushAvailable?: false; // private admin policy: no admin push; the Dashboard is the alert surface
@@ -61,6 +62,7 @@ export default function Dashboard() {
   const shopOn = !!useSession().me?.capabilities?.enabledServices?.includes('shop'); // the shop shortcut only with the shop service
   const columns = useAdminColumns();
   const { c, money, err } = useCopy();
+  const { date } = useFormat();
   const { palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
   const intake = useApi<IntakeState>('/admin/intake', 30_000);
@@ -212,6 +214,12 @@ export default function Dashboard() {
         <Txt variant="caption">{c.ownerNoCodeRidesBody}</Txt>
         {data.ridesWithoutCode.map(ride => <ReviewLink key={ride.orderId} href={`/order/${ride.orderId}`} label={orderCode(ride.orderId)}>{ltr(orderCode(ride.orderId))}</ReviewLink>)}
       </AdminLine></View>}
+      {/* An ended paper stops a captain's offers: each name opens that captain in Users, where the paper is renewed. */}
+      {!!data.papersEnding?.length && <AdminLine>
+        <Banner icon="document-text-outline" tone="attention" text={fill(c.papersEnding, { n: data.papersEndingCount ?? data.papersEnding.length })} />
+        {data.papersEnding.map(({ driverId, name, endsAt }) => <ReviewLink key={driverId} label={`${name} · ${date(endsAt)}`}
+          href={{ pathname: '/admin/users', params: { captain: String(driverId), name } }}>{isolate(name)}{` · ${isolate(date(endsAt))}`}</ReviewLink>)}
+      </AdminLine>}
       {!!data.blockReviewsOverdue && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
         <Banner icon="time-outline" tone="attention" text={`${fill(c.blockReviewsOverdue, { n: data.blockReviewsOverdue })} · ${c.blockReviewsOverdueBody}`} />
       </View>}
@@ -292,13 +300,13 @@ export default function Dashboard() {
 
 // Real <a href> on web (Ctrl/Cmd-click, middle-click, copy link), Pressable on native so iOS Fabric never splits
 // an inline link text node into a second VoiceOver stop carrying raw bidi marks.
-function ReviewLink({ href, label, children }: { href: `/order/${number}`; label: string; children: React.ReactNode }) {
+function ReviewLink({ href, label, children }: { href: Href; label: string; children: React.ReactNode }) {
   const styles = useStyles();
   const { align } = useCopy();
   if (Platform.OS === 'web') {
     return <Link href={href} accessibilityLabel={aloud(label)} style={[styles.reviewLink, styles.reviewWebLink, { textAlign: align }]}>{children}</Link>;
   }
-  return <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => router.push(href)} style={styles.reviewPress}>
+  return <Press accessibilityRole="link" accessibilityLabel={aloud(label)} onPress={() => router.push(href)} style={styles.reviewPress}>
     <Txt variant="label" style={styles.reviewLink}>{children}</Txt>
   </Press>;
 }
@@ -386,10 +394,12 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
             </Pressable>;
           })}
         </View>
-        <Row style={{ justifyContent: 'space-between', marginTop: space[2] }}>
-          <Txt variant="caption">{day(daily[0].date)}</Txt>
-          <Txt variant="caption">{day(daily[daily.length - 1].date)}</Txt>
-        </Row>
+        {/* The day of the month under its own bar; the line above says the full date, and each bar reads it aloud. */}
+        <View style={[styles.days, { flexDirection: row }]} aria-hidden importantForAccessibility="no-hide-descendants">
+          {daily.map((d, i) => <View key={d.date} testID="chart-day" style={styles.day}>
+            <Txt variant="caption" center style={i === safeSelected && { color: palette.ink, fontFamily: face.medium }}>{String(Number(d.date.slice(8, 10)))}</Txt>
+          </View>)}
+        </View>
       </ScrollView>
     </View>
   </AdminLine>;
@@ -402,8 +412,11 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   swatch: { width: 10, height: 10, borderRadius: 3 },
   chartWrap: { marginTop: space[3] },
   grid: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: palette.muted },
-  track: { flexGrow: 1 },
+  // A horizontal ScrollView lays its children in a row: without this the day line sits beside the bars, not under them.
+  track: { flexGrow: 1, flexDirection: 'column' },
   bars: { height: 150, alignItems: 'flex-end', gap: space[1], borderBottomWidth: 1, borderBottomColor: palette.line },
+  days: { gap: space[1], marginTop: space[2] },
+  day: { flex: 1, minWidth: sizes.touchMin },
   hit: { flex: 1, minWidth: sizes.touchMin, height: '100%', justifyContent: 'flex-end', paddingHorizontal: space[2], borderRadius: radius.sm },
   hitSelected: { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.forest },
   column: { gap: 2 },

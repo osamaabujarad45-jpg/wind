@@ -71,6 +71,20 @@ try {
   const latest = async () => (await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token })).latest;
   assert.deepEqual((await latest()).map(c => [c.kind, c.outcome]), validPayload.checks.map(c => [c.kind, c.outcome]), 'the deciding record of each paper');
   assert.equal(await eligibility.documentRefusal(d2.user.id), null);
+  // The Dashboard names a captain before a paper ends, by the earliest date among the records that decide.
+  const ending = async () => { const stats = await call('/admin/stats', { token: admin.token }); assert.equal(stats.papersEndingCount, stats.papersEnding.length); return stats.papersEnding; };
+  assert.deepEqual(await ending(), [{ driverId: d2.user.id, name: 'Verified Captain', endsAt: now + 7 * 86_400_000 }], 'ends within 30 days; a captain with no papers has no date');
+  const renew = days => call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: { ...validPayload, validUntil: now + 400 * 86_400_000,
+    checks: validPayload.checks.map((c, i) => ({ ...c, expiresAt: now + days[i] * 86_400_000 })) } });
+  await renew([400, 400, 400]);
+  assert.deepEqual(await ending(), [], 'renewed for more than 30 days');
+  await renew([400, 400, 12]);
+  assert.equal((await ending())[0].endsAt, now + 12 * 86_400_000, 'the earliest paper decides, not the account date');
+  await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: { ...validPayload, checks: validPayload.checks.map(c => ({ ...c, validFrom: now - 9_000, expiresAt: now - 1_000 })) } });
+  assert.equal((await ending())[0].endsAt, now - 1_000, 'an ended paper stays listed until it is renewed');
+  await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: { ...validPayload, checks: validPayload.checks.map(c => ({ ...c, validFrom: now + 86_400_000 })) } });
+  assert.deepEqual(await ending(), [], 'a paper that starts tomorrow has not started, so it is not one that ends soon');
+  await call(`/admin/driver-docs/${d2.user.id}`, { token: admin.token, body: validPayload });
   assert.ok((await call('/jobs', { token: d2.token })).some(j => j.id === order1.id), 'verified captain sees open parcel');
 
   // 5. Captain posts a valid offer AND carries a separate order, then is revoked mid-flight.
@@ -87,6 +101,7 @@ try {
   });
   assert.equal(revoked.refusal, 'driver_document_invalid');
   assert.equal((await latest()).find(c => c.kind === 'driver_license').outcome, 'suspended');
+  assert.deepEqual(await ending(), [], 'papers an admin stopped are not a renewal to chase');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE driver_id = ?').get(d2.user.id).n, 0, 'revoke clears open offers');
 
   // Even if a raced offer row is present, customer sees 0 offers and offer-accept fails privacy-safely with offer_expired (never driver_document_invalid).
