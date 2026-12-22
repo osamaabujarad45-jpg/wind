@@ -54,6 +54,23 @@ try {
   assert.equal(stats.daily.reduce((sum, day) => sum + day.subscriptions, 0), 12);
   assert.equal(stats.commission, 72, 'all-time totals still include rows outside the daily chart');
   assert.equal(stats.subscriptions, 21);
+  // Arrivals against the quoted range: 30 days, solo trips, the destination that was quoted.
+  assert.deepEqual(stats.arrivals, { onTime: 0, total: 0 }, 'orders without a quote are not judged');
+  const quoteRow = db.prepare(`INSERT INTO quotes(id,customer_id,service,pickup_city,dropoff_city,dropoff_lat,dropoff_lng,pickup_note,dropoff_note,contact,detail,option,loading_help,shared,
+    price_minor,tariff_snapshot,tariff_basis_points,tariff_version,eta_min_seconds,eta_max_seconds,feasibility,reasons,disclosures,lines,itinerary_hash,expires_at,created_at)
+    VALUES(?,?,'parcel','ramallah','nablus',32.22,35.26,'Shop','Home','0599700202','Box','small',0,0,2000,'{}','{}','v1',1800,2100,'uncertain','[]','[]','[]','h',?,?)`);
+  const trip = db.prepare(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,dropoff_lat,dropoff_lng,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,picked_up_at,completed_at,quote_id)
+    VALUES(?,'parcel',?,'ramallah',?,?,35.26,'Shop','Home','0599700202','Box','small',0,20,0,?,?,?,?,?,?)`);
+  const day = 86_400_000;
+  const arrive = (id, seconds, { shared = 0, city = 'nablus', lat = 32.22, status = 'completed', ago = day } = {}) => {
+    quoteRow.run(id, customer.user.id, fixedNow, fixedNow);
+    trip.run(customer.user.id, shared, city, lat, status, fixedNow, fixedNow, fixedNow - ago - seconds * 1000, fixedNow - ago, id);
+  };
+  arrive('early', 1200); arrive('last-second', 2100); arrive('late', 2101); arrive('erased-point', 1200, { lat: null });
+  arrive('shared', 1200, { shared: 1 }); arrive('other-city', 1200, { city: 'jenin' }); arrive('moved', 1200, { lat: 32.3 });
+  arrive('returned', 1200, { status: 'returned' }); arrive('old', 1200, { ago: 31 * day });
+  assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 });
+  assert.deepEqual((await call('/admin/stats', { token: admin.token })).arrivals, { onTime: 3, total: 4 }, 'the cached read agrees');
   // Warm-cache invalidation: direct SQLite UPDATE on orders (same row count and max id) must immediately refresh /admin/stats.
   db.prepare("UPDATE orders SET commission = commission + 10 WHERE id = (SELECT MAX(id) FROM orders)").run();
   const afterDirectUpdate = await call('/admin/stats', { token: admin.token });

@@ -508,7 +508,7 @@ export default function Jobs() {
           {idleOffline && <>
             {headingRow}
             <View testID="captain-today" style={styles.rule}>
-              <ListRow icon="wallet-outline" label={c.today} below onPress={() => router.push('/driver/earnings')}
+              <CaptainDisclosure icon="wallet-outline" label={c.today} onPress={() => router.push('/driver/earnings')}
                 value={earnings.data ? `${money(earnings.data.today.earnedNet ?? earnings.data.today.net)} · ${fill(c.tripsCount, { n: earnings.data.today.jobs })}` : undefined} />
             </View>
           </>}

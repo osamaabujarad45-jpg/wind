@@ -5696,6 +5696,7 @@ let sqliteOrderStatsCache: {
   statuses: Record<string, number>;
   services: Record<string, number>;
   dailyCommissions: number[];
+  arrivals: { onTime: number; total: number };
 } | null = null;
 route('GET', '/api/admin/stats', async ({ user }) => {
   need(user, 'admin');
@@ -5711,6 +5712,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
   let orders: { completed: number; gmv: number; commission: number; discounts: number };
   let statuses: Record<string, number>;
   let services: Record<string, number>;
+  let arrivals: { onTime: number; total: number };
   let sqliteEpochKey: string | null = null;
   if (persistence.backend === 'sqlite') {
     const dv = (await one('PRAGMA data_version'))!.data_version;
@@ -5720,16 +5722,26 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     orders = { ...sqliteOrderStatsCache.orders };
     statuses = { ...sqliteOrderStatsCache.statuses };
     services = { ...sqliteOrderStatsCache.services };
+    arrivals = { ...sqliteOrderStatsCache.arrivals };
     for (let i = 0; i < 14; i++) daily[i].commission = sqliteOrderStatsCache.dailyCommissions[i];
   } else {
     // Snapshot status counts, SQL-aggregated lifetime totals, and the bounded 14-day window together
     // so PostgreSQL stays O(1) memory on 10s polls and cannot desync across concurrent order completions.
-    const { summaryRows, ownerTotals, recentRows } = await readSnapshot(persistence, async () => {
+    const { summaryRows, ownerTotals, recentRows, arrivalRow } = await readSnapshot(persistence, async () => {
       const summaryRows = await all(`SELECT status, service, COUNT(*) n
         FROM orders GROUP BY status, service`);
       const ownerTotals = await readOwnerMoneyTotals(persistence);
       const recentRows = await readOwnerMoneyRows(persistence, { fromMs: boundaries[0], toMs: boundaries[14] });
-      return { summaryRows, ownerTotals, recentRows };
+      // Trip time against the latest arrival the customer was quoted. A shared trip, or one whose destination moved, was not the trip quoted.
+      const arrivalRow = (await one(`SELECT COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN o.completed_at - o.picked_up_at <= q.eta_max_seconds * 1000 THEN 1 ELSE 0 END), 0) AS on_time
+        FROM orders o JOIN quotes q ON q.id = o.quote_id
+        WHERE o.status = 'completed' AND o.shared = 0 AND o.completed_at >= ? AND o.picked_up_at IS NOT NULL AND o.completed_at >= o.picked_up_at
+          AND o.dropoff_city = q.dropoff_city
+          AND (o.dropoff_lat IS NULL OR q.dropoff_lat IS NULL
+            OR (ABS(o.dropoff_lat - q.dropoff_lat) < 0.002 AND ABS(o.dropoff_lng - q.dropoff_lng) < 0.002))`,
+      new Date(start).setDate(start.getDate() - 16)))!; // start is 13 days back: 30 calendar days in all
+      return { summaryRows, ownerTotals, recentRows, arrivalRow };
     });
     statuses = {};
     services = {};
@@ -5740,6 +5752,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
         services[service] = (services[service] ?? 0) + count;
       }
     }
+    arrivals = { onTime: Number(arrivalRow.on_time), total: Number(arrivalRow.total) };
     orders = {
       completed: ownerTotals.finishedOrders,
       gmv: ownerTotals.valueMovedMinor / 100,
@@ -5763,6 +5776,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
         statuses: { ...statuses },
         services: { ...services },
         dailyCommissions: daily.map(d => d.commission),
+        arrivals: { ...arrivals },
       };
     }
   }
@@ -5776,6 +5790,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // Promo discounts are Wind's cost (the driver's ledger credits them), so they come off the profit.
     profit: orders.commission - orders.discounts + subs.revenue,
     completed: orders.completed, activeSubscriptions: (await one("SELECT COUNT(*) n FROM subscriptions WHERE status = 'active' AND ends_at > ?", Date.now()))!.n,
+    arrivals,
     statuses,
     services,
     users: Object.fromEntries((await all("SELECT role, COUNT(*) n FROM users WHERE phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' GROUP BY role")).map(r => [r.role, r.n])),
