@@ -144,7 +144,7 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
     [at]: ok([{ id: 7, foldedName: 'amal', latitude: 32.3, longitude: 35, scope: 'record' }]) }, { 1: 'noor', 2: 'noor' });
   const buttons = all(tree, 'Button'), press = async label => { buttons.find(b => b.label === label).onPress(); await new Promise(done => setImmediate(done)); };
   assert.ok(!buttons.some(b => b.label === 'Hide contact: Quiet'), 'no contact details, nothing to hide but the place');
-  await press('Hide: Noor'); await press('Hide contact: Noor'); await press('Show again: amal');
+  await press('Hide: Noor · Tulkarm'); await press('Hide contact: Noor'); await press('Show again: amal');
   const target = { reason: 'Hidden by staff', targetKey: 'osm:n12', name: 'Noor', kind: 'health', latitude: 32.31, longitude: 35.02 };
   assert.deepEqual(JSON.parse(JSON.stringify(sent.filter(x => x !== 'ok'))), [[at, { scope: 'record', ...target }], [at, { scope: 'contacts', ...target }], [`${at}/7/restore`, { reason: 'Shown again by staff' }]]);
   assert.equal(reloads, 3, 'the list is read again after each change');

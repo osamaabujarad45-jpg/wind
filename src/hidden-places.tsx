@@ -4,7 +4,7 @@ import { AdminActions, AdminLine } from './admin-layout';
 import { api, useApi } from './api';
 import { isolate, ltr } from './model';
 import type { EnrichedMapHit } from './place-detail';
-import { Button, Card, confirm, Empty, ErrorText, Field, haptic, Loading, Section, Txt, useCopy } from './ui';
+import { Button, confirm, Empty, ErrorText, Field, haptic, Loading, Row, Section, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
 import { SkeletonList } from './wind-kit';
 
@@ -42,31 +42,35 @@ export function HiddenPlaces({ onReloader }: { onReloader: (reload: () => Promis
     {hits?.map(hit => {
       const key = keyOf(hit);
       const contact = [hit.phone && ltr(hit.phone), hit.website && ltr(hit.website), hit.hours && isolate(hit.hours)].filter(Boolean).join(' · ');
-      return <Card key={key}>
-        <Txt variant="title">{isolate(hit.name)}</Txt>
-        {!!hit.detail && <Txt variant="caption">{isolate(hit.detail)}</Txt>}
-        {!!contact && <Txt variant="caption">{contact}</Txt>}
-        <AdminActions>
-          <Button title={c.hide} label={`${c.hide}: ${hit.name}`} size="sm" variant="danger" loading={busy === `${key}:record`} disabled={!!busy}
+      return <AdminLine key={key} style={{ paddingVertical: 8 }}>
+        <Row gap={12}>
+          <View style={{ flex: 1 }}>
+            <Txt variant="label">{isolate(hit.name)}</Txt>
+            {!!hit.detail && <Txt variant="caption">{isolate(hit.detail)}</Txt>}
+            {!!contact && <Txt variant="caption">{contact}</Txt>}
+          </View>
+          <Button title={c.hide} label={`${c.hide}: ${[hit.name, hit.detail].filter(Boolean).join(' · ')}`} size="sm" variant="danger" loading={busy === `${key}:record`} disabled={!!busy}
             onPress={() => confirm(`${c.hide}: ${isolate(hit.name)}`, () => void hide(hit, 'record'), c.hide, c.cancel)} />
-          {!!contact && <Button title={c.placeHideContact} label={`${c.placeHideContact}: ${hit.name}`} size="sm" variant="outline" loading={busy === `${key}:contacts`} disabled={!!busy}
-            onPress={() => void hide(hit, 'contacts')} />}
-        </AdminActions>
-      </Card>;
+        </Row>
+        {!!contact && <AdminActions><Button title={c.placeHideContact} label={`${c.placeHideContact}: ${hit.name}`} size="sm" variant="ghost" loading={busy === `${key}:contacts`} disabled={!!busy}
+          onPress={() => void hide(hit, 'contacts')} /></AdminActions>}
+      </AdminLine>;
     })}
     {!!hits && !hits.length && <Txt variant="caption">{c.placeHideNoMatch}</Txt>}
     {!list ? hidden.error ? <><ErrorText>{err(hidden.error)}</ErrorText><Loading failed onRetry={hidden.reload} /></> : <SkeletonList rows={3} />
       : !list.length ? !q && <Empty icon="eye-off-outline" title={c.placeHiddenNone} /> : <View>
         <Section title={`${c.placeSuggestHidden} · ${list.length}`} />
-        {list.map(item => <AdminLine key={item.id}>
-          <Txt variant="label">{isolate(item.foldedName)}</Txt>
-          <Txt variant="caption">{item.scope === 'record' ? c.placeHiddenWhole : c.placeHiddenContact}</Txt>
-          <AdminActions>
+        {list.map(item => <AdminLine key={item.id} style={{ paddingVertical: 8 }}>
+          <Row gap={12}>
+            <View style={{ flex: 1 }}>
+              <Txt variant="label">{isolate(item.foldedName)}</Txt>
+              <Txt variant="caption">{item.scope === 'record' ? c.placeHiddenWhole : c.placeHiddenContact}</Txt>
+            </View>
             <Button title={c.placeShowAgain} label={`${c.placeShowAgain}: ${item.foldedName}`} size="sm" variant="outline" loading={busy === `show:${item.id}`} disabled={!!busy}
               onPress={() => void send(`show:${item.id}`, `/admin/place-withdrawals/${item.id}/restore`, { reason: c.placeShowReason })} />
-            {item.latitude !== null && item.longitude !== null && <Button title={c.placeOnMap} label={`${c.placeOnMap}: ${item.foldedName}`} size="sm" variant="ghost" icon="map-outline"
-              onPress={() => openLink(`https://www.openstreetmap.org/?mlat=${item.latitude}&mlon=${item.longitude}#map=18/${item.latitude}/${item.longitude}`)} />}
-          </AdminActions>
+          </Row>
+          {item.latitude !== null && item.longitude !== null && <AdminActions><Button title={c.placeOnMap} label={`${c.placeOnMap}: ${item.foldedName}`} size="sm" variant="ghost" icon="map-outline"
+            onPress={() => openLink(`https://www.openstreetmap.org/?mlat=${item.latitude}&mlon=${item.longitude}#map=18/${item.latitude}/${item.longitude}`)} /></AdminActions>}
         </AdminLine>)}
       </View>}
   </View>;
