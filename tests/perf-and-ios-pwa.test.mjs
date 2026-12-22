@@ -457,7 +457,7 @@ test('DriverWorkProvider does zero background polling for non-captains and memoi
     './api': { api: async () => { apiCalls++; return []; }, ApiError, apiSessionRevision: () => 0, errorCode: () => 'server_error' },
     './model': { activeStatuses: ['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning'] },
     './session': { useSession: () => ({ me: { user: { id: 9, role: 'customer', status: 'active' } }, ready: true, locationCleanupRequired: false }) },
-    './background-location': { activeGpsTestEnabled: false, backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: async () => 'off', startBackgroundLocation: async () => {}, stopBackgroundLocation: async () => {} },
+    './background-location': { activeGpsTestEnabled: false, backgroundLocationEnabled: () => true, deliverForegroundDriverFix: async () => {}, backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: async () => 'off', startBackgroundLocation: async () => {}, stopBackgroundLocation: async () => {} },
     './location-delivery': { MIN_GAP: 1000, locationCadence: () => 5000, movingHeading: () => null },
     './driver-location-diagnostics': { driverLocationDiagnostics: () => ({ mode: 'idle' }), sameDiagnostics: () => true },
     './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },

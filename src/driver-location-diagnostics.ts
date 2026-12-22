@@ -13,18 +13,19 @@ export type DriverLocationDiagnostics = {
 
 // Select metadata explicitly: support views must never receive coordinates, credentials or assignment IDs.
 export function driverLocationDiagnostics(receipt: TrackingReceipt | null, requested: boolean | null, registered: boolean | null,
-  platform: string): DriverLocationDiagnostics {
+  platform: string, backgroundEnabled = true): DriverLocationDiagnostics {
   const timestamp = (value?: number) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+  const foregroundOnly = platform === 'web' || !backgroundEnabled;
   return {
     lastAcceptedFixAt: timestamp(receipt?.fixAt),
     // Old receipts only record request-start time; it cannot stand in for the response time.
     lastServerAcknowledgementAt: timestamp(receipt?.acknowledgedAt),
     requested,
-    registration: platform === 'web' ? 'not_applicable' : registered === null ? 'unknown' : registered ? 'registered' : 'unregistered',
+    registration: foregroundOnly ? 'not_applicable' : registered === null ? 'unknown' : registered ? 'registered' : 'unregistered',
     // Expo reports task registration, not whether Android's OS foreground service is alive.
-    foregroundService: platform === 'android' ? 'unknown' : 'not_applicable',
+    foregroundService: platform === 'android' && backgroundEnabled ? 'unknown' : 'not_applicable',
     // A native retry is only promised when the task is known to be registered; an unreadable status cannot promise one.
-    nextRetry: requested === false ? 'none' : requested === null || (platform !== 'web' && registered !== true) ? 'unknown' : 'fresh_fix',
+    nextRetry: requested === false ? 'none' : requested === null || (!foregroundOnly && registered !== true) ? 'unknown' : 'fresh_fix',
     lastSendFailed: receipt?.failed === true,
   };
 }

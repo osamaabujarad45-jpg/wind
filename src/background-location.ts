@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import Constants from 'expo-constants';
 import { API_URL } from './api';
 import { apiModeRevision } from './api-client.ts';
 import { deliverDriverFix, type ActiveGps, type TrackingContext, type TrackingReceipt } from './location-delivery';
@@ -16,6 +17,9 @@ const DEVICE = 'wind.active-gps.device';
 const CANDIDATE = 'wind.active-gps.candidate';
 const SEQUENCE = 'wind.active-gps.sequence';
 export const activeGpsTestEnabled = typeof __DEV__ !== 'undefined' && __DEV__ && process.env.EXPO_PUBLIC_TEST_ACTIVE_GPS === '1';
+export function backgroundLocationEnabled() {
+  return Constants.expoConfig?.extra?.backgroundLocationEnabled !== false;
+}
 const accessible = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
 // T39: the driver screen's 3 s tracking poll re-reads the same context/receipt records every tick. A short
 // per-key cache with write invalidation keeps that poll off SecureStore without weakening freshness: any
@@ -41,6 +45,7 @@ const serial = <T,>(action: () => Promise<T>): Promise<T> => {
   return next;
 };
 async function stopNativeLocation() {
+  if (!backgroundLocationEnabled()) return;
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK);
 }
 export function stopBackgroundLocation(expectedId?: string) {
@@ -59,9 +64,11 @@ export function stopBackgroundLocation(expectedId?: string) {
 export function startBackgroundLocation(actor: number, orderId: number, orderIds?: number[], valid: () => boolean = () => true, lang?: 'ar' | 'en') {
   const generation = authorityGeneration;
   const modeRevision = apiModeRevision();
-  return serial(async () => {
+  return serial(async (): Promise<boolean> => {
     const token = await SecureStore.getItemAsync('token');
-    if (!token || generation !== authorityGeneration || !valid()) return;
+    // A start the caller no longer wants only declines. Authority already granted stays until an explicit stop:
+    // the captain leaving the app mid-start must not end the background service carrying their job.
+    if (!token || generation !== authorityGeneration || !valid()) return false;
     // The single context envelope binds the existing session token to this assignment.
     const previous = await read<TrackingContext>(CONTEXT);
     let context: TrackingContext;
@@ -91,9 +98,9 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
           },
         });
       } catch (error) { await SecureStore.deleteItemAsync(CONTEXT); throw error; }
-      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) return;
+      if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
       const saved = await read<{ sessionId: string; seq: number }>(SEQUENCE);
-      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) return;
+      if (!stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
       if (saved?.sessionId === activeGps.sessionId && Number.isSafeInteger(saved.seq)) activeGps.seq = Math.max(activeGps.seq, saved.seq);
       if (previous?.token === token && previous.activeGps?.sessionId === activeGps.sessionId)
         activeGps.seq = Math.max(activeGps.seq, previous.activeGps.seq);
@@ -105,7 +112,10 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
     await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
-    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return;
+    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return false;
+    // The standard binary has no background capability. Its foreground watcher uses this same
+    // authority envelope and delivery path, without requesting or registering a background task.
+    if (!backgroundLocationEnabled()) { trackingEnabled = true; return true; }
     // Registration can survive process replacement while its Android foreground service does not.
     // Re-register from the foreground so Expo refreshes the consumer and restarts that service.
     try {
@@ -122,13 +132,14 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
           notificationColor: '#1A1612', killServiceOnDestroy: false,
         },
       });
+      return true;
     } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
   });
 }
 export async function backgroundLocationState(): Promise<'off' | 'starting' | 'sharing'> {
   if (!trackingEnabled) return 'off';
   const context = await read<TrackingContext>(CONTEXT);
-  if (!context || !await Location.hasStartedLocationUpdatesAsync(TASK)) return 'off';
+  if (!context || (backgroundLocationEnabled() && !await Location.hasStartedLocationUpdatesAsync(TASK))) return 'off';
   const receipt = await read<TrackingReceipt>(RECEIPT);
   const age=receipt ? Date.now()-receipt.lastSentAt : -1;
   return receipt?.id === context.id && !receipt.failed && age>=0 && age<60_000 ? 'sharing' : 'starting';
@@ -138,13 +149,13 @@ export async function backgroundLocationState(): Promise<'off' | 'starting' | 's
 export async function backgroundLocationDiagnostics(actor: number, orderId: number) {
   const generation = authorityGeneration, context = await read<TrackingContext>(CONTEXT);
   if (!context || context.actor !== actor || context.orderId !== orderId || await SecureStore.getItemAsync('token') !== context.token)
-    return driverLocationDiagnostics(null, false, null, Platform.OS);
-  const registered = await Location.hasStartedLocationUpdatesAsync(TASK).catch(() => null);
+    return driverLocationDiagnostics(null, false, null, Platform.OS, backgroundLocationEnabled());
+  const registered = backgroundLocationEnabled() ? await Location.hasStartedLocationUpdatesAsync(TASK).catch(() => null) : null;
   const receipt = await read<TrackingReceipt>(RECEIPT);
   if (generation !== authorityGeneration || (await read<TrackingContext>(CONTEXT))?.id !== context.id ||
       await SecureStore.getItemAsync('token') !== context.token)
-    return driverLocationDiagnostics(null, false, null, Platform.OS);
-  return driverLocationDiagnostics(receipt?.id === context.id ? receipt : null, trackingEnabled, registered, Platform.OS);
+    return driverLocationDiagnostics(null, false, null, Platform.OS, backgroundLocationEnabled());
+  return driverLocationDiagnostics(receipt?.id === context.id ? receipt : null, trackingEnabled, registered, Platform.OS, backgroundLocationEnabled());
 }
 
 const deliveryIO = {
@@ -183,6 +194,10 @@ const deliveryIO = {
       } finally { clearTimeout(timer); }
     },
   } satisfies Parameters<typeof deliverDriverFix>[1];
+
+export function deliverForegroundDriverFix(fix: Location.LocationObject) {
+  return deliverDriverFix(fix, deliveryIO);
+}
 
 // Imported by index.js before Router, including when Expo starts JavaScript without mounting screens.
 if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TASK)) TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data, error }) => {

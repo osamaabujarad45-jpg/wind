@@ -4,7 +4,7 @@ import * as Location from 'expo-location';
 import { api, ApiError, apiSessionRevision, errorCode } from './api';
 import { activeStatuses, type Order } from './model';
 import { useSession } from './session';
-import { activeGpsTestEnabled, backgroundLocationDiagnostics, backgroundLocationState, startBackgroundLocation, stopBackgroundLocation } from './background-location';
+import { activeGpsTestEnabled, backgroundLocationDiagnostics, backgroundLocationEnabled, backgroundLocationState, deliverForegroundDriverFix, startBackgroundLocation, stopBackgroundLocation } from './background-location';
 import { MIN_GAP, locationCadence, movingHeading, type TrackingReceipt } from './location-delivery';
 import { driverLocationDiagnostics, sameDiagnostics, type DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, subscribePresenceError, suspendPresence } from './driver-presence-runtime';
@@ -37,9 +37,10 @@ const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNu
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
-  const { me, ready, locationCleanupRequired, language } = useSession();
+  const { me, ready, signingOut, locationCleanupRequired, language } = useSession();
   const isCaptain = me?.user.role === 'driver' && (!me.accountProfile || me.accountProfile.mode === 'captain');
-  const actor = !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
+  // Signing out ends location first, before the server and push steps that can take seconds.
+  const actor = !signingOut && !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
   const actorRef = useRef(actor);
   useLayoutEffect(() => { actorRef.current = actor; }, [actor]);
   const mounted = useRef(true);
@@ -63,6 +64,8 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const webReceipt = useRef<{ actor: number; orderId: number; session: number; receipt: TrackingReceipt } | null>(null);
   const [trackingResult, setTrackingResult] = useState<{ actor: number; orderId: number; value: Exclude<Tracking, 'idle'>;
     diagnostics?: DriverLocationDiagnostics; revision?: number; session?: number }>();
+  const [trackingRetry, setTrackingRetry] = useState(0);
+  const watcherEnded = useRef(false); // the foreground watcher failed or was refused: only then does a tap start another
   const [presenceResult,setPresenceResult]=useState<{actor:number|null;revision:number;state:PresenceState|'permission_denied'}>();
   const [bgResult, setBgResult] = useState<{ actor: number | null; granted: boolean } | null>(null);
   const [presenceError,setPresenceError]=useState<string|ApiError>();
@@ -170,11 +173,13 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       if (!current()) return false;
       enabled = await refreshServices();
     }
-    return current() && enabled;
+    const ready = current() && enabled;
+    if (ready && watcherEnded.current) { watcherEnded.current = false; setTrackingRetry(value => value + 1); }
+    return ready;
   }, [actor, foreground, permission, refreshServices, requestPermission]);
   // The caller must show its own explanation before invoking this optional OS prompt.
   const requestBackgroundPermission=useCallback(async()=>{
-    if(Platform.OS==='web'||actor===null||!foreground)return 'unavailable' as const;
+    if(Platform.OS==='web'||actor===null||!foreground||!backgroundLocationEnabled())return 'unavailable' as const;
     return requestBackgroundTracking({foreground:prepareTracking,current:Location.getBackgroundPermissionsAsync,
       request:Location.requestBackgroundPermissionsAsync,provider:Location.getProviderStatusAsync,services:Location.hasServicesEnabledAsync});
   },[actor,foreground,prepareTracking]);
@@ -410,7 +415,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const status = () => {
       const session = apiSessionRevision();
       return Promise.all([backgroundLocationState(),
-        backgroundLocationDiagnostics(actor, nativeOrderId).catch(() => driverLocationDiagnostics(null, null, null, Platform.OS))]).then(([value, diagnostics]) => {
+        backgroundLocationDiagnostics(actor, nativeOrderId).catch(() => driverLocationDiagnostics(null, null, null, Platform.OS, backgroundLocationEnabled()))]).then(([value, diagnostics]) => {
         // The poll runs every three seconds: keep the same object while nothing changed, so consumers do not re-render for nothing.
         if (!cancelled && actorRef.current === actor && apiSessionRevision() === session) setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === value
           && previous.revision === lifecycle.revision && previous.session === session && sameDiagnostics(previous.diagnostics, diagnostics)
@@ -418,6 +423,45 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       }).catch(() => {});
     };
     if (activeGpsTestEnabled) void stopBackgroundLocation().catch(() => {});
+    if (!backgroundLocationEnabled()) {
+      let stopped = false;
+      watcherEnded.current = false;
+      let subscription: Location.LocationSubscription | undefined;
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const publishOff = () => setTrackingResult(previous => previous?.actor === actor && previous.orderId === nativeOrderId && previous.value === 'off'
+        ? previous : { actor, orderId: nativeOrderId, value: 'off', revision: lifecycle.revision, session: apiSessionRevision() });
+      const close = () => {
+        if (timer) clearInterval(timer);
+        subscription?.remove();
+        subscription = undefined;
+        void stopBackgroundLocation().catch(() => {});
+      };
+      const setOff = () => {
+        if (stopped) return;
+        stopped = true;
+        cancelled = true;
+        watcherEnded.current = true;
+        close();
+        publishOff();
+      };
+      void startBackgroundLocation(actor, nativeOrderId, activeGpsTestEnabled ? activeOrderKey.split(',').map(Number) : undefined,
+        () => !stopped && !cancelled && lifecycleRef.current.active && lifecycleRef.current.revision === lifecycle.revision, language).then(async armed => {
+        if (stopped || cancelled) return;
+        if (!armed) { setOff(); return; }
+        await status();
+        if (stopped || cancelled) return;
+        const opened = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 0, mayShowUserSettingsDialog: false }, fix => {
+          if (stopped || cancelled) return;
+          void deliverForegroundDriverFix(fix).then(async () => {
+            await status();
+            if (!stopped && (await backgroundLocationState()) === 'off') setOff();
+          }).catch(() => {});
+        }, setOff);
+        if (stopped || cancelled) opened.remove(); else subscription = opened;
+      }).catch(setOff);
+      timer = setInterval(() => { void status(); }, 3_000);
+      return () => { if (stopped) return; stopped = true; cancelled = true; close(); };
+    }
     void Location.getBackgroundPermissionsAsync().then(p => {
       if (!cancelled) setBgResult(previous => previous?.actor === actor && previous.granted === p.granted ? previous : { actor, granted: p.granted });
     }).catch(() => {});
@@ -429,12 +473,12 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     });
     const timer = setInterval(status, 3_000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language]);
+  }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language, trackingRetry]);
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
   const hasOrder = !!order;
-  const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS), [hasOrder]);
+  const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS, backgroundLocationEnabled()), [hasOrder]);
   const diagnostics = trackingResult?.actor === actor && trackingResult.orderId === order?.id && trackingResult.revision === lifecycle.revision
     && trackingResult.session === apiSessionRevision() && foreground && permission?.granted && servicesEnabled && trackingResult.diagnostics
     ? trackingResult.diagnostics : fallbackDiagnostics;

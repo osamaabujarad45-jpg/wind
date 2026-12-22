@@ -8,6 +8,7 @@ const modules={
   'expo-location':`export const Accuracy={High:1},ActivityType={AutomotiveNavigation:1};export async function startLocationUpdatesAsync(){};export async function stopLocationUpdatesAsync(){};export async function hasStartedLocationUpdatesAsync(){return true}`,
   'expo-task-manager':`export const isTaskDefined=()=>false;export function defineTask(_name,task){globalThis.__activeNative.task=task}`,
   'expo-crypto':`let n=0;export const randomUUID=()=> 'uuid-'+(++n);`,
+  'expo-constants':`export default {expoConfig:{extra:{backgroundLocationEnabled:true}}};`,
   'expo-secure-store':`const s=globalThis.__activeNative.store;export const AFTER_FIRST_UNLOCK=8;export async function getItemAsync(k){return s.get(k)??null};export async function setItemAsync(k,v){s.set(k,v)};export async function deleteItemAsync(k){s.delete(k)}`,
   './api':`export const API_URL='https://example.test';`,
 };

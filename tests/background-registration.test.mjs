@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-const native = { store:new Map(), writes:[], registered:true, foreground:false, starts:[], stops:0, fail:false };
+const native = { store:new Map(), writes:[], registered:true, foreground:false, starts:[], stops:0, fail:false, backgroundEnabled:true };
 const originalFetch = globalThis.fetch;
 const originalNow = Date.now;
 let now=originalNow();Date.now=()=>now;
@@ -10,11 +10,12 @@ globalThis.__windNative = native;
 const modules = {
   'react-native': `export const Platform={OS:'android'};`,
   'expo-location': `const n=globalThis.__windNative;export const Accuracy={High:6};export const ActivityType={AutomotiveNavigation:2};
-    export const hasStartedLocationUpdatesAsync=async()=>{if(n.statusFail)throw Error('status read failed');return n.registered;};
+    export const hasStartedLocationUpdatesAsync=async()=>{n.statusReads=(n.statusReads??0)+1;if(n.statusFail)throw Error('status read failed');return n.registered;};
     export async function startLocationUpdatesAsync(task,options){n.starts.push({task,options});if(n.blockStart)await n.blockStart;if(n.fail)throw Error('Native start failed');n.registered=true;n.foreground=true;}
     export async function stopLocationUpdatesAsync(){n.stops++;n.registered=false;n.foreground=false;}`,
   'expo-task-manager': `export const isTaskDefined=()=>false;export function defineTask(name,task){globalThis.__windNative.task=task;}`,
   'expo-crypto': `let n=0;export const randomUUID=()=>\`synthetic-\${++n}\`;`,
+  'expo-constants': `export default {get expoConfig(){return {extra:{backgroundLocationEnabled:globalThis.__windNative.backgroundEnabled}}}};`,
   'expo-secure-store': `const n=globalThis.__windNative;export const AFTER_FIRST_UNLOCK=8;
     export const getItemAsync=async key=>n.store.get(key)??null;
     export const setItemAsync=async(key,value,options)=>{n.writes.push({key,options});n.store.set(key,value)};
@@ -74,7 +75,44 @@ try {
   assert.equal(native.store.get('wind.tracking'),context,'Reconciliation keeps the same assignment authority');
   await location.stopBackgroundLocation();
   assert.equal(native.foreground,false);assert.equal(native.store.has('wind.tracking'),false);
-  native.store.delete('token');await location.startBackgroundLocation(2,3);assert.equal(native.starts.length,2,'No session cannot restart location');
+  native.backgroundEnabled=undefined;native.registered=false;native.foreground=false;
+  const startsBeforeMissingFlag=native.starts.length,readsBeforeMissingFlag=native.statusReads??0;
+  await location.startBackgroundLocation(2,6);
+  assert.equal(native.starts.length,startsBeforeMissingFlag+1,'a missing capability flag keeps background tracking enabled');
+  await location.backgroundLocationState();
+  assert.ok((native.statusReads??0)>readsBeforeMissingFlag,'enabled builds may inspect task registration');
+  await location.stopBackgroundLocation();
+  native.backgroundEnabled=false;native.registered=false;native.foreground=false;native.store.set('token','standard-driver');
+  const startsBeforeForegroundFallback=native.starts.length;
+  await location.startBackgroundLocation(2,7);
+  assert.equal(native.starts.length,startsBeforeForegroundFallback,'standard build never registers background updates');
+  assert.equal(await location.backgroundLocationState(),'starting','foreground-only authority reports a starting state');
+  const readsBeforeForegroundDiagnostics=native.statusReads??0;
+  const foregroundDiagnostics=await location.backgroundLocationDiagnostics(2,7);
+  assert.equal(foregroundDiagnostics.registration,'not_applicable');
+  assert.equal(foregroundDiagnostics.foregroundService,'not_applicable');
+  assert.equal(foregroundDiagnostics.nextRetry,'fresh_fix');
+  assert.equal(native.statusReads??0,readsBeforeForegroundDiagnostics,'foreground-only diagnostics skip task registration reads');
+  let foregroundPosts=0,foregroundBody;
+  globalThis.fetch=async (_url,options)=>{foregroundPosts++;foregroundBody=JSON.parse(options.body);return new Response(JSON.stringify({accepted:true}));};
+  await location.deliverForegroundDriverFix({timestamp:Date.now(),coords:{latitude:32,longitude:35,accuracy:10}});
+  assert.equal(foregroundPosts,1,'foreground fallback reaches the server through the shared delivery path');
+  assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,7);
+  assert.equal(foregroundBody.latitude,32);
+  const answer=async status=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response('{}',{status});};
+    await location.deliverForegroundDriverFix({timestamp:now,coords:{latitude:32,longitude:35,accuracy:10}});return location.backgroundLocationState();};
+  assert.equal(await answer(0),'starting','a send that never left keeps the authority');
+  assert.equal(await answer(503),'starting','so does a server fault');
+  assert.equal(await answer(403),'off','a refusal by the server ends it');
+  // One effect closes and the next opens in the same tick: the old stop must not take the new authority with it.
+  await location.startBackgroundLocation(2,7);
+  const closing=location.stopBackgroundLocation(),opening=location.startBackgroundLocation(2,8);
+  await closing;assert.equal(await opening,true);
+  assert.equal(await location.backgroundLocationState(),'starting');
+  assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,8);
+  await location.stopBackgroundLocation();
+  native.backgroundEnabled=true;
+  native.store.delete('token');await location.startBackgroundLocation(2,3);assert.equal(native.starts.length,3,'No session cannot restart location');
   native.store.set('token','next-driver');native.fail=true;
   await assert.rejects(location.startBackgroundLocation(2,3),/Native start failed/);
   assert.equal(native.store.has('wind.tracking'),false,'Failed registration cannot retain upload authority');
@@ -95,9 +133,15 @@ try {
   now-=60_000;
   assert.equal(await location.backgroundLocationState(),'starting','A clock rewind cannot make an old receipt look current');
   now+=90_000;
-  let release; native.blockStart=new Promise(resolve=>{release=resolve;});
+  // The captain leaves the app while a repeated start is under way: the start declines, the live background service stays.
+  const shared=await location.backgroundLocationState(),live=native.store.get('wind.tracking');
+  assert.equal(await location.startBackgroundLocation(2,3,undefined,()=>false),false);
+  let asked=0;assert.equal(await location.startBackgroundLocation(2,3,undefined,()=>++asked<2),false);
+  assert.notEqual(shared,'off');assert.equal(await location.backgroundLocationState(),shared,'a declined start does not end live tracking');
+  assert.equal(native.store.get('wind.tracking'),live);
+  const startsBeforeBlocked=native.starts.length;let release; native.blockStart=new Promise(resolve=>{release=resolve;});
   const starting=location.startBackgroundLocation(2,3);
-  while(native.starts.length<5) await new Promise(resolve=>setImmediate(resolve));
+  while(native.starts.length===startsBeforeBlocked) await new Promise(resolve=>setImmediate(resolve));
   const stopping=location.stopBackgroundLocation();
   requests=0; globalThis.fetch=async()=>{requests++;return new Response(JSON.stringify({accepted:true}));};
   const callback=native.task({data:{locations:[{...fix,timestamp:now}]}});

@@ -15,6 +15,7 @@ import { acceptPosition, useDriverWork } from '../../driver-work';
 import { FreightDetails } from '../../freight-details';
 import { capacityCommand, dispatchAcceptance, secondsUntil } from '../../ride-flow';
 import { BackgroundLocationAction, useDriverPresencePanel } from '../../driver-presence-card';
+import { backgroundLocationEnabled } from '../../background-location';
 import { CaptainNextStop, nextCaptainStop } from '../../captain-next-stop';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { RouteLine, ServiceIcon, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
@@ -486,6 +487,7 @@ export default function Jobs() {
           <ErrorText>{actionError || ((error || work.error || cash.error) && err(error || work.error || cash.error))}</ErrorText>
           {assigned && work.known && (located || locating || (permission?.canAskAgain === false && !permission.granted)) && <View accessibilityLiveRegion="polite">
             {located ? <Press accessibilityLabel={trackingLabel} style={styles.statusAction} onPress={() => { void enableTracking(); }}>{trackingStatus}</Press> : trackingStatus}
+            {Platform.OS !== 'web' && !backgroundLocationEnabled() && <Txt variant="caption">{c.keepWindOpen}</Txt>}
             {located && work.backgroundGranted === false && <View style={{ gap: 4 }}>
               <Txt variant="caption">{c.backgroundTrackingWarn}</Txt>
               <Button title={c.presence_open_settings} variant="ghost" size="sm" icon="settings-outline"
@@ -645,8 +647,8 @@ export default function Jobs() {
         {!idleOffline && page?.nextCursor && !badCursor && <Button title={c.jobsNextPage} variant="ghost" onPress={() => changePage([...cursors, page.nextCursor!])} />}
         <View style={styles.options}>
           {primary !== disconnect && disconnect}
-          <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}
-            onOpenSettings={openLocationSettings} />
+          {(Platform.OS === 'web' || backgroundLocationEnabled()) && <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}
+            onOpenSettings={openLocationSettings} />}
         </View>
       </>}
     </MapSheet>
