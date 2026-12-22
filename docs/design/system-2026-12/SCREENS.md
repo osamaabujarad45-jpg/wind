@@ -189,8 +189,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### C-Earnings · Earnings
 - Today / This week; take-home 40/60; trips and online time; Cash you hold; Due to Wind; cash limit meter with the rule sentence; Trips and payouts row; footer secondary "Pay Wind ₪ 37.40".
 
-### C-Apply · Become a captain (S6)
-- `JourneyRail` + "Step 3 of 4 · Papers"; licence, ID, insurance numbers with expiry; `Note` on bringing originals (no photos stored); Done rows for earlier steps with Edit; primary names what is missing; "Saved as you go. Your Personal profile keeps working."
+### C-Apply · Become a captain (S6) — `src/app/captain-apply.tsx`
+- **Now (owner, 22 Dec 2026):** no papers. Steps You · Car · Review; the car step's primary is "Send for review" and shows a send error above it.
+- **When papers become a rule** (`CAPTAIN_PAPERS_AT_SIGNUP`): `JourneyRail` + "Step 3 of 4 · Papers"; licence, ID, insurance numbers with expiry; `Note` on bringing originals (no photos stored); Done rows for earlier steps with Edit; primary names what is missing; "Saved as you go. Your Personal profile keeps working."
 
 ---
 

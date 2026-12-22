@@ -10,6 +10,8 @@ import {
   clampSeats,
   evaluatePaperImage,
   missingCaptainPapers,
+  CAPTAIN_PAPERS_AT_SIGNUP,
+  captainSignupSteps,
   REQUIRED_CAPTAIN_PAPERS,
   seatBounds,
   supportsSharedRides,
@@ -37,6 +39,14 @@ assert.equal(validCarYear('20a6', 2026), false);
 assert.equal(carStepReady({ vehicle: 'car', make: 'Hyundai Accent', colour: 'Grey', year: '2016', plate: '9-4410-91', seats: 4, sharedRides: true }, 2026), true);
 assert.equal(carStepReady({ vehicle: 'car', make: '', colour: 'Grey', year: '2016', plate: '9-4410-91', seats: 4, sharedRides: true }, 2026), false);
 assert.equal(carStepReady({ vehicle: 'car', make: 'Hyundai', colour: 'Grey', year: '2016', plate: '9', seats: 4, sharedRides: true }, 2026), false);
+
+// Owner decision, 22 Dec 2026: captains join without papers until papers become a rule.
+assert.equal(CAPTAIN_PAPERS_AT_SIGNUP, false, 'sign-up asks for no papers');
+assert.deepEqual(captainSignupSteps(), ['you', 'car', 'review']);
+assert.deepEqual(captainSignupSteps(true), ['you', 'car', 'papers', 'review']);
+for (const language of ['ar', 'en'])
+  for (const key of ['captainReviewBody', 'a_driver'])
+    assert.doesNotMatch(copy[language][key], /أوراق|paper/i, `${language}.${key} promises no papers check`);
 
 // Insurance is NEVER required
 assert.deepEqual(REQUIRED_CAPTAIN_PAPERS, ['licence', 'registration', 'selfie']);
@@ -85,6 +95,7 @@ const viewsScreen = readFileSync(new URL('../src/captain-signup-views.tsx', impo
 const layoutScreen = readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8');
 const profilesScreen = readFileSync(new URL('../src/app/profiles.tsx', import.meta.url), 'utf8');
 assert.ok(applyScreen.includes('<CaptainCarStep') && applyScreen.includes('<CaptainPapersStep') && applyScreen.includes('<DocCameraModal') && applyScreen.includes('item.dataUrl'), 'captain-apply wires Q-CaptainCar, Q-CaptainPapers, Q-DocCamera, and forwards dataUrl');
+assert.ok(applyScreen.includes('if (!CAPTAIN_PAPERS_AT_SIGNUP) { void submitApplication(); return; }') && viewsScreen.includes('CAPTAIN_PAPERS_AT_SIGNUP ? c.captainNextPapers : c.captainSubmitForReview'), 'the car step sends the application while papers are off');
 assert.ok(viewsScreen.includes('captureGen') && viewsScreen.includes('revokePending') && viewsScreen.includes('nightPrimaryBtn') && viewsScreen.includes('nightInput'), 'DocCameraModal guards stale async decodes, cleans up object URLs, and uses Night tokens');
 assert.ok(layoutScreen.includes('name="captain-apply"'), '_layout registers protected captain-apply route');
 assert.ok(profilesScreen.includes("router.push('/captain-apply')"), 'profiles navigates to /captain-apply');
@@ -94,7 +105,7 @@ const dir = mkdtempSync(join(tmpdir(), 'wind-captain-signup-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_PROFILE_SWITCHING = '1';
 delete process.env.OSRM_URL;
-const { db, shutdown, server } = await import('../server/main.ts');
+const { db, shutdown, server, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const call = async (path, { token, body, revision, expect = 200 } = {}) => {
   const res = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
@@ -158,6 +169,21 @@ try {
   assert.equal(legacyApplied.accountProfile.captain.state, 'under_review');
   const legacyAudit = db.prepare("SELECT detail FROM security_events WHERE actor_id = ? AND action = 'CAPTAIN_APPLICATION_SUBMITTED'").get(legacyUser.user.id);
   assert.deepEqual(JSON.parse(legacyAudit.detail), {}, 'legacy caller still records CAPTAIN_APPLICATION_SUBMITTED');
+
+  // A captain who sent no papers is approved, switches to Captain and goes online.
+  const chief = await call('/auth/register', { body: { name: 'Admin', phone: '0599770009', password: 'password1234', consent: true } });
+  await promote('0599770009');
+  const admin = await call('/auth/login', { body: { identifier: '0599770009', password: 'password1234' } });
+  assert.equal(admin.user.id, chief.user.id);
+  const waiting = db.prepare('SELECT state, revision, application_id FROM captain_profiles WHERE user_id = ?').get(legacyUser.user.id);
+  await call(`/admin/users/${legacyUser.user.id}/approve`, { token: admin.token, body: {
+    expectedApplicationId: waiting.application_id, expectedRevision: waiting.revision, expectedState: waiting.state } });
+  const me = await call('/me', { token: legacyUser.token });
+  const switched = await call('/session/mode', { token: legacyUser.token, revision: me.accountProfile.revision,
+    body: { mode: 'captain', expectedRevision: me.accountProfile.revision } });
+  const online = await call('/session/captain/availability', { token: legacyUser.token, revision: switched.accountProfile.revision,
+    body: { online: true, expectedRevision: switched.accountProfile.revision } });
+  assert.equal(online.accountProfile.captainOnline, true, 'no papers, approved, online');
 
   console.log('captain signup group 7: ok');
 } finally {

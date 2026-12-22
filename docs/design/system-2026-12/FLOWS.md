@@ -24,7 +24,7 @@ Board **Flows** (page "Start here") draws these. Scenario numbers follow `docs/d
 
 **F9 · Road blocked (S11)** — Report (top chip) → checkpoint → Slow / Closed → Send. The customer's order shows the delay; support may reroute (A-Orders).
 
-**F10 · Become a captain (S6)** — Account → Switch → Become a captain → lines and areas → vehicle → papers → Submit → status in Personal until approved → Captain mode offline.
+**F10 · Become a captain (S6)** — Account → Switch → Become a captain → vehicle → Submit (papers step off until the owner makes papers a rule: `CAPTAIN_PAPERS_AT_SIGNUP`, 22 Dec 2026) → status in Personal until approved → Captain mode offline.
 
 ## Shop owner
 
