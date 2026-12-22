@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ysPmezrxXWsfyzczw77Kc9K0j8rRnIjnVekwmJ7U6ck='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-z/bWm6PEATRiV245YgW8wXnnTY8h8OZXrNNP2adJjws='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -265,7 +265,7 @@ const pinAt = (p, ease = false) => {
 insetCss();
 pinAt(freePadding());
 const map = new ml.Map({
-  container: 'map', style: 'https://tiles.openfreemap.org/styles/liberty',
+  container: 'map',
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
   attributionControl: { compact: true },
   locale: { 'AttributionControl.ToggleAttribution': config.language === 'ar' ? 'مصادر الخريطة' : 'Map credits' },
@@ -273,6 +273,8 @@ const map = new ml.Map({
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 150,
 });
+// No colour fade: the provider's light style would show for a moment under the dark app before restyle's colours arrive.
+map.setStyle('https://tiles.openfreemap.org/styles/liberty', { transformStyle: (_, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });

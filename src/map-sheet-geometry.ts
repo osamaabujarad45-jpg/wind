@@ -111,10 +111,12 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
     Math.floor(available * SHEET_PEEK_MAX) - grip - footerShare,
     available - grip - footerShare - 72,
   );
+  // An open sheet has room to spare: the header may take half of it before it scrolls, so its last line is not cut.
+  const openRoom = Math.min(sheetHeight - Math.max(insetTop, topClearance), Math.round(sheetHeight * expandedRatio)) - grip - footerShare;
   const headerLimit = side
     ? Math.max(0, Math.min(SHEET_HEADER_MIN, sideBudget))
     : open
-      ? Math.max(0, Math.min(SHEET_HEADER_MIN, openBudget))
+      ? Math.max(0, Math.min(SHEET_HEADER_MIN, openBudget), Math.floor(openRoom / 2))
       : Math.max(0, closedBudget);
 
   const clampedHeaderHeight = scrollHeader ? Math.min(rawHeaderHeight, headerLimit) : rawHeaderHeight;
@@ -166,3 +168,7 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
     sheetRectClosed,
   };
 }
+
+/** The peek this sheet rests at when closed. Open, a scrolling header may be taller than that; the map's padding stays on this one (MAP.md §1). */
+export const restingPeek = (layout: MapSheetGeometry, openScrollHeader: boolean) =>
+  openScrollHeader ? layout.peek - Math.max(0, layout.clampedHeaderHeight - Math.max(0, layout.closedBudget)) : layout.peek;

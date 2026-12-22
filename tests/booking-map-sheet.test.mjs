@@ -235,10 +235,10 @@ check('DOT-R5: rotating an open side sheet to portrait reports portrait sizes as
 
   Object.assign(dims, { width: 340, height: 640 }); // portrait as wide as the side sheet: the footer keeps its size and fires no onLayout
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 80 + 70, 'the rotation reports at once instead of keeping the side sheet 0');
+  assert.equal(peeks.at(-1), Math.floor(340 * 0.45), 'the rotation reports at once instead of keeping the side sheet 0, as the resting peek for the room known so far');
   layout(header(tree), 120); // the header remeasures under the portrait width while room is still the landscape 340
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 120 + 70);
+  assert.equal(peeks.at(-1), Math.floor(340 * 0.45), 'a taller open header does not raise the resting peek');
   layout(room(tree), 640); // the parent's portrait room arrives late; the scrollHeader limit grows and so does the header
   tree = view.render(view.exports.MapSheet, props);
   layout(header(tree), 160);

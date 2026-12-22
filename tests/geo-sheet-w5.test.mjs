@@ -1,7 +1,9 @@
 // Wave 5 Step 3: MapSheet v2 geometry.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   computeMapSheetLayout,
+  restingPeek,
   isSideSheetViewport,
   SHEET_CONTENT_MAX_WIDTH,
   SHEET_GRIP_AREA,
@@ -111,5 +113,19 @@ const webKeyboardPortrait = computeMapSheetLayout({
 assert.equal(webKeyboardPortrait.side, false, 'explicit window-dimension side=false overrides shrunk visual viewport');
 assert.equal(webKeyboardPortrait.centeredTablet, true);
 assert.equal(webKeyboardPortrait.expanded, Math.round(500 * 0.92));
+
+// 6. An open sheet's header takes up to half of the free room before it scrolls (OPPO, captain's active job: a 175 px header was cut at 144).
+const openJob = { viewportWidth: 360, viewportHeight: 756, roomHeight: 756, insetTop: 40, topClearance: 113, headerHeight: 175, footerHeight: 178, hasFooter: true, open: true };
+const roomy = computeMapSheetLayout(openJob);
+assert.ok(roomy.headerLimit >= 175, `the header fits (${roomy.headerLimit})`);
+assert.ok(roomy.expanded - 48 - 178 - roomy.headerLimit >= roomy.headerLimit - 1, 'and the body keeps at least as much');
+// With the keyboard up there is no room to spare: the earlier cap stands.
+assert.equal(computeMapSheetLayout({ ...openJob, roomHeight: 460 }).headerLimit, Math.min(144, Math.floor(420 * 0.32) - 48));
+// The map keeps the resting peek while that taller header is open (MAP.md rule 1).
+const liveOpen = computeMapSheetLayout({ ...openJob, scrollHeader: false }), closedJob = computeMapSheetLayout({ ...openJob, open: false });
+assert.ok(liveOpen.peek > closedJob.peek, 'the open header is taller than at rest');
+assert.equal(restingPeek(liveOpen, true), closedJob.peek);
+assert.equal(restingPeek(liveOpen, false), liveOpen.peek, 'a header that never scrolls rests at its full height');
+assert.match(readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8'), /value = side \? 0 : rest;/);
 
 console.log('Wave 5 Step 3: MapSheet v2 geometry passed');

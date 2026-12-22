@@ -8,7 +8,7 @@ import { useReducedMotion } from './motion';
 import { useCopy, useViewportHeight } from './ui';
 import { themedStyles, useTheme } from './theme-context';
 import { layers, motion, sheet, sheetDepth, sizes, space } from './theme';
-import { computeMapSheetLayout, isSideSheetViewport } from './map-sheet-geometry';
+import { computeMapSheetLayout, isSideSheetViewport, restingPeek } from './map-sheet-geometry';
 import { aloud } from './model';
 
 const GRIP = sheet.grip.area;
@@ -87,6 +87,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     rtl,
   });
   const { grip, peek, footerMax, headerLimit, expanded, travel } = geometry;
+  const rest = restingPeek(geometry, open && scrollHeader);
   const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
   useEffect(() => {
     if (peekMeasured) onPeekSpace?.(headerLimit);
@@ -162,12 +163,12 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   // A rotation between side and bottom layouts always reports, so an open bottom sheet never keeps the side sheet's 0.
   useEffect(() => {
     if (!measured) return;
-    const last = reported.current, value = side ? 0 : peek;
+    const last = reported.current, value = side ? 0 : rest;
     if (side || !open || last?.side !== side || value > last.peek) {
       reported.current = { side, peek: value };
       onPeekRef.current?.(value);
     }
-  }, [measured, open, peek, side]);
+  }, [measured, open, rest, side]);
   // eslint-disable-next-line react-hooks/refs -- the handlers read the refs only when a gesture arrives, never during render
   const [pan] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
