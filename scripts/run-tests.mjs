@@ -51,6 +51,7 @@ const suites = [
   "persistence-cleanup.test.mjs",
   "profile-switching.test.mjs",
   "profiles-focus-refresh.test.mjs",
+  "profile-dock.test.mjs",
   "driver-presence.test.mjs",
   "driver-presence-runtime.test.mjs",
   "api-client.test.mjs",

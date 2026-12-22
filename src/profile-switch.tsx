@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 import type { Copy } from './copy';
 import type { CaptainProfileState, ProfilePreview } from './model';
+import { useCallback, useRef, useState } from 'react';
 import { useSession } from './session';
 import { useTheme } from './theme-context';
 import { fill, IconButton, useCopy } from './ui';
@@ -48,3 +49,46 @@ export function captainStateLabel(c: Copy, state: CaptainProfileState) {
 export function shopStateLabel(c: Copy, state: NonNullable<ProfilePreview['shop']>['state']) {
   return state === 'active' ? undefined : state === 'paused' ? c.profileState_paused : c.profileState_under_review;
 }
+
+/** One guarded profile switch for the page, the account tab and the dock. */
+export function useProfileSwitch() {
+  const { me, switchMode } = useSession();
+  const { c, err } = useCopy();
+  const [confirm, setConfirm] = useState<AccountMode | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<AccountMode | null>(null);
+  const sending = useRef(false);
+
+  const select = useCallback(async (mode: AccountMode, agreed = false) => {
+    const profile = me?.accountProfile;
+    if (!profile || sending.current) return false;
+    setError('');
+    if (profile.mode === mode) { setDone(mode); return true; }
+    if (mode === 'captain' && profile.captain && !profile.captain.available) {
+      setError(captainStateLabel(c, profile.captain.state) ?? c.err_captain_elsewhere);
+      return false;
+    }
+    if (profile.mode === 'captain' && profile.workInHand) { setError(c.err_work_in_hand); return false; }
+    if (profile.mode === 'captain' && profile.captainOnline && !agreed) { setConfirm(mode); return false; }
+    if (profile.mode === 'shop' && (profile.shopOrdersOpen ?? 0) > 0 && !agreed) { setConfirm(mode); return false; }
+    sending.current = true;
+    setBusy(true);
+    setConfirm(null);
+    try {
+      await switchMode(mode);
+      setDone(mode);
+      return true;
+    } catch (cause) {
+      setError(err(cause));
+      return false;
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }, [c, err, me?.accountProfile, switchMode]);
+
+  return { select, confirm, setConfirm, error, busy, done, setDone, profile: me?.accountProfile };
+}
+
+export type AccountMode = import('./model').AccountMode;
