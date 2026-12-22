@@ -1,5 +1,11 @@
 # CURRENT WORK — read me first
 
+**22 Dec 2026, late night · Web and server released at `2ab332b0` (20:06 UTC)** (record: `docs/operations/deploy.md`).
+- **Dark map (#361):** in Night, the map no longer shows pale for a moment while it loads. Installed apps get this from the server.
+- **Open job sheet (#361):** its last address line is no longer cut. The web app has it now; phones get it with the next app build.
+- **Shift cash report (#360):** it now ships with each release and runs on the server.
+- **Restart and lost replies:** a delivery was walked on the OPPO with replies cut and the app killed; nothing was lost or counted twice (`tasks/evidence.md`).
+
 **22 Dec 2026, late night · Web and server released at `38dc9ba2` (19:31 UTC)** (record: `docs/operations/deploy.md`).
 - **Paid fare is final (#358):** once a sender has paid at pickup, the destination and its fare can no longer change in the app; support handles it. Before, the difference was never collected or refunded. No live order was affected.
 - **Shift cash report (#358):** it now checks the amounts saved on each finished order and names any that disagree. Live data has none.
