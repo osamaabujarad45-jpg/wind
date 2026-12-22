@@ -152,7 +152,7 @@ module.exports = ({ config }) => {
       ...(!ownerApp ? [['expo-sharing', { android: { enabled: true, singleShareMimeTypes: ['text/plain'] } }]] : []),
       // A test variant never carries a Google key, even when one is in the environment.
       ['react-native-maps', testVariant ? {} : { ...(googleAndroidKey && { androidGoogleMapsApiKey: googleAndroidKey }), ...(googleIosKey && { iosGoogleMapsApiKey: googleIosKey }) }],
-      './plugins/with-release-guard', './plugins/with-deadline-wake',
+      './plugins/with-release-guard', './plugins/with-deadline-wake', './plugins/with-stable-view-mounting',
       ...(testVariant ? ['./plugins/with-phone-test'] : [])],
   };
 };
