@@ -86,17 +86,23 @@ try {
   assert.deepEqual(claims.map(([status]) => status).sort(), [200, 404], 'one claim wins');
   assert.equal(claims.find(([status]) => status === 404)[1], 'not_found', 'a taken trip leaves the other captain\'s view');
 
-  // A stop and an accept that arrive together: whichever is first decides, and the trip is never given after the stop.
+  // A stop and an accept that arrive together: the trip is either theirs or still open, never half given, and nothing is given once the stop has answered.
   const [stop, late] = await Promise.all([
     call(`/admin/driver-docs/${lapsing.user.id}/revoke`, { token: admin.token, body: { kind: 'driver_license', evidenceRef: 'REV-MID-1', reason: 'Licence withdrawn today' } }),
     fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${scheduled.id}/accept`, { method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${lapsing.token}` }, body: '{}' }).then(async r => ({ status: r.status, body: await r.json() })),
   ]);
   assert.equal(stop.refusal, 'driver_document_invalid');
-  const row = db.prepare('SELECT status, driver_id, assigned_at FROM orders WHERE id = ?').get(scheduled.id);
-  if (late.status === 200) assert.ok(row.driver_id === lapsing.user.id && row.assigned_at <= db.prepare('SELECT MAX(created_at) at FROM driver_doc_checks').get().at, 'taken before the stop');
-  else { assert.equal(late.body.error, 'driver_document_invalid'); assert.equal(row.driver_id, null); }
-  console.log('papers-expire-midshift: ok (board, accept, offer, scheduled, assign, reassign, customer accept refused; carried work kept; renewal and races)');
+  const row = db.prepare('SELECT status, driver_id FROM orders WHERE id = ?').get(scheduled.id);
+  if (late.status === 200) assert.deepEqual([row.status, row.driver_id], ['assigned', lapsing.user.id], 'the accept came first');
+  else { assert.equal(late.body.error, 'driver_document_invalid'); assert.deepEqual([row.status, row.driver_id], ['searching', null], 'the stop came first'); }
+  const after = await book(other);
+  assert.equal((await accept(lapsing, after, 409)).error, 'driver_document_invalid', 'nothing new once the stop has answered');
+
+  // The customer can still cancel a trip that a captain without valid papers holds, and it does not come back to that captain.
+  assert.equal((await call(`/orders/${offered.id}/cancel`, { token: customer.token, body: {} })).status, 'cancelled');
+  assert.deepEqual(await board(lapsing), []);
+  console.log('papers-expire-midshift: ok (board, accept, offer, scheduled, assign, reassign, customer accept refused; carried work kept; renewal, races and cancellation)');
 } finally {
   Date.now = realNow;
   await shutdown();
