@@ -163,6 +163,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!m || (m.status === 'pending' && !(setup && user.accountMode === 'shop'))) fail(403, 'not_merchant');
     return m!;
   };
+  // A shop whose owner is blocked or deleted cannot answer, so customers neither see it nor order from it.
+  const shopOwnerActive = "EXISTS (SELECT 1 FROM users owner WHERE owner.id = merchants.owner_user_id AND owner.status <> 'blocked')";
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
@@ -362,7 +364,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (city !== null && !isServiceCity(city)) fail(400, 'invalid_city');
     const pilot = town();
     const towns = serviceCities.filter(item => (!city || item.id === city) && (!pilot || item.id === pilot));
-    const rows = towns.length ? await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
+    const rows = towns.length ? await db.all(`SELECT * FROM merchants WHERE status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}
       AND city IN (${towns.map(() => '?').join(',')}) ORDER BY name LIMIT 200`, ...towns.map(item => item.id)) : [];
     const merchantIds = rows.map(m => Number(m.id));
     const hoursByMerchant = new Map<number, Row[]>();
@@ -390,7 +392,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('GET', '/api/shop/merchants/:id', async ({ user, params }) => {
     need(user, 'customer', 'admin'); await available();
-    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
+    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
     if (!isServiceCity(m.city)) fail(404, 'not_found');
     const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND available = 1 ORDER BY section, sort, id', m.id);
     return { merchant: await merchantView(m), items: items.map(itemView) };
@@ -610,7 +612,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     if (m.status !== 'active' && m.status !== 'paused') fail(404, 'not_found');
     if (!isServiceCity(m.city) || town() && m.city !== town()) fail(409, 'shop_town_closed'); // ONE-14 for the pilot: one town (D-2)
-    if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)) fail(409, 'shop_paused');
+    if (m.status === 'paused' || m.paused_new || !licenceValid(m, now)
+      || !await db.one(`SELECT 1 FROM merchants WHERE id = ? AND ${shopOwnerActive}`, m.id)) fail(409, 'shop_paused');
     if (deps.profileModes && m.published_at == null) fail(409, 'shop_paused');
     if (!openAt(await hoursOf(m.id) as never, now, (await shopDay(db, Number(m.id))).daysOff)) fail(409, 'shop_closed');
     // One town per order: the captain drives inside it, which also keeps bicycles in their town (§2.3).
@@ -664,7 +667,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');
-      const m = (await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id))!;
+      const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
       const lines = await pricedLines(m.id, lineInputs(body.lines));
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
@@ -871,7 +874,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-18: order again rebuilds the cart from today's prices and stock and says what changed; it never places by itself.
   route('POST', '/api/orders/:id/shop/again', async ({ user, params }) => {
     const { r, s } = await customerOrder(user, Number(params[0]));
-    const m = await db.one('SELECT * FROM merchants WHERE id = ?', s.merchant_id);
+    const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id);
     if (!m || (m.status !== 'active' && m.status !== 'paused') || (deps.profileModes && m.published_at == null)) fail(404, 'not_found');
     if (!isServiceCity(m!.city)) fail(409, 'shop_town_closed');
     const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason = 'placement' ORDER BY id LIMIT 1", r.id))!.body).lines as ShopLine[];
@@ -1485,6 +1488,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     need(user, 'admin'); await available();
     needStaff(await staffActor(db, user as never), fail);
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
+    if (await db.one("SELECT 1 FROM users WHERE id = ? AND phone LIKE 'deleted-%'", m.owner_user_id)) fail(404, 'not_found'); // nobody is left to run it
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
     const now = Date.now();
     const status = body.status === undefined ? m.status : ['active', 'paused'].includes(body.status) ? body.status : fail(400, 'invalid_input');
@@ -1501,7 +1505,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.licenceNo !== undefined) updates.push(['licence_no', text(body.licenceNo, 60)]);
     for (const [column, value] of updates) await db.run(`UPDATE merchants SET ${column} = ? WHERE id = ?`, value as string | number, m.id);
     await db.run('UPDATE merchants SET updated_at = ? WHERE id = ?', now, m.id);
-    await audit(user.id, null, m.status === 'pending' && status === 'active' ? 'MERCHANT_APPROVED' : 'MERCHANT_UPDATED', { merchantId: Number(m.id), changes: Object.fromEntries(updates) });
+    await audit(user.id, null, m.status === 'pending' && status === 'active' ? 'MERCHANT_APPROVED' : 'MERCHANT_UPDATED', { merchantId: Number(m.id), changes: Object.fromEntries(updates.map(([column, value]) => [column, column === 'licence_no' ? 'changed' : value])) }); // the log outlives the account
     if (m.status === 'pending' && status === 'active') await push([m.owner_user_id], 'approved', 0, '/merchant');
     return { ...(await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true)), ...(await statement(Number(m.id))) };
   }));

@@ -260,6 +260,43 @@ try {
 
   assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
 
+  // ---- a shop whose owner is blocked or deleted is neither shown nor sold from ----
+  db.prepare("UPDATE merchants SET status = 'active', licence_expires_at = ? WHERE id = ?").run(Date.now() + 86_400_000, merchant.id);
+  const listed = async () => (await call('/shop/merchants', { token: customer.token })).merchants.some(m => m.id === merchant.id);
+  const order = { token: customer.token, body: { service: 'shop', merchantId: merchant.id, lines: [{ itemId: rice.id, qtyMilli: 2000, policy: 'remove' }],
+    dropoffCity: 'tulkarm', dropoffPoint: home, dropoffNote: 'Gate', contact: '0599520003' } };
+  const ownerStatus = status => db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, owner.user.id);
+  assert.equal(await listed(), true);
+  const again = () => [`/orders/${o.id}/shop/again`, { token: customer.token, body: {} }];
+  await call(...again());
+  ownerStatus('blocked');
+  assert.equal(await listed(), false);
+  await err(...again(), 404, 'not_found');
+  const waiting = db.prepare("SELECT MAX(id) id FROM orders WHERE status = 'requested' AND service = 'shop'").get().id;
+  const edit = { token: customer.token, body: { lines: order.body.lines } };
+  await err(`/orders/${waiting}/shop/edit`, edit, 409, 'shop_paused');
+  await err(`/shop/merchants/${merchant.id}`, { token: customer.token }, 404, 'not_found');
+  await err('/orders', order, 409, 'shop_paused');
+  ownerStatus('active');
+  await call(`/orders/${waiting}/shop/edit`, edit);
+  // The owner cannot leave while an order is open or Wind still owes the shop.
+  const leave = { token: owner.token, body: { password: 'secret1' } };
+  await err('/me/delete', leave, 409, 'active_orders');
+  db.prepare("UPDATE orders SET status = 'cancelled' WHERE status NOT IN ('completed','returned','cancelled')").run();
+  await err('/me/delete', leave, 409, 'cash_outstanding');
+  const balance = db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND merchant_id = ?").get(merchant.id).n;
+  assert.ok(balance > 0);
+  db.prepare("INSERT INTO shop_ledger (book, merchant_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at) VALUES ('merchant', ?, 'payout', ?, 'Payout', 'R1', ?, 'test-settle', ?)")
+    .run(merchant.id, -balance, admin.user.id, Date.now());
+  await call('/me/delete', leave);
+  assert.equal(await listed(), false);
+  await err('/orders', order, 409, 'shop_paused');
+  assert.deepEqual({ ...db.prepare('SELECT status, name, phone, licence_no FROM merchants WHERE id = ?').get(merchant.id) },
+    { status: 'paused', name: 'Corner Grocery', phone: null, licence_no: '—' }, 'past orders keep the shop name; its phone and licence go');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM orders WHERE service = 'shop' AND pickup_contact <> ''").get().n, 0, 'the shop phone goes from the orders it received');
+  await err(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active' } }, 404, 'not_found');
+  assert.ok((await call('/admin/merchants', { token: admin.token })).merchants.some(m => m.id === merchant.id), 'admin still sees its history');
+
   console.log('Shop rules: change evaluator, hours, typed reject, accept timer and extension, free cancel window, consent timeout below minimum, no-captain flag and T21 exclusion, cash cap with goods, captain cannot cancel, hold and return to the shop, captain trip pay, fault and unsellable credit, PAY-09 pause and review, licence pause passed');
 } finally {
   globalThis.fetch = realFetch;

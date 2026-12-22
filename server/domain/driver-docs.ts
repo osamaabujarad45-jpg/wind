@@ -125,7 +125,7 @@ export function registerDriverDocsRoutes(route: Register, deps: Deps): void {
     await db.exec('BEGIN IMMEDIATE');
     try {
       needStaff(await staffActor(db, user, true), fail, 'driver_reviewer');
-      const driver = await one('SELECT id, role, status, vehicle FROM users WHERE id = ?', driverId);
+      const driver = await one("SELECT id, role, status, vehicle FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'", driverId);
       if (!driver || driver.role !== 'driver') fail(404, 'not_found');
 
       const existingElig = await one('SELECT * FROM driver_doc_eligibility WHERE driver_id = ?', driverId);
