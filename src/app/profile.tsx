@@ -63,9 +63,9 @@ export default function Profile() {
   const section = { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 16 };
   return <PhoneCard key={user.id} layout={(phoneContent, phoneAction, phoneEditing) =>
     <EmailCard key={user.id} layout={(emailContent, emailAction, emailEditing) => {
-      const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} disabled={!changed} />;
+      const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} />;
       const primary = (phoneEditing && phoneAction) || (emailEditing && emailAction)
-        || (changed && saveName) || phoneAction || emailAction || saveName;
+        || (changed && saveName) || phoneAction || emailAction;
       const inline = (action?: ContactAction) => action && (action === primary ? action : cloneElement(action, { variant: 'outline' }));
       return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Screen>
@@ -82,7 +82,7 @@ export default function Profile() {
             </Row>
             <ErrorText>{error}</ErrorText>
             {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
-            {(changed || primary === saveName) && inline(saveName)}
+            {changed && inline(saveName)}
             <View style={section}>{phoneContent(inline(phoneAction))}</View>
             <View style={section}>{emailContent(inline(emailAction))}</View>
             {me.rideOfferSeconds !== undefined && <View style={section}>
