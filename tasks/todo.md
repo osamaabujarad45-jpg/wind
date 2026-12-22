@@ -22,7 +22,8 @@ A capability counts only when a person can reach it and the server enforces it. 
 ### Waves 8 to 11 · 22 December 2026
 
 - [x] Money corrections (#333) and map tile retry (#334) merged.
-- [ ] Merge with approvals and CI: foreground captain location (#335), captain papers (#336), arrivals against quotes (#337), hidden places.
+- [x] Merged with approvals and CI: foreground captain location (#335), captain papers (#336), arrivals against quotes (#337), hidden places (#338).
+- [ ] Dashboard: days under the chart's bars, captains whose papers end soon, refreshed screenshots.
 - [ ] OPPO CPH2127: location with Wind open, in the background, after sign-out, and with location turned off mid-trip.
 
 - [ ] **P0 A** — Freeze the C73 manifest, correct welcome and admin scope, test excluded entry points and record carrier, payment and coverage decisions.
