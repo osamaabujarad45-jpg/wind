@@ -10,11 +10,10 @@ One Expo app serves three roles, chosen by the account that signs in:
 
 The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its only npm dependency is `pg`, for the gated PostgreSQL path.
 
-## Current live deployment — 20 December 2026 (`1.1.18`)
+## Current live deployment — 22 December 2026 (`1.1.19`)
 
-The workspace targets **1.1.18** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://20.217.202.98.sslip.io`** (release `/opt/wind-releases/20261220084157` from `master` `663edeb6`, PR #315, SQLite `user_version=3`; fallback `/opt/wind-releases/20261219232807` at `7bca23d1`). See [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md), and [`docs/operations/deploy.md`](docs/operations/deploy.md) for the live record and rollback steps.
+The workspace targets **1.1.19** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://20.217.202.98.sslip.io`**, and the signed Android APK `1.1.19` `vc78` is at `/download/wind.apk`. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
-- **Android APK:** signed EAS Android APK `1.1.18` `vc77` (EAS build `e91a82b5-3853-4de1-866e-e71a59ce36db`, SHA-256 `2691bfe1…042fd09`) passed in-place upgrade acceptance on the physical OPPO `CPH2127` (`L1_CRASHES=0`, `L2_CRASHES=0`, AR/EN verified) and is published live at `/download/wind.apk` and `/download/latest.json` (`publishedAt: 1797756676000`); `wind-1.1.17-vc76.apk` (`5db8b539…`) is retained on disk as rollback.
 - **Controlled pilot scope:** Wind is designed as one app for three lines (ride, send, shop), while the selected **controlled-pilot runtime scope** (owner decision C73, 17 December 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
 - **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and student-subscription Azure (`4.223.118.16.sslip.io`) endpoints are retired.
 - Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking pass of 22 October is recorded in [the QA report](docs/QA-2026-10-21.md) and the [readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).

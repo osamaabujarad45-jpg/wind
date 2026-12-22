@@ -5,7 +5,7 @@ Start here to find the **single canonical file** for any question. Rules in [`AG
 | Question | Canonical file | Notes |
 | --- | --- | --- |
 | Rules & Delivery | [`AGENTS.md`](../AGENTS.md) | Remote Docker sandbox rule (18 Dec), subagent routing, standing delivery approval, design & competitor-pattern rules. |
-| Current Status | [`docs/CURRENT-WORK.md`](CURRENT-WORK.md) | Latest live release (`/opt/wind-releases/20261222150615`, `99454248`, PR #344; APK `1.1.18`), APK acceptance, active blockers, and recent merged PRs. |
+| Current Status | [`docs/CURRENT-WORK.md`](CURRENT-WORK.md) | Latest live release (`/opt/wind-releases/20261222150615`, `99454248`, PR #344; APK `1.1.19`), APK acceptance, active blockers, and recent merged PRs. |
 | UI & Design System | [`docs/design/SYSTEM.md`](design/SYSTEM.md) | Canonical **Wind 4** design system, tokens (`src/theme.ts` / `design/tokens.json`), kit (`src/wind-kit.tsx`), and `.agents/skills/wind-design/SKILL.md`. |
 | Engineering priorities | [Wind v5.1](../tasks/wind-v5.1-plan.md) | [58-requirement audit](../tasks/wind-v5.1-audit.md), 50-phase roadmap reconciliation and [active queue](../tasks/todo.md). |
 | Pilot Scope & Gaps | [`tasks/pilot-gap-register.md`](../tasks/pilot-gap-register.md) | Reconciled C73 controlled-pilot scope, capability matrix, PG schema version (`63`), and open invitation blockers. |
