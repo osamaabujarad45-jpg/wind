@@ -1,152 +1,178 @@
-import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, statSync, unlinkSync, closeSync, writeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, constants, createReadStream, fstatSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstat, opendir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Persistence } from '../db/persistence.ts';
+import { MEDIA_MAX_BYTES, MediaError, type ParsedMedia } from './shop-image.ts';
 
-export const MEDIA_MAX_BYTES = 700 * 1024;
-export const MEDIA_MIN_SIDE = 64;
-export const MEDIA_MAX_SIDE = 2048;
-const sha256 = /^[0-9a-f]{64}$/;
-const imageExt = (extension: string) => extension === 'jpg' || extension === 'webp';
-export type ParsedMedia = { bytes: Buffer; extension: 'jpg' | 'webp'; width: number; height: number; hash: string };
+export { MEDIA_MAX_BYTES, MEDIA_MIN_SIDE, MEDIA_MAX_SIDE, parseMedia, type ParsedMedia } from './shop-image.ts';
 
-const invalid = (reason = 'invalid_image'): never => { throw Object.assign(new Error(reason), { status: 400, code: reason }); };
-const dimensions = (width: number, height: number) => {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < MEDIA_MIN_SIDE || height < MEDIA_MIN_SIDE || width > MEDIA_MAX_SIDE || height > MEDIA_MAX_SIDE) invalid('image_dimensions');
-  return { width, height };
-};
-
-function parseJpeg(input: Buffer): ParsedMedia {
-  if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) invalid();
-  const kept: Buffer[] = [input.subarray(0, 2)];
-  let offset = 2;
-  let width = 0, height = 0, sawScan = false;
-  while (offset < input.length) {
-    if (input[offset++] !== 0xff) invalid('malformed_jpeg');
-    while (offset < input.length && input[offset] === 0xff) offset++;
-    if (offset >= input.length) invalid('truncated_image');
-    const marker = input[offset++];
-    if (marker === 0xd9) {
-      if (!sawScan || offset !== input.length) invalid('trailing_payload');
-      break;
-    }
-    if (marker === 0xda) {
-      if (offset + 2 > input.length) invalid('truncated_image');
-      const length = input.readUInt16BE(offset);
-      if (length < 2 || offset + length > input.length) invalid('malformed_jpeg');
-      kept.push(input.subarray(offset, offset + length)); offset += length; sawScan = true;
-      const scanStart = offset;
-      while (offset < input.length - 1) {
-        if (input[offset++] !== 0xff) continue;
-        const next = input[offset++];
-        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) continue;
-        if (next === 0xd9) {
-          if (offset !== input.length) invalid('trailing_payload');
-          kept.push(input.subarray(scanStart, offset));
-          break;
-        }
-        invalid('malformed_jpeg');
-      }
-      if (offset !== input.length || input[input.length - 2] !== 0xff || input[input.length - 1] !== 0xd9) invalid('truncated_image');
-      break;
-    }
-    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-    if (offset + 2 > input.length) invalid('truncated_image');
-    const length = input.readUInt16BE(offset);
-    if (length < 2 || offset + length > input.length) invalid('malformed_jpeg');
-    const segment = input.subarray(offset, offset + length);
-    const isSof = [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker);
-    if (isSof) {
-      if (length < 7) invalid('malformed_jpeg');
-      height = segment.readUInt16BE(3); width = segment.readUInt16BE(5);
-    }
-    // APP1 carries EXIF/XMP, APP2 carries ICC profiles, and COM can contain GPS or arbitrary payload.
-    if (marker !== 0xe1 && marker !== 0xe2 && marker !== 0xfe) kept.push(input.subarray(offset - 2, offset + length));
-    offset += length;
+export async function readMediaBody(req: IncomingMessage) {
+  if (Number(req.headers['content-length']) > MEDIA_MAX_BYTES) throw new MediaError('too_large', 413);
+  // One fixed allocation also bounds overhead for an upload sent one byte per chunk.
+  const body = Buffer.allocUnsafe(MEDIA_MAX_BYTES);
+  let offset = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    if (offset + chunk.length > MEDIA_MAX_BYTES) throw new MediaError('too_large', 413);
+    offset += chunk.copy(body, offset);
   }
-  if (!width || !height || !sawScan) invalid('malformed_jpeg');
-  const size = dimensions(width, height); const bytes = Buffer.concat(kept);
-  return { ...size, bytes, extension: 'jpg', hash: createHash('sha256').update(bytes).digest('hex') };
+  if (!req.complete) throw new MediaError();
+  return body.subarray(0, offset);
 }
 
-function parseWebp(input: Buffer): ParsedMedia {
-  if (input.length < 20 || input.subarray(0, 4).toString('ascii') !== 'RIFF' || input.subarray(8, 12).toString('ascii') !== 'WEBP' || input.readUInt32LE(4) + 8 !== input.length) invalid('malformed_webp');
-  const kept: Buffer[] = [input.subarray(0, 12)]; let offset = 12, width = 0, height = 0;
-  while (offset < input.length) {
-    if (offset + 8 > input.length) invalid('truncated_image');
-    const type = input.subarray(offset, offset + 4).toString('ascii'); const length = input.readUInt32LE(offset + 4);
-    const end = offset + 8 + length; const paddedEnd = end + (length & 1);
-    if (end > input.length || paddedEnd > input.length) invalid('truncated_image');
-    const chunk = input.subarray(offset, paddedEnd); const data = input.subarray(offset + 8, end);
-    if (type === 'VP8X' && data.length >= 10) { width = 1 + data[4] + (data[5] << 8) + (data[6] << 16); height = 1 + data[7] + (data[8] << 8) + (data[9] << 16); }
-    else if (type === 'VP8 ' && data.length >= 10 && data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a) { width = data.readUInt16LE(6) & 0x3fff; height = data.readUInt16LE(8) & 0x3fff; }
-    else if (type === 'VP8L' && data.length >= 5 && data[0] === 0x2f) { const bits = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24); width = 1 + (bits & 0x3fff); height = 1 + ((bits >>> 14) & 0x3fff); }
-    // EXIF, XMP and ICCP chunks are removed before hashing and serving.
-    if (!['EXIF', 'XMP ', 'ICCP'].includes(type)) kept.push(chunk);
-    offset = paddedEnd;
-  }
-  if (offset !== input.length || !width || !height) invalid('malformed_webp');
-  const size = dimensions(width, height); const bytes = Buffer.concat(kept); bytes.writeUInt32LE(bytes.length - 8, 4);
-  return { ...size, bytes, extension: 'webp', hash: createHash('sha256').update(bytes).digest('hex') };
+export function mediaRoot() {
+  return resolve(process.env.WIND_MEDIA_DIR?.trim() || resolve(dirname(process.env.DB_PATH || 'wind.db'), 'media'));
+}
+const filename = /^([0-9a-f]{64})\.(jpg|webp)$/;
+export function mediaPath(hash: string, extension: string) {
+  if (!/^[0-9a-f]{64}$/.test(hash) || !['jpg', 'webp'].includes(extension)) throw new Error('invalid_media_path');
+  return resolve(mediaRoot(), `${hash}.${extension}`);
 }
 
-export function parseMedia(input: Buffer, contentType?: string): ParsedMedia {
-  if (!Buffer.isBuffer(input) || input.length < 12 || input.length > MEDIA_MAX_BYTES) invalid('too_large');
-  const isJpeg = input[0] === 0xff && input[1] === 0xd8; const isWebp = input.subarray(0, 4).toString('ascii') === 'RIFF' && input.subarray(8, 12).toString('ascii') === 'WEBP';
-  if (contentType && !['image/jpeg', 'image/jpg', 'image/webp'].includes(contentType.split(';')[0]!.trim().toLowerCase())) invalid('unsupported_media_type');
-  if (isJpeg) return parseJpeg(input); if (isWebp) return parseWebp(input); invalid('unsupported_media_type');
+function unlinkIfPresent(path: string) {
+  try { unlinkSync(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
 
-export async function readMediaBody(req: IncomingMessage): Promise<Buffer> {
-  const declared = Number(req.headers['content-length'] ?? 0); if (declared && (!Number.isSafeInteger(declared) || declared > MEDIA_MAX_BYTES)) invalid('too_large');
-  const chunks: Buffer[] = []; let bytes = 0;
-  for await (const chunk of req) { const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); bytes += buffer.length; if (bytes > MEDIA_MAX_BYTES) invalid('too_large'); chunks.push(buffer); }
-  return Buffer.concat(chunks);
-}
-
-export function mediaRoot() { const configured = process.env.WIND_MEDIA_DIR?.trim(); if (configured) return resolve(configured); return resolve(dirname(resolve(process.env.DB_PATH?.trim() || 'wind.db')), 'media'); }
-function safeFilename(hash: string, extension: string) { if (!sha256.test(hash) || !imageExt(extension)) throw new Error('invalid_media_path'); return `${hash}.${extension}`; }
-export function mediaPath(hash: string, extension: string) { return resolve(mediaRoot(), safeFilename(hash, extension)); }
-
-export function writeMediaFile(parsed: ParsedMedia): string {
-  const root = mediaRoot(); mkdirSync(root, { recursive: true, mode: 0o700 }); const target = mediaPath(parsed.hash, parsed.extension); if (existsSync(target)) return target;
-  const temporary = resolve(root, `.${parsed.hash}.${process.pid}.${Date.now()}.tmp`); const fd = openSync(temporary, 'wx', 0o600);
-  try { writeSync(fd, parsed.bytes); fsyncSync(fd); } finally { closeSync(fd); }
-  try { renameSync(temporary, target); } catch (error) { try { unlinkSync(temporary); } catch {} if (!existsSync(target)) throw error; }
+export function writeMediaFile(parsed: ParsedMedia) {
+  const root = mediaRoot(), target = mediaPath(parsed.hash, parsed.extension);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const temporary = resolve(root, `.${randomUUID()}.tmp`);
+  const fd = openSync(temporary, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, parsed.bytes);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(temporary, target);
+    if (process.platform !== 'win32') {
+      const directory = openSync(root, 'r');
+      try { fsyncSync(directory); } finally { closeSync(directory); }
+    }
+  } finally { unlinkIfPresent(temporary); }
   return target;
 }
 
-export async function recordMedia(db: Persistence, merchantId: number, parsed: ParsedMedia) {
-  writeMediaFile(parsed); await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (merchant_id, sha256) DO NOTHING`, merchantId, parsed.hash, parsed.extension, parsed.bytes.length, Date.now());
-  return { id: parsed.hash, url: `/media/${parsed.hash}.${parsed.extension}`, extension: parsed.extension, width: parsed.width, height: parsed.height };
+// Merchant locks serialize catalogue edits and quota counts. The hash lock also
+// covers a *different* merchant acquiring the same file during final unlink.
+async function lockFile(db: Persistence, hash: string) {
+  if (db.backend === 'postgres') await db.one('SELECT pg_advisory_xact_lock(?)', BigInt.asIntN(64, BigInt('0x' + hash.slice(0, 16))).toString());
 }
 
-export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
-  const root = mediaRoot(); if (!existsSync(root)) return 0; const cutoff = now - 86_400_000; let removed = 0;
-  for (const name of readdirSync(root)) {
-    const match = /^(?<hash>[0-9a-f]{64})\.(?<extension>jpg|webp)$/.exec(name); if (!match) continue; const file = resolve(root, name); if (statSync(file).mtimeMs > cutoff) continue;
-    const row = await db.one(`SELECT 1 FROM merchant_media mm WHERE mm.sha256 = ? AND (EXISTS (SELECT 1 FROM merchants m WHERE m.id = mm.merchant_id AND m.cover LIKE mm.sha256 || '.%') OR EXISTS (SELECT 1 FROM merchant_items mi WHERE mi.photo LIKE mm.sha256 || '.%' AND mi.merchant_id = mm.merchant_id)) LIMIT 1`, match.groups!.hash);
-    if (row) continue; await db.run('DELETE FROM merchant_media WHERE sha256 = ?', match.groups!.hash); try { unlinkSync(file); removed++; } catch {}
+export async function recordMedia(db: Persistence, merchantId: number, parsed: ParsedMedia) {
+  await lockFile(db, parsed.hash);
+  const prior = await db.one('SELECT 1 FROM merchant_media WHERE merchant_id = ? AND sha256 = ?', merchantId, parsed.hash);
+  if (!prior && Number((await db.one('SELECT COUNT(*) AS n FROM merchant_media WHERE merchant_id = ?', merchantId))!.n) >= 700)
+    throw new MediaError('photo_quota', 409);
+  try { writeMediaFile(parsed); }
+  catch (error) {
+    if (['ENOSPC', 'EDQUOT', 'EIO', 'EROFS', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw new MediaError('unavailable', 503);
+    throw error;
   }
-  return removed;
+  // Re-upload renews this shop's grace period and repairs a missing file.
+  await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (merchant_id, sha256) DO UPDATE SET created_at = excluded.created_at`,
+    merchantId, parsed.hash, parsed.extension, parsed.bytes.length, Date.now());
+  const photo = `${parsed.hash}.${parsed.extension}`;
+  return { photo, url: `/media/${photo}` };
+}
+
+async function unlinkUnowned(db: Persistence, hash: string, extension: string) {
+  return db.transaction(async () => {
+    await lockFile(db, hash);
+    if (!await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ? LIMIT 1', hash))
+      unlinkIfPresent(mediaPath(hash, extension));
+  }, { commandId: 'media-cleanup' });
+}
+
+export async function removeShopPhoto(db: Persistence, merchantId: number, hash: string, extension: string) {
+  await db.run('DELETE FROM merchant_media WHERE merchant_id = ? AND sha256 = ?', merchantId, hash);
+  // A failed audit, cancellation or account rollback must leave the original file intact.
+  db.defer(() => unlinkUnowned(db, hash, extension));
 }
 
 export async function deleteShopMedia(db: Persistence, ownerId: number) {
-  const rows = await db.all('SELECT id FROM merchants WHERE owner_user_id = ?', ownerId);
-  for (const row of rows) {
-    const media = await db.all('SELECT sha256, extension FROM merchant_media WHERE merchant_id = ?', row.id);
-    await db.run('DELETE FROM merchant_media WHERE merchant_id = ?', row.id); await db.run('UPDATE merchant_items SET photo = NULL WHERE merchant_id = ?', row.id); await db.run('UPDATE merchants SET cover = NULL WHERE id = ?', row.id);
-    for (const item of media) if (!await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ?', item.sha256)) { try { unlinkSync(mediaPath(String(item.sha256), String(item.extension))); } catch {} }
-  }
+  const shop = await db.one('SELECT id FROM merchants WHERE owner_user_id = ?' + (db.backend === 'postgres' ? ' FOR UPDATE' : ''), ownerId);
+  if (!shop) return;
+  await db.run('UPDATE merchant_items SET photo = NULL WHERE merchant_id = ?', shop.id);
+  await db.run('UPDATE merchants SET cover = NULL WHERE id = ?', shop.id);
+  await db.run('DELETE FROM merchant_item_batches WHERE merchant_id = ?', shop.id);
+  for (const row of await db.all('SELECT sha256, extension FROM merchant_media WHERE merchant_id = ?', shop.id))
+    await removeShopPhoto(db, shop.id, row.sha256, row.extension);
 }
 
-export function serveMedia(pathname: string, req: IncomingMessage, res: ServerResponse) {
-  const match = /^\/media\/([0-9a-f]{64})\.(jpg|webp)$/.exec(pathname); if (!match || !['GET', 'HEAD'].includes(req.method ?? '')) return false;
-  const file = mediaPath(match[1]!, match[2]!); let stat;
-  try { stat = statSync(file); if (!stat.isFile()) return false; } catch { res.writeHead(404).end(); return true; }
-  const etag = `"${match[1]}"`; const ifNone = String(req.headers['if-none-match'] ?? '').split(',').map(value => value.trim());
-  const headers = { 'Content-Type': match[2] === 'jpg' ? 'image/jpeg' : 'image/webp', 'Content-Length': stat.size, 'Cache-Control': 'public, max-age=31536000, immutable', 'ETag': etag, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" };
-  if (ifNone.includes('*') || ifNone.includes(etag)) { res.writeHead(304, headers).end(); return true; }
-  res.writeHead(200, headers); if (req.method === 'HEAD') res.end(); else createReadStream(file).pipe(res); return true;
+const unreferenced = `created_at < ? AND NOT EXISTS (SELECT 1 FROM merchants m WHERE m.id = mm.merchant_id AND m.cover = mm.sha256 || '.' || mm.extension)
+  AND NOT EXISTS (SELECT 1 FROM merchant_items i WHERE i.merchant_id = mm.merchant_id AND i.photo = mm.sha256 || '.' || mm.extension)`;
+const nextDiskScan = new WeakMap<Persistence, number>();
+export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
+  const cutoff = now - 86_400_000;
+  const rows = await db.all(`SELECT merchant_id, sha256, extension FROM merchant_media mm WHERE ${unreferenced} LIMIT 100`, cutoff);
+  let removed = 0;
+  for (const row of rows) {
+    await db.transaction(async () => {
+      if (db.backend === 'postgres') await db.one('SELECT id FROM merchants WHERE id = ? FOR UPDATE', row.merchant_id);
+      const stillUnused = await db.one(`SELECT 1 FROM merchant_media mm WHERE merchant_id = ? AND sha256 = ? AND ${unreferenced}`,
+        row.merchant_id, row.sha256, cutoff);
+      if (!stillUnused) return;
+      await removeShopPhoto(db, row.merchant_id, row.sha256, row.extension);
+      removed++;
+    }, { commandId: 'media-expiry' });
+  }
+  // Recover a crash between rename and database commit, or during a temp write.
+  if ((nextDiskScan.get(db) ?? 0) > now) return removed;
+  nextDiskScan.set(db, now + 3_600_000);
+  const root = mediaRoot();
+  try {
+    for await (const file of await opendir(root)) {
+      if (!file.isFile()) continue;
+      const match = filename.exec(file.name);
+      if (!match && !/^\.[0-9a-f-]{36}\.tmp$/.test(file.name)) continue;
+      const path = resolve(root, file.name);
+      const stat = await lstat(path).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!stat || stat.mtimeMs >= cutoff) continue;
+      if (!match) unlinkIfPresent(path);
+      else if (!await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ? LIMIT 1', match[1]))
+        await unlinkUnowned(db, match[1], match[2]);
+    }
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return removed;
+}
+
+export async function serveMedia(db: Persistence, pathname: string, req: IncomingMessage, res: ServerResponse) {
+  const match = filename.exec(pathname.slice('/media/'.length));
+  if (!match || !await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ? AND extension = ? LIMIT 1', match[1], match[2])) {
+    res.writeHead(404).end();
+    return;
+  }
+  const file = mediaPath(match[1], match[2]);
+  let fd: number;
+  try { fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch { res.writeHead(404).end(); return; }
+  let streaming = false;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) { res.writeHead(404).end(); return; }
+    const etag = `"${match[1]}"`;
+    const headers = {
+      'Content-Type': match[2] === 'jpg' ? 'image/jpeg' : 'image/webp',
+      'Cache-Control': 'public, max-age=31536000, immutable', ETag: etag, 'Last-Modified': stat.mtime.toUTCString(),
+      'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+    };
+    const tags = req.headers['if-none-match'];
+    const unmodified = tags !== undefined
+      ? tags.split(',').some(value => ['*', etag].includes(value.trim().replace(/^W\//, '')))
+      : Date.parse(req.headers['if-modified-since'] ?? '') >= Math.floor(stat.mtimeMs / 1000) * 1000;
+    if (unmodified) { res.writeHead(304, headers).end(); return; }
+    res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+    if (req.method === 'HEAD') { res.end(); return; }
+    const stream = createReadStream(file, { fd });
+    streaming = true;
+    stream.on('error', () => res.destroy());
+    res.once('close', () => stream.destroy());
+    stream.pipe(res);
+  } finally { if (!streaming) closeSync(fd); }
 }

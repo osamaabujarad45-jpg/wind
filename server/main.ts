@@ -6503,13 +6503,13 @@ function boundedJsonObject(value: unknown): value is Row {
   return true;
 }
 
-async function readBody(req: IncomingMessage): Promise<Row> {
+async function readBody(req: IncomingMessage, limitBytes = 20_000): Promise<Row> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytes += buffer.length;
-    if (bytes > 20_000) fail(413, 'too_large');
+    if (bytes > limitBytes) fail(413, 'too_large');
     chunks.push(buffer);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
@@ -6591,8 +6591,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   const correlationId = randomUUID();
   try {
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
-      if (serveMedia(url.pathname, req, res)) return;
-      res.writeHead(404).end(); return;
+      await serveMedia(persistence, url.pathname, req, res);
+      return;
     }
     await persistence.scope(async () => {
     if (draining) fail(503, 'unavailable');
@@ -6620,7 +6620,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     const perAddress = publicAuthLimits[url.pathname];
     if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
     // Photo uploads are the sole raw-byte API. The media domain applies its own 700 KB stream cap and image parser.
-    const body = hasBody && !rawMediaUpload ? await readBody(req) : {};
+    const body: Row = rawMediaUpload ? await shop.readPhoto(user!, req)
+      : hasBody ? await readBody(req, url.pathname === '/api/merchant/items/batch' ? 128 * 1024 : undefined) : {};
     if (hasBody) {
       user = await authenticate(req); // a slow body cannot retain authority revoked while it was uploading
       if (!match.isPublic && !user) fail(401, 'unauthorized');
@@ -6805,6 +6806,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     if (res.headersSent) return;
   } catch (error) {
 
+    if (!req.complete && url.pathname === '/api/merchant/photos') res.setHeader('Connection', 'close');
     status = error instanceof HttpError ? error.status : databaseUnavailable(error) ? 503 : 500;
     const code = error instanceof HttpError ? error.message : 'server_error';
     payload = { error: code };

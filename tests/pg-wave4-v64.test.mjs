@@ -22,7 +22,7 @@ try {
   const ready = await call('/ready');
   assert.equal(ready.ok, true);
   assert.equal(ready.backend, 'postgres');
-  assert.equal(ready.schema, 65);
+  assert.equal(ready.schema, 66);
 
   const admin = await call('/auth/register', { body: { phone: '0599640001', name: 'Admin V64', password: 'synthetic-v64-password' } });
   await promote('0599640001');
