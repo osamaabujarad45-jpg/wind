@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
-import { paperDay, paperEnd, paperReason, paperRefOk, paperStates, PAPER_KINDS, type CaptainPapers, type PaperKind, type PaperState } from './captain-papers';
+import { paperDay, paperEnd, paperReason, paperRefOk, paperStates, PAPER_KINDS, type CaptainPapers, type PaperKind, type PaperState, unexplainedRefusal } from './captain-papers';
 import { licenceExpiryError, licenceExpiryText } from './merchant-input';
 import { isolate, licenceExpiryFromText, ltr, type User } from './model';
 import { Button, Card, confirm, ErrorText, Field, fill, haptic, Loading, Row, Txt, useCopy } from './ui';
@@ -34,8 +34,7 @@ function Papers({ user }: { user: User }) {
   const final = error === 'sqlite_driver_docs_only' || error === 'forbidden'; // asking again cannot help
   if (!data) return error ? <View><ErrorText>{err(error)}</ErrorText>{!final && <Loading failed onRetry={reload} />}</View> : <Loading />;
   const papers = paperStates(data, user.vehicle, now);
-  // The server has the last word: when it refuses for a reason the rows do not show, say so.
-  const refusal = data.refusal && papers.every(p => p.state === 'valid' || p.state === 'soon') ? data.refusal : null;
+  const refusal = unexplainedRefusal(papers, data.refusal);
   const status = ({ state, expiresAt }: PaperState) => {
     const text = { valid: c.paperValid, soon: c.paperSoon, expired: c.paperExpired, stopped: c.paperStopped, missing: c.paperMissing }[state];
     return fill(text, { date: expiresAt === null ? '' : ltr(paperDay(expiresAt)) });
@@ -94,10 +93,10 @@ function Papers({ user }: { user: User }) {
             error={draft.tried && paperReason(draft.reason).length < 5 ? c.err_reason_required : undefined} />
         </AdminFields>
         <AdminActions>
-          <Button title={c.save} label={`${c.save}: ${c.captainPapers}, ${user.name}`} size="sm" loading={busy === 'save'} disabled={!!busy} onPress={save} />
+          <Button title={c.save} label={`${c.save}: ${c.captainPapers} · ${user.name}`} size="sm" loading={busy === 'save'} disabled={!!busy} onPress={save} />
           {data.eligibility?.state === 'approved' && <Button title={c.papersStop} label={`${c.papersStop}: ${user.name}`} size="sm" variant="danger" loading={busy === 'stop'} disabled={!!busy}
             onPress={() => ready('stop') && confirm(fill(c.papersStopConfirm, { name: isolate(user.name) }), () => void send('stop', '/revoke', { kind: 'driver_license', ...evidence }), c.papersStop, c.cancel)} />}
-          <Button title={c.cancel} label={`${c.cancel}: ${c.captainPapers}, ${user.name}`} size="sm" variant="ghost" disabled={!!busy} onPress={() => { setDraft(null); setFailure(''); }} />
+          <Button title={c.cancel} label={`${c.cancel}: ${c.captainPapers} · ${user.name}`} size="sm" variant="ghost" disabled={!!busy} onPress={() => { setDraft(null); setFailure(''); }} />
         </AdminActions>
       </Card>}
   </View>;

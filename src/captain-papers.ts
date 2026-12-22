@@ -4,7 +4,7 @@ import type { Vehicle } from './model';
 
 export const PAPER_KINDS = ['driver_license', 'vehicle_registration', 'vehicle_inspection'] as const;
 export type PaperKind = (typeof PAPER_KINDS)[number];
-type Check = { kind: string; outcome: string; expires_at: number; vehicle_revision: number | null };
+type Check = { kind: string; outcome: string; valid_from: number; expires_at: number; vehicle_revision: number | null };
 type Subject = { state: string; valid_until: number };
 export type CaptainPapers = {
   driverId: number; latest: Check[]; refusal: string | null; // the newest check of each paper
@@ -23,10 +23,15 @@ export function paperStates({ latest, vehicle, eligibility }: CaptainPapers, acc
     if (subject?.state === 'suspended') return { kind, state: 'stopped', expiresAt: null };
     if (!check || kind !== 'driver_license' && (check.vehicle_revision !== vehicle?.revision || vehicle.class !== accountVehicle)) return { kind, state: 'missing', expiresAt: null };
     if (check.outcome !== 'approved') return { kind, state: 'stopped', expiresAt: null };
+    if (Number(check.valid_from) > now) return { kind, state: 'missing', expiresAt: null }; // not in force yet, so the server does not count it
     const expiresAt = Math.min(Number(check.expires_at), Number(subject?.valid_until ?? Infinity));
     return { kind, state: subject?.state === 'expired' || expiresAt <= now ? 'expired' : expiresAt - now <= PAPER_SOON_MS ? 'soon' : 'valid', expiresAt };
   });
 }
+
+/** The server's refusal when no row explains it (not enrolled, for one), so the card never looks fine for a refused captain. */
+export const unexplainedRefusal = (papers: PaperState[], refusal: string | null) =>
+  papers.every(p => p.state === 'valid' || p.state === 'soon') ? refusal : null;
 
 /** A paper is good through the whole of the day printed on it. */
 export const paperEnd = (day: number) => day + DAY - 1;
