@@ -17,21 +17,21 @@ assert.deepEqual(triple('turn'), [MARK.turn.cx, MARK.turn.cy, MARK.turn.r], 'tur
 assert.equal(num('streakX'), MARK.streakX, 'streakX');
 assert.equal(num('radius'), MARK.radius, 'radius');
 
-// Wind 4: the line is continuous. The turn ends (3 o'clock) inside the head, level with its centre, with the gust's whole width
-// covered, so the gust leaves the clay ring unbroken.
+// The line is continuous. The turn ends (3 o'clock) inside the head, level with its centre, with the gust's whole width
+// covered, so the gust leaves the yellow ring unbroken.
 const h = MARK.stroke / 2;
 assert.equal(MARK.turn.cy, MARK.head.cy, 'turn and head centres level');
 const tip = MARK.turn.cx + MARK.turn.r - MARK.head.cx;
 assert.ok(Math.abs(tip) + h <= MARK.head.r, 'the gust starts inside the head');
 // The hole is a visible ring's worth smaller than the head.
-assert.ok(MARK.hole <= MARK.head.r - 9, 'the hole leaves a clay ring at least 9 units thick');
+assert.ok(MARK.hole <= MARK.head.r - 9, 'the hole leaves a yellow ring at least 9 units thick');
 // Stays inside the tile and is optically centred within a unit.
 const box = { left: MARK.streakX - h, right: MARK.head.cx + MARK.head.r, top: MARK.head.cy - MARK.head.r, bottom: MARK.turn.cy + MARK.turn.r + h };
 assert.ok(box.left > 10 && box.right < 90 && box.top > 10 && box.bottom < 90, `mark inside the tile: ${JSON.stringify(box)}`);
 assert.ok(Math.abs((box.left + box.right) / 2 - 50) <= 1 && Math.abs((box.top + box.bottom) / 2 - 50) <= 1, `mark centred: ${JSON.stringify(box)}`);
 
 assert.match(markSvg(64), /^<svg[^>]+width="64"/);
-assert.doesNotMatch(markSvg(64, { monochrome: true, tile: false }), /#E05A2B|#F3ECE1|#1A1612|#FF9C6B/, 'monochrome uses white only');
+assert.doesNotMatch(markSvg(64, { monochrome: true, tile: false }), /#FFC72C|#FDFEFF|#143FC4|#0D1730/, 'monochrome uses white only');
 assert.match(markSvg(64, { monochrome: true }), /fill-rule="evenodd"/, 'monochrome punches a real hole');
 
 // The web app paints the same 120 px tile before its JavaScript arrives (public/index.html); the old pin mark lingered there and
