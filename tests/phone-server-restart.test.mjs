@@ -12,8 +12,9 @@ const dir = mkdtempSync(join(tmpdir(), 'wind-phone-server-'));
 
 /** Runs the real script in its own copy, so a developer's .expo/phone-qa is never touched. Returns what each role is signed in as. */
 async function start(root, switching) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(WIND_|DATABASE_URL|DB_PATH|WEB_ROOT|PORT|HOST)/.test(key))); // a developer's settings must not decide this test
   const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', 'scripts/phone-test-server.mjs'], {
-    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_ENV: 'test', OSRM_URL: 'http://127.0.0.1:1', WIND_PROFILE_SWITCHING: switching ? '1' : '0' },
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, NODE_ENV: 'test', OSRM_URL: 'http://127.0.0.1:1', WIND_PROFILE_SWITCHING: switching ? '1' : '0' },
   });
   let out = '';
   const exited = new Promise(resolve => child.once('exit', resolve));
@@ -32,9 +33,11 @@ async function start(root, switching) {
     return { ids: Object.values(signedIn).map(user => user.id), roles: Object.entries(signedIn).map(([role, user]) => [role, user.role]),
       mode: (await get('/me', 'driver')).accountProfile?.mode ?? null, orders: (await get('/orders', 'customer')).map(order => order.id).sort() };
   } finally {
-    clearTimeout(timer);
     child.kill('SIGTERM');
+    const stuck = setTimeout(() => child.kill('SIGKILL'), 5_000);
     await exited;
+    clearTimeout(timer);
+    clearTimeout(stuck);
   }
 }
 
