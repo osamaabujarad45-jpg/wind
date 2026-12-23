@@ -687,10 +687,37 @@ export function registerShop(route: Register, deps: ShopDeps) {
         return fail(400, 'invalid_input');
       }
       if (l.expectedByWeight !== undefined && (l.expectedByWeight !== byWeight || l.expectedUnitAgorot !== unit)) fail(409, 'price_changed');
-      if (byWeight ? l.qtyMilli < 50 || l.qtyMilli > 50_000 : l.qtyMilli < 1000 || l.qtyMilli > 99_000 || l.qtyMilli % 1000 !== 0) fail(400, 'invalid_input');
+      if (!wholeQty(byWeight, l.qtyMilli)) fail(400, 'invalid_input');
       out.push({ ...l, item, byWeight, unit, nameAr, nameEn, estimate: lineAgorot(unit, l.qtyMilli) });
     }
     return out;
+  };
+  const wholeQty = (byWeight: boolean, qty: number) => byWeight ? qty >= 50 && qty <= 50_000 : qty >= 1000 && qty <= 99_000 && qty % 1000 === 0;
+  /** A line kept through an edit keeps the terms it was ordered at, its chosen options included: changing a quantity never drops or
+   *  reprices them. Current apps name the line. 1.1.18 and 1.1.19 send the lines they keep in saved order, without options; when that
+   *  cannot say which of two different lines of one item was taken off, the edit is refused. */
+  const editedLines = async (merchantId: number, raw: unknown, saved: Row[]) => {
+    const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined);
+    if (ids.some(id => id !== undefined && !Number.isSafeInteger(id)) || new Set(ids.filter(id => id !== undefined)).size !== ids.filter(id => id !== undefined).length) fail(400, 'invalid_input');
+    const plain = inputs.filter((l, i) => ids[i] === undefined && l.variants === undefined);
+    const kept = inputs.map((l, i) => {
+      if (ids[i] !== undefined) return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId) ?? fail(409, 'order_changed');
+      if (l.variants !== undefined) return undefined; // options chosen anew are priced from the shelf
+      const same = saved.filter(s => Number(s.item_id) === l.itemId && !ids.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
+      if (!same.length) return undefined;
+      const oneKind = same.every(s => s.unit_agorot === same[0].unit_agorot && s.name_ar === same[0].name_ar && s.name_en === same[0].name_en && s.by_weight === same[0].by_weight);
+      return sent.length === same.length || (oneKind && sent.length < same.length) ? same[sent.indexOf(l)] : fail(409, 'edit_closed');
+    });
+    const catalogue = await catalogueFor(merchantId, inputs.map(l => l.itemId)), fresh = await pricedLines(merchantId, inputs.filter((_, i) => !kept[i]));
+    return inputs.map((l, i) => {
+      const line = kept[i];
+      if (!line) return { ...fresh.shift()!, id: undefined };
+      if (!catalogue.get(l.itemId)?.available) fail(409, 'unavailable_item');
+      const byWeight = !!line.by_weight, unit = Number(line.unit_agorot);
+      if (l.expectedByWeight !== undefined && (l.expectedByWeight !== byWeight || l.expectedUnitAgorot !== unit)) fail(409, 'price_changed');
+      if (!wholeQty(byWeight, l.qtyMilli)) fail(400, 'invalid_input');
+      return { ...l, id: Number(line.id), byWeight, unit, nameAr: String(line.name_ar), nameEn: String(line.name_en), estimate: lineAgorot(unit, l.qtyMilli) };
+    });
   };
   /** PAY-09: two refused-or-absent shop orders in 30 days with fault `none` pause cash shop orders until support reviews them. */
   // Compare the JSON number itself. Malformed details, quoted IDs and other customers never lift a pause.
@@ -768,11 +795,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/orders/:id/shop/edit', async ({ user, params, body }) => editTx(async () => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const now = Date.now();
-    let basket: { lines: Awaited<ReturnType<typeof pricedLines>>; estimate: number; cap: number } | undefined;
+    let basket: { lines: Awaited<ReturnType<typeof editedLines>>; estimate: number; cap: number } | undefined;
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');
       const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
-      const lines = await pricedLines(m.id, lineInputs(body.lines));
+      const lines = await editedLines(m.id, body.lines, await db.all('SELECT * FROM shop_lines WHERE order_id = ? AND removed = 0 ORDER BY id', r.id));
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
@@ -788,8 +815,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     if (!basket && note === undefined) fail(400, 'invalid_input');
     if (basket) {
-      await db.run('DELETE FROM shop_lines WHERE order_id = ?', r.id);
-      for (const l of basket.lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
+      // Kept lines keep their row, so a retried edit still names the same lines.
+      const keptIds = basket.lines.flatMap(l => l.id ?? []);
+      await db.run(`DELETE FROM shop_lines WHERE order_id = ?${keptIds.length ? ` AND id NOT IN (${keptIds.map(() => '?').join(',')})` : ''}`, r.id, ...keptIds);
+      for (const l of basket.lines) if (l.id !== undefined) await db.run('UPDATE shop_lines SET policy = ?, qty_milli = ?, estimate_agorot = ? WHERE id = ?', l.policy, l.qtyMilli, l.estimate, l.id);
+      else await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
       await db.run('UPDATE shop_orders SET goods_estimate_agorot = ?, goods_cap_agorot = ? WHERE order_id = ?', basket.estimate, basket.cap, r.id);
       await snapshot(r.id, 'edit');
