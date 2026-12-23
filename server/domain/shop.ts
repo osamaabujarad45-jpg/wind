@@ -694,14 +694,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
   };
   const wholeQty = (byWeight: boolean, qty: number) => byWeight ? qty >= 50 && qty <= 50_000 : qty >= 1000 && qty <= 99_000 && qty % 1000 === 0;
   /** A line kept through an edit keeps the terms it was ordered at, its chosen options included: changing a quantity never drops or
-   *  reprices them. Current apps name the line. 1.1.18 and 1.1.19 send the lines they keep in saved order, without options; when that
+   *  reprices them. Current apps name the line and the terms on screen, since SQLite can give a removed line's ID to a new one. 1.1.18 and 1.1.19 send the lines they keep in saved order, without options; when that
    *  cannot say which of two different lines of one item was taken off, the edit is refused. */
   const editedLines = async (merchantId: number, raw: unknown, saved: Row[]) => {
     const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined);
     if (ids.some(id => id !== undefined && !Number.isSafeInteger(id)) || new Set(ids.filter(id => id !== undefined)).size !== ids.filter(id => id !== undefined).length) fail(400, 'invalid_input');
     const plain = inputs.filter((l, i) => ids[i] === undefined && l.variants === undefined);
     const kept = inputs.map((l, i) => {
-      if (ids[i] !== undefined) return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId) ?? fail(409, 'order_changed');
+      if (ids[i] !== undefined) {
+        const shown = (raw as Row[])[i].nameAr;
+        if (typeof shown !== 'string' || l.expectedUnitAgorot === undefined) fail(400, 'invalid_input');
+        return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId && s.name_ar === shown
+          && Number(s.unit_agorot) === l.expectedUnitAgorot && !!s.by_weight === l.expectedByWeight) ?? fail(409, 'order_changed');
+      }
       if (l.variants !== undefined) return undefined; // options chosen anew are priced from the shelf
       const same = saved.filter(s => Number(s.item_id) === l.itemId && !ids.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
       if (!same.length) return undefined;

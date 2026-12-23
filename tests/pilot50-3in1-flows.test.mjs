@@ -76,10 +76,10 @@ assert.equal(shopEditBody(placed, { note: 'Second floor', qty: {} }), null, 'not
 assert.equal(shopEditBody(placed, { note: 'ab', qty: {} }), null, 'a note under three letters is refused as at checkout');
 assert.deepEqual(shopEditBody(placed, { note: '  Third floor  ', qty: {} }), { dropoffNote: 'Third floor' });
 assert.deepEqual(shopEditBody(placed, { note: 'Second floor', qty: { 2: 3000 } }),
-  { lines: [{ lineId: 1, itemId: 10, qtyMilli: 1000, policy: 'remove' }, { lineId: 2, itemId: 11, qtyMilli: 3000, policy: 'remove' }] });
+  { lines: [{ lineId: 1, nameAr: 'خبز', expectedUnitAgorot: 500, expectedByWeight: false, itemId: 10, qtyMilli: 1000, policy: 'remove' }, { lineId: 2, nameAr: 'خبز', expectedUnitAgorot: 500, expectedByWeight: false, itemId: 11, qtyMilli: 3000, policy: 'remove' }] });
 let draft = setDraftQty(placed, { note: 'Second floor', qty: {} }, 1, 0);
 assert.equal(draftQty(placed, draft, 1), 0);
-assert.deepEqual(shopEditBody(placed, draft).lines, [{ lineId: 2, itemId: 11, qtyMilli: 2000, policy: 'remove' }], 'a zero takes the line off');
+assert.deepEqual(shopEditBody(placed, draft).lines, [{ lineId: 2, nameAr: 'خبز', expectedUnitAgorot: 500, expectedByWeight: false, itemId: 11, qtyMilli: 2000, policy: 'remove' }], 'a zero takes the line off');
 assert.equal(setDraftQty(placed, draft, 2, 0), draft, 'a basket keeps one line');
 assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, lines: [line(1, null, 1000)] } }, { note: 'Second floor', qty: { 1: 2000 } }), null, 'a line with no item cannot be re-priced');
 assert.equal(shopEditBody({ dropoffNote: null, shop: placed.shop }, { note: 'Gate 2', qty: {} }).dropoffNote, 'Gate 2');
