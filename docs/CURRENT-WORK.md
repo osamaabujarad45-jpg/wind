@@ -1,6 +1,6 @@
 # CURRENT WORK — read me first
 
-**23 Dec 2026 · Web and server 1.1.20 released at `f670ecee` (04:23 UTC)** (PRs #363 to #365; record: `docs/operations/deploy.md`). The APK is still 1.1.19.
+**23 Dec 2026 · Web and server 1.1.20 released at `ba67d498` (05:07 UTC)** (PRs #363 to #366; record: `docs/operations/deploy.md`). The APK is still 1.1.19.
 - **All three lines (owner, 23 Dec):** ride, send and shop stay on in production. This replaces the parcel-only decision C73.
 - **Shops:** owners add a cover and item photos; a shop without photos shows a 3D object of its kind. Search finds shops and items.
 - **Profiles:** hold the picture in the tab bar, drag, and release on Personal, Captain or Shop. On in production since 04:11 UTC.
@@ -10,7 +10,9 @@
 - **Postcodes:** `WIND_POSTCODE=on` turns on Palestinian postcode search. Written permission from the ministry is still needed before it is used at scale.
 - **Rides (#365):** the free five-minute wait, one two-minute extension and the no-show step work in production, for installed apps too.
 - **Order edits (#364):** changing a quantity keeps each item's options and price. An edit from an older screen is refused.
-- **Open:** the owner decides the pickup-pay review of test order 5; a signed-in profile check on production and on a phone; the 1.1.20 APK (signing needs the owner's approval).
+- **Waiting clock and captain chip (#366):** the wait counts down every second as m:ss, and the captain's state no longer cuts the name to one letter on a 360-wide phone.
+- **Phone check:** on the OPPO, hold and drag switched captain, shop and personal with a test account on a throwaway server.
+- **Open:** the owner decides the pickup-pay review of test order 5; a signed-in profile check on production; the 1.1.20 APK (signing needs the owner's approval).
 
 **22 Dec 2026, late night · Web and server released at `2ab332b0` (20:06 UTC)** (record: `docs/operations/deploy.md`).
 - **Dark map (#361):** in Night, the map no longer shows pale for a moment while it loads. Installed apps get this from the server.
