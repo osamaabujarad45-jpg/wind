@@ -116,6 +116,12 @@ try {
   const order = await dispatchAssigned(g, who, await bookRide(g));
   assert.equal((await g.call(`/orders/${order.id}/arrive`, { token: who.driver.token, body: {}, expect: 409 })).error, 'arrival_too_far');
   assert.equal((await g.call(`/orders/${order.id}/arrive`, { token: g.d2.token, body: {}, expect: 409 })).error, 'cannot_arrive', 'a non-matched driver cannot arrive the ride');
+  // The newest fix decides: a precise older one at the pickup never stands in for a newer vague one.
+  const [lat, lng] = [31.9, 35.19], older = Date.now() - 20_000;
+  await g.db.run('UPDATE driver_locations SET lat=?,lng=?,good_lat=?,good_lng=?,updated_at=?,good_at=?,accuracy=15,good_acc=15 WHERE driver_id=?', lat, lng, lat, lng, older, older, who.driver.user.id);
+  await g.db.run('UPDATE driver_latest_locations SET good_lat=?,good_lng=?,good_at=?,good_accuracy=3000 WHERE driver_id=?', lat, lng, older + 10_000, who.driver.user.id);
+  assert.equal((await g.call(`/orders/${order.id}/arrive`, { token: who.driver.token, body: {}, expect: 409 })).error, 'arrival_fix_missing');
+  await g.db.run('UPDATE driver_latest_locations SET good_accuracy=15 WHERE driver_id=?', who.driver.user.id);
   await g.db.run('UPDATE driver_latest_locations SET good_at=?,effective_at=? WHERE driver_id=?', Date.now() - 121_000, Date.now() - 121_000, who.driver.user.id);
   await g.db.run('DELETE FROM driver_locations WHERE driver_id=?', who.driver.user.id);
   assert.equal((await g.call(`/orders/${order.id}/arrive`, { token: who.driver.token, body: {}, expect: 409 })).error, 'arrival_fix_stale');

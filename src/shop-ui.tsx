@@ -315,7 +315,13 @@ function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) =>
     return once(async () => {
       setBusy(true); setError('');
       try { onChange(await api<Order>(`/orders/${order.id}/shop/edit`, body)); haptic.success(); setOpen(false); }
-      catch (e) { setError(err(e)); if (e instanceof ApiError && e.message === 'order_changed') setDraft(d => answerShopNote(order, d)); }
+      catch (e) {
+        setError(err(e));
+        if (e instanceof ApiError && e.message === 'order_changed') try { // show the newer order at once; saving again then answers it
+          const latest = await api<Order>(`/orders/${order.id}`);
+          setDraft(d => answerShopNote(latest, d)); onChange(latest);
+        } catch { /* the live order brings it */ }
+      }
       finally { setBusy(false); }
     });
   }

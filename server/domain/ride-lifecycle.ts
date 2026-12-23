@@ -202,7 +202,9 @@ export class RideLifecycle {
       const presence = await this.db.one('SELECT good_lat,good_lng,good_at,good_accuracy FROM driver_latest_locations WHERE driver_id=?', driverId);
       if (presence) fixes.push({ latitude: Number(presence.good_lat), longitude: Number(presence.good_lng), at: Number(presence.good_at), accuracy: Number(presence.good_accuracy) });
     }
-    return fixes.filter(fix => fix.accuracy <= RIDE_ARRIVAL_FIX_MAX_ACCURACY_METERS).sort((a, b) => b.at - a.at)[0] ?? null;
+    // The newest fix decides: a vague one is no evidence, and never revives an older precise one the captain may have left.
+    const newest = fixes.sort((a, b) => b.at - a.at)[0];
+    return newest && newest.accuracy <= RIDE_ARRIVAL_FIX_MAX_ACCURACY_METERS ? newest : null;
   }
 
   private seenArrivalEpoch(body: Row, extra: string[] = []): number | undefined {
