@@ -628,6 +628,10 @@ try {
     assert.deepEqual((await edit(order, removal, from)).shop, order.shop, 'the same edit again after a lost reply');
     assert.equal(await snapshots(order), written + 1, 'and it is written once');
     await refuse(order, [sent(b), sent(c, 4000)], from, 'order_changed');
+    // An installed app still showing all three lines takes two off: one is left on both sides, but not the same one.
+    await refuse(order, old([a, 2000], [c]), null, 'edit_closed');
+    for (const terms of [{ expectedGoodsAgorot: 1 }, { lines: removal.map(l => ({ ...l, expectedByWeight: false, expectedUnitAgorot: 1 })) }])
+      assert.equal((await call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines: removal, basketRevision: from, ...terms }, expect: 409 })).error, 'order_changed', 'a repeat with other price terms is not the same edit');
     await refuse(order, [sent(a)], undefined, 'order_changed');
     await refuse(order, [sent(b), sent(b)], undefined, 'invalid_input');
     await refuse(order, [sent(b)], null, 'invalid_input');
