@@ -28,7 +28,7 @@ The validation script compiles/lints the template and builds all three parameter
 - **Settings:** `WIND_POSTCODE=on` since 01:02. `WIND_PROFILE_SWITCHING=1` and `WIND_MIN_CLIENT_BUILD=10107` since 04:11, checkpoint `/data/backups/pre-profiles-20261223T041155Z.db`, previous settings `/etc/wind-api.env.pre-profiles-20261223T041155Z`.
 - **Fallback:** `/opt/wind-releases/20261223042327`, with the same settings. An older mode needs `rollback-profiles --confirm` first. That command refuses while the pickup-pay review of order 5 (a test order cancelled on 26 November) is undecided; an administrator with finance or support duty decides it.
 - **Rehearsal on a copy of live data:** on, restart, refusal without the rollback, rollback (with that review decided on the copy only) and the previous release. Every count stayed the same.
-- **Reviews:** Azure Astra on all four (#366 is web and docs only, one reviewer); Dot on #363, Opus 5.5 on #364 and #365. All approved the released heads.
+- **Reviews:** Azure Astra on all four (#366 changes shared app screens, the UI kit, copy and docs, no server code; one reviewer; phones get it with the next APK); Dot on #363, Opus 5.5 on #364 and #365. All approved the released heads.
 - **After:** ready, no restarts, no ingress hold, no journal warnings, `map.html` identical to `master`, off-server backup verified. Not done: signing in on production and switching a profile with a real account.
 - **APK:** still `1.1.19` `vc78`. `1.1.20` is not built.
 
