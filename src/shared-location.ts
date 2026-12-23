@@ -252,7 +252,7 @@ const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
 const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2}\\++[a-z0-9]{2,3}|${S}{3,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
 // A code glued to its town or spaced around the plus: "CWC8+R9Ramallah", "24+W7Beita", "RP + W7 Beita".
 // Letters alone around a plus are also shop names ("HP+Printer"), so a two- or three-character start needs a digit.
-const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])(${S}{2,8})\\s?\\+\\s?(${S}{2})`, 'gi');
+const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])(${S}{2,8})\\s*\\+\\s*(${S}{2})`, 'gi');
 const looseCode = (text: string) => [...text.matchAll(LOOSE_CODE)].some(([, head = '', tail = '']) => head.length > 3 || /\d/.test(head + tail));
 const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
 const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text) || looseCode(text)
