@@ -132,9 +132,10 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
   </Card>;
 }
 
-/** D-NoShow: captain leaves without penalty once the 5 free waiting minutes finish. */
-export function NoShowDecisionCard({ riderName, callsTried, messagesSent, busy, onLeave, onWaitMore }: {
+/** D-NoShow: captain leaves without penalty once the free wait (5 minutes, or 7 when the rider extended it) finishes. */
+export function NoShowDecisionCard({ riderName, waitedSeconds, callsTried, messagesSent, busy, onLeave, onWaitMore }: {
   riderName?: string | null;
+  waitedSeconds: number;
   callsTried: number;
   messagesSent: number;
   busy: boolean;
@@ -151,7 +152,7 @@ export function NoShowDecisionCard({ riderName, callsTried, messagesSent, busy, 
       <View style={[styles.dot, { backgroundColor: palette.warn }]} />
       <Txt variant="label" style={{ color: palette.warn }}>{c.noShowOver}</Txt>
     </Row>
-    <Txt variant="display" style={styles.heroClock}>{ltr('5:00')}</Txt>
+    <Txt variant="display" style={styles.heroClock}>{ltr(formatMmSs(waitedSeconds))}</Txt>
     <Txt variant="h1" header>{fill(c.noShowTitle, { name: party })}</Txt>
     <Txt variant="body">{c.noShowBody}</Txt>
     <View style={styles.summaryBox}>

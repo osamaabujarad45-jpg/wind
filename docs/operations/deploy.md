@@ -439,6 +439,10 @@ The command keeps orders and cash rows. It restores pending driver rows for appl
 
 An older API can overwrite stock when saving item details. Keep concurrent stock changes and detail edits off the same item while that API is active. If an installed build omits stock from detail edits, use the availability switch only until a compatible client or API is active again.
 
+### Ride waiting time on SQLite
+
+When a captain taps the ordinary "arrived" step and a fix under two minutes old is within 300 m of the pickup pin, the API records the arrival in `ride_lifecycle` and starts the rider's five free minutes, with one two-minute extension. After that the captain may record a no-show; it costs nobody money. Without such a fix the step still succeeds and no clock runs; support can record the arrival by hand from the order. The table is additive (`user_version` stays 3) and an older release ignores it. The PostgreSQL import refuses a database where a captain is waiting at a pickup.
+
 ### Email checks before rolling back to an older release
 
 Complete these checks before switching to an older release or launching a deployment that can automatically fall back to it.

@@ -26,9 +26,9 @@ export const boardingEnabled = (env: NodeJS.ProcessEnv = process.env) =>
   eligibilityDefaults.futureBoardingChallengeActivated || (env.NODE_ENV === 'test' && env.WIND_BOARDING_TEST_ONLY === '1');
 
 export async function rideLifecycleAvailable(db: Persistence): Promise<boolean> {
-  if (db.backend !== 'postgres') return false;
   // Request-scoped: list endpoints call this once per row, and the answer cannot change mid-request.
   return db.memo('rideLifecycleAvailable', async () => {
+    if (db.backend === 'sqlite') return !!await db.one("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ride_lifecycle'");
     const tables = await db.one("SELECT to_regclass('ride_lifecycle') AS lifecycle, to_regclass('ride_boarding_attempts') AS attempts, to_regclass('schema_migrations') AS migrations");
     return !!(tables?.lifecycle && tables.attempts && tables.migrations && await db.one('SELECT version FROM schema_migrations WHERE version=14'));
   });
@@ -49,16 +49,23 @@ export class RideLifecycle {
   onNoShow?: (orderId: number, customerId: number) => Promise<void>;
   constructor(db: Persistence, fail: Fail) { this.db = db; this.fail = fail; }
   async metadataAvailable() {
-    return await this.available() && !!await this.db.one('SELECT version FROM schema_migrations WHERE version=29');
+    return this.db.backend === 'postgres' && await this.available() && !!await this.db.one('SELECT version FROM schema_migrations WHERE version=29');
   }
   async graceExtensionAvailable() {
-    return await this.available() && this.db.memo('rideGraceExtension', async () => !!await this.db.one('SELECT version FROM schema_migrations WHERE version=38'));
+    return await this.available() && (this.db.backend === 'sqlite' || this.db.memo('rideGraceExtension', async () => !!await this.db.one('SELECT version FROM schema_migrations WHERE version=38')));
   }
   /** A new assignment (and so a new arrival) starts a fresh grace with the rider's one extension unused. */
   private async resetGraceExtension(orderId: number) {
     if (await this.graceExtensionAvailable()) await this.db.run('UPDATE ride_lifecycle SET grace_extended_at=NULL WHERE order_id=?', orderId);
   }
-  enabled() { return boardingEnabled(); }
+  /** PostgreSQL has a request transaction + row locks; plain SQLite needs a writer
+   * transaction before the first read. A profile-mode request already owns it. */
+  async command<T>(work: () => Promise<T>) {
+    if (this.db.backend !== 'sqlite') return work();
+    return this.db.inTransaction ? this.db.savepoint(work) : this.db.sqliteModeWrite(work);
+  }
+  private get lock() { return this.db.backend === 'postgres' ? ' FOR UPDATE' : ''; }
+  enabled() { return this.db.backend === 'postgres' && boardingEnabled(); }
   async available() { return rideLifecycleAvailable(this.db); }
   private async requireAvailable() { if (!(await this.available())) this.fail(409, 'ride_lifecycle_unavailable'); }
 
@@ -72,11 +79,17 @@ export class RideLifecycle {
     if (!(await this.available())) return;
     const order = await this.db.one('SELECT * FROM orders WHERE id=?', orderId);
     if (!order || order.service !== 'ride' || Number(order.driver_id) !== driverId) return;
+    if (this.db.backend === 'sqlite') {
+      // Old apps never had to record an arrival. Keep a replay of this assignment's evidence,
+      // but never inherit the previous captain's arrival or extension.
+      await this.db.run('DELETE FROM ride_lifecycle WHERE order_id=? AND (driver_id<>? OR assignment_epoch<>?)', orderId, driverId, order.assignment_epoch);
+      return;
+    }
     const required = source === 'dispatch' || this.enabled();
     // A reassigned ride keeps nothing of the previous captain: his arrival would hide the new captain's Arrive button and end the free wait early.
     if (!required) { await this.clearAssignment(orderId); return; }
     const now = Date.now(), epoch = Number(order.assignment_epoch);
-    const previous = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
+    const previous = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, orderId);
     if (previous && Number(previous.assignment_epoch) === epoch && Number(previous.driver_id) === driverId) return;
     await this.db.run(`INSERT INTO ride_lifecycle(order_id,driver_id,assignment_epoch,boarding_code,boarding_required,created_at,updated_at)
       VALUES(?,?,?,?,1,?,?) ON CONFLICT(order_id) DO UPDATE SET driver_id=excluded.driver_id,assignment_epoch=excluded.assignment_epoch,
@@ -117,16 +130,23 @@ export class RideLifecycle {
   /** A released assignment leaves no arrival, code or attempts for the next driver. */
   async clearAssignment(orderId: number) {
     if (!(await this.available())) return;
-    await this.db.run('DELETE FROM ride_boarding_attempts WHERE order_id=?', orderId);
+    if (this.db.backend === 'postgres') await this.db.run('DELETE FROM ride_boarding_attempts WHERE order_id=?', orderId);
     await this.db.run('DELETE FROM ride_lifecycle WHERE order_id=?', orderId);
   }
 
   private async ensureRow(order: Row): Promise<Row> {
-    const existing = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', order.id);
+    const existing = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, order.id);
     const epoch = Number(order.assignment_epoch), driverId = Number(order.driver_id);
     if (existing && Number(existing.assignment_epoch) === epoch && Number(existing.driver_id) === driverId) return existing;
-    const required = this.enabled() || (await this.dispatchAssigned(Number(order.id), driverId)) || !!existing?.boarding_required;
     const now = Date.now();
+    if (this.db.backend === 'sqlite') {
+      // No boarding secret, attempts or test flag on SQLite. The clock belongs to one assignment.
+      return (await this.db.one(`INSERT INTO ride_lifecycle(order_id,driver_id,assignment_epoch,created_at,updated_at)
+        VALUES(?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET driver_id=excluded.driver_id,assignment_epoch=excluded.assignment_epoch,
+        arrived_at=NULL,arrival_source=NULL,arrival_actor_id=NULL,grace_extended_at=NULL,updated_at=excluded.updated_at RETURNING *`,
+      order.id, driverId, epoch, now, now))!;
+    }
+    const required = this.enabled() || (await this.dispatchAssigned(Number(order.id), driverId)) || !!existing?.boarding_required;
     await this.db.one(`INSERT INTO ride_lifecycle(order_id,driver_id,assignment_epoch,boarding_code,boarding_required,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET driver_id=excluded.driver_id,assignment_epoch=excluded.assignment_epoch,
       arrived_at=NULL,arrival_source=NULL,arrival_actor_id=NULL,boarding_code=excluded.boarding_code,boarding_required=excluded.boarding_required,updated_at=excluded.updated_at RETURNING *`,
@@ -139,10 +159,16 @@ export class RideLifecycle {
   }
 
   async summary(orderId: number, viewer: { id: number; role: string }, order: Row) {
-    if (!(await this.available())) return null;
+    if (order.service !== 'ride' || order.driver_id == null || !(await this.available())) return null;
     const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?', orderId);
-    if (!row || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) return null; // another captain's
-    const attempts = await this.db.one('SELECT failures FROM ride_boarding_attempts WHERE order_id=?', orderId);
+    if (!row || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) {
+      // Only support sees that no arrival is recorded, to record one by hand. A captain keeps the ordinary "arrived" step, which
+      // starts the clock when GPS agrees (arriveWithAdvance): an Arrive button that GPS refuses would leave the ride no way forward.
+      if (this.db.backend === 'sqlite' && viewer.role === 'admin' && ['assigned','at_pickup'].includes(order.status) && order.pickup_lat != null && order.pickup_lng != null)
+        return { arrivedAt: null, graceUntil: null, graceExtended: false, arrivalSource: null, boardingRequired: false, boardingLocked: false };
+      return null;
+    }
+    const attempts = this.db.backend === 'postgres' ? await this.db.one('SELECT failures FROM ride_boarding_attempts WHERE order_id=?', orderId) : undefined;
     const failures = Number(attempts?.failures ?? 0);
     const arrivedAt = row.arrived_at == null ? null : Number(row.arrived_at);
     // The driver enters the code supplied by the passenger; returning it to the
@@ -163,21 +189,33 @@ export class RideLifecycle {
     // (presence location and the legacy /api/location good-fix reference); the
     // good_* reference is the plausible position, never a bypassed wild fix.
     const fixes: { latitude: number; longitude: number; at: number }[] = [];
-    if ((await this.db.one("SELECT to_regclass('driver_locations') AS t"))?.t) {
+    if (this.db.backend === 'sqlite' || (await this.db.one("SELECT to_regclass('driver_locations') AS t"))?.t) {
       const legacy = await this.db.one('SELECT lat,lng,updated_at,good_lat,good_lng,good_at FROM driver_locations WHERE driver_id=?', driverId);
       if (legacy) fixes.push(legacy.good_at != null
         ? { latitude: Number(legacy.good_lat), longitude: Number(legacy.good_lng), at: Number(legacy.good_at) }
         : { latitude: Number(legacy.lat), longitude: Number(legacy.lng), at: Number(legacy.updated_at) });
     }
-    if ((await this.db.one("SELECT to_regclass('driver_latest_locations') AS t"))?.t) {
+    if (this.db.backend === 'postgres' && (await this.db.one("SELECT to_regclass('driver_latest_locations') AS t"))?.t) {
       const presence = await this.db.one('SELECT lat,lng,effective_at,good_lat,good_lng,good_at FROM driver_latest_locations WHERE driver_id=?', driverId);
       if (presence) fixes.push({ latitude: Number(presence.good_lat), longitude: Number(presence.good_lng), at: Number(presence.good_at) });
     }
     return fixes.sort((a, b) => b.at - a.at)[0] ?? null;
   }
 
+  private seenArrivalEpoch(body: Row, extra: string[] = []): number | undefined {
+    this.fields(body, ['expectedAssignmentEpoch', ...extra]);
+    const seen = body.expectedAssignmentEpoch;
+    if (seen !== undefined && (!Number.isSafeInteger(seen) || seen < 0)) this.fail(400, 'invalid_input');
+    return seen;
+  }
+  private guardArrivalEpoch(order: Row, seen: number | undefined) {
+    // Old clients named no epoch. On the first assignment their retry is unambiguous; on a
+    // reassignment (even A → B → A), it may belong to a different ride clock. Never adopt it.
+    if (Number(order.assignment_epoch) !== (seen ?? 1)) this.fail(409, 'assignment_changed');
+  }
+
   private async loadRideForArrival(orderId: number) {
-    const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
+    const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');
     if (order!.service !== 'ride') this.fail(409, 'not_a_ride');
     if (!['assigned', 'at_pickup'].includes(order!.status as string) || order!.driver_id == null) this.fail(409, 'cannot_arrive');
     if (await this.db.one("SELECT id FROM safety_incidents WHERE order_id=? AND status='open' LIMIT 1", orderId)) this.fail(409, 'safety_hold');
@@ -189,22 +227,44 @@ export class RideLifecycle {
     if (user.status !== 'active') this.fail(403, 'blocked');
     const driverId = user.id;
     await this.requireAvailable();
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) this.fail(400, 'invalid_input');
+    const seen = this.seenArrivalEpoch(body);
     const order = await this.loadRideForArrival(orderId);
     if (Number(order.driver_id) !== driverId) this.fail(409, 'cannot_arrive');
-    const row = await this.ensureRow(order);
-    if (row.arrived_at != null) return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
-    if (order.pickup_lat == null || order.pickup_lng == null) this.fail(409, 'arrival_fix_missing');
-    const fix = await this.latestFix(driverId);
-    if (!fix) this.fail(409, 'arrival_fix_missing');
-    const now = Date.now();
-    if (fix.at > now || now - fix.at > RIDE_ARRIVAL_FIX_MAX_AGE_MS) this.fail(409, 'arrival_fix_stale');
-    const distance = haversineMeters(fix, { latitude: Number(order.pickup_lat), longitude: Number(order.pickup_lng) });
-    if (distance > RIDE_ARRIVAL_RADIUS_METERS) this.fail(409, 'arrival_too_far');
-    await this.db.run("UPDATE ride_lifecycle SET arrived_at=?,arrival_source='gps',arrival_actor_id=?,updated_at=? WHERE order_id=?", now, driverId, now, orderId);
-    await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_ARRIVED',?,?)",
-      driverId, orderId, JSON.stringify({ source: 'gps', distanceMeters: Math.round(distance), fixAgeMs: now - fix.at }), now);
+    this.guardArrivalEpoch(order, seen);
+    // A refusal writes nothing: PostgreSQL commits handled refusals, and a row left without an arrival would hold the ride's next step.
+    const row = await this.db.one('SELECT arrived_at FROM ride_lifecycle WHERE order_id=? AND driver_id=? AND assignment_epoch=?' + this.lock, orderId, driverId, order.assignment_epoch);
+    if (row?.arrived_at != null) return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
+    const refused = await this.recordGpsArrival(order, driverId);
+    if (refused) this.fail(409, refused);
     return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
+  }
+
+  /** Records the arrival when a fresh fix is at the pickup; otherwise names what is missing and writes nothing. */
+  private async recordGpsArrival(order: Row, driverId: number): Promise<string | null> {
+    if (order.pickup_lat == null || order.pickup_lng == null) return 'arrival_fix_missing';
+    const fix = await this.latestFix(driverId);
+    if (!fix) return 'arrival_fix_missing';
+    const now = Date.now();
+    if (fix.at > now || now - fix.at > RIDE_ARRIVAL_FIX_MAX_AGE_MS) return 'arrival_fix_stale';
+    const distance = haversineMeters(fix, { latitude: Number(order.pickup_lat), longitude: Number(order.pickup_lng) });
+    if (distance > RIDE_ARRIVAL_RADIUS_METERS) return 'arrival_too_far';
+    await this.ensureRow(order);
+    await this.db.run("UPDATE ride_lifecycle SET arrived_at=?,arrival_source='gps',arrival_actor_id=?,updated_at=? WHERE order_id=?", now, driverId, now, order.id);
+    await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_ARRIVED',?,?)",
+      driverId, order.id, JSON.stringify({ source: 'gps', distanceMeters: Math.round(distance), fixAgeMs: now - fix.at }), now);
+    return null;
+  }
+
+  /** The captain's ordinary "arrived" step starts the rider's free wait when GPS confirms it. Without that the step still
+   *  succeeds and no clock runs, so every installed app gains the wait and none can be stopped by it.
+   *  The step must belong to this assignment: a recovery command was already checked against its assignment time; any other step
+   *  names the epoch or can only mean the first one, so a delayed step from before a reassignment never starts the new wait. */
+  async arriveWithAdvance(order: Row, driverId: number, step: Row) {
+    if (this.db.backend !== 'sqlite' || order.service !== 'ride' || !(await this.available())) return;
+    if (step.recoveryProtocol !== 1 && Number(order.assignment_epoch) !== (step.expectedAssignmentEpoch ?? 1)) return;
+    const row = await this.db.one('SELECT arrived_at,driver_id,assignment_epoch FROM ride_lifecycle WHERE order_id=?', order.id);
+    if (row?.arrived_at != null && Number(row.driver_id) === driverId && Number(row.assignment_epoch) === Number(order.assignment_epoch)) return;
+    await this.recordGpsArrival(order, driverId);
   }
 
   async noShow(user: Actor, orderId: number, body: Row) {
@@ -213,14 +273,14 @@ export class RideLifecycle {
     await this.requireAvailable();
     this.fields(body, ['reason', 'expectedAssignmentEpoch']);
     if (body.reason !== 'absent' || !Number.isSafeInteger(body.expectedAssignmentEpoch)) this.fail(400, 'invalid_input');
-    const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
+    const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');
     if (order.service !== 'ride' || Number(order.driver_id) !== user.id) this.fail(404, 'not_found');
     if (Number(order.assignment_epoch) !== body.expectedAssignmentEpoch) this.fail(409, 'assignment_changed');
     if (order.status === 'cancelled' && await this.db.one("SELECT 1 FROM security_events WHERE order_id=? AND actor_id=? AND action='RIDE_NO_SHOW'", orderId, user.id))
       return { ok: true, orderId };
     if (!['assigned', 'at_pickup'].includes(String(order.status))) this.fail(409, 'cannot_arrive');
     if (await this.db.one("SELECT 1 FROM safety_incidents WHERE order_id=? AND status='open' LIMIT 1", orderId)) this.fail(409, 'safety_hold');
-    const ride = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(409, 'arrival_required');
+    const ride = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, orderId) ?? this.fail(409, 'arrival_required');
     if (Number(ride.assignment_epoch) !== Number(order.assignment_epoch) || Number(ride.driver_id) !== user.id || ride.arrived_at == null)
       this.fail(409, 'arrival_required');
     const now = Date.now();
@@ -238,13 +298,13 @@ export class RideLifecycle {
     if (!(await this.graceExtensionAvailable())) this.fail(409, 'ride_lifecycle_unavailable');
     this.fields(body, ['expectedAssignmentEpoch']);
     if (!Number.isSafeInteger(body.expectedAssignmentEpoch)) this.fail(400, 'invalid_input'); // the assignment the rider saw, as the no-show
-    const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
+    const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');
     if (order.service !== 'ride' || Number(order.customer_id) !== user.id) this.fail(404, 'not_found');
     // A tap or retry from before a reassignment never extends the next captain's grace (Sol R2-M2).
     if (Number(order.assignment_epoch) !== body.expectedAssignmentEpoch) this.fail(409, 'assignment_changed');
     const viewer = { id: user.id, role: user.role };
-    const ride = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
-    if (!ride || ride.arrived_at == null || Number(ride.assignment_epoch) !== Number(order.assignment_epoch)) this.fail(409, 'ride_grace_not_running');
+    const ride = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, orderId);
+    if (!ride || ride.arrived_at == null || Number(ride.assignment_epoch) !== Number(order.assignment_epoch) || Number(ride.driver_id) !== Number(order.driver_id)) this.fail(409, 'ride_grace_not_running');
     if (ride.grace_extended_at != null) return { ok: true, orderId, ride: await this.summary(orderId, viewer, order) };
     if (!['assigned', 'at_pickup'].includes(String(order.status)) || order.driver_id == null) this.fail(409, 'ride_grace_not_running');
     const now = Date.now();
@@ -268,9 +328,9 @@ export class RideLifecycle {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
     needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
-    this.fields(body, ['reason']);
-    const reason = this.reason(body);
+    const seen = this.seenArrivalEpoch(body, ['reason']), reason = this.reason(body);
     const order = await this.loadRideForArrival(orderId);
+    this.guardArrivalEpoch(order, seen);
     const row = await this.ensureRow(order);
     if (row.arrived_at != null) return { ok: true, orderId, ride: await this.summary(orderId, admin, order) };
     const now = Date.now();
@@ -282,12 +342,13 @@ export class RideLifecycle {
 
   async resetBoarding(admin: Actor, orderId: number, body: Row, negotiated = false) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
+    if (this.db.backend === 'sqlite') this.fail(409, 'ride_lifecycle_unavailable');
     await this.requireAvailable();
     needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
     this.fields(body, ['reason', 'rotate', 'expectedAssignmentEpoch', 'expectedPinRevision']);
     const reason = this.reason(body);
-    const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
-    const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
+    const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');
+    const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, orderId);
     if (order!.service !== 'ride' || !row) this.fail(409, 'boarding_not_required');
     if (body.rotate !== undefined && body.rotate !== true) this.fail(400, 'invalid_input');
     // Only a ride still waiting to board has a code to unlock: never one that started, ended or changed captains.
@@ -310,8 +371,9 @@ export class RideLifecycle {
 
   /** Advance guard for cohort rides; legacy orders have no row and pass through. */
   async guardAdvance(order: Row, driverId: number, next: string, boardingCode: unknown, pinRevision?: unknown) {
-    if (order.service !== 'ride' || !(await this.available())) return;
-    const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', order.id);
+    // The additive SQLite wait clock never introduces a new precondition for an installed captain app.
+    if (this.db.backend === 'sqlite' || order.service !== 'ride' || !(await this.available())) return;
+    const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, order.id);
     if (!row) return;
     const current = Number(row.assignment_epoch) === Number(order.assignment_epoch) && Number(row.driver_id) === Number(order.driver_id);
     if (next === 'completed' || next === 'returned') {
@@ -345,10 +407,10 @@ export class RideLifecycle {
 }
 
 export function registerRideLifecycleRoutes(route: Register, service: RideLifecycle) {
-  route('POST', '/api/orders/:id/arrive', ctx => service.arrive(ctx.user, Number(ctx.params[0]), ctx.body));
-  route('POST', '/api/orders/:id/ride/no-show', ctx => service.noShow(ctx.user, Number(ctx.params[0]), ctx.body));
-  route('POST', '/api/orders/:id/ride/grace-extension', ctx => service.extendGrace(ctx.user, Number(ctx.params[0]), ctx.body));
-  route('POST', '/api/admin/orders/:id/arrival/override', ctx => service.overrideArrival(ctx.user, Number(ctx.params[0]), ctx.body));
+  route('POST', '/api/orders/:id/arrive', ctx => service.command(() => service.arrive(ctx.user, Number(ctx.params[0]), ctx.body)));
+  route('POST', '/api/orders/:id/ride/no-show', ctx => service.command(() => service.noShow(ctx.user, Number(ctx.params[0]), ctx.body)));
+  route('POST', '/api/orders/:id/ride/grace-extension', ctx => service.command(() => service.extendGrace(ctx.user, Number(ctx.params[0]), ctx.body)));
+  route('POST', '/api/admin/orders/:id/arrival/override', ctx => service.command(() => service.overrideArrival(ctx.user, Number(ctx.params[0]), ctx.body)));
   route('POST', '/api/admin/orders/:id/boarding-reset', ctx => service.resetBoarding(ctx.user, Number(ctx.params[0]), ctx.body, ctx.query?.get('journeyProtocol') === '1'));
 }
 

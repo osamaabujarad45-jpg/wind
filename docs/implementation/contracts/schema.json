@@ -706,6 +706,12 @@
     },
     {
       "type": "table",
+      "name": "ride_lifecycle",
+      "tableName": "ride_lifecycle",
+      "sql": "CREATE TABLE ride_lifecycle (\n    order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,\n    driver_id INTEGER NOT NULL REFERENCES users(id),\n    assignment_epoch INTEGER NOT NULL CHECK(assignment_epoch BETWEEN 0 AND 9007199254740991),\n    arrived_at INTEGER CHECK(arrived_at BETWEEN 0 AND 9007199254740991),\n    arrival_source TEXT CHECK(arrival_source IN ('gps','operator_override')),\n    arrival_actor_id INTEGER REFERENCES users(id),\n    grace_extended_at INTEGER CHECK(grace_extended_at BETWEEN 0 AND 9007199254740991),\n    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n    CHECK((arrived_at IS NULL AND arrival_source IS NULL AND arrival_actor_id IS NULL AND grace_extended_at IS NULL)\n       OR (arrived_at IS NOT NULL AND arrival_source IS NOT NULL AND arrival_actor_id IS NOT NULL))\n  ) STRICT"
+    },
+    {
+      "type": "table",
       "name": "road_restriction_policy",
       "tableName": "road_restriction_policy",
       "sql": "CREATE TABLE road_restriction_policy (\n  id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL DEFAULT 1, activated INTEGER NOT NULL DEFAULT 0,\n  evidence_ref TEXT, reviewer_id INTEGER REFERENCES users(id), reason TEXT, reviewed_at INTEGER)"
@@ -5988,6 +5994,115 @@
         }
       ],
       "foreignKeys": []
+    },
+    {
+      "name": "ride_lifecycle",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "order_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "driver_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "assignment_epoch",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "arrived_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "arrival_source",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "arrival_actor_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "grace_extended_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "arrival_actor_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "users",
+          "from": "driver_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
     },
     {
       "name": "road_restriction_policy",

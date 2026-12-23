@@ -593,7 +593,7 @@ export const ar = {
   noShowMessagesSent: 'رسائلك',
   noShowPays: '{name} بيدفع',
   noShowExtraWaiting: 'انتظار إضافي · بقي {t}',
-  noShowCashRule: 'المشاوير كاش، فعدم الحضور ما بيكلّف {name} مصاري. ويند بتسجله، وبعد مرتين لازم يؤكّد إنه عند نقطة الركوب قبل ما يطلع كابتن.',
+  noShowCashRule: 'المشاوير كاش، فعدم الحضور ما بيكلّف {name} مصاري. ويند بتسجله.',
   noShowLeave: 'امشِ · {name} ما إجا',
   noShowWaitMore: 'استنى 5 دقائق كمان',
   cancelRideTitle: 'بدك تلغي المشوار؟',

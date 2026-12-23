@@ -116,6 +116,11 @@ function preflight(snapshot: Snapshot): Issue[] {
   const ordersTable = snapshot.tables.find(t => t.name === 'orders');
   for (const row of snapshot.rows.orders ?? []) if (row.quote_id != null)
     issues.push({ table: 'orders', key: keyOf(ordersTable!, row), column: 'quote_id', reason: 'quote-bound order; extend the migration to copy quotes before a cutover' });
+  // The waiting clock is not copied (ride_lifecycle above). Losing one mid-wait would restart a rider's free time and drop an
+  // extension already given, so a cutover waits for those rides to start or end. Ended rides keep their record in security_events.
+  const waiting = new Set((snapshot.rows.orders ?? []).filter(r => ['assigned','at_pickup'].includes(r.status)).map(r => r.id));
+  for (const row of snapshot.rows.ride_lifecycle ?? []) if (row.arrived_at != null && waiting.has(row.order_id))
+    issues.push({ table: 'ride_lifecycle', key: keyOf(snapshot.tables.find(t => t.name === 'ride_lifecycle')!, row), reason: 'a captain is waiting at this pickup; start, release or end the ride before the cutover' });
   const active = snapshot.rows.orders?.filter(r => ['assigned','at_pickup','in_transit','on_hold','returning'].includes(r.status)) ?? [];
   const loads = new Map<number, Row[]>();
   for (const row of active) { const load=loads.get(row.driver_id)??[];load.push(row);loads.set(row.driver_id,load); }

@@ -567,8 +567,8 @@ async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
   const shopView = shopBatch ? registerShop(() => {}, { ...shopDeps, db: reader,
     settings: () => persistence.memo('shopViewSettings', settings) }).view : undefined;
   return { reader, cards, shopBatch, shopView, destAvailable, settlements, offers, deliveries, blockedDrivers,
-    ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail),
-      ride: new RideLifecycle(reader, fail), scope: new ResourceScope(reader, fail) }) };
+    ride: new RideLifecycle(reader, fail),
+    ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail), scope: new ResourceScope(reader, fail) }) };
 }
 
 async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => Promise<OrderBatch>): Promise<Order> {
@@ -596,7 +596,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - contactWindowStart(r) <= DAY);
   const isPg = persistence.backend === 'postgres';
   const dispatchInfo = isPg ? await (batch?.dispatch ?? dispatch).summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
-  const rideInfo = isPg ? await (batch?.ride ?? rideLifecycle).summary(r.id, viewer, r) : null;
+  const rideInfo = await (batch?.ride ?? rideLifecycle).summary(r.id, viewer, r);
   const scopeInfo = isPg ? await (batch?.scope ?? resourceScope).summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
@@ -4849,6 +4849,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     });
   }
   await rideLifecycle.markVerified(r, next);
+  if (next === 'at_pickup') await rideLifecycle.arriveWithAdvance(r, user.id, body);
   if (noCode) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // support phones the rider (D-7)
   if (next === 'at_pickup' || next === 'in_transit' || next === 'completed' || next === 'returned') await queuePush([r.customer_id], next, r.id);
   return (await getOrder(r.id, user));
