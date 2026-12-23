@@ -57,6 +57,7 @@ function readCode(raw: string): Code | null {
   const sep = code.indexOf('+');
   if (sep < 0 || code.indexOf('+', sep + 1) >= 0) return null;
   const head = code.slice(0, sep), tail = code.slice(sep + 1);
+  if (sep === 2 && !tail) return null; // "HP+" names a shop, not a cell
   const real = head.replace(/0+$/, ''); // trailing zeros are padding
   if ((real && !DIGITS.test(real)) || (tail && !DIGITS.test(tail)) || tail.length === 1) return null;
   if (sep === 8) {
@@ -245,8 +246,11 @@ function mapLinkRead(url: URL): SharedLocation | null {
 const SHARED_LINK = /https?:\/\/|\bgeo:|(?:^|[^a-z0-9.-])(?:(?:www\.)?google\.[a-z.]+\/maps|maps\.(?:apple\.com|google\.com|app\.goo\.gl)\/|goo\.gl\/maps\/|(?:www\.)?openstreetmap\.org\/)/i;
 const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
 // Keep code-shaped but unsupported/incomplete tokens private too: e.g. +W7 or RP+W.
-// A lone plus, A+ School and C++ are ordinary input, not Plus Code shapes.
-const OLC_SHAPED = /(?:^|[^a-z0-9+])(?:[23456789CFGHJMPQRVWX0]{2,8}\+[a-z0-9]{0,8}|\+[23456789CFGHJMPQRVWX]{2,8})(?=$|[^a-z0-9+])/i;
+// A lone plus, A+ School, C++, HP+ and 24+7 are ordinary input, not Plus Code shapes.
+const S = '[023456789CFGHJMPQRVWX]', LETTER = '(?=\\d*[a-z])';
+const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
+const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2,8}\\+[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
+const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
 const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text)
   || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);
 
@@ -261,8 +265,8 @@ export function placeInputValue(text: string) {
 export function sharedSearchInput(text: string, lookup?: NamedReference): SharedLocation | 'pending' | null {
   const t = clean(text);
   if (t.length > LINK_INPUT_LIMIT) return badLink();
-  // A Plus Code still being typed: neither an error yet nor a name to search. Eight digits and "+" is a whole code already.
-  if (/^(?:[23456789CFGHJMPQRVWX]{2,6}\+[23456789CFGHJMPQRVWX]?|[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX])$/i.test(t)) return 'pending';
+  // A Plus Code still being typed: neither an error yet nor a name to search. Eight characters and "+" is a whole code.
+  if (TYPING_CODE.test(t) && readCode(t)?.short !== false) return 'pending';
   const shared = parseSharedLocation(t, lookup);
   if (shared) return shared;
   if (privatePaste(t)) return badLink();
@@ -301,6 +305,9 @@ export function parseIncomingShareText(raw: string, lookup?: NamedReference): Sh
   const urls = (t.match(SHARE_ANY_URL) ?? []).map(u => u.replace(/[.,;:!?)\]"'>]+$/, ''));
   if (urls.length > 1) return badLink();
   const direct = parseSharedLocation(t, lookup);
+  // A map app may share the code and its own short link together: both name one place, and the server reads the link.
+  const link = direct && 'error' in direct && urls.length === 1 ? parseSharedLocation(urls[0]!) : null;
+  if (link && 'shortLink' in link) return link;
   if (direct) return direct;
   if (urls.length === 1) {
     const parsed = parseSharedLocation(urls[0]!, lookup);

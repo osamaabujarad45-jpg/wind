@@ -107,12 +107,12 @@ test('booking share drops stale delayed resolver results, and new failure never 
 });
 
 test('unsupported and partial compact-code shapes remain private, ordinary plus names stay searchable',async()=>{
- for(const text of ['+W7 Beita','RP+W Beita','RP+ Beita','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
+ for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
   const first=sharedSearchInput(text);assert.ok(first&&typeof first==='object'&&'error'in first,text);
   const result=await resolveLocalitySearch(text);assert.ok(result&&typeof result==='object'&&'error'in result,text);
   assert.ok('error'in await resolveIncomingShareText(text));
  }
- for(const text of ['A+ School','C++ Academy','Shop+ Cafe','Dr.Ahmed/clinic'])assert.equal(sharedSearchInput(text),null,text);
+ for(const text of ['A+ School','C++ Academy','Shop+ Cafe','24+7 pharmacy','24+7','HP+ store','HP+','WC+ cafe','365+ store','Dr.Ahmed/clinic'])assert.equal(sharedSearchInput(text),null,text);
  await expectPoint('ＲＰ＋Ｗ７ Beita, Nablus',decodePlusCode(encodePlusCode(generated.find(r=>r.id==='osm:n332792443'))));
 });
 
@@ -166,6 +166,11 @@ test('the country a map app adds after the town changes nothing; a country alone
  for(const label of ['Palestine','West Bank','فلسطين'])assert.deepEqual(await resolveLocalitySearch(code.slice(4)+' '+label),error,label);
 });
 
+test('a code shared together with the map app\'s own short link opens that link',async()=>{
+ const link='https://maps.app.goo.gl/AbC1234';
+ for(const code of ['CWC8+R9','CWC8+R9 Ramallah','8G3QCWC8+R9','CWC8+R9 Unknown'])assert.deepEqual(await resolveIncomingShareText(code+'\n'+link),{shortLink:link},code);
+});
+
 test('a Plus Code still being typed shows no error and is never searched as a name',()=>{
- for(const text of ['CWC8+','CWC8+R','849VCWC8+R'])assert.equal(sharedSearchInput(text),'pending',text);
+ for(const text of ['CWC8+','CWC8+R','849VCWC8+R','RP+W'])assert.equal(sharedSearchInput(text),'pending',text);
 });
