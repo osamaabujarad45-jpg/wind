@@ -5,6 +5,7 @@ import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, use
 import { api, apiSessionRevision, useApi } from '../../api';
 import { ambiguousLegacy, cashCommandBody, cashCommandKey, formAfter, legacyCashCommandKey, parseCashSlot, readCashCommand, newCashCommand, recoverCashCommand, sendCashCommand, type CashCommand, type CashEntry, type CashIO, type CashKind, type CashOutcome } from '../../admin-cash-command';
 import { newRequestId } from '../../booking';
+import { CashCorrections } from '../../cash-corrections';
 import { aloud, isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
@@ -352,6 +353,7 @@ export default function AdminCash() {
           <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${row.name}`} open={detailsId === row.driverId} onPress={() => setDetailsId(detailsId === row.driverId ? null : row.driverId)} />
           {detailsId === row.driverId && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
         </>}
+        <CashCorrections driverId={row.driverId} name={row.name} onChanged={reload} />
         {open?.id === row.driverId && !open.uncertain && <Card style={{ marginBottom: 0 }}>
           <AdminFields pairs>
             <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"

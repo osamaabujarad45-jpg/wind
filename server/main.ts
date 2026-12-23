@@ -66,6 +66,7 @@ import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
+import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } from './domain/alert-account.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
@@ -2595,13 +2596,14 @@ async function pushKeys() {
 }
 // path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
-// WIND_ALERT_USER_ID names one ordinary account whose phone rings instead. It learns that something needs review, never what or whose.
-// Blank is off, and a mistyped value is off too, with alertAccountProblem() saying so: a bad setting must not stop the server.
-export const alertAccountId = (setting = process.env.WIND_ALERT_USER_ID?.trim()) => setting && /^[1-9]\d{0,14}$/.test(setting) ? Number(setting) : null;
-const alertUserId = alertAccountId();
+// One ordinary account's phone rings instead (domain/alert-account.ts). It learns that something needs review, never what or whose.
+export { alertAccountId };
 const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
-  if (alertUserId !== null && path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) await queuePush([alertUserId], kind, 0, '/');
+  if (path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) {
+    const { id: alertUser } = await alertTarget(persistence);
+    if (alertUser !== null) await queuePush([alertUser], kind, 0, '/');
+  }
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return;
   if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
@@ -2895,18 +2897,24 @@ export async function alertMissedBackup(now = Date.now()) {
 }
 /** A duty account that cannot be alerted fails in silence, so the log says so at start and every hour. The server still runs: a missed alert is not an outage. */
 export async function alertAccountProblem() {
-  const setting = process.env.WIND_ALERT_USER_ID?.trim();
-  if (!setting) return null;
-  const account = alertUserId === null ? undefined : await one('SELECT role, status FROM users WHERE id = ?', alertUserId);
-  const phones = account && expoPushDelivering() && await nativePushAvailable(persistence)
-    ? await all('SELECT prefs_json FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', alertUserId) : [];
-  const problem = alertUserId === null ? 'is not a user id' : !account ? 'does not exist' : account.role === 'admin' ? 'is an administrator, who gets no push' : account.status !== 'active' ? 'is not active'
-    : !await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', alertUserId)
-      && !phones.some(p => !nativeSuppression(p.prefs_json, 'safety', null))
-      ? 'has no phone or browser with notifications on' : null;
-  if (problem) console.error(`Wind API: WIND_ALERT_USER_ID ${alertUserId ?? ''} ${problem}; nobody is alerted to safety reports`);
-  return problem;
+  const { problem, accountId } = await alertAccountState();
+  if (!problem) return null;
+  const says = { not_set: 'is not named', not_an_account: 'is not a user id', missing: 'does not exist', administrator: 'is an administrator, who gets no push',
+    inactive: 'is not active', no_notifications: 'has no phone or browser with notifications on' }[problem];
+  console.error(`Wind API: the alert account ${accountId ?? ''} ${says}; nobody is alerted to safety reports`);
+  return says;
 }
+async function alertReachable(userId: number) {
+  if (await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', userId)) return true;
+  const phones = expoPushDelivering() && await nativePushAvailable(persistence)
+    ? await all('SELECT prefs_json FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', userId) : [];
+  return phones.some(phone => !nativeSuppression(phone.prefs_json, 'safety', null));
+}
+const alertAccountState = () => alertState(persistence, alertReachable);
+registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: emailTransaction,
+  needOwner: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail); },
+  limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
+  ring: accountId => queuePush([accountId], 'attention', 0, '/') });
 /** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
 export async function remindOpenIncidents(now = Date.now()) {
   const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
@@ -5647,7 +5655,7 @@ async function settleableDriver(driverId: number) {
 }
 const needCashFinance = async (user: User) => needStaff(await staffActor(persistence, user), fail, 'finance');
 const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
-registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
+registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, uuid, settle: cashSettlement });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 // The rails a customer is offered are exactly the rails POST /api/orders accepts (orderPaymentRail).
 registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake, enabledServices });
@@ -5960,6 +5968,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
+    alertProblem: (await alertAccountState()).problem, // a safety report that rings no phone is seen only by whoever has the Dashboard open
     // D-7, SHIP-05, NFR-07: what an admin push would have said, kept here because production sends no admin push.
     proofLocked: (await all(`SELECT p.order_id AS id FROM proof_attempts p JOIN orders o ON o.id = p.order_id
       WHERE p.failures >= 5 AND o.status IN (${activeSql}) ORDER BY p.order_id DESC LIMIT 20`)).map(r => Number(r.id)),

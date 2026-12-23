@@ -22,7 +22,7 @@ type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
   arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
-  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
+  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; alertProblem?: string | null; blockReviewsOverdue?: number;
   papersEndingCount?: number; papersEnding?: { driverId: number; name: string; endsAt: number }[]; // absent from an older server
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
@@ -235,6 +235,9 @@ export default function Dashboard() {
           </ReviewLink>;
         })}
       </AdminLine></View>}
+      {!!data.alertProblem && <View style={{ marginBottom: space[2] }}>
+        <Banner icon="notifications-off-outline" tone="attention" text={c.alertPhoneMissing} action={c.alertPhoneSet} onAction={() => router.navigate('/admin/settings')} />
+      </View>}
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}

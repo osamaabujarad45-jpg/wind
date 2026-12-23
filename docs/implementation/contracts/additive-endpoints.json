@@ -161,6 +161,16 @@
           "method": "POST",
           "path": "/api/admin/cash/:id/resolve",
           "anonymousStatus": 401
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/cash/:id/adjustments",
+          "anonymousStatus": 401
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/cash/:id/reverse",
+          "anonymousStatus": 401
         }
       ]
     },
@@ -896,6 +906,16 @@
       "endpoints": [
         { "method": "GET", "path": "/api/admin/intake", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/intake", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "safety-alert-account",
+      "source": "server/domain/alert-account.ts",
+      "registrar": "registerAlertAccountRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/alert-account", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/alert-account", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/alert-account/test", "anonymousStatus": 401 }
       ]
     },
     {
