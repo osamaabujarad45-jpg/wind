@@ -849,7 +849,7 @@ for (const language of ['en','ar']) {
 {
  const requests=[];const h=createTripSearchHarness({AbortControllerCtor:FailingAbortController,apiImpl:path=>{requests.push(path);return Promise.resolve({hits:[]})}});
  const props={service:'ride',field:'dropoff',onField(){},pickupText:'',dropoffText:'',near:null,places:{saved:[],recent:[]},locating:false,onPick(){},onMap(){},onLocate(){},onClose(){},onForget(){}};
- for(const text of ['+W7 Beita','RP+W Beita','RP+WA Beita','+R9 Nablus','RP+W بيتا']){
+ for(const text of ['+W7 Beita','RP+W Beita','CWC8+WA Beita','RP+WC7Beita','+R9 Nablus','RP+W بيتا']){
   collect(h.render(props)).filter(n=>n.type==='TextInput')[1].props.onChangeText(text);h.render(props);h.flushTimers();await Promise.resolve();await Promise.resolve();
   assert.equal(requests.length,0,'private code shape cannot be sent to ordinary typeahead');
   assert.ok(!collect(h.render(props)).some(n=>n.props?.title===copy.en.sharedLocationUse));
