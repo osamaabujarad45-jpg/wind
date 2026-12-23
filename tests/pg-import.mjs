@@ -374,6 +374,16 @@ try {
     assert.ok(rejected.errors.some(e=>e.constraint==='users_email_unique'),'casefold collision is rejected, never rewritten');
     assert.equal((await invalidRows.database.one('SELECT count(*) count FROM users')).count,0);
   }finally{await invalidRows.database.close();}
+  // A captain waiting at a pickup has a clock the import does not copy: the cutover is refused, never silently restarted.
+  const waitingRide=structuredClone(snapshot),waitingOrder=waitingRide.rows.orders.find(o=>o.driver_id!=null);
+  Object.assign(waitingOrder,{status:'at_pickup'});
+  waitingRide.rows.ride_lifecycle=[{order_id:waitingOrder.id,driver_id:waitingOrder.driver_id,assignment_epoch:1,arrived_at:1,arrival_source:'gps',arrival_actor_id:waitingOrder.driver_id,grace_extended_at:null,created_at:1,updated_at:1}];
+  const waitingDb=await freshPostgres('waiting_ride');
+  try{
+    const rejected=await importSnapshot(waitingRide,waitingDb.database,waitingDb.schema,join(dir,'waiting-ride.json'));
+    assert.equal(rejected.ok,false);assert.ok(rejected.errors.some(e=>e.table==='ride_lifecycle'&&e.reason.includes('waiting at this pickup')),JSON.stringify(rejected.errors));
+    assert.equal((await waitingDb.database.one('SELECT count(*) count FROM orders')).count,0);
+  }finally{await waitingDb.database.close();}
   // An order booked against a SQLite quote (WIND_SQLITE_QUOTES) is refused up front: quotes are not imported yet.
   assert.ok(snapshot.rows.orders.every(o=>o.quote_id==null),'the base snapshot has no quote-bound orders');
   const quoteBound=structuredClone(snapshot);quoteBound.rows.orders[0].quote_id='00000000-0000-4000-8000-000000000001';

@@ -330,7 +330,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission; // as the job board and the server's accept
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
   const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')); // as the server's proof-reset allows
-  const resetReason = proofReset.id === id ? proofReset.reason : '';
+  const resetFor = `${id}:${order.recovery?.assignmentEpoch ?? ''}`; // a typed reason belongs to the captain it was written about
+  const resetReason = proofReset.id === resetFor ? proofReset.reason : '';
   const decisionReason = decision.id === id ? decision.reason : '';
   const disputeReason = dispute.id === id ? dispute.reason : '';
   const rideAction = rideStep(order);
@@ -936,14 +937,14 @@ function OrderDetail({ me }: { me: Me | null }) {
       <Txt variant="title">{order.ride.arrivedAt == null ? c.rideArrivalOverride : boarding ? c.rideBoardingRotate : c.rideBoardingReset}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{order.ride.arrivedAt == null ? c.rideArrivalOverrideHint : boarding ? c.rideBoardingRotateHint : c.rideBoardingResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setProofReset({ id, reason, done: false })} />
+        onChangeText={reason => setProofReset({ id: resetFor, reason, done: false })} />
       {([
         ...(order.ride.arrivedAt == null ? [{ key: 'ride-arrival', title: c.rideArrivalOverride, endpoint: 'arrival/override' }] : []),
         ...(order.ride.boardingLocked ? [{ key: 'ride-reset', title: boarding ? c.rideBoardingRotate : c.rideBoardingReset, endpoint: 'boarding-reset' }] : []),
       ]).map(action => <Button key={action.key} title={action.title} variant="outline" loading={busy === action.key}
         disabled={!!busy || resetReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
         onPress={() => confirm(c.rideRecoveryConfirm, () => act(action.key, `/admin/orders/${order.id}/${action.endpoint}`,
-          { reason: resetReason.trim(), ...(action.key === 'ride-reset' && boarding ? { rotate: true, expectedAssignmentEpoch: order.recovery?.assignmentEpoch, expectedPinRevision: boarding.pinRevision } : {}) }, () => setProofReset({ id, reason: '', done: true })), action.title, c.no)} />)}
+          { reason: resetReason.trim(), ...(action.key === 'ride-arrival' ? { expectedAssignmentEpoch: order.recovery?.assignmentEpoch ?? undefined } : boarding ? { rotate: true, expectedAssignmentEpoch: order.recovery?.assignmentEpoch, expectedPinRevision: boarding.pinRevision } : {}) }, () => setProofReset({ id: resetFor, reason: '', done: true })), action.title, c.no)} />)}
     </Card>}
 
     {isAdmin && ['searching', 'assigned', 'at_pickup'].includes(order.status) && <AdminAssign order={order} busy={!!busy} act={act} />}
@@ -1002,12 +1003,12 @@ function OrderDetail({ me }: { me: Me | null }) {
       <Txt variant="title">{c.proofResetTitle}</Txt>
       <Txt variant="caption" style={{ marginTop: 4, marginBottom: 12 }}>{c.proofResetHint}</Txt>
       <Field label={c.proofResetReason} value={resetReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setProofReset({ id, reason, done: false })} />
+        onChangeText={reason => setProofReset({ id: resetFor, reason, done: false })} />
       <Button title={c.proofResetAction} variant="outline" icon="refresh-outline" loading={busy === 'proof-reset'}
         disabled={!!busy || resetReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
         onPress={() => confirm(c.proofResetConfirm, () => act('proof-reset', `/admin/orders/${order.id}/proof-reset`,
-          { reason: resetReason.trim() }, () => setProofReset({ id, reason: '', done: true })), c.proofResetAction, c.no)} />
-      {proofReset.id === id && proofReset.done && <View accessibilityLiveRegion="polite" style={{ marginTop: 10 }}>
+          { reason: resetReason.trim() }, () => setProofReset({ id: resetFor, reason: '', done: true })), c.proofResetAction, c.no)} />
+      {proofReset.id === resetFor && proofReset.done && <View accessibilityLiveRegion="polite" style={{ marginTop: 10 }}>
         <Txt variant="caption" style={{ color: palette.olive }}>{c.proofResetDone}</Txt>
       </View>}
     </Card>}
@@ -1237,7 +1238,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
           icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
           reason={advanceReason}
-          onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`)
+          onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`, { expectedAssignmentEpoch: order.recovery?.assignmentEpoch ?? undefined })
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
       </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' && !reassignedHigherOffer ? <BoundedFooter>

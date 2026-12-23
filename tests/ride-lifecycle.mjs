@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './eligibility-support.mjs';
 import { acceptOffer, addDriver, assessRide, bookRide, myOffer } from './dispatch-support.mjs';
+import { checkRideClock, checkReturningCaptain } from './ride-lifecycle-clock.mjs';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 
 const rideFixture = label => fixture(label, { WIND_DISPATCH_TEST_ONLY: '1', WIND_BOARDING_TEST_ONLY: '1' });
@@ -253,7 +254,7 @@ try {
   assert.equal((await advance(k, first.driver.token, order.id, 'assigned', {}, 404)).error, 'not_found', 'the previous driver cannot move the reassigned ride');
   // 10 s old, not Date.now(): arrive rejects future fixes (a Windows clock step made an exactly-now fix "future" on k5); the window is 120 s.
   await k.db.run('UPDATE driver_latest_locations SET good_at=?,effective_at=? WHERE driver_id=?', Date.now() - 10_000, Date.now() - 10_000, second.driver.user.id);
-  await k.call(`/orders/${order.id}/arrive`, { token: second.driver.token, body: {} });
+  await k.call(`/orders/${order.id}/arrive`, { token: second.driver.token, body: { expectedAssignmentEpoch: epochAfter } });
   await advance(k, second.driver.token, order.id, 'assigned');
   const code = (await k.call(`/orders/${order.id}`, { token: k.customer.token })).ride.boardingCode;
   await k.db.run('UPDATE ride_lifecycle SET assignment_epoch=? WHERE order_id=?', epochBefore, order.id);
@@ -281,6 +282,20 @@ try {
   assert.equal((await advance(legacy, legacy.d1.token, ride.id, 'at_pickup')).status, 'in_transit', 'legacy rides start without arrival or boarding outside the gate');
   assert.equal((await advance(legacy, legacy.d1.token, ride.id, 'in_transit', await tripCode(legacy, ride.id))).status, 'completed');
   console.log('WP11 ride-lifecycle: legacy PG advance/release flow unchanged without the test gate passed');
+  // A measured PG reassign is intentionally refused; exercise the same A→B→A HTTP API on
+  // an ordinary (unmeasured) PG ride with two eligible legacy captains, as on SQLite.
+  await checkReturningCaptain({db:legacy.db,call:legacy.call,customer:legacy.customer,admin:legacy.admin,
+    a:await legacy.account('driver'),b:await legacy.account('driver'),book:()=>legacy.book({service:'ride',option:'1'})});
+  const secondVehicle = await legacy.post('/vehicles', { ...legacy.vehicleBody, plate:'SYN-CLOCK-SECOND' });
+  await legacy.verify(legacy.d2,secondVehicle.id);
+  await checkRideClock({db:legacy.db,call:legacy.call,base:legacy.a.base,secondBase:legacy.b.base,customer:legacy.customer,
+    driver:legacy.d1,secondDriver:legacy.d2,admin:legacy.admin,
+    prepareReassignment:id=>legacy.approach({id},{vehicleId:secondVehicle.id}),
+    assigned:async()=>{
+      const order=await legacy.book({service:'ride',option:'1'});
+      await legacy.assess(order,{items:[],seats:1});
+      return legacy.call('/jobs/'+order.id+'/accept',{token:legacy.d1.token,body:{}});
+    }});
 } finally { await legacy.close(); }
 
 

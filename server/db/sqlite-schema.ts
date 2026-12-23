@@ -751,6 +751,25 @@ try {
   `);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
+// Optional ride-arrival evidence and free waiting time, keyed to the captain and assignment.
+// Additive for existing databases: no backfill, change to user_version (3), or boarding codes.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`CREATE TABLE IF NOT EXISTS ride_lifecycle (
+    order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+    driver_id INTEGER NOT NULL REFERENCES users(id),
+    assignment_epoch INTEGER NOT NULL CHECK(assignment_epoch BETWEEN 0 AND 9007199254740991),
+    arrived_at INTEGER CHECK(arrived_at BETWEEN 0 AND 9007199254740991),
+    arrival_source TEXT CHECK(arrival_source IN ('gps','operator_override')),
+    arrival_actor_id INTEGER REFERENCES users(id),
+    grace_extended_at INTEGER CHECK(grace_extended_at BETWEEN 0 AND 9007199254740991),
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    CHECK((arrived_at IS NULL AND arrival_source IS NULL AND arrival_actor_id IS NULL AND grace_extended_at IS NULL)
+       OR (arrived_at IS NOT NULL AND arrival_source IS NOT NULL AND arrival_actor_id IS NOT NULL))
+  ) STRICT;`);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
+
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');
