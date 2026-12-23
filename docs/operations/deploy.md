@@ -16,19 +16,20 @@ The validation script compiles/lints the template and builds all three parameter
 
 ## Production host from 21 November 2026 (Israel Central)
 
-**23 December 2026, 04:23 UTC server and web `1.1.20` (`f670ecee`, PRs #363, #364 and #365), profile switching on:**
+**23 December 2026, 05:07 UTC server and web `1.1.20` (`ba67d498`, PRs #363 to #366), profile switching on:**
 
 | | Installed (UTC) | Release | Package, SHA-256 |
 | --- | --- | --- | --- |
 | #363 | 01:02 | `20261223010214` | `wind-1230-e1b0da64`, `dc08df5a0c13b5b2960601ff45f3d58af151a6fca183ef7b1243327b92864480` |
 | #364 | 04:10 | `20261223041008` | `wind-1230-d89f758f`, `65d78390dea7043151ee3c24da38e619dda0c4c307e41a326ca071d71ce0fd41` |
-| #365 | 04:23 | `20261223042327` (live) | `wind-1230-85584626`, `de6b6d891b54960732e5c2710ca465322b4150246677c2cec80fdfafb444c22b` |
+| #365 | 04:23 | `20261223042327` | `wind-1230-85584626`, `de6b6d891b54960732e5c2710ca465322b4150246677c2cec80fdfafb444c22b` |
+| #366 | 05:07 | `20261223050743` (live) | `wind-1230-05104ea8`, `579206ec3974d5affb54819abbd1114c82d6c984eb1e13579450e8b72dc8c1ff` |
 
 - **Settings:** `WIND_POSTCODE=on` since 01:02. `WIND_PROFILE_SWITCHING=1` and `WIND_MIN_CLIENT_BUILD=10107` since 04:11, checkpoint `/data/backups/pre-profiles-20261223T041155Z.db`, previous settings `/etc/wind-api.env.pre-profiles-20261223T041155Z`.
-- **Fallback:** `/opt/wind-releases/20261223041008`, with the same settings. An older mode needs `rollback-profiles --confirm` first. That command refuses while the pickup-pay review of order 5 (a test order cancelled on 26 November) is undecided; an administrator with finance or support duty decides it.
+- **Fallback:** `/opt/wind-releases/20261223042327`, with the same settings. An older mode needs `rollback-profiles --confirm` first. That command refuses while the pickup-pay review of order 5 (a test order cancelled on 26 November) is undecided; an administrator with finance or support duty decides it.
 - **Rehearsal on a copy of live data:** on, restart, refusal without the rollback, rollback (with that review decided on the copy only) and the previous release. Every count stayed the same.
-- **Reviews:** Azure Astra on all three; Dot on #363, Opus 5.5 on #364 and #365. All approved the released heads.
-- **After:** ready, no restarts, no ingress hold, no journal warnings, `map.html` identical to `master`, off-server backup verified. Not done: signing in on production and switching a profile with a real account, and a phone check.
+- **Reviews:** Azure Astra on all four (#366 is web and docs only, one reviewer); Dot on #363, Opus 5.5 on #364 and #365. All approved the released heads.
+- **After:** ready, no restarts, no ingress hold, no journal warnings, `map.html` identical to `master`, off-server backup verified. Not done: signing in on production and switching a profile with a real account.
 - **APK:** still `1.1.19` `vc78`. `1.1.20` is not built.
 
 **22 December 2026, 20:06 UTC server and web (`2ab332b0`, PRs #360 and #361):** release `/opt/wind-releases/20261222200601`, package `wind-1227-3b58b074.tar.gz` (SHA-256 `7585715815deb5607370215bc86441945d7992674a8d9227f7c84b7b7b888b5d`), built in Docker on the Android worker from tree `3b58b074`, which equals `2ab332b0`. `server/` is unchanged; the release brings the new `map.html`, the web sheet header and the packaged cash report. Automatic fallback: `/opt/wind-releases/20261222193113`. Stopped-database checkpoint: `/data/backups/pre-install-20261222200601.db`. Rollout reviews: `codex_hub / gpt-6.3-astra` medium and `claudeAgent / claude-opus-5-6` low, both APPROVED; PR CI green. After: `check-deployment.mjs` 10/10, no service restarts, no ingress hold, no warnings in the journal, `map.html` identical to `master`, the packaged cash report exit 0 with 0 exceptions, the deletion ledger unchanged, and a verified backup. Live map in Chromium, two loads: 124 and 269 ms of pale frames before, none after. Rollback is code only.
