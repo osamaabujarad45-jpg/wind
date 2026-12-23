@@ -10,7 +10,7 @@ import { ServiceIcon } from './parts';
 import { rerankLocalHits, searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { parsePostcode, spokenPostcode } from './postcode';
-import { LINK_INPUT_LIMIT, placeInputValue, sharedSearchInput, type SharedLocationError } from './shared-location';
+import { LINK_INPUT_LIMIT, placeInputValue, needsLocalityReference, resolveLocalitySearch, sharedSearchInput, type SharedLocation, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
 import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -85,7 +85,22 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   // P-Search: a shared point is a single private map preview, never a name to autocomplete or publish.
   const inputText = query[field].trim();
   const postcodeQuery = parsePostcode(inputText);
-  const location = postcodeQuery ? null : sharedSearchInput(inputText);
+  const initialLocation = postcodeQuery ? null : sharedSearchInput(inputText);
+  const [lookup, setLookup] = useState(() => ({ inputText, field }));
+  const lookupCurrent = lookup.inputText === inputText && lookup.field === field;
+  if (!lookupCurrent) setLookup({ inputText, field });
+  const latestSharedLookup = useRef<typeof lookup | null>(null);
+  useLayoutEffect(() => { latestSharedLookup.current = lookupCurrent ? lookup : null; return () => { latestSharedLookup.current = null; }; });
+  const [resolved, setResolved] = useState<{ lookup: typeof lookup; value: SharedLocation | 'pending' | null } | null>(null);
+  const needsLookup = needsLocalityReference(initialLocation);
+  useEffect(() => {
+    if (!needsLookup || !lookupCurrent) return;
+    let active = true;
+    void resolveLocalitySearch(lookup.inputText).then(value => { if (active) setResolved({ lookup, value }); });
+    return () => { active = false; };
+  }, [lookup, needsLookup, lookupCurrent]);
+  // A pending reference still counts as a location; it can never become ordinary typeahead.
+  const location = needsLookup ? (lookupCurrent && resolved?.lookup === lookup ? resolved.value ?? initialLocation : 'pending') : initialLocation;
   const shared = location === 'pending' ? null : location;
   const term = location || postcodeQuery ? '' : inputText;
   const inputs = useRef<Record<TripField, TextInput | null>>({ pickup: null, dropoff: null });
@@ -212,6 +227,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   };
   const placeName = (label: string, note: string) => label === 'other' || label === 'recent' ? note : c[`place_${label as 'home' | 'work'}`];
   const clearField = (which: TripField) => {
+    latestSharedLookup.current = null;
     suggestSeq.current++;
     abortWider();
     setAnswer(null);
@@ -223,8 +239,8 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   const input = (which: TripField, placeholder: string, value: string) => <View style={[styles.inputWrap, { flexDirection: row }, field === which && styles.inputWrapOn]}>
     <TextInput maxFontSizeMultiplier={maxScale} autoFocus={which === field} ref={r => { inputs.current[which] = r; }}
       accessibilityLabel={aloud(`${which === 'pickup' ? c.pickup : c.dropoff}${value && !query[which] ? `: ${value}` : ''}`)}
-      value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => onField(which)} maxLength={LINK_INPUT_LIMIT + 1}
-      onChangeText={text => { setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
+      value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => { if (which !== field) latestSharedLookup.current = null; onField(which); }} maxLength={LINK_INPUT_LIMIT + 1}
+      onChangeText={text => { latestSharedLookup.current = null; setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
       style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />
     {!!query[which] && <IconButton icon="close" tone="muted" compact label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
   </View>;
@@ -272,7 +288,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {postcodeState?.status === 'not_found' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.postcodeNotFound}</Txt>}
         {postcodeState?.status === 'offline' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
         {sharedPoint && <Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
-          onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
+          onPress={() => { if (latestSharedLookup.current !== lookup) return; Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
         {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
         {!inputText && <>
           {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}

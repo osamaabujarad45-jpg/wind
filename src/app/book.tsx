@@ -24,7 +24,7 @@ import { reversePlace } from '../reverse-place';
 import { useAerialMode } from '../map-aerial';
 import { PostcodeLine } from '../postcode-line';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
-import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
+import { resolveIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
 import { placePhone, placeWebsite, websiteHost, type EnrichedMapHit } from '../place-detail';
 import { roadCityIds, sortRoadsByUrgency } from '../roads-utils';
@@ -537,7 +537,8 @@ function BookForm() {
         return;
       }
       if (params.sharedLink) {
-        const checked = parseIncomingShareText(params.sharedLink);
+        const checked = await resolveIncomingShareText(params.sharedLink);
+        if (!live || asking.signal.aborted || shareRequest.current !== asking) return;
         if ('point' in checked) { openSharedPin(checked.point); return; }
         if (!('shortLink' in checked)) { showSharedError(checked.error); return; }
         try {

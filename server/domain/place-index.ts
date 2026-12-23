@@ -631,6 +631,23 @@ function* previewCandidates(candidates: Iterable<Row>, previews: ReadonlyMap<Row
   yield* remaining.values();
 }
 
+// Build-time public reference extract only; never serve per-user pasted codes through the place index.
+export function shortCodeLocalityReferences() {
+  const data = index();
+  return data.rows.flatMap(row => {
+    if ((row.kind !== 'town' && row.kind !== 'area') || !row.osmId || row.source !== 'osm') return [];
+    const preview = data.previews.get(row);
+    // Use named reference identities and explicitly reviewed aliases, never the approximate
+    // search/fuzzy merge tokens or contact fields. The existing nearest-city tag is not an admin boundary.
+    const labels = [...new Set([row.ar, row.en, preview?.ar ?? '', preview?.en ?? '',
+      ...(REVIEWED_PLACE_ALIASES[`osm:${row.osmId}`] ?? []),
+      ...(LOCALITY_PREVIEWS[row.osmId]?.aliases ?? []).filter(label => foldPlace(label) !== 'wadi')].filter(Boolean))];
+    if (!labels.length) return [];
+    return [{ id: `osm:${row.osmId}`, latitude: row.latitude, longitude: row.longitude, labels,
+      city: row.served, governorate: preview?.governorate ?? null }];
+  }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 export function suggestPlaces(query: string, lang: Lang, near: Point | null, limit = 8, withdrawals: readonly PlaceWithdrawal[] = []): SuggestHit[] {
   return searchPlaces(query, lang, near, limit, withdrawals, false);
 }

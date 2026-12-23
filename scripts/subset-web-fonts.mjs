@@ -8,7 +8,7 @@ const icons = 'node_modules/@expo/vector-icons/build/vendor/react-native-vector-
 export function usedIcons() {
   const map = JSON.parse(readFileSync(join(icons, 'glyphmaps/Ionicons.json')));
   const names = new Set();
-  for (const path of readdirSync('src', { recursive: true }).filter(file => /\.tsx?$/.test(file))) {
+  for (const path of readdirSync('src', { recursive: true }).filter(file => /\.tsx?$/.test(file) && !/\.generated\.ts$/.test(file))) { // place names are not icon names
     const source = readFileSync(join('src', path), 'utf8');
     for (const [, name] of source.matchAll(/['"`]([a-z0-9-]+)['"`]/g)) {
       names.add(name);

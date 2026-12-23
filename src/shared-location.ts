@@ -2,7 +2,9 @@
 // Location Code) become a point for the pin to show; the customer still confirms it on the map. Pure: no network. A short
 // map link (maps.app.goo.gl, goo.gl/maps) only reports that it needs resolving; the server follows it (place-link.ts)
 // through the same parser, so both sides agree on what a point is. Shared by the app and the API server.
-import { cities, latinDigits, servedCity, type Point } from './model.ts';
+import { latinDigits, servedCity, type Point } from './model.ts';
+import { citySeat, withoutCountry } from './short-code-reference-names.ts';
+import cityCompetitors from './short-code-city-competitors.generated.ts';
 
 export type SharedLocationError = 'out_of_range' | 'outside_area' | 'short_plus_code' | 'bad_plus_code' | 'bad_link';
 export type SharedLocation =
@@ -38,8 +40,7 @@ const AT_POINT = /@(-?\d+\.\d+),(-?\d+\.\d+)/;
 const URL_SHAPED = /^(?:https?:\/\/|[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\/)/i;
 
 // Arabic-Indic and Persian digits and the Arabic decimal mark become ASCII; direction marks pasted with a location are dropped.
-const clean = (text: string) => latinDigits(text).replace(/٫/g, '.').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
-const fold = (text: string) => text.toLowerCase().replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const clean = (text: string) => latinDigits(text).replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF0B]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/٫/g, '.').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 
 // Served area: the one bound the app and the server share (servedCity, 20 km from a city centre).
 function checked(latitude: number, longitude: number, source: 'coordinates' | 'map_link' | 'plus_code'): SharedLocation {
@@ -56,6 +57,7 @@ function readCode(raw: string): Code | null {
   const sep = code.indexOf('+');
   if (sep < 0 || code.indexOf('+', sep + 1) >= 0) return null;
   const head = code.slice(0, sep), tail = code.slice(sep + 1);
+  if (sep === 2 && !tail) return null; // "HP+" names a shop, not a cell
   const real = head.replace(/0+$/, ''); // trailing zeros are padding
   if ((real && !DIGITS.test(real)) || (tail && !DIGITS.test(tail)) || tail.length === 1) return null;
   if (sep === 8) {
@@ -145,28 +147,56 @@ export function recoverPlusCode(code: string, reference: Point): Point | null {
   return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null;
 }
 
-// Coordinates and map links name a point themselves; a short code needs its town after it ("CWC8+R9 Ramallah").
-// Towns match with spaces and hyphens dropped, so "Al Bireh" and "Al-Bireh" name the same town.
-const squash = (text: string) => fold(text).replace(/[\s-]/g, '');
-function localityCentre(text: string): Point | null {
-  const term = squash(text);
-  const town = cities.find(item => term.includes(squash(item.en)) || term.includes(squash(item.ar)));
-  return town ? { latitude: town.latitude, longitude: town.longitude } : null;
-}
-
-function plusCodeRead(head: string, rest: string): SharedLocation | null {
+// Codes with a named locality must recover against that locality, not an apparent city substring.
+/** Every catalogued place the label may name; empty when it names none. */
+type NamedReference = (label: string) => readonly Point[];
+function plusCodeRead(head: string, rest: string, lookup?: NamedReference): SharedLocation | null {
   const parsed = readCode(head);
-  if (!parsed) return null; // not a code, or still being typed
+  if (!parsed) return null;
+  // A label can accompany a code, not a second location. Keep valid single-code captions,
+  // but don't choose the first pin from two distinct location-shaped values.
+  if (rest && privatePaste(clean(rest))) return { error: 'bad_link' };
   if (!parsed.short) {
     const point = decodePlusCode(head);
     return point ? checked(point.latitude, point.longitude, 'plus_code') : { error: 'bad_plus_code' };
   }
-  if (parsed.sep === 0) return null; // "+22" is a stray separator or a phone number, not a place
-  const reference = localityCentre(rest);
+  if (parsed.sep === 0) return null;
+  if (head.length === parsed.sep + 1) return { error: 'short_plus_code' };
+  const label = withoutCountry(rest), seat = citySeat(label);
+  // A canonical city name may also be a distant village in the public catalogue (generated competitor list), and a
+  // village name may be shared. Take a point only when every place the label may name recovers the same cell: a code
+  // with four digits before "+" (1 degree) usually does, one with two (about 5 km) does not.
+  const references = seat ? [seat, ...(cityCompetitors[seat.id] ?? [])] : lookup?.(label) ?? [];
+  const reference = references[0];
   if (!reference) return { error: 'short_plus_code' };
   if (!servedCity(reference)) return { error: 'outside_area' };
   const point = recoverPlusCode(head, reference);
-  return point ? checked(point.latitude, point.longitude, 'plus_code') : { error: 'bad_plus_code' };
+  if (!point) return { error: 'bad_plus_code' };
+  if (references.some(other => {
+    const candidate = recoverPlusCode(head, other);
+    return !candidate || Math.abs(candidate.latitude - point.latitude) > 1e-7 || Math.abs(candidate.longitude - point.longitude) > 1e-7;
+  })) return { error: 'short_plus_code' };
+  // A compact code near the repeated-cell boundary is sensitive to even small shifts in
+  // reference centroid. Ask for a full code rather than choosing a cell with unstable context.
+  if (parsed.sep === 2) {
+    const code = encodePlusCode(point);
+    for (const [lat, lng] of [[-.001,0],[.001,0],[0,-.001],[0,.001]]) {
+      const neighbor = recoverPlusCode(head, { latitude: reference.latitude + lat, longitude: reference.longitude + lng });
+      if (!neighbor || encodePlusCode(neighbor) !== code) return { error: 'short_plus_code' };
+    }
+  }
+  return checked(point.latitude, point.longitude, 'plus_code');
+}
+
+export const needsLocalityReference = (value: SharedLocation | 'pending' | null) => !!value && typeof value === 'object' && 'error' in value && value.error === 'short_plus_code';
+let localReference: Promise<NamedReference> | undefined;
+const loadLocalReference = () => localReference ??= import('./short-code-locality-resolver.ts').then(mod => mod.namedLocalityReference).catch(error => { localReference = undefined; throw error; });
+/** Lazy on-device data only; all ordinary names, full codes, and map URLs use the synchronous path. */
+export async function resolveLocalitySearch(text: string): Promise<SharedLocation | 'pending' | null> {
+  const initial=sharedSearchInput(text);
+  if(!needsLocalityReference(initial))return initial;
+  try { return sharedSearchInput(text, await loadLocalReference()); }
+  catch { return initial; }
 }
 
 // Only the documented coordinate fields identify a target; zoom, center, origin and waypoints are not pins.
@@ -215,7 +245,17 @@ function mapLinkRead(url: URL): SharedLocation | null {
 // out of arbitrary prose: detect these before truncating ordinary names, then refuse ambiguous input.
 const SHARED_LINK = /https?:\/\/|\bgeo:|(?:^|[^a-z0-9.-])(?:(?:www\.)?google\.[a-z.]+\/maps|maps\.(?:apple\.com|google\.com|app\.goo\.gl)\/|goo\.gl\/maps\/|(?:www\.)?openstreetmap\.org\/)/i;
 const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
-const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text)
+// Keep code-shaped but unsupported/incomplete tokens private too: e.g. +W7, RP+W or RP++W7.
+// A lone plus, A+ School, C++, HP+ and 24+7 are ordinary input, not Plus Code shapes.
+const S = '[023456789CFGHJMPQRVWX]', LETTER = '(?=\\d*[a-z])';
+const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
+const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2}\\++${S}{2,7}|${S}{3,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
+// A code glued to its town or spaced around the plus: "CWC8+R9Ramallah", "24+W7Beita", "RP + W7 Beita".
+// Letters alone around a plus are also shop names ("HP+Printer"), so a two- or three-character start needs a digit.
+const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])(${S}{2,8})\\s*\\+\\s*(${S}{2,7})`, 'gi');
+const looseCode = (text: string) => [...text.matchAll(LOOSE_CODE)].some(([, head = '', tail = '']) => head.length > 3 || /\d/.test(head + tail));
+const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
+const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text) || looseCode(text)
   || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);
 
 // Keep URL pastes intact for local parsing, but preserve the 100-character ordinary place search limit.
@@ -226,10 +266,12 @@ export function placeInputValue(text: string) {
 }
 
 // Never send a private pin, partial coordinate, or unreadable URL to typeahead or public contributions.
-export function sharedSearchInput(text: string): SharedLocation | 'pending' | null {
+export function sharedSearchInput(text: string, lookup?: NamedReference): SharedLocation | 'pending' | null {
   const t = clean(text);
   if (t.length > LINK_INPUT_LIMIT) return badLink();
-  const shared = parseSharedLocation(t);
+  // A Plus Code still being typed: neither an error yet nor a name to search. Eight characters and "+" is a whole code.
+  if (TYPING_CODE.test(t) && readCode(t)?.short !== false) return 'pending';
+  const shared = parseSharedLocation(t, lookup);
   if (shared) return shared;
   if (privatePaste(t)) return badLink();
   return /^[+-]?\d{1,3}\.\d*(?:\s*[,،\s]\s*[+-]?\d{0,3}(?:\.\d*)?)?$/.test(t) ? 'pending' : null;
@@ -239,7 +281,7 @@ export function sharedSearchInput(text: string): SharedLocation | 'pending' | nu
  * What a pasted or typed place means. Null means ordinary search text (or a code still being typed).
  * An error means the text is clearly a location but cannot be used: say why, and never book it.
  */
-export function parseSharedLocation(text: string): SharedLocation | null {
+export function parseSharedLocation(text: string, lookup?: NamedReference): SharedLocation | null {
   const t = clean(text);
   if (!t) return null;
   const pair = PAIR_TEXT.exec(t);
@@ -249,8 +291,8 @@ export function parseSharedLocation(text: string): SharedLocation | null {
     try { url = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; } // still being typed
     return isPlainMapUrl(url) ? mapLinkRead(url) : localPin(url);
   }
-  const [head = '', ...others] = t.split(/[\s,،]+/);
-  return head.includes('+') ? plusCodeRead(head, others.join(' ')) : null;
+  const head = t.split(/[\s,،]+/, 1)[0] ?? '';
+  return head.includes('+') ? plusCodeRead(head, t.slice(head.length).trim(), lookup) : null;
 }
 
 const SHARE_ANY_URL = /https?:\/\/[^\s<>()[\]"']+|(?:[\w-]+\.)+[a-z]{2,}\/[^\s<>()[\]"']*/gi;
@@ -261,15 +303,18 @@ const SHARE_ANY_URL = /https?:\/\/[^\s<>()[\]"']+|(?:[\w-]+\.)+[a-z]{2,}\/[^\s<>
  * unambiguous map URL (e.g. "Dropped pin\nhttps://maps.app.goo.gl/..."). Never guesses from prose
  * or multiple URLs (scheme-qualified, scheme-less, or wrapped in punctuation): unparseable text always yields `{ error: 'bad_link' }`.
  */
-export function parseIncomingShareText(raw: string): SharedLocation {
+export function parseIncomingShareText(raw: string, lookup?: NamedReference): SharedLocation {
   const t = clean(raw);
   if (!t || t.length > LINK_INPUT_LIMIT) return badLink();
   const urls = (t.match(SHARE_ANY_URL) ?? []).map(u => u.replace(/[.,;:!?)\]"'>]+$/, ''));
   if (urls.length > 1) return badLink();
-  const direct = parseSharedLocation(t);
+  const direct = parseSharedLocation(t, lookup);
+  // A map app may share the code and its own short link together: both name one place, and the server reads the link.
+  const link = direct && 'error' in direct && urls.length === 1 ? parseSharedLocation(urls[0]!) : null;
+  if (link && 'shortLink' in link) return link;
   if (direct) return direct;
   if (urls.length === 1) {
-    const parsed = parseSharedLocation(urls[0]!);
+    const parsed = parseSharedLocation(urls[0]!, lookup);
     if (parsed) return parsed;
   }
   return badLink();
@@ -277,7 +322,20 @@ export function parseIncomingShareText(raw: string): SharedLocation {
 
 /** Builds the Expo Router `/book` path for an Android incoming `text/plain` share. */
 export function incomingShareBookPath(raw: string, seq = Date.now()): string {
-  const parsed = parseIncomingShareText(raw);
+  return shareBookPath(parseIncomingShareText(raw), seq);
+}
+/** The native share bridge waits only when a named compact code needs the local reference data. */
+export async function resolveIncomingShareText(raw: string): Promise<SharedLocation> {
+  let parsed = parseIncomingShareText(raw);
+  if (needsLocalityReference(parsed)) {
+    try { parsed = parseIncomingShareText(raw, await loadLocalReference()); } catch { /* fail closed */ }
+  }
+  return parsed;
+}
+export async function incomingShareBookPathResolved(raw: string, seq = Date.now()): Promise<string> {
+  return shareBookPath(await resolveIncomingShareText(raw), seq);
+}
+function shareBookPath(parsed: SharedLocation, seq: number): string {
   const tag = `sharedSeq=${encodeURIComponent(String(seq))}`;
   if ('point' in parsed) {
     return `/book?sharedLat=${encodeURIComponent(String(parsed.point.latitude))}&sharedLng=${encodeURIComponent(String(parsed.point.longitude))}&${tag}`;
