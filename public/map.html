@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXVLnu7MR7hU/6R4wmCEVmv2RhHWYfE/HkhB4Hm2I6Y='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-J96YuAmkkRDxVIGIlOCxLXRkjR7lCYrY+pit3yp07FU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -130,7 +130,7 @@ const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback])
 const NIGHT = config.theme === 'night';
 const THEMES = {
   night: { land: '#0E1529', block: '#1C2643', blockLine: '#141C33', resid: '#131B33', park: '#12291F', water: '#0B2747', road: '#2C385A', minor: '#232E4C', major: '#48567F', casing: '#0A1022', majorCasing: '#0A1022', label: '#AEB9D2', city: '#EEF2FC', route: '#8FB0FF', routeCasing: '#0A1022', approach: '#8FB0FF', ring: '#8FB0FF', markFill: '#0A1022', control: '#8FB0FF', building: '#1C2643', buildingLow: '#1A233D', buildingHigh: '#33406A', buildingOpacity: 0.68 },
-  day: { land: '#E6EAF1', block: '#D3D9E5', blockLine: '#C3CBDA', resid: '#DCE1EB', park: '#D3E7D2', water: '#A9CDEB', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#CBD3E1', majorCasing: '#9EABC4', label: '#46526C', city: '#0D1730', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#DCE1EB', buildingLow: '#F3F5FA', buildingHigh: '#B9C4DA', buildingOpacity: 0.72 },
+  day: { land: '#E6EAF1', block: '#D3D9E5', blockLine: '#C3CBDA', resid: '#DCE1EB', park: '#D3E7D2', water: '#A9CDEB', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#BCC6D8', majorCasing: '#93A1BC', label: '#46526C', city: '#0D1730', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#DCE1EB', buildingLow: '#F3F5FA', buildingHigh: '#B9C4DA', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
