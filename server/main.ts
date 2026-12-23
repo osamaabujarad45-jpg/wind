@@ -6926,7 +6926,7 @@ async function rollbackSqliteProfiles() {
     if ((await all('PRAGMA table_info(push_subscriptions)')).some(column => column.name === 'auth_session_hash'))
       await run('UPDATE push_subscriptions SET auth_session_hash = NULL WHERE auth_session_hash IS NOT NULL');
     if (!await one('SELECT 1 FROM settings WHERE key = ?', modeActivationKey)) return;
-    const deferred = await all(`SELECT u.id, u.status, u.captain_state, p.vehicle, p.plate FROM users u JOIN captain_profiles p ON p.user_id = u.id
+    const deferred = await all(`SELECT u.id, u.role, u.status, u.captain_state, p.vehicle, p.plate FROM users u JOIN captain_profiles p ON p.user_id = u.id
       WHERE u.phone NOT LIKE 'deleted-%' AND u.phone NOT LIKE 'partner:%'
         AND ((u.role = 'customer' AND p.state = 'under_review')
           OR (u.role = 'driver' AND u.captain_state IN ('review','paused','closing')))`);
@@ -6950,7 +6950,8 @@ async function rollbackSqliteProfiles() {
       if (await one(`SELECT 1 FROM orders o WHERE (o.customer_id = ? OR o.driver_id = ? OR EXISTS (
         SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = o.id AND m.owner_user_id = ?))
         AND o.status IN ('requested','searching',${activeSql}) LIMIT 1`, user.id, user.id, user.id)
-        || await cashSettlementPending(user.id))
+        // A blocked captain is locked out before and after, and their balance stays with the admin either way.
+        || (!(user.role === 'driver' && user.status === 'blocked' && user.captain_state !== 'closing') && await cashSettlementPending(user.id)))
         throw Object.assign(new Error('Profile work or cash is still open'), { code: 'PROFILE_ROLLBACK_WORK_OPEN' });
       if (user.captain_state === 'closing') { await closeCaptainIfSettled(user.id); continue; }
       await run(`UPDATE users SET role = 'driver', status = ?, vehicle = ?, plate = ?, approved_at = NULL WHERE id = ?`,
