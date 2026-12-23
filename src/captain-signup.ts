@@ -1,22 +1,15 @@
-// Pure validation and state helpers for Wind 4 Captain sign-up (Group 7: Q-CaptainCar, Q-CaptainPapers, Q-DocCamera).
+// Pure validation and state helpers for Wind 4 Captain sign-up (Group 7: Q-CaptainCar, Q-CaptainPapers).
 import type { Vehicle } from './model';
 
 /** Owner decision, 22 Dec 2026: captains join without papers for now. Sign-up goes Car -> Review; set this to true to
- *  put the papers step back when papers become a rule. */
+ *  put the papers step back when papers become a rule (docs/operations/captain-papers.md). The step asks for the number on each
+ *  paper; staff see the paper itself in person. Wind takes and keeps no picture of it. */
 export const CAPTAIN_PAPERS_AT_SIGNUP: boolean = false;
 
-export const REQUIRED_CAPTAIN_PAPERS = ['licence', 'registration', 'selfie'] as const;
+export const REQUIRED_CAPTAIN_PAPERS = ['licence', 'registration'] as const;
 export type CaptainPaperKey = (typeof REQUIRED_CAPTAIN_PAPERS)[number];
-
-export type CaptainPaperCapture = {
-  kind: 'file' | 'reference';
-  label: string;
-  dataUrl?: string;
-  byteSize?: number;
-  width?: number;
-  height?: number;
-  capturedAt: number;
-};
+/** The number printed on each paper. */
+export type CaptainPaperNumbers = Partial<Record<CaptainPaperKey, string>>;
 
 export type CarStepInput = {
   vehicle: Vehicle;
@@ -75,18 +68,6 @@ export function captainSignupSteps(papers = CAPTAIN_PAPERS_AT_SIGNUP): ('you' | 
 }
 
 /** Required papers still missing on Q-CaptainPapers (insurance is explicitly NOT required). */
-export function missingCaptainPapers(added: Partial<Record<CaptainPaperKey, CaptainPaperCapture>>): CaptainPaperKey[] {
+export function missingCaptainPapers(added: CaptainPaperNumbers): CaptainPaperKey[] {
   return REQUIRED_CAPTAIN_PAPERS.filter(key => !added[key]);
-}
-
-/** Truthful image checks for Q-DocCamera: size bounds, resolution framing check, and measured brightness luma. */
-export function evaluatePaperImage(meta: { byteSize?: number; width?: number; height?: number; avgLuma?: number }): {
-  ok: boolean; cornersOk: boolean; tooDark: boolean;
-} {
-  const sizeOk = typeof meta.byteSize === 'number' && meta.byteSize > 0 && meta.byteSize <= 15 * 1024 * 1024;
-  if (!sizeOk) return { ok: false, cornersOk: false, tooDark: false };
-  const hasDims = typeof meta.width === 'number' && typeof meta.height === 'number' && meta.width > 0 && meta.height > 0;
-  const cornersOk = !hasDims || (Math.min(meta.width!, meta.height!) >= 300 && Math.max(meta.width!, meta.height!) >= 400);
-  const tooDark = typeof meta.avgLuma === 'number' && Number.isFinite(meta.avgLuma) && meta.avgLuma < 75;
-  return { ok: true, cornersOk, tooDark };
 }

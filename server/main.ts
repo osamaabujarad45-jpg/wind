@@ -12,7 +12,7 @@ import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
-import { Eligibility, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
+import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
 import { Presence, registerPresenceRoutes } from './domain/presence.ts';
 import { Dispatch, dispatchAvailable, registerDispatchRoutes, straightLineEta } from './domain/dispatch.ts';
 import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
@@ -42,11 +42,12 @@ import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
 import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { previewProfiles } from './domain/account-profiles.ts';
+import { applicationDetails, applicationsOf, carWords, correctApplication, forgetApplications, registerCaptainReviewRoutes, saveApplication, type ApplicationDetails } from './domain/captain-review.ts';
 import { captainActivity, captainGrant, captainHasWork, captainOfflineReason, captainOnline, defaultMode, expireCaptainAvailability, hasCaptainProfile, registerModeRoutes, setCaptainAvailability, setCaptainOffline, supportedMode, switchSessionMode } from './domain/session-mode.ts';
 import { initializeSqliteModeSwitching, modeActivationKey } from './db/account-profiles.ts';
 import { addressBlock, clientAddress } from './domain/client-address.ts';
 import { loginLimits } from './domain/login-limits.ts';
-import { CONSENT_VERSION, datedPolicyPage } from './domain/policy-version.ts';
+import { contactLink, CONSENT_VERSION, datedPolicyPage } from './domain/policy-version.ts';
 import { firebaseReset } from './domain/firebase-reset.ts';
 import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof, recoveryEmailVerified, validMailboxProof, registerRecoveryEmailRoutes, retireFirebaseEmail } from './domain/firebase-email.ts';
 import { registerRoutingStatusRoutes } from './domain/routing-status.ts';
@@ -137,6 +138,8 @@ if (production) {
 }
 const enabledServices = services.filter(service => (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(s => s.trim()).includes(service));
 const subscriptionsEnabled = process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0';
+// An app built without a support contact asks here, or someone signed out has no way to reach Wind.
+const supportLink = contactLink(process.env.SUPPORT_CONTACT);
 const supportContact = (process.env.SUPPORT_CONTACT ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const recoveryPage = readFileSync(new URL('./recovery-email.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 const recoveryPageScript = /<script>([\s\S]*?)<\/script>/.exec(recoveryPage)?.[1] ?? '';
@@ -876,6 +879,8 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
   if (order.driverId && (viewer.role === 'admin' || personal || captain))
     order.driverRating = (await driverStats(order.driverId)).rating;
+  // The make and colour the captain gave (sign-up tells them riders see it), beside the plate and to the same people.
+  if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
   if ((personal || captain) && r.driver_id != null && r.status === 'completed')
     order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
   return order;
@@ -1396,7 +1401,7 @@ registerEntraRoutes(route, entraExchange, recoveryChallenge);
 if (!modeRollback) await phoneIdentity.reconcileStale();
 
 route('GET', '/api/health', async ({ query }) => ({ ok: true, ...(query.get('protocol') === '1' ? { protocol: await protocolCapabilities() } : {}) }), true);
-route('GET', '/api/auth/options', () => ({ registrationOpen, emailReset: emailReady,
+route('GET', '/api/auth/options', () => ({ registrationOpen, emailReset: emailReady, ...(supportLink && { supportUrl: supportLink }),
   ...(accountModes && { profiles: true }), ...(firebaseEmail.resetEnabled ? { emailResetLinkProof: true } : {}) }), true);
 route('GET', '/api/ready', async () => {
   let schema = 3;
@@ -1540,6 +1545,8 @@ async function me(user: User, payroll = false, sessionHash?: string, confirmSess
     captainOnline: profiles.mode === 'captain' && await captainOnline(persistence, user.id, Date.now(), sessionHash),
     workInHand: profiles.mode === 'captain' && await captainHasWork(persistence, user.id),
     ...(profiles.mode === 'captain' && sessionHash && { captainOfflineReason: await captainOfflineReason(persistence, user.id, sessionHash) }),
+    // The board is empty for a captain whose papers ended or are missing: say so, or it reads as a quiet day.
+    ...(profiles.mode === 'captain' && { papersRefusal: await eligibility.documentRefusal(user.id) }),
     updates: await waitingProfileUpdates(user.id, profiles.mode, profiles.shop != null),
     ...(profiles.mode === 'shop' && profiles.shop && { shopOrdersOpen: Number((await one(`SELECT COUNT(*) AS n FROM shop_orders s
       JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql})`, profiles.shop.id))!.n) }) } : undefined;
@@ -1964,56 +1971,8 @@ async function endOtherSessions({ user, body, req }: Pick<Ctx, 'body' | 'req'> &
   return { ok: true };
 }
 
-async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null, metadata?: Record<string, unknown>) {
-  const inserted = await run(`INSERT INTO captain_profiles(user_id, state, vehicle, plate, legacy_role, legacy_status, application_id)
-    VALUES (?, 'under_review', ?, ?, 'customer', 'active', ?) ON CONFLICT (user_id) DO NOTHING`, userId, vehicle, plate, randomBytes(16).toString('hex'));
-  if (inserted.changes) {
-    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CAPTAIN_APPLICATION_SUBMITTED', ?, ?)`,
-      userId, JSON.stringify(metadata ?? {}), Date.now());
-    await queuePush(await adminIds(), 'attention', 0, '/admin');
-  }
-}
-
-const allowedCaptainPapers = new Set(['licence', 'registration', 'selfie']);
-const dataImageRe = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
-function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
-  if (body.carDetails === undefined && body.documents === undefined) return undefined;
-  const out: Record<string, unknown> = {};
-  if (body.carDetails !== undefined) {
-    if (!body.carDetails || typeof body.carDetails !== 'object' || Array.isArray(body.carDetails)) fail(400, 'invalid_input');
-    const d = body.carDetails as Row;
-    if (d.make !== undefined && typeof d.make !== 'string') fail(400, 'invalid_input');
-    if (d.colour !== undefined && typeof d.colour !== 'string') fail(400, 'invalid_input');
-    const make = d.make === undefined ? undefined : text(d.make, 40, false);
-    const colour = d.colour === undefined ? undefined : text(d.colour, 30, false);
-    const year = d.year === undefined ? undefined : (Number.isInteger(d.year) && (d.year as number) >= 1980 && (d.year as number) <= new Date().getFullYear() + 1 ? d.year : fail(400, 'invalid_input'));
-    const seats = d.seats === undefined ? undefined : (Number.isInteger(d.seats) && (d.seats as number) >= 0 && (d.seats as number) <= 7 ? d.seats : fail(400, 'invalid_input'));
-    const sharedRides = d.sharedRides === undefined ? undefined : (typeof d.sharedRides === 'boolean' ? d.sharedRides : fail(400, 'invalid_input'));
-    out.carDetails = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(year !== undefined ? { year } : {}), ...(seats !== undefined ? { seats } : {}), ...(sharedRides !== undefined ? { sharedRides } : {}) };
-  }
-  if (body.documents !== undefined) {
-    if (!body.documents || typeof body.documents !== 'object' || Array.isArray(body.documents)) fail(400, 'invalid_input');
-    const docs: Record<string, { kind: string; label: string; sha256?: string; bytes?: number }> = {};
-    for (const [k, raw] of Object.entries(body.documents as Record<string, unknown>)) {
-      if (!allowedCaptainPapers.has(k) || !raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'invalid_input');
-      const r = raw as Row;
-      if (r.kind !== 'file' && r.kind !== 'reference') fail(400, 'invalid_input');
-      if (typeof r.label !== 'string') fail(400, 'invalid_input');
-      const label = text(r.label, 80, true);
-      if (r.kind === 'file') {
-        if (typeof r.dataUrl !== 'string' || r.dataUrl.length > 600_000) fail(400, 'invalid_input');
-        const match = dataImageRe.exec(r.dataUrl);
-        if (!match || !match[1]) return fail(400, 'invalid_input');
-        const buf = Buffer.from(match[1], 'base64');
-        if (buf.length === 0) fail(400, 'invalid_input');
-        docs[k] = { kind: 'file', label, sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
-      } else {
-        docs[k] = { kind: 'reference', label };
-      }
-    }
-    out.documents = docs;
-  }
-  return out;
+async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null, details?: ApplicationDetails) {
+  if (await saveApplication(persistence, userId, vehicle, plate, details)) await queuePush(await adminIds(), 'attention', 0, '/admin');
 }
 
 async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
@@ -2023,10 +1982,10 @@ async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
   if (!vehicles.includes(body.vehicle)) fail(400, 'invalid_vehicle');
   const plate = text(body.plate, 12, false) || null;
   if (body.vehicle !== 'bicycle' && (!plate || plate.length < 2)) fail(400, 'invalid_plate');
-  const metadata = parseCaptainMetadata(body);
+  const details = applicationDetails(body, text, fail);
   const account = await one('SELECT role FROM users WHERE id = ?', user.id);
   if (account?.role !== 'customer') fail(409, 'profile_exists');
-  await createCaptainApplication(user.id, body.vehicle, plate, metadata);
+  await createCaptainApplication(user.id, body.vehicle, plate, details);
   return me(user, false, sha(bearer(req)!));
 }
 
@@ -2135,6 +2094,7 @@ async function eraseAccount(userId: number, phone: unknown, actorId: number | nu
     approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
     heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${userId}`, userId));
   await run('DELETE FROM captain_profiles WHERE user_id = ?', userId);
+  await forgetApplications(persistence, userId);
   await run('UPDATE users SET captain_state = NULL WHERE id = ?', userId);
   await phoneIdentity.forget(userId, phone, actorId);
   (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, return_code = NULL, exception_detail = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
@@ -4179,7 +4139,13 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     if (!(await run("UPDATE order_disputes SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
-      resolution, user.id, Date.now(), dispute.id)).changes) fail(409, 'cannot_resolve');
+      resolution, user.id, Date.now(), dispute.id)).changes) {
+      // The same decision from the same person again: its first answer was lost. Nothing is credited or sent twice.
+      const saved = await one('SELECT d.resolution, d.resolved_by, p.amount FROM order_disputes d LEFT JOIN promo_codes p ON p.id = d.credit_promo_id WHERE d.id = ?', dispute.id);
+      if (saved?.resolved_by !== user.id || saved.resolution !== resolution || (saved.amount ?? null) !== credit) fail(409, 'cannot_resolve');
+      await persistence.exec('COMMIT');
+      return { ok: true };
+    }
     if (credit) (await run('UPDATE order_disputes SET credit_promo_id = ? WHERE id = ?', (await ownedCode('C', dispute.customer_id, credit, user.id, Date.now())), dispute.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DISPUTE_RESOLVED', ?, ?)`,
       user.id, dispute.order_id, JSON.stringify({ resolution, credit }), Date.now()));
@@ -4258,7 +4224,12 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
     const order = (await one(`SELECT id, service, status, customer_id, driver_id FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`,
       incident.order_id))!;
     if (!(await run("UPDATE safety_incidents SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
-      resolution, user.id, Date.now(), incident.id)).changes) fail(409, 'cannot_resolve');
+      resolution, user.id, Date.now(), incident.id)).changes) {
+      const saved = await one('SELECT resolution, resolved_by FROM safety_incidents WHERE id = ?', incident.id); // a resend after a lost reply
+      if (saved?.resolved_by !== user.id || saved.resolution !== resolution) fail(409, 'cannot_resolve');
+      await persistence.exec('COMMIT');
+      return { ok: true };
+    }
     await invalidateSafetyProof(order);
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'SAFETY_RESOLVED', ?, ?)`,
       user.id, incident.order_id, JSON.stringify({ incident: incident.id, resolution }), Date.now()));
@@ -5676,7 +5647,7 @@ registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, d
 registerWalletRoutes(route, { need, needActive, limit: readRateLimit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
-registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
+const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
   limitKey: id => identityKey('support', id), queuePush,
   holdPerson: async id => !!(await one(`SELECT id FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'${persistence.backend === 'postgres' ? ' FOR KEY SHARE' : ''}`, id)),
   // Only staff who can open the inbox hear about a new conversation (finance or dispatch admins would get a 403).
@@ -5691,6 +5662,15 @@ registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, 
     catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
   }),
   needSupport: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail, 'support'); } });
+/** Messages waiting for an answer ring again by day (the first one rang when it arrived). */
+export const remindSupport = async (now = Date.now()) => {
+  if (isNight(now)) return false;
+  const sent = await persistence.atomic({ purpose: 'support_reminder' }, () => supportInbox.remindWaiting(now));
+  if (sent) await flushPush();
+  return sent;
+};
+registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: emailTransaction, writeToPerson: supportInbox.writeToPerson,
+  needReviewer: async user => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
@@ -5995,6 +5975,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // DRV-17: block reviews past their 2 working days; their trip pay stays unposted until a second admin decides.
     ...(await blockReviewsAvailable() ? { blockReviewsOverdue: Number((await one('SELECT COUNT(*) n FROM courier_block_reviews WHERE decided_at IS NULL AND due_at < ?', Date.now()))!.n) } : {}),
     // Undecided pickup-pay reviews whose driver and assignment still match the order (R5-M2).
+    captainsWithoutPapers: (await captainsWithoutPapers()).size,
     papersEndingCount: papersEnding.length,
     papersEnding: papersEnding.slice(0, 20),
     pickupPayReviewsOpen: pickupPayReviews.length,
@@ -6003,24 +5984,38 @@ route('GET', '/api/admin/stats', async ({ user }) => {
   };
 });
 
+/** Working captains the papers rule (WIND_SQLITE_DRIVER_DOCS=required) would stop today, whether or not it is on. */
+async function captainsWithoutPapers() {
+  if (persistence.backend !== 'sqlite') return new Set<number>();
+  const working = await all(`SELECT id FROM users WHERE role = 'driver' AND status = 'active' AND approved_at IS NOT NULL ${accountModes ? "AND captain_state = 'active'" : ''}
+    AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'`);
+  return expiredDriverIds(persistence, working.map(r => Number(r.id)), Date.now(), true);
+}
 route('GET', '/api/admin/users', async ({ user, query }) => {
   need(user, 'admin');
-  const escaped = (query.get('q') ?? '').replace(/[\\%_]/g, '\\$&');
+  // A number pasted from WhatsApp (+970...) or typed in Arabic digits finds the account stored as 05...
+  const typed = query.get('q') ?? '', escaped = (normalizePhone(typed) ?? latinDigits(typed)).replace(/[\\%_]/g, '\\$&');
   const role = query.get('role'), q = `%${escaped}%`;
   const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE '\\'" : "LIKE ? ESCAPE '\\'"}`).join(' OR ');
   if (accountModes) {
+    // Captains who could not work if papers became a rule (the "No papers" tab).
+    const noPapers = query.get('papers') === 'missing' ? [...await captainsWithoutPapers()] : null;
+    if (noPapers && !noPapers.length) return [];
     const rows = await all(`SELECT u.*, p.vehicle AS application_vehicle, p.plate AS application_plate,
       p.state AS profile_state, p.revision AS profile_revision, p.application_id
       FROM users u LEFT JOIN captain_profiles p ON p.user_id = u.id
       WHERE (? IS NULL OR u.role = ? OR (? = 'driver' AND u.role = 'customer' AND u.status = 'active' AND p.state = 'under_review'))
-        AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'
+        AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' ${noPapers ? `AND u.id IN (${noPapers.join(',')})` : ''}
       ORDER BY (u.status = 'pending' OR u.captain_state = 'review' OR p.state = 'under_review') DESC, u.id DESC LIMIT 200`, role, role, role, q, q, q);
+    const applications = await applicationsOf(persistence, rows.map(row => Number(row.id)));
     return Promise.all(rows.map(async row => {
       const waiting = row.status === 'active' && (row.profile_state === 'under_review' || row.profile_state === 'review');
       const application = waiting && row.role === 'customer' && role === 'driver';
       const projected = await toUser(application ? { ...row, role: 'driver', status: 'pending', approved_at: null,
         vehicle: row.application_vehicle, plate: row.application_plate } : waiting && row.role === 'driver' ? { ...row, status: 'pending' } : row);
-      return waiting ? { ...projected, captainApproval: { applicationId: row.application_id, revision: Number(row.profile_revision), state: row.profile_state } } : projected;
+      const { car, papers } = applications.get(Number(row.id)) ?? {};
+      return { ...projected, ...(car && (waiting || row.role === 'driver') && { captainCar: car }),
+        ...(waiting && { captainApproval: { applicationId: row.application_id, revision: Number(row.profile_revision), state: row.profile_state, ...(papers && { papers }) } }) };
     }));
   }
   return (await Promise.all((await all(`SELECT * FROM users WHERE (? IS NULL OR role = ?) AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'
@@ -6034,6 +6029,12 @@ const editUser: Handler = async ({ user, params, body }) => {
   needStaff(actor, fail, 'support');
   const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
+  // The captains list shows a waiting applicant as a captain. An edit there corrects the application and leaves the decision to Approve.
+  const applying = accountModes && target.role === 'customer' && target.status === 'active' && body.expectedRole === 'driver' && body.role !== 'customer'
+    ? await one("SELECT vehicle, plate, revision FROM captain_profiles WHERE user_id = ? AND state = 'under_review'", target.id) : undefined;
+  if (applying) body = { ...body, role: 'customer', expectedRole: 'customer' };
+  const applied = applying && { vehicle: body.vehicle === undefined ? applying.vehicle : vehicles.includes(body.vehicle) ? body.vehicle : fail(400, 'invalid_vehicle'),
+    plate: body.plate === undefined ? applying.plate : text(body.plate, 12, false) || null };
   // The role the editing admin saw: another admin's role change in between is refused, not silently reverted.
   if (body.expectedRole !== undefined && body.expectedRole !== target.role) fail(409, 'user_changed');
   const name = body.name === undefined ? target.name : text(body.name, 60);
@@ -6114,6 +6115,9 @@ const editUser: Handler = async ({ user, params, body }) => {
         user.id, JSON.stringify({ targetId: target.id }), Date.now());
       if (addingCaptain && captainState === 'active') await run("INSERT INTO security_events(actor_id,action,detail,created_at) VALUES (?,'USER_APPROVED',?,?)",
         user.id, JSON.stringify({ targetId: target.id, role: 'driver' }), Date.now());
+    }
+    if (applied && (applied.vehicle !== applying.vehicle || applied.plate !== (applying.plate ?? null))) {
+      if (!await correctApplication(persistence, target.id, user.id, applied.vehicle, applied.plate, applying.revision)) fail(409, 'user_changed');
     }
     if (!accountModes && roleChanged) await endRoleBenefits(target.id);
     if (accountModes && storedRole === 'customer' && (identityChanged || accountStatus !== target.status))
@@ -7101,6 +7105,7 @@ if (import.meta.main) {
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
     scheduleMaintenance(async () => { (await sweepOpenSearches()); }, 60_000); // requests nobody has taken (RIDE-05)
     scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
+    scheduleMaintenance(async () => { await remindSupport(); }, 10 * 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
     scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
     scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute

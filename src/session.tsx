@@ -40,7 +40,7 @@ export type Language = 'ar' | 'en';
 export type Me = { user: User; plan: Plan | null; subscription: Subscription | null; settings: Settings;
   profilePreview?: import('./model').ProfilePreview;
   accountProfile?: import('./model').ProfilePreview & { captainOnline: boolean; workInHand: boolean; shopOrdersOpen?: number;
-    captainOfflineReason?: 'ride_due' | 'idle' | 'launch' | null; updates?: { count: number; ref: string | null } };
+    captainOfflineReason?: 'ride_due' | 'idle' | 'launch' | null; papersRefusal?: 'driver_document_invalid' | 'vehicle_document_invalid' | null; updates?: { count: number; ref: string | null } };
   rideOfferSeconds?: 20 | 30 | 40;
   capabilities?: { enabledServices: Service[]; pooling: boolean; subscriptions?: boolean; emailVerification?: boolean; emailVerificationLink?: boolean; emailResetLinkProof?: boolean;
     offerRecoveryEmail?: boolean; declaredScope?: boolean; driverPresence?: boolean; accountProfiles?: boolean } };

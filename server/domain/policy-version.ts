@@ -9,3 +9,13 @@ export const CONSENT_VERSION = [PRIVACY_POLICY.version, TERMS_OF_USE.version].so
 const pages: Record<string, { updatedEn?: string; updatedAr: string }> = { '/privacy': PRIVACY_POLICY, '/terms': TERMS_OF_USE };
 export const datedPolicyPage = (path: string, html: string) => html
   .replaceAll('{{updatedEn}}', pages[path]?.updatedEn ?? '').replaceAll('{{updatedAr}}', pages[path]?.updatedAr ?? '');
+
+/** The operator's support contact as something a phone can open, or null when it is only words. */
+export function contactLink(contact: string | undefined): string | null {
+  const value = contact?.trim() ?? '';
+  if (/^https:\/\/[^\s<>"']+$/.test(value)) return value;
+  const email = value.replace(/^mailto:/i, '');
+  if (/^[^\s@<>"'?&]+@[^\s@<>"'?&]+\.[^\s@<>"'?&]+$/.test(email)) return `mailto:${email}`;
+  const digits = value.replace(/^tel:/i, '').replace(/[\s().-]/g, '');
+  return /^\+?\d{9,15}$/.test(digits) ? `tel:${digits}` : null;
+}

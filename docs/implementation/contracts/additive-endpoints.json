@@ -905,6 +905,14 @@
       ]
     },
     {
+      "packet": "captain-review",
+      "source": "server/domain/captain-review.ts",
+      "registrar": "registerCaptainReviewRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/admin/users/:id/decline", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "p31-treasury-cm1",
       "source": "server/domain/treasury.ts",
       "registrar": "registerTreasuryRoutes",

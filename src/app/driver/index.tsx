@@ -479,6 +479,7 @@ export default function Jobs() {
           {assigned && !open && takeableJobs.length > 0 && <View testID="captain-open-offers" style={styles.rule}>
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
           </View>}
+          {!!profile?.papersRefusal && <Banner icon="document-text-outline" tone="problem" role="alert" text={err(profile.papersRefusal)} action={c.support} onAction={() => router.push('/support')} />}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           {!here && !assigned && mapGpsFailed && !actionError && <Banner icon="location-outline" text={c.locationOff} tone="attention" action={c.useLocation} onAction={locate} />}
           {cashRemainingCents !== undefined && cashRemainingCents <= 0

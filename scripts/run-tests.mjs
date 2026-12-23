@@ -266,6 +266,7 @@ const suites = [
   "shop-pricing.test.mjs",
   "pricing-areas.test.mjs",
   "flow-views.test.mjs",
+  "captain-review.test.mjs",
   "captain-signup.test.mjs",
   "order-recovery-banner.test.mjs",
   "customer-cancel-recovery.test.mjs",

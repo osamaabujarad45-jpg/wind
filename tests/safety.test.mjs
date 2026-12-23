@@ -96,7 +96,8 @@ try {
   await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'no' }, expect: 400 });
   await call(`/admin/incidents/${incident.id}/resolve`, { token: driver.token, body: { resolution: 'Called both' }, expect: 403 });
   await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called both sides' } });
-  await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called both sides' }, expect: 409 });
+  await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called both sides' } }); // sent again after a lost reply
+  await call(`/admin/incidents/${incident.id}/resolve`, { token: admin.token, body: { resolution: 'Called nobody' }, expect: 409 });
   const after = await call(`/orders/${order.id}`, { token: customer.token });
   assert.deepEqual(after.safetyReport, { status: 'resolved', kind: 'harassment', resolution: 'Called both sides', filedAt: customerFiledAt });
   assert.equal(after.safetyHold, true); // the driver's report is still open

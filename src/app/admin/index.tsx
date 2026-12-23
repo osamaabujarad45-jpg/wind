@@ -23,6 +23,7 @@ type Stats = {
   arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
   pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; alertProblem?: string | null; blockReviewsOverdue?: number;
+  captainsWithoutPapers?: number; // the papers rule would stop them, whether or not it is on
   papersEndingCount?: number; papersEnding?: { driverId: number; name: string; endsAt: number }[]; // absent from an older server
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
@@ -249,6 +250,7 @@ export default function Dashboard() {
         {!!data.pendingShops && shopOn && <Shortcut label={c.approvalsShops} count={data.pendingShops} onPress={() => router.navigate('/admin/approvals')} />}
         {!!data.pendingPlaceSuggestions && <Shortcut label={c.pendingPlaces} count={data.pendingPlaceSuggestions} onPress={() => router.navigate('/admin/places')} />}
       </>}
+      {!!data.captainsWithoutPapers && <Shortcut label={c.captainsNoPapersCount} count={data.captainsWithoutPapers} onPress={() => router.navigate({ pathname: '/admin/users', params: { papers: 'missing' } })} />}
       <OfficeShelf />
 
       <View style={{ marginTop: space[6], gap: space[2] }}>

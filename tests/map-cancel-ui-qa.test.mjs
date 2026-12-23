@@ -267,9 +267,6 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const merchOrderSrc = read('src/app/merchant/order/[id].tsx');
   assert.match(merchOrderSrc, /if \(idRef\.current !== sentId\) return;/, 'MerchantOrder ignores stale in-flight response after switching orders');
 
-  const signupSrc = read('src/captain-signup-views.tsx');
-  assert.match(signupSrc, /img\.onerror = \(\) => \{[\s\S]*if \(captureGen\.current !== gen\) return;/, 'Doc camera img.onerror drops stale decode failures');
-
   const profilesSrc = read('src/app/profiles.tsx');
   assert.match(profilesSrc, /label=\{c\.profileEndSessions\}[^\n]*disabled=\{busy\}/, 'Profiles End Sessions row locks while busy');
   assert.match(profilesSrc, /disabled=\{busy \|\| workInHand\}/, 'Profiles Open Update button disables while work is in hand');
