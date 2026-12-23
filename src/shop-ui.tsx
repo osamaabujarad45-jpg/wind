@@ -1,15 +1,15 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOnce } from './use-once';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
 import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
-import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
+import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftNote, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
 import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
@@ -45,7 +45,7 @@ export function itemPrice(item: Pick<MerchantItem, 'priceAgorot' | 'byWeight'>, 
   return item.byWeight ? fill(c.shopPerKg, { r: money(item.priceAgorot / 100) }) : money(item.priceAgorot / 100);
 }
 
-export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true, removable = true }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean; /** false before the item is in the cart: the count stops at its minimum */ removable?: boolean }) {
+export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true, removable = true, locked = false }: { item: Pick<MerchantItem, 'byWeight'>; qtyMilli: number; name: string; onChange: (q: number) => void; canIncrease?: boolean; locked?: boolean; /** false before the item is in the cart: the count stops at its minimum */ removable?: boolean }) {
   const { palette } = useTheme();
   const { c, row } = useCopy();
   const step = item.byWeight ? WEIGHT_STEP : 1000, max = item.byWeight ? 50_000 : 99_000, min = item.byWeight ? 250 : 1000;
@@ -57,10 +57,10 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
     spoken.current = shown;
   }, [name, shown]);
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
-    <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={disabled} accessibilityState={{ disabled }}
-      onPress={() => { haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
+    <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={locked || disabled} accessibilityState={{ disabled: locked || disabled }}
+      onPress={() => { if (locked || disabled) return; haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
       style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: palette.muted }}>
-      <Ionicons name={icon} size={18} color={disabled ? palette.faint : palette.ink} />
+      <Ionicons name={icon} size={18} color={locked || disabled ? palette.faint : palette.ink} />
     </Pressable>;
   return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
     {key(-step, removable && qtyMilli - step < min ? 'trash-outline' : 'remove', removable && qtyMilli - step < min ? c.shopRemove : c.stepperDecrease, !removable && qtyMilli - step < min)}
@@ -181,7 +181,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
 }
 
 /** Customer decision and basket on the order detail. */
-export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
+export function ShopCustomerPanel({ order, onChange, onReload }: { order: Order; onChange: (o: Order) => void; onReload: () => Promise<unknown> }) {
   const { palette } = useTheme();
   const { c, language, money, err } = useCopy();
   const s = order.shop!;
@@ -279,7 +279,7 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
       {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
       {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
       <ShopLines order={order} />
-      {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor order={order} onChange={onChange} />}
+      {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor key={`${order.id}:${apiSessionRevision()}`} order={order} onReload={onReload} />}
       {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
         onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
       {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
@@ -296,46 +296,105 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
 }
 
 /** DLV-11: the customer's own changes: the drop-off note until the captain collects, the basket until the shop accepts. */
-function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
+function ShopEditor({ order, onReload }: { order: Order; onReload: () => Promise<unknown> }) {
   const { c, language, err } = useCopy();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<ShopEditDraft>(() => newShopEditDraft(order));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const once = useOnce();
+  const [reviewNote, setReviewNote] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const [session] = useState(apiSessionRevision);
+  // The keyed editor owns only this order/account. A focus visit owns reads, not the outstanding write.
+  // Keep the accepted draft and single flight in memory across a retained-screen blur, never across unmount.
+  type Attempt = { outcome: 'sending' | 'saved' | 'failed'; message?: string; review?: boolean; acknowledged?: boolean };
+  const flight = useRef<Attempt | null>(null), visit = useRef<{ active: boolean } | null>(null);
+  const draftRef = useRef(draft);
+  const [formEpoch, setFormEpoch] = useState(0);
+  const eventEpoch = useRef(0);
+  const nextEpoch = () => { eventEpoch.current++; setFormEpoch(eventEpoch.current); };
+  const setInput = (value: ShopEditDraft) => { draftRef.current = value; setDraft(value); };
+  const settle = useCallback(async (token: { active: boolean }, attempt: Attempt) => {
+    const active = () => token.active && visit.current === token && flight.current === attempt && apiSessionRevision() === session;
+    if (!active() || attempt.outcome === 'sending') return;
+    if (attempt.outcome === 'saved') {
+      // The POST is a receipt, not a full-detail snapshot. Never publish its order.
+      if (!attempt.acknowledged) { attempt.acknowledged = true; haptic.success(); }
+      setOpen(false); setReviewNote(false); setReadFailed(false); setError('');
+    } else {
+      // Refused or uncertain: keep the typed note, and the quantities while their basket revision is still current.
+      setError(attempt.message ?? ''); setReviewNote(!!attempt.review);
+    }
+    // An older visit's read may finish late: useApi owns publication and its generation fence.
+    // A new visit may refresh again, but no second POST may start until the single flight is reconciled.
+    const failure = await onReload().catch(() => 'network');
+    if (!active()) return;
+    // A failed detail read is not evidence that the edit did or did not apply. Retry the read, not the write.
+    setReadFailed(attempt.outcome === 'failed' && typeof failure === 'string');
+    flight.current = null; setBusy(false);
+  }, [onReload, session]);
+  useFocusEffect(useCallback(() => {
+    const token = { active: true }; visit.current = token;
+    const pending = flight.current;
+    // Let the owning page's focus effect start its ordinary read first; our explicit reload then owns the newer generation.
+    if (pending && pending.outcome !== 'sending') void Promise.resolve().then(() => settle(token, pending));
+    return () => { token.active = false; };
+  }, [settle]));
   const lines = canEditShopLines(order);
-  // The order changed elsewhere while this form was open: show it as it is now, and keep only a note being written.
+  // A newer basket invalidates quantity edits; the separately typed note stays.
   const current = open && !busy ? refreshShopEditDraft(order, draft) : draft;
   if (current !== draft) setDraft(current);
-  const body = shopEditBody(order, draft);
-  const close = () => { setOpen(false); setError(''); setDraft(newShopEditDraft(order)); };
-  if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" onPress={() => { setDraft(newShopEditDraft(order)); setOpen(true); }} />;
-  function save() {
-    if (busy || !body) return;
-    return once(async () => {
-      setBusy(true); setError('');
-      try { onChange(await api<Order>(`/orders/${order.id}/shop/edit`, body)); haptic.success(); setOpen(false); }
-      catch (e) {
-        setError(err(e));
-        if (e instanceof ApiError && e.message === 'order_changed') try { // show the newer order at once; saving again then answers it
-          const latest = await api<Order>(`/orders/${order.id}`);
-          setDraft(d => answerShopNote(latest, d)); onChange(latest);
-        } catch { /* the live order brings it */ }
-      }
-      finally { setBusy(false); }
-    });
+  useLayoutEffect(() => { draftRef.current = current; }, [current]);
+  // On a conscious retry the expected note is exactly the one visible alongside the draft.
+  const preview = shopEditBody(order, reviewNote ? answerShopNote(order, current) : current);
+  const canAct = () => !!visit.current?.active && apiSessionRevision() === session && !flight.current && eventEpoch.current === formEpoch;
+  const close = () => { if (!canAct()) return; nextEpoch(); setOpen(false); setError(''); setReviewNote(false); setReadFailed(false); setInput(newShopEditDraft(order)); };
+  if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" disabled={busy} onPress={() => {
+    if (!canAct()) return; nextEpoch(); setInput(newShopEditDraft(order)); setReviewNote(false); setReadFailed(false); setError(''); setOpen(true);
+  }} />;
+  async function save() {
+    if (!canAct() || readFailed) return;
+    // Capture input accepted before Save even when React has not rendered the last native change yet.
+    const latest = refreshShopEditDraft(order, draftRef.current);
+    const body = shopEditBody(order, reviewNote ? answerShopNote(order, latest) : latest);
+    if (!body) return;
+    const attempt: Attempt = { outcome: 'sending' };
+    flight.current = attempt; nextEpoch(); setInput(latest); setBusy(true); setError('');
+    try {
+      await api<Order>(`/orders/${order.id}/shop/edit`, body);
+      attempt.outcome = 'saved';
+    } catch (e) {
+      attempt.outcome = 'failed'; attempt.message = err(e);
+      // A definitive conflict needs a visible saved-note comparison; a lost/uncertain receipt may
+      // already have applied, so compare that too. Neither outcome automatically resubmits.
+      attempt.review = !(e instanceof ApiError) || e.status == null || e.status >= 500 || e.message === 'order_changed';
+    }
+    const token = visit.current;
+    if (token?.active && flight.current === attempt && apiSessionRevision() === session) await settle(token, attempt);
+    // If blurred, keep the completed outcome for the next focus. Cleanup of an old visit must not erase it.
+  }
+  function retryRead() {
+    if (!canAct() || !readFailed) return;
+    const token = visit.current!;
+    const attempt: Attempt = { outcome: 'failed', message: error, review: reviewNote };
+    flight.current = attempt; nextEpoch(); setBusy(true);
+    void settle(token, attempt);
   }
   return <View style={{ marginTop: 8 }}>
     {lines && order.shop!.lines.filter(l => !l.removed).map(l => {
       const name = lineName(l, language);
       return <Row key={l.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 4 }}>
         <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}</Txt>
-        <QtyControl item={l} qtyMilli={draftQty(order, draft, l.id)} name={name} onChange={q => setDraft(setDraftQty(order, draft, l.id, q))} />
+        <QtyControl item={l} qtyMilli={draftQty(order, draft, l.id)} name={name} locked={busy} onChange={q => { if (canAct() && draftRef.current.basketRevision === order.shop?.basketRevision) setInput(setDraftQty(order, draftRef.current, l.id, q)); }} />
       </Row>;
     })}
-    <Field label={c.shopLandmark} value={draft.note} onChangeText={note => setDraft({ ...draft, note })} maxLength={200} />
+    {reviewNote && <View accessibilityLiveRegion="polite"><Txt variant="caption">{c.saved} · {c.shopLandmark}: {isolate(order.dropoffNote ?? '')}</Txt></View>}
+    <Field label={c.shopLandmark} value={draft.note} disabled={busy} onChangeText={note => { if (canAct()) setInput(setDraftNote(draftRef.current, note)); }} maxLength={200} />
+    {busy && <Txt variant="caption">{c.wait_busy}</Txt>}
     <ErrorText>{error}</ErrorText>
-    <Button title={c.save} icon="checkmark" loading={busy} disabled={!body} onPress={save} />
+    {readFailed && <Button title={c.retry} icon="refresh" variant="outline" disabled={busy} onPress={retryRead} />}
+    <Button title={c.save} icon="checkmark" loading={busy} disabled={busy || readFailed || !preview}
+      reason={readFailed ? c.err_order_changed : undefined} onPress={save} />
     <Button title={c.cancel} variant="ghost" disabled={busy} onPress={close} />
   </View>;
 }
