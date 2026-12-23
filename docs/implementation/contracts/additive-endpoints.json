@@ -90,28 +90,6 @@
       ]
     },
     {
-      "packet": "opencode-admin",
-      "source": "server/domain/opencode.ts",
-      "registrar": "registerOpencodeRoutes",
-      "endpoints": [
-        {
-          "method": "POST",
-          "path": "/api/opencode/run",
-          "anonymousStatus": 401
-        },
-        {
-          "method": "GET",
-          "path": "/api/opencode/([^/]+)",
-          "anonymousStatus": 401
-        },
-        {
-          "method": "GET",
-          "path": "/api/opencode",
-          "anonymousStatus": 401
-        }
-      ]
-    },
-    {
       "packet": "maps-real-data",
       "source": "server/domain/place-search.ts",
       "registrar": "registerPlaceSearchRoutes",

@@ -102,7 +102,6 @@ import { SHOP_BASKET_TERMS_VERSION } from '../src/shop-order-contract.ts';
 import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
-import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, expoPushDelivering, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
 import { performance } from 'node:perf_hooks';
@@ -123,7 +122,6 @@ const registrationOpen = selfService || (!production && process.env.WIND_IDENTIT
 // A partial or mistyped Entra config must never crash-loop the whole API.
 const entra = (() => { try { return entraConfig(); } catch (error) { console.error('Entra disabled:', error instanceof Error ? error.message : error); return null; } })();
 
-// Zro / MoonMath provider config placeholder
 if (production) {
   if (!process.env.DB_PATH || !isAbsolute(process.env.DB_PATH)) throw new Error('Production requires an absolute DB_PATH on a persistent local volume');
   if (!process.env.SUPPORT_CONTACT?.trim()) throw new Error('Production requires a real SUPPORT_CONTACT');
@@ -1351,9 +1349,6 @@ registerPickupPayRoutes(route, async ({ user, params, body }) => {
 });
 const payments = createPayments(persistence, fail);
 registerPaymentsRoutes(route, payments);
-// OpenCode / T3 provider service (runs zro CLI and records jobs)
-const opencodeService = createOpencode(persistence, fail);
-registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });

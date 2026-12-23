@@ -63,7 +63,6 @@ const suites = [
   "api-focus.test.mjs",
   "live-order-sync.test.mjs",
   "road-approach.test.mjs",
-  "opencode.test.mjs",
   "google-maps-loader.test.mjs",
   "api.test.mjs",
   "server-hardening-w2.test.mjs",

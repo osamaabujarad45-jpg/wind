@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { copy, errorText } from '../src/copy.ts';
 
 const stageGates = ['ledger_unavailable', 'payments_unavailable', 'quotes_unavailable', 'objects_unavailable', 'native_push_unavailable',
-  'durable_protocol_unavailable', 'ops_unavailable', 'ride_lifecycle_unavailable', 'opencode_unavailable', 'active_gps_unavailable', 'merchant_kds_unavailable', 'pair_blocks_unavailable'];
+  'durable_protocol_unavailable', 'ops_unavailable', 'ride_lifecycle_unavailable', 'active_gps_unavailable', 'merchant_kds_unavailable', 'pair_blocks_unavailable'];
 // Every *_unavailable code the server can send either has its own words or is a known stage gate, so a new outage code
 // without copy cannot silently read as "not available in this stage".
 const serverDir = fileURLToPath(new URL('../server/', import.meta.url));
