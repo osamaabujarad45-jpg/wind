@@ -356,7 +356,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const requestId = deps.profileModes ? text(body.requestId, 64) : null;
     if (requestId) {
       const item = await db.one('SELECT * FROM merchant_items WHERE merchant_id = ? AND client_request_id = ?', m.id, requestId);
-      if (item) return itemView(item);
+      if (item) {
+        // The same item again after a lost reply. The shop may have corrected the form meanwhile, so what it saves now is what stands.
+        await photoOwned(m.id, i.photo);
+        await db.run('UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, updated_at = ? WHERE id = ?',
+          i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.variantGroupsJson ?? null, i.photo ?? null, Date.now(), item.id);
+        return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
+      }
     }
     await photoOwned(m.id, i.photo);
     if (Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ?', m.id))!.n) >= 500) fail(409, 'too_many_items');
@@ -1121,7 +1127,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('POST', '/api/merchant/orders/:id/accept', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
-    if (s.merchant_state === 'accepted' && r.status === 'requested') return getOrder(r.id, user); // a lost reply
+    if (s.merchant_state === 'accepted' && r.status !== 'cancelled') return getOrder(r.id, user); // a lost reply; captains may already be looking
     const now = Date.now();
     if (r.status !== 'requested' || s.merchant_state) fail(409, 'shop_state');
     if (deps.profileModes && (m.status !== 'active' || m.paused_new || !licenceValid(m, now))) fail(409, 'shop_paused');
@@ -1163,14 +1169,37 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await push([r.customer_id], 'shop_update', r.id);
     return getOrder(r.id, user);
   }));
+  /** The same changes sent again after a lost reply: every one of them is already in the basket, or is the question now with the customer.
+   *  A line leaves the basket once, so a second removal or swap of it can only be the first one repeated. */
+  async function changesDone(orderId: number, entries: Row[]) {
+    const lines = await linesOf(orderId);
+    const same = (e: Row, i: Row) => Number(i.itemId) === e.substituteItemId && (e.qtyMilli === undefined || Number(i.qtyMilli) === e.qtyMilli)
+      && (e.expectedAgorot === undefined || Number(i.toAgorot) === e.expectedAgorot);
+    const pending = await db.one("SELECT line_id, payload FROM shop_changes WHERE order_id = ? AND status = 'pending'", orderId);
+    if (pending) {
+      const p = JSON.parse(pending.payload), asked: Row[] = p.batch ? p.items : [{ ...p, lineId: pending.line_id }];
+      return asked.length === entries.length && entries.every(e => asked.some(i => Number(i.lineId) === e?.lineId
+        && (e.remove === true ? i.kind === 'removal' : e.weightGrams !== undefined ? i.kind === 'weight' && Number(i.qtyMilli) === e.weightGrams
+          : e.substituteItemId !== undefined && i.kind === 'substitution' && same(e, i))));
+    }
+    return entries.length > 0 && entries.every(e => {
+      const line = lines.find(l => l.id === e?.lineId), swapped = lines.find(l => l.substituteFor === e?.lineId);
+      if (!line) return false;
+      if (e.remove === true) return line.removed && !swapped;
+      if (e.weightGrams !== undefined) return !line.removed && line.qtyMilli === e.weightGrams && line.finalAgorot === lineAgorot(line.unitAgorot, e.weightGrams);
+      return e.substituteItemId !== undefined && !!swapped && same(e, { ...swapped, toAgorot: swapped.estimateAgorot });
+    });
+  }
   // MER-03 + DLV-04/05/06: a weight, a substitution or a removal, evaluated in the SRS order.
   route('POST', '/api/merchant/orders/:id/lines/:line', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
+    if (await changesDone(r.id, [{ ...body, lineId: Number(params[1]) }])) return getOrder(r.id, user);
     return changeLine(user, m, r, s, Number(params[1]), body);
   }));
   // Wave 5 Step 2: Batched multi-line substitutions, removals, and weight adjustments in one atomic consent/apply step.
   route('POST', '/api/merchant/orders/:id/changes/batch', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
+    if (Array.isArray(body.changes) && await changesDone(r.id, body.changes)) return getOrder(r.id, user);
     if (s.merchant_state !== 'preparing' || !['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status)) fail(409, 'shop_state');
     if (await db.one("SELECT 1 FROM shop_changes WHERE order_id = ? AND status = 'pending'", r.id)) fail(409, 'change_pending');
     const rawChanges = body.changes;
@@ -1772,7 +1801,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');
     if (r.exception_reason === 'operational' && result !== 'wind') fail(400, 'invalid_input'); // an operational stop is always Wind's
-    if (await db.one('SELECT 1 FROM shop_faults WHERE order_id = ?', r.id)) fail(409, 'fault_exists');
+    const recorded = await db.one('SELECT result, actor_id FROM shop_faults WHERE order_id = ?', r.id);
+    if (recorded?.result === result && Number(recorded!.actor_id) === user.id) return getOrder(r.id, user); // sent again after a lost reply
+    if (recorded) fail(409, 'fault_exists');
     await db.run('INSERT INTO shop_faults (order_id, result, actor_id, note, created_at) VALUES (?, ?, ?, ?, ?)', r.id, result, user.id, note, Date.now());
     await audit(user.id, r.id, 'SHOP_FAULT', { result });
     return getOrder(r.id, user);
