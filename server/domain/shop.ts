@@ -761,10 +761,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const r = await db.one(`SELECT * FROM orders WHERE id = ? AND customer_id = ? AND service = 'shop'${forUpdate}`, id, user.id) ?? fail(404, 'not_found');
     return { r, s: (await shopRow(r.id))! };
   };
+  // Unlike SQLite, the PostgreSQL request envelope commits handled HTTP refusals. Keep this
+  // entire edit (including its snapshot and post-commit effects) inside a rollback boundary.
+  const editTx = <T>(work: () => Promise<T>) => db.backend === 'postgres' && db.inTransaction ? db.savepoint(work) : inTx(work);
   // DLV-11 / §4.3a: lines and destination change freely until the shop accepts; the drop-off note until the captain collects.
-  route('POST', '/api/orders/:id/shop/edit', async ({ user, params, body }) => inTx(async () => {
+  route('POST', '/api/orders/:id/shop/edit', async ({ user, params, body }) => editTx(async () => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const now = Date.now();
+    let basket: { lines: Awaited<ReturnType<typeof pricedLines>>; estimate: number; cap: number } | undefined;
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');
       const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
@@ -773,22 +777,27 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
       const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
-      if (estimate + fees > await ceilingAgorot()) fail(409, 'over_cash_ceiling');
-      await db.run('DELETE FROM shop_lines WHERE order_id = ?', r.id);
-      for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
-      const cap = Math.min(goodsCapFor(estimate, Number(s.agree_limit)), await ceilingAgorot() - fees);
-      await db.run('UPDATE shop_orders SET goods_estimate_agorot = ?, goods_cap_agorot = ? WHERE order_id = ?', estimate, cap, r.id);
-      await snapshot(r.id, 'edit');
+      const ceiling = await ceilingAgorot();
+      if (estimate + fees > ceiling) fail(409, 'over_cash_ceiling');
+      basket = { lines, estimate, cap: Math.min(goodsCapFor(estimate, Number(s.agree_limit)), ceiling - fees) };
     }
+    let note: string | undefined;
     if (body.dropoffNote !== undefined) {
       if (!['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status) || s.merchant_state === 'handed_over') fail(409, 'edit_closed');
-      await db.run('UPDATE orders SET dropoff_note = ? WHERE id = ?', text(body.dropoffNote, 200), r.id);
+      note = text(body.dropoffNote, 200);
     }
-    if (body.lines === undefined && body.dropoffNote === undefined) fail(400, 'invalid_input');
+    if (!basket && note === undefined) fail(400, 'invalid_input');
+    if (basket) {
+      await db.run('DELETE FROM shop_lines WHERE order_id = ?', r.id);
+      for (const l of basket.lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
+      await db.run('UPDATE shop_orders SET goods_estimate_agorot = ?, goods_cap_agorot = ? WHERE order_id = ?', basket.estimate, basket.cap, r.id);
+      await snapshot(r.id, 'edit');
+    }
+    if (note !== undefined) await db.run('UPDATE orders SET dropoff_note = ? WHERE id = ?', note, r.id);
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
     wakeOrderLive?.(r.id);
-    if (body.lines !== undefined) await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
+    if (basket) await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
     return getOrder(r.id, user);
   }));
 
