@@ -59,6 +59,8 @@ try {
   assert.match(gradle.modResults.contents, /CMAKE_OBJECT_PATH_MAX=240/);
   assert.match(gradle.modResults.contents, /Phone test apps cannot be built as Release/);
   assert.match(gradle.modResults.contents, /Wind release requires a public HTTPS/);
+  for (const host of JSON.parse(readFileSync(new URL('../scripts/retired-api-hosts.json', import.meta.url), 'utf8')))
+    assert.ok(gradle.modResults.contents.includes(`'${host}'`), `Gradle also refuses ${host}`);
   assert.match(gradle.modResults.contents, /Wind release needs a real upload signing key/);
   const main = await mods.mainApplication({
     modResults: { language: 'kt', contents: 'ExpoReactHostFactory.getDefaultReactHost(\n      context = applicationContext,\n      packageList = PackageList(this).packages\n    )' }, modRequest: {},
@@ -150,8 +152,12 @@ try {
       }
       process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io';
       assert.doesNotThrow(build, 'the current production address builds');
-      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io/api';
-      assert.throws(build, /no credentials, path/, 'the app adds /api itself');
+      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io/';
+      assert.doesNotThrow(build, 'one trailing slash is dropped by the app');
+      for (const tail of ['/api', '/?', '/#', '?', '#', '//']) { // the app appends /api/… to this text
+        process.env.EXPO_PUBLIC_API_URL = `https://20.217.202.98.sslip.io${tail}`;
+        assert.throws(build, /no credentials, path/, tail);
+      }
     } finally {
       for (const [key, value] of Object.entries({ WIND_TEST_ROLE: savedRelease.role, WIND_RELEASE: savedRelease.release, WIND_LOCAL_TEST: savedRelease.local, EXPO_PUBLIC_API_URL: savedRelease.url })) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
