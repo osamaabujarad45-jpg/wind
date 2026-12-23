@@ -45,7 +45,7 @@ for (const [role, [identifier, name]] of Object.entries(labels)) {
   let result;
   if (!existing) result = await call('/auth/register', null, {
     phone: identifier, name, email: `phone-${role}@example.test`, consent: true, password,
-    ...(role === 'driver' && { role, vehicle: 'van' }),
+    ...(role === 'driver' && { role, registrationRole: 'driver', vehicle: 'van', plate: 'QA-1' }),
   });
   else result = await call('/auth/login', null, { identifier, password });
   if (role === 'admin') {
@@ -55,14 +55,26 @@ for (const [role, [identifier, name]] of Object.entries(labels)) {
   provision.roles[role] = { identifier, password, token: result.token, userId: result.user.id, ...(saved?.baseline && { baseline: saved.baseline }) };
 }
 const { customer, driver, admin } = provision.roles;
-await call(`/admin/users/${driver.userId}/approve`, admin.token, {});
+// With WIND_PROFILE_SWITCHING=1 an approval names the exact application; an already approved captain has none.
+const switching = process.env.WIND_PROFILE_SWITCHING === '1';
+const { captainApproval } = switching
+  ? (await call(`/admin/users?role=driver&q=${driver.identifier}`, admin.token)).find(user => user.id === driver.userId) ?? {} : {};
+if (!switching || captainApproval) await call(`/admin/users/${driver.userId}/approve`, admin.token, captainApproval
+  ? { expectedApplicationId: captainApproval.applicationId, expectedRevision: captainApproval.revision, expectedState: captainApproval.state } : {});
+if (switching) {
+  // Deleting the captain's account also erases the captain profile, which a restart cannot rebuild.
+  if (db.prepare('SELECT state FROM captain_profiles WHERE user_id=?').get(driver.userId)?.state !== 'approved')
+    throw new Error('The test captain was erased or changed. Delete .expo/phone-qa and start again.');
+  // The first session began before approval, in the personal profile.
+  driver.token = (await call('/auth/login', null, { identifier: driver.identifier, password: driver.password })).token;
+}
 // Capture only after final promotion/approval so restarting restores immediately usable roles.
 for (const role of Object.keys(labels)) {
   const saved = provision.roles[role];
   saved.baseline ??= db.prepare('SELECT * FROM users WHERE id=?').get(saved.userId);
 }
-// Keep current test work on restart. Seed useful history only once.
-if (!db.prepare('SELECT id FROM orders LIMIT 1').get()) {
+// Keep current test work on restart. Seed useful history only once; with profile switching the tester makes it (each write needs the mode revision).
+if (!switching && !db.prepare('SELECT id FROM orders LIMIT 1').get()) {
   const base = { service: 'parcel', shared: false, option: 'small', contact: customer.identifier,
     pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'استلام تجريبي — لا يوجد طرد حقيقي',
     dropoffNote: 'تسليم تجريبي', detail: 'بيانات اختبار فقط', loadingHelp: false };
