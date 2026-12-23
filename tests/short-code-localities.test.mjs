@@ -107,12 +107,12 @@ test('booking share drops stale delayed resolver results, and new failure never 
 });
 
 test('unsupported and partial compact-code shapes remain private, ordinary plus names stay searchable',async()=>{
- for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP++W7 Beita','CWC8+R9Ramallah','8G3QCWC8+R9Ramallah','CWC8 + R9 Ramallah','RP + W7 Beita','RP+W7Ramallah','24+W7Beita','24 + W7 Beita','24  +  W7 Beita','2345+67Beita','RP++W7 بيتا','CWC8++R9','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
+ for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP++W7 Beita','CWC8+R9Ramallah','8G3QCWC8+R9Ramallah','CWC8 + R9 Ramallah','RP + W7 Beita','RP+W7Ramallah','24+W7Beita','24 + W7 Beita','24  +  W7 Beita','2345+67Beita','RP++W7 بيتا','CWC8++R9','CWC8+WA Beita','RP+WC7Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
   const first=sharedSearchInput(text);assert.ok(first&&typeof first==='object'&&'error'in first,text);
   const result=await resolveLocalitySearch(text);assert.ok(result&&typeof result==='object'&&'error'in result,text);
   assert.ok('error'in await resolveIncomingShareText(text));
  }
- for(const text of ['A+ School','C++ Academy','Shop+ Cafe','24+7 pharmacy','24+7','HP+ store','HP+Printer','HP + Printer','HP+ خدمات','HP+','WC+ cafe','365+ store','Dr.Ahmed/clinic'])assert.equal(sharedSearchInput(text),null,text);
+ for(const text of ['A+ School','C++ Academy','Shop+ Cafe','24+7 pharmacy','24+7','HP+ store','HP+Printer','HP+Ink','HP + Printer','HP+ خدمات','HP+','WC+ cafe','365+ store','Dr.Ahmed/clinic'])assert.equal(sharedSearchInput(text),null,text);
  await expectPoint('ＲＰ＋Ｗ７ Beita, Nablus',decodePlusCode(encodePlusCode(generated.find(r=>r.id==='osm:n332792443'))));
 });
 
