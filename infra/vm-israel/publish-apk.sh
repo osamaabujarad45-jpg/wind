@@ -26,6 +26,13 @@ for OLD in "$DIR"/wind-*-vc"$CODE".apk; do
   KNOWN=1
 done
 if [ "${WIND_APK_ROLLBACK:-}" = 1 ] && [ -z "$KNOWN" ]; then echo "a rollback needs an APK already published here: $NAME" >&2; exit 1; fi
+# A new code is above every code ever published here, not only the live one: after a rollback, phones still hold the higher build.
+if [ -z "$KNOWN" ]; then
+  for OLD in "$DIR"/wind-*-vc*.apk; do
+    ISSUED=${OLD##*-vc}; ISSUED=${ISSUED%.apk}
+    if [[ "$ISSUED" =~ ^[0-9]{1,6}$ ]] && ((CODE < 10#$ISSUED)); then echo "versionCode $CODE is lower than ${OLD##*/}, already published" >&2; exit 1; fi
+  done
+fi
 # Android refuses a lower versionCode over a higher one, so an older build is
 # published only as a deliberate rollback for new installs: sudo WIND_APK_ROLLBACK=1 bash publish-apk.sh …
 if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
