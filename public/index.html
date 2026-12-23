@@ -32,7 +32,13 @@
         -webkit-tap-highlight-color: transparent;
         background: #F5EFE5;
       }
-      body { overflow: hidden; }
+      /* Wind already mirrors rows in useCopy. Keep the physical layout axis stable, including modal portals. */
+      body { overflow: hidden; direction: ltr; }
+      /* RN Web positions the transparent switch input over a 40 × 20 track. Expand only its hit area. */
+      input[role="switch"] { min-width: 44px; min-height: 44px; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); }
+      @media (prefers-reduced-motion: reduce) {
+        [role="progressbar"] * { animation: none !important; }
+      }
       #root {
         display: flex;
         height: 100%;

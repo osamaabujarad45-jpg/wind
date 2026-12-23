@@ -111,7 +111,7 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, comp
       <View style={{ flex: 1, justifyContent: 'center', paddingBottom: !compact && first ? 12 : 0 }}>
         {!compact && <Txt variant="label">{label}</Txt>}
         <Row gap={6}>
-          <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={compact ? 1 : undefined} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
+          <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={compact && Platform.OS !== 'web' ? 1 : undefined} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
           {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.forest} />}
         </Row>
         {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}

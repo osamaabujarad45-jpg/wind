@@ -342,7 +342,8 @@ export function Txt({ children, variant = 'body', style, center, numberOfLines, 
   const { align, language } = useCopy();
   const textVariants = useTextVariants();
   const scaled = useLines(numberOfLines);
-  const lines = clamp ?? scaled;
+  // Browser text enlargement doesn't update RN Web's fontScale. Allow labels to reflow there.
+  const lines = clamp ?? (Platform.OS === 'web' ? undefined : scaled);
   // T42/X-01: OS text scaling stays on up to maxScale; line heights scale with it and containers use minHeight.
   // Keyed by language: Android kept the Arabic width after an in-app switch and clipped "Your current order".
   return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{typeof children === 'string' && !selectable ? tailRoom(children, inkFit) : children}</Text>;
@@ -774,7 +775,7 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
-      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
+      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline || Platform.OS === 'web' ? undefined : linesFor(1, fontScale)}
         style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
       {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>
