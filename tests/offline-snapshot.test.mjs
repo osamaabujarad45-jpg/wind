@@ -7,7 +7,8 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 let saved = null, revision = 0;
 const modules = {
-  './api-client': { apiSessionRevision: () => revision, invalidateApiSessionActions: () => revision++, serverOffset: () => 0 },
+  './api-client': { apiSessionRevision: () => revision, invalidateApiSessionActions: () => revision++, serverOffset: () => 0, restoreServerOffset() {} },
+  './storage': { storage: { get: async () => null, set: async () => {} } },
   './offline-summary': require('../src/offline-summary.ts'),
   './recovery-storage': { recoveryStorage: { read: async () => saved, write: async (_key, value) => { saved = value; } } },
   './runtime-config': { effectiveRuntime: () => ({ values: { offlineMaxAgeMs: 60_000 } }) },
