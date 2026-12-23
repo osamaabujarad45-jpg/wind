@@ -66,6 +66,7 @@ import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
+import { registerOpenSearchRoutes, remindOpenSearches, RIDE_SEARCH_MS } from './domain/open-search.ts';
 import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } from './domain/alert-account.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
@@ -3097,14 +3098,16 @@ export async function alertReleasedJobs(now = Date.now()) {
 export async function expireStaleDemand(now = Date.now()) {
   return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => emailTransaction(async () => {
     if (draining) return 0;
-    const before = now - SEARCH_EXPIRY_MS;
-    const staleWhere = `status = 'searching' AND service <> 'shop' AND driver_id IS NULL AND COALESCE(scheduled_for, created_at) < ?
-      AND (assigned_at IS NULL OR updated_at < ?)`;
-    const stale = (await all(`SELECT id, customer_id FROM orders WHERE ${staleWhere} LIMIT 50`, before, before));
+    const before = now - SEARCH_EXPIRY_MS, rideBefore = now - Math.min(SEARCH_EXPIRY_MS, RIDE_SEARCH_MS);
+    // An order whose customer searched again ages from that, like one a captain gave back.
+    const cutoff = `CASE WHEN service = 'ride' THEN ${rideBefore} ELSE ${before} END`;
+    const staleWhere = `status = 'searching' AND service <> 'shop' AND driver_id IS NULL AND COALESCE(scheduled_for, created_at) < ${cutoff}
+      AND ((assigned_at IS NULL AND COALESCE(job_alerted_at, created_at) <= created_at + 60000) OR updated_at < ${cutoff})`;
+    const stale = (await all(`SELECT id, customer_id FROM orders WHERE ${staleWhere} LIMIT 50`));
     let expired = 0;
     for (const o of stale) {
       // CAS: only still searching, unassigned and stale (not rescheduled or released since) at the moment of the update.
-      if (!(await run(`UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND ${staleWhere}`, now, o.id, before, before)).changes) continue;
+      if (!(await run(`UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND ${staleWhere}`, now, o.id)).changes) continue;
       await dispatch.cancelForOrder(o.id, now);
       expired++;
       await queuePush([o.customer_id as number], 'cancelled', o.id as number); // the sender learns why their order left the board
@@ -3129,6 +3132,16 @@ async function releaseJobAlerts(now: number) {
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
+}
+const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(),
+  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id)),
+  notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
+registerOpenSearchRoutes(route, openSearch);
+export async function sweepOpenSearches(now = Date.now()) {
+  if (draining) return 0;
+  const changed = await persistence.atomic({ purpose: 'open_search_reminders' }, () => remindOpenSearches(openSearch, now));
+  if (changed) await flushPush();
+  return changed;
 }
 route('GET', '/api/push/key', async () => ({ key: b64url((await pushKeys()).publicRaw) }), true);
 route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
@@ -7083,6 +7096,7 @@ if (import.meta.main) {
     const port = Number(process.env.PORT ?? 4000);
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
+    scheduleMaintenance(async () => { (await sweepOpenSearches()); }, 60_000); // requests nobody has taken (RIDE-05)
     scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
     scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders

@@ -43,7 +43,7 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   in_transit: { ar: 'طلبك في الطريق. جهّز رمز التسليم.', en: 'Your order is on its way. Have the handover code ready.' },
   completed: { ar: 'تم التوصيل.', en: 'Delivered.' },
   released: { ar: 'نبحث عن كابتن آخر لطلبك.', en: 'Finding another captain.' },
-  unaccepted: { ar: 'لم يقبل كابتن مشوارك المجدول بعد. افتح ويند للمتابعة.', en: 'No captain has accepted your scheduled ride yet. Open Wind to keep track.' },
+  unaccepted: { ar: 'لم يقبل كابتن طلبك بعد. افتح ويند للمتابعة.', en: 'No captain has accepted your order yet. Open Wind to continue.' },
   cancelled: { ar: 'أُلغي الطلب. افتح ويند للتفاصيل.', en: 'The order was cancelled. Open Wind for details.' },
   message: { ar: 'رسالة جديدة بخصوص طلبك.', en: 'New message about your order.' },
   on_hold: { ar: 'طلبك متوقف مؤقتاً. افتح ويند للتفاصيل.', en: 'Your order is on hold. Open Wind for details.' },

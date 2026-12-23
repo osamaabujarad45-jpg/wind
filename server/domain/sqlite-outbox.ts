@@ -145,9 +145,10 @@ export class SqlitePushOutbox {
       const now = Date.now();
       const ttlMs = outboxTtlSeconds(kind, offerTtlMs) * 1000;
       const expiresAt = now + ttlMs;
-      const orderRow = order > 0 ? await one('SELECT assignment_epoch, updated_at FROM orders WHERE id = ?', order) : undefined;
+      const orderRow = order > 0 ? await one('SELECT assignment_epoch, updated_at, job_alerted_at FROM orders WHERE id = ?', order) : undefined;
       const assignmentEpoch = Number(orderRow?.assignment_epoch ?? 0);
-      const orderUpdatedAt = Number(orderRow?.updated_at ?? 0);
+      // A second ring for an unchanged request is a new notice, not a repeat of the first.
+      const orderUpdatedAt = Math.max(Number(orderRow?.updated_at ?? 0), kind === 'job' ? Number(orderRow?.job_alerted_at ?? 0) : 0);
       const nonDeterministic = order === 0 || (REPEATABLE_KINDS.has(kind) && context.changeId == null);
       const slot = context.eventRef ?? (nonDeterministic ? randomUUID() : `${orderUpdatedAt}:${context.changeId ?? 0}:${context.shopStep ?? ''}`);
       let inserted = 0;

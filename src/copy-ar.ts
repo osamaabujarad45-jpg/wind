@@ -9,6 +9,7 @@ export const ar = {
   err_dispatch_order_changed: 'تغيّر طلب الرحلة. حدّثه وراجع التفاصيل قبل القبول.',
   err_invalid_lease_nonce: 'انتهت صلاحية هذا العرض. حدّث الطلبات.',
   err_dispatch_retry_unavailable: 'تغيّرت حالة الطلب. حدّثه قبل البحث مجدداً.',
+  err_cannot_search_again: 'لم يعد هذا الطلب قيد البحث',
   err_dispatch_unavailable: 'البحث التلقائي غير متاح حالياً.',
   err_assignment_changed: 'تغيّر السائق المكلّف بهذا الطلب. حدّث الحالة قبل المتابعة.',
   err_exception_changed: 'تغيّرت مشكلة التسليم منذ فتحت الطلب. حدّث الصفحة قبل القرار.',

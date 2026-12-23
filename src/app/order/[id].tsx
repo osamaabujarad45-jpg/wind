@@ -29,7 +29,7 @@ import { locationState, newerFix } from '../../location-state';
 import PinSheet from '../../pin-sheet';
 import { DestinationChangeCard } from '../../destination-change';
 import { FreightDetails } from '../../freight-details';
-import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, secondsUntil } from '../../ride-flow';
+import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, searchUnanswered, secondsUntil } from '../../ride-flow';
 import { arrivingNow, kmLabel } from '../../map-math';
 import { advanceRequest, type AdvanceRequest } from '../../driver-command';
 import { recoverDriverAction } from '../../driver-recovery';
@@ -631,7 +631,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
-  const waitLabel = isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
+  // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
+  const unanswered = finding && (order.dispatch ? order.dispatch.state === 'exhausted' : searchUnanswered(order, now));
+  const waitLabel = isCustomer && searchMinutes >= 1 && !unanswered && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
   const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
     ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
     : null;
@@ -1162,9 +1164,9 @@ function OrderDetail({ me }: { me: Me | null }) {
       {/* Keep a growing minute count from wrapping the title below the closed sheet's edge. */}
       {compactSearch && waitLabel}
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
-      {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
-      {isCustomer && order.dispatch?.state === 'exhausted' && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
-        onPress={() => act('dispatch-retry', `/orders/${order.id}/dispatch/retry`)} />}
+      {isCustomer && (unanswered || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{unanswered ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
+      {isCustomer && unanswered && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
+        onPress={() => act('dispatch-retry', `/orders/${order.id}/${order.dispatch ? 'dispatch/retry' : 'search-again'}`)} />}
       {offerRows}
     </View>}
         {!focusedPanel && activeStatuses.includes(order.status) && <>

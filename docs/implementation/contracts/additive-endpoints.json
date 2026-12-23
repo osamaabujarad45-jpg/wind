@@ -909,6 +909,14 @@
       ]
     },
     {
+      "packet": "ride-05-open-search",
+      "source": "server/domain/open-search.ts",
+      "registrar": "registerOpenSearchRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/:id/search-again", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "safety-alert-account",
       "source": "server/domain/alert-account.ts",
       "registrar": "registerAlertAccountRoutes",

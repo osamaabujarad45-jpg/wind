@@ -11,6 +11,7 @@ export const en: Copy = {
   err_dispatch_order_changed: 'The ride request changed. Refresh and review it before accepting.',
   err_invalid_lease_nonce: 'This offer is no longer valid. Refresh jobs.',
   err_dispatch_retry_unavailable: 'The order status changed. Refresh it before searching again.',
+  err_cannot_search_again: 'This order is no longer searching',
   err_dispatch_unavailable: 'Automatic matching isn’t available yet.',
   err_assignment_changed: 'The driver assignment changed. Refresh the status before continuing.',
   err_exception_changed: 'The handover problem changed since you opened the order. Refresh before deciding.',

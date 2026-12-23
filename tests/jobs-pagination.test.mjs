@@ -121,7 +121,7 @@ try {
   // Stale demand (default 24 h) leaves the board by system cancellation; assigned or future scheduled work never does.
   const hour = 3_600_000;
   const stale = made[1];
-  db.prepare('UPDATE orders SET created_at = ? WHERE id = ?').run(Date.now() - 25 * hour, stale);
+  db.prepare('UPDATE orders SET created_at = ?1, job_alerted_at = ?1, updated_at = ?1 WHERE id = ?2').run(Date.now() - 25 * hour, stale);
   const recent = made[3];
   db.prepare('UPDATE orders SET created_at = ? WHERE id = ?').run(Date.now() - 23 * hour, recent);
   const missed = await call('/orders', { token: capped.token, body: { ...capInput, quotedPrice: capPrice, scheduledFor: Date.now() + 2 * 86_400_000 } });
