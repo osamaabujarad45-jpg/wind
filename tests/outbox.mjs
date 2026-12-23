@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { createECDH } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { freshPostgres,connect } from './pg-support.mjs';
@@ -128,6 +129,33 @@ if (process.argv[2]==='child') {
       assert.deepEqual([got.get(bound).kind,got.get(bound).order,got.get(bound).url],['message',order,`/order/${order}`]);
       assert.deepEqual([got.get(endpoint).kind,got.get(endpoint).order,got.get(endpoint).url],['account_update',0,'/']);
       await db.run('DELETE FROM push_subscriptions WHERE endpoint IN (?,?)',bound,stale);
+    }
+    // The sign-in ends after the browser was chosen and before the send: the real sender looks once more and nothing leaves.
+    {
+      const browser=createECDH('prime256v1'), url='https://fcm.googleapis.com/synthetic-ended', realFetch=globalThis.fetch;
+      const p256dh=browser.generateKeys().toString('base64url'), auth=Buffer.alloc(16,7).toString('base64url');
+      await db.run('DELETE FROM push_subscriptions WHERE endpoint=?',endpoint);
+      const add=async session=>{
+        await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)',session,customer,Date.now(),Date.now());
+        await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES(?,?,?,?,?,?)',url,customer,p256dh,auth,Date.now(),session);
+      };
+      const sends=[];
+      globalThis.fetch=async target=>{sends.push(String(target));return new Response(null,{status:201});};
+      try {
+        await add('ending-session');
+        const live=await notification(order);
+        await drained(new DurableWorker(db,{baseBackoffMs:1}));
+        assert.deepEqual(sends,[url],'a live sign-in is sent to');
+        assert.equal((await db.one('SELECT status FROM outbox WHERE event_id=?::uuid AND destination=?',live.event_id,live.destination)).status,'delivered');
+        const late=await notification(order);
+        const ending=new DurableWorker(db,{baseBackoffMs:1}), send=ending.webPush.bind(ending);
+        ending.webPush=async(...args)=>{await db.run('DELETE FROM sessions WHERE token_hash=?','ending-session');return send(...args);};
+        await drained(ending);
+        assert.deepEqual(sends,[url],'nothing is sent once the sign-in has ended');
+        const closed=await db.one('SELECT status,last_error FROM outbox WHERE event_id=?::uuid AND destination=?',late.event_id,late.destination);
+        assert.deepEqual([closed.status,closed.last_error],['obsolete','expired_or_revoked']);
+      } finally { globalThis.fetch=realFetch; }
+      await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint,customer,'synthetic-key','synthetic-auth',Date.now());
     }
     // Graceful drain completes current work, then stops claiming with the persisted backlog intact.
     await notification(order);await notification(order);

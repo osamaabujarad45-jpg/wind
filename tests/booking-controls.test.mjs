@@ -157,7 +157,7 @@ assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the si
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');
 assert.match(book, /<RouteLine compact from=\{pickupTitle \|\| c.whereFrom\}/, 'long locked stops never expand over the booking form');
-assert.match(routeLine, /clamp=\{compact \? 1 : undefined\}/);
+assert.match(routeLine, /numberOfLines=\{1\} clamp=\{compact && Platform\.OS !== 'web' \? 1 : undefined\}/);
 assert.match(routeLine, /compact \? <View accessible accessibilityLabel=\{aloud\(/, 'locked stops still speak their full name and role');
 assert.match(routeLine, /ride \? c\.pickup_ride : c\.pickup/, 'the pickup word comes from the copy dictionary');
 assert.match(routeLine, /ride \? c\.dropoff_ride : c\.dropoff/, 'the drop-off word comes from the copy dictionary');

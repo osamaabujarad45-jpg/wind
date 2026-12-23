@@ -75,7 +75,7 @@ const txt = /export function Txt\([\s\S]*?\n}\n/.exec(ui)?.[0] ?? '';
 assert.ok(txt, 'Txt found in ui.tsx');
 assert.match(txt, /maxFontSizeMultiplier=\{maxScale\}/, 'Txt caps at maxScale');
 assert.match(txt, /numberOfLines=\{lines\}/, 'Txt wires its line limit');
-assert.match(txt, /const lines = clamp \?\? scaled;/, 'a clamp is kept at every scale');
+assert.match(txt, /const lines = clamp \?\? \(Platform\.OS === 'web' && numberOfLines \? numberOfLines \* WEB_LINES : scaled\);/, 'a clamp is kept at every scale');
 assert.ok(txt.includes(">{typeof children === 'string' && !selectable ? tailRoom(children, inkFit) : children}</Text>"),
   'Txt keeps room for a final ر, except in selectable text, which is copied exactly');
 assert.ok(ui.includes("const inkFit = Platform.OS === 'android';"), 'room for the tail on Android only');
