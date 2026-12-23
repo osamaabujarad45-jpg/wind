@@ -107,7 +107,7 @@ test('booking share drops stale delayed resolver results, and new failure never 
 });
 
 test('unsupported and partial compact-code shapes remain private, ordinary plus names stay searchable',async()=>{
- for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP++W7 Beita','RP++W7 بيتا','CWC8++R9','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
+ for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP++W7 Beita','CWC8+R9Ramallah','8G3QCWC8+R9Ramallah','CWC8 + R9 Ramallah','RP++W7 بيتا','CWC8++R9','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
   const first=sharedSearchInput(text);assert.ok(first&&typeof first==='object'&&'error'in first,text);
   const result=await resolveLocalitySearch(text);assert.ok(result&&typeof result==='object'&&'error'in result,text);
   assert.ok('error'in await resolveIncomingShareText(text));
@@ -147,6 +147,17 @@ test('a shared village name is accepted only when every place of that name gives
  }
 });
 
+test('a city with its own governorate is that city; with another it is refused',async()=>{
+ const seat=cities.find(c=>c.id==='bireh'),full=encodePlusCode(seat);
+ const nablus=cities.find(c=>c.id==='nablus'),code=encodePlusCode(nablus).slice(4);
+ await expectPoint(code+' Nablus, Nablus Governorate',decodePlusCode(encodePlusCode(nablus)));
+ assert.deepEqual(await resolveLocalitySearch(code+' Nablus, Hebron'),error);
+ for(const label of ['Al Bireh, Ramallah','Al Bireh, Ramallah and Al Bireh Governorate']){
+  const got=await resolveLocalitySearch(full.slice(4)+' '+label);
+  if('point' in got)assert.ok(crowKm(got.point,seat)<.025);else assert.deepEqual(got,error);
+ }
+});
+
 test('a region far from every place of a shared name is refused, a near one is accepted',async()=>{
  const rows=generated.filter(r=>r.labels.includes('Rawabi'));assert.ok(rows.length);
  for(const row of rows){
@@ -171,7 +182,7 @@ test('the country a map app adds after the town changes nothing; a country alone
  const row=generated.find(r=>r.id==='osm:n332792443'),full=encodePlusCode(row),target=decodePlusCode(full);
  for(const label of ['Beita, Palestine','Beita, Nablus, West Bank','بيتا، فلسطين','بيتا، نابلس، الضفة الغربية','Beita, West Bank, Palestine'])await expectPoint(full.slice(4)+' '+label,target);
  const seat=cities.find(c=>c.id==='tulkarm'),code=encodePlusCode(seat);
- for(const label of ['Tulkarm, Palestine','طولكرم، فلسطين'])await expectPoint(code.slice(4)+', '+label,decodePlusCode(code));
+ for(const label of ['Tulkarm, Palestine','طولكرم، فلسطين','Tulkarm, Tulkarm Governorate','طولكرم، محافظة طولكرم','Tulkarm, Israel'])await expectPoint(code.slice(4)+', '+label,decodePlusCode(code));
  for(const label of ['Palestine','West Bank','فلسطين'])assert.deepEqual(await resolveLocalitySearch(code.slice(4)+' '+label),error,label);
 });
 

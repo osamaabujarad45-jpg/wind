@@ -3,7 +3,7 @@
 // map link (maps.app.goo.gl, goo.gl/maps) only reports that it needs resolving; the server follows it (place-link.ts)
 // through the same parser, so both sides agree on what a point is. Shared by the app and the API server.
 import { latinDigits, servedCity, type Point } from './model.ts';
-import { exactCityReference, withoutCountry } from './short-code-reference-names.ts';
+import { citySeat, withoutCountry } from './short-code-reference-names.ts';
 import cityCompetitors from './short-code-city-competitors.generated.ts';
 
 export type SharedLocationError = 'out_of_range' | 'outside_area' | 'short_plus_code' | 'bad_plus_code' | 'bad_link';
@@ -162,7 +162,7 @@ function plusCodeRead(head: string, rest: string, lookup?: NamedReference): Shar
   }
   if (parsed.sep === 0) return null;
   if (head.length === parsed.sep + 1) return { error: 'short_plus_code' };
-  const label = withoutCountry(rest), seat = exactCityReference(label);
+  const label = withoutCountry(rest), seat = citySeat(label);
   // A canonical city name may also be a distant village in the public catalogue (generated competitor list), and a
   // village name may be shared. Take a point only when every place the label may name recovers the same cell: a code
   // with four digits before "+" (1 degree) usually does, one with two (about 5 km) does not.
@@ -250,8 +250,10 @@ const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
 const S = '[023456789CFGHJMPQRVWX]', LETTER = '(?=\\d*[a-z])';
 const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
 const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
+// A code glued to its town or spaced around the plus: "CWC8+R9Ramallah", "CWC8 + R9 Ramallah".
+const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])${LETTER}${S}{4,8}\\s?\\+\\s?${S}{2}`, 'i');
 const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
-const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text)
+const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text) || LOOSE_CODE.test(text)
   || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);
 
 // Keep URL pastes intact for local parsing, but preserve the 100-character ordinary place search limit.

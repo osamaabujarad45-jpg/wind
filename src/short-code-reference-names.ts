@@ -19,7 +19,7 @@ export function exactCityReference(label: string) {
   return id ? cities.find(c=>c.id===id) ?? null : null;
 }
 // Map apps add the country or region after the town ("CWC8+R9, Ramallah, Palestine"); it says nothing about which town.
-const COUNTRY = / (?:(?:state of )?palestine|west bank|(?:دوله )?فلسطين|الضفه الغربيه)$/;
+const COUNTRY = / (?:(?:state of )?palestine|west bank|israel|(?:دوله )?فلسطين|الضفه الغربيه|اسرائيل)$/;
 export function withoutCountry(label: string) {
   let key = foldPlace(label);
   while (COUNTRY.test(key)) key = key.replace(COUNTRY, '');
@@ -30,9 +30,20 @@ const qkeys = new Map<string, readonly CityId[]>();
 for (const [label,id] of cityKeys) {
   qkeys.set(label,[id]);qkeys.set(label+' governorate',[id]);qkeys.set('محافظه '+label,[id]);
 }
+const sharedGovernorate: readonly CityId[] = ['ramallah', 'bireh'];
 for (const n of ['Ramallah and Al Bireh','Ramallah and Al Bireh Governorate','رام الله والبيرة','محافظة رام الله والبيرة'])
-  qkeys.set(foldPlace(n),['ramallah','bireh']);
+  qkeys.set(foldPlace(n),sharedGovernorate);
 export const exactQualifier = (name: string): readonly CityId[] | undefined => qkeys.get(foldPlace(name));
+/** A served city alone, or with its own governorate ("Nablus, Nablus Governorate", "Al Bireh, Ramallah"). Another city's region names none. */
+export function citySeat(label: string) {
+  const alone = exactCityReference(label);
+  if (alone) return alone;
+  for (const { name, ids } of splitNamedReferences(label)) {
+    const seat = exactCityReference(name);
+    if (seat && (ids.includes(seat.id) || (sharedGovernorate.includes(seat.id) && ids.some(id => sharedGovernorate.includes(id))))) return seat;
+  }
+  return null;
+}
 export function splitNamedReferences(text: string) {
   const key=foldPlace(text);const words=key.split(' '),out: {name: string; qualifier: string; ids: readonly CityId[]}[]=[];
   for(let i=1;i<words.length;i++){
