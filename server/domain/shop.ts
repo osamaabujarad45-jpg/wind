@@ -1539,14 +1539,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     if (check.result === 'exception') {
       const kind = handoverExceptions.includes(check.exception) ? check.exception as HandoverException : fail(400, 'invalid_input');
+      const note = text(check.note ?? '', 200, false); // before any write: a refused driver command still commits what it wrote
       // An exception reopens preparing: the shop fixes it, and every change runs through DLV-06 again.
       await db.run("UPDATE shop_orders SET merchant_state = 'preparing', handover_exception = ? WHERE order_id = ? AND merchant_state = 'ready'", kind, id);
-      await db.run('INSERT INTO shop_handover_checks (order_id, actor_id, result, exception, note, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, user.id, 'exception', kind, text(check.note ?? '', 200, false), now);
+      await db.run('INSERT INTO shop_handover_checks (order_id, actor_id, result, exception, note, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, user.id, 'exception', kind, note, now);
       await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, id);
       await push([(await db.one('SELECT owner_user_id FROM merchants WHERE id = ?', s!.merchant_id))!.owner_user_id], 'shop_update', id, `/merchant/order/${id}`);
       return;
     }
     if (check.result !== 'ok') fail(400, 'invalid_input');
+    // Every captain gets their own five tries, as with the delivery code: another captain's misses never lock out the one now at the counter.
+    if (Number(s!.pickup_failures) && !await db.one("SELECT 1 FROM security_events WHERE order_id = ? AND actor_id = ? AND action = 'SHOP_PICKUP_FAILED' AND created_at >= ?",
+      id, user.id, Number(r.assigned_at ?? 0))) {
+      await db.run('UPDATE shop_orders SET pickup_failures = 0 WHERE order_id = ?', id);
+      s!.pickup_failures = 0;
+    }
     if (Number(s!.pickup_failures) >= lockedTries) fail(409, 'proof_locked');
     if (latinDigits(String(body.code ?? '').trim()) !== s!.pickup_code) {
       await db.run('UPDATE shop_orders SET pickup_failures = pickup_failures + 1 WHERE order_id = ?', id);
@@ -1897,7 +1904,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const rows = await db.all(`SELECT o.id FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE
       (o.status = 'searching' AND s.no_captain_alerted_at IS NOT NULL)
       OR (s.handover_exception IS NOT NULL AND o.status = 'at_pickup' AND ${exceptionSince} <= ?)
-      OR (s.pickup_failures >= ?)
+      OR (o.status = 'at_pickup' AND s.pickup_failures >= ?)
       OR (o.status IN ('returned','on_hold') AND NOT EXISTS (SELECT 1 FROM shop_faults f WHERE f.order_id = o.id) AND o.updated_at < ?)
       ORDER BY o.id DESC LIMIT 100`, now - (await settings()).shopHandoverMinutes * MINUTE, lockedTries, now - 2 * DAY);
     const orders = [];
