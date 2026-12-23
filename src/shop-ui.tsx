@@ -181,7 +181,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
 }
 
 /** Customer decision and basket on the order detail. */
-export function ShopCustomerPanel({ order, onChange, onReload }: { order: Order; onChange: (o: Order) => void; onReload: () => Promise<unknown> }) {
+export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload: () => Promise<unknown> }) {
   const { palette } = useTheme();
   const { c, language, money, err } = useCopy();
   const s = order.shop!;
@@ -197,7 +197,8 @@ export function ShopCustomerPanel({ order, onChange, onReload }: { order: Order;
     if (busy) return;
     return once(async () => {
       setBusy(key); setError('');
-      try { onChange(await api<Order>(path, body)); haptic.success(); }
+      // The reply is only a receipt: a late one must not put an older order over what the edit form just saved.
+      try { await api<Order>(path, body); haptic.success(); await onReload(); }
       catch (e) { setError(err(e)); }
       finally { setBusy(''); }
     });

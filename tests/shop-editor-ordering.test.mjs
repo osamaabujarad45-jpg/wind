@@ -69,7 +69,7 @@ async function fixture({lang='en',version=8}={}){
 function assertFull(request){assert.equal(request.path,detail);assert.equal(request.body,undefined);assert.match(request.path,/capacityProtocol=1/);assert.match(request.path,/recoveryProtocol=1/);assert.match(request.path,/liveProtocol=1/)}
 test('route wires only the focused full-detail reload into the customer editor',()=>{
  const route=source('src/app/order/[id].tsx'),view=source('src/shop-ui.tsx');
- assert.match(route,/<ShopCustomerPanel[^\n]+onReload=\{reload\}/);assert.match(view,/<ShopEditor[^\n]+onReload=\{onReload\}/);
+ assert.match(route,/<ShopCustomerPanel[^\n]+onReload=\{reload\}/);assert.doesNotMatch(route,/<ShopCustomerPanel[^\n]+onChange=/);assert.match(view,/<ShopEditor[^\n]+onReload=\{onReload\}/);
  assert.match(view,/<ShopEditor[^\n]+apiSessionRevision\(\)/);
 });
 for(const lang of ['en','ar']){
