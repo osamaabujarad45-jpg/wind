@@ -595,7 +595,7 @@ for (const { language, theme } of variants) {
       if (huwwara) { seededRoadIds.push(huwwara.id); await call(`/roads/${huwwara.id}/report`, ahmad.token, { status: 'slow' }); }
     }
     // The free wait lasts five minutes and the run is longer: start it just before each shot.
-    if (screen.id === 'driver-ride-waiting') db.prepare('UPDATE ride_lifecycle SET arrived_at = ? WHERE order_id = ?').run(Date.now() - 80_000, atPickup[1].id);
+    if (screen.id === 'driver-ride-waiting') db.prepare('UPDATE ride_lifecycle SET arrived_at = ? WHERE order_id = ?').run(Date.now() - 90_000, atPickup[1].id);
     await page.goto(base + screen.route, { waitUntil: 'load' });
     if (audit) await audit.ready(page);
     else {
@@ -611,7 +611,11 @@ for (const { language, theme } of variants) {
     }
     // A collapsed map sheet keeps its body off screen and inert (since 209c4ca4), so open it before using a control in it.
     if (screen.expand) { await page.getByRole('button', { name: copy[language].sheetExpand, exact: true }).first().click(); await page.waitForTimeout(700); }
-    if (screen.id === 'driver-ride-waiting') assert.ok(await page.getByText(/3:[0-3]\d/).count(), `${language}: the running wait is on the page`);
+    if (screen.id === 'driver-ride-waiting') {
+      const running = page.getByText(/3:[0-3]\d/).first(), first = await running.textContent();
+      await page.waitForTimeout(1500);
+      assert.notEqual(await running.textContent(), first, `${language}: the wait counts down every second`);
+    }
     for (const click of screen.clicks ?? []) {
       const label = copy[language][click];
       if (click === 'signUp') await page.getByRole('button', { name: label, exact: true }).click();

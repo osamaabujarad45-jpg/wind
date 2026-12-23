@@ -1183,7 +1183,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             {order.exceptionReason && <Txt variant="caption" style={{ color: palette.warn }}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
           </>}
           {isWaiting && <View style={{ gap: 4 }}>
-            <GraceClock left={waitingLeft} extended={!!order.ride?.graceExtended} />
+            <GraceClock endsAt={waitingEndsAt} now={now} journey={order.journey} extended={!!order.ride?.graceExtended} />
             {mine && extraWaitLeft > 0 && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.noShowExtraWaiting, { t: ltr(formatMmSs(extraWaitLeft)) })}</Txt>}
             {isCustomer && order.ride?.graceExtended && waitingLeft > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
             {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
@@ -1688,8 +1688,11 @@ function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; rev
 function SayWhenShown({ text }: { text: string }) { useAnnouncement(text); return null; }
 
 /** A11Y-08 (Sol R2-M2): the waiting clock speaks when it crosses 2 min, 1 min and 30 s, at the end, and when an extension lands. */
-function GraceClock({ left, extended }: { left: number; extended: boolean }) {
+function GraceClock({ endsAt, now, journey, extended }: { endsAt: number; now: number; journey: Order['journey']; extended: boolean }) {
   const { c } = useCopy();
+  // It ticks by itself: the screen around it refreshes every five seconds, and need not redraw for a clock.
+  const tick = useSecondTick(secondsUntil(endsAt, now, journey) > 0);
+  const left = secondsUntil(endsAt, tick.current ? Math.max(now, tick.now) : now, journey);
   const step = left > 120 ? 4 : left > 60 ? 3 : left > 30 ? 2 : left > 0 ? 1 : 0;
   const timeLeft = (added: boolean) => step === 0 ? c.rideGraceEnded : `${added ? `${c.rideGraceExtended} ` : ''}${fill(c.rideGrace, { t: fill(c.dispatchOfferSeconds, { n: left }) })}`;
   // The announcement holds still between steps: the clock redraws every second, and each changed text would be spoken.
