@@ -22,7 +22,7 @@ type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
   arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
-  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; alertProblem?: string | null; blockReviewsOverdue?: number;
+  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; openDisputes?: number; backupStale: boolean; alertProblem?: string | null; blockReviewsOverdue?: number;
   captainsWithoutPapers?: number; // the papers rule would stop them, whether or not it is on
   papersEndingCount?: number; papersEnding?: { driverId: number; name: string; endsAt: number }[]; // absent from an older server
   pickupPayReviewsOpen: number;
@@ -242,6 +242,9 @@ export default function Dashboard() {
       {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}
+      {/* A failed delivery waits for a decision, and so does a report: production sends no admin push about either. */}
+      {!!data.statuses.on_hold && <Shortcut label={c.on_hold} count={data.statuses.on_hold} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'on_hold' } })} />}
+      {!!data.openDisputes && <Shortcut label={c.disputes} count={data.openDisputes} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'disputes' } })} />}
       {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.pendingPlaceSuggestions || !!data.openSupport) && <>
         {!!data.openSupport && <Shortcut label={c.supportOpenCount} count={data.openSupport} onPress={() => router.navigate('/admin/support')} />}
         {/* every approval opens the one Approvals queue */}

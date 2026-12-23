@@ -107,6 +107,7 @@ try {
   await wind.deliver(second, delivered);
   await call(`/orders/${delivered.id}/dispute`, customer, { reason: 'The box arrived broken and wet' });
   const [dispute] = await call('/admin/disputes', admin);
+  assert.equal((await call('/admin/stats', admin)).openDisputes, 1, 'the dashboard says a report waits');
   const settled = { resolution: 'Credit for the next order', creditShekels: 10 };
   for (let i = 0; i < 2; i++) assert.deepEqual(await call(`/admin/disputes/${dispute.id}/resolve`, admin, settled), { ok: true });
   assert.equal((await db.one('SELECT COUNT(*) AS n FROM promo_codes')).n, 1, 'one credit');

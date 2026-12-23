@@ -24,7 +24,7 @@ export default function AdminOrders() {
   const { data, error, reload, more } = useOrders(status === 'disputes' || status === 'safety' ? null : status === 'all' ? '/orders' : `/orders?status=${status}`, 15_000);
   const [query, setQuery] = useState('');
   const trimmedQuery = latinDigits(query).trim();
-  const directOrderMatch = /^(?:wnd[- ]?|#)?0*([1-9]\d{0,8})$/i.exec(trimmedQuery);
+  const directOrderMatch = /^(?:w(?:nd)?[- ]?|#)?0*([1-9]\d{0,8})$/i.exec(trimmedQuery);
   const directOrderId = directOrderMatch ? Number(directOrderMatch[1]) : null;
   const filtered = trimmedQuery && data ? data.filter(order => {
     const q = trimmedQuery.toLowerCase();

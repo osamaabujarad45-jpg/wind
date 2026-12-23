@@ -5961,6 +5961,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
+    openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
     alertProblem: (await alertAccountState()).problem, // a safety report that rings no phone is seen only by whoever has the Dashboard open
     // D-7, SHIP-05, NFR-07: what an admin push would have said, kept here because production sends no admin push.
