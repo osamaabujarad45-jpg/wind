@@ -825,8 +825,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
       // 1.1.18 and 1.1.19 repeat a whole edit after a lost reply: a basket already as sent is not written or announced again.
-      if (revision === undefined && (body.dropoffNote === undefined || String(body.dropoffNote).trim() === r.dropoff_note) && lines.length === saved.length
-        && lines.every((l, i) => l.id === Number(saved[i].id) && l.qtyMilli === Number(saved[i].qty_milli) && l.policy === saved[i].policy)) return getOrder(r.id, user);
+      // They send lines only with a changed quantity, so such a basket with another note is a repeat from before the note changed.
+      if (revision === undefined && lines.length === saved.length && lines.every((l, i) => l.id === Number(saved[i].id) && l.qtyMilli === Number(saved[i].qty_milli) && l.policy === saved[i].policy)) {
+        if (body.dropoffNote !== undefined && String(body.dropoffNote).trim() !== r.dropoff_note) fail(409, 'order_changed');
+        return getOrder(r.id, user);
+      }
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
       const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
       const ceiling = await ceilingAgorot();

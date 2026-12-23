@@ -674,6 +674,13 @@ try {
     assert.deepEqual((await save({ lines: old(4000, 3000) })).shop, order.shop, 'the same old edit again after a lost reply');
     assert.equal(await count('shop_snapshots'), written, 'is not written twice');
 
+    // The old edit carried a note too; another device then changed only the note, and the old edit arrives again.
+    const mixed = { lines: old(5000, 3000), dropoffNote: 'Synthetic desk X' };
+    order = await save(mixed);
+    order = await save({ dropoffNote: 'Synthetic desk Y', expectedDropoffNote: 'Synthetic desk X' });
+    const kept = await count('shop_snapshots');
+    assert.equal((await save(mixed, 409)).error, 'order_changed', 'a repeat never brings back the older note');
+    assert.deepEqual([(await read()).dropoffNote, (await read()).shop, await count('shop_snapshots')], ['Synthetic desk Y', order.shop, kept]);
     // Two current apps and one landmark note.
     order = await save({ dropoffNote: 'Synthetic desk B', expectedDropoffNote: order.dropoffNote });
     assert.equal(order.dropoffNote, 'Synthetic desk B');
