@@ -122,8 +122,9 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
       <Switch value={value.sharedRides} disabled={busy}
         onValueChange={sharedRides => onChange({ ...value, sharedRides })}
         accessibilityLabel={aloud(c.captainSharedTitle)}
-        trackColor={{ false: palette.line, true: palette.ink }}
-        thumbColor={value.sharedRides ? palette.clay : palette.card} />
+        trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
+        // the same switch as the shop's stock list; react-native-web needs its own prop while on
+        {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />
     </Row>}
 
     <Txt variant="caption">{c.captainCarVisibleNote}</Txt>

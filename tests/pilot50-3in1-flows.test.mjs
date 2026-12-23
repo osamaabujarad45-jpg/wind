@@ -9,7 +9,7 @@ import { city } from '../src/model.ts';
 import { bucketCounts, filterOrders, merchantBucket, merchantFilters, merchantSnapshot, readMerchantSnapshot, MERCHANT_SNAPSHOT_ROWS } from '../src/merchant-orders.ts';
 import { receiptActions } from '../src/receipt-actions.ts';
 import { sendToRecipient, shareMessage, shareableCode, whatsappLink } from '../src/share-message.ts';
-import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
+import { canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
 import { selectedShopPlace, shopPlaceChoices } from '../src/shop-places.ts';
 import { fetchReorder, reorderChanges } from '../src/shop-reorder.ts';
 import { publicShopState, shopStepOpen, trackShopKey, trackShopStates } from '../src/track-shop.ts';
@@ -64,7 +64,7 @@ assert.match(cart, /onSelect=\{setDeliveryAddress\}/, 'a chip fills the same pin
 // ---- editing a placed shop order ----
 const line = (id, itemId, qtyMilli, extra = {}) => ({ id, itemId, nameAr: 'خبز', nameEn: `Item ${id}`, policy: 'remove', byWeight: false, qtyMilli, unitAgorot: 500, estimateAgorot: 500, removed: false, ...extra });
 const placed = { service: 'shop', status: 'requested', dropoffNote: 'Second floor',
-  shop: { role: 'customer', canEditLines: true, state: null, lines: [line(1, 10, 1000), line(2, 11, 2000), line(3, null, 1000, { removed: true })] } };
+  shop: { role: 'customer', canEditLines: true, basketRevision: 7, state: null, lines: [line(1, 10, 1000), line(2, 11, 2000), line(3, null, 1000, { removed: true })] } };
 assert.equal(canEditShopNote(placed), true);
 assert.equal(canEditShopLines(placed), true);
 assert.equal(canEditShopLines({ ...placed, shop: { ...placed.shop, canEditLines: false } }), false, 'after the shop accepts the basket is closed');
@@ -75,13 +75,14 @@ assert.equal(canEditShopNote({ ...placed, service: 'parcel' }), false);
 assert.equal(shopEditBody(placed, { note: 'Second floor', qty: {} }), null, 'nothing changed');
 assert.equal(shopEditBody(placed, { note: 'ab', qty: {} }), null, 'a note under three letters is refused as at checkout');
 assert.deepEqual(shopEditBody(placed, { note: '  Third floor  ', qty: {} }), { dropoffNote: 'Third floor' });
-assert.deepEqual(shopEditBody(placed, { note: 'Second floor', qty: { 2: 3000 } }),
-  { lines: [{ itemId: 10, qtyMilli: 1000, policy: 'remove' }, { itemId: 11, qtyMilli: 3000, policy: 'remove' }] });
-let draft = setDraftQty(placed, { note: 'Second floor', qty: {} }, 1, 0);
+assert.deepEqual(shopEditBody(placed, { ...newShopEditDraft(placed), qty: { 2: 3000 } }),
+  { lines: [{ lineId: 1, itemId: 10, qtyMilli: 1000, policy: 'remove' }, { lineId: 2, itemId: 11, qtyMilli: 3000, policy: 'remove' }], basketRevision: 7 });
+assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, basketRevision: 8 } }, { ...newShopEditDraft(placed), qty: { 2: 3000 } }), null, 'quantities typed for an older basket are never sent for a newer one');
+let draft = setDraftQty(placed, newShopEditDraft(placed), 1, 0);
 assert.equal(draftQty(placed, draft, 1), 0);
-assert.deepEqual(shopEditBody(placed, draft).lines, [{ itemId: 11, qtyMilli: 2000, policy: 'remove' }], 'a zero takes the line off');
+assert.deepEqual(shopEditBody(placed, draft).lines, [{ lineId: 2, itemId: 11, qtyMilli: 2000, policy: 'remove' }], 'a zero takes the line off');
 assert.equal(setDraftQty(placed, draft, 2, 0), draft, 'a basket keeps one line');
-assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, lines: [line(1, null, 1000)] } }, { note: 'Second floor', qty: { 1: 2000 } }), null, 'a line with no item cannot be re-priced');
+assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, lines: [line(1, null, 1000)] } }, { ...newShopEditDraft(placed), qty: { 1: 2000 } }), null, 'a line with no item cannot be re-priced');
 assert.equal(shopEditBody({ dropoffNote: null, shop: placed.shop }, { note: 'Gate 2', qty: {} }).dropoffNote, 'Gate 2');
 const ui = source('src/shop-ui.tsx');
 assert.match(ui, /api<Order>\(`\/orders\/\$\{order\.id\}\/shop\/edit`, body\)/, 'the editor posts to the edit route');

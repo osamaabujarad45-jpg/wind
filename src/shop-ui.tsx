@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
 import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
-import { canEditShopLines, canEditShopNote, draftQty, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
+import { canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
 import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
@@ -299,14 +299,16 @@ export function ShopCustomerPanel({ order, onChange }: { order: Order; onChange:
 function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { c, language, err } = useCopy();
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<ShopEditDraft>({ note: order.dropoffNote ?? '', qty: {} });
+  const [draft, setDraft] = useState<ShopEditDraft>(() => newShopEditDraft(order));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const once = useOnce();
   const lines = canEditShopLines(order);
+  // The basket changed elsewhere while this form was open: show it as it is now, and keep only the note being written.
+  if (open && !busy && draft.basketRevision !== order.shop?.basketRevision) setDraft({ ...newShopEditDraft(order), note: draft.note });
   const body = shopEditBody(order, draft);
-  const close = () => { setOpen(false); setError(''); setDraft({ note: order.dropoffNote ?? '', qty: {} }); };
-  if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" onPress={() => { setDraft({ note: order.dropoffNote ?? '', qty: {} }); setOpen(true); }} />;
+  const close = () => { setOpen(false); setError(''); setDraft(newShopEditDraft(order)); };
+  if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" onPress={() => { setDraft(newShopEditDraft(order)); setOpen(true); }} />;
   function save() {
     if (busy || !body) return;
     return once(async () => {
