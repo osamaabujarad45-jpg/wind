@@ -499,7 +499,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
 
   // ---------- order reads ----------
-  const shopRow = (orderId: number) => db.one(`SELECT s.*, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
+  const shopRow = (orderId: number) => db.one(`SELECT s.*, (SELECT MAX(id) FROM shop_snapshots WHERE order_id = s.order_id) AS basket_revision, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
     ORDER BY id DESC LIMIT 1) AS ready_snapshot_id FROM shop_orders s WHERE s.order_id = ?`, orderId);
   const linesOf = async (orderId: number) => (await db.all('SELECT * FROM shop_lines WHERE order_id = ? ORDER BY id', orderId)).map(lineView);
   const snapshot = async (orderId: number, reason: string, s?: Row) => {
@@ -512,7 +512,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const ids = [...new Set(orderIds.filter(id => Number.isSafeInteger(id) && id > 0))];
     if (!ids.length || !(await shopTables(db))) return undefined;
     const ph = ids.map(() => '?').join(',');
-    const shopRows = await db.all(`SELECT s.*, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
+    const shopRows = await db.all(`SELECT s.*, (SELECT MAX(id) FROM shop_snapshots WHERE order_id = s.order_id) AS basket_revision, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
       ORDER BY id DESC LIMIT 1) AS ready_snapshot_id FROM shop_orders s WHERE s.order_id IN (${ph})`, ...ids);
     const shopOrders = new Map(shopRows.map(s => [Number(s.order_id), s]));
     const merchantIds = [...new Set(shopRows.map(s => Number(s.merchant_id)))];
@@ -621,6 +621,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       customerRatingByMerchant: role === 'merchant' || role === 'admin' ? s.customer_rating_by_merchant ?? null : null, fault: (fault?.result as ShopFault) ?? null,
       canCancel: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       canEditLines: role === 'customer' && r.status === 'requested' && !s.merchant_state,
+      ...(role === 'customer' && r.status === 'requested' && !s.merchant_state && { basketRevision: Number(s.basket_revision) }), // an edit names the basket it was made from
       role,
     };
   }
@@ -694,24 +695,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
   };
   const wholeQty = (byWeight: boolean, qty: number) => byWeight ? qty >= 50 && qty <= 50_000 : qty >= 1000 && qty <= 99_000 && qty % 1000 === 0;
   /** A line kept through an edit keeps the terms it was ordered at, its chosen options included: changing a quantity never drops or
-   *  reprices them. Current apps name the line and the terms on screen, since SQLite can give a removed line's ID to a new one. 1.1.18 and 1.1.19 send the lines they keep in saved order, without options; when that
-   *  cannot say which of two different lines of one item was taken off, the edit is refused. */
+   *  reprices them. Current apps name each line and the basket revision it was read from (checked by the caller). 1.1.18 and 1.1.19 send
+   *  the lines they keep in saved order, without options or IDs: with every line of an item still there the order says which is which;
+   *  after a removal among several lines of one item it does not, and the edit is refused. */
   const editedLines = async (merchantId: number, raw: unknown, saved: Row[]) => {
-    const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined);
-    if (ids.some(id => id !== undefined && !Number.isSafeInteger(id)) || new Set(ids.filter(id => id !== undefined)).size !== ids.filter(id => id !== undefined).length) fail(400, 'invalid_input');
+    const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined), named = ids.filter(id => id !== undefined);
+    if (named.some(id => !Number.isSafeInteger(id)) || new Set(named).size !== named.length) fail(400, 'invalid_input');
     const plain = inputs.filter((l, i) => ids[i] === undefined && l.variants === undefined);
     const kept = inputs.map((l, i) => {
-      if (ids[i] !== undefined) {
-        const shown = (raw as Row[])[i].nameAr;
-        if (typeof shown !== 'string' || l.expectedUnitAgorot === undefined) fail(400, 'invalid_input');
-        return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId && s.name_ar === shown
-          && Number(s.unit_agorot) === l.expectedUnitAgorot && !!s.by_weight === l.expectedByWeight) ?? fail(409, 'order_changed');
-      }
+      if (ids[i] !== undefined) return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId) ?? fail(409, 'order_changed');
       if (l.variants !== undefined) return undefined; // options chosen anew are priced from the shelf
-      const same = saved.filter(s => Number(s.item_id) === l.itemId && !ids.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
+      const same = saved.filter(s => Number(s.item_id) === l.itemId && !named.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
       if (!same.length) return undefined;
-      const oneKind = same.every(s => s.unit_agorot === same[0].unit_agorot && s.name_ar === same[0].name_ar && s.name_en === same[0].name_en && s.by_weight === same[0].by_weight);
-      return sent.length === same.length || (oneKind && sent.length < same.length) ? same[sent.indexOf(l)] : fail(409, 'edit_closed');
+      return sent.length === same.length ? same[sent.indexOf(l)] : fail(409, 'edit_closed');
     });
     const catalogue = await catalogueFor(merchantId, inputs.map(l => l.itemId)), fresh = await pricedLines(merchantId, inputs.filter((_, i) => !kept[i]));
     return inputs.map((l, i) => {
@@ -800,11 +796,22 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/orders/:id/shop/edit', async ({ user, params, body }) => editTx(async () => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const now = Date.now();
-    let basket: { lines: Awaited<ReturnType<typeof editedLines>>; estimate: number; cap: number } | undefined;
+    let saved: Row[] = [], basket: { lines: Awaited<ReturnType<typeof editedLines>>; estimate: number; cap: number } | undefined;
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');
       const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
-      const lines = await editedLines(m.id, body.lines, await db.all('SELECT * FROM shop_lines WHERE order_id = ? AND removed = 0 ORDER BY id', r.id));
+      saved = await db.all('SELECT * FROM shop_lines WHERE order_id = ? AND removed = 0 ORDER BY id', r.id);
+      const sent = Array.isArray(body.lines) ? body.lines as Row[] : [], revision = body.basketRevision;
+      if (revision !== undefined ? !Number.isSafeInteger(revision) : sent.some(l => l?.lineId !== undefined)) fail(400, 'invalid_input');
+      if (revision !== undefined && revision !== Number(s.basket_revision)) {
+        // The same edit again after a lost reply: it is the last thing that happened to this basket, so it answers without writing.
+        const [last, before] = await db.all('SELECT id, reason FROM shop_snapshots WHERE order_id = ? ORDER BY id DESC LIMIT 2', r.id);
+        const repeated = last?.reason === 'edit' && Number(before?.id) === revision && sent.length === saved.length && (body.dropoffNote === undefined || String(body.dropoffNote).trim() === r.dropoff_note)
+          && saved.every((l, i) => Number(l.id) === sent[i]?.lineId && Number(l.item_id) === sent[i].itemId && Number(l.qty_milli) === sent[i].qtyMilli && l.policy === sent[i].policy);
+        if (repeated) return getOrder(r.id, user);
+        fail(409, 'order_changed');
+      }
+      const lines = await editedLines(m.id, body.lines, saved);
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
@@ -820,12 +827,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     if (!basket && note === undefined) fail(400, 'invalid_input');
     if (basket) {
-      // Kept lines keep their row, so a retried edit still names the same lines.
+      // Kept lines keep their row. Removed ones go last, so on SQLite a new line never takes the ID of a line it replaces.
       const keptIds = basket.lines.flatMap(l => l.id ?? []);
-      await db.run(`DELETE FROM shop_lines WHERE order_id = ?${keptIds.length ? ` AND id NOT IN (${keptIds.map(() => '?').join(',')})` : ''}`, r.id, ...keptIds);
       for (const l of basket.lines) if (l.id !== undefined) await db.run('UPDATE shop_lines SET policy = ?, qty_milli = ?, estimate_agorot = ? WHERE id = ?', l.policy, l.qtyMilli, l.estimate, l.id);
       else await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, r.id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
+      for (const l of saved) if (!keptIds.includes(Number(l.id))) await db.run('DELETE FROM shop_lines WHERE id = ?', l.id);
       await db.run('UPDATE shop_orders SET goods_estimate_agorot = ?, goods_cap_agorot = ? WHERE order_id = ?', basket.estimate, basket.cap, r.id);
       await snapshot(r.id, 'edit');
     }

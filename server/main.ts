@@ -5602,9 +5602,9 @@ async function openPickupPayReviews(driverId?: number) {
 }
 // A driver leaves the ledger (deletion or role change) only once nothing is owed in either direction, nothing is waiting
 // for confirmation, and no block review or pickup-pay review is still undecided (R5-H2). A decided review, including a denial, does not fence.
-async function cashSettlementPending(userId: number) {
+async function cashSettlementPending(userId: number, ignoreOwed = false) {
   const balance = (await cashBalances('u.id = ?', userId))[0];
-  if (balance && (balance.owedCents !== 0 || balance.pendingCents > 0)) return 'cash_outstanding';
+  if (balance && ((balance.owedCents !== 0 && !ignoreOwed) || balance.pendingCents > 0)) return 'cash_outstanding';
   if (await blockReviewsAvailable() && await one('SELECT 1 n FROM courier_block_reviews WHERE driver_id = ? AND decided_at IS NULL', userId)) return 'review_pending';
   return (await openPickupPayReviews(userId)).length ? 'review_pending' : null;
 }
@@ -6951,8 +6951,8 @@ async function rollbackSqliteProfiles() {
       if (await one(`SELECT 1 FROM orders o WHERE (o.customer_id = ? OR o.driver_id = ? OR EXISTS (
         SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = o.id AND m.owner_user_id = ?))
         AND o.status IN ('requested','searching',${activeSql}) LIMIT 1`, user.id, user.id, user.id)
-        // A blocked captain is locked out before and after, and their balance stays with the admin either way.
-        || (!(user.role === 'driver' && user.status === 'blocked' && user.captain_state !== 'closing') && await cashSettlementPending(user.id)))
+        // What a blocked captain still owes stays with the admin either way; an open remittance or review must be decided first.
+        || await cashSettlementPending(user.id, user.role === 'driver' && user.status === 'blocked' && user.captain_state !== 'closing'))
         throw Object.assign(new Error('Profile work or cash is still open'), { code: 'PROFILE_ROLLBACK_WORK_OPEN' });
       if (user.captain_state === 'closing') { await closeCaptainIfSettled(user.id); continue; }
       await run(`UPDATE users SET role = 'driver', status = ?, vehicle = ?, plate = ?, approved_at = NULL WHERE id = ?`,

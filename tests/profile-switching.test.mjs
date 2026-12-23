@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { privateControlProxy } from './support/control-proxy.mjs';
 import { randomUUID, createECDH, createHash } from 'node:crypto';
-import { constants, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -638,7 +638,7 @@ try {
   const repairedCopy = new DatabaseSync(dbCopyPath);
   repairedCopy.prepare("DELETE FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'").run(food.id);
   repairedCopy.close();
-  // A paused captain who owes cash holds the rollback; once blocked, nothing about their access or balance changes with it.
+  // A paused captain who owes cash holds the rollback; once blocked, a settled history that still owes does not.
   const owing = status => {
     const db = new DatabaseSync(dbCopyPath);
     db.prepare("UPDATE users SET role = 'driver', status = ?, vehicle = 'car', plate = 'QA-5', captain_state = 'paused' WHERE id = ?").run(status, exiting.user.id);
@@ -649,6 +649,16 @@ try {
   owing('active');
   assert.match(runLegacy('rollback-profiles', '--confirm').stderr, /PROFILE_ROLLBACK_WORK_OPEN/);
   owing('blocked');
+  // Blocked or not, a remittance or a block review still waiting for a decision holds the rollback.
+  const settled = readFileSync(dbCopyPath);
+  for (const open of [
+    db => db.prepare("INSERT INTO cash_entries(driver_id, kind, amount_cents, status, recorded_by, created_at) VALUES (?, 'remittance', 175, 'pending', ?, ?)").run(exiting.user.id, exiting.user.id, Date.now()),
+    db => db.prepare("INSERT INTO courier_block_reviews(order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at) VALUES (?, ?, 71, 'parcel', 'assigned', 0, ?, ?)").run(finalParcel.id, exiting.user.id, Date.now(), Date.now()),
+  ]) {
+    const db = new DatabaseSync(dbCopyPath); open(db); db.close();
+    assert.match(runLegacy('rollback-profiles', '--confirm').stderr, /PROFILE_ROLLBACK_WORK_OPEN/);
+    writeFileSync(dbCopyPath, settled);
+  }
   const restored = runLegacy('rollback-profiles', '--confirm');
   assert.equal(restored.status, 0, restored.stderr);
   assert.equal(runLegacy('rollback-profiles', '--confirm').status, 0, 'the rollback is repeatable');
