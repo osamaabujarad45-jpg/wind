@@ -210,7 +210,7 @@ its data is backed up and those installs are rebuilt.
 - **Open:**
   - Back up `/data/wind.db` from the student host once its account can be signed in again.
   - Rebuild the APKs for this address (needs a new EAS token).
-  - Then retire `4.223.118.16.sslip.io` (add it to `scripts/retired-api-hosts.json`).
+  - New builds for `4.223.118.16.sslip.io` are refused since 23 December 2026 (`scripts/retired-api-hosts.json`). Phones with an older app may still call it, so its backup and redirect stay open.
 
 ## Production host from 16 November 2026 (student Azure subscription; history, replaced by the Israel host on 21 November)
 
