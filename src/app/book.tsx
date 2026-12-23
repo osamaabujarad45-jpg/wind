@@ -1307,8 +1307,9 @@ function BookForm() {
         <SafeAreaView edges={['bottom', 'left', 'right']} pointerEvents="box-none"
           style={[styles.pinAction, { minHeight: pinFloat }, shortLandscape && { paddingBottom: 0 }]}>
           <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
-            {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
-              <ScrollView style={{ flexGrow: 0, maxHeight: Math.round(windowHeight * 0.3) }}><Txt variant="caption">{c.pinUnavailable}</Txt></ScrollView>
+            {mapFailed ? <View style={[styles.pinUnavailableCard, shadow, { maxHeight: viewportHeight - railTop - safe.bottom - space[4] }]}>
+              {/* The sentence gives way and scrolls; Search always stays on the screen. */}
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}><Txt variant="caption">{c.pinUnavailable}</Txt></ScrollView>
               <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
             </View>
               : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : styles.pinActionStack}>

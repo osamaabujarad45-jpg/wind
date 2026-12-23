@@ -304,7 +304,7 @@ const screens = [
   { id: 'sign-in-phone-recovery', group: 'Launch', name: 'Sign in · reset with a phone code (synthetic capability, generic reply)', route: '/auth', file: 'src/phone-recovery.tsx', role: null, state: 'phone-recovery' },
   { id: 'help', group: 'Launch', name: 'Help & support', route: '/help?topic=password', file: 'src/app/help.tsx', role: null },
 
-  { id: 'home', group: 'Customer', name: 'Home', route: '/', file: 'src/app/(customer)/index.tsx', role: 'customer' },
+  { id: 'home', needs: '[role=radiogroup]', group: 'Customer', name: 'Home', route: '/', file: 'src/app/(customer)/index.tsx', role: 'customer' },
   { id: 'book-parcel', group: 'Customer', name: 'Book a parcel', route: '/book?service=parcel', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-ride', group: 'Customer', name: 'Book a ride', route: '/book?service=ride', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-calculating', group: 'Customer', name: 'Book a ride · price being calculated (Request disabled, reason shown)', route: '/book?service=ride&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'calculating' },
@@ -336,7 +336,7 @@ const screens = [
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
   { id: 'shop-item', group: 'Customer', name: 'Shop · an item with choices (size, extras) and the exact price it adds', route: `/shop/${bakery.id}`, file: 'src/shop-item-sheet.tsx', role: 'customer' },
-  { id: 'shop-cart', group: 'Customer', name: 'Shop · checkout and delivery details', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
+  { id: 'shop-cart', needs: 'input,textarea', group: 'Customer', name: 'Shop · checkout and delivery details', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
   { id: 'shop-on-hold', group: 'Customer', name: 'Shop order · on hold after a failed delivery (the order header names the hold)', route: `/order/${shopHold.id}`, file: 'src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
   { id: 'shop-consent', group: 'Customer', name: 'Shop order · the shop asks before a substitution (approve, decline, add time)', route: `/order/${shopConsent.id}`, file: 'src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
   { id: 'merchant-inbox', group: 'Merchant', name: 'Merchant mode · inbox with a new order and its accept clock', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant' },
@@ -387,6 +387,7 @@ const screens = [
     { id: 'places', route: '/places', role: 'customer' },
     { id: 'merchant-account', route: '/merchant/account', role: 'merchant', shopProfile: true },
     { id: 'pin-map-failed', route: '/place-suggest?city=tulkarm&name=Wind', role: 'customer', state: 'pin' },
+    { id: 'book-pin-failed', route: '/book?service=parcel&from=ramallah&to=nablus', role: 'customer', state: 'pin', keep: 'searchLabel' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
 const tokens = { customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
@@ -998,7 +999,7 @@ if (!audit && (!only || only.some(id => id.startsWith('driver-')))) {
   } finally { delete process.env.WIND_DRIVER_PRESENCE; } // back to the fixture's presence-on mode, even after a failed check
 }
 // ---------- 4b. interactive states: a held quote and an offer price outside its band ----------
-if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range' || id === 'pin-map-failed')) {
+if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range' || id === 'pin-map-failed' || id === 'book-pin-failed')) {
   const base = `http://localhost:${WEB_PORT}`;
   const stateShot = async (screen, language, token, { setup, run }, theme) => {
     const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
@@ -1030,6 +1031,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
   const bookingPin = screens.find(s => s.id === 'book-pin');
   const offerRange = screens.find(s => s.id === 'driver-offer-range');
   const pinFailed = screens.find(s => s.id === 'pin-map-failed');
+  const bookFailed = screens.find(s => s.id === 'book-pin-failed');
   // A smart-priced ride no driver has taken yet, and a fresh approved driver with no custody, so the offer form opens.
   // Its own rider: Omar already has a ride open, and one rider holds one active ride. Seeded only when that shot runs.
   let fresh, rangedJob;
@@ -1071,6 +1073,16 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         await page.route('**/map.html*', route => route.abort());
         await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
         await page.getByText(t.pinSheetUnavailable, { exact: true }).waitFor({ timeout: 45_000 });
+      },
+    }, theme);
+    if (bookFailed) await stateShot(bookFailed, language, layla.token, {
+      setup: page => page.route('**/map.html*', route => route.abort()),
+      run: async page => {
+        const t = copy[language];
+        await page.getByRole('button', { name: new RegExp(`^${t.pickup}: `) }).click();
+        await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
+        await page.getByText(t.pinUnavailable, { exact: true }).waitFor({ timeout: 45_000 });
+        await page.setViewportSize({ width: 640, height: 320 });
       },
     }, theme);
     // Production's presence-off flow: with presence on, this fresh captain is offline and may not offer at all (H-02).
