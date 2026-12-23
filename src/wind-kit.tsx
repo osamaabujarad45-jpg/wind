@@ -28,8 +28,8 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  // One line at every text size: a chip that wraps would swallow the top of the map.
-  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{label}</Txt></>;
+  // One line; in a browser, enlarged text may wrap instead of being cut.
+  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" numberOfLines={1} clamp={Platform.OS === 'web' ? undefined : 1} style={{ flexShrink: 1 }}>{label}</Txt></>;
   return onPress
     ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row }]}>{body}</Press>
     : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;

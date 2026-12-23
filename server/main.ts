@@ -3130,6 +3130,8 @@ route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   try { createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(key.subarray(1, 33)), y: b64url(key.subarray(33)) }, format: 'jwk' }); }
   catch { fail(400, 'invalid_input'); } // a point off the curve would fail on every send
   return emailTransaction(async () => {
+    // The account before its session, the order a password change takes them in; then the sign-in is read again under that lock.
+    if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR SHARE', user.id);
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
     // The updated client records local ownership before asking for session-specific alerts. Older tabs
     // may keep their opt-in and receive neutral alerts without asserting a browser credential.

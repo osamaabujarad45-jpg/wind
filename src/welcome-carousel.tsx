@@ -117,7 +117,7 @@ export function WelcomeCarousel({ mode, onDone }: { mode: 'onboarding' | 'replay
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   safe: { flex: 1, width: '100%', maxWidth: 640, alignSelf: 'center', backgroundColor: palette.paper },
-  top: { paddingVertical: 8, paddingHorizontal: 16 },
+  top: { paddingVertical: 8, paddingHorizontal: 16, flexWrap: 'wrap' },
   brand: { flex: 1, flexShrink: 1 },
   language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', backgroundColor: palette.card },
   skip: { paddingHorizontal: 12, minHeight: 44, minWidth: 44, justifyContent: 'center' },

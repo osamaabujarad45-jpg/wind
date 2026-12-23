@@ -22,6 +22,8 @@ type WorkerOptions = { leaseMs?: number; maxAttempts?: number; baseBackoffMs?: n
 // Same limits as sign-in (server/main.ts authenticate): an expired sign-in receives nothing, even before the hourly clean-up removes it.
 const liveSession = 's.created_at>? AND COALESCE(s.last_seen_at,s.created_at)>?';
 const sessionFloor = (now = Date.now()) => [now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS];
+const liveSubscriptions = `SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
+  AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`;
 /** Separate process; PostgreSQL leases, not API timers, own durable delivery. */
 export class DurableWorker {
   private readonly leaseMs: number;
@@ -131,8 +133,7 @@ export class DurableWorker {
     // One authority check for both transports: validate() owns the kind and order guards.
     const valid=await this.validate(work,userId);
     if (!valid) return;
-    const subscription=(await this.db.all(`SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
-      AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`,userId,...sessionFloor()))
+    const subscription=(await this.db.all(liveSubscriptions,userId,...sessionFloor()))
       .find(s=>subscriptionKey(s.endpoint)===match[2]);
     return subscription ? { subscription, remaining: valid.remaining } : undefined;
   }
@@ -171,7 +172,7 @@ export class DurableWorker {
       } else if (this.options.transport) await this.options.transport((target as unknown as { subscription: Row }).subscription,message,target.remaining);
       else {
         const invalid = await this.webPush((target as unknown as { subscription: Row }).subscription,message,target.remaining,String(work.payload.kind));
-        if (invalid) { await this.finish(work,'obsolete',`provider_http_${invalid}`); return true; }
+        if (invalid) { await this.finish(work,'obsolete',invalid==='signed_out'?'expired_or_revoked':`provider_http_${invalid}`); return true; }
       }
       await this.options.afterPublish?.(work);
       await this.finish(work,'delivered');
@@ -206,10 +207,19 @@ export class DurableWorker {
     const jwk=JSON.parse(keys.private_jwk);
     const privateKey=createPrivateKey({key:jwk,format:'jwk'});
     const publicRaw=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,'base64url'),Buffer.from(jwk.y,'base64url')]);
-    const response=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10_000),
-      body:encrypt(Buffer.from(message),Buffer.from(subscription.p256dh,'base64url'),Buffer.from(subscription.auth,'base64url')),
+    const encrypted=encrypt(Buffer.from(message),Buffer.from(subscription.p256dh,'base64url'),Buffer.from(subscription.auth,'base64url'));
+    // The last look at the sign-in and the send are one step: ending it deletes this row, so it waits, or is seen here. The reply is awaited outside.
+    const launched=await this.db.transaction(async()=>{
+      const live=await this.db.one(`${liveSubscriptions} AND p.endpoint=? AND p.created_at=? AND p.auth_session_hash IS NOT DISTINCT FROM ? FOR SHARE OF p`,
+        subscription.user_id,...sessionFloor(),endpoint,subscription.created_at,subscription.auth_session_hash ?? null);
+      return live && { response:fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10_000),
+      body:encrypted,
       headers:{TTL:String(ttl),Urgency:URGENT_KINDS.includes(kind)?'high':'normal','Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',
-        Authorization:vapid(endpoint,publicRaw,privateKey,pushSubject())}});
+        Authorization:vapid(endpoint,publicRaw,privateKey,pushSubject())}}).catch((error: unknown)=>({ error })) };
+    },{commandId:randomUUID()});
+    if (!launched) return 'signed_out';
+    const response=await launched.response;
+    if ('error' in response) throw response.error;
     await response.body?.cancel();
     if (response.status===404 || response.status===410) {
       await this.db.run('DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=? AND created_at=?',endpoint,subscription.user_id,subscription.created_at);

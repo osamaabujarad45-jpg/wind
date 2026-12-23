@@ -83,7 +83,7 @@ for (const label of ['tailRoom(title, inkFit)', 'tailRoom(label, inkFit)']) asse
 assert.equal(ui.split('>{ownText(tailRoom(item.label, inkFit))}</Text>').length - 1, 2, 'Choices and FilterChips labels: isolated on screen, plain when spoken');
 assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 13, lineHeight: 26 }'),
   'a small button sets size and line together, so large text keeps its ratio');
-assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useWindowDimensions\(\)\.fontScale\); \}/);
+assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useTextScale\(\)\); \}/);
 assert.match(ui, /maxFontSizeMultiplier=\{maxScale\} \/\* A11Y-03: 200%; two lines in the shared bar/, 'tab labels follow the 200% floor (A11Y-03, design review H-08)');
 
 // 3. Every JSX <Text> and <TextInput> under src, found whatever order its attributes come in and however many lines

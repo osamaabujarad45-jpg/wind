@@ -85,7 +85,10 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
 
 function Routes() {
   const { palette } = useTheme();
-  const { ready, offline, locationCleanupRequired, offlineSummary, me, onboarded, refresh } = useSession();
+  const { ready, offline, locationCleanupRequired, offlineSummary, me, onboarded, refresh, language } = useSession();
+  useEffect(() => {
+    if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+  }, [language]);
   const { c, openLink } = useCopy();
   const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
   const rootKey = useRootNavigationState()?.key;

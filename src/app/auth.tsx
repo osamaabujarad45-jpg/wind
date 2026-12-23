@@ -330,7 +330,7 @@ export default function Auth() {
       <Check checked={consent} onChange={setConsent} label={c.consent} disabled={busy} />
       <Row gap={16} style={{ ...(rtl ? { paddingRight: 32 } : { paddingLeft: 32 }), flexWrap: 'wrap', marginBottom: 8 }}>
         <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => openLink(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.olive }}>{c.privacy}</Txt></Press>
-        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
+        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
       </Row>
     </Appear>}
     {mode === 'in' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} style={{ minHeight: sizes.touchMin, marginBottom: space[2], justifyContent: 'center' }}

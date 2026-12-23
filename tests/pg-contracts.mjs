@@ -431,6 +431,21 @@ try {
       assert.equal(await bound(), undefined);
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
+    // Another device turns alerts on while the password changes: it is subscribed or signed out, never an error.
+    if (persistence.backend === 'postgres') {
+      const phone = '0599600098', send = (path, token, body) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) });
+      let password = 'synthetic-local-password-0', owner = await call('/auth/register', { body: { phone, name: 'Synthetic racer', password } });
+      const p256dh = createECDH('prime256v1').generateKeys().toString('base64url'), auth = Buffer.alloc(16, 7).toString('base64url');
+      for (let round = 1; round <= 4; round++) {
+        const other = await call('/auth/login', { body: { phone, password } }), next = `synthetic-local-password-${round}`;
+        const [changed, ...subscribed] = await Promise.all([send('/me/password', owner.token, { current: password, password: next }),
+          ...[1, 2, 3].map(n => send('/push/subscribe', other.token, { endpoint: `https://fcm.googleapis.com/fcm/send/race-${round}-${n}`, p256dh, auth, bindSession: true }))]);
+        assert.equal(changed.status, 200);
+        assert.deepEqual(subscribed.map(r => r.status).filter(status => ![200, 401].includes(status)), []);
+        assert.equal((await persistence.all('SELECT endpoint FROM push_subscriptions WHERE user_id = ?', owner.user.id)).length, 0, 'the signed-out device keeps no alerts');
+        password = next;
+      }
+    }
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.
     // A retry that races its own first attempt must still create one order and answer every caller with it.
     const priced = { ...input, quotedPrice: (await call('/price', { token: customer.token, body: input })).price };

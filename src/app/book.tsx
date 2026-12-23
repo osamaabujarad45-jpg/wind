@@ -41,6 +41,7 @@ import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
 import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { layers, radius, sizes, space } from '../theme';
+import { useTextScale } from '../use-text-scale';
 import { themedStyles, useTheme } from '../theme-context';
 
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
@@ -66,7 +67,7 @@ function BookForm() {
   const { me, refresh, paymentMethods } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
-  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [service, setService] = useState<Service>(() => {
     const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
     if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
@@ -1059,7 +1060,7 @@ function BookForm() {
   const side = useSideSheet();
   const narrowRoute = windowWidth - (side ? SIDE_SHEET : 0) - safe.left - safe.right < 350;
   const swapAction = <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />;
-  const pinScale = Math.min(fontScale, maxScale);
+  const pinScale = Math.min(useTextScale(), maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
   // React Native Web can keep the logical Dimensions orientation while a browser viewport rotates. Read the
   // document viewport for map chrome so the short-landscape rail and action dock switch sides with the actual frame.
@@ -1253,9 +1254,10 @@ function BookForm() {
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
           {narrowRoute && swapAction}
         </View>
-        <View style={{ flex: 1 }}>
+        {/* Enlarged browser text wraps long addresses: they scroll here instead of covering the form. */}
+        <ScrollView style={{ flex: 1, maxHeight: Math.round(windowHeight * 0.3) }} contentContainerStyle={{ padding: 2 }} keyboardShouldPersistTaps="handled">
           <RouteLine compact from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
-        </View>
+        </ScrollView>
         {!narrowRoute && swapAction}
       </View>
     </SafeAreaView>}
@@ -1275,7 +1277,7 @@ function BookForm() {
                     <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                     <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
-                  : !pinServed ? <Txt variant="label" numberOfLines={2}>{c.pinOutsideArea}</Txt>
+                  : !pinServed ? <Txt variant="label">{c.pinOutsideArea}</Txt>
                   : <>
                     <Txt variant="label" header numberOfLines={1}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
                     <Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>
@@ -1306,7 +1308,7 @@ function BookForm() {
           style={[styles.pinAction, { minHeight: pinFloat }, shortLandscape && { paddingBottom: 0 }]}>
           <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
             {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
-              <Txt variant="caption">{c.pinUnavailable}</Txt>
+              <ScrollView style={{ flexGrow: 0, maxHeight: Math.round(windowHeight * 0.3) }}><Txt variant="caption">{c.pinUnavailable}</Txt></ScrollView>
               <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
             </View>
               : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : styles.pinActionStack}>
