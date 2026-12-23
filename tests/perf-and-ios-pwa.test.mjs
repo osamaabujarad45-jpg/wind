@@ -465,6 +465,7 @@ test('DriverWorkProvider does zero background polling for non-captains and memoi
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
     './location-permission-timeout': { boundedPermission: fn => fn() },
+    './keep-screen-on': { keepScreenOn: () => () => {} },
   };
   const sandbox = {
     exports: {},
