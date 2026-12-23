@@ -59,6 +59,8 @@ try {
   assert.match(gradle.modResults.contents, /CMAKE_OBJECT_PATH_MAX=240/);
   assert.match(gradle.modResults.contents, /Phone test apps cannot be built as Release/);
   assert.match(gradle.modResults.contents, /Wind release requires a public HTTPS/);
+  for (const host of JSON.parse(readFileSync(new URL('../scripts/retired-api-hosts.json', import.meta.url), 'utf8')))
+    assert.ok(gradle.modResults.contents.includes(`'${host}'`), `Gradle also refuses ${host}`);
   assert.match(gradle.modResults.contents, /Wind release needs a real upload signing key/);
   const main = await mods.mainApplication({
     modResults: { language: 'kt', contents: 'ExpoReactHostFactory.getDefaultReactHost(\n      context = applicationContext,\n      packageList = PackageList(this).packages\n    )' }, modRequest: {},
@@ -148,8 +150,14 @@ try {
         process.env.EXPO_PUBLIC_API_URL = `https://${host}`;
         assert.throws(build, /retired API host/, host);
       }
-      process.env.EXPO_PUBLIC_API_URL = 'https://4.223.118.16.sslip.io';
+      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io';
       assert.doesNotThrow(build, 'the current production address builds');
+      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io/';
+      assert.doesNotThrow(build, 'one trailing slash is dropped by the app');
+      for (const tail of ['/api', '/?', '/#', '?', '#', '//', '\\', '\\api']) { // the app appends /api/… to this text
+        process.env.EXPO_PUBLIC_API_URL = `https://20.217.202.98.sslip.io${tail}`;
+        assert.throws(build, /no credentials, path/, tail);
+      }
     } finally {
       for (const [key, value] of Object.entries({ WIND_TEST_ROLE: savedRelease.role, WIND_RELEASE: savedRelease.release, WIND_LOCAL_TEST: savedRelease.local, EXPO_PUBLIC_API_URL: savedRelease.url })) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -272,7 +280,7 @@ try {
     assert.equal(captainNoGs.android.googleServicesFile, undefined);
 
     // 3. Control app: ps.wind.app.control, zero background GPS.
-    const control = loadConfig({ WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://4.223.118.16.sslip.io' });
+    const control = loadConfig({ WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' });
     assert.equal(control.android.package, EXPECTED_PACKAGES.control);
     assert.equal(control.extra.appFlavor, 'control');
     assert.equal(control.extra.backgroundLocationEnabled, false);
@@ -289,7 +297,7 @@ try {
 
     // 5. Invalid flavors and conflicting flags fail fast.
     assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'merchant' }), /Invalid WIND_APP_FLAVOR/);
-    assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'captain', WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://4.223.118.16.sslip.io' }), /cannot be combined/);
+    assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'captain', WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' }), /cannot be combined/);
     assert.throws(() => loadConfig({ ...testBase, WIND_APP_FLAVOR: 'consumer', WIND_TEST_ROLE: 'customer' }), /cannot be combined/);
 
     // 6. Defense-in-depth manifest plugin strips leaked background GPS & location FGS services on consumer builds, keeps them on captain builds.

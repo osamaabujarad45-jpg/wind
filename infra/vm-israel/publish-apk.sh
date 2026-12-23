@@ -10,7 +10,7 @@ VERSION=${3:?version name, e.g. 1.1.6}
 CODE=${4:?versionCode, e.g. 43}
 [[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid sha256" >&2; exit 1; }
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version" >&2; exit 1; }
-[[ "$CODE" =~ ^[0-9]{1,6}$ ]] || { echo "invalid versionCode" >&2; exit 1; }
+[[ "$CODE" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "invalid versionCode" >&2; exit 1; }
 [ -f "$APK" ] || { echo "no such file: $APK" >&2; exit 1; }
 echo "$SHA  $APK" | sha256sum -c - >/dev/null || { echo "sha256 mismatch" >&2; exit 1; }
 # An APK is a zip: refuse anything else before it reaches phones.
@@ -18,6 +18,21 @@ echo "$SHA  $APK" | sha256sum -c - >/dev/null || { echo "sha256 mismatch" >&2; e
 DIR=/srv/wind-public/download
 install -d -m 755 /srv/wind-public "$DIR"
 NAME="wind-$VERSION-vc$CODE.apk"
+# One versionCode is one file for good: phones that hold it never see a second build under the same number.
+KNOWN=
+for OLD in "$DIR"/wind-*-vc"$CODE".apk; do
+  [ -f "$OLD" ] || continue
+  [ "$OLD" = "$DIR/$NAME" ] && echo "$SHA  $OLD" | sha256sum -c - >/dev/null 2>&1 || { echo "versionCode $CODE was already published as ${OLD##*/} with other content" >&2; exit 1; }
+  KNOWN=1
+done
+if [ "${WIND_APK_ROLLBACK:-}" = 1 ] && [ -z "$KNOWN" ]; then echo "a rollback needs an APK already published here: $NAME" >&2; exit 1; fi
+# Android refuses a lower versionCode over a higher one, so an older build is
+# published only as a deliberate rollback for new installs: sudo WIND_APK_ROLLBACK=1 bash publish-apk.sh …
+if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
+  LIVE=$(sed -n 's/.*"versionCode":\([0-9]*\),.*/\1/p' "$DIR/latest.json"); LIVE_SHA=$(sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p' "$DIR/latest.json")
+  [[ "$LIVE" =~ ^[0-9]{1,6}$ && "$LIVE_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "unreadable $DIR/latest.json" >&2; exit 1; }
+  if ((CODE < 10#$LIVE)) || { ((CODE == 10#$LIVE)) && [ "$SHA" != "$LIVE_SHA" ]; }; then echo "versionCode $CODE is not newer than the published $LIVE" >&2; exit 1; fi
+fi
 install -m 644 "$APK" "$DIR/.$NAME.new" && mv -f "$DIR/.$NAME.new" "$DIR/$NAME"
 cp -f "$DIR/$NAME" "$DIR/.wind.apk.new" && chmod 644 "$DIR/.wind.apk.new" && mv -f "$DIR/.wind.apk.new" "$DIR/wind.apk"
 BYTES=$(stat -c %s "$DIR/wind.apk")

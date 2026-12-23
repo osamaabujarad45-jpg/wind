@@ -1,5 +1,7 @@
 const { AndroidConfig, withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
 
+const retiredHosts = require('../scripts/retired-api-hosts.json').map(host => `'${host}'`).join(', ');
+
 // Kept in a config plugin because android/ is generated and excluded from EAS uploads.
 // EAS injects its managed signing config later; local releases use WIND_* upload-key variables.
 const guard = String.raw`
@@ -22,8 +24,11 @@ gradle.taskGraph.whenReady { graph ->
         try { apiUri = new URI(rawUrl) } catch (Exception ignored) { }
         def host = apiUri?.host?.toLowerCase()?.replace('[', '')?.replace(']', '') ?: ''
         def local = !host.contains('.') || host ==~ /^(localhost|127\..*|0\..*|10\..*|192\.168\..*|169\.254\..*|172\.(1[6-9]|2[0-9]|3[01])\..*|::.*|f[cd][0-9a-f]{2}:.*|fe80:.*)$/ || host ==~ /.*\.(localhost|local|test|invalid|example)$/ || host ==~ /(^|.*\.)example\.(com|org|net)$/
-        if (System.getenv('WIND_LOCAL_TEST') == '1' || apiUri?.scheme != 'https' || local || apiUri.rawUserInfo || apiUri.rawQuery || apiUri.rawFragment) {
+        if (System.getenv('WIND_LOCAL_TEST') == '1' || apiUri?.scheme != 'https' || local || apiUri.rawUserInfo || !(apiUri.rawPath in [null, '', '/']) || apiUri.rawQuery != null || apiUri.rawFragment != null) {
             throw new GradleException('Wind release requires a public HTTPS EXPO_PUBLIC_API_URL and forbids WIND_LOCAL_TEST.')
+        }
+        if (host.replaceAll('[.]+$', '') in [${retiredHosts}]) {
+            throw new GradleException('EXPO_PUBLIC_API_URL names a retired API host.')
         }
         def signing = android.buildTypes.release.signingConfig
         if (!signing || signing == android.signingConfigs.debug || !signing.storeFile?.isFile() || !signing.storePassword || !signing.keyPassword || !signing.keyAlias || signing.keyAlias == 'androiddebugkey') {
