@@ -168,7 +168,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
       return;
     }
     const { again, cart } = result;
-    const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money);
+    const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money, group => fill(c.shopChoose, { group }));
     if (!cart.lines.length) { fail(changes ? c.shopNoItems + '\n' + changes : c.shopNoItems); return; }
     const openCart = () => {
       if (!replaceCart(cart)) { fail(t.err(new ApiError('invalid_response', 502))); return; }

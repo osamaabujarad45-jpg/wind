@@ -1069,9 +1069,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id);
     if (!m || (m.status !== 'active' && m.status !== 'paused') || (deps.profileModes && m.published_at == null)) fail(404, 'not_found');
     if (!isServiceCity(m!.city)) fail(409, 'shop_town_closed');
-    const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason = 'placement' ORDER BY id LIMIT 1", r.id))!.body).lines as ShopLine[];
+    // What the customer last asked for, their own edits before the shop accepted included, not what the shop later changed.
+    const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason IN ('placement','edit') ORDER BY id DESC LIMIT 1", r.id))!.body).lines as ShopLine[];
     const catalogue = await catalogueFor(Number(m!.id), placed.flatMap(l => l.itemId == null ? [] : [l.itemId]));
-    const items: MerchantItem[] = [], lines: (LineInput & { byWeight: boolean })[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null }[] = [];
+    const items: MerchantItem[] = [], lines: (LineInput & { byWeight: boolean })[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null; chooseAr?: string; chooseEn?: string }[] = [];
     for (const l of placed) {
       if (l.itemId == null) continue;
       const item = catalogue.get(l.itemId);
@@ -1084,7 +1085,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
         || l.nameEn.includes(' · ')
       ));
       if (!item || !item.available || !!item.by_weight !== l.byWeight || variantChanged) {
-        changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null });
+        changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null,
+          // Still sold, only with choices to make again: current apps say so instead of "not available now".
+          ...(item?.available && !!item.by_weight === l.byWeight && parsedGroups.ok && parsedGroups.groups[0] && { chooseAr: parsedGroups.groups[0].nameAr, chooseEn: parsedGroups.groups[0].nameEn }) });
         continue;
       }
       if (Number(item.price_agorot) !== l.unitAgorot) changes.push({ itemId: l.itemId, nameAr: item.name_ar, nameEn: item.name_en, kind: 'price', fromAgorot: l.unitAgorot, toAgorot: Number(item.price_agorot) });
