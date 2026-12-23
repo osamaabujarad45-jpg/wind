@@ -61,6 +61,13 @@ const { captainApproval } = switching
   ? (await call(`/admin/users?role=driver&q=${driver.identifier}`, admin.token)).find(user => user.id === driver.userId) ?? {} : {};
 if (!switching || captainApproval) await call(`/admin/users/${driver.userId}/approve`, admin.token, captainApproval
   ? { expectedApplicationId: captainApproval.applicationId, expectedRevision: captainApproval.revision, expectedState: captainApproval.state } : {});
+if (switching) {
+  // Deleting the captain's account also erases the captain profile, which a restart cannot rebuild.
+  if (db.prepare('SELECT state FROM captain_profiles WHERE user_id=?').get(driver.userId)?.state !== 'approved')
+    throw new Error('The test captain was erased or changed. Delete .expo/phone-qa and start again.');
+  // The first session began before approval, in the personal profile.
+  driver.token = (await call('/auth/login', null, { identifier: driver.identifier, password: driver.password })).token;
+}
 // Capture only after final promotion/approval so restarting restores immediately usable roles.
 for (const role of Object.keys(labels)) {
   const saved = provision.roles[role];
