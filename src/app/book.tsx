@@ -1254,9 +1254,10 @@ function BookForm() {
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
           {narrowRoute && swapAction}
         </View>
-        <View style={{ flex: 1 }}>
+        {/* Enlarged browser text wraps long addresses: they scroll here instead of covering the form. */}
+        <ScrollView style={{ flex: 1, maxHeight: Math.round(windowHeight * 0.3) }} contentContainerStyle={{ padding: 2 }} keyboardShouldPersistTaps="handled">
           <RouteLine compact from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
-        </View>
+        </ScrollView>
         {!narrowRoute && swapAction}
       </View>
     </SafeAreaView>}
@@ -1307,7 +1308,7 @@ function BookForm() {
           style={[styles.pinAction, { minHeight: pinFloat }, shortLandscape && { paddingBottom: 0 }]}>
           <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
             {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
-              <Txt variant="caption">{c.pinUnavailable}</Txt>
+              <ScrollView style={{ flexGrow: 0, maxHeight: Math.round(windowHeight * 0.3) }}><Txt variant="caption">{c.pinUnavailable}</Txt></ScrollView>
               <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
             </View>
               : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : styles.pinActionStack}>

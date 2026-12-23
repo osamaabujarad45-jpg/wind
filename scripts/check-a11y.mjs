@@ -2,6 +2,7 @@
 // Run the screenshot fixtures in their own process: the fixture owns the temporary DB and servers.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { copy } from '../src/copy.ts';
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = spawnSync(process.execPath, [fileURLToPath(new URL('./screens.mjs', import.meta.url)), '--a11y', ...process.argv.slice(2)], { stdio: 'inherit' });
@@ -26,8 +27,11 @@ export async function activate(page, target) {
   throw new Error(`Keyboard cannot reach ${target}`);
 }
 
-function inspect({ language, theme, large, intro }) {
+function inspect({ language, theme, large, intro, route, fallbacks }) {
   const errors = [];
+  // A page that never loaded, or sent the reader elsewhere, is not evidence for this screen.
+  if (route && location.pathname !== new URL(route, location.href).pathname) errors.push(`wrong page ${location.pathname}`);
+  for (const text of fallbacks ?? []) if (document.body.innerText.includes(text)) errors.push(`offline page: ${text}`);
   const root = document.documentElement;
   const modal = document.querySelector('[aria-modal=true],[role=dialog]');
   const visible = e => (!modal || modal.contains(e)) && !e.closest('[inert],[aria-hidden=true]') && e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -85,7 +89,7 @@ function inspect({ language, theme, large, intro }) {
 
 export async function check(page, screen, language, theme) {
   const key = `${screen.id}/${language}/${theme}`;
-  const errors = await page.evaluate(inspect, { language, theme, large: false, intro: screen.holdSession });
+  const errors = await page.evaluate(inspect, { language, theme, large: false, intro: screen.holdSession, route: screen.lands ?? screen.route, fallbacks: [copy[language].offline, copy[language].err_network] });
   const count = await page.evaluate(() => window.auditOrder.length);
   const seen = new Set();
   let wraps = 0, previous = -1;
