@@ -18,7 +18,15 @@ echo "$SHA  $APK" | sha256sum -c - >/dev/null || { echo "sha256 mismatch" >&2; e
 DIR=/srv/wind-public/download
 install -d -m 755 /srv/wind-public "$DIR"
 NAME="wind-$VERSION-vc$CODE.apk"
-# Android refuses a lower versionCode over a higher one, so an older build, or another file under a published code, is
+# One versionCode is one file for good: phones that hold it never see a second build under the same number.
+KNOWN=
+for OLD in "$DIR"/wind-*-vc"$CODE".apk; do
+  [ -f "$OLD" ] || continue
+  [ "$OLD" = "$DIR/$NAME" ] && echo "$SHA  $OLD" | sha256sum -c - >/dev/null 2>&1 || { echo "versionCode $CODE was already published as ${OLD##*/} with other content" >&2; exit 1; }
+  KNOWN=1
+done
+if [ "${WIND_APK_ROLLBACK:-}" = 1 ] && [ -z "$KNOWN" ]; then echo "a rollback needs an APK already published here: $NAME" >&2; exit 1; fi
+# Android refuses a lower versionCode over a higher one, so an older build is
 # published only as a deliberate rollback for new installs: sudo WIND_APK_ROLLBACK=1 bash publish-apk.sh …
 if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
   LIVE=$(sed -n 's/.*"versionCode":\([0-9]*\),.*/\1/p' "$DIR/latest.json"); LIVE_SHA=$(sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p' "$DIR/latest.json")

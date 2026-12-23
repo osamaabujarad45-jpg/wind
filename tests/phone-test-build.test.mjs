@@ -154,7 +154,7 @@ try {
       assert.doesNotThrow(build, 'the current production address builds');
       process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io/';
       assert.doesNotThrow(build, 'one trailing slash is dropped by the app');
-      for (const tail of ['/api', '/?', '/#', '?', '#', '//']) { // the app appends /api/… to this text
+      for (const tail of ['/api', '/?', '/#', '?', '#', '//', '\\', '\\api']) { // the app appends /api/… to this text
         process.env.EXPO_PUBLIC_API_URL = `https://20.217.202.98.sslip.io${tail}`;
         assert.throws(build, /no credentials, path/, tail);
       }

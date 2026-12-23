@@ -83,7 +83,7 @@ if (release) {
   const local = !host || !host.includes('.') || /^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::|f[cd][0-9a-f]{2}:|fe80:)/.test(host)
     || /\.(localhost|local|test|invalid|example)$/.test(host)
     || /(^|\.)example\.(com|org|net)$/.test(host);
-  if (process.env.WIND_LOCAL_TEST === '1' || url?.protocol !== 'https:' || local || url.username || url.password || !/^https:\/\/[^/?#\s]+\/?$/i.test(apiUrl)) { // the raw text: URL hides an empty ? or #
+  if (process.env.WIND_LOCAL_TEST === '1' || url?.protocol !== 'https:' || local || url.username || url.password || !/^https:\/\/[^/\\?#\s]+\/?$/i.test(apiUrl)) { // the raw text: URL hides an empty ? or # and reads \ as /
     throw new Error('Production builds require EXPO_PUBLIC_API_URL=https://your-public-api-domain with no credentials, path, query or fragment. WIND_LOCAL_TEST is for local debug exports only.');
   }
   // Every installed build keeps the address it was built with: one that names a retired host is stranded the day it ships.
