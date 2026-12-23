@@ -431,13 +431,13 @@ export default function Jobs() {
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap key={driverId} active={mapActive} preview={preview} top={topBar || 60} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
-      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start' }} pointerEvents="box-none">
+      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }} pointerEvents="box-none">
         {profile ? <ProfileChip initial={firstName.toUpperCase()} name={isolate(firstName)} dot={profileUpdates > 0} onPress={openProfiles}
-          state={<Row gap={space[1]}>
+          state={<Row gap={space[1]} style={{ flexShrink: 1 }}>
             {profile.captainOnline
               ? <Pulse color={stateLook.live.mark} size={space[2]} />
               : <View style={{ width: space[2], height: space[2], borderRadius: radius.pill, backgroundColor: stateLook.wait.mark }} />}
-            <Txt variant="caption">{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+            <Txt variant="caption" clamp={1} style={{ flexShrink: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
           </Row>}
           label={`${firstName ? `${firstName}. ` : ''}${profile.captainOnline ? c.captainOnline : c.captainOffline}. ${profilesLabel(c, profileUpdates)}`} />
           : <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}

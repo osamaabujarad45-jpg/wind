@@ -48,7 +48,7 @@ export const en: Copy = {
   rideBoardingHint: 'Share this PIN with the driver after checking the vehicle and driver.',
   rideEnterCode: 'Ask the passenger for their boarding PIN',
   rideBoardingLocked: 'Boarding is locked after incorrect attempts. Contact support to restore verification.',
-  rideGrace: 'Waiting time remaining: {n} seconds. No waiting fee applies.',
+  rideGrace: 'Waiting time remaining: {t}. No waiting fee applies.',
   rideNoShow: 'Passenger did not arrive',
   rideNoShowConfirm: 'End this ride because the passenger did not arrive? No fare will be collected.',
   err_ride_grace_active: 'Wait until the passenger grace period ends.',
