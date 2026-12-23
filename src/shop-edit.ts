@@ -2,8 +2,10 @@
 // The server decides; these helpers build the body and keep the form from asking for what it will refuse.
 import type { Order, ShopPolicy } from './model.ts';
 
-export type ShopEditDraft = { note: string; qty: Record<number, number> };
-export type ShopEditBody = { dropoffNote?: string; lines?: { lineId: number; nameAr: string; expectedUnitAgorot: number; expectedByWeight: boolean; itemId: number; qtyMilli: number; policy: ShopPolicy }[] };
+/** Quantities belong to the basket they were read from; a refreshed order with another revision starts them again. */
+export type ShopEditDraft = { note: string; qty: Record<number, number>; basketRevision?: number };
+export const newShopEditDraft = (order: Pick<Order, 'dropoffNote' | 'shop'>): ShopEditDraft => ({ note: order.dropoffNote ?? '', qty: {}, basketRevision: order.shop?.basketRevision });
+export type ShopEditBody = { dropoffNote?: string; lines?: { lineId: number; itemId: number; qtyMilli: number; policy: ShopPolicy }[]; basketRevision?: number };
 
 const noteOpen = ['requested', 'searching', 'assigned', 'at_pickup'];
 /** The customer may still change the note: before the shop hands the goods over. */
@@ -35,8 +37,9 @@ export function shopEditBody(order: Pick<Order, 'dropoffNote' | 'shop'>, draft: 
   const lines = order.shop?.lines.filter(line => !line.removed) ?? [];
   const kept = lines.filter(line => draftQty(order, draft, line.id) > 0);
   if (kept.some(line => draftQty(order, draft, line.id) !== line.qtyMilli) || kept.length !== lines.length) {
-    if (!kept.length || kept.some(line => line.itemId == null)) return null;
-    body.lines = kept.map(line => ({ lineId: line.id, nameAr: line.nameAr, expectedUnitAgorot: line.unitAgorot, expectedByWeight: line.byWeight, itemId: line.itemId!, qtyMilli: draftQty(order, draft, line.id), policy: line.policy }));
+    if (!kept.length || draft.basketRevision === undefined || draft.basketRevision !== order.shop?.basketRevision || kept.some(line => line.itemId == null)) return null;
+    body.lines = kept.map(line => ({ lineId: line.id, itemId: line.itemId!, qtyMilli: draftQty(order, draft, line.id), policy: line.policy }));
+    body.basketRevision = draft.basketRevision;
   }
   return body.dropoffNote === undefined && body.lines === undefined ? null : body;
 }

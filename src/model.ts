@@ -885,5 +885,5 @@ export type ShopView = {
   merchantRating: number | null;
   customerRatingByMerchant: number | null; // the shop's stars for the customer (the merchant and support only)
   fault: ShopFault | null;
-  canCancel: boolean; canEditLines: boolean; role: 'customer' | 'merchant' | 'driver' | 'admin';
+  canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };

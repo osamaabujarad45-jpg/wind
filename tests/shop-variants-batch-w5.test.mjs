@@ -599,39 +599,55 @@ try {
   {
     const place = sizes => placeRequest(sizes.map(size => ({ itemId: shawarma.id, qtyMilli: 1000, policy: 'remove',
       variants: [{ groupId: 'size', optionIds: [size] }, { groupId: 'addons', optionIds: ['garlic'] }] })));
-    const refuse = async (order, lines, expect, error) => assert.equal((await call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines }, expect })).error, error);
-    const edit = (order, lines) => call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines } });
-    const sent = (line, qtyMilli = line.qtyMilli, named = true) => ({ ...(named && { lineId: line.id, nameAr: line.nameAr, expectedUnitAgorot: line.unitAgorot, expectedByWeight: line.byWeight }), itemId: line.itemId, qtyMilli, policy: line.policy });
+    const edit = (order, lines, revision = order.shop.basketRevision, expect = 200) => call(`/orders/${order.id}/shop/edit`,
+      { token: buyer.token, body: { lines, ...(revision !== null && { basketRevision: revision }) }, expect });
+    const refuse = async (order, lines, revision, error) => {
+      const read = () => call(`/orders/${order.id}`, { token: buyer.token }), before = await read();
+      assert.equal((await edit(order, lines, revision, error === 'invalid_input' ? 400 : 409)).error, error);
+      assert.deepEqual((await read()).shop, before.shop, 'a refused edit changes nothing');
+    };
+    const sent = (line, qtyMilli = line.qtyMilli, named = true) => ({ ...(named && { lineId: line.id }), itemId: line.itemId, qtyMilli, policy: line.policy });
+    const old = (...lines) => lines.map(([line, qty]) => sent(line, qty, false));
     const terms = order => order.shop.lines.map(l => [l.id, l.nameEn, l.unitAgorot, l.qtyMilli]);
+    const snapshots = async order => Number((await persistence.one('SELECT COUNT(*) n FROM shop_snapshots WHERE order_id = ?', order.id)).n);
+    const cancel = order => call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
     let order = await place(['large', 'regular', 'large']);
     const [a, b, c] = order.shop.lines, all = [[a.id, a.nameEn, a.unitAgorot, 2000], [b.id, b.nameEn, b.unitAgorot, 1000], [c.id, c.nameEn, c.unitAgorot, 1000]];
     assert.notEqual(a.unitAgorot, b.unitAgorot);
-    // 1.1.18 and 1.1.19: every line in order, without IDs or options.
-    order = await edit(order, [sent(a, 2000, false), sent(b, 1000, false), sent(c, 1000, false)]);
+    // 1.1.18 and 1.1.19: every line in order, without IDs, revision or options.
+    order = await edit(order, old([a, 2000], [b], [c]), null);
     assert.deepEqual(terms(order), all, 'an installed app keeps options and prices');
     assert.equal(order.shop.goodsAgorot, 2 * a.unitAgorot + b.unitAgorot + c.unitAgorot);
-    await refuse(order, [sent(b, 1000, false), sent(c, 1000, false)], 409, 'edit_closed');
-    assert.deepEqual(terms(await call(`/orders/${order.id}`, { token: buyer.token })), all, 'an edit that cannot say which line went changes nothing');
+    await refuse(order, old([b], [c]), null, 'edit_closed');
     // The shelf price moves; the agreed lines do not.
-    await call(`/merchant/items/${shawarma.id}`, { token: owner.token, body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot: 2900, byWeight: false } });
-    const removal = [sent(b), sent(c, 3000)];
+    const shelf = priceAgorot => call(`/merchant/items/${shawarma.id}`, { token: owner.token, body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot, byWeight: false } });
+    await shelf(2900);
+    const removal = [sent(b), sent(c, 3000)], from = order.shop.basketRevision, written = await snapshots(order);
     order = await edit(order, removal);
     assert.deepEqual(terms(order), [all[1], [c.id, c.nameEn, c.unitAgorot, 3000]], 'the named lines stay, at the agreed price');
-    assert.deepEqual(terms(await edit(order, removal)), terms(order), 'a retried edit names the same lines');
-    await refuse(order, [sent(a)], 409, 'order_changed');
-    await refuse(order, [sent(b), sent(b)], 400, 'invalid_input');
-    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
-    // A replacement can inherit the removed line's ID on SQLite: an edit from the older screen must not land on it.
-    const [stale] = (order = await place(['regular'])).shop.lines;
-    order = await edit(order, [{ itemId: shawarma.id, qtyMilli: 1000, policy: 'remove', variants: [{ groupId: 'size', optionIds: ['large'] }] }]);
-    const replaced = terms(order);
-    await refuse(order, [sent(stale, 5000)], 409, 'order_changed');
-    assert.deepEqual(terms(await call(`/orders/${order.id}`, { token: buyer.token })), replaced);
-    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
+    assert.deepEqual((await edit(order, removal, from)).shop, order.shop, 'the same edit again after a lost reply');
+    assert.equal(await snapshots(order), written + 1, 'and it is written once');
+    await refuse(order, [sent(b), sent(c, 4000)], from, 'order_changed');
+    await refuse(order, [sent(a)], undefined, 'order_changed');
+    await refuse(order, [sent(b), sent(b)], undefined, 'invalid_input');
+    await refuse(order, [sent(b)], null, 'invalid_input');
+    order = await edit(order, removal); // a later edit in between: the first one is no longer the last word
+    await refuse(order, removal, from, 'order_changed');
+    await cancel(order); await shelf(2300);
+
+    // Two different choices a caption cannot tell apart: a removal by an installed app is refused, and an edit from an older screen
+    // never lands on a replacement, even one that took a removed line's ID (SQLite) with the same name and price.
     order = await place(['large', 'large']);
-    assert.deepEqual(terms(await edit(order, [sent(order.shop.lines[1], 2000, false)])).map(t => t.slice(1)), [[order.shop.lines[0].nameEn, order.shop.lines[0].unitAgorot, 2000]], 'either of two equal lines may go');
-    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
-    await call(`/merchant/items/${shawarma.id}`, { token: owner.token, body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot: 2300, byWeight: false } });
+    await refuse(order, old([order.shop.lines[1], 2000]), null, 'edit_closed');
+    const stale = order, add = { itemId: shawarma.id, qtyMilli: 1000, policy: 'remove', variants: [{ groupId: 'size', optionIds: ['large'] }, { groupId: 'addons', optionIds: ['garlic'] }] };
+    order = await edit(order, [sent(order.shop.lines[0])]);
+    order = await edit(order, [sent(order.shop.lines[0]), add]);
+    await refuse(order, stale.shop.lines.map(l => sent(l, 2000)), stale.shop.basketRevision, 'order_changed');
+    const once = order;
+    order = await edit(order, [add]);
+    assert.ok(!once.shop.lines.some(l => l.id === order.shop.lines[0].id), 'a replacement gets its own ID');
+    await refuse(order, [sent(once.shop.lines[1])], once.shop.basketRevision, 'order_changed');
+    await cancel(order);
   }
 
   // Order Again flags items with required variants as unavailable so customer re-selects deliberately.
