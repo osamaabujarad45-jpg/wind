@@ -65,8 +65,15 @@ if (switching) {
   // Deleting the captain's account also erases the captain profile, which a restart cannot rebuild.
   if (db.prepare('SELECT state FROM captain_profiles WHERE user_id=?').get(driver.userId)?.state !== 'approved')
     throw new Error('The test captain was erased or changed. Delete .expo/phone-qa and start again.');
-  // The first session began before approval, in the personal profile.
-  driver.token = (await call('/auth/login', null, { identifier: driver.identifier, password: driver.password })).token;
+  // Before the first approval the driver's token is Personal. On restart, identity recovery
+  // already signs in as Captain; signing in again while that session exists would get Personal.
+  const current = await call('/me', driver.token);
+  const refreshed = current.accountProfile?.mode === 'captain' ? null
+    : await call('/auth/login', null, { identifier: driver.identifier, password: driver.password });
+  const captain = refreshed ?? current;
+  if (captain.accountProfile?.mode !== 'captain' || captain.user.role !== 'driver')
+    throw new Error('The test driver did not receive a Captain session. Restart the isolated phone sandbox.');
+  if (refreshed) driver.token = refreshed.token;
 }
 // Capture only after final promotion/approval so restarting restores immediately usable roles.
 for (const role of Object.keys(labels)) {
