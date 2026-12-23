@@ -696,16 +696,20 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const wholeQty = (byWeight: boolean, qty: number) => byWeight ? qty >= 50 && qty <= 50_000 : qty >= 1000 && qty <= 99_000 && qty % 1000 === 0;
   /** A line kept through an edit keeps the terms it was ordered at, its chosen options included: changing a quantity never drops or
    *  reprices them. Current apps name each line and the basket revision it was read from (checked by the caller). 1.1.18 and 1.1.19 send
-   *  the lines they keep in saved order, without options or IDs: with every line of an item still there the order says which is which;
-   *  after a removal among several lines of one item it does not, and the edit is refused. */
-  const editedLines = async (merchantId: number, raw: unknown, saved: Row[]) => {
+   *  the lines they keep in saved order, without options or IDs. That says which is which only while the item still has exactly the
+   *  lines it was ordered with, on their screen and here: after any removal or replacement the edit is refused. */
+  const editedLines = async (merchantId: number, orderId: number, raw: unknown, saved: Row[]) => {
     const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined), named = ids.filter(id => id !== undefined);
     if (named.some(id => !Number.isSafeInteger(id)) || new Set(named).size !== named.length) fail(400, 'invalid_input');
     const plain = inputs.filter((l, i) => ids[i] === undefined && l.variants === undefined);
+    const linesOfItem = (lines: { id: unknown; itemId: unknown }[], itemId: number) => lines.filter(l => Number(l.itemId) === itemId).map(l => Number(l.id)).join();
+    const history = plain.length ? (await db.all('SELECT body FROM shop_snapshots WHERE order_id = ?', orderId)).map(s => JSON.parse(s.body).lines as ShopLine[]) : [];
+    const now = saved.map(s => ({ id: s.id, itemId: s.item_id }));
     const kept = inputs.map((l, i) => {
       if (ids[i] !== undefined) return saved.find(s => Number(s.id) === ids[i] && Number(s.item_id) === l.itemId) ?? fail(409, 'order_changed');
       if (l.variants !== undefined) return undefined; // options chosen anew are priced from the shelf
       const same = saved.filter(s => Number(s.item_id) === l.itemId && !named.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
+      if (history.some(lines => linesOfItem(lines, l.itemId) !== linesOfItem(now, l.itemId))) fail(409, 'edit_closed');
       if (!same.length) return undefined;
       return sent.length === same.length ? same[sent.indexOf(l)] : fail(409, 'edit_closed');
     });
@@ -805,13 +809,15 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (revision !== undefined ? !Number.isSafeInteger(revision) : sent.some(l => l?.lineId !== undefined)) fail(400, 'invalid_input');
       if (revision !== undefined && revision !== Number(s.basket_revision)) {
         // The same edit again after a lost reply: it is the last thing that happened to this basket, so it answers without writing.
+        const inputs = lineInputs(body.lines);
         const [last, before] = await db.all('SELECT id, reason FROM shop_snapshots WHERE order_id = ? ORDER BY id DESC LIMIT 2', r.id);
-        const repeated = last?.reason === 'edit' && Number(before?.id) === revision && sent.length === saved.length && (body.dropoffNote === undefined || String(body.dropoffNote).trim() === r.dropoff_note)
-          && saved.every((l, i) => Number(l.id) === sent[i]?.lineId && Number(l.item_id) === sent[i].itemId && Number(l.qty_milli) === sent[i].qtyMilli && l.policy === sent[i].policy);
+        const repeated = last?.reason === 'edit' && Number(before?.id) === revision && sent.length === saved.length && (body.expectedGoodsAgorot == null || body.expectedGoodsAgorot === Number(s.goods_estimate_agorot)) && (body.dropoffNote === undefined || String(body.dropoffNote).trim() === r.dropoff_note)
+          && saved.every((l, i) => Number(l.id) === sent[i]?.lineId && Number(l.item_id) === sent[i].itemId && Number(l.qty_milli) === sent[i].qtyMilli && l.policy === sent[i].policy
+            && (inputs[i].expectedUnitAgorot === undefined || (inputs[i].expectedUnitAgorot === Number(l.unit_agorot) && inputs[i].expectedByWeight === !!l.by_weight)));
         if (repeated) return getOrder(r.id, user);
         fail(409, 'order_changed');
       }
-      const lines = await editedLines(m.id, body.lines, saved);
+      const lines = await editedLines(m.id, r.id, body.lines, saved);
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
