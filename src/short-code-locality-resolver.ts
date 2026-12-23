@@ -1,6 +1,6 @@
 // This module and its public-only data are imported on demand for qualified/unknown compact codes.
 // No input goes to HTTP, logging or persisted storage. An unknown name returns no candidates; a shared one returns them all.
-import { foldPlace, type Point } from './model.ts';
+import { cities, crowKm, foldPlace, type Point } from './model.ts';
 import refs from './short-code-localities.generated.ts';
 import type { LocalityReference } from './short-code-locality-types.ts';
 import { exactCityReference, exactQualifier, splitNamedReferences } from './short-code-reference-names.ts';
@@ -23,7 +23,10 @@ function resolve(rows: readonly LocalityReference[], qualifier?: {text: string; 
     // Do not use nearest service city to disambiguate namesakes. Only explicit source governorate
     // metadata on all competing identities could establish which qualifies.
     // Otherwise the caller gets every candidate and accepts only a code they all agree on.
-    if(!qualifier || family.some(r=>!r.governorate)) return family;
+    if(!qualifier) return family;
+    // A region that none of the namesakes is in or near contradicts the name: refuse it, as for a unique name.
+    if(family.some(r=>!r.governorate)) return family.some(r=>qualifier.ids?.some(id=>r.city===id
+      || crowKm(r,cities.find(c=>c.id===id)!)<30)) ? family : [];
     const matches=family.filter(r=>[r.governorate!.ar,r.governorate!.en].some(label=>{
       const ids=exactQualifier(label);return ids?.some(id=>qualifier.ids?.includes(id));
     }));

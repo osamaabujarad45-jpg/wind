@@ -245,11 +245,11 @@ function mapLinkRead(url: URL): SharedLocation | null {
 // out of arbitrary prose: detect these before truncating ordinary names, then refuse ambiguous input.
 const SHARED_LINK = /https?:\/\/|\bgeo:|(?:^|[^a-z0-9.-])(?:(?:www\.)?google\.[a-z.]+\/maps|maps\.(?:apple\.com|google\.com|app\.goo\.gl)\/|goo\.gl\/maps\/|(?:www\.)?openstreetmap\.org\/)/i;
 const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
-// Keep code-shaped but unsupported/incomplete tokens private too: e.g. +W7 or RP+W.
+// Keep code-shaped but unsupported/incomplete tokens private too: e.g. +W7, RP+W or RP++W7.
 // A lone plus, A+ School, C++, HP+ and 24+7 are ordinary input, not Plus Code shapes.
 const S = '[023456789CFGHJMPQRVWX]', LETTER = '(?=\\d*[a-z])';
 const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
-const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2,8}\\+[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
+const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
 const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
 const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text)
   || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);

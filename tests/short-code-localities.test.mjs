@@ -107,7 +107,7 @@ test('booking share drops stale delayed resolver results, and new failure never 
 });
 
 test('unsupported and partial compact-code shapes remain private, ordinary plus names stay searchable',async()=>{
- for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
+ for(const text of ['+W7 Beita','RP+W Beita','CWC8+ Beita','RP++W7 Beita','RP++W7 بيتا','CWC8++R9','RP+WA Beita','+R9 Nablus','بيتا +W7','RP+W بيتا','＋W7 Beita','ＲＰ＋Ｗ Beita']){
   const first=sharedSearchInput(text);assert.ok(first&&typeof first==='object'&&'error'in first,text);
   const result=await resolveLocalitySearch(text);assert.ok(result&&typeof result==='object'&&'error'in result,text);
   assert.ok('error'in await resolveIncomingShareText(text));
@@ -144,6 +144,15 @@ test('a shared village name is accepted only when every place of that name gives
   const full=encodePlusCode(row),label=row.labels[0];
   await expectPoint(full.slice(4)+' '+label,decodePlusCode(full)); // four digits before "+": one cell per degree
   assert.deepEqual(await resolveLocalitySearch(full.slice(6)+' '+label),error);
+ }
+});
+
+test('a region far from every place of a shared name is refused, a near one is accepted',async()=>{
+ const rows=generated.filter(r=>r.labels.includes('Rawabi'));assert.ok(rows.length);
+ for(const row of rows){
+  const full=encodePlusCode(row),code=full.slice(4);
+  for(const label of ['Rawabi','روابي','Rawabi, Ramallah','روابي، رام الله، فلسطين'])await expectPoint(code+' '+label,decodePlusCode(full));
+  for(const label of ['Rawabi, Hebron','روابي، الخليل','Rawabi, Hebron, Palestine'])assert.deepEqual(await resolveLocalitySearch(code+' '+label),error,label);
  }
 });
 
