@@ -231,8 +231,9 @@ export class RideLifecycle {
     const order = await this.loadRideForArrival(orderId);
     if (Number(order.driver_id) !== driverId) this.fail(409, 'cannot_arrive');
     this.guardArrivalEpoch(order, seen);
-    const row = await this.ensureRow(order);
-    if (row.arrived_at != null) return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
+    // A refusal writes nothing: PostgreSQL commits handled refusals, and a row left without an arrival would hold the ride's next step.
+    const row = await this.db.one('SELECT arrived_at FROM ride_lifecycle WHERE order_id=? AND driver_id=? AND assignment_epoch=?' + this.lock, orderId, driverId, order.assignment_epoch);
+    if (row?.arrived_at != null) return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
     const refused = await this.recordGpsArrival(order, driverId);
     if (refused) this.fail(409, refused);
     return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };

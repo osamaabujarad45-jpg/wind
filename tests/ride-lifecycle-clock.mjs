@@ -135,6 +135,21 @@ export async function checkRideClock({ db, call, base, secondBase = base, custom
 }
 
 
+// An arrival refused for its location leaves nothing behind: the ride goes on exactly as if it had not been tried.
+export async function checkRefusedArrival({db,call,customer,captain,book}) {
+  const {id} = await book(), token = captain.token;
+  await call('/jobs/'+id+'/accept',{token,body:{}});
+  await call('/location',{token,body:{latitude:32.2,longitude:35.19,accuracy:15}});
+  const expectedAssignmentEpoch = Number((await db.one('SELECT assignment_epoch FROM orders WHERE id=?',id)).assignment_epoch);
+  assert.equal((await call('/orders/'+id+'/arrive',{token,body:{expectedAssignmentEpoch},expect:409})).error,'arrival_too_far');
+  assert.equal(await db.one('SELECT order_id FROM ride_lifecycle WHERE order_id=?',id) ?? null,null);
+  for (const [expectedStatus,next] of [['assigned','at_pickup'],['at_pickup','in_transit']])
+    assert.equal((await call('/orders/'+id+'/advance',{token,body:{requestId:randomUUID(),expectedStatus}})).status,next);
+  const code = (await call('/orders/'+id,{token:customer.token})).handoverCode;
+  await call('/orders/'+id+'/advance',{token,body:{requestId:randomUUID(),expectedStatus:'in_transit',code}});
+  console.log('ride-clock refused arrival: nothing written, the ride still goes on');
+}
+
 // A captain who gets the very same order back still needs a new, assignment-bound arrival.
 export async function checkReturningCaptain({db,call,customer,admin,a,b,book}) {
   const {id} = await book();

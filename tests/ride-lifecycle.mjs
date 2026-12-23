@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './eligibility-support.mjs';
 import { acceptOffer, addDriver, assessRide, bookRide, myOffer } from './dispatch-support.mjs';
-import { checkRideClock, checkReturningCaptain } from './ride-lifecycle-clock.mjs';
+import { checkRideClock, checkRefusedArrival, checkReturningCaptain } from './ride-lifecycle-clock.mjs';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 
 const rideFixture = label => fixture(label, { WIND_DISPATCH_TEST_ONLY: '1', WIND_BOARDING_TEST_ONLY: '1' });
@@ -284,6 +284,7 @@ try {
   console.log('WP11 ride-lifecycle: legacy PG advance/release flow unchanged without the test gate passed');
   // A measured PG reassign is intentionally refused; exercise the same A→B→A HTTP API on
   // an ordinary (unmeasured) PG ride with two eligible legacy captains, as on SQLite.
+  await checkRefusedArrival({db:legacy.db,call:legacy.call,customer:legacy.customer,captain:await legacy.account('driver'),book:()=>legacy.book({service:'ride',option:'1'})});
   await checkReturningCaptain({db:legacy.db,call:legacy.call,customer:legacy.customer,admin:legacy.admin,
     a:await legacy.account('driver'),b:await legacy.account('driver'),book:()=>legacy.book({service:'ride',option:'1'})});
   const secondVehicle = await legacy.post('/vehicles', { ...legacy.vehicleBody, plate:'SYN-CLOCK-SECOND' });
