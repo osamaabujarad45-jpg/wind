@@ -1815,13 +1815,18 @@ export function registerShop(route: Register, deps: ShopDeps) {
       return getOrder(r.id, user);
     }
     const refunded = -Number((await db.one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", r.id))!.n);
-    if (amount < 1 || reason.length < 5 || amount + refunded > Number(s.goods_agorot)) fail(400, 'invalid_input');
+    if (amount < 1 || reason.length < 5) fail(400, 'invalid_input');
+    // Only goods paid in cash are refunded, split as `afterFinish` splits the door cash: delivery fee, then goods, then service fee.
+    const goods = Number(s.goods_agorot);
+    const goodsPaid = Math.min(goods, Math.max(0, Number(r.collected_cents ?? 0) - Number(s.delivery_fee_agorot)));
+    if (amount + refunded > goodsPaid) fail(400, 'invalid_amount');
     if (fault!.result === 'none') fail(409, 'fault_required');
     await ledger(fault!.result === 'merchant' ? 'merchant' : 'wind', { merchant: Number(s.merchant_id), order: r.id }, 'refund', -amount, reason, user.id, `shop-refund-${key}`);
     if (fault!.result === 'merchant') { // the commission this order paid on the refunded goods comes back to the shop, pro rata
       const charged = -Number((await db.one('SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE business_ref = ?', `shop-commission-m-${r.id}`))!.n);
       const returned = Number((await db.one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND order_id = ? AND business_ref LIKE 'shop-refund-cm-%'", r.id))!.n);
-      const back = Math.min(charged - returned, Number(s.goods_agorot) ? Math.round(amount * charged / Number(s.goods_agorot)) : 0);
+      // From the running total, so the same goods give back the same commission in one refund or many.
+      const back = Math.max(0, Math.round((refunded + amount) * charged / goods) - returned);
       await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', back, 'Commission on refunded goods', user.id, `shop-refund-cm-${key}`);
       await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -back, 'Commission on refunded goods', user.id, `shop-refund-cw-${key}`);
     }
