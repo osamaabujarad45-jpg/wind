@@ -323,7 +323,7 @@ function ShopEditor({ order, onReload }: { order: Order; onReload: () => Promise
       setOpen(false); setReviewNote(false); setReadFailed(false); setError('');
     } else {
       // Refused or uncertain: keep the typed note, and the quantities while their basket revision is still current.
-      setError(attempt.message ?? ''); setReviewNote(!!attempt.review);
+      setError(attempt.message ?? ''); setReviewNote(reviewing => reviewing || !!attempt.review); // a note once compared stays compared
     }
     // An older visit's read may finish late: useApi owns publication and its generation fence.
     // A new visit may refresh again, but no second POST may start until the single flight is reconciled.
@@ -393,8 +393,7 @@ function ShopEditor({ order, onReload }: { order: Order; onReload: () => Promise
     {busy && <Txt variant="caption">{c.wait_busy}</Txt>}
     <ErrorText>{error}</ErrorText>
     {readFailed && <Button title={c.retry} icon="refresh" variant="outline" disabled={busy} onPress={retryRead} />}
-    <Button title={c.save} icon="checkmark" loading={busy} disabled={busy || readFailed || !preview}
-      reason={readFailed ? c.err_order_changed : undefined} onPress={save} />
+    <Button title={c.save} icon="checkmark" loading={busy} disabled={busy || readFailed || !preview} onPress={save} />
     <Button title={c.cancel} variant="ghost" disabled={busy} onPress={close} />
   </View>;
 }
