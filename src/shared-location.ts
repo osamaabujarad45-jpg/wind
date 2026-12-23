@@ -249,9 +249,10 @@ const SHARED_PAIR = /[+-]?\d{1,3}\.\d+(?:\s*[,،]\s*|\s+)[+-]?\d{1,3}\.\d+/;
 // A lone plus, A+ School, C++, HP+ and 24+7 are ordinary input, not Plus Code shapes.
 const S = '[023456789CFGHJMPQRVWX]', LETTER = '(?=\\d*[a-z])';
 const CODE_PART = `${LETTER}${S}{2,8}\\+[a-z0-9]|${LETTER}${S}{3,8}\\+`;
-const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
-// A code glued to its town or spaced around the plus: "CWC8+R9Ramallah", "CWC8 + R9 Ramallah".
-const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])${LETTER}${S}{4,8}\\s?\\+\\s?${S}{2}`, 'i');
+const OLC_SHAPED = new RegExp(`(?:^|[^a-z0-9+])(?:${S}{2}\\++[a-z0-9]{2,3}|${S}{3,8}\\++[a-z0-9]{2,8}|${CODE_PART}|\\+${S}{2,8})(?=$|[^a-z0-9+])`, 'i');
+// A code glued to its town or spaced around the plus: "CWC8+R9Ramallah", "RP + W7 Beita".
+// Two letters before the plus also start shop names ("HP+Printer"), so there a digit has to follow the shape too.
+const LOOSE_CODE = new RegExp(`(?:^|[^a-z0-9+])${LETTER}(?:${S}{4,8}|(?=${S}{0,2}\\d|${S}{2,3}\\s?\\+\\s?${S}?\\d)${S}{2,3})\\s?\\+\\s?${S}{2}`, 'i');
 const TYPING_CODE = new RegExp(`^(?:${CODE_PART})$`, 'i');
 const privatePaste = (text: string) => SHARED_LINK.test(text) || SHARED_PAIR.test(text) || OLC_SHAPED.test(text) || LOOSE_CODE.test(text)
   || (text.match(/[a-z0-9]+\+[a-z0-9]*/gi) ?? []).some(token => readCode(token) !== null);
