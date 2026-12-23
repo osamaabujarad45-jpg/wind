@@ -18,5 +18,7 @@ try {
   assert.match(english, /if background access is allowed/);
   assert.match(arabic, /كل 3 ثوان/);
   assert.match(arabic, /قبل تعيين الطلب/);
-  console.log('Privacy describes native tracking and opt-in presence in both languages');
+  assert.match(page, /postcode service.*without who you are|without who you are.*postcode service/i);
+  assert.match(page, /خدمة الرمز البريدي/);
+  console.log('Privacy describes native tracking, opt-in presence, and postcode lookups in both languages');
 } finally { await shutdown(); rmSync(dir, { recursive: true, force: true }); }

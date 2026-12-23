@@ -161,9 +161,9 @@
       "reasons": 0
     },
     "src/app/merchant/catalogue.tsx": {
-      "explanations": 4,
-      "words": 36,
-      "reasons": 1
+      "explanations": 1,
+      "words": 14,
+      "reasons": 0
     },
     "src/app/merchant/index.tsx": {
       "explanations": 8,
@@ -369,6 +369,11 @@
       "explanations": 0,
       "words": 0,
       "reasons": 0
+    },
+    "src/merchant-item-form.tsx": {
+      "explanations": 2,
+      "words": 14,
+      "reasons": 1
     },
     "src/merchant-settings.tsx": {
       "explanations": 5,

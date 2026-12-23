@@ -6,6 +6,7 @@ import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { encrypt, isDeviceNotRegistered, pushEndpoint, pushSubject, sendExpoPush, vapid, webPushKind } from './push.ts';
 import { durableProtocolAvailable, subscriptionKey } from './domain/events.ts';
 import { nativeSuppression, PUSH_KINDS, URGENT_KINDS } from './domain/native-push.ts';
+import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { suppressAdminPush } from './domain/owner-control.ts';
 import { Dispatch } from './domain/dispatch.ts';
 import { driverDocumentRefusal, Eligibility } from './domain/eligibility.ts';
@@ -18,6 +19,11 @@ type WorkerOptions = { leaseMs?: number; maxAttempts?: number; baseBackoffMs?: n
   transport?: (subscription: Row, message: string, ttl: number) => Promise<void>;
   expoTransport?: (token: Row, message: string, ttl: number) => Promise<void>;
   afterPublish?: (work: Work) => Promise<void> };
+// Same limits as sign-in (server/main.ts authenticate): an expired sign-in receives nothing, even before the hourly clean-up removes it.
+const liveSession = 's.created_at>? AND COALESCE(s.last_seen_at,s.created_at)>?';
+const sessionFloor = (now = Date.now()) => [now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS];
+const liveSubscriptions = `SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
+  AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`;
 /** Separate process; PostgreSQL leases, not API timers, own durable delivery. */
 export class DurableWorker {
   private readonly leaseMs: number;
@@ -113,7 +119,7 @@ export class DurableWorker {
     const valid=await this.validate(work,userId);
     if (!valid) return;
     const token=await this.db.one(`SELECT n.* FROM native_push_tokens n JOIN sessions s ON s.token_hash=n.auth_session_hash AND s.user_id=n.user_id
-      WHERE n.user_id=? AND n.token_hash LIKE ? AND s.created_at>? ORDER BY n.created_at LIMIT 1`,userId,`${match[2]}%`,Date.now()-90*86_400_000);
+      WHERE n.user_id=? AND n.token_hash LIKE ? AND ${liveSession} ORDER BY n.created_at LIMIT 1`,userId,`${match[2]}%`,...sessionFloor());
     if (!token) return;
     if (!/^(?:ExponentPushToken|ExpoPushToken)\[/.test(String(token.expo_push_token))) return { token, remaining: valid.remaining, invalidToken: true };
     const suppressed=nativeSuppression(token.prefs_json,String(work.payload.kind),token.disabled_at);
@@ -127,7 +133,7 @@ export class DurableWorker {
     // One authority check for both transports: validate() owns the kind and order guards.
     const valid=await this.validate(work,userId);
     if (!valid) return;
-    const subscription=(await this.db.all('SELECT * FROM push_subscriptions WHERE user_id=?',userId))
+    const subscription=(await this.db.all(liveSubscriptions,userId,...sessionFloor()))
       .find(s=>subscriptionKey(s.endpoint)===match[2]);
     return subscription ? { subscription, remaining: valid.remaining } : undefined;
   }
@@ -155,7 +161,9 @@ export class DurableWorker {
       if (isExpo && target && (target as { invalidToken?: boolean }).invalidToken) { await this.db.run('DELETE FROM native_push_tokens WHERE token_hash=?',(target as { token: Row }).token.token_hash); await this.finish(work,'obsolete','invalid_token'); return true; }
       if (!target) { await this.finish(work,'obsolete','expired_or_revoked'); return true; }
       const p=work.payload;
-      const message=JSON.stringify({ kind:isExpo?p.kind:webPushKind(p.kind),order:p.order,url:p.path ?? (p.kind==='job'?'/driver':`/order/${p.order}`),
+      // A browser not tied to one sign-in may belong to an ended one: it hears that something changed, never what (as deliverOutboxWeb).
+      const unbound=!isExpo && !(target as { subscription: Row }).subscription.auth_session_hash;
+      const message=JSON.stringify(unbound ? { kind:'account_update',order:0,url:'/',lang:(target as { subscription: Row }).subscription.lang,eventId:work.event_id } : { kind:isExpo?p.kind:webPushKind(p.kind),order:p.order,url:p.path ?? (p.kind==='job'?'/driver':`/order/${p.order}`),
         lang:(((target as { token?: Row }).token ?? (target as { subscription: Row }).subscription).lang as string),eventId:work.event_id });
       if (isExpo) {
         if (this.options.expoTransport) await this.options.expoTransport((target as { token: Row }).token,message,target.remaining);
@@ -164,7 +172,7 @@ export class DurableWorker {
       } else if (this.options.transport) await this.options.transport((target as unknown as { subscription: Row }).subscription,message,target.remaining);
       else {
         const invalid = await this.webPush((target as unknown as { subscription: Row }).subscription,message,target.remaining,String(work.payload.kind));
-        if (invalid) { await this.finish(work,'obsolete',`provider_http_${invalid}`); return true; }
+        if (invalid) { await this.finish(work,'obsolete',invalid==='signed_out'?'expired_or_revoked':`provider_http_${invalid}`); return true; }
       }
       await this.options.afterPublish?.(work);
       await this.finish(work,'delivered');
@@ -199,10 +207,19 @@ export class DurableWorker {
     const jwk=JSON.parse(keys.private_jwk);
     const privateKey=createPrivateKey({key:jwk,format:'jwk'});
     const publicRaw=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,'base64url'),Buffer.from(jwk.y,'base64url')]);
-    const response=await fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10_000),
-      body:encrypt(Buffer.from(message),Buffer.from(subscription.p256dh,'base64url'),Buffer.from(subscription.auth,'base64url')),
+    const encrypted=encrypt(Buffer.from(message),Buffer.from(subscription.p256dh,'base64url'),Buffer.from(subscription.auth,'base64url'));
+    // The last look at the sign-in and the send are one step: ending it deletes this row, so it waits, or is seen here. The reply is awaited outside.
+    const launched=await this.db.transaction(async()=>{
+      const live=await this.db.one(`${liveSubscriptions} AND p.endpoint=? AND p.created_at=? AND p.auth_session_hash IS NOT DISTINCT FROM ? FOR SHARE OF p`,
+        subscription.user_id,...sessionFloor(),endpoint,subscription.created_at,subscription.auth_session_hash ?? null);
+      return live && { response:fetch(endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10_000),
+      body:encrypted,
       headers:{TTL:String(ttl),Urgency:URGENT_KINDS.includes(kind)?'high':'normal','Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',
-        Authorization:vapid(endpoint,publicRaw,privateKey,pushSubject())}});
+        Authorization:vapid(endpoint,publicRaw,privateKey,pushSubject())}}).catch((error: unknown)=>({ error })) };
+    },{commandId:randomUUID()});
+    if (!launched) return 'signed_out';
+    const response=await launched.response;
+    if ('error' in response) throw response.error;
     await response.body?.cancel();
     if (response.status===404 || response.status===410) {
       await this.db.run('DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=? AND created_at=?',endpoint,subscription.user_id,subscription.created_at);

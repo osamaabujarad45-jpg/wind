@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Point } from './model';
+import type { Point, Vehicle } from './model';
 import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also this component's full-screen prop
 import { face } from './theme';
 import { themedStyles } from './theme-context';
@@ -12,6 +12,8 @@ export type UserDot = Point & { accuracy?: number | null };
 export type RouteMapProps = {
   pickup: Point; dropoff: Point; pickupTitle: string; dropoffTitle: string;
   driver?: (Point & { heading?: number | null; accuracy?: number | null }) | null; driverTitle?: string;
+  /** Draws the captain as the vehicle they drive; without it the map keeps its plain arrow. */
+  driverVehicle?: Vehicle | null;
   /** The fix is old (lost signal): the marker fades so it reads as "last seen here", not live. */
   stale?: boolean;
   /** Which stop the live view frames with the driver: pickup before collection, dropoff after. */
@@ -43,6 +45,8 @@ export type PinMapProps = { center: Point; onChange: (point: Point) => void; onG
   fill?: boolean; insets?: MapInsets; user?: UserDot | null; onCredits?: (open: boolean) => void;
   /** Baseline only: the camera zoom, and the zoom the user's pinch settled on (the zoom buttons of a full-screen pin). */
   zoom?: number; onZoom?: (zoom: number) => void;
+  /** Baseline pin only: show the GeoMOLG aerial orthophoto raster layer under roads and labels. */
+  aerial?: boolean; onAerialFallback?: () => void;
   /** Public surfaces draw the baseline renderer only. */
   forceBaseline?: boolean };
 

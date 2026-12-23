@@ -21,7 +21,7 @@ export type SceneMapProps = {
   pinKind?: 'pickup' | 'dropoff';
   center?: Point | null; zoom?: number;
   pickup?: Point | null; dropoff?: Point | null;
-  driver?: RouteMapProps['driver']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
+  driver?: RouteMapProps['driver']; driverVehicle?: RouteMapProps['driverVehicle']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
   focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean;
   night?: boolean; // design system v2: the Night map; follows the app theme when absent
   user?: UserDot | null; insets?: SceneMapInsets; labels?: { pickup?: string; dropoff?: string } | null; eta?: string | null;
@@ -38,6 +38,9 @@ export type SceneMapProps = {
   fallback?: React.ReactNode;
   /** Offer the 3D/2D control (browse and route; never in pin mode or with reduced motion). */
   tilt?: boolean;
+  /** Pin mode only: show aerial orthophoto tiles under roads and labels. */
+  aerial?: boolean;
+  onAerialFallback?: () => void;
   /** The map's attribution toggle moves opposite outer controls so both remain tappable. */
   controlsSide?: 'left' | 'right';
   /** Hide the control under a sheet without resetting the camera pitch. */
@@ -115,11 +118,11 @@ export function SceneMapView(props: SceneMapProps) {
       </Pressable>
     </View>
   </View>;
-  const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null } : null;
+  const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null, ...(props.driverVehicle && { vehicle: props.driverVehicle }) } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
   const margin = props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))); // markers clear of the edges without zooming a short map out
   const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
-    tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, controlsSide: props.controlsSide, creditsHidden: !!props.inert, buildings: c.map3d, flat: c.map2d,
+    tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, aerial: !!props.aerial, controlsSide: props.controlsSide, creditsHidden: !!props.inert, buildings: c.map3d, flat: c.map2d,
     // the frame's name on the web, in the reader's language
     accessibleTitle: mode === 'pin' ? c.setOnMap : spokenLabel ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
     padding: margin };
@@ -128,14 +131,14 @@ export function SceneMapView(props: SceneMapProps) {
     closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
     // Always send the collection so a later empty response removes markers from the page.
     cars: mapCars(cars),
-    theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, creditsHidden: !!props.inert, ...(props.scene !== undefined && { scene: props.scene }) };
+    theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, aerial: !!props.aerial, creditsHidden: !!props.inert, ...(props.scene !== undefined && { scene: props.scene }) };
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {/* Never a blank box while the page loads over a slow connection. */}
     {drawn !== run && <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <ActivityIndicator color={palette.olive} />
     </View>}
-    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits}
+    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
       onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />
   </View>;
 }
@@ -144,7 +147,7 @@ export function SceneMapView(props: SceneMapProps) {
 export function BaselineRoute(props: RouteMapProps) {
   const { c } = useCopy();
   const { pickup, dropoff, driver } = props;
-  return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
+  return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} driverVehicle={props.driverVehicle} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
     stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
     shared={props.shared} tilt={props.tilt} tiltHidden={props.tiltHidden}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
@@ -152,9 +155,9 @@ export function BaselineRoute(props: RouteMapProps) {
 }
 
 /** Fixed centre pin over a draggable map; reports the centre when the map stops moving. */
-export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, onFail, onReady, height = 320, fill, insets, user, zoom, onZoom, onCredits }: PinMapProps) {
+export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, onFail, onReady, height = 320, fill, insets, user, zoom, onZoom, onCredits, aerial, onAerialFallback }: PinMapProps) {
   // The sheet offers no pin to confirm until the map says it is ready again.
-  return <SceneMap mode="pin" center={center} zoom={zoom} height={height} fill={fill} insets={insets} onCredits={onCredits} user={user} onCenter={onChange} onZoom={onZoom} onGesture={onGesture} onMoving={onMoving} onLoading={onLoading} onReady={onReady} onFail={onFail} />;
+  return <SceneMap mode="pin" center={center} zoom={zoom} height={height} fill={fill} insets={insets} onCredits={onCredits} aerial={aerial} onAerialFallback={onAerialFallback} user={user} onCenter={onChange} onZoom={onZoom} onGesture={onGesture} onMoving={onMoving} onLoading={onLoading} onReady={onReady} onFail={onFail} />;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({

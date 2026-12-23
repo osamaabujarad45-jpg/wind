@@ -11,7 +11,7 @@ const tenantName = (process.env.EXPO_PUBLIC_ENTRA_TENANT_NAME?.trim() ?? '').rep
 const clientId = process.env.EXPO_PUBLIC_ENTRA_CLIENT_ID?.trim() ?? '';
 export const entraConfigured = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenant)
   && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(tenantName) && !!clientId;
-WebBrowser.maybeCompleteAuthSession();
+if (entraConfigured) WebBrowser.maybeCompleteAuthSession();
 
 export type EntraTokens = { idToken: string; nonce: string };
 export type EntraRequest = { request: AuthSession.AuthRequest; nonce: string; discovery: AuthSession.DiscoveryDocument };

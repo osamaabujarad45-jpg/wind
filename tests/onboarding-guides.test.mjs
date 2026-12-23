@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { copy } from '../src/copy.ts';
 import { aloud } from '../src/model.ts';
 import { isExplanation } from '../scripts/design-check.mjs';
-import { colors, layers, lines, palettes, sheetDepth, shadows } from '../src/theme.ts';
+import { colors, layers, sheetDepth, shadows } from '../src/theme.ts';
 import { themeContextMock, themeKit } from './theme-mock.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -66,7 +66,7 @@ function tour({ language = 'en', me = null, publicEnabledServices = null, theme 
     },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
-    './install-link': { InstallLink: 'InstallLink' },
+    './install-link': { InstallLink: 'InstallLink' }, './art-scene': { ArtScene: 'ArtScene' },
     './model': { aloud },
     './session': { useSession: () => ({ me, publicEnabledServices, language, setLanguage: next => switched.push(next) }) },
     './ui': { ...ui, fill, haptic: { tap: () => taps.push(1) }, useCopy: () => ({ c: copy[language], language, rtl: language === 'ar' }) },
@@ -84,13 +84,6 @@ function nodes(tree) {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   if (!tree?.props) return [];
   return [tree, ...nodes(tree.props.children)];
-}
-/** Render nested function components too (the scene and its blocks have no hooks of their own). */
-function expand(tree) {
-  if (Array.isArray(tree)) return tree.map(expand);
-  if (!tree?.props) return tree;
-  if (typeof tree.type === 'function') return expand(tree.type(tree.props));
-  return { ...tree, props: { ...tree.props, children: expand(tree.props.children) } };
 }
 const flat = style => Array.isArray(style) ? Object.assign({}, ...style.flat(Infinity).filter(Boolean).map(flat)) : style ?? {};
 const texts = tree => nodes(tree).map(n => n.props.children).filter(child => typeof child === 'string');
@@ -188,12 +181,11 @@ test('swipes turn the page in the reading direction: right advances in Arabic, l
 
 test('the scene is hidden from screen readers, shrinks under large text or a short window, and the words are announced', () => {
   const allLines = ['ride', 'parcel', 'shop'];
-  const stage = tree => nodes(tree).find(n => n.props.accessibilityElementsHidden === true);
-  const full = stage(tour({ publicEnabledServices: allLines }).render());
-  assert.equal(full.props.importantForAccessibility, 'no-hide-descendants');
-  assert.equal(flat(full.props.style).width, 200);
-  assert.equal(flat(stage(tour({ publicEnabledServices: allLines, dims: { width: 320, height: 844, fontScale: 2 } }).render()).props.style).width, 128, '200% text');
-  assert.equal(flat(stage(tour({ publicEnabledServices: allLines, dims: { width: 390, height: 600, fontScale: 1 } }).render()).props.style).width, 128, 'short window');
+  const stage = tree => nodes(tree).find(n => n.type === 'ArtScene').props.size;
+  assert.match(read('../src/art-scene.tsx'), /<View style=\{\{ width: size, height: size[^>]*accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>/, 'the picture is decoration');
+  assert.equal(stage(tour({ publicEnabledServices: allLines }).render()), 200);
+  assert.equal(stage(tour({ publicEnabledServices: allLines, dims: { width: 320, height: 844, fontScale: 2 } }).render()), 128, '200% text');
+  assert.equal(stage(tour({ publicEnabledServices: allLines, dims: { width: 390, height: 600, fontScale: 1 } }).render()), 128, 'short window');
   const narrow = tour({ publicEnabledServices: allLines, dims: { width: 320, height: 844, fontScale: 2 } }).render();
   assert.ok(!texts(narrow).includes('Wind'), 'at 320 px and 200% the name yields to the pills');
   assert.equal(nodes(narrow).find(n => n.type === 'Logo').props.decorative, false, 'and the logo is named instead');
@@ -207,34 +199,23 @@ test('the scene is hidden from screen readers, shrinks under large text or a sho
   assert.ok(nodes(tree).some(n => n.props['data-pan']), 'the swipe area carries the pan handlers');
 });
 
-test('every scene draws only theme colours, in Day and in Night, and mirrors its route in Arabic', () => {
-  const allLines = ['ride', 'parcel', 'shop'];
-  for (const theme of ['day', 'night']) {
-    const kit = themeKit(theme);
-    const allowed = new Set([...Object.values(palettes[theme]), ...Object.values(lines[theme]).flatMap(l => [l.color, l.tint])].map(v => v.toUpperCase()));
-    for (const language of ['en', 'ar']) {
-      const t = tour({ theme, language, publicEnabledServices: allLines });
-      let tree = t.render();
-      for (let slide = 0; slide < 4; slide++) {
-        const scene = expand(nodes(tree).find(n => n.props.accessibilityElementsHidden === true));
-        const used = nodes(scene).flatMap(n => {
-          const s = flat(n.props.style);
-          return [s.backgroundColor, s.borderColor, n.props.color].filter(Boolean);
-        });
-        assert.ok(used.length >= 4, `${theme} ${language} slide ${slide} draws a scene`);
-        for (const value of used) assert.ok(allowed.has(String(value).toUpperCase()), `${theme} ${language} slide ${slide}: ${value} is not a theme token`);
-        // the floating badges lift with the theme's float shadow
-        if (slide > 0) assert.ok(nodes(scene).some(n => flat(n.props.style).boxShadow === kit.floatShadow.boxShadow), `${theme} slide ${slide} badge`);
-        const next = button(tree, language === 'ar' ? 'التالي' : 'Next');
-        if (next) { next.props.onPress(); tree = t.render(); }
-      }
+test('every slide shows a drawn object that faces the reading direction', () => {
+  const heroes = [...read('../src/art.tsx').split('export const heroSources')[1].split('};')[0].matchAll(/^\s*'?([\w-]+)'?:/gm)].map(m => m[1]);
+  assert.ok(heroes.length >= 4, 'the hero objects were found');
+  for (const language of ['en', 'ar']) {
+    const t = tour({ language, publicEnabledServices: ['ride', 'parcel', 'shop'] });
+    let tree = t.render();
+    const shown = [];
+    for (let slide = 0; slide < 4; slide++) {
+      const scene = nodes(tree).find(n => n.type === 'ArtScene');
+      assert.ok(heroes.includes(scene?.props.main), `${language} slide ${slide} draws an object that exists`);
+      assert.equal(scene.props.rtl, language === 'ar', 'vehicles drive the way the language reads');
+      shown.push(scene.props.main);
+      const next = button(tree, language === 'ar' ? 'التالي' : 'Next');
+      if (next) { next.props.onPress(); tree = t.render(); }
     }
+    assert.ok(new Set(shown).size >= 3, 'the slides do not repeat one picture');
   }
-  const ring = language => {
-    const scene = expand(nodes(tour({ language, publicEnabledServices: allLines }).render()).find(n => n.props.accessibilityElementsHidden === true));
-    return flat(nodes(scene).find(n => flat(n.props.style).borderWidth >= 3).props.style).left;
-  };
-  assert.equal(ring('en') + ring('ar') + 18, 200, 'the pickup ring sits at the mirrored start in Arabic');
 });
 
 test('tour and guide strings are short, unpunctuated and never count as explanations', () => {

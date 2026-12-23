@@ -30,7 +30,7 @@ export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, sea
     <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.rideKind)} style={styles.options}>
       <OptionRow service="ride" title={c.ridePrivateTitle} subtitle={c.ridePrivateDesc}
         price={money(privatePrice)} selected={!sharedActive} disabled={disabled} onPress={() => onSelectShared(false)} />
-      {sharedEligible && <OptionRow service="ride" title={c.rideSharedTitle} subtitle={c.rideSharedDesc}
+      {sharedEligible && <OptionRow service="ride" art="van" title={c.rideSharedTitle} subtitle={c.rideSharedDesc}
         price={`${money(seatPrice)} · ${c.ridePerSeat}`} selected={sharedActive} disabled={disabled} onPress={() => onSelectShared(true)} />}
     </View>
     <Row gap={8} style={styles.stepperRow}>

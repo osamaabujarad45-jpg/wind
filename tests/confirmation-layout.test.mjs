@@ -45,7 +45,7 @@ test('each locked cash row has one local reason for all its entry actions', () =
 test('shop acceptance discloses timeout outcome and both timers use the server interval', () => {
   const shop = read('src/shop-ui.tsx');
   const merchant = read('src/app/merchant/order/[id].tsx');
-  const copy = read('src/copy.ts');
+  const copy = read('src/copy-en.ts');
   assert.match(shop, /shopAcceptTimer, \{ t: ltr\(t.text\) \}/);
   assert.match(shop, /shopAcceptTimer[^\n]*c.merchantAcceptTimeout/);
   assert.match(copy, /merchantAcceptTimeout: 'If time runs out, the order is cancelled at no charge\.'/);
@@ -66,8 +66,9 @@ test('sign-up and catalogue saves follow their form disclosures and fields', () 
   const auth = read('src/app/auth.tsx');
   assert.match(auth, /label=\{c.consent\}[\s\S]*?accessibilityLabel=\{c.terms\}[\s\S]*?\{submitButton\}/);
   assert.doesNotMatch(auth.split('const primary = mode')[1].split('return renderScreen')[0], /submitButton/);
-  const catalogue = read('src/app/merchant/catalogue.tsx').split('function ItemForm')[1];
-  assert.match(catalogue, /<Screen onRefresh=\{onRefresh\}>[\s\S]*?merchantPricePerKg[\s\S]*?title=\{c.save\}/);
+  const catalogue = read('src/merchant-item-form.tsx').split('function ItemForm')[1];
+  // Saving an item commits no money or terms, so Save stays in reach under the thumb; what is missing and what failed sit beside it.
+  assert.match(catalogue, /<Screen onRefresh=\{onRefresh\} footer=\{[\s\S]*?<ErrorText>\{error\}<\/ErrorText>[\s\S]*?title=\{c.save\}[\s\S]*?reason=\{reason[\s\S]*?<\/View>\}>[\s\S]*?merchantPricePerKg/);
 });
 
 test('booking pin confirmation follows the address and profile switching names its destination', () => {

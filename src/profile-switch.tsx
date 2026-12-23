@@ -1,9 +1,10 @@
 // The switcher's entry points and row states (FLOWS-2026-11-26 §2.2). Everything here renders only when the server sends
 // account profiles, so a single-profile build looks as before.
+import { useCallback, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 import type { Copy } from './copy';
-import type { CaptainProfileState, ProfilePreview } from './model';
+import type { AccountMode, CaptainProfileState, ProfilePreview } from './model';
 import { useSession } from './session';
 import { useTheme } from './theme-context';
 import { fill, IconButton, useCopy } from './ui';
@@ -47,4 +48,47 @@ export function captainStateLabel(c: Copy, state: CaptainProfileState) {
 /** Nothing for an approved shop: "Active" read as taking orders even while the owner had paused new ones. */
 export function shopStateLabel(c: Copy, state: NonNullable<ProfilePreview['shop']>['state']) {
   return state === 'active' ? undefined : state === 'paused' ? c.profileState_paused : c.profileState_under_review;
+}
+
+/** One guarded profile switch for the page, the account tab and the dock. */
+export function useProfileSwitch() {
+  const { me, switchMode } = useSession();
+  const { c, err } = useCopy();
+  const [confirm, setConfirm] = useState<AccountMode | null>(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState<AccountMode | null>(null);
+  const [done, setDone] = useState<AccountMode | null>(null);
+  const sending = useRef(false);
+
+  const select = useCallback(async (mode: AccountMode, agreed = false) => {
+    const profile = me?.accountProfile;
+    if (!profile || sending.current) return false;
+    setError('');
+    if (profile.mode === mode) { setDone(mode); return true; }
+    if (mode === 'captain' && profile.captain && !profile.captain.available) {
+      setError(captainStateLabel(c, profile.captain.state) ?? c.err_captain_elsewhere);
+      return false;
+    }
+    if (profile.mode === 'captain' && profile.workInHand) { setError(c.err_work_in_hand); return false; }
+    if (profile.mode === 'captain' && profile.captainOnline && !agreed) { setConfirm(mode); return false; }
+    if (profile.mode === 'shop' && (profile.shopOrdersOpen ?? 0) > 0 && !agreed) { setConfirm(mode); return false; }
+    sending.current = true;
+    setPending(mode);
+    setConfirm(null);
+    try {
+      await switchMode(mode);
+      setDone(mode);
+      return true;
+    } catch (cause) {
+      setError(err(cause));
+      return false;
+    } finally {
+      sending.current = false;
+      setPending(null);
+    }
+  }, [c, err, me?.accountProfile, switchMode]);
+
+  const clearError = useCallback(() => setError(''), []);
+  /** `pending`: the profile the server is being asked for. `done`: the one it just gave. */
+  return { select, confirm, setConfirm, error, clearError, pending, busy: !!pending, done, setDone, profile: me?.accountProfile };
 }

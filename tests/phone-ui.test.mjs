@@ -91,10 +91,10 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
   assert.match(admin, /accessibilityState=\{\{ selected: i === safeSelected \}\}/); // the clamp keeps the reported state in bounds
   const catalogue = readFileSync(new URL('../src/app/merchant/catalogue.tsx', import.meta.url), 'utf8');
-  assert.match(catalogue, /useState<\{ item: MerchantItem \| null \} \| null>/); // each opening of the form has its own identity
+  assert.match(catalogue, /useState<\{ item: MerchantItem \| null; starter\?: StarterItem \} \| null>/); // each opening of the form has its own identity
   assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
   assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
-  assert.match(catalogue, /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
+  assert.match(readFileSync(new URL('../src/merchant-item-form.tsx', import.meta.url), 'utf8'), /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
   const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
   assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
   assert.doesNotMatch(apply, /<Screen footer=/);
@@ -357,10 +357,18 @@ for (const [input, expected] of [
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
-      '../../wind-kit': { SkeletonList: 'SkeletonList' },
+      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
+      '../../shop-art': { itemArt: () => 'basket', kindOf: () => ({ key: 'grocery', category: 'grocery' }) }, '../../shop-pictures': { ItemPicture: 'ItemPicture' },
+      '../../shop-ui': { itemPrice: i => String(i.priceAgorot) }, '../../merchant-starters': { missingStarters: () => [], StarterRail: 'StarterRail', StarterShelf: 'StarterShelf' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
       ...themeModules('../../'),
     });
+    // The form lives beside the screen (src/merchant-item-form.tsx): the same doubles, one folder up.
+    const form = ts.transpileModule(readFileSync(new URL('../src/merchant-item-form.tsx', import.meta.url), 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const formContext = { exports: {}, require: name => { const key = name.replace(/^\.\//, '../../'); assert.ok(key in modules, name); return modules[key]; } };
+    runInNewContext(form, formContext);
+    modules['../../merchant-item-form'] = formContext.exports;
     const Catalogue = load('merchant/catalogue');
     const catalogueState = [];
     return () => { slots = catalogueState; cursor = 0; return Catalogue(); };
@@ -376,7 +384,7 @@ for (const [input, expected] of [
       slots = formState; cursor = 0;
       return form.type(form.props);
     };
-    button(renderCatalogue(), c.edit).onPress();
+    find(renderCatalogue(), node => node.type === 'Press' && node.props.accessibilityLabel?.startsWith(`${c.edit} `)).props.onPress();
     find(renderItemForm(), node => node.type === 'Field' && node.props.label === c.merchantNameEn).props.onChangeText('Typed name');
     items = [{ ...item, nameEn: 'Refreshed name', available: false }];
     await button(renderItemForm(), c.save).onPress();
@@ -395,6 +403,7 @@ for (const [input, expected] of [
       const search = tree => find(tree, node => node.type === 'Field' && node.props.label === c.merchantSearchItems);
       const filters = tree => find(tree, node => node.type === 'FilterChips' && node.props.label === c.merchantCatalogue);
       const empty = tree => find(tree, node => node.type === 'Empty')?.props.title;
+      const shelf = tree => find(tree, node => node.type === 'StarterShelf');
       search(render()).props.onChangeText('unmatched');
       items = four.slice(0, 3);
       let tree = render();
@@ -415,12 +424,13 @@ for (const [input, expected] of [
       assert.equal(empty(tree), c.merchantNoMatchingItems);
       items = [];
       tree = render();
-      assert.equal(empty(tree), c.merchantNoItems);
+      assert.equal(empty(tree), undefined);
+      assert.ok(shelf(tree), 'an empty catalogue starts from the usual items, not from a blank page');
       assert.equal(spoken, '');
       assert.equal(filters(tree).props.value, 'out');
       filters(tree).props.onChange('all');
       tree = render();
-      assert.equal(empty(tree), c.merchantNoItems);
+      assert.ok(shelf(tree));
       assert.equal(filters(tree), undefined);
 
       items = four.slice(0, 3);

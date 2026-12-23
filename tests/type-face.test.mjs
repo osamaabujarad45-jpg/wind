@@ -12,11 +12,12 @@ const walk = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
   e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);
 
 // Every file is shipped, embedded in native builds and loaded on the web under the same name.
-const app = read('app.json'), layout = read('src/app/_layout.tsx');
+const app = read('app.json'), html = read('public/index.html');
 for (const name of Object.values(face)) {
   assert.ok(existsSync(join(root, 'assets/fonts', `${name}.ttf`)), `${name}.ttf is in assets/fonts`);
   assert.ok(app.includes(`./assets/fonts/${name}.ttf`), `${name} is embedded by the expo-font plugin`);
-  assert.ok(layout.includes(`'${name}': require('../../assets/fonts/${name}.ttf')`), `${name} is loaded on the web`);
+  assert.ok(html.includes(`font-family: ${name}; src: url('/fonts/${name}.woff2') format('woff2'); font-display: swap;`));
+  assert.equal(readFileSync(join(root, 'public/fonts', name + '.woff2')).toString('ascii', 0, 4), 'wOF2');
 }
 
 // The iframe and WebView load these faces independently of the Expo app.

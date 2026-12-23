@@ -28,7 +28,7 @@ const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'ut
       setPickupCity: noop, setPickupChosen: noop, setPickupPoint: noop, setGpsPoint: noop,
       setPickupNote: value => { note = typeof value === 'function' ? value(note) : value; },
       setDropoffCity: noop, setDropoffChosen: noop, setDropoffPoint: noop, setDropoffNote: noop,
-      haptic: { tap: noop }, setSwapNotice: noop, setInvalid: noop, invalid: {}, fill: noop, c: {},
+      haptic: { tap: noop }, setSwapNotice: noop, setInvalid: noop, invalid: {}, fill: noop, isolate: text => text, c: {},
     };
     runInNewContext(code, ctx);
     ctx.handlers.adoptFix({ city: 'ramallah', point, accuracy: 9 });

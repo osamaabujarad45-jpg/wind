@@ -107,9 +107,10 @@ test('copy parity and screen wiring across merchant and customer store screens',
   }
 
   const catalogue = read('src/app/merchant/catalogue.tsx');
-  assert.match(catalogue, /resolveItemNames\(nameAr, nameEn\)/);
-  assert.match(catalogue, /sectionSuggestions\(existingSections, category, language\)/);
-  assert.match(catalogue, /title=\{c\.merchantSaveAndAdd\}/);
+  const itemForm = read('src/merchant-item-form.tsx');
+  assert.match(itemForm, /resolveItemNames\(nameAr, nameEn\)/);
+  assert.match(itemForm, /sectionSuggestions\(existingSections, kind\.category, language\)/);
+  assert.match(itemForm, /title=\{c\.merchantSaveAndAdd\}/);
   assert.match(catalogue, /filterCatalogueItems\(allItems \?\? \[\], query, stockFilter\)/);
 
   const settings = read('src/merchant-settings.tsx');
@@ -131,7 +132,7 @@ test('copy parity and screen wiring across merchant and customer store screens',
     'accept omits prepMinutes while /merchant is still loading so the server uses saved prep_minutes');
 
   const shopIndex = read('src/app/shop/index.tsx');
-  assert.match(shopIndex, /filterMerchants\(allMerchants \?\? \[\], category, query\)/);
+  assert.match(shopIndex, /filterMerchants\(all \?\? \[\], 'all', query\)\.filter\(shop => !kind \|\| kindOf\(shop\)\.key === kind\)/, 'the shared search, then the kind chosen by its picture');
 
   const shopStore = read('src/app/shop\/\[id\]\.tsx');
   assert.match(shopStore, /filterState\.forId === id \? filterState\.query : ''/, 'store search resets when route id changes');

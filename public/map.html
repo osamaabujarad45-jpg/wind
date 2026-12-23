@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-z/bWm6PEATRiV245YgW8wXnnTY8h8OZXrNNP2adJjws='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eTKiefwQPgPSM5xvED2YmhVux0LkM3+fKH5+tqGiQsQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -226,7 +226,7 @@ ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined
 
 const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
   driver: config.driver ?? null, road: null, approach: null, closed: [], focus: undefined, user: config.user ?? null,
-  insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null, tilt: !!config.tilt, tiltHidden: !!config.tiltHidden };
+  insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null, tilt: !!config.tilt, tiltHidden: !!config.tiltHidden, aerial: !!config.aerial };
 const pinning = () => state.mode === 'pin';
 const free = () => state.mode !== 'route';
 const minZoom = () => free() ? 7 : 0;
@@ -269,7 +269,7 @@ const map = new ml.Map({
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
   attributionControl: { compact: true },
   locale: { 'AttributionControl.ToggleAttribution': config.language === 'ar' ? 'مصادر الخريطة' : 'Map credits' },
-  dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 45, maxZoom: 18, minZoom: minZoom(), renderWorldCopies: false,
+  dragRotate: false, pitchWithRotate: false, touchPitch: false, maxPitch: 45, maxZoom: 19, minZoom: minZoom(), renderWorldCopies: false,
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 150,
 });
@@ -324,6 +324,7 @@ const retryTiles = () => {
   if (tiles.length && !failed) map.refreshTiles('openmaptiles', tiles);
 };
 map.on('error', e => {
+  if (e.sourceId === 'wind-aerial') { window.windAerialError?.(); return; }
   const c = e.tile?.tileID?.canonical;
   if (!c) return;
   window.windTileFailed = true;
@@ -339,6 +340,7 @@ const announceReady = () => {
   closeCredits();
 };
 map.on('sourcedata', e => {
+  if (e.sourceId === 'wind-aerial') { if (e.tile?.state === 'loaded') window.windAerialLoaded?.(); return; }
   if (e.source?.type !== 'vector' || !e.coord) return;
   if (e.tile?.state === 'loaded') {
     baseTileLoaded = window.windBaseTile = true;
@@ -393,6 +395,10 @@ window.wind = update => {
     if (newScene) enterScene();
     if ('tilt' in update) applyThreeD(false);
     applyMode();
+    if ('aerial' in update) {
+      if (update.aerial) { aerialBroken = false; aerialErrors = 0; aerialLoaded = false; }
+      applyAerial();
+    }
     if (refit_ && free()) {
       if ((pinning() && !pinDragged && state.center) || update.center) { padLater = padEasing = false; map.setPadding(freePadding()); pinAt(freePadding()); if (pinning() && !pinDragged && state.center) centerPin(state.center); }
       else if (held()) padLater = true;
@@ -442,6 +448,26 @@ function noEntry() {
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
   return el;
 }
+// Rendered vehicles (scripts/art): 36 headings in a 6 x 6 sheet, frame k = k x 10 degrees clockwise from the top of the map. The map
+// never turns, so a frame is a heading. Until the sheet is here, or if it never comes, the drawn marker turns instead.
+const SHEETS = { car: 'car', van: 'van', truck: 'truck', motorcycle: 'scooter' };
+const headingFrame = degrees => ((Math.round(degrees / 10) % 36) + 36) % 36;
+function faceDriver(el, degrees) {
+  const body = el.firstElementChild, frame = headingFrame(degrees);
+  if (!el.classList.contains('rendered')) body.style.transform = `rotate(${degrees}deg)`;
+  else if (el.dataset.frame !== String(frame)) { el.dataset.frame = frame; body.style.backgroundPosition = `${frame % 6 * 20}% ${Math.floor(frame / 6) * 20}%`; }
+}
+function dressDriver(el, vehicle, heading) {
+  const sheet = Object.hasOwn(SHEETS, vehicle ?? '') ? new Image() : null;
+  if (!sheet) return;
+  sheet.onload = () => {
+    const body = document.createElement('div');
+    body.style.cssText = `width:68px;height:68px;margin:-14px;background:url(${sheet.src}) 0 0 / 600% 600% no-repeat`;
+    el.replaceChildren(body); el.classList.add('rendered'); el.style.filter = '';
+    faceDriver(el, heading());
+  };
+  sheet.src = `/art/turn-${SHEETS[vehicle]}.webp`;
+}
 function driverIcon(withArrow) {
   const el = document.createElement('div');
   el.classList.add('driver-marker');
@@ -471,7 +497,7 @@ function drawPin() {
 drawPin();
 
 const stylePaint = new Map(), hiddenAtNight = new Map();
-const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard']);
+const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard', 'wind-aerial']);
 let buildingLayers = [], labelsDone = false;
 function restyle() {
   buildingLayers = [];
@@ -522,6 +548,7 @@ function setTheme(next) {
   restyle();
   for (const [id, color] of [['road-casing', M.routeCasing], ['road', M.route], ['approach-casing', M.routeCasing], ['approach', M.approach]]) if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', color);
   applyThreeD(false);
+  if (aerialActive) styleAerialOverlays();
   for (const stop of [startMarker, endMarker]) { const name = stop?.getElement().querySelector('.stop-label span'); if (name) landmarkWidths.unobserve(name); stop?.remove(); }
   startMarker = endMarker = undefined;
   if (!free()) drawStops();
@@ -564,6 +591,73 @@ function drawTilt() {
   tilt.setAttribute('aria-pressed', String(threeD));
 }
 tilt.onclick = () => { threeD = !threeD; applyThreeD(); };
+
+let aerialActive = false, aerialBroken = false, aerialLoaded = false, aerialErrors = 0;
+const aerialSaved = new Map();
+function styleAerialOverlays() {
+  const set = (id, property, value) => {
+    const key = `${id}\n${property}`;
+    if (!aerialSaved.has(key)) { try { aerialSaved.set(key, map.getPaintProperty(id, property)); } catch { return; } }
+    try { map.setPaintProperty(id, property, value); } catch {}
+  };
+  for (const layer of map.getStyle().layers) {
+    const { id, type } = layer;
+    if (OWN_LAYERS.has(id)) continue;
+    if (type === 'symbol') {
+      set(id, 'text-color', '#FFFFFF');
+      set(id, 'text-halo-color', '#1A1612');
+      set(id, 'text-halo-width', 2);
+    } else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
+      const casing = /casing/.test(id);
+      set(id, 'line-opacity', casing ? 0.55 : 0.72);
+    }
+  }
+}
+function restoreAerialOverlays() {
+  for (const [key, value] of aerialSaved) {
+    const cut = key.indexOf('\n');
+    try { map.setPaintProperty(key.slice(0, cut), key.slice(cut + 1), value); } catch {}
+  }
+  aerialSaved.clear();
+}
+function applyAerial() {
+  const want = !!state.aerial && pinning() && !aerialBroken && !webglLost && !failed;
+  if (want === aerialActive) return;
+  aerialActive = want;
+  if (want) {
+    if (!map.getSource('wind-aerial')) {
+      map.addSource('wind-aerial', {
+        type: 'raster',
+        tiles: [`${location.origin}/api/map/aerial/{z}/{x}/{y}.jpg`],
+        tileSize: 256,
+        minzoom: 15,
+        maxzoom: 19,
+        attribution: 'GeoMOLG 2024',
+      });
+    }
+    if (!map.getLayer('wind-aerial')) {
+      const before = map.getStyle().layers.find(l => (l.type === 'line' && /^(road|tunnel|bridge)_/.test(l.id)) || l.type === 'symbol')?.id;
+      map.addLayer({ id: 'wind-aerial', type: 'raster', source: 'wind-aerial', minzoom: 15, paint: { 'raster-opacity': 0.92, 'raster-fade-duration': 150 } }, before);
+    }
+    styleAerialOverlays();
+  } else {
+    if (map.getLayer('wind-aerial')) map.removeLayer('wind-aerial');
+    if (map.getSource('wind-aerial')) map.removeSource('wind-aerial');
+    restoreAerialOverlays();
+    restyle();
+  }
+}
+window.windAerialLoaded = () => { aerialLoaded = true; aerialErrors = 0; };
+window.windAerialError = () => {
+  if (!aerialActive) return;
+  aerialErrors += 1;
+  if (!aerialLoaded || aerialErrors >= 3) {
+    aerialBroken = true;
+    applyAerial();
+    send({ type: 'aerial-fallback' });
+  }
+};
+window.windApplyAerial = applyAerial;
 
 let startMarker, endMarker;
 const landmarkWidths = new ResizeObserver(entries => {
@@ -628,6 +722,7 @@ function applyMode() {
     drawStops();
     refit(still() ? 0 : 500);
   }
+  if (typeof window !== 'undefined') window.windApplyAerial?.();
 }
 
 map.once('style.load', () => {
@@ -635,6 +730,7 @@ map.once('style.load', () => {
   send({ type: 'drawing' });
   restyle();
   applyThreeD(false);
+  applyAerial();
   map.addSource('road', { type: 'geojson', data: empty });
   map.addLayer({ id: 'road-casing', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.routeCasing, 'line-width': 8 } });
   map.addLayer({ id: 'road', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.route, 'line-width': 4.5 } });
@@ -790,6 +886,17 @@ function carImage() {
     return g.getImageData(0, 0, size, size);
   } catch { return null; }
 }
+let nearSheet;
+function dressCars() { // the first nearby car brings the rendered sheet
+  if (!nearSheet) { nearSheet = new Image(); nearSheet.onload = dressCars; nearSheet.src = '/art/turn-car-near.webp'; }
+  if (!nearSheet.complete || !nearSheet.naturalWidth || !map.getLayer('cars') || map.hasImage('near-0')) return;
+  const size = nearSheet.naturalWidth / 6, canvas = document.createElement('canvas'), g = canvas.getContext('2d', { willReadFrequently: true });
+  canvas.width = canvas.height = nearSheet.naturalWidth;
+  g.drawImage(nearSheet, 0, 0);
+  for (let k = 0; k < 36; k++) map.addImage(`near-${k}`, g.getImageData(k % 6 * size, Math.floor(k / 6) * size, size, size), { pixelRatio: 2 });
+  map.setLayoutProperty('cars', 'icon-image', ['concat', 'near-', ['to-string', ['get', 'frame']]]);
+  map.setLayoutProperty('cars', 'icon-rotate', 0);
+}
 function drawCars() {
   const source = map.getSource('cars');
   if (!source) return;
@@ -797,7 +904,8 @@ function drawCars() {
   const key = cars.map(car => `${car.latitude},${car.longitude}`).join('|');
   if (key === drawnCars) return;
   drawnCars = key;
-  source.setData({ type: 'FeatureCollection', features: cars.map((car, i) => ({ type: 'Feature', properties: { rotation: (i * 67) % 360 },
+  if (cars.length) dressCars();
+  source.setData({ type: 'FeatureCollection', features: cars.map((car, i) => ({ type: 'Feature', properties: { rotation: (i * 67) % 360, frame: headingFrame((i * 67) % 360) },
     geometry: { type: 'Point', coordinates: [car.longitude, car.latitude] } })) });
 }
 function drawUser() {
@@ -825,7 +933,7 @@ function drawDriver() {
   const target = driver ? (!state.stale && approachLine ? onRoad(driver, approachLine) : { latitude: driver.latitude, longitude: driver.longitude }) : null;
   const stop = !state.follow && (state.focus === 'pickup' ? state.pickup : state.focus === 'dropoff' ? state.dropoff : null);
   const frameKey = JSON.stringify([state.follow, state.focus, stop?.latitude, stop?.longitude, state.insets, labelTop(), mapEl.clientWidth, mapEl.clientHeight]);
-  const key = driver ? `${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
+  const key = driver ? `${driver.vehicle ?? ''},${driver.latitude},${driver.longitude},${target.latitude},${target.longitude},${driver.heading},${driver.accuracy},${frameKey}` : '';
   if (key === drawnDriver) return;
   drawnDriver = key;
   const source = map.getSource('accuracy');
@@ -839,11 +947,13 @@ function drawDriver() {
   const from = shown;
   const moving = from && Math.abs(from.latitude - target.latitude) + Math.abs(from.longitude - target.longitude) > 0.0001;
   const rotation = driver.heading ?? (moving ? bearing(from, target) : null);
-  if (!marker || arrow !== (rotation !== null)) {
+  const look = `${rotation !== null}${driver.vehicle ?? ''}`;
+  if (!marker || arrow !== look) {
     marker?.remove();
-    marker = new ml.Marker({ element: driverIcon(rotation !== null), rotationAlignment: 'map' })
-      .setLngLat([(from ?? target).longitude, (from ?? target).latitude]).addTo(map);
-    arrow = rotation !== null; turned = undefined;
+    const icon = driverIcon(rotation !== null);
+    marker = new ml.Marker({ element: icon }).setLngLat([(from ?? target).longitude, (from ?? target).latitude]).addTo(map);
+    if (rotation !== null) dressDriver(icon, driver.vehicle, () => turned ?? rotation);
+    arrow = look; turned = undefined;
   }
   const turnFrom = turned ?? rotation;
   const snap = !!from && farJump(from, target);
@@ -875,7 +985,7 @@ function drawDriver() {
     const k = instant || span === 0 ? 1 : (t - start) / span;
     const p = ease(origin, target, k);
     marker?.setLngLat([p.longitude, p.latitude]);
-    if (rotation !== null) marker?.setRotation(turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
+    if (rotation !== null && marker) faceDriver(marker.getElement(), turned = turn(turnFrom, rotation, instant ? 1 : (t - start) / 500));
     shown = p;
     if (approachLine && !state.stale && (k >= 1 || t - lineAt > 100)) {
       lineAt = t;

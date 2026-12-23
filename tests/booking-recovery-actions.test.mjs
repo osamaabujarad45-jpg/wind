@@ -58,6 +58,7 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
   let post = async () => ({ id: 42 });
   let cachedPlaces = null;
   const context = {
+    takeFormDraft: async () => null, readBookingDraft: () => null, servicesNow: () => ['ride', 'parcel'],
     readBooking, newBooking, pendingOutcome, orderRequest, clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
     scopeIncomplete: false, routeChosen: true, scheduledFor: null, sameDayOpen: true, sameDayAllowed: true,
     sharedSeats: false, price: 22, declaredScope: null, askCaptainOffline: false, applied: null, smart: null,

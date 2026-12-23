@@ -48,6 +48,13 @@ try {
   current = await advance(driver.token, current, { code: order.handoverCode });
   assert.equal(current.status, 'completed');
   assert.equal(current.ride, undefined);
+  // A cancelled ride owes nothing: the commission set at acceptance goes with it.
+  const dropped = await call('/orders', { token: customer.token, body: { service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus', option: '1', shared: false, contact: '0599800001', detail: '', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
+  await call(`/jobs/${dropped.id}/accept`, { token: driver.token, body: {} });
+  const commission = () => db.prepare('SELECT commission FROM orders WHERE id = ?').get(dropped.id).commission;
+  assert.notEqual(commission(), null);
+  assert.equal((await call(`/orders/${dropped.id}/cancel`, { token: customer.token, body: {} })).status, 'cancelled');
+  assert.equal(commission(), null);
   assert.equal(db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('ride_lifecycle','ride_boarding_attempts')").get().n, 0, 'no ride lifecycle tables are invented on SQLite');
   console.log('WP11 ride-lifecycle-sqlite: 409 WP11 gates and legacy advance flow unchanged passed');
 } finally { db.close(); await api.stop(); }

@@ -66,6 +66,8 @@ function harness(opts = {}) {
     'src/session.tsx': { useSession: () => ({ me: { user: { id: opts.userId ?? userId, name: 'Layla Haddad' }, settings: {}, capabilities: { enabledServices: enabled }, ...(profiles && { accountProfile: 'personal' }) }, language: 'en', finishOnboarding: () => { continued++; },
       setLanguage: language => languages.push(language) }) },
     'src/install-link.tsx': { InstallLink: 'InstallLink' },
+    'src/art.tsx': { Art: 'Art' },
+    'src/art-scene.tsx': { ArtScene: 'ArtScene', DoneArt: 'DoneArt' },
     'src/storage.ts': { storage: {
       get: async key => { if (readGate && key.startsWith('wind.homePlaces.')) await readGate; return saved.get(key) ?? null; },
       set: async (key, value) => { if (writeGate) await writeGate; if (key.startsWith('wind.homePlaces.')) writes++; saved.set(key, value); },
@@ -78,9 +80,10 @@ function harness(opts = {}) {
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
+      lineArt: { ride: 'car', send: 'parcel', shop: 'basket' },
       Banner: ({ text, action, onAction }) => element('Banner', { text, action, onAction }),
       LiveStrip: 'LiveStrip',
-      ServiceTabs: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
+      ServiceTiles: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
         children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, 'aria-checked': item.line === value, onPress: () => onChange(item.line) })) }),
       SearchPill: ({ label, accessibilityLabel, onPress }) => element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) }),
       MapChip: ({ label, accessibilityLabel, onPress, leading }) => onPress
@@ -378,7 +381,8 @@ test('Nearby places explains its loading, empty and failed states', () => {
   const source = readFileSync(new URL('../src/app/(customer)/index.tsx', import.meta.url), 'utf8');
   assert.match(source, /nearbyPlaces\.error && err\(nearbyPlaces\.error\)/);
   assert.match(source, /!nearbyPlaces\.data && \(nearbyPlaces\.error \? <Loading failed onRetry=\{nearbyPlaces\.reload\} \/> : <SkeletonList/);
-  assert.match(source, /nearbyPlaces\.data\?\.hits\.length === 0/);
+  assert.match(source, /const bookable = nearbyPlaces\.data\?\.hits\.filter\(hit => servedCity\(hit\)\)/, 'only places that can be booked are listed');
+  assert.match(source, /\{bookable\?\.length === 0/);
   assert.match(source, /Promise\.all\(\[reload\(\), reloadPlaces\(\), nearbyPlaces\.reload\(\)\]\)/);
   assert.match(source, /placePhone\(hit\)/);
   assert.match(source, /placeWebsite\(hit\)/);
@@ -397,16 +401,16 @@ test('An order-ID shortcut restores only this account’s usable Shop delivery',
 
 test('The kit gives Home the semantics this harness draws it with', () => {
   const source = readFileSync(new URL('../src/wind-kit.tsx', import.meta.url), 'utf8');
-  const tabs = source.slice(source.indexOf('export function ServiceTabs'), source.indexOf('export function SearchPill'));
-  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(groupLabel\)\}/, 'ServiceTabs is a named radio group');
+  const tabs = source.slice(source.indexOf('export function ServiceTiles'), source.indexOf('export function SearchPill'));
+  assert.match(tabs, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(groupLabel\)\}/, 'ServiceTiles is a named radio group');
   assert.match(tabs, /accessibilityRole="radio" accessibilityLabel=\{aloud\(label\)\} accessibilityState=\{\{ checked: on \}\}/, 'each line is a radio named by its label');
   assert.match(tabs, /onPress=\{\(\) => onChange\(line\)\}/);
   assert.match(tabs, /aria-checked=\{on\}/, 'react-native-web reads the checked state from aria-checked');
-  assert.match(tabs, /large \? styles\.tabLarge : styles\.tabEqual/, 'equal or word-sized tabs, never both (native flex: 1 overrides flexBasis auto)');
-  assert.doesNotMatch(source.slice(source.indexOf('  tab: {'), source.indexOf('  tabEqual:')), /flex: 1/, 'the shared tab style has no flex: 1');
+  assert.match(tabs, /large \? styles\.serviceLarge : styles\.serviceEqual/, 'equal or word-sized tiles, never both (native flex: 1 overrides flexBasis auto)');
+  assert.doesNotMatch(source.slice(source.indexOf('  service: {'), source.indexOf('  serviceEqual:')), /flex: 1/, 'the shared tile styles have no flex: 1');
   const pill = source.slice(source.indexOf('export function SearchPill'), source.indexOf('export function StateMark'));
   assert.match(pill, /<Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'the search pill is named by its question, or by its spoken form');
-  const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTabs'));
+  const chip = source.slice(source.indexOf('export function MapChip'), source.indexOf('export function ServiceTiles'));
   assert.match(chip, /\? <Press onPress=\{onPress\} accessibilityLabel=\{accessibilityLabel \?\? label\}/, 'a pressable MapChip is named by its label');
   assert.match(chip, /: <View accessible=\{!!accessibilityLabel\}[^>]*accessibilityLabel=\{aloud\(accessibilityLabel\)\}>/, 'a MapChip without an action is not a control and speaks only a given label');
   const profile = source.slice(source.indexOf('export function ProfileChip'), source.indexOf('const useStyles'));

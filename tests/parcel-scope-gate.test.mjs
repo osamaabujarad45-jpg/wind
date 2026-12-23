@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { copy } from '../src/copy.ts';
 import { defaultSettings, parseEnabledServices, settingVisible } from '../src/model.ts';
 import { isExplanation } from '../scripts/design-check.mjs';
-import { colors } from '../src/theme.ts';
+import { colors, radius } from '../src/theme.ts';
 import { themeContextMock } from './theme-mock.mjs';
 import { apiCaller } from './support/api.mjs';
 
@@ -61,9 +61,11 @@ function renderWelcome({ language = 'en', me = null, publicEnabledServices = nul
         '../../assets/welcome-hills.jpg': 1,
         '../session': { useSession: () => ({ finishOnboarding: () => {}, language, setLanguage: () => {}, me, publicEnabledServices }) },
         '../install-link': { InstallLink: 'InstallLink' },
+        '../art': { Art: 'Art' }, '../wind-kit': { lineArt: { ride: 'car', send: 'parcel', shop: 'bag' } },
+        '../motion': { __esModule: true, default: { View: 'View' }, FadeInDown: {}, useReducedMotion: () => true },
         '../ui': { ...ui, iconSize: { md: 18 }, useCopy: () => ({ c: copy[language] }) },
         '../theme-context': themeContextMock('day'),
-        '../theme': { colors },
+        '../theme': { colors, radius },
       };
       assert.ok(name in modules, `welcome.tsx missing stub ${name}`);
       return modules[name];

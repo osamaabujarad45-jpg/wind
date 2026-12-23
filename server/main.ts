@@ -7,6 +7,7 @@ import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
+import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { versionedCommand } from './domain/commands.ts';
@@ -35,6 +36,7 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
+import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
@@ -48,6 +50,8 @@ import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof
 import { registerRoutingStatusRoutes } from './domain/routing-status.ts';
 import { createGoogleRoutes, registerGoogleRouteRoutes } from './domain/google-routing.ts';
 import { registerPlaceSearchRoutes } from './domain/place-search.ts';
+import { createPostcodeService, registerPostcodeRoutes } from './domain/postcode.ts';
+import { createAerialTileHandler } from './domain/aerial.ts';
 import { forgetDriver, registerNearbyRoutes, sawDriver } from './domain/nearby.ts';
 import { areaName, registerPlaceIndexRoutes, streetName } from './domain/place-index.ts';
 import { registerPlaceLinkRoutes } from './domain/place-link.ts';
@@ -166,6 +170,7 @@ function mapPage(file: string) {
   } finally { closeSync(fd); }
 }
 
+let webChunks: WebChunks | undefined;
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
 function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http').ServerResponse) {
@@ -198,6 +203,10 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const cacheControl = extension === '.html' || extension === '.webmanifest' || file === resolve(webRoot, 'sw.js')
     ? 'no-cache' : 'public, max-age=604800, immutable';
   if (map) res.setHeader('X-Frame-Options', 'SAMEORIGIN'); // the web app shows this page in an iframe; a 304 must say so too
+  // Only the app's own page names its scripts ahead of time; the language is part of the answer, so caches keep both.
+  const link = file === resolve(webRoot, 'index.html') ? preloadLink(webChunks ??= webChunksIn(webRoot), pathname, String(req.headers['accept-language'] ?? '')) : undefined;
+  const vary = link ? 'Accept-Encoding, Accept-Language' : 'Accept-Encoding';
+  if (link) res.setHeader('Link', link);
   const etag = map?.etag;
   const since = req.headers['if-modified-since'];
   // map.html is judged by its bytes only: a release or rollback can leave its timestamp equal or older.
@@ -205,7 +214,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     ? req.headers['if-none-match'] !== undefined && String(req.headers['if-none-match']).split(',').some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.replace(/^W\//, ''))
     : since && Date.parse(String(since)) >= Math.floor(modified.getTime() / 1000) * 1000;
   if (matches) {
-    res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: 'Accept-Encoding', ...(etag && { ETag: etag }) }).end();
+    res.writeHead(304, { 'Cache-Control': cacheControl, 'Last-Modified': modified.toUTCString(), Vary: vary, ...(etag && { ETag: etag }) }).end();
     return true;
   }
   const mapMetaCsp = map
@@ -220,7 +229,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
     'Cache-Control': cacheControl,
     ...(etag && { ETag: etag }),
     'Last-Modified': modified.toUTCString(),
-    'Vary': 'Accept-Encoding', // always: a shared cache must not hand a brotli body to a client that cannot read it
+    'Vary': vary, // always: a shared cache must not hand a brotli body to a client that cannot read it
     ...(useBrotli ? { 'Content-Encoding': 'br' } : {}),
   });
   if (useBrotli) compressed(file, etag ?? mtimeMs, map?.bytes).then(body => res.end(body), () => res.destroy());
@@ -1059,6 +1068,7 @@ registerEligibilityRoutes(route, eligibility, async (order, action, actorId, off
     const row = await one('SELECT * FROM orders WHERE id = ?', order.id);
     if (row?.service === 'shop') await shop.afterFinish(row, 'returned', actorId, {}, officeLeg);
     else if (row) await shippingTripPay(row, 'returned', actorId, officeLeg);
+    if (row) await settleReturnCash(row, actorId, true); // whoever carried it, the captain still holds a sender-paid fare
     await postOrderJournals(order.id);
   }
   await queuePush([order.driver_id], 'decided', order.id);
@@ -2112,6 +2122,7 @@ const placeCodeSharesExist = async () => persistence.backend === 'postgres'
 // Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
 async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
   if (await shopTables(persistence)) {
+    await deleteShopMedia(persistence, userId);
     // Customers keep the shop's name on their past orders. Its phone and licence go, and shopOwnerActive() hides it everywhere else.
     await run("UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE owner_user_id = ?", Date.now(), userId);
     // Each order copied the shop's phone as its pickup contact. Empty, not NULL: NULL falls back to the customer's own number.
@@ -2785,7 +2796,7 @@ async function profilePushTarget(userId: number, sessionHash: string | null, kin
   // Preserve urgency from the source event kind even when cross-profile privacy rewrites target.kind.
   const urgent = isUrgentPushKind(kind);
   const full = { kind, order: orderId, url, urgent };
-  if (!accountModes) return full;
+  if (!accountModes) return await livePushSession(userId, sessionHash) ? full : null; // an expired sign-in receives nothing
   const neutral = (quietKind: string) => ({ kind: quietKind, order: 0, url: '/profiles', urgent });
   const session = await livePushSession(userId, sessionHash);
   if (!session) return null;
@@ -3118,26 +3129,24 @@ route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   if (key.length !== 65 || key[0] !== 4 || auth.length !== 16) fail(400, 'invalid_input');
   try { createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(key.subarray(1, 33)), y: b64url(key.subarray(33)) }, format: 'jwk' }); }
   catch { fail(400, 'invalid_input'); } // a point off the curve would fail on every send
-  const bind = persistence.backend === 'sqlite';
-  const subscribe = async () => {
-    if (bind && !await authenticate(req, false)) fail(401, 'unauthorized');
+  return emailTransaction(async () => {
+    // The account before its session, the order a password change takes them in; then the sign-in is read again under that lock.
+    if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR SHARE', user.id);
+    if (!await authenticate(req, false)) fail(401, 'unauthorized');
     // The updated client records local ownership before asking for session-specific alerts. Older tabs
     // may keep their opt-in and receive neutral alerts without asserting a browser credential.
-    const sessionHash = bind && body.bindSession === true ? sha(bearer(req)!) : null;
-    await run(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, lang, created_at${bind ? ', auth_session_hash' : ''})
-      VALUES (?, ?, ?, ?, ?, ?${bind ? ', ?' : ''})
+    const sessionHash = body.bindSession === true ? sha(bearer(req)!) : null;
+    await run(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, lang, created_at, auth_session_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang,
-      created_at = excluded.created_at${bind ? ', auth_session_hash = excluded.auth_session_hash' : ''}`,
-    endpoint, user.id, b64url(key), b64url(auth), body.lang === 'en' ? 'en' : 'ar', Date.now(), ...(bind ? [sessionHash] : []));
+      created_at = excluded.created_at, auth_session_hash = excluded.auth_session_hash`,
+    endpoint, user.id, b64url(key), b64url(auth), body.lang === 'en' ? 'en' : 'ar', Date.now(), sessionHash);
     await run('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint NOT IN (SELECT endpoint FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT 5)', user.id, user.id);
     return { ok: true };
-  };
-  return bind ? emailTransaction(subscribe) : subscribe();
+  });
 });
 route('POST', '/api/push/unsubscribe', async ({ user, body, req }) => {
-  const bind = persistence.backend === 'sqlite';
-  await run(`DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?${bind ? ' AND (auth_session_hash IS NULL OR auth_session_hash = ?)' : ''}`,
-    String(body.endpoint ?? ''), user.id, ...(bind ? [sha(bearer(req)!)] : []));
+  await run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ? AND (auth_session_hash IS NULL OR auth_session_hash = ?)',
+    String(body.endpoint ?? ''), user.id, sha(bearer(req)!));
   return { ok: true };
 });
 
@@ -3872,7 +3881,7 @@ async function cancelBeforePickup(id: number, reviewReason: PickupReview['reason
   if (!cancellable.includes(row.status)) fail(409, 'cannot_cancel');
   // On PostgreSQL the active GPS trigger can delete the validated fix when the order leaves the active set.
   if (row.status !== 'searching') await pickupPay(row, actorId, reviewReason);
-  if (!(await run("UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
+  if (!(await run("UPDATE orders SET status = 'cancelled', commission = NULL, updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
   await dispatch.cancelForOrder(id);
   return true;
 }
@@ -4706,7 +4715,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
-  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, identityKey,
+  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
 const shop = registerShop(route, shopDeps);
@@ -4860,7 +4869,7 @@ async function reportException(user: User, id: number, body: Row) {
     // Nothing was collected, so there is nothing to hold or return: the pickup fails and the sender is told why.
     await persistence.savepoint(async () => {
       await pickupPay(r, user.id, body.reason);
-      (await run("UPDATE orders SET status = 'cancelled', exception_reason = ?, exception_detail = ?, updated_at = ? WHERE id = ?", body.reason, refusal ? body.detail : null, now, r.id));
+      (await run("UPDATE orders SET status = 'cancelled', commission = NULL, exception_reason = ?, exception_detail = ?, updated_at = ? WHERE id = ?", body.reason, refusal ? body.detail : null, now, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PICKUP_FAILED', ?, ?)`,
         user.id, r.id, JSON.stringify({ reason: body.reason, ...(refusal && { detail: body.detail }), note: text(body.note, 200, false) }), now));
     });
@@ -5432,8 +5441,14 @@ route('GET', '/api/route', async ({ user, query }) => {
   return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
 });
 
-// Map search (real OpenStreetMap places, server/domain/place-search.ts).
-registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined);
+// Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).
+const postcodeService = createPostcodeService({ baseUrl: process.env.POSTCODE_URL || undefined });
+const aerialTiles = createAerialTileHandler({
+  baseUrl: process.env.AERIAL_URL || undefined,
+  limitIp: req => readRateLimit(identityKey('map-aerial', clientAddress(req)), 600, 10 * 60_000),
+});
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
+registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
   available: async (driverId, service, vehicle) => {
     const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
@@ -6118,7 +6133,7 @@ const editUser: Handler = async ({ user, params, body }) => {
         // ponytail: trip so far = half the booked fare; measured distance comes with the active GPS route.
         if (persistence.backend === 'postgres' && await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
           VALUES (?, ?, ?, 'ride', ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING`, o.id, target.id, user.id, o.status,
-          Math.floor(Math.round((Number(o.price) - Number(o.discount ?? 0)) * 100) / 2), now, twoWorkingDays(now));
+          Math.floor(fareCents(o) / 2), now, twoWorkingDays(now)); // a promo is Wind's cost, never the captain's
         await run("UPDATE orders SET status = 'cancelled', commission = NULL, return_code = NULL, updated_at = ? WHERE id = ?", now, o.id);
         await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', ?, ?)",
           user.id, o.id, JSON.stringify({ reason: 'courier_block' }), now);
@@ -6501,13 +6516,13 @@ function boundedJsonObject(value: unknown): value is Row {
   return true;
 }
 
-async function readBody(req: IncomingMessage): Promise<Row> {
+async function readBody(req: IncomingMessage, limitBytes = 20_000): Promise<Row> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytes += buffer.length;
-    if (bytes > 20_000) fail(413, 'too_large');
+    if (bytes > limitBytes) fail(413, 'too_large');
     chunks.push(buffer);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
@@ -6588,6 +6603,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   let status = 200, payload: unknown;
   const correlationId = randomUUID();
   try {
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
+      await serveMedia(persistence, url.pathname, req, res);
+      return;
+    }
     await persistence.scope(async () => {
     if (draining) fail(503, 'unavailable');
     if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
@@ -6605,14 +6624,18 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       return;
     }
     if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
+    if (req.method === 'GET' && await aerialTiles.handle(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
     const hasBody = req.method === 'POST' || req.method === 'PATCH';
+    const rawMediaUpload = req.method === 'POST' && url.pathname === '/api/merchant/photos';
     let user = !match.isPublic ? (await authenticate(req)) ?? fail(401, 'unauthorized') : null;
     // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
     const perAddress = publicAuthLimits[url.pathname];
     if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
-    const body = hasBody ? await readBody(req) : {};
+    // Photo uploads are the sole raw-byte API. The media domain applies its own 700 KB stream cap and image parser.
+    const body: Row = rawMediaUpload ? await shop.readPhoto(user!, req)
+      : hasBody ? await readBody(req, url.pathname === '/api/merchant/items/batch' ? 128 * 1024 : undefined) : {};
     if (hasBody) {
       user = await authenticate(req); // a slow body cannot retain authority revoked while it was uploading
       if (!match.isPublic && !user) fail(401, 'unauthorized');
@@ -6797,6 +6820,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     if (res.headersSent) return;
   } catch (error) {
 
+    if (!req.complete && url.pathname === '/api/merchant/photos') res.setHeader('Connection', 'close');
     status = error instanceof HttpError ? error.status : databaseUnavailable(error) ? 503 : 500;
     const code = error instanceof HttpError ? error.message : 'server_error';
     payload = { error: code };

@@ -4,12 +4,14 @@
 import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSession } from '../session';
 import { InstallLink } from '../install-link';
-import { Button, iconSize, Logo, Press, Row, Txt, useCopy, type IconName } from '../ui';
+import { Art } from '../art';
+import Animated, { FadeInDown, useReducedMotion } from '../motion';
+import { Button, Logo, Press, Row, Txt, useCopy } from '../ui';
+import { lineArt } from '../wind-kit';
 import { themedStyles, useTheme } from '../theme-context';
-import { colors } from '../theme';
+import { colors, radius, type Line } from '../theme';
 
 const HERO = require('../../assets/welcome-hills.jpg');
 const HERO_RATIO = 460 / 390; // the illustration's artboard; the image is sized explicitly (on web an absoluteFill image kept its 1170 px pixel size)
@@ -20,15 +22,16 @@ export default function Welcome() {
   const styles = useStyles();
   const { width, height } = useWindowDimensions();
   const { finishOnboarding, language, setLanguage, me, publicEnabledServices } = useSession();
-  const { c } = useCopy();
+  const { c, rtl } = useCopy();
+  const reduced = useReducedMotion();
   const column = Math.min(width, 640);
   // Cap the hero by the viewport too, so a landscape or short window keeps the Start button in reach without scrolling.
   const hero = Math.min(Math.round(column * HERO_RATIO), Math.round(height * 0.52));
   const known = me?.capabilities?.enabledServices ?? publicEnabledServices;
-  const lines: { icon: IconName; label: string }[] = !known ? [] : [
-    ...(known.includes('ride') ? [{ icon: 'car-outline' as const, label: c.personalRide }] : []),
-    ...(known.includes('parcel') || known.includes('freight') ? [{ icon: 'cube-outline' as const, label: c.personalSend }] : []),
-    ...(known.includes('shop') ? [{ icon: 'bag-handle-outline' as const, label: c.personalShop }] : []),
+  const lines: { line: Line; label: string }[] = !known ? [] : [
+    ...(known.includes('ride') ? [{ line: 'ride' as const, label: c.personalRide }] : []),
+    ...(known.includes('parcel') || known.includes('freight') ? [{ line: 'send' as const, label: c.personalSend }] : []),
+    ...(known.includes('shop') ? [{ line: 'shop' as const, label: c.personalShop }] : []),
   ];
   const body = !known?.length ? c.welcomeBodyNeutral
     : known.every(s => s === 'parcel' || s === 'freight') ? c.welcomeBodyParcel
@@ -58,11 +61,11 @@ export default function Welcome() {
       <SafeAreaView edges={['bottom']} style={[styles.sheet, { width: column }]}>
         <Txt variant="h1" header>{c.welcomeTitle}</Txt>
         <Txt style={{ color: palette.secondary }}>{body}</Txt>
-        {lines.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap' }}>
-          {lines.map(line => <Row key={line.icon} gap={6} style={styles.line}>
-            <Ionicons name={line.icon} size={iconSize.md} color={palette.clayInk} />
-            <Txt variant="label">{line.label}</Txt>
-          </Row>)}
+        {lines.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', alignItems: 'stretch' }}>
+          {lines.map(({ line, label }, i) => <Animated.View key={line} entering={reduced ? undefined : FadeInDown.duration(360).delay(120 + i * 90)} style={styles.line}>
+            <Art name={lineArt[line]} size={height < 700 ? 56 : 76} rtl={rtl} />
+            <Txt variant="label" center>{label}</Txt>
+          </Animated.View>)}
         </Row>}
         <View style={{ gap: 8, marginTop: 4 }}>
           <Button title={c.welcomeStart} onPress={finishOnboarding} />
@@ -79,5 +82,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(245,239,229,0.45)' },
   sheet: { flexGrow: 1, alignSelf: 'center', marginTop: -36, backgroundColor: palette.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28,
     paddingHorizontal: 24, paddingTop: 28, paddingBottom: 20, gap: 14 },
-  line: { alignItems: 'center', minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+  line: { flexGrow: 1, flexBasis: 88, alignItems: 'center', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6, borderRadius: radius.xl, backgroundColor: palette.card },
 }));

@@ -19,7 +19,7 @@ try {
   const me = await call('/me', { token: customer.token });
   assert.deepEqual(me.capabilities.enabledServices, ['parcel'], 'no shop tile');
   assert.equal(me.settings.driverCashCap, defaultSettings.driverCashCap, 'the cap keeps its parcel default');
-  for (const [path, body] of [['/shop/merchants'], ['/merchant/apply', { name: 'X', category: 'grocery' }],
+  for (const [path, body] of [['/shop/merchants'], ['/shop/search?q=abc'], ['/merchant/apply', { name: 'X', category: 'grocery' }],
     ['/orders', { service: 'shop', merchantId: 1, lines: [{ itemId: 1, qtyMilli: 1000, policy: 'remove' }] }]])
     assert.equal((await call(path, { token: customer.token, body, expect: 409 })).error, 'service_unavailable', path);
   assert.equal((await call('/price', { token: customer.token, body: { service: 'shop', pickupCity: 'tulkarm', dropoffCity: 'tulkarm', option: 'shop' }, expect: 400 })).error, 'invalid_service');

@@ -821,6 +821,7 @@ export function runSheet<T extends Pick<Order, 'id' | 'status' | 'pickupCity' | 
 
 // ---- Shop delivery (SRS §7, DLV/MER). Money is integer agorot end to end (PAY-01). ----
 export type ShopCategory = 'grocery' | 'bakery' | 'goods' | 'restaurant';
+export type ShopKindKey = import('./shop-kinds').ShopKindKey;
 /** DLV-19: only these categories open; pharmacy, tobacco and age-restricted goods stay closed until an owner policy exists.
  *  Restaurants open for the pilot (owner, 23 Nov 2026: "someone needs a meal"): a cooked meal is a counted item like any other. */
 export const shopCategories: ShopCategory[] = ['restaurant', 'grocery', 'bakery', 'goods'];
@@ -843,9 +844,10 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
 export const goodsCapFor = (estimateAgorot: number, fraction: number) => Math.round(estimateAgorot * (1 + fraction));
-export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; variantGroups?: ItemVariantGroup[] };
+export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
 export type Merchant = {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
+  kind?: ShopKindKey; cover?: string;
   status: 'pending' | 'active' | 'paused'; pausedNew: boolean; open: boolean;
   minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number; prepMinutes: number;
   hours: { weekday: number; openMinute: number; closeMinute: number }[];

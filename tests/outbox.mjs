@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
+import { createECDH } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { freshPostgres,connect } from './pg-support.mjs';
 import { DurableWorker } from '../server/worker.ts';
@@ -41,6 +41,8 @@ if (process.argv[2]==='child') {
   };
   const customer=Number((await db.run("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599800001','Synthetic','','customer','active',?)",Date.now())).lastInsertRowid);
   const driver=Number((await db.run("INSERT INTO users(phone,name,password,role,status,vehicle,created_at) VALUES('0599800002','Synthetic','','driver','active','car',?)",Date.now())).lastInsertRowid);
+  // A push goes only to someone still signed in.
+  await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','synthetic-session',customer,Date.now(),Date.now());
   const endpoint='https://fcm.googleapis.com/synthetic-wp04';
   await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint,customer,'synthetic-key','synthetic-auth',Date.now());
   const drained=async(worker,maximum=1000)=>{let n=0;while(await worker.runOnce()){assert.ok(++n<maximum,'bounded drain');}return n;};
@@ -114,6 +116,47 @@ if (process.argv[2]==='child') {
       const done=await db.one('SELECT status,last_error FROM outbox WHERE event_id=?::uuid AND destination=?',row.event_id,row.destination);
       assert.equal(done.status,'delivered',`${kind} ended as ${done.status}/${done.last_error}; the worker allow-list must contain every kind the API enqueues`);
     }
+    // Two browsers of one person, one sign-in expired: only the live one hears about the order. A browser no sign-in is tied to hears nothing specific.
+    {
+      const old=Date.now()-400*86_400_000, bound='https://fcm.googleapis.com/synthetic-bound', stale='https://fcm.googleapis.com/synthetic-stale';
+      await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','expired-session',customer,old,old);
+      for (const [url,session] of [[bound,'synthetic-session'],[stale,'expired-session']])
+        await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES(?,?,?,?,?,?)',url,customer,'synthetic-key','synthetic-auth',Date.now(),session);
+      const got=new Map();
+      await notification(order);
+      await drained(new DurableWorker(db,{transport:async(subscription,message)=>{got.set(subscription.endpoint,JSON.parse(message));}}));
+      assert.deepEqual([...got.keys()].sort(),[endpoint,bound].sort(),'the expired browser is skipped while another device is signed in');
+      assert.deepEqual([got.get(bound).kind,got.get(bound).order,got.get(bound).url],['message',order,`/order/${order}`]);
+      assert.deepEqual([got.get(endpoint).kind,got.get(endpoint).order,got.get(endpoint).url],['account_update',0,'/']);
+      await db.run('DELETE FROM push_subscriptions WHERE endpoint IN (?,?)',bound,stale);
+    }
+    // The sign-in ends after the browser was chosen and before the send: the real sender looks once more and nothing leaves.
+    {
+      const browser=createECDH('prime256v1'), url='https://fcm.googleapis.com/synthetic-ended', realFetch=globalThis.fetch;
+      const p256dh=browser.generateKeys().toString('base64url'), auth=Buffer.alloc(16,7).toString('base64url');
+      await db.run('DELETE FROM push_subscriptions WHERE endpoint=?',endpoint);
+      const add=async session=>{
+        await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)',session,customer,Date.now(),Date.now());
+        await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES(?,?,?,?,?,?)',url,customer,p256dh,auth,Date.now(),session);
+      };
+      const sends=[];
+      globalThis.fetch=async target=>{sends.push(String(target));return new Response(null,{status:201});};
+      try {
+        await add('ending-session');
+        const live=await notification(order);
+        await drained(new DurableWorker(db,{baseBackoffMs:1}));
+        assert.deepEqual(sends,[url],'a live sign-in is sent to');
+        assert.equal((await db.one('SELECT status FROM outbox WHERE event_id=?::uuid AND destination=?',live.event_id,live.destination)).status,'delivered');
+        const late=await notification(order);
+        const ending=new DurableWorker(db,{baseBackoffMs:1}), send=ending.webPush.bind(ending);
+        ending.webPush=async(...args)=>{await db.run('DELETE FROM sessions WHERE token_hash=?','ending-session');return send(...args);};
+        await drained(ending);
+        assert.deepEqual(sends,[url],'nothing is sent once the sign-in has ended');
+        const closed=await db.one('SELECT status,last_error FROM outbox WHERE event_id=?::uuid AND destination=?',late.event_id,late.destination);
+        assert.deepEqual([closed.status,closed.last_error],['obsolete','expired_or_revoked']);
+      } finally { globalThis.fetch=realFetch; }
+      await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint,customer,'synthetic-key','synthetic-auth',Date.now());
+    }
     // Graceful drain completes current work, then stops claiming with the persisted backlog intact.
     await notification(order);await notification(order);
     const abort=new AbortController();let sent=0;
@@ -121,8 +164,10 @@ if (process.argv[2]==='child') {
     assert.ok((await db.one("SELECT count(*) n FROM outbox WHERE status='pending'")).n>0);await drained(worker);
     // A private-admin cutover also covers notifications already queued for another device.
     const admin = Number((await db.run("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599800003','Operator','','admin','active',?)",Date.now())).lastInsertRowid);
-    for (const id of [admin,driver])
+    for (const id of [admin,driver]) {
+      await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','synthetic-session-' + id,id,Date.now(),Date.now());
       await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint + id,id,'synthetic-key','synthetic-auth',Date.now());
+    }
     await db.atomic({id:customer},()=>enqueuePush(db,[admin,customer,driver],'attention',0));
     const received = [];
     process.env.WIND_CONTROL_OWNER_ID = String(admin);

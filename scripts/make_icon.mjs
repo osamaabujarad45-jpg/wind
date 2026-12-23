@@ -24,6 +24,8 @@ const jobs = [
   // manifest; iOS fills transparency with black and rounds its own corners, so the Home Screen icon is the tile full-bleed.
   ['../public/icons/icon-192.png', markSvg(192), true],
   ['../public/icons/icon-512.png', markSvg(512), true],
+  // Android cuts a maskable icon to the phone's own shape instead of setting it on a white disc.
+  ['../public/icons/icon-maskable-512.png', markSvg(512, { background: BRAND.forest }), false],
   ['../public/icons/apple-touch-icon.png', markSvg(180, { background: BRAND.forest }), false],
 ];
 

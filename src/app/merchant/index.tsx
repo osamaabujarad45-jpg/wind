@@ -8,7 +8,9 @@ import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
 import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
-import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, shopCategories, type CityId, type Merchant, type Order, type Point, type ShopCategory } from '../../model';
+import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, type CityId, type Merchant, type Order, type Point } from '../../model';
+import { shopKindByKey } from '../../shop-kinds';
+import { KindGrid } from '../../shop-pictures';
 import { localAlert, useNewIds } from '../../local-alert';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
@@ -171,7 +173,7 @@ function Apply({ onDone }: { onDone: () => void }) {
   const { c, language, err } = useCopy();
   const { me, switchMode } = useSession();
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<ShopCategory>('grocery');
+  const [kind, setKind] = useState(() => shopKindByKey('grocery')!);
   const [town, setTown] = useState<CityId>('tulkarm');
   const [point, setPoint] = useState<Point | null>(null);
   const [picking, setPicking] = useState(false);
@@ -192,7 +194,7 @@ function Apply({ onDone }: { onDone: () => void }) {
       setBusy(true); setError('');
       try {
         try {
-          await api('/merchant/apply', { name: name.trim(), category, city: town, point, phone, licenceNo: licence.trim(), licenceExpiresAt: expiresAt });
+          await api('/merchant/apply', { name: name.trim(), kind: kind.key, category: kind.category, city: town, point, phone, licenceNo: licence.trim(), licenceExpiresAt: expiresAt });
         } catch (error) {
           if (!me?.accountProfile || !(error instanceof ApiError && error.message === 'merchant_exists')) throw error;
         }
@@ -209,7 +211,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
     <Txt variant="label">{c.merchantCategory}</Txt>
-    <Choices label={c.merchantCategory} value={category} onChange={setCategory} items={shopCategories.map(k => ({ key: k, label: c[`shopCat_${k}`] }))} />
+    <KindGrid value={kind.key} onChange={setKind} label={c.merchantCategory} />
     <Txt variant="label" style={{ marginTop: space[2] }}>{c.merchantTown}</Txt>
     <Choices label={c.merchantTown} value={town} onChange={t => { setTown(t); setPoint(null); }} items={serviceCities.map(x => ({ key: x.id, label: x[language] }))} />
     <Button title={point ? c.shopPinChange : c.merchantPinSet} variant={point ? 'outline' : 'soft'} icon="storefront-outline" onPress={() => setPicking(true)} />

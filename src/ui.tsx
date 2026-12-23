@@ -1,20 +1,23 @@
-import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
-  type ColorValue, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
+  type ColorValue, type GestureResponderEvent, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Art, type ArtName } from './art';
 import Animated, { css, cubicBezier, FadeInDown, useReducedMotion } from './motion';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
+import { useTextScale } from './use-text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { activeMarket } from './market-pack';
 import { resolveMarketPaymentRails } from './payment-rails';
 import { ApiError, errorCode } from './api';
+import { profileDock, releaseDock } from './profile-dock-state';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
 import { face, journeyState, motion as themeMotion, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
@@ -232,12 +235,14 @@ export function Header({ title, back = false, right, subtitle }: { title: string
   </View>;
 }
 
-export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact }: {
+export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact, pressed }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'card' | 'muted' | 'forest'; disabled?: boolean;
   /** A 1px control edge while enabled: a card-tone button sitting on a card has no fill contrast of its own. */
   edge?: boolean;
   /** Floating map controls: keep the full 48dp hit box while drawing a 40dp visual disc (theme sizes.controlSm) so the map breathes. */
   compact?: boolean;
+  /** Toggle buttons: exposes pressed/selected state to screen readers and web aria-pressed. */
+  pressed?: boolean;
 }) {
   const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
@@ -250,17 +255,20 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
     onBlur: () => setRing(false),
     onPressIn: () => { if (!isKeyboardFocus()) setRing(false); },
   };
+  const toggleProps = pressed !== undefined
+    ? { accessibilityState: { disabled: !!disabled, selected: pressed }, ...(Platform.OS === 'web' && { 'aria-pressed': pressed }) } as object
+    : undefined;
   if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }} {...focusProps}
-    style={({ pressed }) => [webNoOutline, styles.iconButton, pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
+    style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
     <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
       !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }, ring && focusRing(colors.focus)]}>
       {glyph}
     </View>
   </Pressable>;
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
-    accessibilityState={{ disabled: !!disabled }} {...focusProps}
-    style={({ pressed }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), pressed && { opacity: 0.7 }]}>
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
+    style={({ pressed: active }) => [webNoOutline, styles.iconButton, { backgroundColor: bg }, tone === 'card' && !disabled && shadow, edge && !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus), active && { opacity: 0.7 }]}>
     {glyph}
   </Pressable>;
 }
@@ -290,7 +298,7 @@ const useTextVariants = themedStyles(palette => ({
 type TextVariant = 'display' | 'h1' | 'h2' | 'title' | 'body' | 'label' | 'caption' | 'micro';
 
 export { maxScale };
-export function useLines(n?: number) { return linesFor(n, useWindowDimensions().fontScale); }
+export function useLines(n?: number) { return linesFor(n, useTextScale()); }
 
 /** Use the visible browser viewport for web sheets and footers. */
 export function useViewportHeight() {
@@ -760,7 +768,7 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { palette } = useTheme();
   const styles = useStyles();
   const { row, rtl, align, language } = useCopy();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
   const a11yState = expanded !== undefined || disabled ? { ...(expanded !== undefined ? { expanded } : {}), ...(disabled ? { disabled } : {}) } : undefined;
   return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={a11yState} disabled={disabled} onPress={onPress} style={[styles.listRow, { flexDirection: row }, disabled && { opacity: 0.5 }]}>
@@ -808,11 +816,25 @@ export function Radar({ color: given, size: s = 120, children }: { color?: strin
   </View>;
 }
 
-export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
+// An empty screen shows the thing it will hold. Glyphs with no object (search, people, chat) stay glyphs, and so do the offline
+// screens: a picture that itself needs the network would be missing exactly then.
+const emptyArt: Partial<Record<IconName, ArtName>> = {
+  'receipt-outline': 'parcel', 'cube-outline': 'parcel', 'file-tray-outline': 'bag', 'basket-outline': 'basket', 'storefront-outline': 'store', 'pricetags-outline': 'produce', 'wallet-outline': 'wallet', 'cash-outline': 'cash',
+  'bookmark-outline': 'pin', 'map-outline': 'pin', 'location-outline': 'pin', 'trail-sign-outline': 'car', 'hourglass-outline': 'clock', 'shield-checkmark-outline': 'shield', 'sparkles-outline': 'gift', 'eye-off-outline': 'pin', 'checkmark-done-outline': 'shield',
+};
+/** The picture of an empty state, for lists that write their own words. */
+export function EmptyArt({ icon }: { icon: IconName }) {
   const { palette } = useTheme();
   const styles = useStyles();
+  const { rtl } = useCopy();
+  const art = emptyArt[icon];
+  return art ? <Art name={art} size={96} rtl={rtl} /> : <View style={styles.emptyIcon}><Ionicons name={icon} size={26} color={palette.olive} /></View>;
+}
+
+export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
+  const styles = useStyles();
   return <Appear style={styles.empty}>
-    <View style={styles.emptyIcon}><Ionicons name={icon} size={26} color={palette.olive} /></View>
+    <EmptyArt icon={icon} />
     <Txt variant="h2" center>{title}</Txt>
     {body && <Txt center style={{ maxWidth: 300 }}>{body}</Txt>}
     {action && <View style={{ alignSelf: 'stretch', marginTop: 8 }}>{action}</View>}
@@ -829,13 +851,31 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 
 // ---------- tabs ----------
 
+/** A held tab: no text selection, no callout, no browser scroll while the finger slides up to a profile. */
+const webHold = Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none', WebkitTouchCallout: 'none' } as unknown as ViewStyle : undefined;
+
 // Docked bar (Uber/Careem pattern): compact, label under icon, a lime pill marks the current tab.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
-  const { row, language, rtl } = useCopy();
+  const { row, language, rtl, c } = useCopy();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const dockable = !!useSession().me?.accountProfile;
+  const accountTab = useRef<View>(null), taken = useRef(false), down = useRef(false);
+  // The hold belongs to the account tab. The row around it takes the finger over from the press at its first move, so one touch
+  // can go from the tab up to a profile; `touchAction` keeps the browser from reading the slide as a scroll.
+  const slide = {
+    onMoveShouldSetResponderCapture: () => profileDock.get().phase === 'held' && (taken.current = true),
+    onResponderTerminationRequest: () => false,
+    onResponderMove: (event: GestureResponderEvent) => { if (event.nativeEvent.touches.length > 1) profileDock.cancel(); else profileDock.move(event.nativeEvent.pageY); },
+    onResponderRelease: () => { down.current = false; releaseDock(); }, onResponderTerminate: () => { down.current = false; profileDock.cancel(); },
+  };
+  const holdDock = (event: GestureResponderEvent) => {
+    const y = event.nativeEvent.pageY;
+    haptic.success();
+    accountTab.current?.measureInWindow((_x, top) => { if (down.current && Number.isFinite(y)) profileDock.hold(top, y); else profileDock.open(top); });
+  };
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
@@ -848,19 +888,25 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       const focused = state.index === index, here = route.key === marked;
       const color = here ? palette.forest : palette.secondary;
       const label = String(options.title ?? route.name);
-      return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
-        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
+      const account = route.name === 'account', holds = account && dockable;
+      const tab = <Pressable key={route.key} ref={account ? accountTab : undefined} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
+        accessibilityActions={holds ? [{ name: 'longpress', label: c.profileSwitch }] : undefined}
+        onAccessibilityAction={holds ? event => { if (event.nativeEvent.actionName === 'longpress') router.push('/profiles'); } : undefined}
+        onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)}
+        onPressIn={() => { taken.current = false; down.current = true; if (!isKeyboardFocus()) setFocusedKey(null); }} delayLongPress={260}
+        onLongPress={holds ? holdDock : undefined} onPressOut={() => { if (taken.current) return; down.current = false; if (holds) releaseDock(); }}
         onPress={() => {
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
-        }} style={[webNoOutline, styles.barItem, focusedKey === route.key && focusRing(colors.focus)]}>
+        }} style={[webNoOutline, styles.barItem, holds && webHold, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
-          {options.tabBarIcon?.({ focused, color, size: 21 })}
+          {account ? <ProfileMark /> : options.tabBarIcon?.({ focused, color, size: 21 })}
           {!!options.tabBarBadge && <View style={[styles.barBadge, rtl ? { left: 6 } : { right: 6 }]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
         </View>
         <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
       </Pressable>;
+      return holds ? <View key={route.key} style={{ flex: 1 }} {...slide}>{tab}</View> : tab;
     })}
   </View></SafeAreaView>;
 }
@@ -909,6 +955,23 @@ export const tabIcon =(name: IconName) => function TabIcon({ color, size: s, foc
   const filled = String(name).replace(/-outline$/, '') as IconName;
   return <Ionicons name={focused && filled in Ionicons.glyphMap ? filled : name} size={s} color={color as string} />;
 };
+
+/** The account tab keeps the active profile visible without adding a second tab bar. */
+export const profileTabIcon = tabIcon('person-outline');
+
+function ProfileMark() {
+  const { me } = useSession();
+  const { palette } = useTheme();
+  const profile = me?.accountProfile;
+  const mode = profile?.mode ?? 'personal';
+  const initial = Array.from(me?.user.name?.trim() ?? '')[0] || '•';
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
+    {mode === 'personal' && <Text allowFontScaling={false} style={{ color: palette.lime, fontFamily: face.semibold, fontSize: 16 }}>{initial}</Text>}
+    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.lime} />}
+    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.lime} />}
+  </View>;
+}
 
 // Reanimated CSS transitions: run on the UI thread. Press feedback is the same in both themes; choice tiles take the theme's colours.
 const motion = css.create({

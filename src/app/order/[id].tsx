@@ -17,6 +17,7 @@ import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionO
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
+import { cachedPostcode, PostcodeLine } from '../../postcode-line';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
@@ -50,6 +51,7 @@ import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../
 import {
   Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
 } from '../../ui';
+import { DoneArt } from '../../art-scene';
 import { layers, motion, radius, sheet, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
@@ -325,7 +327,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     : (c as Record<string, string | undefined>)[`${mine ? 'driver_' : ''}${order.service === 'ride' ? 'ride_' : ''}next_${order.status}`];
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
   const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
-  const rate = me.settings.commission;
+  const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission; // as the job board and the server's accept
   const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
   const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')); // as the server's proof-reset allows
   const resetReason = proofReset.id === id ? proofReset.reason : '';
@@ -588,7 +590,10 @@ function OrderDetail({ me }: { me: Me | null }) {
       const url = sharedUrl?.id === id ? sharedUrl.url : `${API_URL}${(await api<{ path: string }>(`/orders/${order.id}/share`, {})).path}`;
       if (sharedUrl?.id !== id) { setSharedUrl({ id, url }); void reload(); }
       // WhatsApp first (+970/+972 alike); when it cannot open, the system share sheet takes the same text. The link stays visible to copy.
-      await sendToRecipient(phone, shareMessage(c, order.service, url, withCode ? codeToShare : null),
+      const baseText = shareMessage(c, order.service, url, withCode ? codeToShare : null);
+      const stopPostcode = cachedPostcode(order.dropoffPoint ?? order.pickupPoint, language)?.postcode;
+      const text = stopPostcode ? `${baseText}\n${fill(c.sharePostcodeLine, { code: stopPostcode })}` : baseText;
+      await sendToRecipient(phone, text,
         { open: link => Linking.openURL(link).catch(e => { throw e; }), share: message => Share.share({ message }).catch(() => undefined) });
     } catch (e) { setActionError(err(e)); } finally { acting.current = false; setBusy(null); }
   };
@@ -724,12 +729,16 @@ function OrderDetail({ me }: { me: Me | null }) {
       onClose={() => setCallTarget(null)} />}
     {!focusedPanel && <>
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
+      <Row gap={12}><View style={{ flex: 1, minWidth: 0 }}>
       <Row gap={8}>
         <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
         <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
       </Row>
       {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
       <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+      </View>
+      <DoneArt name={order.shop ? 'bag' : order.service === 'ride' ? 'car' : order.service === 'freight' ? 'truck' : 'parcel'} size={92} rtl={rtl} fresh={now - (order.completedAt ?? order.updatedAt) < 10 * 60_000} />
+      </Row>
     </Animated.View>}
 
     {!!later && <View style={styles.section}>
@@ -793,7 +802,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {!live && <Appear index={1}><View style={styles.map}>
         <RouteMap pickup={pickup} dropoff={dropoff} focus={['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
-          driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
+          driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
           stale={!!location?.stale} height={220} />
       </View></Appear>}
     {live && <>
@@ -881,6 +890,8 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
+      {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
+      {!!order.dropoffPoint && <PostcodeLine point={order.dropoffPoint} address={[to[language], order.dropoffNote].filter(Boolean).join(' · ')} tone="subtle" />}
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
         {!live && <JourneyRail step={railStep} label={c.tripProgress} />}
         {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={!live && { marginTop: 8 }}>
@@ -906,7 +917,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {isCustomer && returned && !order.shop && cashOrder && <Detail label={c.youPayCash} value={money(0)} strong />}
           {order.returnCash && <Detail label={order.returnCash.from === 'office' ? c.returnCashOffice : c.returnCash} value={money(order.returnCash.cents / 100)} strong />}
           {isDriver && !cancelled && !returned && !accept && !(mine && order.status === 'completed') && <Detail label={c.youEarn} value={money(captainShare)} strong />}
-          {isAdmin && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
+          {isAdmin && !cancelled && order.commission != null && <Detail label={c.commission} value={money(order.commission)} />}
           {order.collected && (isAdmin || isDriver) && <Detail label={c.doorCollectedShort} value={money(order.collected.cents / 100)} />}
           {order.collected?.reason && (isAdmin || isDriver) && <Detail label={c.doorReasonShort} value={c[`variance_${order.collected.reason}`]} />}
       </View>
@@ -1087,7 +1098,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
-      driver={order.driverLocation} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
+      driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.
       insets={{ top: topBar, bottom: peek + space[6], ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
@@ -1184,7 +1195,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             const ride = order.service === 'ride';
             const label = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : toDropoff ? (ride ? c.dropoff_ride : c.dropoff) : (ride ? c.pickup_ride : c.pickup);
             return <NextStop label={label} place={(toDropoff ? to : from)[language]} note={toDropoff ? order.dropoffNote : order.pickupNote}
-              dropoff={toDropoff} onNavigate={navigate} />;
+              point={toDropoff ? order.dropoffPoint : order.pickupPoint} dropoff={toDropoff} onNavigate={navigate} />;
           })()}
           {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
           {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
@@ -1464,19 +1475,22 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
 }
 
 /** Where the driver goes next, marked like the route line (olive dot = pickup, clay square = drop-off). */
-function NextStop({ label, place, note, dropoff, onNavigate }: { label: string; place: string; note?: string; dropoff: boolean; onNavigate: () => void }) {
+function NextStop({ label, place, note, point, dropoff, onNavigate }: { label: string; place: string; note?: string; point?: Point | null; dropoff: boolean; onNavigate: () => void }) {
   const { palette } = useTheme();
   const { c } = useCopy();
   const styles = useStyles();
-  return <Row gap={10} style={styles.infoRow}>
-    <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
-    <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
-      <Txt variant="caption">{label}</Txt>
-      <Txt variant="h2">{place}</Txt>
-      {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
-    </View>
-    <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
-  </Row>;
+  return <View>
+    <Row gap={10} style={styles.infoRow}>
+      <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
+      <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
+        <Txt variant="caption">{label}</Txt>
+        <Txt variant="h2">{place}</Txt>
+        {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
+      </View>
+      <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
+    </Row>
+    {!!point && <PostcodeLine point={point} address={[place, note].filter(Boolean).join(' · ')} tone="subtle" />}
+  </View>;
 }
 
 function Person({ title, name, sub, plate, phone, approved, onChat, onCall }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void; onCall?: () => void }) {

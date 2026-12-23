@@ -5,13 +5,14 @@
 //   src/screen-content-view.tsx renders a plain View instead (form sheets keep the library wrapper).
 // - expo-router's bundled native stack and bottom tabs draw full-screen layout Views (SafeAreaProviderCompat, the tab
 //   scene's content box); src/nav-pass-through.tsx makes those pass empty space through.
-// iOS and web resolve everything as before. If a library moves an anchor, this file throws instead of silently doing nothing.
+// iOS and web navigation resolve as before. If a library moves an anchor, this file throws instead of silently doing nothing.
 const fs = require('node:fs');
 const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
+if (!config.resolver.assetExts.includes('woff2')) config.resolver.assetExts.push('woff2');
 const packageRoot = name => path.dirname(require.resolve(`${name}/package.json`, { paths: [__dirname] }));
 const screensRoot = packageRoot('react-native-screens');
 const routerRoot = packageRoot('expo-router');
@@ -44,7 +45,23 @@ for (const redirect of redirects) {
   }
 }
 
+// Modules a web build never runs (src/web-absent.ts). The conditions are the ones the app itself checks at run time.
+const absentOnWeb = new Set(['expo-notifications',
+  ...(process.env.EXPO_PUBLIC_ENTRA_TENANT_ID?.trim() ? [] : ['expo-auth-session', 'expo-web-browser']),
+  ...(process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY?.trim() ? [] : ['./google-map.web'])]);
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === 'web' && moduleName === './copy-data.ts' && context.originModulePath === path.resolve(__dirname, 'src/copy.ts'))
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/copy-data.web.ts') };
+  if (platform === 'web' && path.dirname(context.originModulePath) === path.resolve(__dirname, 'src') && absentOnWeb.has(moduleName))
+    return { type: 'sourceFile', filePath: path.resolve(__dirname, 'src/web-absent.ts') };
+  // Leave the native font and its matching glyph map together. Only the web build uses the subset.
+  if (platform === 'web' && context.originModulePath.endsWith('Ionicons.js')) {
+    if (moduleName === './vendor/react-native-vector-icons/Fonts/Ionicons.ttf')
+      return context.resolveRequest(context, path.resolve(__dirname, 'assets/fonts/IoniconsSubset.woff2'), platform);
+    if (moduleName === './vendor/react-native-vector-icons/glyphmaps/Ionicons.json')
+      return context.resolveRequest(context, path.resolve(__dirname, 'assets/fonts/IoniconsSubset.json'), platform);
+  }
   if (platform === 'android' && typeof context.originModulePath === 'string') {
     for (const redirect of redirects) {
       if (moduleName !== redirect.request) continue;

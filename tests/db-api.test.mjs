@@ -109,7 +109,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(64, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'shop variants migration 65 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(65, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 65 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'shop media migration 66 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(66, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 66 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

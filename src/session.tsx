@@ -12,7 +12,8 @@ import { clearHomePlacesCache } from './home-places-cache';
 import { clearHomeDestination } from './personal-services';
 import { deadlineWake } from './deadline-wake';
 import { createDeadlineReconciler } from './deadline-recovery';
-import { copy } from './copy';
+import { copy, webLanguage, loadLanguage } from './copy';
+import { reloadForRelease } from './release-reload';
 import { setAuthNotice, takeAuthNotice } from './phone/notice';
 import type { OfflineSummary } from './offline-summary';
 import { retryMapProviders } from './map-failures';
@@ -75,6 +76,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);
   const accountLoaded = useRef(false);
+  const accountReadAt = useRef(0); // when refresh() last brought the account and its configuration
   const firstAccountLoad = useRef(true);
   const locationStopPending = useRef(true);
   const locationStop = useRef<Promise<void> | null>(null);
@@ -101,7 +103,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [market, setMarket] = useState<MarketPack>(() => activeMarket());
   const [paymentMethods, setPaymentMethods] = useState<MarketPaymentMethods>(() => resolveMarketPaymentRails(activeMarket()));
   const lastPaymentMethodsJson = useRef<string>(JSON.stringify(resolveMarketPaymentRails(activeMarket())));
-  const [language, setLanguageState] = useState<Language>(getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar');
+  const [language, setLanguageState] = useState<Language>(webLanguage ?? (getLocales()[0]?.languageCode === 'en' ? 'en' : 'ar'));
   useEffect(() => {
     let mounted = true;
     void storage.get('wind.lastEnabledServices').then(raw => {
@@ -179,6 +181,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     appliedAccountSeq.current = ++accountReadSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
+    accountReadAt.current = 0;
     setMe(null);
     setOffline(false);
   }, []);
@@ -352,6 +355,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (configuredRevision !== apiSessionRevision()) return;
       if (!await receiveAccount(data, configuredRevision, readSeq)) return;
       firstAccountLoad.current = false;
+      accountReadAt.current = Date.now();
       setOffline(false);
       setOfflineSummary(null);
       const configRevision = apiSessionRevision();
@@ -396,7 +400,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const [token, saved, seen] = await Promise.all([
         storage.get('token').catch(() => null), storage.get('language').catch(() => null), storage.get('onboarded').catch(() => null),
       ]);
-      if (saved === 'ar' || saved === 'en') setLanguageState(saved);
+      if (!webLanguage && (saved === 'ar' || saved === 'en')) setLanguageState(saved);
       // No session on this device: no recovery record can exist, so no native deadline may outlive it (A14).
       if (!token && !phoneTest) await deadlineWake.clear().catch(() => {});
       // Anyone who ever signed in on this device has seen the app; only a fresh install gets the welcome slides.
@@ -490,7 +494,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         applyRuntimeConfig(config, revision);
       }).catch(() => {});
     };
-    quiet();
+    // A launch has just read both. A sign-in has not.
+    if (Date.now() - accountReadAt.current > 5_000) quiet();
     const timer = setInterval(() => {
       quiet();
       if (Date.now() - pushCheckedAt >= 10 * 60_000) { pushCheckedAt = Date.now(); void registerNativePush(language, false); }
@@ -541,9 +546,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setLanguage = useCallback((next: Language) => {
-    languageRef.current = next;
-    setLanguageState(next);
-    void storage.set('language', next).catch(() => {});
+    const apply = () => {
+      languageRef.current = next;
+      setLanguageState(next);
+      void storage.set('language', next).catch(() => {});
+    };
+    // The web fetches the other dictionary first. When that file belongs to an older release, the reload opens in the new language.
+    if (loadLanguage) void loadLanguage(next).then(apply, async error => {
+      await storage.set('language', next).catch(() => {});
+      if (!reloadForRelease(error)) await storage.set('language', languageRef.current).catch(() => {});
+    });
+    else apply();
   }, []);
 
   const signIn = useCallback(async ({ token, ...data }: Me & { token: string }) => {

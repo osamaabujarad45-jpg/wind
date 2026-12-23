@@ -12,7 +12,6 @@ import { aloud, city, isolate, ltr } from '../src/model.ts';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const ui = read('../src/ui.tsx');
 const parts = read('../src/parts.tsx');
-const dictionary = read('../src/copy.ts');
 const book = read('../src/app/book.tsx');
 const search = read('../src/trip-search.tsx');
 
@@ -158,7 +157,7 @@ assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the si
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');
 assert.match(book, /<RouteLine compact from=\{pickupTitle \|\| c.whereFrom\}/, 'long locked stops never expand over the booking form');
-assert.match(routeLine, /clamp=\{compact \? 1 : undefined\}/);
+assert.match(routeLine, /numberOfLines=\{1\} clamp=\{compact && Platform\.OS !== 'web' \? 1 : undefined\}/);
 assert.match(routeLine, /compact \? <View accessible accessibilityLabel=\{aloud\(/, 'locked stops still speak their full name and role');
 assert.match(routeLine, /ride \? c\.pickup_ride : c\.pickup/, 'the pickup word comes from the copy dictionary');
 assert.match(routeLine, /ride \? c\.dropoff_ride : c\.dropoff/, 'the drop-off word comes from the copy dictionary');
@@ -167,11 +166,8 @@ assert.ok(!/['"]Pickup['"]|['"]Drop-off['"]|['"]Destination['"]|['"]Meeting poin
 assert.match(routeLine, /<Txt variant="label">\{label\}<\/Txt>/, 'the word that names the end is readable, not a grey footnote');
 assert.match(routeLine, /accessibilityLabel=\{`\$\{label\}: \$\{place\}`\}/, 'the stop reads as its word and its place');
 
-const arBlock = dictionary.slice(dictionary.indexOf('const ar = {'), dictionary.indexOf('const en: Copy = {'));
-const enBlock = dictionary.slice(dictionary.indexOf('const en: Copy = {'));
-const word = (block, key) => block.match(new RegExp(`^\\s*${key}: '([^']*)'`, 'm'))?.[1];
 for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'scheduleDay', 'scheduleTime']) {
-  const ar = word(arBlock, key), en = word(enBlock, key);
+  const ar = copy.ar[key], en = copy.en[key];
   assert.ok(ar && /[\u0600-\u06FF]/.test(ar), `the Arabic word for ${key} must be Arabic, not an English literal`);
   assert.ok(en && !/[\u0600-\u06FF]/.test(en), `the English word for ${key} must not be Arabic`);
 }

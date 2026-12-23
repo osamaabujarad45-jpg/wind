@@ -22,7 +22,7 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTabs, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -193,6 +193,8 @@ export default function Home() {
   // Nearby discovery is user-initiated by expanding the sheet. Do not spend the map-search allowance on background GPS fixes.
   const placeAt = here && focused && open ? `${here.latitude.toFixed(5)},${here.longitude.toFixed(5)}` : null;
   const nearbyPlaces = useApi<{ hits: EnrichedMapHit[] }>(placeAt ? `/places/nearby?near=${placeAt}&lang=${language}` : null, undefined, { canLoad: canLoadNearby });
+  // A row must be bookable: a place outside every served town is left out instead of doing nothing when tapped.
+  const bookable = nearbyPlaces.data?.hits.filter(hit => servedCity(hit));
   async function locate() {
     if (accountId === null) return;
     locateRequest.current?.abort();
@@ -238,9 +240,9 @@ export default function Home() {
   const [stripContent, setStripContent] = useState(0);
   const remaining = (peekSpace ?? 0) - stripContent;
   const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
-  // P-Home: ServiceTabs (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
+  // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
   const services = choice && <View style={styles.services}>
-    <ServiceTabs label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
+    <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
     <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
@@ -267,7 +269,7 @@ export default function Home() {
   if (!hasHomeBody && open) setOpen(false);
   return <View onLayout={mapHostActive() ? e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height) : undefined}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+    {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
@@ -310,8 +312,8 @@ export default function Home() {
         <Section title={c.personalNearbyPlaces} />
         <ErrorText>{nearbyPlaces.error && err(nearbyPlaces.error)}</ErrorText>
         {!nearbyPlaces.data && (nearbyPlaces.error ? <Loading failed onRetry={nearbyPlaces.reload} /> : <SkeletonList rows={3} />)}
-        {nearbyPlaces.data?.hits.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
-        {nearbyPlaces.data?.hits?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
+        {bookable?.length === 0 && <Txt variant="caption">{c.personalNoNearbyPlaces}</Txt>}
+        {bookable?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
             onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
             <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
@@ -324,7 +326,7 @@ export default function Home() {
           {!!placePhone(hit) && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${placePhone(hit)}`} onPress={() => openLink(`tel:${placePhone(hit)}`)} />}
           {!!placeWebsite(hit) && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(placeWebsite(hit))}`} onPress={() => openLink(placeWebsite(hit))} />}
         </View>)}
-        {(nearbyPlaces.data?.hits.length ?? 0) > 0 && <Txt variant="micro">{c.mapCredit}</Txt>}
+        {!!bookable?.length && <Txt variant="micro">{c.mapCredit}</Txt>}
       </>}
     </MapSheet>}
   </View>;

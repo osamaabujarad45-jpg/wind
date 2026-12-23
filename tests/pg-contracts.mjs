@@ -3,7 +3,7 @@ import {freshPostgres,selectRuntime} from './pg-support.mjs';
 // WP01 installed-client baseline. Uses only a fresh temporary SQLite database and loopback HTTP.
 // Update fixtures deliberately with --record, review the diff, then run again without --record.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createECDH, createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -367,7 +367,7 @@ try {
       if (ex.id === 'customer-session' && persistence.backend === 'postgres') delete ex.response.capabilities.declaredScope;
       // Assert the selected backend and the real PG migration version before comparing the frozen SQLite contract.
       if (persistence.backend === 'postgres' && ex.id === 'boundary:GET:/api/ready' && ex.response && typeof ex.response === 'object') {
-        assert.equal(ex.response.schema, 65, 'readiness reports the shop variants migration');
+        assert.equal(ex.response.schema, 66, 'readiness reports the shop media migration');
         assert.equal(ex.response.backend, 'postgres', 'readiness exposes the selected persistence backend');
         ex.response.schema = 3;
         delete ex.response.backend;
@@ -419,8 +419,33 @@ try {
       await persistence.run('DELETE FROM sessions WHERE token_hash = ?', boundSession);
       assert.equal(await persistence.one('SELECT endpoint FROM push_subscriptions WHERE endpoint = ?', boundEndpoint), undefined,
         'ending a session removes the web push subscription bound to it');
+      // The route itself ties a current browser to its sign-in, and an older one to none.
+      const browser = createECDH('prime256v1'), viaRoute = 'https://fcm.googleapis.com/fcm/send/pg-contract-bound';
+      const keys = { endpoint: viaRoute, p256dh: browser.generateKeys().toString('base64url'), auth: Buffer.alloc(16, 7).toString('base64url') };
+      const bound = async () => (await persistence.one('SELECT auth_session_hash FROM push_subscriptions WHERE endpoint = ?', viaRoute))?.auth_session_hash;
+      await call('/push/subscribe', { token: customer.token, body: { ...keys, bindSession: true } });
+      assert.equal(await bound(), createHash('sha256').update(customer.token).digest('hex'));
+      await call('/push/subscribe', { token: customer.token, body: keys });
+      assert.equal(await bound(), null);
+      await call('/push/unsubscribe', { token: customer.token, body: { endpoint: viaRoute } });
+      assert.equal(await bound(), undefined);
     }
     assert.deepEqual(cleanObserved, expectedContracts, 'Public behavior changed; review the redacted fixture diff');
+    // Another device turns alerts on while the password changes: it is subscribed or signed out, never an error.
+    if (persistence.backend === 'postgres') {
+      const phone = '0599600098', send = (path, token, body) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify(body) });
+      let password = 'synthetic-local-password-0', owner = await call('/auth/register', { body: { phone, name: 'Synthetic racer', password } });
+      const p256dh = createECDH('prime256v1').generateKeys().toString('base64url'), auth = Buffer.alloc(16, 7).toString('base64url');
+      for (let round = 1; round <= 4; round++) {
+        const other = await call('/auth/login', { body: { phone, password } }), next = `synthetic-local-password-${round}`;
+        const [changed, ...subscribed] = await Promise.all([send('/me/password', owner.token, { current: password, password: next }),
+          ...[1, 2, 3].map(n => send('/push/subscribe', other.token, { endpoint: `https://fcm.googleapis.com/fcm/send/race-${round}-${n}`, p256dh, auth, bindSession: true }))]);
+        assert.equal(changed.status, 200);
+        assert.deepEqual(subscribed.map(r => r.status).filter(status => ![200, 401].includes(status)), []);
+        assert.equal((await persistence.all('SELECT endpoint FROM push_subscriptions WHERE user_id = ?', owner.user.id)).length, 0, 'the signed-out device keeps no alerts');
+        password = next;
+      }
+    }
     // T20 runs after the frozen comparison so its extra orders cannot shift recorded ids.
     // A retry that races its own first attempt must still create one order and answer every caller with it.
     const priced = { ...input, quotedPrice: (await call('/price', { token: customer.token, body: input })).price };

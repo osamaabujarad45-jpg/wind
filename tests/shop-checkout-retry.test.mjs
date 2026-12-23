@@ -37,6 +37,7 @@ const modules = {
   react: {
     useCallback: action => action,
     useRef: value => references[refCursor++] ??= { current: value },
+    useEffect() {}, // a form draft exists only in browsers
     useState(initial) {
       const index = cursor++;
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -73,6 +74,7 @@ const modules = {
   '../../booking': { ...booking, pendingOutcome: (receipt, command) => booking.pendingOutcome(receipt, command, receiptNow) },
   '../../shop-checkout': checkout,
   '../../shop-order-contract': shopProtocol,
+  '../../form-draft': { takeFormDraft: async () => null, useFormDraft() {} }, '../../form-draft-state': { readDeliveryDraft: () => null },
   '../../recovery-storage': { recoveryStorage: { read: async key => {
     if (protectedReadFails) throw new Error('temporary storage failure');
     return protectedStore.get(key) ?? null;

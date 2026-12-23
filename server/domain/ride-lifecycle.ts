@@ -3,6 +3,7 @@ import type { Persistence, Row } from '../db/persistence.ts';
 import type { Journey } from '../../src/journey-contracts.ts';
 import { latinDigits } from '../../src/model.ts';
 import { eligibilityDefaults } from './eligibility.ts';
+import { needStaff, staffActor } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -72,7 +73,8 @@ export class RideLifecycle {
     const order = await this.db.one('SELECT * FROM orders WHERE id=?', orderId);
     if (!order || order.service !== 'ride' || Number(order.driver_id) !== driverId) return;
     const required = source === 'dispatch' || this.enabled();
-    if (!required) return;
+    // A reassigned ride keeps nothing of the previous captain: his arrival would hide the new captain's Arrive button and end the free wait early.
+    if (!required) { await this.clearAssignment(orderId); return; }
     const now = Date.now(), epoch = Number(order.assignment_epoch);
     const previous = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
     if (previous && Number(previous.assignment_epoch) === epoch && Number(previous.driver_id) === driverId) return;
@@ -139,13 +141,13 @@ export class RideLifecycle {
   async summary(orderId: number, viewer: { id: number; role: string }, order: Row) {
     if (!(await this.available())) return null;
     const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?', orderId);
-    if (!row) return null;
+    if (!row || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) return null; // another captain's
     const attempts = await this.db.one('SELECT failures FROM ride_boarding_attempts WHERE order_id=?', orderId);
     const failures = Number(attempts?.failures ?? 0);
     const arrivedAt = row.arrived_at == null ? null : Number(row.arrived_at);
     // The driver enters the code supplied by the passenger; returning it to the
     // driver would let the driver satisfy the boarding challenge alone.
-    const canSeeCode = !!row.boarding_code && Number(row.assignment_epoch) === Number(order.assignment_epoch)
+    const canSeeCode = !!row.boarding_code
       && viewer.role === 'customer' && viewer.id === Number(order.customer_id)
       && ['assigned', 'at_pickup'].includes(String(order.status));
     const extensible = await this.graceExtensionAvailable();
@@ -265,6 +267,7 @@ export class RideLifecycle {
   async overrideArrival(admin: Actor, orderId: number, body: Row) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
+    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
     this.fields(body, ['reason']);
     const reason = this.reason(body);
     const order = await this.loadRideForArrival(orderId);
@@ -280,17 +283,19 @@ export class RideLifecycle {
   async resetBoarding(admin: Actor, orderId: number, body: Row, negotiated = false) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
+    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
     this.fields(body, ['reason', 'rotate', 'expectedAssignmentEpoch', 'expectedPinRevision']);
     const reason = this.reason(body);
     const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
-    if (order!.service !== 'ride' || !(await this.db.one('SELECT order_id FROM ride_lifecycle WHERE order_id=?', orderId))) this.fail(409, 'boarding_not_required');
+    const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
+    if (order!.service !== 'ride' || !row) this.fail(409, 'boarding_not_required');
     if (body.rotate !== undefined && body.rotate !== true) this.fail(400, 'invalid_input');
+    // Only a ride still waiting to board has a code to unlock: never one that started, ended or changed captains.
+    if (!['assigned', 'at_pickup'].includes(String(order.status)) || !order.driver_id || row.pin_verified_at != null
+      || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) this.fail(409, 'boarding_challenge_changed');
     if (body.rotate === true) {
       if (!negotiated || !(await this.metadataAvailable())) this.fail(409, 'boarding_rotation_unavailable');
-      const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=? FOR UPDATE', orderId);
-      if (!row || !['assigned','at_pickup'].includes(String(order.status)) || !order.driver_id || row.pin_verified_at != null
-        || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)
-        || !Number.isSafeInteger(body.expectedAssignmentEpoch) || body.expectedAssignmentEpoch !== Number(order.assignment_epoch)
+      if (!Number.isSafeInteger(body.expectedAssignmentEpoch) || body.expectedAssignmentEpoch !== Number(order.assignment_epoch)
         || !Number.isSafeInteger(body.expectedPinRevision) || body.expectedPinRevision !== Number(row.pin_revision)) this.fail(409, 'boarding_challenge_changed');
       let code = newBoardingCode();
       while (code === row.boarding_code) code = newBoardingCode();

@@ -88,6 +88,27 @@ NODE
 
 When the command succeeds, check the recovered orders and email changes against the incident record. Complete the [SQLite runtime checks](#check-the-sqlite-runtime-before-restore) for that snapshot. Pass the verified `recovered.db` to the reviewed restore script without `--open`. It clears the swap marker after the verified snapshot is in place and synced. Finish [email reconciliation and read-back](#reconcile-restored-recovery-email), start `wind-backup.timer` if needed and verify its next scheduled run before removing the ingress hold.
 
+## Restore shop photos (Israel host)
+
+The database names each shop photo by its hash; the files are in `/data/media`. `backup.sh` copies them to the same Blob container as one archive, `wind-media-<stamp>.tar`: when the set of photos named by the database changed, and at least weekly. The matching archive is the newest one at or before the time in the database copy's own name. A photo missing from the disk only loses that picture; orders and prices are unaffected.
+
+1. Restore the database first. Then download the newest `wind-media-*.tar` at or before that copy's time with the operator account that reads backups (the VM may only create blobs).
+2. Copy it to the VM and add the files without replacing any that are there: `sudo -u wind mkdir -p /data/media && sudo -u wind tar -C /data/media --skip-old-files -xf wind-media-<stamp>.tar`.
+3. Check the photos the database names, not just the files that happen to be there. This prints nothing but `photos: <n>` when every one is present and intact:
+
+   ```sh
+   sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+   const { DatabaseSync } = require('node:sqlite'), { createHash } = require('node:crypto'), { readFileSync } = require('node:fs');
+   const rows = new DatabaseSync('/data/wind.db', { readOnly: true }).prepare('SELECT DISTINCT sha256, extension FROM merchant_media').all();
+   for (const r of rows) { const f = r.sha256 + '.' + r.extension;
+     try { if (createHash('sha256').update(readFileSync('/data/media/' + f)).digest('hex') !== r.sha256) console.log('damaged:', f); } catch { console.log('missing:', f); } }
+   console.log('photos:', rows.length);"
+   ```
+
+An unchanged set of photos is sent once a week and the container deletes blobs after 30 days, so a database copy more than 23 days old can outlive its own archive. Then use the oldest archive that is newer than the copy: it lacks only photos deleted in the days between, and step 3 names them. If one of those matters, a storage administrator can undelete the expired archive while the storage account's soft-delete period lasts (`az storage blob undelete`; check with `az storage account blob-service-properties show` that soft delete is on).
+
+Leave `WIND_MEDIA_DIR` unset on this host: the backup and `restore-drill.sh` read `/data/media`. The drill fails when the restored database names a photo that the archive lacks, or when it names photos and no archive was given.
+
 ## Import rehearsal (T34) and the pre-T28 refund carry-forward
 
 The repository rehearses the SQLite→PostgreSQL import continuously: `tests/pg-import.mjs` takes a consistent SQLite snapshot, imports it into an isolated PostgreSQL schema (`server/migrate.ts`), reconciles counts, money totals, open custody and rounding exceptions exactly, then proves `pg_dump`/`pg_restore` restore plus API parity over HTTP; `tests/pg-migration-lock.mjs` proves the migration CLI waits through a concurrent advisory lock and stays retry-safe. A real rehearsal adds the authorized live snapshot and the operator record above — the automated rehearsal alone is not cutover approval.

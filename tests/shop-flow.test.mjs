@@ -298,11 +298,23 @@ try {
   order = await captainView();
   assert.equal(order.shop.readySnapshotId, beforeResolution.shop.readySnapshotId, 'the packing snapshot did not change during the hold');
 
+  // ---- shop settings: a refused part leaves the rest of the same tap unsaved ----
+  const shopRow = () => one('SELECT prep_minutes, paused_new FROM merchants WHERE owner_user_id = ?', owner.user.id);
+  const savedShop = await shopRow();
+  await err('/merchant/settings', { token: owner.token, body: { prepMinutes: Number(savedShop.prep_minutes) + 7, paused: true, cover: `${'a'.repeat(64)}.jpg` } }, 403, 'photo_not_owned');
+  assert.deepEqual(await shopRow(), savedShop);
+
   // ---- pickup code: five misses lock it, on its own counter; the reset is audited ----
   for (let i = 0; i < 5; i++) await err(`/orders/${order.id}/shop/handover`, { token: captain.token, body: handoverBody('0000') }, 400, 'wrong_code');
   await err(`/orders/${order.id}/shop/handover`, { token: captain.token, body: handoverBody(pickupCode) }, 409, 'proof_locked');
   assert.equal(Number((await one('SELECT COUNT(*) n FROM proof_attempts WHERE order_id = ?', order.id)).n), 0, 'the delivery code counter is untouched');
-  await call(`/admin/orders/${order.id}/shop/reset-pickup`, { token: admin.token, body: { reason: 'Shop confirmed the captain at the counter' } });
+  const resetPickup = `/admin/orders/${order.id}/shop/reset-pickup`, resetReason = { reason: 'Shop confirmed the captain at the counter' };
+  if (persistence.backend === 'postgres') {
+    const duty = role => persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET staff_role = ? WHERE id = ?', role, admin.user.id));
+    await duty('finance');
+    try { await err(resetPickup, { token: admin.token, body: resetReason }, 403, 'forbidden'); } finally { await duty(null); }
+  }
+  await call(resetPickup, { token: admin.token, body: resetReason });
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_PICKUP_RESET'", order.id)).n), 1);
   order = await captainView();
 
@@ -359,6 +371,7 @@ try {
     expectedReadySnapshotId: order.shop.readySnapshotId - 1 } }, 409, 'order_changed');
   order = await call(`/orders/${order.id}/shop/handover`, { token: captain.token, body: confirmedPacking });
   assert.equal((await call(`/orders/${order.id}/shop/handover`, { token: captain.token, body: confirmedPacking })).status, 'in_transit');
+  await err(resetPickup, { token: admin.token, body: resetReason }, 409, 'shop_state'); // the goods left: no code is being entered
   assert.equal(order.status, 'in_transit');
   assert.equal(order.shop.state, 'handed_over');
   await err(`/orders/${order.id}/release`, { token: captain.token, body: {} }, 409, 'cannot_release');

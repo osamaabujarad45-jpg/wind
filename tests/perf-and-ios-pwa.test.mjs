@@ -49,12 +49,12 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /--paper:#12100D/);
 });
 
-test('public/sw.js caches only immutable static assets, bypasses API/HTML/manifest/sw.js, and cleans old caches on activate', async () => {
+test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
   const swSource = read('../public/sw.js');
   const listeners = new Map();
   const store = new Map([
     ['wind-static-v0', new Map([['old', 'stale']])],
-    ['wind-static-v1', new Map()],
+    ['wind-static-v3', new Map()],
   ]);
   let claimed = false;
   const fetchCalls = [];
@@ -76,7 +76,7 @@ test('public/sw.js caches only immutable static assets, bypasses API/HTML/manife
     },
   };
   const self = {
-    location: { origin: 'https://wind.example' },
+    location: { origin: 'https://wind.example', href: 'https://wind.example/sw.js' },
     clients: { async claim() { claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
     registration: { async showNotification() {} },
     addEventListener(name, fn) { listeners.set(name, fn); },
@@ -89,23 +89,23 @@ test('public/sw.js caches only immutable static assets, bypasses API/HTML/manife
     fetch: async req => { fetchCalls.push(req.url); return nextResponse; },
   });
 
-  // 1. Activate cleans up old caches and claims clients.
+  // 1. Activate cleans up old caches without taking over a loading document.
   let activatePromise;
   listeners.get('activate')({ waitUntil: p => { activatePromise = p; } });
   await activatePromise;
-  assert.equal(claimed, true);
+  assert.equal(claimed, false);
   assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
-  assert.equal(store.has('wind-static-v1'), true, 'active static cache is retained');
+  assert.equal(store.has('wind-static-v3'), true, 'active static cache is retained');
 
   const dispatchFetch = req => {
     let responded = null;
-    listeners.get('fetch')({ request: req, respondWith: p => { responded = p; } });
+    listeners.get('fetch')({ request: req, waitUntil() {}, respondWith: p => { responded = p; } });
     return responded;
   };
 
   // 2. Strictly bypassed paths (network-only; respondWith is never invoked).
   for (const req of [
-    { method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/track/private', mode: 'navigate', destination: 'document' },
     { method: 'GET', url: 'https://wind.example/index.html', mode: 'cors', destination: 'document' },
     { method: 'GET', url: 'https://wind.example/install.html', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://wind.example/map/v1/map.html', mode: 'cors', destination: 'iframe' },
@@ -122,8 +122,7 @@ test('public/sw.js caches only immutable static assets, bypasses API/HTML/manife
   // 3. Narrow allowlisted immutable static paths are cached and served cache-first.
   for (const url of [
     'https://wind.example/vendor/maplibre-6.12.0/maplibre-gl.js',
-    'https://wind.example/vendor/mapbox-gl-rtl-text.js',
-    'https://wind.example/_expo/static/js/web/entry-hash123.js',
+    'https://wind.example/_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js',
   ]) {
     const before = fetchCalls.length;
     nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
@@ -137,18 +136,18 @@ test('public/sw.js caches only immutable static assets, bypasses API/HTML/manife
 
   // 4. HTML content-type, non-OK, opaque, and 206 partial responses are never cached.
   nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
-  const htmlFallbackUrl = 'https://wind.example/_expo/static/missing.js';
+  const htmlFallbackUrl = 'https://wind.example/_expo/static/js/web/missing-1234567890abcdef1234567890abcdef.js';
   await dispatchFetch({ method: 'GET', url: htmlFallbackUrl, mode: 'cors', destination: 'script' });
-  assert.equal(store.get('wind-static-v1').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
+  assert.equal(store.get('wind-static-v3').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
   for (const [label, res] of [
     ['opaque', makeResponse('x', 'application/javascript', true, 'opaque', 200)],
     ['non-ok', makeResponse('err', 'application/javascript', false, 'basic', 500)],
     ['partial-206', makeResponse('part', 'application/javascript', true, 'basic', 206)],
   ]) {
     nextResponse = res;
-    const url = `https://wind.example/_expo/static/reject-${label}.js`;
+    const url = `https://wind.example/_expo/static/reject-${label}-1234567890abcdef1234567890abcdef.js`;
     await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(store.get('wind-static-v1').has(url), false, `${label} response must never be stored in cache`);
+    assert.equal(store.get('wind-static-v3').has(url), false, `${label} response must never be stored in cache`);
   }
 });
 
@@ -371,6 +370,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './deadline-wake': { deadlineWake: { clear: noop, subscribe: () => ({ remove() {} }) } },
     './deadline-recovery': { createDeadlineReconciler: () => noop },
     './copy': { copy: { ar: { sessionEndedNotice: 'ended' }, en: { sessionEndedNotice: 'ended' } } },
+    './release-reload': { reloadForRelease: () => false },
     './phone/notice': { setAuthNotice() {}, takeAuthNotice: () => null },
     './map-failures': { retryMapProviders() {} },
     './runtime-config': { configureRuntime() { runtimeConfigureCount++; }, effectiveRuntime: () => ({ values: { offlineMaxAgeMs: 60_000 } }), resetRuntime() {} },

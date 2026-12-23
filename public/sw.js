@@ -33,45 +33,95 @@ const code = id => `W-${String(id).padStart(5, '0')}`;
 const sameOrigin = value => {
   try { const url = new URL(String(value), self.location.origin); return url.origin === self.location.origin ? url.href : '/'; } catch { return '/'; }
 };
-const STATIC_CACHE = 'wind-static-v1';
-const isImmutableAsset = request => {
-  if (!request || request.method !== 'GET') return false;
-  if (request.mode === 'navigate' || request.destination === 'document') return false;
-  let url;
-  try { url = new URL(request.url); } catch { return false; }
-  if (url.origin !== self.location.origin) return false;
-  const path = url.pathname;
-  if (path === '/' || path === '/sw.js' || path === '/manifest.webmanifest' || path === '/api' || path.startsWith('/api/') || path.endsWith('.html') || path.endsWith('.htm')) return false;
-  return path.startsWith('/vendor/maplibre-') || path === '/vendor/mapbox-gl-rtl-text.js' || path.startsWith('/_expo/static/');
-};
+// Only the two public entry URLs get an offline document. Never persist a URL
+// with query parameters (tokens, search terms), a data response or a redirect.
+const STATIC_CACHE = 'wind-static-v3';
+const SHELL_CACHE = 'wind-shell-v3';
+const CACHE_ENABLED = !new URL(self.location.href).searchParams.has('off');
+const immutable = /^\/(?:_expo\/static\/(?:js|css)\/[^?]+-[a-f0-9]{32}\.(?:js|css)|assets\/[^?]+\.[a-f0-9]{32}\.(?:woff2|png|jpg)|vendor\/maplibre-[\d.]+\/[\w.-]+\.(?:m?js|css))$/;
+const isPublic = response => response.status === 200 && response.type === 'basic' && !response.redirected
+  && !/private|no-store/i.test(response.headers.get('cache-control') || '');
+
+function save(event, cache, request, response) {
+  const write = cache.put(request, response.clone()).catch(() => {});
+  event.waitUntil(write);
+}
+
+async function documentResponse(event, request) {
+  // A slow successful deployment must always win. Only a network failure can
+  // fall back to a stored shell. Never substitute an old page for an HTTP error.
+  const cache = await caches.open(SHELL_CACHE).catch(() => null);
+  let response;
+  try {
+    response = await fetch(request, { cache: 'no-cache' });
+  } catch (error) {
+    const cached = await cache?.match(request);
+    if (cached) return cached;
+    throw error;
+  }
+  if (cache && isPublic(response) && response.headers.get('content-type')?.startsWith('text/html')) {
+    save(event, cache, request, response);
+  }
+  return response;
+}
+
+async function assetResponse(event, request) {
+  const cache = await caches.open(STATIC_CACHE).catch(() => null);
+  const cached = await cache?.match(request).catch(() => null);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (cache && isPublic(response) && /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(response.headers.get('content-type'))) {
+    save(event, cache, request, response);
+  }
+  return response;
+}
+
+// Scripts stored while a worker installs are compiled once, ahead of the next visit. The files come from
+// the browser's own cache, because the page has just loaded them.
+async function keepScripts(page, link) {
+  const named = [...page.matchAll(/<script src="([^"]+)"/g), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
+  const cache = await caches.open(STATIC_CACHE);
+  await Promise.all([...new Set(named)].filter(path => immutable.test(path)).map(async path => {
+    const request = new Request(new URL(path, self.location.origin), { credentials: 'omit' });
+    if (await cache.match(request)) return;
+    const response = await fetch(request);
+    if (isPublic(response) && /javascript/i.test(response.headers.get('content-type') || '')) await cache.put(request, response);
+  }));
+}
+
+// Seed public shells on the first visit, before this worker controls any page.
+// Fetch without credentials so the cache can only contain the public entry.
+self.addEventListener('install', event => {
+  if (!CACHE_ENABLED) return;
+  event.waitUntil(Promise.all(['/', '/welcome'].map(async path => {
+    const request = new Request(new URL(path, self.location.origin), { credentials: 'omit', cache: 'no-cache' });
+    const response = await fetch(request);
+    if (isPublic(response) && response.headers.get('content-type')?.startsWith('text/html')) {
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.put(request, response.clone());
+      await keepScripts(await response.text(), response.headers.get('link') || '');
+    }
+  })).catch(() => {}));
+});
 
 self.addEventListener('activate', event => {
-  event.waitUntil(
-    (typeof caches === 'undefined' ? Promise.resolve() : caches.keys().then(keys =>
-      Promise.all(keys.filter(key => key !== STATIC_CACHE).map(key => caches.delete(key)))
-    ).catch(() => {})).then(() => self.clients.claim())
-  );
+  // Do not claim a page halfway through its first load. The next navigation
+  // uses this worker and the browser's already populated immutable HTTP cache.
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key =>
+    /^wind-(static|shell)-v\d+$/.test(key) && (!CACHE_ENABLED || (key !== STATIC_CACHE && key !== SHELL_CACHE))
+  ).map(key => caches.delete(key)))).catch(() => {}));
 });
 
 self.addEventListener('fetch', event => {
-  if (typeof caches === 'undefined' || !isImmutableAsset(event.request)) return;
-  event.respondWith(
-    caches.open(STATIC_CACHE).then(cache =>
-      cache.match(event.request).then(cached => {
-        if (cached) return cached;
-        return fetch(event.request).then(response => {
-          if (response && response.ok && response.status === 200 && response.type === 'basic') {
-            const contentType = (response.headers?.get('content-type') || '').toLowerCase();
-            if (!contentType.includes('text/html')) {
-              const write = cache.put(event.request, response.clone()).catch(() => {});
-              if (typeof event.waitUntil === 'function') event.waitUntil(write);
-            }
-          }
-          return response;
-        });
-      })
-    ).catch(() => fetch(event.request))
-  );
+  const { request } = event;
+  if (!CACHE_ENABLED || request.method !== 'GET' || request.headers?.has('authorization')) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.search) return;
+  if (request.mode === 'navigate') {
+    if (url.pathname === '/' || url.pathname === '/welcome') event.respondWith(documentResponse(event, request));
+    return;
+  }
+  if (request.destination !== 'document' && immutable.test(url.pathname)) event.respondWith(assetResponse(event, request));
 });
 
 self.addEventListener('push', event => {

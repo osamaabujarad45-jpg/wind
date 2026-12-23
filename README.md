@@ -14,7 +14,7 @@ The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its onl
 
 The workspace targets **1.1.19** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://20.217.202.98.sslip.io`**, and the signed Android APK `1.1.19` `vc78` is at `/download/wind.apk`. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
-- **Controlled pilot scope:** Wind is designed as one app for three lines (ride, send, shop), while the selected **controlled-pilot runtime scope** (owner decision C73, 17 December 2026) is **parcel-only SQLite** (`WIND_ENABLED_SERVICES=parcel`). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
+- **Scope:** Wind is designed as one app for three lines (ride, send, shop), and all three are on in production (`WIND_ENABLED_SERVICES=parcel,ride,shop`, owner instruction of 23 December 2026, which replaces the parcel-only decision C73). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
 - **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and student-subscription Azure (`4.223.118.16.sslip.io`) endpoints are retired.
 - Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking pass of 22 October is recorded in [the QA report](docs/QA-2026-10-21.md) and the [readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).
 

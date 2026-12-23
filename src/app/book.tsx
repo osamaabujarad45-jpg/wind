@@ -21,6 +21,8 @@ import { parcelCashTerms, ParcelPinNeededCard, ParcelPriceSection, pinSupportDra
 import { RideReviewSection } from '../ride-pricing-views';
 import { mapHostActive } from '../map-host-state';
 import { reversePlace } from '../reverse-place';
+import { useAerialMode } from '../map-aerial';
+import { PostcodeLine } from '../postcode-line';
 import { sharedMessage, TripSearch, type TripField, type TripPlace } from '../trip-search';
 import { parseIncomingShareText, type SharedLocationError } from '../shared-location';
 import { pinCaption } from '../place-search';
@@ -30,6 +32,8 @@ import { RouteCheckpoints, type RoadRoute } from '../road';
 import { useSession } from '../session';
 import { PaymentMethodSelector } from '../payment-method-selector';
 import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../payment-rails';
+import { takeFormDraft, useFormDraft } from '../form-draft';
+import { readBookingDraft, type BookingDraft } from '../form-draft-state';
 import { emptyFreightDraft, freightDraftFromScope, freightScope } from '../freight-scope';
 import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
@@ -37,6 +41,7 @@ import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
 import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { layers, radius, sizes, space } from '../theme';
+import { useTextScale } from '../use-text-scale';
 import { themedStyles, useTheme } from '../theme-context';
 
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
@@ -62,7 +67,7 @@ function BookForm() {
   const { me, refresh, paymentMethods } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
-  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [service, setService] = useState<Service>(() => {
     const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
     if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
@@ -98,6 +103,7 @@ function BookForm() {
   // aloud. Coordinates, a Google Maps link or a Plus Code go in Search (GEO-03's parser), which opens this pin at the point,
   // so a typed point still waits for the same confirm button and is never booked unseen.
   const [pinZoomState, setPinZoomState] = useState<{ stop: TripField; zoom: number }>({ stop: 'dropoff', zoom: 15 });
+  const { aerial, toggle: toggleAerial, fallback: aerialFallback } = useAerialMode();
   const pinZoom = pinZoomState.stop === pinFor ? pinZoomState.zoom : 15;
   const setPinZoom = (next: number | ((z: number) => number)) =>
     setPinZoomState(cur => ({ stop: pinFor, zoom: typeof next === 'function' ? next(cur.stop === pinFor ? cur.zoom : 15) : next }));
@@ -261,6 +267,7 @@ function BookForm() {
   const savedKey = pendingKey(accountId);
   const releasable = pendingReleasable(outcome);
   const enabledServices = me?.capabilities?.enabledServices ?? ['parcel'];
+  const servicesNow = useEffectEvent(() => enabledServices);
   const send = bookingService('send', enabledServices);
   const canChangeSendSize = enabledServices.includes('parcel') && enabledServices.includes('freight');
   const available = enabledServices.includes(service);
@@ -626,6 +633,7 @@ function BookForm() {
         try { existing = readBooking(saved); }
         catch { await storage.set(savedKey, null).catch(() => {}); } // an unreadable command must not lock the form forever
       }
+      const draft = existing ? null : readBookingDraft(await takeFormDraft(), servicesNow(), Date.now() + serverOffset());
       if (!mounted) return;
       setCopyFailed(false);
       const selectedPlace = !existing && homeDestination && copied.current !== homeDestination
@@ -649,6 +657,16 @@ function BookForm() {
         setCashPayer(p.cashPayer ?? 'sender'); setRailChoice(p.paymentMethod ?? null);
         setWhen(p.scheduledFor ? 'later' : 'now'); setSlot(p.scheduledFor ?? null); // a retried booking keeps its time
         void checkPending(existing);
+      } else if (draft) {
+        // The page was dropped mid-form and started again: this is the same form, so what the address asks to copy is not copied over it.
+        copied.current = homeDestination ?? (params.again ? `${params.again}:${params.keep}` : params.toLat ? `map:${params.toLat},${params.toLng}` : params.fromLat ? `pickup:${params.fromLat},${params.fromLng}` : null);
+        const { from, to } = draft;
+        setService(draft.service); setOption(draft.option); setPieceCount(draft.pieces); setLoadingHelp(draft.loadingHelp); setCashPayer(draft.payer);
+        setPickupCity(from.city); setPickupChosen(from.chosen); setPickupPoint(from.point); setPickupNote(from.note); pickupTouched.current = from.chosen;
+        setDropoffCity(to.city); setDropoffChosen(to.chosen); setDropoffPoint(to.point); setDropoffNote(to.note);
+        setContact(draft.contact); setDetail(draft.detail); setRecipientName(draft.recipientName); setRecipientPhone(draft.recipientPhone);
+        setForOther(draft.rider !== null); setRiderPhone(draft.rider ?? ''); setWhen(draft.when); setSlot(draft.slot);
+        setStep(from.chosen && to.chosen ? 'trip' : 'search'); setField(to.chosen ? 'pickup' : 'dropoff');
       } else if (selectedPlace) {
         copied.current = homeDestination;
         applyHomeDestination(selectedPlace);
@@ -716,6 +734,12 @@ function BookForm() {
     }).catch(() => { if (mounted) setError(c.bookingStorageError); });
     return () => { mounted = false; };
   }, [accountId, savedKey, checkPending, c.bookingStorageError, c.err_invalid_city, c.orderAgainFailed, c.placeUnavailable, homeDestination, params.again, params.fromCity, params.fromLat, params.fromLng, params.fromNote, params.keep, params.saved, params.to, params.toLat, params.toLng, params.toNote, storageAttempt]);
+
+  // A dropped page brings an unsent form back. Once sent, the saved command above owns it.
+  const typed = dropoffChosen || !!(pickupNote || dropoffNote || detail || recipientName || recipientPhone);
+  useFormDraft(ready && !pending && typed ? { service, from: { city: pickupCity, chosen: pickupChosen, point: pickupPoint, note: pickupNote },
+    to: { city: dropoffCity, chosen: dropoffChosen, point: dropoffPoint, note: dropoffNote }, contact, detail, option, recipientName, recipientPhone,
+    rider: forOther ? riderPhone : null, when, slot, pieces: pieceCount, loadingHelp, payer: cashPayer } satisfies BookingDraft : null);
 
   // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
@@ -1029,14 +1053,14 @@ function BookForm() {
     haptic.tap(); setPickupCity(dropoffCity); setDropoffCity(pickupCity); setPickupPoint(dropoffPoint); setDropoffPoint(pickupPoint);
     setPickupChosen(dropoffChosen); setDropoffChosen(pickupChosen); pickupTouched.current = true;
     setPickupNote(dropoffNote); setDropoffNote(pickupNote); setInvalid({ ...invalid, pickupNote: invalid.dropoffNote, dropoffNote: invalid.pickupNote });
-    setSwapNotice(fill(c.swapDone, { from: dropoffTitle, to: pickupTitle }));
+    setSwapNotice(fill(c.swapDone, { from: isolate(dropoffTitle), to: isolate(pickupTitle) }));
   };
   const edit_ = (which: TripField) => { if (locked) return; haptic.tap(); setSwapNotice(''); setPinZoomState({ stop: which, zoom: 15 }); setField(which); setStep('search'); };
   const camera = step === 'pin' ? pinCenter ?? previewFrom : here ?? previewFrom;
   const side = useSideSheet();
   const narrowRoute = windowWidth - (side ? SIDE_SHEET : 0) - safe.left - safe.right < 350;
   const swapAction = <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />;
-  const pinScale = Math.min(fontScale, maxScale);
+  const pinScale = Math.min(useTextScale(), maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
   // React Native Web can keep the logical Dimensions orientation while a browser viewport rotates. Read the
   // document viewport for map chrome so the short-landscape rail and action dock switch sides with the actual frame.
@@ -1204,6 +1228,7 @@ function BookForm() {
     <View style={[StyleSheet.absoluteFill, Platform.OS === 'web' && step === 'search' && ({ visibility: 'hidden' } as object)]}
       pointerEvents={step === 'search' ? 'none' : 'box-none'} accessibilityElementsHidden={step === 'search'} importantForAccessibility={step === 'search' ? 'no-hide-descendants' : 'auto'} aria-hidden={step === 'search'}>
       <SceneMap fill shared inert={step === 'search'} tilt={step === 'trip'} tiltHidden={step === 'trip' && sheetOpen && !side} mode={step === 'pin' ? 'pin' : step === 'trip' && routeChosen ? 'route' : 'browse'} pinKind={pinFor} center={{ latitude: camera.latitude, longitude: camera.longitude }} zoom={step === 'pin' ? pinZoom : 15}
+        aerial={step === 'pin' && aerial} onAerialFallback={aerialFallback}
         pickup={routeChosen && !localityPin ? previewFrom : null} dropoff={routeChosen && !localityPin ? previewTo : null} road={localityPin ? undefined : preview?.line} closed={localityPin ? undefined : preview?.closed} user={here}
         onCredits={setCreditsOpen}
         insets={step === 'pin'
@@ -1219,7 +1244,7 @@ function BookForm() {
           setPinMoved(true); setPinMoving(true); setPinLabel(null);
         }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
-        onZoom={zoom => setPinZoom(Math.max(8, Math.min(18, zoom)))}
+        onZoom={zoom => setPinZoom(Math.max(8, Math.min(19, zoom)))}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); setCreditsOpen(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />
     </View>
 
@@ -1229,9 +1254,10 @@ function BookForm() {
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} tone="muted" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
           {narrowRoute && swapAction}
         </View>
-        <View style={{ flex: 1 }}>
+        {/* Enlarged browser text wraps long addresses: they scroll here instead of covering the form. */}
+        <ScrollView style={{ flex: 1, maxHeight: Math.round(windowHeight * 0.3) }} contentContainerStyle={{ padding: 2 }} keyboardShouldPersistTaps="handled">
           <RouteLine compact from={pickupTitle || c.whereFrom} to={dropoffTitle || c.whereTo} onFrom={locked ? undefined : () => edit_('pickup')} onTo={locked ? undefined : () => edit_('dropoff')} ride={service === 'ride'} />
-        </View>
+        </ScrollView>
         {!narrowRoute && swapAction}
       </View>
     </SafeAreaView>}
@@ -1251,7 +1277,7 @@ function BookForm() {
                     <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                     <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
-                  : !pinServed ? <Txt variant="label" numberOfLines={2}>{c.pinOutsideArea}</Txt>
+                  : !pinServed ? <Txt variant="label">{c.pinOutsideArea}</Txt>
                   : <>
                     <Txt variant="label" header numberOfLines={1}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
                     <Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>
@@ -1272,16 +1298,18 @@ function BookForm() {
               {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" compact label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
               {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" compact label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
               <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-              <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 18} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(18, Math.floor(z) + 1)); }} />
+              <IconButton compact icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 19} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(19, Math.floor(z) + 1)); }} />
               <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
+              <IconButton compact icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!mapReady} onPress={() => { if (!aerial && pinZoom < 15) { if (pinPoint) setPinCenter(pinPoint); setPinZoom(16); } toggleAerial(); }} />
             </ScrollView>
           </View>
         </View>
         <SafeAreaView edges={['bottom', 'left', 'right']} pointerEvents="box-none"
           style={[styles.pinAction, { minHeight: pinFloat }, shortLandscape && { paddingBottom: 0 }]}>
           <View pointerEvents="box-none" style={[styles.pinActionInner, inlineActions && { maxWidth: 640 }]}>
-            {mapFailed ? <View style={[styles.pinUnavailableCard, shadow]}>
-              <Txt variant="caption">{c.pinUnavailable}</Txt>
+            {mapFailed ? <View style={[styles.pinUnavailableCard, shadow, { maxHeight: viewportHeight - railTop - safe.bottom - space[4] }]}>
+              {/* The sentence gives way and scrolls; Search always stays on the screen. */}
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}><Txt variant="caption">{c.pinUnavailable}</Txt></ScrollView>
               <Button title={c.searchLabel} icon="search" onPress={() => { locationRequest.current?.abort(); setLocating(false); setField(pinFor); setStep('search'); }} />
             </View>
               : <View style={inlineActions ? [styles.pinActionRow, { flexDirection: row }] : styles.pinActionStack}>
@@ -1305,6 +1333,9 @@ function BookForm() {
         </SafeAreaView>
       </View>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pinClear} onError={setLocationError} />}
+      {!locationError && !creditsOpen && !pinMoving && !mapFailed && mapReady && !locating && !!pinServed && !!pinPoint && <View pointerEvents="box-none" style={[styles.pinPostcodeDock, { top: pinTopHeight + space[1], left: safe.left + 60, right: safe.right + space[4] }]}>
+        <PostcodeLine point={pinPoint} address={pinNote || pinLabel?.name || city(pinServed)[language]} tone="pill" compact />
+      </View>}
     </>}
 
     {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
@@ -1586,6 +1617,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTop: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   pinTopRow: { alignItems: 'center', gap: space[2] },
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
+  pinPostcodeDock: { position: 'absolute', alignItems: 'flex-start', zIndex: layers.topBar },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
   pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
   locate: { position: 'absolute', bottom: 0, maxHeight: '100%' },

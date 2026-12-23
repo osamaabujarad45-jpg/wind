@@ -3,27 +3,28 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { api, ApiError, SUPPORT_URL } from '../api';
 import { isolate, type AccountMode } from '../model';
-import { captainStateLabel, shopStateLabel } from '../profile-switch';
+import { captainStateLabel, shopStateLabel, useProfileSwitch } from '../profile-switch';
 import { useSession } from '../session';
 import { Avatar, BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Row, Screen, Txt, useCopy } from '../ui';
 
 const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
 
 export default function Profiles() {
-  const { me, switchMode, refreshAccount } = useSession();
+  const { me, refreshAccount } = useSession();
   const { c, err, openLink } = useCopy();
+  const switcher = useProfileSwitch();
   const profile = me?.accountProfile;
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
-  const [done, setDone] = useState<AccountMode | null>(null);
-  const [confirm, setConfirm] = useState<AccountMode | null>(null);
-  const [error, setError] = useState('');
+  const { select, confirm, setConfirm, error: switchError, busy: switchBusy, done, setDone } = switcher;
+  const [pageError, setPageError] = useState('');
   const [notice, setNotice] = useState('');
   const [targetNotice, setTargetNotice] = useState<{ ref: string; mode: AccountMode } | null>(null);
   const noticeMode = targetNotice?.ref === noticeRef ? targetNotice?.mode : undefined;
   const [password, setPassword] = useState('');
   const [signingOut, setSigningOut] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const busy = sessionBusy || switchBusy;
   const sending = useRef(false);
   const refreshing = useRef(false);
   const mounted = useRef(true);
@@ -86,19 +87,19 @@ export default function Profiles() {
       if (cause instanceof ApiError && cause.status === 404) {
         setDone(null);
         setTargetNotice(null);
-        setError(c.profileUpdateUnavailable);
+        setPageError(c.profileUpdateUnavailable);
         router.setParams({ notice: undefined });
         refreshOnce();
       } else if (done === mode) router.replace(home[mode]);
       else {
         setTargetNotice(null);
-        setError(c.profileUpdateUnavailable);
+        setPageError(c.profileUpdateUnavailable);
         router.setParams({ notice: undefined });
         refreshOnce();
       }
     });
     return () => { current = false; };
-  }, [done, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
+  }, [done, setDone, mode, validNotice, refreshOnce, c.profileUpdateUnavailable]);
 
   if (!profile) return <Redirect href="/" />;
   // "Current · Online": which profile is in use, then what is happening in it.
@@ -106,24 +107,12 @@ export default function Profiles() {
     [profile.mode === mode ? c.profileInUse : undefined, ...state].filter(Boolean).join(' · ') || undefined;
   const captainState = !profile.captain ? undefined : profile.captain.state === 'approved' && profile.mode === 'captain'
     ? profile.captainOnline ? c.captainOnline : c.captainOffline : captainStateLabel(c, profile.captain.state);
-  async function select(mode: AccountMode, agreed = false) {
-    if (!profile || sending.current) return;
-    setError(''); setNotice('');
-    if (profile.mode === mode) { setDone(mode); return; }
-    if (profile.mode === 'captain' && profile.workInHand) { setError(c.err_work_in_hand); return; }
-    if (profile.mode === 'captain' && profile.captainOnline && !agreed) { setConfirm(mode); return; }
-    if (profile.mode === 'shop' && (profile.shopOrdersOpen ?? 0) > 0 && !agreed) { setConfirm(mode); return; }
-    sending.current = true; setBusy(true); setConfirm(null);
-    try { await switchMode(mode); setDone(mode); }
-    catch (e) { setError(err(e)); }
-    finally { sending.current = false; setBusy(false); }
-  }
   async function endOtherSessions() {
     if (sending.current || !password) return;
-    sending.current = true; setBusy(true); setError('');
+    sending.current = true; setSessionBusy(true); setPageError('');
     try { await api('/session/other-phones', { password }); setSigningOut(false); setNotice(c.profileEndSessionsDone); }
-    catch (e) { setError(err(e)); }
-    finally { setPassword(''); sending.current = false; setBusy(false); }
+    catch (e) { setPageError(err(e)); }
+    finally { setPassword(''); sending.current = false; setSessionBusy(false); }
   }
   const workInHand = profile.mode === 'captain' && profile.workInHand;
   const updateTitle = noticeMode && noticeMode !== profile.mode
@@ -182,7 +171,7 @@ export default function Profiles() {
       <ListGroup bare>
         <ListRow icon="log-out-outline" label={c.profileEndSessions} multiline expanded={signingOut} disabled={busy}
           onPress={() => {
-            if (!signingOut) { setError(''); setNotice(''); setSigningOut(true); }
+            if (!signingOut) { setPageError(''); setNotice(''); setSigningOut(true); }
             else if (!busy) { setPassword(''); setSigningOut(false); }
           }} />
         {signingOut && <View style={{ paddingHorizontal: 14 }}>
@@ -191,7 +180,7 @@ export default function Profiles() {
           <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => { setPassword(''); setSigningOut(false); }} />
         </View>}
       </ListGroup>
-      <ErrorText>{workInHand && error === c.err_work_in_hand ? '' : error}</ErrorText>
+      <ErrorText>{workInHand && (switchError || pageError) === c.err_work_in_hand ? '' : (switchError || pageError)}</ErrorText>
       {!!notice && <View accessibilityLiveRegion="polite"><Txt>{notice}</Txt></View>}
     </Screen>
   </KeyboardAvoidingView>;

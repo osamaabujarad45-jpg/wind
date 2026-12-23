@@ -11,10 +11,15 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Wind" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" href="/fonts/ReadexPro-Regular.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=mark4b" />
     <title>%WEB_TITLE%</title>
     <!-- The react-native-web reset keeps the mobile app layout full height. -->
     <style id="expo-reset">
+      @font-face { font-family: ReadexPro-Regular; src: url('/fonts/ReadexPro-Regular.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-Medium; src: url('/fonts/ReadexPro-Medium.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-SemiBold; src: url('/fonts/ReadexPro-SemiBold.woff2') format('woff2'); font-display: swap; }
+      @font-face { font-family: ReadexPro-Bold; src: url('/fonts/ReadexPro-Bold.woff2') format('woff2'); font-display: swap; }
       :root {
         --sat: env(safe-area-inset-top, 0px);
         --sab: env(safe-area-inset-bottom, 0px);
@@ -27,7 +32,13 @@
         -webkit-tap-highlight-color: transparent;
         background: #F5EFE5;
       }
-      body { overflow: hidden; }
+      /* Wind already mirrors rows in useCopy. Keep the physical layout axis stable, including modal portals. */
+      body { overflow: hidden; direction: ltr; }
+      /* RN Web positions the transparent switch input over a 40 × 20 track. Expand only its hit area. */
+      input[role="switch"] { min-width: 44px; min-height: 44px; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); }
+      @media (prefers-reduced-motion: reduce) {
+        [role="progressbar"] * { animation: none !important; }
+      }
       #root {
         display: flex;
         height: 100%;

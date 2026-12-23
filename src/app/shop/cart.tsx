@@ -1,7 +1,7 @@
 // Cart and checkout (DLV-02..05, BOOK-02/03): one shop; a substitution choice per line; the agreed limit for weighed goods;
 // goods, delivery fee and service fee as their own lines; cash named as the method; the drop-off pin and a landmark note.
 // The footer offers the missing pin before checkout. A failed place keeps the cart (A11Y-07/14).
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ScrollView, View } from 'react-native';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
@@ -10,6 +10,8 @@ import { pendingOutcome } from '../../booking';
 import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
 import { shopBasketTermsPath, shopGoodsTerms, supportsShopBasketTerms } from '../../shop-order-contract';
 import { city, goodsCapFor, isServiceCity, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { takeFormDraft, useFormDraft } from '../../form-draft';
+import { readDeliveryDraft, type DeliveryDraft } from '../../form-draft-state';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
 import PinSheet from '../../pin-sheet';
 import { recoveryStorage } from '../../recovery-storage';
@@ -122,7 +124,7 @@ export default function ShopCart() {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused';
+          const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused' || code === 'below_minimum';
           setCartNeedsRefresh(needsReview);
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
@@ -194,6 +196,22 @@ export default function ShopCart() {
     const timer = setInterval(run, 15_000);
     return () => { visible.current = false; focused = false; clearInterval(timer); };
   }, [check]));
+  // A dropped page brings the delivery details back with the basket. Once the order is sent, its own recovery owns them.
+  const free = loadedKey === key && !pending;
+  useEffect(() => {
+    if (!free || accountId === null) return;
+    let open = true;
+    void takeFormDraft().then(raw => {
+      const draft = readDeliveryDraft(raw);
+      if (!open || !draft) return;
+      if (draft.address) setDeliveryAddress(draft.address);
+      if (draft.contact !== null) setContact(draft.contact);
+      setLimit(draft.limit);
+    });
+    return () => { open = false; };
+  }, [accountId, free, setContact, setDeliveryAddress]);
+  useFormDraft(free && cart && (deliveryAddress || typedContact?.accountId === accountId) ? { address: deliveryAddress,
+    contact: typedContact?.accountId === accountId ? typedContact.phone : null, limit } satisfies DeliveryDraft : null);
   if (accountId === null) return <Redirect href="/" />;
   function recoverCheckout(action: CheckoutRecoveryAction) {
     if (placing.current) return;

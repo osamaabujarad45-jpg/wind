@@ -19,7 +19,7 @@ function fixture(t) {
   const one = (sql, ...args) => mem.prepare(sql).get(...args);
   const all = (sql, ...args) => mem.prepare(sql).all(...args);
   const run = (sql, ...args) => mem.prepare(sql).run(...args);
-  const store = { backend: 'sqlite', one, all, run, exec: sql => mem.exec(sql), memo: (_key, work) => work(),
+  const store = { backend: 'sqlite', one, all, run, exec: sql => mem.exec(sql), memo: (_key, work) => work(), savepoint: work => work(),
     get inTransaction() { return mem.isTransaction; } };
   for (const u of [proprietor, purchaser]) run("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES(?, ?, 'Fixture', '', 'customer', 'active', 0)", u.id, 'fixture-' + u.id);
   run(`INSERT INTO merchants (id,owner_user_id,name,category,city,lat,lng,status,paused_new,min_order_agorot,delivery_fee_agorot,

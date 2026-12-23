@@ -13,6 +13,8 @@ const suites = [
   "native-runtime.test.mjs",
   "large-text.test.mjs",
   "design-budget.test.mjs",
+  "web-speed-budget.test.mjs",
+  "web-preload.test.mjs",
   "confirmation-layout.test.mjs",
   "parcel-acceptance.test.mjs",
   "type-face.test.mjs",
@@ -26,6 +28,7 @@ const suites = [
   "support-lost-item.test.mjs",
   "driver-command.test.mjs",
   "protected-recovery.test.mjs",
+  "form-draft.test.mjs",
   "error-text.test.mjs",
   "deadline-recovery.test.mjs",
   "driver-location-diagnostics.test.mjs",
@@ -51,6 +54,7 @@ const suites = [
   "persistence-cleanup.test.mjs",
   "profile-switching.test.mjs",
   "profiles-focus-refresh.test.mjs",
+  "profile-dock.test.mjs",
   "driver-presence.test.mjs",
   "driver-presence-runtime.test.mjs",
   "api-client.test.mjs",
@@ -165,6 +169,7 @@ const suites = [
   "cash-ceiling.test.mjs",
   "shop-accept-deadline.test.mjs",
   "shop-flow.test.mjs",
+  "shop-media.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
   "pilot50-3in1-flows.test.mjs",
@@ -290,7 +295,11 @@ const suites = [
   "corridor-reliability-w4.test.mjs",
   "shop-variants-batch-w5.test.mjs",
   "geo-sheet-w5.test.mjs",
-  "corridor-outbox-ui-w7.test.mjs"
+  "corridor-outbox-ui-w7.test.mjs",
+  "postcode.test.mjs",
+  "place-search-merge.test.mjs",
+  "postcode-line.test.mjs",
+  "aerial.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
@@ -309,14 +318,28 @@ if (orphaned.length) throw new Error('Test files are not selected and not exempt
 const repeated = suites.filter((name, index) => suites.indexOf(name) !== index);
 if (repeated.length) throw new Error('Suites registered twice: ' + [...new Set(repeated)].join(', '));
 
-const filter = process.argv.find(value => value.startsWith('--filter='))?.slice('--filter='.length);
-const selected = suites.filter(name => !filter || name.includes(filter));
+const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
+const filter = option('filter');
+// --shard=1/2 runs every second suite, so two workspaces share the gate; --keep-going lists every failure in one run. Both still fail.
+const [shard, shards] = (option('shard') ?? '1/1').split('/').map(Number);
+if (!(shard >= 1 && shard <= shards)) throw new Error('--shard is <part>/<parts>');
+const keepGoing = process.argv.includes('--keep-going');
+const selected = suites.filter(name => !filter || name.includes(filter)).filter((_, index) => index % shards === shard - 1);
 if (!selected.length) throw new Error('No tests match the requested filter');
+const failed = [];
 for (const name of selected) {
   const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning',
     fileURLToPath(new URL('../tests/' + name, import.meta.url))], { stdio: 'inherit', windowsHide: true,
       env: { ...process.env, WIND_FIREBASE_API_KEY: '', WIND_FIREBASE_SERVICE_ACCOUNT: '' } });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.status !== 0) {
+    if (!keepGoing) process.exit(result.status ?? 1);
+    failed.push(name);
+    console.error('SUITE FAILED: ' + name);
+  }
+}
+if (failed.length) {
+  console.error(`Integration gate: ${failed.length} of ${selected.length} suites failed: ${failed.join(', ')}`);
+  process.exit(1);
 }
 console.log('Integration gate: ' + selected.length + ' suites passed');

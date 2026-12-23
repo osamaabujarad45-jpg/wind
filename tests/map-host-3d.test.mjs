@@ -353,7 +353,7 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
 }
 { // Unchanged cars, user fixes and route opacity skip their GPU work.
   let sets = 0;
-  const ctx = { map: { getSource: () => ({ setData() { sets++; } }) }, free: () => true, validPoint: p => !!p, state: { cars: [{ latitude: 1, longitude: 2 }] } };
+  const ctx = { map: { getSource: () => ({ setData() { sets++; } }) }, free: () => true, validPoint: p => !!p, state: { cars: [{ latitude: 1, longitude: 2 }] }, dressCars() {}, headingFrame: d => d / 10 };
   runInNewContext(`let drawnCars = ''; ${segment('function drawCars()', 'function drawUser()')} globalThis.draw = drawCars;`, ctx);
   ctx.draw(); ctx.draw();
   assert.equal(sets, 1, 'the same cars are not sent to the GPU again');

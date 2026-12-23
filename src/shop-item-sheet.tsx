@@ -4,7 +4,11 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Art } from './art';
 import { aloud, isolate, lineAgorot, ltr, type MerchantItem } from './model';
+import { itemArt } from './shop-art';
+import type { ShopKind } from './shop-kinds';
+import { MediaPhoto } from './shop-pictures';
 import { missingGroup, openingSelections, openSelections, priceItemWithVariants, toggleOption, unitRange, type ItemVariantGroup, type VariantSelection } from './shop-variants';
 import { QtyControl } from './shop-ui';
 import { useReducedMotion } from './motion';
@@ -13,10 +17,11 @@ import { themedStyles, useTheme } from './theme-context';
 import { Button, fill, IconButton, iconSize, Press, Row, Txt, useCopy, useViewportHeight } from './ui';
 import { wrapAbove } from './text-scale';
 
-export function ShopItemSheet({ item, canAdd, initialQtyMilli = 1000, action, onAdd, onClose }: {
-  item: MerchantItem; canAdd: boolean; initialQtyMilli?: number; /** the button's verb when the item is not going to a cart */ action?: string; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
+export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, action, onAdd, onClose }: {
+  item: MerchantItem; /** the shop's kind: whose object stands in for an item with no photo */ kind?: ShopKind; canAdd: boolean; initialQtyMilli?: number; /** the button's verb when the item is not going to a cart */ action?: string; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
 }) {
-  const { c, language, money } = useCopy();
+  const { c, language, money, rtl } = useCopy();
+  const { lines } = useTheme();
   const styles = useStyles();
   const still = useReducedMotion();
   const height = useViewportHeight();
@@ -34,7 +39,13 @@ export function ShopItemSheet({ item, canAdd, initialQtyMilli = 1000, action, on
   const name = nameOf(item);
   const base = item.byWeight ? `${fill(c.shopPerKg, { r: money(item.priceAgorot / 100) })} ${c.shopEstimateShort}` : money(item.priceAgorot / 100);
   // A shop that closes, or a choice that sells out, while the sheet is open: the button says so instead of naming a price.
-  const stop = !canAdd ? c.shopClosed : !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
+  const stop = !canAdd ? c.shopClosed : item.available === false || !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
+  // The item large, as wide as the sheet: its own photo, or the object that stands for it. A short window keeps the room for choices.
+  const picture = !!item.photo || !!kind;
+  const hero = picture && <View style={{ height: compact ? 132 : Math.min(230, height * 0.28), alignItems: 'center', justifyContent: 'center', backgroundColor: lines.shop.tint }}>
+    {!!kind && <Art name={itemArt(item, kind)} size={compact ? 104 : 168} rtl={rtl} />}
+    {!!item.photo && <MediaPhoto photo={item.photo} />}
+  </View>;
   const head = <Row style={styles.head}>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="h1" header>{isolate(name)}</Txt>
@@ -49,9 +60,9 @@ export function ShopItemSheet({ item, canAdd, initialQtyMilli = 1000, action, on
     <View style={styles.frame} accessibilityViewIsModal>
       <Pressable style={styles.shade} onPress={onClose} accessible={false} importantForAccessibility="no" tabIndex={-1} />
       <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.sheet, { maxHeight: height * 0.92 }]}>
-        {!compact && head}
+        {!compact && <>{hero}{head}</>}
         <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-          {compact && head}
+          {compact && <>{hero}{head}</>}
           <View style={styles.body}>
           {groups.map(group => <OptionGroup key={group.id} group={group} byWeight={item.byWeight} name={nameOf(group)} nameOf={nameOf}
             picked={picked.find(s => s.groupId === group.id)?.optionIds ?? []}

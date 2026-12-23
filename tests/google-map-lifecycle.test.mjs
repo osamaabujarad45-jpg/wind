@@ -70,7 +70,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', focusRing: () => ({}), isKeyboardFocus: () => false, webNoOutline: {}, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key])), useCopy: () => ({ rtl: !!preferences.rtl, c: { retry: 'Retry', routeOnMap: 'Route map', routeFromTo: '{from} to {to}', pinHint: 'Move the map to select the pin', pinPositionFailed: 'Positioning failed', confirmPin: 'Confirm pin', useLocation: 'Use location', locating: 'Locating', locationManual: 'Choose manually', locationPermissionBlocked: 'Location blocked', presence_open_settings: 'Open settings', locationInaccurate: 'Inaccurate', pinOutsideArea: 'Outside', pinCoordinatesSpoken: 'Pin at {lat}, {lng}' } }) },
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
-    './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
+    './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './map-aerial': { useAerialMode: () => ({ aerial: false, toggle() {}, fallback() {} }) }, './postcode-line': { PostcodeLine: 'PostcodeLine' }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
@@ -83,7 +83,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './map-mode': { useMapMode: () => ['google', () => {}], currentMapMode: () => 'google' },
     './map-provider': require('../src/map-provider.ts'),
     './runtime-config': { mapReadyMs: () => 20_000, effectiveRuntime: () => ({ values: { mapReadyTimeoutMs: 20_000 }, mapProviders: { initialMapProvider: 'baseline' } }), subscribeRuntime: () => () => {} },
-    './map-failures': require('../src/map-failures.ts'),
+    './map-failures': require('../src/map-failures.ts'), './use-text-scale': { useTextScale: () => 1 },
   };
   Object.assign(modules, preferences.modules);
   const context = { exports: {}, require: name => modules[name] ?? require(name), process: { env: {} }, AbortController, Error,

@@ -33,7 +33,7 @@ export class ApiError extends Error {
 }
 
 /** app.json version as major·10000 + minor·100 + patch; tests keep the two equal. The server gates on it (426). */
-export const CLIENT_BUILD = 10119;
+export const CLIENT_BUILD = 10120;
 let updateRequired = false;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
@@ -80,6 +80,42 @@ export function configureApi(nextToken: string | null, unauthorized: () => void)
   onUnauthorized = unauthorized;
 }
 
+// XHR exposes upload progress on both platforms. Keep response handling in request()
+// so expiry, mode changes, diagnostics and retry hints behave like every other write.
+export class JpegUpload {
+  readonly blob: Blob;
+  readonly progress?: (fraction: number) => void;
+  constructor(blob: Blob, progress?: (fraction: number) => void) {
+    this.blob = blob;
+    this.progress = progress;
+  }
+  send(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new ApiError('aborted'));
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total) this.progress?.(event.loaded / event.total);
+      };
+      xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new ApiError('network'));
+      xhr.onload = () => {
+        if (!xhr.status) return reject(new ApiError('network'));
+        const headers = new Headers();
+        for (const name of ['date', 'retry-after']) {
+          const value = xhr.getResponseHeader(name);
+          if (value) headers.set(name, value);
+        }
+        resolve(new Response(xhr.responseText, { status: xhr.status, headers }));
+      };
+      const abort = () => xhr.abort();
+      signal.addEventListener('abort', abort);
+      xhr.onloadend = () => signal.removeEventListener('abort', abort);
+      xhr.send(this.blob);
+    });
+  }
+}
+
 export async function request<T>(url: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
   const requestToken = token, requestRevision = sessionRevision, unauthorized = onUnauthorized;
   const requestMode = modeRevision;
@@ -94,13 +130,16 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
   if (signal?.aborted) abandon();
   try {
     let res: Response;
-    const send = () => fetch(url, {
-      method: verb, signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', 'X-Wind-Client': String(CLIENT_BUILD), ...(requestToken && { Authorization: `Bearer ${requestToken}` }),
-        ...(ownerDeviceToken && { 'X-Wind-Control-Device': ownerDeviceToken }),
-        ...(requestToken && verb !== 'GET' && requestMode !== undefined && { 'X-Wind-Mode-Revision': String(requestMode) }) },
-      body: body && JSON.stringify(body),
-    });
+    const headers = {
+      'Content-Type': body instanceof JpegUpload ? 'image/jpeg' : 'application/json',
+      'X-Wind-Client': String(CLIENT_BUILD),
+      ...(requestToken && { Authorization: `Bearer ${requestToken}` }),
+      ...(ownerDeviceToken && { 'X-Wind-Control-Device': ownerDeviceToken }),
+      ...(requestToken && verb !== 'GET' && requestMode !== undefined && { 'X-Wind-Mode-Revision': String(requestMode) }),
+    };
+    const send = () => body instanceof JpegUpload
+      ? body.send(url, headers, controller.signal)
+      : fetch(url, { method: verb, signal: controller.signal, headers, body: body && JSON.stringify(body) });
     try { res = await send(); }
     catch {
       // Mobile data drops single requests all the time. A read is safe to repeat once, inside the same 20 s budget.

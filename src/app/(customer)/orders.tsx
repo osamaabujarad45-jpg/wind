@@ -9,7 +9,7 @@ import { useSession } from '../../session';
 import { radius, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
-import { Button, Choices, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, Choices, EmptyArt, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const SEARCH_FROM = 8;
@@ -102,7 +102,7 @@ export default function Orders() {
     <ErrorText>{error && err(error)}</ErrorText>
     <View accessibilityLiveRegion="polite" aria-live="polite">
       {empty && !partialHistory && <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
-        <Ionicons name="receipt-outline" size={28} color={palette.olive} />
+        <EmptyArt icon={filtered ? 'search-outline' : 'receipt-outline'} />
         <Txt variant="h2" center header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View>}
     </View>

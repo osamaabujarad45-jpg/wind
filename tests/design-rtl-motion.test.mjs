@@ -235,7 +235,7 @@ const googleNativeSource = fs.readFileSync(path.join(srcDir, 'google-map.native.
 const mapHtmlSource = fs.readFileSync(fileURLToPath(new URL('../public/map.html', import.meta.url)), 'utf8');
 assert.ok(uiSource.includes('export const isKeyboardFocus') && (uiSource.match(/focusRing\(colors\.focus\)/g)?.length ?? 0) >= 8, 'ui.tsx applies colors.focus ring across Press, IconButton, Choices, Stepper, FilterChips, TabBar, SideRail');
 assert.ok(uiSource.includes("styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)"), 'Field TextInput suppresses default browser outline because inputWrap renders the 2px focus border');
-assert.ok(kitSource.includes('focusRing(colors.focus)'), 'ServiceTabs applies colors.focus keyboard ring');
+assert.ok(kitSource.includes('focusRing(colors.focus)'), 'ServiceTiles applies colors.focus keyboard ring');
 assert.ok(adminLayoutSource.includes('focusRing(colors.focus)'), 'AdminTabs applies colors.focus keyboard ring');
 assert.ok(kitSource.includes('<Avatar name={initial} size={44} />'), 'PersonRow uses shared non-scaling Avatar so 200% text never overflows its 44px disc');
 assert.ok(googleNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)'), 'Google native Recenter clears MapSheet bottom inset');
@@ -328,7 +328,7 @@ assert.ok(skeletonListSection.includes("'progressbar'") && skeletonListSection.i
 assert.ok(skeletonCardSection.includes('accessibilityRole="progressbar"') && skeletonCardSection.includes('c.loadingState') && skeletonCardSection.includes('<Skeleton'), 'SkeletonCard announces loading as progressbar and renders Skeleton blocks');
 assert.ok(orderScreenSource.includes('<JourneyRail') && orderScreenSource.includes('<Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note>') && orderScreenSource.includes('<SkeletonCard'), 'order/[id].tsx adopts JourneyRail, Note for safetyPaused, and SkeletonCard');
 const shopListSource = fs.readFileSync(path.join(srcDir, 'app/shop/index.tsx'), 'utf8');
-assert.ok(shopListSource.includes('<Choices tabs="underline"') && shopListSource.includes('<SkeletonList'), 'shop/index.tsx adopts underline Choices tabs and SkeletonList');
+assert.ok(shopListSource.includes('<KindRail') && shopListSource.includes('<SkeletonList'), 'shop/index.tsx picks a kind of shop by its picture (KindRail) and loads with SkeletonList');
 const customerOrdersSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/orders.tsx'), 'utf8');
 const customerHomeSource = fs.readFileSync(path.join(srcDir, 'app/(customer)/index.tsx'), 'utf8');
 assert.ok(customerOrdersSource.includes('<SkeletonList') && customerHomeSource.includes('<SkeletonList') && earningsSource.includes('<SkeletonList'), 'customer orders, customer home, and driver earnings render SkeletonList');
@@ -356,7 +356,7 @@ assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<
 assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
 assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
 assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
-assert.ok(shopSource.includes('c.shopPrepTime') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 3 && (shopSource.match(/<Fact icon=/g)?.length ?? 0) === 3, 'shop/[id].tsx shows shopPrepTime and uses tabular-nums on summary fees and item prices');
+assert.ok(shopSource.includes('<ShopFacts shop={m} />') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 2, 'shop/[id].tsx shows the shared shop facts and uses tabular-nums on item prices');
 
 // R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
 const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');
@@ -393,10 +393,10 @@ assert.ok(
 const merchantCatalogueSource = fs.readFileSync(path.join(srcDir, 'app/merchant/catalogue.tsx'), 'utf8');
 assert.ok(
   merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
-  merchantCatalogueSource.includes('minHeight: sizes.touchMin') &&
+  merchantCatalogueSource.includes('minHeight: sizes.rowTall') &&
   merchantCatalogueSource.includes('space[2]') &&
   merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
-  'merchant/catalogue.tsx adopts SkeletonList, sizes.touchMin, space tokens, and error retry',
+  'merchant/catalogue.tsx adopts SkeletonList, tall rows for its pictures, space tokens, and error retry',
 );
 assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
 for (const [name, source] of [

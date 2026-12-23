@@ -2,6 +2,7 @@ import { View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { statusText } from './copy';
 import { city, isolate, runSheet, type Order } from './model';
+import { PostcodeLine } from './postcode-line';
 import { useTheme } from './theme-context';
 import { Row, Txt, useCopy } from './ui';
 
@@ -21,6 +22,7 @@ export function CaptainNextStop({ orders }: { orders: Order[] }) {
   const taking = stage === 'pickup', delivering = stage === 'deliver';
   const name = city(delivering ? order.dropoffCity : order.pickupCity)[language];
   const area = delivering ? order.dropoffArea : order.pickupArea;
+  const point = delivering ? order.dropoffPoint : order.pickupPoint;
   const state = statusText(c, order, true);
   return <Row gap={12} style={{ alignItems: 'flex-start' }}>
     <Ionicons name={taking ? 'ellipse-outline' : 'location'} size={20} color={taking ? palette.olive : palette.clayInk} style={{ marginTop: 3 }} />
@@ -28,6 +30,7 @@ export function CaptainNextStop({ orders }: { orders: Order[] }) {
       <Txt variant="label">{taking ? c[order.service === 'ride' ? 'pickup_ride' : 'pickup'] : delivering ? c[order.service === 'ride' ? 'dropoff_ride' : 'dropoff'] : state}</Txt>
       <Txt variant="display" header>{name}</Txt>
       {!!area && area !== name && <Txt variant="caption">{isolate(area)}</Txt>}
+      {!!point && <PostcodeLine point={point} address={[name, area].filter(Boolean).join(' · ')} tone="subtle" />}
       {(taking || delivering) && <Txt variant="caption">{state}</Txt>}
     </View>
   </Row>;

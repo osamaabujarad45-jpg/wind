@@ -10,7 +10,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Home · Home — `src/app/(customer)/index.tsx`
 - **Job:** say where you are going. **Hero:** the question. **Primary:** none; the search pill is the way in.
-- **Layout:** map (browse: me dot, nearby cars) · top start `ProfileChip` (name, dot when another profile needs you) · top end `MapChip` Roads · end corner locate (done) · sheet peek: `ServiceTabs` (Ride · Send · Shop, enabled lines only), `SearchPill` (words follow the service), at most two shortcut rows (saved places first, then recent) · tab bar Home · Orders · Account.
+- **Layout:** map (browse: me dot, nearby cars) · top start `ProfileChip` (name, dot when another profile needs you) · top end `MapChip` Roads · end corner locate (done) · sheet peek: `ServiceTiles` (Ride · Send · Shop, enabled lines only), `SearchPill` (words follow the service), at most two shortcut rows (saved places first, then recent) · tab bar Home · Orders · Account.
 - **States:** first paint from cache with skeleton rows · location off → `Banner` neutral "Location is off · Turn on" at the top of the sheet, search and pin still work · offline → `Banner` neutral "No connection" · map failed → sunken ground with Retry in the free area, sheet unchanged · active orders → P-HomeActive · Shop selected → the pill reads "Deliver to <last address>" and opens P-ShopList.
 - **Inventory:** greeting card ("Good morning, Laila") → removed, the `ProfileChip` names the person · Help icon in the top row → Account › Help, and the live order's Help chip · "Use my current location" pill → locate button (done) · segmented Ride/Send/Shop → `ServiceTabs` · "Other current orders (5)" → P-HomeActive's "N more" link · "Later" → Review (When) · Roads chip → kept.
 
@@ -102,10 +102,10 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **New strings:** `placeSuggestWhere` "Where is it?" / "أين يقع؟"; `placeSuggestLocationSet` "Location set" / "تم تحديد الموقع"; `placeSuggestKind` "Kind of place" / "نوع المكان".
 
 ### P-ShopList · Shops — `src/app/shop/index.tsx`
-- "Deliver to Home · Shuweika" row (changes the address), category `FilterChips`, "Order again" row, sections Open now / Closed; each shop a row led by its `ShopFront` (awning out when open, rolled up when closed; open shops first, 21 Dec 2026), name, "Bakery · 20–30 min · delivery ₪ 7"; closed shops dimmed with "Opens 07:00".
+- "Deliver to Home · Shuweika" row (changes the address), `KindRail`, "Order again" row, sections Open now / Closed. Each shop is a card led by its `ShopCover` (23 Dec 2026): name, "Bakery · 20–30 min · delivery ₪ 7"; closed shops dimmed with "Opens 07:00". Search finds shops and items: an item result shows its `ItemPicture`, price and shop, and opens that shop with the item's sheet up.
 
 ### P-Store · A shop — `src/app/shop/[id].tsx`
-- `Awning` across the top (its state is the shop's state), name `h1`, open state with today's hours, then prep time, delivery and minimum with their icons. Search appears from 12 items. Items as rows (name, price, "From ₪ 6" when choices add to it) with an add button or a `Stepper` when in the cart; sold out dimmed. An item with choices opens `ShopItemSheet` and its row shows how many are in the cart. Footer "View cart · 3 items ₪ 17".
+- `ShopCover` across the top (its `Awning` is the shop's state), name `h1`, open state with today's hours, then prep time, delivery and minimum with their icons. Search appears from 12 items. A shop with more than one section keeps its section chips pinned while the list scrolls. Items as rows led by their `ItemPicture` (name, price, "From ₪ 6" when choices add to it) with an add button or a `Stepper` when in the cart; sold out dimmed. An item with choices opens `ShopItemSheet` and its row shows how many are in the cart. Footer "View cart · 3 items ₪ 17".
 
 ### P-Cart · Cart and checkout — `src/app/shop/cart.tsx`
 - Items with quantities, Add more, delivery address row (pin set · landmark; when the pin is missing the primary becomes "Set the delivery pin" — DIRECTION 28 Nov), "If an item runs out" Ask me / Remove it, breakdown (Items, Delivery, Service, total "Cash at delivery"), footer `Note` (cash, change, "The shop has 5 min to accept; no charge if it doesn't") + "Place order ₪ 25".

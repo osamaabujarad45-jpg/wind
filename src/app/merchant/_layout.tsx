@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { useProfileUpdates } from '../../profile-switch';
 import { useSession } from '../../session';
-import { TabBar, tabIcon, useCopy } from '../../ui';
+import { profileTabIcon, TabBar, tabIcon, useCopy } from '../../ui';
 
 export default function MerchantLayout() {
   const { me } = useSession();
@@ -14,7 +14,7 @@ export default function MerchantLayout() {
     <Tabs.Screen name="index" options={{ title: c.orders, tabBarIcon: tabIcon('receipt-outline') }} />
     <Tabs.Screen name="catalogue" options={{ title: c.shopItems, tabBarIcon: tabIcon('pricetags-outline') }} />
     <Tabs.Screen name="shop" options={{ title: c.merchantMode, tabBarIcon: tabIcon('storefront-outline') }} />
-    <Tabs.Screen name="account" options={{ title: c.account, tabBarIcon: tabIcon('person-outline'), tabBarBadge: updates || undefined }} />
+    <Tabs.Screen name="account" options={{ title: c.account, tabBarIcon: profileTabIcon, tabBarBadge: updates || undefined }} />
     <Tabs.Screen name="order/[id]" options={{ href: null }} />
   </Tabs>;
 }
