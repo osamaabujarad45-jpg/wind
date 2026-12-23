@@ -42,7 +42,7 @@ function collect(node, out = []) {
   return out;
 }
 
-function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en', openLink = () => {}, onInputFocus }) {
+function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en', openLink = () => {}, onInputFocus, resolveLocalityImpl }) {
   const states = [];
   const refs = [];
   const effectDeps = [];
@@ -115,7 +115,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
     './place-search': placeSearch,
     './place-detail': placeDetail,
     './postcode': postcode,
-    './shared-location': sharedLocation,
+    './shared-location': resolveLocalityImpl ? { ...sharedLocation, resolveLocalitySearch: resolveLocalityImpl } : sharedLocation,
     './ui': {
       Button: 'Button',
       ErrorText: 'ErrorText',
@@ -542,6 +542,9 @@ for (const language of ['ar', 'en']) {
     const [input] = fields;
     assert.ok(input.props.maxLength >= text.length, 'input must not clip a pasted location');
     input.props.onChangeText(text);
+    // React restarts a render with a new lookup key before committing effects. This
+    // simple hook fixture renders it explicitly; never tap an uncommitted lookup.
+    harness.render(props);
     const tree = harness.render(props);
     harness.flushTimers();
     return tree;
@@ -820,3 +823,37 @@ for (const language of ['en', 'ar']) {
 }
 
 console.log('trip-search-race: deterministic client regression fixture passed (not a device test)');
+
+// Unknown private input cannot become typeahead; lazy local reference results belong to one input/field visit.
+for (const language of ['en','ar']) {
+  const pending=[],apiRequests=[],previews=[];
+  const h=createTripSearchHarness({language,AbortControllerCtor:FailingAbortController,apiImpl:path=>{apiRequests.push(path);return Promise.resolve({hits:[]})},
+    resolveLocalityImpl:input=>{const d=deferred();pending.push({input,...d});return d.promise}});
+  const props={service:'ride',field:'dropoff',onField(){},pickupText:'',dropoffText:'',near:null,places:{saved:[],recent:[]},locating:false,
+    onPick(){throw Error('A private locality must remain a pin preview')},onMap:(field,p)=>previews.push([field,p]),onLocate(){},onClose(){},onForget(){}};
+  const a=language==='en'?'RP+W7 Beita, Nablus':'RP+W7 بيتا، نابلس',b=language==='en'?'WR+42 Yatta, Hebron':'WR+42 يطا، الخليل';
+  const enter=input=>{collect(h.render(props)).filter(n=>n.type==='TextInput')[1].props.onChangeText(input);h.render(props);h.render(props);h.flushTimers()};
+  const row=()=>collect(h.render(props)).find(n=>n.props?.title===copy[language].sharedLocationUse);
+  enter(a);assert.equal(row(),undefined);enter(b);assert.equal(row(),undefined);enter(a);assert.equal(row(),undefined);
+  assert.deepEqual(pending.map(d=>d.input),[a,b,a]);assert.equal(apiRequests.length,0);
+  pending[2].resolve(await sharedLocation.resolveLocalitySearch(a));await Promise.resolve();await Promise.resolve();
+  const latest=row();assert.ok(latest);latest.props.onPress();const expected=(await sharedLocation.resolveLocalitySearch(a)).point;
+  assert.deepEqual(previews.at(-1),['dropoff',expected]);
+  pending[1].resolve(await sharedLocation.resolveLocalitySearch(b));pending[0].resolve(await sharedLocation.resolveLocalitySearch(a));
+  await Promise.resolve();await Promise.resolve();row().props.onPress();assert.deepEqual(previews.at(-1),['dropoff',expected]);
+  enter(b);latest.props.onPress();assert.equal(previews.length,2,'old rendered private pin cannot be tapped after replacing input');
+  pending[3].resolve({error:'short_plus_code'});await Promise.resolve();await Promise.resolve();assert.equal(row(),undefined);assert.equal(apiRequests.length,0);
+  h.unmount();
+}
+
+{
+ const requests=[];const h=createTripSearchHarness({AbortControllerCtor:FailingAbortController,apiImpl:path=>{requests.push(path);return Promise.resolve({hits:[]})}});
+ const props={service:'ride',field:'dropoff',onField(){},pickupText:'',dropoffText:'',near:null,places:{saved:[],recent:[]},locating:false,onPick(){},onMap(){},onLocate(){},onClose(){},onForget(){}};
+ for(const text of ['+W7 Beita','RP+W Beita','RP+WA Beita','+R9 Nablus','RP+W بيتا']){
+  collect(h.render(props)).filter(n=>n.type==='TextInput')[1].props.onChangeText(text);h.render(props);h.flushTimers();await Promise.resolve();await Promise.resolve();
+  assert.equal(requests.length,0,'private code shape cannot be sent to ordinary typeahead');
+  assert.ok(!collect(h.render(props)).some(n=>n.props?.title===copy.en.sharedLocationUse));
+ }
+ collect(h.render(props)).filter(n=>n.type==='TextInput')[1].props.onChangeText('A+ School');h.render(props);h.flushTimers();await Promise.resolve();
+ assert.equal(requests.length,1);assert.ok(requests[0].includes('q=A%2B%20School'));h.unmount();
+}

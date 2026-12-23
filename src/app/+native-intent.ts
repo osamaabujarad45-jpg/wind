@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { clearSharedPayloads, getSharedPayloads } from 'expo-sharing';
 import { OWNER_PROVISION_PREFIX } from '../owner-device';
-import { incomingShareBookPath } from '../shared-location';
+import { incomingShareBookPathResolved } from '../shared-location';
 
 // S-14: strict deep-link allowlist — external links may only open safe public/customer entry routes.
 const ALLOWED_DEEP_LINK = /^(?:\/|\/track\/[a-f0-9]{64}|\/order\/\d+|\/book|\/auth|\/recovery-email|\/help|\/tour)(?:\?[^#]*)?$/i;
@@ -24,7 +24,7 @@ export function sanitizeIncomingPath(raw: unknown): string {
 
 // REA 07 (G-U-52): Android `ACTION_SEND` (text/plain) shares land here via `expo-sharing` (`<scheme>://expo-sharing`).
 // Incoming sharing is configured for Android only (calling getSharedPayloads on iOS without an app-group throws in SDK 57).
-export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
+export function redirectSystemPath({ path }: { path: string; initial: boolean }): string | Promise<string> {
   if (typeof path === 'string' && path.startsWith(OWNER_PROVISION_PREFIX)) {
     return '/';
   }
@@ -35,7 +35,7 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     if (isShareRoute || payloads.length > 0) {
       const textPayload = payloads.find(p => (p.shareType === 'text' || p.shareType === 'url') && typeof p.value === 'string' && p.value.trim().length > 0);
       try { clearSharedPayloads(); } catch { /* ignore */ }
-      return incomingShareBookPath(textPayload?.value ?? '');
+      return incomingShareBookPathResolved(textPayload?.value ?? '');
     }
   }
   return sanitizeIncomingPath(path);

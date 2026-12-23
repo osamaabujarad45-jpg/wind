@@ -44,6 +44,7 @@ const suites = [
   "driver-recovery-api.test.mjs",
   "model.test.mjs",
   "shared-location.test.mjs",
+  "short-code-localities.test.mjs",
   "place-link.test.mjs",
   "presentation.test.mjs",
   "driver-presence-card.test.mjs",
