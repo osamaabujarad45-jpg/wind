@@ -99,7 +99,7 @@ export function evaluateChange(o: { goodsAfter: number; fees: number; ceiling: n
   'refuse_ceiling' | 'pause' | 'below_minimum' | 'apply' {
   if (o.goodsAfter + o.fees > o.ceiling) return 'refuse_ceiling';
   if (o.askFirst) return 'pause';
-  if (o.goodsAfter < o.minimum) return 'below_minimum';
+  if (o.goodsAfter < o.minimum || o.goodsAfter === 0) return 'below_minimum'; // a shop without a minimum never sends an empty bag
   if (o.goodsAfter > o.cap) return 'pause';
   return 'apply';
 }
