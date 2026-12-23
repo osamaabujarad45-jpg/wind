@@ -33,7 +33,7 @@ assert.match(source, /<View accessibilityLiveRegion="polite"><Txt variant="capti
   assert.equal(pendingOutcome({ orderId: null }, command, settles - 1).state, 'unknown', 'still unknown just before the settle time');
   assert.equal(pendingOutcome({ orderId: null }, command, settles + 1).state, 'absent', 'a real absence just after it');
   assert.equal(pendingSettlesAt({}), null, 'a command without a deadline never claims a time');
-  assert.match(source, /\}, Math\.max\(0, settlesAt - Date\.now\(\)\) \+ 1_000\)/, 'the screen re-checks at the deadline');
+  assert.match(source, /setTimeout\(recheck, Math\.max\(0, settlesAt - Date\.now\(\)\) \+ 1_000\)/, 'the screen re-checks at the deadline');
   assert.match(source, /again = setInterval\(recheck, 15_000\)/, 'and keeps re-checking while the answer stays unknown');
   assert.match(source, /clearTimeout\(timer\); clearInterval\(again\);/, 'both timers stop with the screen');
   // A skewed device clock: the deadline is server time, the timer runs on the device.

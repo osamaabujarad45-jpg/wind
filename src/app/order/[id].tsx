@@ -470,7 +470,10 @@ function OrderDetail({ me }: { me: Me | null }) {
         void reload(); // One read-only refresh. Never replay Cancel or overwrite newer feedback on completion.
         return;
       }
-      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status)) {
+      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status || e.status >= 500)) {
+        const fresh = await api<Order>(orderDetailPath(order.id)).catch(() => null);
+        if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
+        if (fresh?.driverId === accountId) { setData(fresh); work.update(fresh); haptic.success(); return; } // only the answer was lost
         await Promise.all([reload(), work.reload()]);
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
