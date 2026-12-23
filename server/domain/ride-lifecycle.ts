@@ -16,6 +16,8 @@ type Register = (method: string, path: string, handler: (ctx: Context) => Promis
 export const RIDE_ARRIVAL_RADIUS_METERS = 300;
 /** The freshness already used to show a live driver fix in order serialization. */
 export const RIDE_ARRIVAL_FIX_MAX_AGE_MS = 120_000;
+/** A fix vaguer than this cannot show that the captain is at the pickup (the pickup-pay evidence uses the same limit). */
+export const RIDE_ARRIVAL_FIX_MAX_ACCURACY_METERS = 200;
 /** Operational grace after a valid arrival; no waiting fee is attached (WP11). */
 export const RIDE_GRACE_MS = 5 * 60_000;
 /** RIDE-06/A11Y-08: the rider can ask once, during the grace, for 2 more minutes. */
@@ -188,18 +190,21 @@ export class RideLifecycle {
     // Stored fixes already passed the 70 m/s plausibility rejection at ingestion
     // (presence location and the legacy /api/location good-fix reference); the
     // good_* reference is the plausible position, never a bypassed wild fix.
-    const fixes: { latitude: number; longitude: number; at: number }[] = [];
+    // The accuracy is the stored effective one: an unreported accuracy counts as 50 m, as at ingestion.
+    const fixes: { latitude: number; longitude: number; at: number; accuracy: number }[] = [];
     if (this.db.backend === 'sqlite' || (await this.db.one("SELECT to_regclass('driver_locations') AS t"))?.t) {
-      const legacy = await this.db.one('SELECT lat,lng,updated_at,good_lat,good_lng,good_at FROM driver_locations WHERE driver_id=?', driverId);
+      const legacy = await this.db.one('SELECT lat,lng,updated_at,accuracy,good_lat,good_lng,good_at,good_acc FROM driver_locations WHERE driver_id=?', driverId);
       if (legacy) fixes.push(legacy.good_at != null
-        ? { latitude: Number(legacy.good_lat), longitude: Number(legacy.good_lng), at: Number(legacy.good_at) }
-        : { latitude: Number(legacy.lat), longitude: Number(legacy.lng), at: Number(legacy.updated_at) });
+        ? { latitude: Number(legacy.good_lat), longitude: Number(legacy.good_lng), at: Number(legacy.good_at), accuracy: Number(legacy.good_acc ?? 50) }
+        : { latitude: Number(legacy.lat), longitude: Number(legacy.lng), at: Number(legacy.updated_at), accuracy: Number(legacy.accuracy ?? 50) });
     }
     if (this.db.backend === 'postgres' && (await this.db.one("SELECT to_regclass('driver_latest_locations') AS t"))?.t) {
-      const presence = await this.db.one('SELECT lat,lng,effective_at,good_lat,good_lng,good_at FROM driver_latest_locations WHERE driver_id=?', driverId);
-      if (presence) fixes.push({ latitude: Number(presence.good_lat), longitude: Number(presence.good_lng), at: Number(presence.good_at) });
+      const presence = await this.db.one('SELECT good_lat,good_lng,good_at,good_accuracy FROM driver_latest_locations WHERE driver_id=?', driverId);
+      if (presence) fixes.push({ latitude: Number(presence.good_lat), longitude: Number(presence.good_lng), at: Number(presence.good_at), accuracy: Number(presence.good_accuracy) });
     }
-    return fixes.sort((a, b) => b.at - a.at)[0] ?? null;
+    // The newest fix decides: a vague one is no evidence, and never revives an older precise one the captain may have left.
+    const newest = fixes.sort((a, b) => b.at - a.at)[0];
+    return newest && newest.accuracy <= RIDE_ARRIVAL_FIX_MAX_ACCURACY_METERS ? newest : null;
   }
 
   private seenArrivalEpoch(body: Row, extra: string[] = []): number | undefined {
@@ -239,7 +244,8 @@ export class RideLifecycle {
     return { ok: true, orderId, ride: await this.summary(orderId, { id: driverId, role: 'driver' }, order) };
   }
 
-  /** Records the arrival when a fresh fix is at the pickup; otherwise names what is missing and writes nothing. */
+  /** Records the arrival when a fresh, precise fix is at the pickup. A fix from just before the assignment counts: a captain who
+   *  accepts while standing there has arrived. Otherwise it names what is missing and writes nothing. */
   private async recordGpsArrival(order: Row, driverId: number): Promise<string | null> {
     if (order.pickup_lat == null || order.pickup_lng == null) return 'arrival_fix_missing';
     const fix = await this.latestFix(driverId);

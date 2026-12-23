@@ -230,7 +230,7 @@ try {
   const beforeEdit = notifications.length;
   deliveryGate = delayed.promise;
   try {
-    await call(`/orders/${watched.id}/shop/edit`, buyer, twoLoaves, 0);
+    await call(`/orders/${watched.id}/shop/edit`, buyer, { lines: [{ ...twoLoaves.lines[0], qtyMilli: 3000 }], expectedGoodsAgorot: 10500 }, 0);
     assert.equal(notifications.length, beforeEdit, 'the edit push is queued');
     await call(`/merchant/orders/${watched.id}/accept`, phone, { prepMinutes: 20 }, 1);
   } finally {

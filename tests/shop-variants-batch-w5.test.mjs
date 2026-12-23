@@ -654,6 +654,44 @@ try {
     await cancel(order);
   }
 
+  // An installed 1.1.18/1.1.19 app repeats every line it shows. A quantity that line had before may be its old screen, never a choice.
+  {
+    const items = [];
+    for (const [nameEn, priceAgorot] of [['Synthetic A', 3700], ['Synthetic B', 3900]])
+      items.push(await call('/merchant/items', { token: owner.token, body: { section: 'Grill', nameAr: nameEn, nameEn, priceAgorot, byWeight: false } }));
+    let order = await placeRequest(items.map(item => ({ itemId: item.id, qtyMilli: 1000, policy: 'remove' })));
+    const read = () => call(`/orders/${order.id}`, { token: buyer.token }), count = async table => Number((await persistence.one(`SELECT COUNT(*) n FROM ${table} WHERE order_id = ?`, order.id)).n);
+    const save = (body, expect = 200) => call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body, expect });
+    const old = (...qty) => order.shop.lines.map((l, i) => ({ itemId: l.itemId, qtyMilli: qty[i], policy: l.policy }));
+    const named = (...qty) => ({ basketRevision: order.shop.basketRevision, lines: order.shop.lines.map((l, i) => ({ lineId: l.id, itemId: l.itemId, qtyMilli: qty[i], policy: l.policy })) });
+    order = await save(named(1000, 3000));
+    assert.equal((await save({ lines: old(2000, 1000) }, 409)).error, 'edit_closed', 'the old screen would undo B');
+    assert.deepEqual((await read()).shop, order.shop, 'and nothing was written');
+    order = await save({ lines: old(2000, 3000) });
+    assert.deepEqual(order.shop.lines.map(l => l.qtyMilli), [2000, 3000], 'an up-to-date old screen still edits');
+    order = await save({ lines: old(4000, 3000) });
+    const written = await count('shop_snapshots');
+    assert.deepEqual((await save({ lines: old(4000, 3000) })).shop, order.shop, 'the same old edit again after a lost reply');
+    assert.equal(await count('shop_snapshots'), written, 'is not written twice');
+
+    // The old edit carried a note too; another device then changed only the note, and the old edit arrives again.
+    const mixed = { lines: old(5000, 3000), dropoffNote: 'Synthetic desk X' };
+    order = await save(mixed);
+    order = await save({ dropoffNote: 'Synthetic desk Y', expectedDropoffNote: 'Synthetic desk X' });
+    const kept = await count('shop_snapshots');
+    assert.equal((await save(mixed, 409)).error, 'order_changed', 'a repeat never brings back the older note');
+    assert.deepEqual([(await read()).dropoffNote, (await read()).shop, await count('shop_snapshots')], ['Synthetic desk Y', order.shop, kept]);
+    // Two current apps and one landmark note.
+    order = await save({ dropoffNote: 'Synthetic desk B', expectedDropoffNote: order.dropoffNote });
+    assert.equal(order.dropoffNote, 'Synthetic desk B');
+    assert.equal((await save({ ...named(4000, 5000), dropoffNote: 'Synthetic desk C', expectedDropoffNote: 'Synthetic old note' }, 409)).error, 'order_changed', 'a newer note is not replaced unseen');
+    assert.deepEqual([(await read()).dropoffNote, (await read()).shop], ['Synthetic desk B', order.shop], 'the refusal keeps the note and the basket');
+    assert.equal((await save({ dropoffNote: 'Synthetic desk B', expectedDropoffNote: 'Synthetic old note' })).dropoffNote, 'Synthetic desk B', 'a repeated save is fine');
+    await save({ dropoffNote: 'Synthetic desk D', expectedDropoffNote: 7 }, 400);
+    assert.equal((await save({ dropoffNote: 'Synthetic desk D' })).dropoffNote, 'Synthetic desk D', 'installed apps name no earlier note');
+    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
+  }
+
   // Order Again flags items with required variants as unavailable so customer re-selects deliberately.
   const again = await call(`/orders/${variantOrder.id}/shop/again`, { token: buyer.token, body: {} });
   assert.equal(again.lines.length, 0);

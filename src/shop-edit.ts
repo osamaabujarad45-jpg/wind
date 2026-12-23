@@ -2,10 +2,22 @@
 // The server decides; these helpers build the body and keep the form from asking for what it will refuse.
 import type { Order, ShopPolicy } from './model.ts';
 
-/** Quantities belong to the basket they were read from; a refreshed order with another revision starts them again. */
-export type ShopEditDraft = { note: string; qty: Record<number, number>; basketRevision?: number };
-export const newShopEditDraft = (order: Pick<Order, 'dropoffNote' | 'shop'>): ShopEditDraft => ({ note: order.dropoffNote ?? '', qty: {}, basketRevision: order.shop?.basketRevision });
-export type ShopEditBody = { dropoffNote?: string; lines?: { lineId: number; itemId: number; qtyMilli: number; policy: ShopPolicy }[]; basketRevision?: number };
+/** Quantities belong to the basket they were read from; a refreshed order with another revision starts them again.
+ *  `noteFrom` is the saved note the form started from: only a note that differs from it was written by this customer. */
+export type ShopEditDraft = { note: string; noteFrom: string; qty: Record<number, number>; basketRevision?: number };
+export const newShopEditDraft = (order: Pick<Order, 'dropoffNote' | 'shop'>): ShopEditDraft => ({ note: order.dropoffNote ?? '', noteFrom: order.dropoffNote ?? '', qty: {}, basketRevision: order.shop?.basketRevision });
+const noteWritten = (draft: ShopEditDraft) => draft.note.trim() !== draft.noteFrom.trim();
+/** The open form after the order was refreshed: an untouched note follows the saved one, a written one stays, and quantities restart
+ *  with a changed basket. The same draft comes back when nothing moved. */
+export function refreshShopEditDraft(order: Pick<Order, 'dropoffNote' | 'shop'>, draft: ShopEditDraft): ShopEditDraft {
+  const fresh = newShopEditDraft(order), kept = noteWritten(draft) ? { note: draft.note, noteFrom: draft.noteFrom } : {};
+  if (draft.basketRevision !== fresh.basketRevision) return { ...fresh, ...kept };
+  return noteWritten(draft) || draft.noteFrom === fresh.noteFrom ? draft : { ...draft, note: fresh.note, noteFrom: fresh.noteFrom };
+}
+/** After a save was refused because the order changed: a written note now answers the saved note on screen, so saving again is a choice. */
+export const answerShopNote = (order: Pick<Order, 'dropoffNote'>, draft: ShopEditDraft): ShopEditDraft =>
+  noteWritten(draft) ? { ...draft, noteFrom: order.dropoffNote ?? '' } : draft;
+export type ShopEditBody = { dropoffNote?: string; expectedDropoffNote?: string; lines?: { lineId: number; itemId: number; qtyMilli: number; policy: ShopPolicy }[]; basketRevision?: number };
 
 const noteOpen = ['requested', 'searching', 'assigned', 'at_pickup'];
 /** The customer may still change the note: before the shop hands the goods over. */
@@ -30,9 +42,10 @@ export function setDraftQty(order: Pick<Order, 'shop'>, draft: ShopEditDraft, li
 export function shopEditBody(order: Pick<Order, 'dropoffNote' | 'shop'>, draft: ShopEditDraft): ShopEditBody | null {
   const body: ShopEditBody = {};
   const note = draft.note.trim();
-  if (note !== (order.dropoffNote ?? '').trim()) {
+  if (noteWritten(draft) && note !== (order.dropoffNote ?? '').trim()) {
     if (note.length < 3) return null; // the same landmark rule as checkout
     body.dropoffNote = note.slice(0, 200);
+    body.expectedDropoffNote = draft.noteFrom.trim();
   }
   const lines = order.shop?.lines.filter(line => !line.removed) ?? [];
   const kept = lines.filter(line => draftQty(order, draft, line.id) > 0);

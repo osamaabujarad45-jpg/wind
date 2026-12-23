@@ -9,7 +9,7 @@ import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
 import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
-import { canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
+import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
 import { ShopDriverLoweredCard } from './shop-pricing-views';
 import { newRequestId } from './booking';
@@ -304,8 +304,9 @@ function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) =>
   const [error, setError] = useState('');
   const once = useOnce();
   const lines = canEditShopLines(order);
-  // The basket changed elsewhere while this form was open: show it as it is now, and keep only the note being written.
-  if (open && !busy && draft.basketRevision !== order.shop?.basketRevision) setDraft({ ...newShopEditDraft(order), note: draft.note });
+  // The order changed elsewhere while this form was open: show it as it is now, and keep only a note being written.
+  const current = open && !busy ? refreshShopEditDraft(order, draft) : draft;
+  if (current !== draft) setDraft(current);
   const body = shopEditBody(order, draft);
   const close = () => { setOpen(false); setError(''); setDraft(newShopEditDraft(order)); };
   if (!open) return <Button title={lines ? c.shopEditOrder : c.shopEditNote} variant="ghost" icon="create-outline" onPress={() => { setDraft(newShopEditDraft(order)); setOpen(true); }} />;
@@ -314,7 +315,13 @@ function ShopEditor({ order, onChange }: { order: Order; onChange: (o: Order) =>
     return once(async () => {
       setBusy(true); setError('');
       try { onChange(await api<Order>(`/orders/${order.id}/shop/edit`, body)); haptic.success(); setOpen(false); }
-      catch (e) { setError(err(e)); }
+      catch (e) {
+        setError(err(e));
+        if (e instanceof ApiError && e.message === 'order_changed') try { // show the newer order at once; saving again then answers it
+          const latest = await api<Order>(`/orders/${order.id}`);
+          setDraft(d => answerShopNote(latest, d)); onChange(latest);
+        } catch { /* the live order brings it */ }
+      }
       finally { setBusy(false); }
     });
   }
