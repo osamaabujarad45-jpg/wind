@@ -3,14 +3,17 @@
 import type { Order, ShopPolicy } from './model.ts';
 
 /** Quantities belong to the basket they were read from; a refreshed order with another revision starts them again.
- *  `noteFrom` is the saved note the form started from: only a note that differs from it was written by this customer. */
-export type ShopEditDraft = { note: string; noteFrom: string; qty: Record<number, number>; basketRevision?: number };
+ *  `noteFrom` is the saved note the form started from; an explicit input event authors a note even when it equals that old baseline. */
+export type ShopEditDraft = { note: string; noteFrom: string; noteTouched?: boolean; qty: Record<number, number>; basketRevision?: number };
 export const newShopEditDraft = (order: Pick<Order, 'dropoffNote' | 'shop'>): ShopEditDraft => ({ note: order.dropoffNote ?? '', noteFrom: order.dropoffNote ?? '', qty: {}, basketRevision: order.shop?.basketRevision });
-const noteWritten = (draft: ShopEditDraft) => draft.note.trim() !== draft.noteFrom.trim();
+// A user may deliberately type the original A after a peer saved C. Equality to the original
+// baseline is not proof that the field was untouched. The server comparison remains separate.
+export const setDraftNote = (draft: ShopEditDraft, note: string): ShopEditDraft => ({ ...draft, note, noteTouched: true });
+const noteWritten = (draft: ShopEditDraft) => draft.noteTouched === true || draft.note.trim() !== draft.noteFrom.trim();
 /** The open form after the order was refreshed: an untouched note follows the saved one, a written one stays, and quantities restart
  *  with a changed basket. The same draft comes back when nothing moved. */
 export function refreshShopEditDraft(order: Pick<Order, 'dropoffNote' | 'shop'>, draft: ShopEditDraft): ShopEditDraft {
-  const fresh = newShopEditDraft(order), kept = noteWritten(draft) ? { note: draft.note, noteFrom: draft.noteFrom } : {};
+  const fresh = newShopEditDraft(order), kept = noteWritten(draft) ? { note: draft.note, noteFrom: draft.noteFrom, ...(draft.noteTouched && { noteTouched: true }) } : {};
   if (draft.basketRevision !== fresh.basketRevision) return { ...fresh, ...kept };
   return noteWritten(draft) || draft.noteFrom === fresh.noteFrom ? draft : { ...draft, note: fresh.note, noteFrom: fresh.noteFrom };
 }

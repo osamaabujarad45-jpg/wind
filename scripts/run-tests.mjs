@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs';
 
 const suites = [
   "shop-options-w7.test.mjs",
+  "shop-editor-ordering.test.mjs",
   "shop-consent-batch-w7.test.mjs",
   "restriction-geometry.test.mjs",
   "journey-contracts.test.mjs",

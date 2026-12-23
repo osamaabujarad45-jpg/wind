@@ -782,7 +782,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} />}
       </Row>}
     </View>}
-    {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onChange={setData} />}
+    {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onReload={reload} />}
     {order.shop && mine && atPickup && !order.safetyHold &&
       <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
     {doorStep && <CaptainCollectCard order={order} commissionRate={rate} payerName={collectPayerName}
