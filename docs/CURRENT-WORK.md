@@ -1,14 +1,16 @@
 # CURRENT WORK — read me first
 
-**23 Dec 2026 · 1.1.20 in review, not released** (PR #363, branch `feat/impressive-1222`). Production is still `2ab332b0`.
+**23 Dec 2026 · Web and server 1.1.20 released at `f670ecee` (04:23 UTC)** (PRs #363 to #365; record: `docs/operations/deploy.md`). The APK is still 1.1.19.
 - **All three lines (owner, 23 Dec):** ride, send and shop stay on in production. This replaces the parcel-only decision C73.
 - **Shops:** owners add a cover and item photos; a shop without photos shows a 3D object of its kind. Search finds shops and items.
-- **Profiles:** hold the picture in the tab bar, drag, and release on Personal, Captain or Shop.
+- **Profiles:** hold the picture in the tab bar, drag, and release on Personal, Captain or Shop. On in production since 04:11 UTC.
 - **Web speed:** Home opens in 0.77 s on a return visit (1.30 s before) and 3.74 s on a first visit (4.55 s before), on the slowed test profile (`docs/quality/performance.md`).
 - **Money and safety fixes:** a returned parcel settles its sender's cash once, a cancelled order carries no commission, signed-out phones get no private notices, and boarding help needs support duty.
 - **Backup:** shop photos leave the server with the database. The script ships inside the release.
 - **Postcodes:** `WIND_POSTCODE=on` turns on Palestinian postcode search. Written permission from the ministry is still needed before it is used at scale.
-- **Rides on SQLite:** captain arrival, waiting time and no-show exist only on PostgreSQL. Open.
+- **Rides (#365):** the free five-minute wait, one two-minute extension and the no-show step work in production, for installed apps too.
+- **Order edits (#364):** changing a quantity keeps each item's options and price. An edit from an older screen is refused.
+- **Open:** the owner decides the pickup-pay review of test order 5; a signed-in profile check on production and on a phone; the 1.1.20 APK (signing needs the owner's approval).
 
 **22 Dec 2026, late night · Web and server released at `2ab332b0` (20:06 UTC)** (record: `docs/operations/deploy.md`).
 - **Dark map (#361):** in Night, the map no longer shows pale for a moment while it loads. Installed apps get this from the server.
