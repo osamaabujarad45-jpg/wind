@@ -638,12 +638,24 @@ try {
   const repairedCopy = new DatabaseSync(dbCopyPath);
   repairedCopy.prepare("DELETE FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'").run(food.id);
   repairedCopy.close();
+  // A paused captain who owes cash holds the rollback; once blocked, nothing about their access or balance changes with it.
+  const owing = status => {
+    const db = new DatabaseSync(dbCopyPath);
+    db.prepare("UPDATE users SET role = 'driver', status = ?, vehicle = 'car', plate = 'QA-5', captain_state = 'paused' WHERE id = ?").run(status, exiting.user.id);
+    db.prepare("INSERT OR REPLACE INTO captain_profiles(user_id, state, vehicle, plate) VALUES (?, 'paused', 'car', 'QA-5')").run(exiting.user.id);
+    db.prepare('UPDATE orders SET commission = commission + 5 WHERE id = ?').run(finalParcel.id);
+    db.close();
+  };
+  owing('active');
+  assert.match(runLegacy('rollback-profiles', '--confirm').stderr, /PROFILE_ROLLBACK_WORK_OPEN/);
+  owing('blocked');
   const restored = runLegacy('rollback-profiles', '--confirm');
   assert.equal(restored.status, 0, restored.stderr);
   assert.equal(runLegacy('rollback-profiles', '--confirm').status, 0, 'the rollback is repeatable');
   const downgraded = new DatabaseSync(dbCopyPath);
   try {
     assert.deepEqual(downgraded.prepare("SELECT COUNT(*) AS n FROM users WHERE id IN (71,72) AND role = 'driver' AND status = 'pending'").get().n, 2);
+    assert.deepEqual({ ...downgraded.prepare('SELECT role, status FROM users WHERE id = ?').get(exiting.user.id) }, { role: 'driver', status: 'blocked' });
     assert.equal(downgraded.prepare('SELECT status FROM orders WHERE id = ?').get(finalParcel.id).status, 'completed');
     assert.equal(downgraded.prepare('SELECT status FROM cash_entries WHERE id = ?').get(handover.id).status, 'confirmed');
     assert.equal(downgraded.prepare('SELECT paused_new FROM merchants WHERE id = ?').get(merchant.id).paused_new, 1);

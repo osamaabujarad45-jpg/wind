@@ -3,7 +3,7 @@
 import type { Order, ShopPolicy } from './model.ts';
 
 export type ShopEditDraft = { note: string; qty: Record<number, number> };
-export type ShopEditBody = { dropoffNote?: string; lines?: { itemId: number; qtyMilli: number; policy: ShopPolicy }[] };
+export type ShopEditBody = { dropoffNote?: string; lines?: { lineId: number; itemId: number; qtyMilli: number; policy: ShopPolicy }[] };
 
 const noteOpen = ['requested', 'searching', 'assigned', 'at_pickup'];
 /** The customer may still change the note: before the shop hands the goods over. */
@@ -36,7 +36,7 @@ export function shopEditBody(order: Pick<Order, 'dropoffNote' | 'shop'>, draft: 
   const kept = lines.filter(line => draftQty(order, draft, line.id) > 0);
   if (kept.some(line => draftQty(order, draft, line.id) !== line.qtyMilli) || kept.length !== lines.length) {
     if (!kept.length || kept.some(line => line.itemId == null)) return null;
-    body.lines = kept.map(line => ({ itemId: line.itemId!, qtyMilli: draftQty(order, draft, line.id), policy: line.policy }));
+    body.lines = kept.map(line => ({ lineId: line.id, itemId: line.itemId!, qtyMilli: draftQty(order, draft, line.id), policy: line.policy }));
   }
   return body.dropoffNote === undefined && body.lines === undefined ? null : body;
 }

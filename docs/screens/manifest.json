@@ -18,7 +18,7 @@
     "group": "Launch",
     "name": "Welcome",
     "route": "/",
-    "file": "src/welcome-carousel.tsx",
+    "file": "src/app/welcome.tsx",
     "ar": [
       "ar/welcome.png"
     ],
@@ -370,6 +370,36 @@
     "session": "customer"
   },
   {
+    "id": "captain-apply",
+    "group": "Customer",
+    "name": "Become a captain · car details, no papers",
+    "route": "/captain-apply",
+    "file": "src/app/captain-apply.tsx",
+    "state": "captain-apply",
+    "ar": [
+      "ar/captain-apply.png"
+    ],
+    "en": [
+      "en/captain-apply.png"
+    ],
+    "session": "customer"
+  },
+  {
+    "id": "captain-apply-sent",
+    "group": "Customer",
+    "name": "Become a captain · sent for review",
+    "route": "/captain-apply",
+    "file": "src/app/captain-apply.tsx",
+    "state": "captain-apply",
+    "ar": [
+      "ar/captain-apply-sent.png"
+    ],
+    "en": [
+      "en/captain-apply-sent.png"
+    ],
+    "session": "customer"
+  },
+  {
     "id": "account-night",
     "group": "Customer",
     "name": "Account · Night theme (Appearance: Automatic stays Day for customers)",
@@ -497,6 +527,20 @@
     ],
     "en": [
       "en/shop-store.png"
+    ],
+    "session": "customer"
+  },
+  {
+    "id": "shop-item",
+    "group": "Customer",
+    "name": "Shop · an item with choices (size, extras) and the exact price it adds",
+    "route": "/shop/1",
+    "file": "src/shop-item-sheet.tsx",
+    "ar": [
+      "ar/shop-item.png"
+    ],
+    "en": [
+      "en/shop-item.png"
     ],
     "session": "customer"
   },
@@ -1018,6 +1062,20 @@
     "session": "admin"
   },
   {
+    "id": "admin-captain-papers",
+    "group": "Admin",
+    "name": "Captain papers",
+    "route": "/admin/users",
+    "file": "src/captain-papers-card.tsx",
+    "ar": [
+      "ar/admin-captain-papers.png"
+    ],
+    "en": [
+      "en/admin-captain-papers.png"
+    ],
+    "session": "admin"
+  },
+  {
     "id": "admin-more",
     "group": "Admin",
     "name": "More: the pages that leave the phone tab bar",
@@ -1028,6 +1086,20 @@
     ],
     "en": [
       "en/admin-more.png"
+    ],
+    "session": "admin"
+  },
+  {
+    "id": "admin-places-hidden",
+    "group": "Admin",
+    "name": "Public places: find one to hide, and the hidden ones to show again",
+    "route": "/admin/places",
+    "file": "src/hidden-places.tsx",
+    "ar": [
+      "ar/admin-places-hidden.png"
+    ],
+    "en": [
+      "en/admin-places-hidden.png"
     ],
     "session": "admin"
   },

@@ -253,21 +253,22 @@ try {
   const oilAlt = await call('/merchant/items', { token: owner.token, body: { section: 'Pantry', nameAr: 'زيت زيتون', nameEn: 'Olive Oil', priceAgorot: 2800, byWeight: false } });
   const luxury = await call('/merchant/items', { token: owner.token, body: { section: 'Pantry', nameAr: 'سلة فاخرة', nameEn: 'Luxury Hamper', priceAgorot: 90_000, byWeight: false } });
 
+  const placeRequest = lines => call('/orders', {
+    token: buyer.token,
+    body: {
+      service: 'shop',
+      merchantId,
+      lines,
+      dropoffCity: 'ramallah',
+      dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
+      dropoffNote: 'Al Manara Square',
+      contact: buyer.user.phone,
+      basketTermsVersion: 'shop-basket-v1',
+      acceptTerms: true,
+    },
+  });
   const placeOrder = async (lines) => {
-    const order = await call('/orders', {
-      token: buyer.token,
-      body: {
-        service: 'shop',
-        merchantId,
-        lines,
-        dropoffCity: 'ramallah',
-        dropoffPoint: { latitude: 31.9045, longitude: 35.2042 },
-        dropoffNote: 'Al Manara Square',
-        contact: buyer.user.phone,
-        basketTermsVersion: 'shop-basket-v1',
-        acceptTerms: true,
-      },
-    });
+    const order = await placeRequest(lines);
     await call(`/merchant/orders/${order.id}/accept`, { token: owner.token, body: { prepMinutes: 20 } });
     return call(`/merchant/orders/${order.id}/preparing`, { token: owner.token, body: {} });
   };
@@ -593,6 +594,38 @@ try {
   assert.equal(variantOrder.shop.lines[0].unitAgorot, 3100);
   assert.equal(variantOrder.shop.lines[0].nameAr, 'شاورما · كبير · ثوم إضافي');
   assert.equal(variantOrder.shop.lines[0].nameEn, 'Shawarma · Large · Extra Garlic');
+
+  // A quantity edit keeps the options and price each line was ordered with.
+  {
+    const place = sizes => placeRequest(sizes.map(size => ({ itemId: shawarma.id, qtyMilli: 1000, policy: 'remove',
+      variants: [{ groupId: 'size', optionIds: [size] }, { groupId: 'addons', optionIds: ['garlic'] }] })));
+    const refuse = async (order, lines, expect, error) => assert.equal((await call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines }, expect })).error, error);
+    const edit = (order, lines) => call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines } });
+    const sent = (line, qtyMilli = line.qtyMilli, named = true) => ({ ...(named && { lineId: line.id }), itemId: line.itemId, qtyMilli, policy: line.policy });
+    const terms = order => order.shop.lines.map(l => [l.id, l.nameEn, l.unitAgorot, l.qtyMilli]);
+    let order = await place(['large', 'regular', 'large']);
+    const [a, b, c] = order.shop.lines, all = [[a.id, a.nameEn, a.unitAgorot, 2000], [b.id, b.nameEn, b.unitAgorot, 1000], [c.id, c.nameEn, c.unitAgorot, 1000]];
+    assert.notEqual(a.unitAgorot, b.unitAgorot);
+    // 1.1.18 and 1.1.19: every line in order, without IDs or options.
+    order = await edit(order, [sent(a, 2000, false), sent(b, 1000, false), sent(c, 1000, false)]);
+    assert.deepEqual(terms(order), all, 'an installed app keeps options and prices');
+    assert.equal(order.shop.goodsAgorot, 2 * a.unitAgorot + b.unitAgorot + c.unitAgorot);
+    await refuse(order, [sent(b, 1000, false), sent(c, 1000, false)], 409, 'edit_closed');
+    assert.deepEqual(terms(await call(`/orders/${order.id}`, { token: buyer.token })), all, 'an edit that cannot say which line went changes nothing');
+    // The shelf price moves; the agreed lines do not.
+    await call(`/merchant/items/${shawarma.id}`, { token: owner.token, body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot: 2900, byWeight: false } });
+    const removal = [sent(b), sent(c, 3000)];
+    order = await edit(order, removal);
+    assert.deepEqual(terms(order), [all[1], [c.id, c.nameEn, c.unitAgorot, 3000]], 'the named lines stay, at the agreed price');
+    assert.deepEqual(terms(await edit(order, removal)), terms(order), 'a retried edit names the same lines');
+    await refuse(order, [sent(a)], 409, 'order_changed');
+    await refuse(order, [sent(b), sent(b)], 400, 'invalid_input');
+    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
+    order = await place(['large', 'large']);
+    assert.deepEqual(terms(await edit(order, [sent(order.shop.lines[1], 2000, false)])).map(t => t.slice(1)), [[order.shop.lines[0].nameEn, order.shop.lines[0].unitAgorot, 2000]], 'either of two equal lines may go');
+    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
+    await call(`/merchant/items/${shawarma.id}`, { token: owner.token, body: { section: 'Grill', nameAr: 'شاورما', nameEn: 'Shawarma', priceAgorot: 2300, byWeight: false } });
+  }
 
   // Order Again flags items with required variants as unavailable so customer re-selects deliberately.
   const again = await call(`/orders/${variantOrder.id}/shop/again`, { token: buyer.token, body: {} });

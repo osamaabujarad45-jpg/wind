@@ -27,11 +27,12 @@ export async function activate(page, target) {
   throw new Error(`Keyboard cannot reach ${target}`);
 }
 
-function inspect({ language, theme, large, intro, route, fallbacks }) {
+function inspect({ language, theme, large, intro, route, fallbacks, keep, needs }) {
   const errors = [];
   // A page that never loaded, or sent the reader elsewhere, is not evidence for this screen.
   if (route && location.pathname !== new URL(route, location.href).pathname) errors.push(`wrong page ${location.pathname}`);
-  for (const text of fallbacks ?? []) if (document.body.innerText.includes(text)) errors.push(`offline page: ${text}`);
+  for (const text of fallbacks ?? []) if (document.body.innerText.includes(text)) errors.push(`fallback page: ${text}`);
+  if (needs && !document.querySelector(needs)) errors.push(`missing ${needs}`);
   const root = document.documentElement;
   const modal = document.querySelector('[aria-modal=true],[role=dialog]');
   const visible = e => (!modal || modal.contains(e)) && !e.closest('[inert],[aria-hidden=true]') && e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -58,6 +59,10 @@ function inspect({ language, theme, large, intro, route, fallbacks }) {
     window.auditOrder = controls.filter(e => e.tabIndex === 0 && !e.matches(':disabled'));
   }
   const cuts = overflow => overflow === 'hidden' || overflow === 'clip';
+  if (keep) {
+    const shown = [...document.querySelectorAll('button,[role=button]')].filter(visible).filter(e => (e.getAttribute('aria-label') || e.innerText).trim() === keep).map(e => e.getBoundingClientRect());
+    if (!shown.some(r => r.top >= 0 && r.bottom <= innerHeight)) errors.push(`${keep} is off the screen`);
+  }
   const rgba = color => color.match(/[\d.]+/g).map(Number);
   const luminance = rgb => rgb.slice(0, 3).reduce((sum, channel, i) => {
     const v = channel / 255;
@@ -89,7 +94,7 @@ function inspect({ language, theme, large, intro, route, fallbacks }) {
 
 export async function check(page, screen, language, theme) {
   const key = `${screen.id}/${language}/${theme}`;
-  const errors = await page.evaluate(inspect, { language, theme, large: false, intro: screen.holdSession, route: screen.lands ?? screen.route, fallbacks: [copy[language].offline, copy[language].err_network] });
+  const errors = await page.evaluate(inspect, { language, theme, large: false, intro: screen.holdSession, route: screen.lands ?? screen.route, fallbacks: [copy[language].offline, copy[language].err_network, copy[language].updateRequired, copy[language].updateRequiredWeb], needs: screen.needs });
   const count = await page.evaluate(() => window.auditOrder.length);
   const seen = new Set();
   let wraps = 0, previous = -1;
@@ -120,7 +125,7 @@ export async function check(page, screen, language, theme) {
     }
   });
   await page.waitForTimeout(400); // the app measures the larger text and lays out again
-  errors.push(...await page.evaluate(inspect, { language, large: true }));
+  errors.push(...await page.evaluate(inspect, { language, large: true, keep: copy[language][screen.keep] }));
   checked.add(key);
   failures += errors.length;
   console.log(key, count, errors.join('; ') || 'PASS');

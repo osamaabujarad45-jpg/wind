@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pendingShopRequests } from '../server/domain/shop.ts';
+import { pendingShopRequests, registerShop } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
@@ -155,6 +155,58 @@ try {
   // ---- the customer may still change the basket before the shop accepts (DLV-11) ----
   order = await call(`/orders/${order.id}/shop/edit`, { token: customer.token, body: { lines: basket, expectedGoodsAgorot: estimate } });
   assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_snapshots WHERE order_id = ?", order.id)).n), 2, 'an edit appends a snapshot');
+
+  // Both parts of one customer edit commit together, including inside PG's handled-refusal envelope.
+  {
+    const id = order.id, path = `/orders/${id}/shop/edit`, pg = persistence.backend === 'postgres';
+    const changed = [{ ...basket[0], qtyMilli: 3000 }, ...basket.slice(1)];
+    const edit = { lines: changed, expectedGoodsAgorot: estimate + 500, dropoffNote: 'New landing' };
+    const state = () => persistence.atomic({ purpose: 'test' }, async () => ({
+      order: await persistence.one(`SELECT status, updated_at, dropoff_note${pg ? ', version' : ''} FROM orders WHERE id = ?`, id),
+      goods: await persistence.one('SELECT goods_estimate_agorot, goods_cap_agorot FROM shop_orders WHERE order_id = ?', id),
+      lines: await persistence.all('SELECT * FROM shop_lines WHERE order_id = ? ORDER BY id', id),
+      snapshots: await persistence.all('SELECT * FROM shop_snapshots WHERE order_id = ? ORDER BY id', id),
+      items: await persistence.all('SELECT id, price_agorot, available FROM merchant_items WHERE merchant_id = ? ORDER BY id', merchantId),
+      ledger: await persistence.one('SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ?', id),
+      events: pg ? await persistence.one('SELECT COUNT(*) n FROM domain_events WHERE order_id = ?', id) : null,
+      outbox: await persistence.one(pg
+        ? 'SELECT COUNT(*) n FROM outbox b JOIN domain_events e ON e.id = b.event_id WHERE e.order_id = ?'
+        : 'SELECT COUNT(*) n FROM push_outbox WHERE order_id = ?', id),
+    }));
+    const before = await state();
+    await err(path, { token: customer.token, body: { ...edit, dropoffNote: ' ' } }, 400, 'invalid_input');
+    assert.deepEqual(await state(), before, 'a refused note cannot save new quantities, prices or snapshots');
+    await err(path, { token: customer.token, body: { ...edit, expectedGoodsAgorot: estimate } }, 409, 'price_changed');
+    assert.deepEqual(await state(), before, 'a refused basket cannot save a valid note');
+
+    // Inject a business refusal at the final read, after rows and deferred effects have been written.
+    // Catch it inside the outer transaction, as HTTP does; a plain transaction around the test would mask this regression.
+    const late = new Error('fixture projection refused'), effects = [];
+    let handler;
+    registerShop((method, route, fn) => { if (method === 'POST' && route === '/api/orders/:id/shop/edit') handler = fn; }, {
+      db: persistence, enabled: () => true, settings: async () => defaultSettings, text: v => v.trim(),
+      need: (actor, role) => assert.equal(actor.role, role), fail: (_status, code) => assert.fail(code),
+      wakeOrderLive: () => persistence.defer(() => effects.push('wake')),
+      queuePush: async () => persistence.defer(() => effects.push('push')),
+      getOrder: async () => {
+        assert.equal((await persistence.one('SELECT goods_estimate_agorot FROM shop_orders WHERE order_id = ?', id)).goods_estimate_agorot, edit.expectedGoodsAgorot);
+        assert.equal((await persistence.one('SELECT dropoff_note FROM orders WHERE id = ?', id)).dropoff_note, edit.dropoffNote);
+        throw late;
+      },
+    });
+    await persistence.atomic({ id: customer.user.id }, async () => {
+      await assert.rejects(handler({ user: customer.user, params: [String(id)], body: edit }), error => error === late);
+    });
+    assert.deepEqual(await state(), before, 'a handled refusal after the writes rolls back the whole edit');
+    assert.deepEqual(effects, [], 'a refused mutation does not deliver post-commit effects');
+
+    const committed = await call(path, { token: customer.token, body: edit });
+    assert.equal(committed.shop.lines.find(l => l.itemId === bread.id).qtyMilli, 3000);
+    assert.equal(committed.shop.goodsEstimateAgorot, edit.expectedGoodsAgorot);
+    assert.equal(committed.dropoffNote, edit.dropoffNote);
+    assert.equal((await state()).snapshots.length, before.snapshots.length + 1);
+    order = await call(path, { token: customer.token, body: { lines: basket, expectedGoodsAgorot: estimate, dropoffNote: placeBody.dropoffNote } });
+  }
 
   // ---- merchant inbox: the pickup code is the shop's to show ----
   const inbox = await call('/merchant/orders', { token: owner.token });
