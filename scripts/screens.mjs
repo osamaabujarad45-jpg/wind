@@ -423,7 +423,7 @@ async function shopPhoto(token, names, background) {
 }
 try {
   for (const [token, cover, items, background] of [
-    [baker.token, ['kaak', 'bread', 'manakish'], ['kaak', 'bread', 'manakish', 'cheese', 'bottle', 'milk'], '#F5E3CB'],
+    [baker.token, ['kaak', 'bread', 'manakish'], ['kaak', 'bread', 'manakish', 'cheese', 'milk', 'milk'], '#F5E3CB'],
     [sweets.token, ['cake', 'knafeh', 'cookie'], ['cookie'], '#F4DAD1'],
   ]) {
     await call('/merchant/settings', token, { cover: await shopPhoto(token, cover, background) });
