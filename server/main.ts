@@ -44,7 +44,9 @@ import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { previewProfiles } from './domain/account-profiles.ts';
 import { captainActivity, captainGrant, captainHasWork, captainOfflineReason, captainOnline, defaultMode, expireCaptainAvailability, hasCaptainProfile, registerModeRoutes, setCaptainAvailability, setCaptainOffline, supportedMode, switchSessionMode } from './domain/session-mode.ts';
 import { initializeSqliteModeSwitching, modeActivationKey } from './db/account-profiles.ts';
-import { clientAddress } from './domain/client-address.ts';
+import { addressBlock, clientAddress } from './domain/client-address.ts';
+import { loginLimits } from './domain/login-limits.ts';
+import { CONSENT_VERSION, datedPolicyPage } from './domain/policy-version.ts';
 import { firebaseReset } from './domain/firebase-reset.ts';
 import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof, recoveryEmailVerified, validMailboxProof, registerRecoveryEmailRoutes, retireFirebaseEmail } from './domain/firebase-email.ts';
 import { registerRoutingStatusRoutes } from './domain/routing-status.ts';
@@ -140,7 +142,7 @@ const recoveryPage = readFileSync(new URL('./recovery-email.html', import.meta.u
 const recoveryPageScript = /<script>([\s\S]*?)<\/script>/.exec(recoveryPage)?.[1] ?? '';
 const recoveryPageScriptHash = createHash('sha256').update(recoveryPageScript).digest('base64');
 const publicPages = new Map(['/privacy', '/terms', '/account-deletion'].map(path => [path,
-  readFileSync(new URL(`${path.slice(1)}.html`, import.meta.url), 'utf8').replaceAll('{{contact}}', supportContact)]));
+  datedPolicyPage(path, readFileSync(new URL(`${path.slice(1)}.html`, import.meta.url), 'utf8')).replaceAll('{{contact}}', supportContact)]));
 // Dev (`npm run server`): serve public/ so the Android app's map page (/map.html + /vendor) loads; without it the WebView 404s
 // and every Android map falls back to the diagram.
 const webRoot = process.env.WEB_ROOT ? resolve(process.env.WEB_ROOT) : production ? null : fileURLToPath(new URL('../public', import.meta.url));
@@ -902,6 +904,7 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
   if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
+const loginThrottle = loginLimits({ one, run, limit });
 // SQLite runs one API process. Reads need no durable allowance there. PostgreSQL
 // replicas continue sharing windows, and writes and authentication always use limit().
 const MAX_MEMORY_LIMIT_KEYS = 10_000;
@@ -1034,7 +1037,7 @@ async function entraAccount(claims: EntraClaims, body: Row, placeholder: string,
       const legacyDriver = role === 'driver' && !accountModes;
       const id = Number((await run('INSERT INTO users (phone, name, password, role, status, vehicle, plate, created_at, email, consent_at, consent_version, entra_oid, phone_verified_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         registrationPhone, name, placeholder, legacyDriver ? 'driver' : 'customer', legacyDriver ? 'pending' : 'active', legacyDriver ? vehicle : null, legacyDriver ? plate : null, Date.now(), email,
-        selfService ? Date.now() : null, selfService ? '2026-10-03' : null, claims.oid,
+        selfService ? Date.now() : null, selfService ? CONSENT_VERSION : null, claims.oid,
         phone === registrationPhone ? Date.now() : null, email ? Date.now() : null)).lastInsertRowid);
       if (accountModes && vehicle) await createCaptainApplication(id, vehicle, plate);
       else if (legacyDriver) await queuePush((await adminIds()), 'attention', 0, '/admin/users');
@@ -1444,7 +1447,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
       const legacyDriver = role === 'driver' && !accountModes;
       const id = Number((await run('INSERT INTO users (phone, name, password, role, status, vehicle, plate, created_at, email, consent_at, consent_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         phone, name, hashed, legacyDriver ? 'driver' : 'customer', legacyDriver ? 'pending' : 'active', legacyDriver ? vehicle : null, legacyDriver ? plate : null, Date.now(), email,
-        selfService ? Date.now() : null, selfService ? '2026-10-03' : null)).lastInsertRowid);
+        selfService ? Date.now() : null, selfService ? CONSENT_VERSION : null)).lastInsertRowid);
       // A new driver waits for approval: tell the admins, or they only see it on the dashboard (SPEC-driver-signup-alert.md).
       if (accountModes && vehicle) await createCaptainApplication(id, vehicle, plate);
       else if (legacyDriver) await queuePush((await adminIds()), 'attention', 0, '/admin/users');
@@ -1474,17 +1477,19 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
 route('POST', '/api/auth/login', async ({ body, req }) => {
   const identifier = String(body.identifier ?? body.phone ?? '').trim();
   const phone = normalizePhone(identifier), email = normalizeEmail(identifier);
-  const key = identityKey('login', phone ?? phoneIdentity.loginThrottleKey(identifier) ?? email ?? identifier.toLowerCase());
+  const throttled = phone ?? phoneIdentity.loginThrottleKey(identifier) ?? email ?? identifier.toLowerCase(), address = addressBlock(clientAddress(req));
   // Counted when the attempt starts, not after it fails: checking first let dozens of parallel guesses pass the check
-  // before the first failure was recorded (release review, 18 Nov). A successful sign-in clears the count below.
-  (await limit(key, 5, 10 * 60_000));
+  // before the first failure was recorded (release review, 18 Nov). A successful sign-in clears this address's count below.
+  await loginThrottle.attempt(throttled, address);
   const legacyAccount = phone ? (await one('SELECT * FROM users WHERE phone = ?', phone))
     : email ? (await one('SELECT * FROM users WHERE email = ? COLLATE NOCASE', email)) : undefined;
   const r = legacyAccount ?? await phoneIdentity.loginAccount(identifier);
   const valid = await checkLoginPassword(String(body.password ?? ''), r?.password);
   if (!valid) fail(401, 'wrong_credentials');
   const account = r ?? fail(401, 'wrong_credentials');
-  (await run('DELETE FROM request_limits WHERE key = ?', key));
+  await loginThrottle.succeeded(throttled, address);
+  // Whole towns share a carrier's address: only failed sign-ins use up its allowance.
+  await run('UPDATE request_limits SET count = count - 1 WHERE key = ? AND count > 0', identityKey('/api/auth/login', address));
   return emailTransaction(async () => {
     // A reset can revoke sessions while an earlier password check is still running.
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, account.id)
@@ -1846,7 +1851,7 @@ const adoptResetLink: Handler = async ({ body }) => {
       || (await firebaseEmail.pending(current, 'reset', body.mailboxProof, null, true))?.uid !== attempt.uid) deny();
     await run('UPDATE users SET password = ? WHERE id = ?', hashed, current.id);
     await revokeUserAccess(current.id);
-    for (const id of [current.phone, current.email].filter(Boolean)) await run('DELETE FROM request_limits WHERE key = ?', identityKey('login', String(id).toLowerCase()));
+    await loginThrottle.clear(current.phone, current.email?.toLowerCase());
     await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'FIREBASE_PASSWORD_RESET', '{}', ?)", current.id, Date.now());
   }));
   firebaseEmail.background(() => firebaseEmail.sweep({ userId: account.id }));
@@ -1875,7 +1880,7 @@ route('POST', '/api/auth/reset', async ({ body }) => {
     (await run('DELETE FROM sessions WHERE user_id = ?', r.id)); // a reset ends the session on every device
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', r.id));
     await clearFirebaseReset(r.id);
-    for (const id of [r.phone, r.email].filter(Boolean)) (await run('DELETE FROM request_limits WHERE key = ?', identityKey('login', String(id).toLowerCase())));
+    await loginThrottle.clear(r.phone, r.email?.toLowerCase());
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return { ok: true }; // the app then signs in normally, through every login gate
@@ -2125,6 +2130,7 @@ async function eraseAccount(userId: number, phone: unknown, actorId: number | nu
     // Each order copied the shop's phone as its pickup contact. Empty, not NULL: NULL falls back to the customer's own number.
     await run("UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)", userId);
   }
+  await loginThrottle.forget(String(phone ?? ''), (await one('SELECT email FROM users WHERE id = ?', userId))?.email?.toLowerCase());
   (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
     approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
     heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${userId}`, userId));
@@ -6368,6 +6374,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
       (await run('DELETE FROM sessions WHERE user_id = ?', target.id));
       (await run('DELETE FROM push_subscriptions WHERE user_id = ?', target.id));
       await clearFirebaseReset(target.id);
+      await loginThrottle.clear(target.phone, target.email?.toLowerCase()); // most callers locked themselves out first
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUPPORT_PASSWORD_RESET', ?, ?)`,
         user.id, JSON.stringify({ targetId: target.id, sessionsRevoked: true, verification }), Date.now()));
     }));
@@ -6583,7 +6590,8 @@ let draining = false;
 // /api/auth/phone/recovery/challenges enforces per-phone, per-device, provider-budget, and IP-review
 // controls inside PhoneIdentity without hard-denying shared carrier NAT addresses.
 const publicAuthLimits: Record<string, number> = {
-  '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30,
+  '/api/auth/login': 50, '/api/auth/register': 60, // a carrier or campus puts hundreds of people behind one address
+  '/api/auth/entra': 30,
   '/api/auth/reset/code': 10, '/api/auth/reset': 20,
   '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20,
   '/api/auth/phone/recovery/verify': 20,
@@ -6650,7 +6658,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     let user = !match.isPublic ? (await authenticate(req)) ?? fail(401, 'unauthorized') : null;
     // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
     const perAddress = publicAuthLimits[url.pathname];
-    if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
+    if (perAddress) (await limit(identityKey(url.pathname, addressBlock(clientAddress(req))), perAddress, 10 * 60_000));
     // Photo uploads are the sole raw-byte API. The media domain applies its own 700 KB stream cap and image parser.
     const body: Row = rawMediaUpload ? await shop.readPhoto(user!, req)
       : hasBody ? await readBody(req, url.pathname === '/api/merchant/items/batch' ? 128 * 1024 : undefined) : {};
