@@ -226,6 +226,12 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM shop_ledger WHERE kind = 'refund' AND order_id = ?").get(o.id).n, 1);
   await err(`/admin/orders/${o.id}/shop/refund`, { token: admin.token, body: { amountAgorot: 2000, reason: 'Out-of-date rice bag', requestId: refundId } }, 409, 'idempotency_conflict');
   await err(`/admin/orders/${o.id}/shop/refund`, { token: admin.token, body: { amountAgorot: 1000, reason: 'A different reason', requestId: refundId } }, 409, 'idempotency_conflict');
+  // He paid 2500 of the 3000 for goods. Refunding it in pieces returns the commission of 2500, whatever the split.
+  const refund = amountAgorot => ({ token: admin.token, body: { amountAgorot, reason: 'Out-of-date rice bag', requestId: randomUUID() } });
+  await err(`/admin/orders/${o.id}/shop/refund`, refund(1501), 400, 'invalid_amount');
+  for (const piece of [509, 509, 482]) await call(`/admin/orders/${o.id}/shop/refund`, refund(piece));
+  await err(`/admin/orders/${o.id}/shop/refund`, refund(1), 400, 'invalid_amount');
+  assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND order_id = ?").get(o.id).n, 3000 - 150 - 2500 + 125);
 
   // ---- an over-collection is the customer's money: the captain owes all of it, the shop is credited only for the goods ----
   o = await place([{ itemId: rice.id, qtyMilli: 2000, policy: 'remove' }]);

@@ -555,6 +555,45 @@ try {
     const code = (await call(`/orders/${atShop.id}`, { token: admin.token })).shop.pickupCode;
     return call(`/orders/${atShop.id}/shop/handover`, { token: captain.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code, check: { result: 'ok' } } });
   }
+  // ---- DLV-22: a refund never exceeds the goods paid in cash, and gives back commission from the running total (MER-09) ----
+  const soldFor = async (paidGoods, varianceReason, fault) => { // paidGoods(goods) is what reached the goods after the delivery fee
+    const { id } = await shopInTransit();
+    const row = await one('SELECT delivery_fee_agorot f, service_fee_agorot s FROM shop_orders WHERE order_id = ?', id);
+    const lines = (await call(`/orders/${id}`, { token: owner.token })).shop.lines.filter(l => !l.removed);
+    const value = lines.reduce((sum, l) => sum + Number(l.finalAgorot ?? l.estimateAgorot), 0);
+    const { handoverCode, proofVersion } = await call(`/orders/${id}`, { token: customer.token });
+    const sold = await call(`/orders/${id}/advance`, { token: captain.token, body: { expectedStatus: 'in_transit', expectedProofVersion: proofVersion, requestId: randomUUID(),
+      code: handoverCode, seals: [{ no: 1, intact: true }], collectedCents: Math.max(0, paidGoods(value, Number(row.s)) + Number(row.f)), ...(varianceReason && { varianceReason }) } });
+    assert.equal(sold.status, 'completed');
+    if (fault) await call(`/admin/orders/${id}/shop/fault`, { token: admin.token, body: { result: fault, note: 'Checked with the customer' } });
+    return { id, value };
+  };
+  const refundOf = (id, amountAgorot, requestId = randomUUID()) => ['/admin/orders/' + id + '/shop/refund', { token: admin.token, body: { amountAgorot, reason: 'Goods were damaged', requestId } }];
+  const net = async (id, b, kinds) => Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE order_id = ? AND book = ? AND kind IN (${kinds.map(() => '?').join(',')})`, id, b, ...kinds)).n);
+  for (const [paid, why] of [[() => -Infinity, 'CUSTOMER_DID_NOT_PAY'], [() => 0, 'PARTIAL_PAYMENT']]) { // nothing, then only the delivery fee
+    for (const fault of ['merchant', 'wind']) {
+      const { id } = await soldFor(paid, why, fault);
+      await err(...refundOf(id, 1), 400, 'invalid_amount');
+      assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", id), undefined, 'goods nobody paid for are not refunded');
+    }
+  }
+  const short = await soldFor(value => value - 1000, 'PARTIAL_PAYMENT', 'wind');
+  await err(...refundOf(short.id, short.value - 999), 400, 'invalid_amount');
+  const race = await Promise.all([0, 1].map(() => { const [path, options] = refundOf(short.id, short.value - 1000);
+    return realFetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${options.token}` }, body: JSON.stringify(options.body) }); }));
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 400], 'two refunds at once cannot pass the paid goods');
+  assert.equal(await net(short.id, 'wind', ['refund']), 1000 - short.value);
+  const full = await soldFor((value, service) => value + service, null, 'merchant');
+  assert.ok(await net(full.id, 'wind', ['commission']) > 0);
+  const part = Math.floor(full.value / 3) + 4; // each piece alone rounds its commission down
+  for (const piece of [part, part, full.value - 2 * part]) await call(...refundOf(full.id, piece));
+  await err(...refundOf(full.id, 1), 400, 'invalid_amount');
+  assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
+    'goods refunded in pieces leave no commission');
+  const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');
+  await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
+  await call(...refundOf(over.id, over.value));
+
   const officeOrder = await shopInTransit();
   const officeId = officeOrder.id;
   // Old pre-pickup blocks recorded a pool release in the same audit format as a custody block.
