@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a Wind API release tree in the cloud sandbox from a synced workspace (docs/operations/deploy.md, 16 November host).
 # It mirrors the Dockerfile: production web export, runtime dependency closure, then the deploy.md assembly.
-# Usage: bash -s <workspace> <label> < release-remote.sh
+# Usage: WIND_API_HOST=<public host> bash -s <workspace> <label> < release-remote.sh
 # Output: /home/agent/releases/wind-<label>.tar.gz plus its .sha256 file. It never touches the workspace's node_modules.
 set -euo pipefail
 WS=${1:?workspace}; LABEL=${2:-candidate}
