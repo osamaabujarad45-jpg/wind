@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
   type ColorValue, type GestureResponderEvent, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
@@ -36,7 +36,7 @@ const markedWords = (children: React.ReactNode) => {
 };
 const ownText = (text: string) => /[\u2066-\u2069]/.test(text) ? text : isolate(text);
 
-// The Day palette, shared with the Souq app (client/src/styles/index.css): same ground, ink, forest, lime and clay. Values live in
+// The Day palette. Values live in
 // theme.ts (palettes.day / palettes.night). Components read the active theme with useTheme(); this Day alias is for brand marks
 // (the logo never changes colour) and for screens not yet moved over.
 export const palette = palettes.day;
@@ -110,8 +110,8 @@ export const haptic = {
 // ---------- brand ----------
 
 // Never mirrored for RTL: the و reads the same in both languages.
-// The Wind mark: the Arabic و (waw, the first letter of ويند) drawn as a gust, a streak of wind that curls up into a ring
-// holding a clay destination dot. Geometry in a 0..100 box, the same numbers as scripts/brand-mark.mjs (icons, posters);
+// The Wind mark: the Arabic و (waw, the first letter of ويند) drawn as a gust, a streak of wind that curls up into
+// a yellow head. Geometry in a 0..100 box, the same numbers as scripts/brand-mark.mjs (icons, posters);
 // tests/brand-mark.test.mjs keeps them equal. Built from views: a bar, a clipped quarter circle and a ring, all one stroke.
 export const logoMark = {
   stroke: 10.5,
@@ -125,11 +125,11 @@ export const logoMark = {
 const markPart = (s: number, left: number, top: number, width: number, height: number): ViewStyle =>
   ({ position: 'absolute', left: left * s / 100, top: top * s / 100, width: width * s / 100, height: height * s / 100 });
 
-// The gust is the brand's limestone, one tone off the Day paper (#F5EFE5) so the logo is never mistaken for a Day surface on a
-// Night screen (screens.mjs checks Night shots for Day paper). Equal to BRAND.stone in scripts/brand-mark.mjs.
-const LOGO_GUST = '#F3ECE1';
+// The gust is white, one tone off pure so a Night screen's check for Day surfaces never reads the logo as one. Equal to BRAND.stone in
+// scripts/brand-mark.mjs.
+const LOGO_GUST = '#FDFEFF';
 
-/** Wind 4: the head is a solid clay disc; the hole is drawn over it in the tile colour. */
+/** The head is a solid yellow disc; the hole is drawn over it in the tile colour. */
 export const logoHeadStyle = (s: number): ViewStyle => {
   const [cx, cy, r] = logoMark.head;
   return { ...markPart(s, cx - r, cy - r, 2 * r, 2 * r), borderRadius: r * s / 100, backgroundColor: palette.clay };
@@ -175,7 +175,7 @@ export function Logo({ size: s = 36, decorative }: { size?: number; decorative?:
   </View>;
 }
 
-// The brand tile is ink in both themes (the Night action is ember, but the logo never changes colour).
+// The brand tile is cobalt in both themes (the Night action is lighter, but the logo never changes colour).
 const logoTile: ViewStyle = { backgroundColor: palette.forest, overflow: 'hidden' };
 
 // ---------- layout ----------
@@ -235,6 +235,9 @@ export function Header({ title, back = false, right, subtitle }: { title: string
   </View>;
 }
 
+/** True inside a joined strip of controls (wind-kit MapControls, TopPlate): a button there draws no plate of its own, the strip is the plate. */
+export const RailContext = createContext(false);
+
 export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge, compact, pressed }: {
   icon: IconName; label: string; onPress: () => void; tone?: 'card' | 'muted' | 'forest'; disabled?: boolean;
   /** A 1px control edge while enabled: a card-tone button sitting on a card has no fill contrast of its own. */
@@ -247,9 +250,10 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
   const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
   const [ring, setRing] = useState(false);
+  const inRail = useContext(RailContext);
   // Disabled looks disabled (muted fill, faint glyph), like Button: a forest "+" on a closed shop read as pressable.
   const bg = disabled ? palette.muted : { card: palette.card, muted: palette.muted, forest: palette.forest }[tone];
-  const glyph = <Ionicons name={icon} size={compact ? iconSize.md : iconSize.lg} color={disabled ? palette.faint : tone === 'forest' ? palette.lime : palette.ink} />;
+  const glyph = <Ionicons name={icon} size={compact ? iconSize.md : iconSize.lg} color={disabled ? palette.faint : tone === 'forest' ? palette.onFill : palette.ink} />;
   const focusProps = {
     onFocus: () => setRing(isKeyboardFocus()),
     onBlur: () => setRing(false),
@@ -258,6 +262,11 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
   const toggleProps = pressed !== undefined
     ? { accessibilityState: { disabled: !!disabled, selected: pressed }, ...(Platform.OS === 'web' && { 'aria-pressed': pressed }) } as object
     : undefined;
+  if (inRail) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
+    accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
+    style={({ pressed: active }) => [webNoOutline, styles.iconButton, tone === 'forest' && !disabled && { backgroundColor: palette.forest }, ring && focusRing(colors.focus), active && { opacity: 0.6 }]}>
+    <Ionicons name={icon} size={iconSize.lg} color={disabled ? palette.dash : tone === 'forest' ? palette.onFill : palette.ink} />
+  </Pressable>;
   if (compact) return <Pressable accessibilityRole="button" accessibilityLabel={aloud(label)} onPress={onPress} disabled={disabled}
     accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
     style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
@@ -278,22 +287,22 @@ export function Row({ children, style, gap = 10 }: { children: React.ReactNode; 
   return <View style={[{ flexDirection: row, alignItems: 'center', gap }, style]}>{children}</View>;
 }
 
-// Headings are Readex Pro (Arabic and Latin drawn together; the Arabic extension of Lexend, made for quick reading).
-// Every role names a Readex Pro file (theme.ts `face`); weights follow the Wind design system (600 is the strongest in text).
-// Line heights are about 1.75x the size: Readex draws the dots under a final ي half an em below the baseline, so a tighter
-// line cut them off wherever a label is line-limited, and "حسابي" read "حسابى" (render check, 27 Nov). On Android 14+ large
-// text grows on a curve, so themedStyles (theme-context.tsx) recomputes each line height to keep this ratio.
+// One family for Arabic and Latin: IBM Plex Sans Arabic. It draws the shekel sign, the arrows and the Arabic letters together, so
+// a price or a route never falls back to another font in the middle of a line. Every role names a file (theme.ts `face`).
+// Line heights are at least 1.7x the size: the dots under a final ي sit half an em below the baseline, so a tighter line cuts
+// them off wherever a label is line-limited. On Android 14+ large text grows on a curve, so themedStyles (theme-context.tsx)
+// recomputes each line height to keep this ratio.
 export const headingFont = { bold: face.bold, semibold: face.semibold } as const;
 const useTextVariants = themedStyles(palette => ({
-  // Design review 17 Nov: the floor was 11 px and nothing was bigger than 21, so ETA, prices and shares had no weight.
-  display: { fontSize: 28, lineHeight: 48, fontFamily: face.semibold, color: palette.ink, fontVariant: ['tabular-nums'] }, // ETA, amounts, earnings
-  h1: { fontSize: 22, lineHeight: 38, fontFamily: face.semibold, color: palette.ink },
-  h2: { fontSize: 18, lineHeight: 31, fontFamily: headingFont.semibold, color: palette.ink },
-  title: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold, color: palette.ink },
-  body: { fontSize: 15, lineHeight: 26, fontFamily: face.regular, color: palette.secondary },
-  label: { fontSize: 14, lineHeight: 24, fontFamily: face.medium, color: palette.ink },
-  caption: { fontSize: 13, lineHeight: 23, fontFamily: face.regular, color: palette.secondary },
-  micro: { fontSize: 12, lineHeight: 22, fontFamily: face.medium, color: palette.secondary }, // faint fell to 4.1–4.3:1 on muted and pale cards
+  // Three clear steps: one figure per screen (display), what a block is (h1, h2, title), and what it says (body). Nothing under 13.
+  display: { fontSize: 30, lineHeight: 52, fontFamily: face.bold, color: palette.ink, fontVariant: ['tabular-nums'] }, // ETA, amounts, earnings
+  h1: { fontSize: 24, lineHeight: 41, fontFamily: face.bold, color: palette.ink },
+  h2: { fontSize: 19, lineHeight: 33, fontFamily: headingFont.bold, color: palette.ink },
+  title: { fontSize: 17, lineHeight: 29, fontFamily: face.semibold, color: palette.ink },
+  body: { fontSize: 16, lineHeight: 28, fontFamily: face.regular, color: palette.secondary },
+  label: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold, color: palette.ink },
+  caption: { fontSize: 14, lineHeight: 24, fontFamily: face.regular, color: palette.secondary },
+  micro: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, color: palette.secondary },
 } satisfies Record<string, TextStyle>));
 type TextVariant = 'display' | 'h1' | 'h2' | 'title' | 'body' | 'label' | 'caption' | 'micro';
 
@@ -356,7 +365,7 @@ export function Section({ title, action, onAction }: { title: string; action?: s
     <Txt variant="h2" header>{title}</Txt>
     {action && onAction && <Pressable accessibilityRole="button" accessibilityLabel={aloud(action)} onPress={onAction} hitSlop={13}>
       {/* label variant is ~18px tall; 13px slop each side brings the target to 44pt */}
-      <Txt variant="label" style={{ color: palette.olive }}>{action}</Txt>
+      <Txt variant="label" style={{ color: palette.forest }}>{action}</Txt>
     </Pressable>}
   </Row>;
 }
@@ -380,12 +389,12 @@ export function Appear({ index = 0, children, style }: { index?: number; childre
 
 export function Avatar({ name, size: s = 44, tone = 'forest' }: { name: string; size?: number; tone?: 'forest' | 'olive' | 'blue' }) {
   const { palette } = useTheme();
-  const t = { forest: [palette.forest, palette.lime], olive: [palette.olivePale, palette.olive], blue: [palette.bluePale, palette.blue] }[tone];
+  const t = { forest: [palette.forest, palette.onFill], olive: [palette.olivePale, palette.olive], blue: [palette.bluePale, palette.blue] }[tone];
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={{ width: s, height: s, borderRadius: s / 2, backgroundColor: t[0], alignItems: 'center', justifyContent: 'center' }}>
+    style={{ width: s, height: s, borderRadius: s * 0.3, backgroundColor: t[0], alignItems: 'center', justifyContent: 'center' }}>
     {/* A contact known only by phone number gets a person, not its first digit. */}
     {/^[+\d٠-٩]/.test(name.trim()) ? <Ionicons name="person" size={s * 0.45} color={t[1]} />
-      : <Text allowFontScaling={false} style={{ color: t[1], fontSize: s * 0.42, fontFamily: face.semibold }}>{Array.from(name.trim())[0] || '•'}</Text>}
+      : <Text allowFontScaling={false} style={{ color: t[1], fontSize: s * 0.46, fontFamily: face.bold }}>{Array.from(name.trim())[0] || '•'}</Text>}
   </View>;
 }
 
@@ -478,7 +487,7 @@ export function Check({ checked, onChange, label, disabled, error }: { checked: 
     <Press accessibilityRole="checkbox" accessibilityLabel={aloud(label)} accessibilityState={{ checked }} disabled={disabled}
       onPress={() => onChange(!checked)} style={{ minHeight: size.control, justifyContent: 'center' }}>
       <Row gap={8}>
-        <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={error ? palette.error : checked ? palette.olive : palette.secondary} />
+        <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={26} color={error ? palette.error : checked ? palette.forest : palette.secondary} />
         <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>{label}</Txt>
       </Row>
     </Press>
@@ -739,7 +748,7 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
   const fg = quiet ?? t.fg;
   return <View style={[styles.badge, { flexDirection: row }, quiet ? styles.badgeQuiet : { backgroundColor: t.bg }, !quiet && !!t.edge && { borderWidth: 1, borderColor: t.edge, paddingVertical: 2 }]}>
     {state === 'live' && <Pulse color={fg} size={6} />}
-    {glyph && <Ionicons name={glyph} size={12} color={fg} />}
+    {glyph && <Ionicons name={glyph} size={iconSize.sm} color={fg} />}
     <Text maxFontSizeMultiplier={maxScale} style={[styles.badgeText, { color: fg }]}>{tailRoom(label, inkFit)}</Text>
   </View>;
 }
@@ -828,7 +837,7 @@ export function EmptyArt({ icon }: { icon: IconName }) {
   const styles = useStyles();
   const { rtl } = useCopy();
   const art = emptyArt[icon];
-  return art ? <Art name={art} size={96} rtl={rtl} /> : <View style={styles.emptyIcon}><Ionicons name={icon} size={26} color={palette.olive} /></View>;
+  return art ? <Art name={art} size={96} rtl={rtl} /> : <View style={styles.emptyIcon}><Ionicons name={icon} size={32} color={palette.forest} /></View>;
 }
 
 export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
@@ -854,7 +863,7 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 /** A held tab: no text selection, no callout, no browser scroll while the finger slides up to a profile. */
 const webHold = Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none', WebkitTouchCallout: 'none' } as unknown as ViewStyle : undefined;
 
-// Docked bar (Uber/Careem pattern): compact, label under icon, a lime pill marks the current tab.
+// Docked bar: a glyph over its word; the current tab is filled, cobalt and carries a bar on the bar's top edge.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
 export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const { palette, colors } = useTheme();
@@ -900,8 +909,9 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
         }} style={[webNoOutline, styles.barItem, holds && webHold, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
-        <View key={here ? 'on' : 'off'} style={[styles.barPill, here && { backgroundColor: palette.lime, borderColor: palette.forest }]}>{/* lime alone is 1.1:1 on white: the forest edge carries it in sun */}
-          {account ? <ProfileMark /> : options.tabBarIcon?.({ focused, color, size: 21 })}
+        {here && <View style={styles.barMark} />}
+        <View key={here ? 'on' : 'off'} style={styles.barPill}>
+          {account ? <ProfileMark /> : options.tabBarIcon?.({ focused: here, color, size: 24 })}
           {!!options.tabBarBadge && <View style={[styles.barBadge, rtl ? { left: 6 } : { right: 6 }]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
         </View>
         <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
@@ -930,7 +940,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
         const { options } = descriptors[route.key];
         if (hidden(route.key)) return null;
         const focused = state.index === index;
-        const color = focused ? colors.onActionSoft : palette.secondary; // 7.2:1 on olivePale (action-soft) by day
+        const color = focused ? colors.onActionSoft : palette.secondary; // 6.8:1 on action-soft by day
         const label = String(options.title ?? route.name);
         return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: focused }} aria-selected={focused}
           onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
@@ -939,7 +949,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
             if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
           }}
           style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [webNoOutline, styles.railItem, { flexDirection: row },
-            focused ? { backgroundColor: palette.olivePale } : (hovered || pressed) && { backgroundColor: palette.paper },
+            focused ? { backgroundColor: colors.actionSoft } : (hovered || pressed) && { backgroundColor: palette.paper },
             focusedKey === route.key && focusRing(colors.focus)]}>
           {options.tabBarIcon?.({ focused, color, size: 20 })}
           <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} style={[styles.railText, { color, textAlign: align }, focused && { fontFamily: face.semibold }]}>{label}</Text>
@@ -966,10 +976,10 @@ function ProfileMark() {
   const mode = profile?.mode ?? 'personal';
   const initial = Array.from(me?.user.name?.trim() ?? '')[0] || '•';
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
-    {mode === 'personal' && <Text allowFontScaling={false} style={{ color: palette.lime, fontFamily: face.semibold, fontSize: 16 }}>{initial}</Text>}
-    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.lime} />}
-    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.lime} />}
+    style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
+    {mode === 'personal' && <Text allowFontScaling={false} style={{ color: palette.onFill, fontFamily: face.bold, fontSize: 15 }}>{initial}</Text>}
+    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.onFill} />}
+    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.onFill} />}
   </View>;
 }
 
@@ -998,71 +1008,72 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   safe: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper },
   safeWide: { maxWidth: 1120, paddingHorizontal: space[2] },
   content: { paddingHorizontal: size.gutter, paddingTop: space[2], paddingBottom: space[8] },
-  footer: { paddingHorizontal: size.gutter, paddingTop: space[3], paddingBottom: space[2], backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair },
-  header: { alignItems: 'center', gap: space[3], marginBottom: space[4], minHeight: size.control },
+  footer: { paddingHorizontal: size.gutter, paddingTop: space[3], paddingBottom: space[3], backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.line },
+  header: { alignItems: 'center', gap: space[3], marginBottom: space[4], minHeight: sizes.controlLg },
   headerRight: { flexShrink: 1, maxWidth: '55%' },
   // Keep the Android 48dp target while tightening the surrounding chrome.
-  iconButton: { width: size.control, height: size.control, borderRadius: radius.xl, alignItems: 'center', justifyContent: 'center' },
-  iconButtonCompactFace: { width: size.small, height: size.small, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: size.control, height: size.control, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  iconButtonCompactFace: { width: size.small, height: size.small, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: palette.card, borderRadius: size.radius, padding: space[4], marginBottom: space[3] },
-  button: { minHeight: size.control, borderRadius: radius.xl, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4], gap: space[2] },
-  buttonSmall: { minHeight: size.control, borderRadius: radius.xl, paddingHorizontal: space[3] },
-  buttonLarge: { minHeight: size.large, borderRadius: radius.pill, paddingHorizontal: space[5] },
+  button: { minHeight: size.control, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4], gap: space[2] },
+  buttonSmall: { minHeight: size.control, borderRadius: radius.md, paddingHorizontal: space[3] },
+  buttonLarge: { minHeight: size.large, borderRadius: radius.lg, paddingHorizontal: space[5] },
   outline: { borderWidth: 1, borderColor: palette.field },
   dangerEdge: { borderWidth: 1, borderColor: palette.error },
-  buttonOff: { borderWidth: 1, borderColor: palette.line },
-  buttonText: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold },
-  buttonTextSmall: { fontSize: 13, lineHeight: 26 }, // size and line together, so large text keeps this ratio too (theme-context)
-  buttonTextLarge: { fontSize: 16, lineHeight: 28 },
+  buttonOff: { borderWidth: 1, borderColor: palette.muted },
+  buttonText: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold },
+  buttonTextSmall: { fontSize: 15, lineHeight: 26 }, // size and line together, so large text keeps this ratio too (theme-context)
+  buttonTextLarge: { fontSize: 18, lineHeight: 31, fontFamily: face.bold },
   choices: { gap: space[2], marginBottom: space[2] },
   tabTrack: { backgroundColor: palette.muted, borderRadius: radius.lg, padding: space[1], gap: space[1] }, // Choices tabs: the sunken track
   tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: sizes.touchMin },
   tabUnderline: { gap: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },
   underlineChoice: { minHeight: sizes.control, flex: 1, justifyContent: 'center', paddingVertical: space[2], paddingHorizontal: space[2], borderBottomWidth: 3, borderBottomColor: 'transparent' },
-  choiceText: { color: palette.ink, fontSize: 14, lineHeight: 24, fontFamily: face.semibold, textAlign: 'center' },
+  choiceText: { color: palette.ink, fontSize: 15, lineHeight: 26, fontFamily: face.semibold, textAlign: 'center' },
   stepper: { alignItems: 'center', gap: space[1], backgroundColor: palette.muted, borderRadius: radius.md, padding: space[1], alignSelf: 'flex-start' }, // hugs its keys instead of a full-width bar
   stepperKey: { width: size.control, height: size.control, borderRadius: radius.md, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  stepperValue: { minWidth: 28, textAlign: 'center', fontSize: 15, fontFamily: face.semibold, color: palette.ink },
-  chip: { paddingHorizontal: space[4], minHeight: size.control, borderRadius: radius.pill, backgroundColor: palette.card, justifyContent: 'center', borderWidth: 1, borderColor: palette.field },
+  stepperValue: { minWidth: 36, textAlign: 'center', fontSize: 18, fontFamily: face.bold, color: palette.ink },
+  chip: { paddingHorizontal: space[4], minHeight: sizes.touchMin, borderRadius: radius.md, backgroundColor: palette.card, justifyContent: 'center', borderWidth: 1, borderColor: palette.field },
   chipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
-  chipText: { fontSize: 14, lineHeight: 24, fontFamily: face.semibold, color: palette.ink },
+  chipText: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold, color: palette.ink },
   field: { marginBottom: space[3], minWidth: 0 },
   codeCell: { flex: 1, minHeight: sizes.controlLg, maxWidth: sizes.controlLg, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   codeCellActive: { borderColor: palette.forest, borderWidth: 2 },
-  codeDigit: { fontSize: 24, fontFamily: headingFont.bold, color: palette.ink, fontVariant: ['tabular-nums'] },
+  codeDigit: { fontSize: 26, fontFamily: headingFont.bold, color: palette.ink, fontVariant: ['tabular-nums'] },
   codeInput: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, color: 'transparent' },
   inputWrap: { alignItems: 'center', gap: space[2], borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[3], paddingVertical: 1, backgroundColor: palette.card, minWidth: 0 },
   inputFocused: { borderColor: palette.forest, borderWidth: 2, paddingHorizontal: space[3] - 1, paddingVertical: 0 }, // 2px focus ring; the padding keeps the text and the height still
   inputError: { borderColor: palette.error, backgroundColor: palette.errorPale },
   inputDisabled: { borderColor: palette.dash, backgroundColor: palette.muted }, // a locked field must not look typeable (A53 walk, 18 Nov)
-  fieldError: { flex: 1, color: palette.error, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
+  fieldError: { flex: 1, color: palette.error, fontSize: 14, lineHeight: 24, fontFamily: face.semibold },
   input: { fontFamily: face.regular, flex: 1, minWidth: 0, width: '100%', minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
-  error: { color: palette.error, backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, marginBottom: space[3], overflow: 'hidden', textAlign: 'center' },
-  badge: { alignItems: 'center', gap: space[1], paddingVertical: 1, paddingHorizontal: space[2], borderRadius: radius.pill, alignSelf: 'flex-start', maxWidth: '100%' },
+  error: { color: palette.error, backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, fontSize: 14, lineHeight: 24, fontFamily: face.semibold, marginBottom: space[3], overflow: 'hidden', textAlign: 'center' },
+  badge: { alignItems: 'center', gap: 6, paddingVertical: 2, paddingHorizontal: space[2], borderRadius: radius.sm, alignSelf: 'flex-start', maxWidth: '100%' },
   badgeQuiet: { paddingHorizontal: 0 },
-  badgeText: { fontSize: 12, lineHeight: 21, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it
-  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[3] },
-  bareGroup: { borderTopWidth: 1, borderTopColor: palette.hair, marginBottom: space[5] },
+  badgeText: { fontSize: 13, lineHeight: 23, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it
+  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[4] },
+  bareGroup: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[4] },
   groupDivider: { borderTopWidth: 1, borderTopColor: palette.hair },
   listRow: { alignItems: 'center', gap: space[3], minHeight: size.row, paddingHorizontal: space[4], paddingVertical: space[2] },
   listIcon: { width: space[8], height: space[8], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   listCopy: { flex: 1, minWidth: 0 },
-  listLabel: { fontSize: 15, lineHeight: 26, fontFamily: face.medium, color: palette.ink },
-  listValue: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, fontVariant: ['tabular-nums'] },
+  listLabel: { fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
+  listValue: { fontFamily: face.regular, fontSize: 14, lineHeight: 24, color: palette.secondary, fontVariant: ['tabular-nums'] },
   empty: { alignItems: 'center', gap: space[2], paddingVertical: space[8], paddingHorizontal: space[3] },
-  emptyIcon: { width: sizes.controlLg, height: sizes.controlLg, borderRadius: radius.lg, backgroundColor: palette.olivePale, justifyContent: 'center', alignItems: 'center', marginBottom: space[1] },
+  emptyIcon: { width: 72, height: 72, borderRadius: radius.xl, backgroundColor: palette.muted, justifyContent: 'center', alignItems: 'center', marginBottom: space[1] },
   rail: { width: sizes.adminRail, backgroundColor: palette.card, paddingHorizontal: space[3], paddingVertical: space[4] },
   railBrand: { alignItems: 'center', gap: space[3], paddingHorizontal: space[2], paddingBottom: space[5] },
-  railTitle: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold, color: palette.ink, flexShrink: 1 },
+  railTitle: { fontSize: 18, lineHeight: 31, fontFamily: face.bold, color: palette.ink, flexShrink: 1 },
   railItem: { alignItems: 'center', gap: space[3], minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.sm },
-  railText: { flex: 1, fontSize: 14, lineHeight: 24, fontFamily: face.medium },
-  railCount: { minWidth: 22, minHeight: 22, borderRadius: radius.pill, backgroundColor: palette.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
+  railText: { flex: 1, fontSize: 15, lineHeight: 26, fontFamily: face.medium },
+  railCount: { minWidth: 22, minHeight: 22, borderRadius: radius.sm, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
   railCountText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold },
-  bar: { backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.hair, width: '100%' },
-  barRow: { maxWidth: sizes.contentMax, width: '100%', alignSelf: 'center', paddingHorizontal: space[2], paddingTop: space[2], paddingBottom: space[1] },
-  barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 50, gap: space[1] },
-  barPill: { width: 54, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
-  barText: { fontSize: 12, lineHeight: 22, fontFamily: face.medium, textAlign: 'center' },
-  barBadge: { position: 'absolute', top: -3, minWidth: space[4], minHeight: space[4], borderRadius: radius.sm, backgroundColor: palette.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
-  barBadgeText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold }, // 5.7:1 on clayInk; clay itself is too light for text
+  bar: { backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.line, width: '100%' },
+  barRow: { maxWidth: sizes.contentMax, width: '100%', alignSelf: 'center', paddingHorizontal: space[2], paddingBottom: space[1] },
+  barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56, paddingTop: space[2], gap: 0 },
+  barMark: { position: 'absolute', top: 0, width: 40, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: palette.forest },
+  barPill: { width: 54, height: 28, alignItems: 'center', justifyContent: 'center' },
+  barText: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, textAlign: 'center' },
+  barBadge: { position: 'absolute', top: -2, minWidth: 18, minHeight: 18, borderRadius: 9, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
+  barBadgeText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold },
 }));
