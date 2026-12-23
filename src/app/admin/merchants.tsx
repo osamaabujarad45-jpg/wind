@@ -19,7 +19,8 @@ export default function AdminMerchants() {
   const { data, error, reload } = useApi<{ merchants: AdminMerchant[] }>('/admin/merchants', 30_000);
   // DLV-12, DLV-13, DLV-22: the server's attention list (no captain, handover problem, locked pickup code, fault missing after two days).
   const attention = useApi<{ orders: Order[] }>('/admin/shop/attention', 30_000);
-  const why = (o: Order) => o.shop?.handoverException && o.status === 'at_pickup' ? c.adminAttn_handover : o.status === 'searching' ? c.adminAttn_no_captain
+  const why = (o: Order) => o.shop?.handoverException && o.status === 'at_pickup' ? c.adminAttn_handover
+    : ['accepted', 'preparing'].includes(o.shop?.state ?? '') && o.status !== 'on_hold' && o.status !== 'returned' ? c.adminAttn_late : o.status === 'searching' ? c.adminAttn_no_captain
     : o.status === 'on_hold' || o.status === 'returned' ? c.adminAttn_fault : c.adminAttn_locked;
   if (!data) return <Screen><Header title={c.adminShops} />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   return <Screen onRefresh={reload}>

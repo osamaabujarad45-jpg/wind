@@ -941,6 +941,7 @@ export const ar = {
   adminShopAttention: 'طلبات تحتاج انتباهاً',
   adminAttn_no_captain: 'لا كابتن بعد',
   adminAttn_handover: 'مشكلة في الاستلام من المحل',
+  adminAttn_late: 'المحل متأخر في تجهيز الطلب',
   adminAttn_locked: 'رمز الاستلام مقفل',
   adminAttn_fault: 'لم تُسجَّل المسؤولية بعد يومين',
   adminNoShops: 'لا محلات بعد',

@@ -1452,6 +1452,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await deps.dispatch(orderId, customerId);
     return true;
   }
+  /** An accepted order the shop has not marked ready long after the minutes it promised (waiting for the customer's answer does not count).
+   *  Nobody else can move it: the customer may not cancel and the captain waits, so support must see it. */
+  const lateToReady = `o.status IN ('requested','searching','assigned','at_pickup') AND s.merchant_state IN ('accepted','preparing') AND s.handover_exception IS NULL
+    AND s.accepted_at + s.prep_minutes * ${MINUTE} + s.paused_ms <= ?`;
   /** One pass of every shop timer (run each minute, and by tests with a chosen `now`). The timers only expire an unanswered
    * accept or consent and raise flags; no clock ever prepares, delivers or pays anything. */
   async function sweep(now = Date.now()) {
@@ -1487,6 +1491,18 @@ export function registerShop(route: Register, deps: ShopDeps) {
       changed += await timer(async () => {
         if (!(await db.run('UPDATE shop_orders SET no_captain_alerted_at = ? WHERE order_id = ? AND no_captain_alerted_at IS NULL', now, row.id)).changes) return 0;
         await push([row.customer_id], 'shop_update', Number(row.id));
+        await push([row.owner_user_id], 'shop_update', Number(row.id), `/merchant/order/${row.id}`);
+        await push(await adminIds(), 'attention', Number(row.id), '/admin/orders');
+        return 1;
+      });
+    // The shop has not marked the order ready long after its promised time: remind it and tell support, once per order.
+    for (const row of await db.all(`SELECT o.id, m.owner_user_id FROM orders o JOIN shop_orders s ON s.order_id = o.id JOIN merchants m ON m.id = s.merchant_id
+      WHERE ${lateToReady} AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_READY_LATE') LIMIT 50`, now - waitMs))
+      changed += await timer(async () => {
+        const r = await db.one(`SELECT id FROM orders WHERE id = ?${forUpdate}`, row.id);
+        if (!r || !await db.one(`SELECT 1 FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ? AND ${lateToReady}
+          AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_READY_LATE')`, row.id, now - waitMs)) return 0;
+        await audit(Number(row.owner_user_id), Number(row.id), 'SHOP_READY_LATE');
         await push([row.owner_user_id], 'shop_update', Number(row.id), `/merchant/order/${row.id}`);
         await push(await adminIds(), 'attention', Number(row.id), '/admin/orders');
         return 1;
@@ -1900,13 +1916,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // The stuck list (DLV-12, DLV-13, DLV-22): orders an operator should look at now.
   route('GET', '/api/admin/shop/attention', async ({ user }) => {
     need(user, 'admin'); await available();
-    const now = Date.now();
+    const now = Date.now(), wait = await settings();
     const rows = await db.all(`SELECT o.id FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE
       (o.status = 'searching' AND s.no_captain_alerted_at IS NOT NULL)
+      OR (${lateToReady})
       OR (s.handover_exception IS NOT NULL AND o.status = 'at_pickup' AND ${exceptionSince} <= ?)
       OR (o.status = 'at_pickup' AND s.pickup_failures >= ?)
       OR (o.status IN ('returned','on_hold') AND NOT EXISTS (SELECT 1 FROM shop_faults f WHERE f.order_id = o.id) AND o.updated_at < ?)
-      ORDER BY o.id DESC LIMIT 100`, now - (await settings()).shopHandoverMinutes * MINUTE, lockedTries, now - 2 * DAY);
+      ORDER BY o.id DESC LIMIT 100`, now - wait.shopNoCaptainMinutes * MINUTE, now - wait.shopHandoverMinutes * MINUTE, lockedTries, now - 2 * DAY);
     const orders = [];
     for (const row of rows) orders.push(await getOrder(Number(row.id), user));
     return { orders };
