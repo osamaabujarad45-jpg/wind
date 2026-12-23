@@ -601,7 +601,7 @@ try {
       variants: [{ groupId: 'size', optionIds: [size] }, { groupId: 'addons', optionIds: ['garlic'] }] })));
     const refuse = async (order, lines, expect, error) => assert.equal((await call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines }, expect })).error, error);
     const edit = (order, lines) => call(`/orders/${order.id}/shop/edit`, { token: buyer.token, body: { lines } });
-    const sent = (line, qtyMilli = line.qtyMilli, named = true) => ({ ...(named && { lineId: line.id }), itemId: line.itemId, qtyMilli, policy: line.policy });
+    const sent = (line, qtyMilli = line.qtyMilli, named = true) => ({ ...(named && { lineId: line.id, nameAr: line.nameAr, expectedUnitAgorot: line.unitAgorot, expectedByWeight: line.byWeight }), itemId: line.itemId, qtyMilli, policy: line.policy });
     const terms = order => order.shop.lines.map(l => [l.id, l.nameEn, l.unitAgorot, l.qtyMilli]);
     let order = await place(['large', 'regular', 'large']);
     const [a, b, c] = order.shop.lines, all = [[a.id, a.nameEn, a.unitAgorot, 2000], [b.id, b.nameEn, b.unitAgorot, 1000], [c.id, c.nameEn, c.unitAgorot, 1000]];
@@ -620,6 +620,13 @@ try {
     assert.deepEqual(terms(await edit(order, removal)), terms(order), 'a retried edit names the same lines');
     await refuse(order, [sent(a)], 409, 'order_changed');
     await refuse(order, [sent(b), sent(b)], 400, 'invalid_input');
+    await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
+    // A replacement can inherit the removed line's ID on SQLite: an edit from the older screen must not land on it.
+    const [stale] = (order = await place(['regular'])).shop.lines;
+    order = await edit(order, [{ itemId: shawarma.id, qtyMilli: 1000, policy: 'remove', variants: [{ groupId: 'size', optionIds: ['large'] }] }]);
+    const replaced = terms(order);
+    await refuse(order, [sent(stale, 5000)], 409, 'order_changed');
+    assert.deepEqual(terms(await call(`/orders/${order.id}`, { token: buyer.token })), replaced);
     await call(`/orders/${order.id}/cancel`, { token: buyer.token, body: {} });
     order = await place(['large', 'large']);
     assert.deepEqual(terms(await edit(order, [sent(order.shop.lines[1], 2000, false)])).map(t => t.slice(1)), [[order.shop.lines[0].nameEn, order.shop.lines[0].unitAgorot, 2000]], 'either of two equal lines may go');
