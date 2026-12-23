@@ -180,6 +180,20 @@ await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
 await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
 await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
 
+// Two captains at a pickup: one without a location there (the wait has not started), one whose free wait is running.
+const [pickupCaptain, waitingCaptain, waitingRider, secondRider] = [await register('0599000091', 'سامر نصار', { role: 'driver', vehicle: 'car' }), await register('0599000092', 'رامي حداد', { role: 'driver', vehicle: 'car' }),
+  await register('0599000093', 'رنا خوري'), await register('0599000094', 'دانا عيسى')];
+const atPickup = [];
+for (const [captain, rider, there] of [[pickupCaptain, waitingRider, false], [waitingCaptain, secondRider, true]]) {
+  await call(`/admin/users/${captain.user.id}/approve`, boss.token, {});
+  const ride = await order(rider, false, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية',
+    pickupPoint: { latitude: 31.9049, longitude: 35.2042 }, dropoffPoint: { latitude: 31.9100, longitude: 35.2160 } });
+  await call(`/jobs/${ride.id}/accept`, captain.token, {});
+  if (there) await call('/location', captain.token, { latitude: 31.9049, longitude: 35.2042, accuracy: 10 });
+  await call(`/orders/${ride.id}/advance`, captain.token, {});
+  atPickup.push(ride);
+}
+
 // A separate driver carries one parcel with locked code attempts for the admin recovery flow.
 const recoveryDriver = await register('0599000006', 'يوسف عودة', { role: 'driver', vehicle: 'van' });
 await call(`/admin/users/${recoveryDriver.user.id}/approve`, boss.token, {});
@@ -350,6 +364,8 @@ const screens = [
   { id: 'driver-idle', group: 'Driver', name: 'Jobs · no job assigned, presence card offline (go-online not pressed)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle' },
   { id: 'driver-run-sheet', group: 'Driver', name: 'Parcel run sheet (pickups and deliveries by city)', route: '/driver/trips', file: 'src/app/driver/trips.tsx', role: 'courier' },
   { id: 'driver-order', group: 'Driver', name: 'Active trip', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'driver' },
+  { id: 'driver-ride-pickup', group: 'Driver', name: 'Ride · at the pickup, the free wait not started', route: `/order/${atPickup[0].id}`, file: 'src/app/order/[id].tsx', role: 'atPickup', expand: true },
+  { id: 'driver-ride-waiting', group: 'Driver', name: 'Ride · the free wait is running', route: `/order/${atPickup[1].id}`, file: 'src/app/order/[id].tsx', role: 'waiting', expand: true },
   { id: 'driver-trips', group: 'Driver', name: 'My trips', route: '/driver/trips', file: 'src/app/driver/trips.tsx', role: 'driver' },
   { id: 'driver-earnings', group: 'Driver', name: 'Earnings', route: '/driver/earnings', file: 'src/app/driver/earnings.tsx', role: 'driver' },
   { id: 'driver-receipt', group: 'Driver', name: 'Receipt (driver view)', route: `/receipt/${completed.id}`, file: 'src/app/receipt/[id].tsx', role: 'driver' },
@@ -390,7 +406,7 @@ const screens = [
     { id: 'book-pin-failed', route: '/book?service=parcel&from=ramallah&to=nablus', role: 'customer', state: 'pin', keep: 'searchLabel' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
-const tokens = { customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
+const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
 
 // ---------- 4. capture ----------
 const { chromium } = await import('playwright');
@@ -418,7 +434,7 @@ async function shopPhoto(token, names, background) {
     }
     return canvas.toDataURL('image/jpeg', 0.84).split(',')[1];
   }, { objects, background });
-  const result = await fetch(api + '/merchant/photos', { method: 'POST', body: Buffer.from(base64, 'base64'),
+  const result = await fetch(api + '/merchant/photos', { method: 'POST', body: Uint8Array.from(atob(base64), ch => ch.charCodeAt(0)),
     headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` } });
   assert.equal(result.status, 200);
   return (await result.json()).photo;

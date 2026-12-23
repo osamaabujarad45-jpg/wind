@@ -362,8 +362,8 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
       <Avatar name={initial} size={32} />
       {dot && <View style={[styles.dot, rtl ? { left: -1 } : { right: -1 }, { backgroundColor: palette.error, borderColor: palette.card }]} />}
     </View>
-    {state}
-    <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{name}</Txt>
+    {/* With a state beside the Roads chip a phone has no room for the name too: it was cut to one letter. The avatar and the label carry it. */}
+    {state ?? <Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{name}</Txt>}
     <Ionicons name="chevron-down" size={14} color={palette.secondary} style={rtl ? { marginLeft: 6 } : { marginRight: 6 }} />
   </Press>;
 }

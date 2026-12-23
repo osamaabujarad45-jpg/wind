@@ -1690,10 +1690,10 @@ function SayWhenShown({ text }: { text: string }) { useAnnouncement(text); retur
 /** A11Y-08 (Sol R2-M2): the waiting clock speaks when it crosses 2 min, 1 min and 30 s, at the end, and when an extension lands. */
 function GraceClock({ left, extended }: { left: number; extended: boolean }) {
   const { c } = useCopy();
-  const text = left > 0 ? fill(c.rideGrace, { n: left }) : c.rideGraceEnded;
+  const text = left > 0 ? fill(c.rideGrace, { t: formatMmSs(left) }) : c.rideGraceEnded;
   const step = left > 120 ? 4 : left > 60 ? 3 : left > 30 ? 2 : left > 0 ? 1 : 0;
   // Update the app's announcement only at a step or an extension.
-  const spoken = step === 0 ? c.rideGraceEnded : `${extended ? `${c.rideGraceExtended} ` : ''}${fill(c.rideGrace, { n: [0, 30, 60, 120, Math.ceil(left / 60) * 60][step] })}`;
+  const spoken = step === 0 ? c.rideGraceEnded : `${extended ? `${c.rideGraceExtended} ` : ''}${fill(c.rideGrace, { t: fill(c.dispatchOfferSeconds, { n: [0, 30, 60, 120, Math.ceil(left / 60) * 60][step] }) })}`;
   useAnnouncement(spoken);
   return <Txt variant="caption">{text}</Txt>;
 }
