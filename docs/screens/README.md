@@ -29,12 +29,12 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Book a parcel · confirm pickup pin | `/book?service=parcel&from=ramallah&to=nablus` | `src/app/book.tsx` | [book-pin.png](ar/book-pin.png) | [book-pin.png](en/book-pin.png) |
 | Book a load | `/book?service=freight` | `src/app/book.tsx` | [book-freight.png](ar/book-freight.png) | [book-freight.png](en/book-freight.png) |
 | Order again (form copied from a delivered order) | `/book?again=1` | `src/app/book.tsx` | [book-again.png](ar/book-again.png) | [book-again.png](en/book-again.png) |
-| Send another parcel (pickup copied, new recipient) | `/book?again=7&keep=pickup` | `src/app/book.tsx` | [book-send-another.png](ar/book-send-another.png) | [book-send-another.png](en/book-send-another.png) |
+| Send another parcel (pickup copied, new recipient) | `/book?again=9&keep=pickup` | `src/app/book.tsx` | [book-send-another.png](ar/book-send-another.png) | [book-send-another.png](en/book-send-another.png) |
 | My orders | `/orders` | `src/app/(customer)/orders.tsx` | [orders.png](ar/orders.png) | [orders.png](en/orders.png) |
 | Order · finding a driver | `/order/3` | `src/app/order/[id].tsx` | [order-searching.png](ar/order-searching.png) | [order-searching.png](en/order-searching.png) |
 | Parcel · scheduled, changing its time | `/order/4` | `src/app/order/[id].tsx` | [order-scheduled.png](ar/order-scheduled.png) | [order-scheduled.png](en/order-scheduled.png) |
 | Order · on the way | `/order/2` | `src/app/order/[id].tsx` | [order-live.png](ar/order-live.png) | [order-live.png](en/order-live.png) |
-| Parcel · awaiting handover | `/order/7` | `src/app/order/[id].tsx` | [order-parcel-live.png](ar/order-parcel-live.png) | [order-parcel-live.png](en/order-parcel-live.png) |
+| Parcel · awaiting handover | `/order/9` | `src/app/order/[id].tsx` | [order-parcel-live.png](ar/order-parcel-live.png) | [order-parcel-live.png](en/order-parcel-live.png) |
 | Public tracking link (recipient, no sign-in) | `/track/{token}` | `src/app/track/[token].tsx` | [track.png](ar/track.png) | [track.png](en/track.png) |
 | Order · delivered | `/order/1` | `src/app/order/[id].tsx` | [order-done.png](ar/order-done.png) | [order-done.png](en/order-done.png) |
 | Receipt | `/receipt/1` | `src/app/receipt/[id].tsx` | [receipt.png](ar/receipt.png) | [receipt.png](en/receipt.png) |
@@ -53,8 +53,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Shop · catalogue (weighed items say estimate) | `/shop/1` | `src/app/shop/[id].tsx` | [shop-store.png](ar/shop-store.png) | [shop-store.png](en/shop-store.png) |
 | Shop · an item with choices (size, extras) and the exact price it adds | `/shop/1` | `src/shop-item-sheet.tsx` | [shop-item.png](ar/shop-item.png) | [shop-item.png](en/shop-item.png) |
 | Shop · checkout and delivery details | `/shop/cart` | `src/app/shop/cart.tsx` | [shop-cart.png](ar/shop-cart.png) | [shop-cart.png](en/shop-cart.png) |
-| Shop order · on hold after a failed delivery (the order header names the hold) | `/order/14` | `src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)` | [shop-on-hold.png](ar/shop-on-hold.png) | [shop-on-hold.png](en/shop-on-hold.png) |
-| Shop order · the shop asks before a substitution (approve, decline, add time) | `/order/11` | `src/shop-ui.tsx (ShopCustomerPanel)` | [shop-consent.png](ar/shop-consent.png) | [shop-consent.png](en/shop-consent.png) |
+| Shop order · on hold after a failed delivery (the order header names the hold) | `/order/16` | `src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)` | [shop-on-hold.png](ar/shop-on-hold.png) | [shop-on-hold.png](en/shop-on-hold.png) |
+| Shop order · the shop asks before a substitution (approve, decline, add time) | `/order/13` | `src/shop-ui.tsx (ShopCustomerPanel)` | [shop-consent.png](ar/shop-consent.png) | [shop-consent.png](en/shop-consent.png) |
 | Message Wind support (in-app conversation) | `/support` | `src/app/support.tsx` | [support.png](ar/support.png) | [support.png](en/support.png) |
 | Roads · intercity corridor reliability board and checkpoints | `/roads` | `src/app/roads.tsx` | [roads.png](ar/roads.png) | [roads.png](en/roads.png) |
 
@@ -63,8 +63,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Screen | Route | Code | Arabic | English |
 |---|---|---|---|---|
 | Merchant mode · inbox with a new order and its accept clock | `/merchant` | `src/app/merchant/index.tsx` | [merchant-inbox.png](ar/merchant-inbox.png) | [merchant-inbox.png](en/merchant-inbox.png) |
-| Merchant · accept with preparation minutes or decline with a reason | `/merchant/order/12` | `src/app/merchant/order/[id].tsx` | [merchant-new-order.png](ar/merchant-new-order.png) | [merchant-new-order.png](en/merchant-new-order.png) |
-| Merchant · preparing: weights, substitutes and the packing record | `/merchant/order/13` | `src/app/merchant/order/[id].tsx` | [merchant-preparing.png](ar/merchant-preparing.png) | [merchant-preparing.png](en/merchant-preparing.png) |
+| Merchant · accept with preparation minutes or decline with a reason | `/merchant/order/14` | `src/app/merchant/order/[id].tsx` | [merchant-new-order.png](ar/merchant-new-order.png) | [merchant-new-order.png](en/merchant-new-order.png) |
+| Merchant · preparing: weights, substitutes and the packing record | `/merchant/order/15` | `src/app/merchant/order/[id].tsx` | [merchant-preparing.png](ar/merchant-preparing.png) | [merchant-preparing.png](en/merchant-preparing.png) |
 | Merchant · items, prices and out-of-stock switch | `/merchant/catalogue` | `src/app/merchant/catalogue.tsx` | [merchant-catalogue.png](ar/merchant-catalogue.png) | [merchant-catalogue.png](en/merchant-catalogue.png) |
 | Merchant · shop status, hours and balance | `/merchant/shop` | `src/app/merchant/shop.tsx, src/merchant-settings.tsx` | [merchant-settings.png](ar/merchant-settings.png) | [merchant-settings.png](en/merchant-settings.png) |
 
@@ -83,7 +83,7 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Dashboard on a desktop (1280 px): side rail instead of bottom tabs | `/admin` | `src/app/admin/_layout.tsx` | [admin-desktop.png](ar/admin-desktop.png) | [admin-desktop.png](en/admin-desktop.png) |
 | Dashboard on a desktop · Night theme | `/admin` | `src/app/admin/_layout.tsx` | [admin-desktop-night.png](ar/admin-desktop-night.png) | [admin-desktop-night.png](en/admin-desktop-night.png) |
 | All orders | `/admin/orders` | `src/app/admin/orders.tsx` | [admin-orders.png](ar/admin-orders.png) | [admin-orders.png](en/admin-orders.png) |
-| Parcel · delivery code recovery | `/order/7` | `src/app/order/[id].tsx` | [admin-order.png](ar/admin-order.png) | [admin-order.png](en/admin-order.png) |
+| Parcel · delivery code recovery | `/order/9` | `src/app/order/[id].tsx` | [admin-order.png](ar/admin-order.png) | [admin-order.png](en/admin-order.png) |
 | Users | `/admin/users` | `src/app/admin/users.tsx` | [admin-users.png](ar/admin-users.png) | [admin-users.png](en/admin-users.png) |
 | Captain papers | `/admin/users` | `src/captain-papers-card.tsx` | [admin-captain-papers.png](ar/admin-captain-papers.png) | [admin-captain-papers.png](en/admin-captain-papers.png) |
 | More: the pages that leave the phone tab bar | `/admin/more` | `src/app/admin/more.tsx` | [admin-more.png](ar/admin-more.png) | [admin-more.png](en/admin-more.png) |
@@ -101,6 +101,8 @@ For Claude Code: open any PNG below with the Read tool to see the screen, then e
 | Jobs · no job assigned, presence card offline (go-online not pressed) | `/driver` | `src/app/driver/index.tsx` | [driver-idle.png](ar/driver-idle.png) | [driver-idle.png](en/driver-idle.png) |
 | Parcel run sheet (pickups and deliveries by city) | `/driver/trips` | `src/app/driver/trips.tsx` | [driver-run-sheet.png](ar/driver-run-sheet.png) | [driver-run-sheet.png](en/driver-run-sheet.png) |
 | Active trip | `/order/2` | `src/app/order/[id].tsx` | [driver-order.png](ar/driver-order.png) | [driver-order.png](en/driver-order.png) |
+| Ride · at the pickup, the free wait not started | `/order/7` | `src/app/order/[id].tsx` | [driver-ride-pickup.png](ar/driver-ride-pickup.png) | [driver-ride-pickup.png](en/driver-ride-pickup.png) |
+| Ride · the free wait is running | `/order/8` | `src/app/order/[id].tsx` | [driver-ride-waiting.png](ar/driver-ride-waiting.png) | [driver-ride-waiting.png](en/driver-ride-waiting.png) |
 | My trips | `/driver/trips` | `src/app/driver/trips.tsx` | [driver-trips.png](ar/driver-trips.png) | [driver-trips.png](en/driver-trips.png) |
 | Earnings | `/driver/earnings` | `src/app/driver/earnings.tsx` | [driver-earnings.png](ar/driver-earnings.png) | [driver-earnings.png](en/driver-earnings.png) |
 | Receipt (driver view) | `/receipt/1` | `src/app/receipt/[id].tsx` | [driver-receipt.png](ar/driver-receipt.png) | [driver-receipt.png](en/driver-receipt.png) |

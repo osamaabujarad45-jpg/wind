@@ -15,6 +15,7 @@
   },
   {
     "id": "welcome",
+    "lands": "/welcome",
     "group": "Launch",
     "name": "Welcome",
     "route": "/",
@@ -114,6 +115,7 @@
   },
   {
     "id": "home",
+    "needs": "[role=radiogroup]",
     "group": "Customer",
     "name": "Home",
     "route": "/",
@@ -216,7 +218,7 @@
     "id": "book-send-another",
     "group": "Customer",
     "name": "Send another parcel (pickup copied, new recipient)",
-    "route": "/book?again=7&keep=pickup",
+    "route": "/book?again=9&keep=pickup",
     "file": "src/app/book.tsx",
     "ar": [
       "ar/book-send-another.png"
@@ -288,7 +290,7 @@
     "id": "order-parcel-live",
     "group": "Customer",
     "name": "Parcel · awaiting handover",
-    "route": "/order/7",
+    "route": "/order/9",
     "file": "src/app/order/[id].tsx",
     "ar": [
       "ar/order-parcel-live.png"
@@ -546,6 +548,7 @@
   },
   {
     "id": "shop-cart",
+    "needs": "input,textarea",
     "group": "Customer",
     "name": "Shop · checkout and delivery details",
     "route": "/shop/cart",
@@ -562,7 +565,7 @@
     "id": "shop-on-hold",
     "group": "Customer",
     "name": "Shop order · on hold after a failed delivery (the order header names the hold)",
-    "route": "/order/14",
+    "route": "/order/16",
     "file": "src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)",
     "ar": [
       "ar/shop-on-hold.png"
@@ -576,7 +579,7 @@
     "id": "shop-consent",
     "group": "Customer",
     "name": "Shop order · the shop asks before a substitution (approve, decline, add time)",
-    "route": "/order/11",
+    "route": "/order/13",
     "file": "src/shop-ui.tsx (ShopCustomerPanel)",
     "ar": [
       "ar/shop-consent.png"
@@ -604,7 +607,7 @@
     "id": "merchant-new-order",
     "group": "Merchant",
     "name": "Merchant · accept with preparation minutes or decline with a reason",
-    "route": "/merchant/order/12",
+    "route": "/merchant/order/14",
     "file": "src/app/merchant/order/[id].tsx",
     "ar": [
       "ar/merchant-new-order.png"
@@ -618,7 +621,7 @@
     "id": "merchant-preparing",
     "group": "Merchant",
     "name": "Merchant · preparing: weights, substitutes and the packing record",
-    "route": "/merchant/order/13",
+    "route": "/merchant/order/15",
     "file": "src/app/merchant/order/[id].tsx",
     "ar": [
       "ar/merchant-preparing.png"
@@ -740,6 +743,36 @@
       "en/driver-order.png"
     ],
     "session": "driver"
+  },
+  {
+    "id": "driver-ride-pickup",
+    "group": "Driver",
+    "name": "Ride · at the pickup, the free wait not started",
+    "route": "/order/7",
+    "file": "src/app/order/[id].tsx",
+    "expand": true,
+    "ar": [
+      "ar/driver-ride-pickup.png"
+    ],
+    "en": [
+      "en/driver-ride-pickup.png"
+    ],
+    "session": "atPickup"
+  },
+  {
+    "id": "driver-ride-waiting",
+    "group": "Driver",
+    "name": "Ride · the free wait is running",
+    "route": "/order/8",
+    "file": "src/app/order/[id].tsx",
+    "expand": true,
+    "ar": [
+      "ar/driver-ride-waiting.png"
+    ],
+    "en": [
+      "en/driver-ride-waiting.png"
+    ],
+    "session": "waiting"
   },
   {
     "id": "driver-trips",
@@ -1037,7 +1070,7 @@
     "id": "admin-order",
     "group": "Admin",
     "name": "Parcel · delivery code recovery",
-    "route": "/order/7",
+    "route": "/order/9",
     "file": "src/app/order/[id].tsx",
     "ar": [
       "ar/admin-order.png"
