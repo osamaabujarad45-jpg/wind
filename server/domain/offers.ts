@@ -26,6 +26,7 @@ export function registerOfferRoutes(
     need(user, 'driver');
     needActive(user);
     const order = await getOrder(Number(params[0]), user);
+    if (order.driverId === user.id) fail(409, 'order_changed'); // the customer took it first: the job is theirs
     if (order.status !== 'searching') fail(409, 'already_taken');
     await run('DELETE FROM order_offers WHERE order_id = ? AND driver_id = ?', order.id, user.id);
     wakeOrderLive?.(order.id);

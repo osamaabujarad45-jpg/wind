@@ -4515,6 +4515,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
  *  The fee saved by the first accept stands, even if the resend names another. */
 const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
   && order.driverId === driverId && activeStatuses.includes(order.status);
+/** The same for an offer: the customer may take it before the captain hears that it arrived. */
+const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && activeStatuses.includes(order.status);
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
@@ -4616,6 +4618,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
   const order = (await getOrder(Number(params[0]), user)); // 404 unless an open job this driver may take
+  if (offerTaken(order, user.id)) return order;
   if (order.status !== 'searching') fail(409, 'already_taken');
   if (order.service === 'shop') fail(409, 'fixed_price');
   const recommended = order.recommendedPrice ?? fail(409, 'fixed_price'); // Souq and older apps: accept at the shown price
@@ -6703,7 +6706,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // P63.3: allowLapsedSearching keeps hidden/wrong-vehicle rides 404 here (Sol R2-M1) while lapsed papers hit 409 in eligibility.guard below.
         const work = await getOrder(Number(driverWork[1]), user!, false, false, true);
         // The handler re-reads the order under its lock and answers; the assignment checks below are for a new job.
-        const resent = driverWork[2] === 'accept' && alreadyAccepted(work, user!.id, body);
+        const resent = driverWork[2] === 'accept' ? alreadyAccepted(work, user!.id, body) : offerTaken(work, user!.id);
         if (driverWork[2] === 'accept' && !resent) await guardRideAssignment(Number(driverWork[1]));
         const legacyWork = !resent && (driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined));
         if (legacyWork && await hasOpenDispatch(work.id)) fail(409, 'dispatch_offer_required');

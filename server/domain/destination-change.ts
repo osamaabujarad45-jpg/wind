@@ -152,6 +152,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
     return inTx(async () => {
       const r = await db.one(`SELECT * FROM orders WHERE id = ? AND customer_id = ?${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id, user.id) ?? fail(404, 'not_found');
       const p = await db.one('SELECT * FROM destination_changes WHERE id = ? AND order_id = ? AND customer_id = ?', body.id, id, user.id) ?? fail(404, 'not_found');
+      if (p.state === 'accepted') return getOrder(id, user); // the captain answered before this resend after a lost reply arrived
       if (p.state === 'pending' && p.expires_at > Date.now() && p.original === destinationOriginal(r)) return getOrder(id, user);
       if (p.state !== 'quote' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
