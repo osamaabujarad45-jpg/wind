@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eTKiefwQPgPSM5xvED2YmhVux0LkM3+fKH5+tqGiQsQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXVLnu7MR7hU/6R4wmCEVmv2RhHWYfE/HkhB4Hm2I6Y='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -16,38 +16,43 @@
 <link rel="preload" href="/vendor/mapbox-gl-rtl-text.js" as="fetch" crossorigin>
 <style>
   /* Subset for labelled routes only. */
-  @font-face { font-family: "Readex Pro"; font-weight: 600; font-display: swap; src: url("/vendor/readex-pro-v1/ReadexPro-SemiBold.woff2") format("woff2"); }
+  @font-face { font-family: "Wind Sans"; font-weight: 600; font-display: swap; src: url("/vendor/wind-sans-v1/WindSans-SemiBold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
-  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #F1EADD; touch-action: none; overscroll-behavior: contain; user-select: none; }
+  html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E6EAF1; touch-action: none; overscroll-behavior: contain; user-select: none; }
   #map canvas { cursor: grab; }
   #map canvas:active { cursor: grabbing; }
   /* Align the pin with the camera padding. */
-  #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 44px; height: 44px;
-    margin: -42px 0 0 -22px; pointer-events: none; transform-origin: 50% 42px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+  #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 52px; height: 52px;
+    margin: -50px 0 0 -26px; pointer-events: none; transform-origin: 50% 50px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
   #pin svg { width: 100%; height: 100%; }
   #pin.lift { transform: translateY(-14px) scale(1.04); }
   #pin-base { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px;
-    border-radius: 50%; background: rgba(0,0,0,.35); pointer-events: none; transition: transform .16s ease-out, opacity .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+    border-radius: 50%; background: rgba(13,23,48,.4); pointer-events: none; transition: transform .16s ease-out, opacity .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin-base:has(+ #pin.lift) { transform: scale(.7); opacity: .55; box-shadow: 0 0 3px rgba(0,0,0,.4); }
   html.pin-snap #pin { transition: transform .16s ease-out; }
   html.pin-snap #pin-base { transition-property: transform, opacity; }
-  #recenter { position: absolute; bottom: calc(var(--inset-bottom) + 52px); right: calc(var(--inset-right) + 10px); width: 48px; height: 48px; border-radius: 24px; border: 0; background: #fff;
-    box-shadow: 0 2px 8px rgba(0,0,0,.18); display: none; align-items: center; justify-content: center; padding: 0; }
+  /* The page's own controls share one rail, above the sheet and opposite the credits. */
+  #rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px); display: flex; flex-direction: column; border-radius: 14px; background: #fff;
+    box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 3px 10px rgba(13,23,48,.16); }
+  #recenter { width: 48px; height: 48px; border-radius: 14px; border: 0; background: transparent; display: none; align-items: center; justify-content: center; padding: 0; }
+  #tilt:not([hidden]) + #recenter { border-top: 1px solid #E6EAF3; }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
   .maplibregl-ctrl-bottom-right { right: var(--inset-right); }
+  #map.rail-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
+  #map.rail-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
   #map.placing-pin .maplibregl-ctrl-bottom-right { top: calc(var(--inset-top) + 8px); bottom: auto; }
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
   /* Undo MapLibre's transform so credits clear native controls. */
   #map .maplibregl-ctrl-attrib.maplibregl-compact { transform: none; margin: 0; padding: 0; width: 44px; height: 44px; background: transparent; }
-  #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 50%;
-    background-color: #fff; background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
+  #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 16px;
+    background-color: rgba(255,255,255,.86); background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
   #map .maplibregl-ctrl-attrib-inner {
     position: fixed; top: calc(var(--inset-top) + 12px); left: var(--inset-left); right: var(--inset-right);
     width: min(320px, max(120px, calc(100% - var(--inset-left) - var(--inset-right) - var(--credits-gutters, 128px))));
     max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 64px));
     box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; margin: 0 auto; padding: 6px 8px;
-    background: #fff; color: #1A1612; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18);
+    background: #fff; color: #0D1730; border-radius: 12px; box-shadow: 0 3px 10px rgba(13,23,48,.16);
     font: 600 13px/1.7 system-ui, sans-serif; text-align: center;
   }
   #map.placing-pin { --credits-gutters: 120px; }
@@ -64,33 +69,38 @@
   #map.driver-controls-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
   #map.driver-controls-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
   #map.credits-hidden .maplibregl-ctrl-attrib { display: none; }
-  .night #map .maplibregl-ctrl-attrib-inner { background: #1C1814; color: #F3ECE1; }
+  .night #map .maplibregl-ctrl-attrib-inner { background: #141C33; color: #EEF2FC; }
   .stop { position: relative; }
-  .stop-label { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); box-sizing: border-box; max-width: var(--stop-chip-width, 170px); display: flex; align-items: center; gap: 6px; white-space: nowrap;
-    background: #fff; color: #1A1612; font: 600 12px/1.75 "Readex Pro", system-ui, sans-serif; padding: 3px 10px; border-radius: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.22); pointer-events: none; }
+  .stop-label { position: absolute; bottom: 27px; left: 50%; transform: translateX(calc(-50% + var(--nudge, 0px))); box-sizing: border-box; max-width: var(--stop-chip-width, 220px); display: flex; align-items: center; gap: 8px; white-space: nowrap;
+    background: #fff; color: #0D1730; font: 600 13px/1.7 "Wind Sans", system-ui, sans-serif; padding: 4px 10px; border-radius: 10px; box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 2px 8px rgba(13,23,48,.18); pointer-events: none; }
+  /* The southern stop carries its name underneath, so neither name lies on the road between them. */
+  .stop.below .stop-label { bottom: auto; top: 27px; }
+  .stop.end .stop-label { bottom: 55px; }
+  .stop.end.below .stop-label { bottom: auto; top: 18px; }
   .stop-label[hidden] { display: none; }
   .stop-label span { overflow: hidden; text-overflow: ellipsis; }
   #map.narrow-route .stop-label.other-stop { display: none; }
   #map.narrow-route .stop-label b { box-sizing: border-box; max-width: 100%; white-space: normal; text-align: center; }
   #map.narrow-route .stop-label b + span { min-width: 0; }
   #map.narrow-route .stop-label span.too-short { visibility: hidden; }
-  .stop-label b { flex: none; background: #1A1612; color: #fff; border-radius: 9px; padding: 0 7px; font-weight: 600; }
-  .night #recenter { background: #1C1814; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-  .night .stop-label { background: #1C1814; color: #F3ECE1; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
-  .night .stop-label b { background: #FF9466; color: #1A1612; }
-  #tilt { position: absolute; top: calc(var(--inset-top) + 12px); right: calc(var(--inset-right) + 10px); min-width: 44px; height: 44px; border-radius: 22px; border: 0; padding: 0 10px;
-    background: #fff; color: #1A1612; font: 600 13px/1.7 "Readex Pro", system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .stop-label b { flex: none; background: #143FC4; color: #fff; border-radius: 6px; padding: 0 8px; margin: 0 -5px; font-weight: 600; }
+  .stop-label b + span { margin-inline-start: 5px; }
+  .night #rail { background: #141C33; box-shadow: 0 0 0 1px #2B3654, 0 8px 24px rgba(0,0,0,.55); }
+  .night #tilt:not([hidden]) + #recenter { border-top-color: #2B3654; }
+  .night .stop-label { background: #141C33; color: #EEF2FC; box-shadow: 0 0 0 1px #2B3654, 0 2px 10px rgba(0,0,0,.5); }
+  .night .stop-label b { background: #8FB0FF; color: #0A1022; }
+  #tilt { width: 48px; height: 48px; border-radius: 14px; border: 0; padding: 0; background: transparent; color: #0D1730; font: 600 14px/1.7 "Wind Sans", system-ui, sans-serif; }
   #tilt[hidden] { display: none; }
-  .night #tilt { background: #1C1814; color: #F3ECE1; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-  #tilt[aria-pressed="true"] { background: #1A1612; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
-  .night #tilt[aria-pressed="true"] { background: #FF9466; color: #1A1612; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
-  #recenter:active, #tilt:active { box-shadow: 0 1px 3px rgba(0,0,0,.24); }
+  .night #tilt { color: #EEF2FC; }
+  #tilt[aria-pressed="true"] { background: #143FC4; color: #fff; }
+  .night #tilt[aria-pressed="true"] { background: #8FB0FF; color: #0A1022; }
+  #recenter:active, #tilt:active { opacity: .7; }
   @media (prefers-reduced-motion: no-preference) {
     html:not(.still) :is(#recenter, #tilt) { transition: transform .12s cubic-bezier(.23,1,.32,1); }
     html:not(.still) #recenter:active, html:not(.still) #tilt:active { transform: scale(.97); }
   }
-  #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #2A5FBF; outline-offset: 2px; }
-  .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #93B6F2; }
+  #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #0A5F9E; outline-offset: 2px; }
+  .night #recenter:focus-visible, .night #tilt:focus-visible { outline-color: #7CC4F5; }
   html.still #pin, html.still #pin-base { transition: none; }
   html.still #pin.lift { transform: none; }
   html.still #pin-base:has(+ #pin.lift) { transform: none; opacity: 1; box-shadow: none; }
@@ -105,8 +115,7 @@
 <div id="map"></div>
 <div id="pin-base" hidden></div>
 <div id="pin" hidden></div>
-<button id="recenter" type="button"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-<button id="tilt" type="button" hidden>3D</button>
+<div id="rail"><button id="tilt" type="button" hidden>3D</button><button id="recenter" type="button"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5 13.6 20.4a.6.6 0 0 1-1.1-.1L10.4 13.6 3.7 11.5a.6.6 0 0 1-.1-1.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></div>
 <script type="module">
 const host = window.ReactNativeWebView ?? (window.parent !== window ? { postMessage: json => window.parent.postMessage(json, location.origin) } : null);
 const send = message => host?.postMessage(JSON.stringify(message));
@@ -114,14 +123,14 @@ let config;
 try { config = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { send({ type: 'failed' }); throw new Error('bad config'); }
 if (!config || typeof config !== 'object') { send({ type: 'failed' }); throw new Error('bad config'); }
 document.documentElement.lang = config.language === 'ar' ? 'ar' : 'en';
-const defaultColors = { forest: '#1A1612', olive: '#436B2A', clay: '#E05A2B', blue: '#2A5FBF' };
+const defaultColors = { forest: '#143FC4', olive: '#17703F', clay: '#FFC72C', blue: '#0A5F9E' };
 const incomingColors = config.colors && typeof config.colors === 'object' && !Array.isArray(config.colors) ? config.colors : {};
 const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback]) => [key,
   typeof incomingColors[key] === 'string' && incomingColors[key].length === 7 && /^#[0-9a-f]{6}$/i.test(incomingColors[key]) ? incomingColors[key] : fallback]));
 const NIGHT = config.theme === 'night';
 const THEMES = {
-  night: { land: '#15120E', block: '#1D1914', blockLine: '#0E0C09', resid: '#191510', park: '#182013', water: '#0F1A22', road: '#2C2620', major: '#3D342A', casing: '#0E0C09', label: '#A99D8C', route: '#FF9466', routeCasing: '#12100D', approach: '#93B6F2', ring: '#F3ECE1', control: '#FF9466', building: '#231E18', buildingLow: '#211B16', buildingHigh: '#332A22', buildingOpacity: 0.68 },
-  day: { land: '#F1EADD', block: '#E7DECF', blockLine: '#D9CFBE', resid: '#EDE5D7', park: '#DFE6CF', water: '#C9DBE6', road: '#FFFFFF', major: '#FCEFD3', casing: '#D9CFBE', label: '#5E554B', route: C.forest, routeCasing: '#FFFFFF', approach: C.blue, ring: C.forest, control: C.blue, building: '#E7DECF', buildingLow: '#F5EFE5', buildingHigh: '#D7B58A', buildingOpacity: 0.72 },
+  night: { land: '#0E1529', block: '#1C2643', blockLine: '#141C33', resid: '#131B33', park: '#12291F', water: '#0B2747', road: '#2C385A', minor: '#232E4C', major: '#48567F', casing: '#0A1022', majorCasing: '#0A1022', label: '#AEB9D2', city: '#EEF2FC', route: '#8FB0FF', routeCasing: '#0A1022', approach: '#8FB0FF', ring: '#8FB0FF', markFill: '#0A1022', control: '#8FB0FF', building: '#1C2643', buildingLow: '#1A233D', buildingHigh: '#33406A', buildingOpacity: 0.68 },
+  day: { land: '#E6EAF1', block: '#D3D9E5', blockLine: '#C3CBDA', resid: '#DCE1EB', park: '#D3E7D2', water: '#A9CDEB', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#CBD3E1', majorCasing: '#9EABC4', label: '#46526C', city: '#0D1730', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#DCE1EB', buildingLow: '#F3F5FA', buildingHigh: '#B9C4DA', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
@@ -235,18 +244,18 @@ if (!firstPoints.every(validPoint)) { clearTimeout(timer); fail(); throw new Err
 let padding = config.padding ?? 0;
 const mapEl = document.getElementById('map');
 mapEl.classList.toggle('driver-controls-right', config.controlsSide === 'right');
+mapEl.classList.toggle('rail-right', config.language !== 'ar');
 mapEl.classList.toggle('credits-hidden', config.creditsHidden === true);
 const hasStopLabel = () => !!(state.labels?.pickup || state.labels?.dropoff || state.eta);
 const stripWidth = () => mapEl.clientWidth - (state.insets.left ?? 0) - (state.insets.right ?? 0);
 const labelTop = () => hasStopLabel() ? (state.eta && stripWidth() < 220 ? 68 : 44) : 0;
-const sidePadding = labelled => Math.min(labelled ? Math.max(padding, 90) : padding, Math.max(0, Math.floor((stripWidth() - 40) / 2)));
+const sidePadding = labelled => Math.min(labelled ? Math.max(padding, 48) : padding, Math.max(0, Math.floor((stripWidth() - 40) / 2)));
 const sizeStopLabels = () => {
-  const side = sidePadding(true);
-  mapEl.style.setProperty('--stop-chip-width', `${Math.max(0, Math.min(170, 2 * (side - 4)))}px`);
+  mapEl.style.setProperty('--stop-chip-width', `${Math.max(0, Math.min(230, stripWidth() - 24))}px`);
   mapEl.classList.toggle('narrow-route', stripWidth() < 220);
 };
 const fitPadding = () => { const side = sidePadding(hasStopLabel()), above = labelTop();
-  return { top: state.insets.top + padding + above, bottom: state.insets.bottom + padding, left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) }; };
+  return { top: state.insets.top + padding + above, bottom: state.insets.bottom + padding + (above ? 24 : 0), left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) }; };
 const freePadding = () => ({ top: state.insets.top, bottom: state.insets.bottom, left: state.insets.left ?? 0, right: state.insets.right ?? 0 });
 const insetCss = () => {
   sizeStopLabels();
@@ -264,6 +273,8 @@ const pinAt = (p, ease = false) => {
 };
 insetCss();
 pinAt(freePadding());
+// The one place that names the map's host; the Content-Security-Policy and the preconnect at the top of this page must allow the same host.
+const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 const map = new ml.Map({
   container: 'map',
   ...(free() ? { center: [state.center.longitude, state.center.latitude], zoom: config.zoom ?? 16 } : { bounds: fitBounds(firstPoints), fitBoundsOptions: { padding: fitPadding(), maxZoom: 15 } }),
@@ -274,7 +285,7 @@ const map = new ml.Map({
   fadeDuration: 150,
 });
 // No colour fade: the provider's light style would show for a moment under the dark app before restyle's colours arrive.
-map.setStyle('https://tiles.openfreemap.org/styles/liberty', { transformStyle: (_, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
+map.setStyle(STYLE_URL, { transformStyle: (_, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
@@ -437,14 +448,16 @@ const fade = () => {
 
 function stopMarker(color, square) {
   const el = document.createElement('div');
-  el.className = 'stop';
-  el.style.cssText = 'width:18px;height:18px;z-index:2';
-  el.innerHTML = `<div style="width:18px;height:18px;box-sizing:border-box;border-radius:${square ? 4 : 9}px;background:${square ? color : '#fff'};border:${square ? 3 : 5}px solid ${square ? '#fff' : color};box-shadow:0 1px 4px rgba(0,0,0,.35)"></div><div class="stop-label" hidden></div>`;
+  el.className = square ? 'stop end' : 'stop';
+  el.style.cssText = 'width:22px;height:22px;z-index:2';
+  el.innerHTML = square
+    ? `<svg width="34" height="42" viewBox="0 0 34 42" style="position:absolute;left:-6px;bottom:9px;filter:drop-shadow(0 2px 3px rgba(13,23,48,.35))" aria-hidden="true"><path fill="${color}" stroke="${M.markFill}" stroke-width="2.5" d="M17 2C8.7 2 2 8.5 2 16.6 2 27.4 17 40 17 40s15-12.6 15-23.4C32 8.5 25.3 2 17 2z"/><circle cx="17" cy="16.5" r="5.5" fill="${M.markFill}"/></svg><div class="stop-label" hidden></div>`
+    : `<div style="width:22px;height:22px;box-sizing:border-box;border-radius:11px;background:${M.markFill};border:6px solid ${color};box-shadow:0 0 0 2.5px ${M.markFill},0 2px 6px rgba(13,23,48,.4)"></div><div class="stop-label" hidden></div>`;
   return el;
 }
 function noEntry() {
   const el = document.createElement('div');
-  el.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#B3261E" stroke="#fff" stroke-width="2"/><rect x="5.5" y="9.5" width="11" height="3" rx="1" fill="#fff"/></svg>';
+  el.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5" fill="#BE1E2D" stroke="#fff" stroke-width="2"/><rect x="5.5" y="9.5" width="11" height="3" rx="1" fill="#fff"/></svg>';
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
   return el;
 }
@@ -472,8 +485,8 @@ function driverIcon(withArrow) {
   const el = document.createElement('div');
   el.classList.add('driver-marker');
   el.innerHTML = withArrow
-    ? `<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect x="12" y="4" width="16" height="32" rx="7" fill="${C.forest}" stroke="#fff" stroke-width="2"/><path d="M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z" fill="#BFE3EE"/><path d="M15.5 28.5c2.6 1.2 6.4 1.2 9 0l1-5.5c-3 1-8 1-11 0z" fill="#BFE3EE" opacity=".7"/></svg>`
-    : `<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><circle cx="19" cy="19" r="14" fill="${C.forest}" stroke="#fff" stroke-width="3"/><circle cx="19" cy="19" r="5" fill="#fff"/></svg>`;
+    ? `<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect x="12" y="4" width="16" height="32" rx="7" fill="${C.clay}" stroke="#0D1730" stroke-width="2"/><path d="M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z" fill="#0D1730"/><path d="M15.5 28.5c2.6 1.2 6.4 1.2 9 0l1-5.5c-3 1-8 1-11 0z" fill="#0D1730" opacity=".8"/></svg>`
+    : `<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><circle cx="19" cy="19" r="14" fill="${C.clay}" stroke="#0D1730" stroke-width="3"/><circle cx="19" cy="19" r="5" fill="#0D1730"/></svg>`;
   el.style.cssText = `width:${withArrow ? 40 : 38}px;height:${withArrow ? 40 : 38}px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.4))`;
   return el;
 }
@@ -485,14 +498,15 @@ const empty = { type: 'FeatureCollection', features: [] };
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || config.still;
 const recenter = document.getElementById('recenter');
 recenter.setAttribute('aria-label', config.recenter ?? 'Recenter');
-if (config.language === 'ar') { recenter.style.right = 'auto'; recenter.style.left = 'calc(var(--inset-left) + 10px)'; }
+const rail = document.getElementById('rail');
+if (config.language === 'ar' && rail) { rail.style.right = 'auto'; rail.style.left = 'calc(var(--inset-left) + 12px)'; }
 recenter.style.color = M.control;
 function drawPin() {
   const kind = state.pinKind === 'pickup' ? 'pickup' : 'dropoff';
   pinEl.dataset.pinKind = kind;
   pinEl.innerHTML = kind === 'pickup'
-    ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.5V22.5" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M12 16.5V22.5" stroke="${M.ring}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="9.5" r="7.5" fill="#fff"/><circle cx="12" cy="9.5" r="6" fill="${night ? '#1C1814' : '#fff'}" stroke="${M.ring}" stroke-width="3.2"/></svg>`
-    : `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="${C.clay}" stroke="#fff" stroke-width="1" d="M12 1.5c-4.1 0-7.5 3.2-7.5 7.3 0 5.5 7.5 13.7 7.5 13.7s7.5-8.2 7.5-13.7c0-4.1-3.4-7.3-7.5-7.3zm0 10a2.8 2.8 0 1 1 0-5.6 2.8 2.8 0 0 1 0 5.6z"/></svg>`;
+    ? `<svg viewBox="0 0 26 26" aria-hidden="true"><path d="M13 16v8.6" stroke="${M.markFill}" stroke-width="5" stroke-linecap="round"/><path d="M13 16v8.6" stroke="${M.ring}" stroke-width="2.5" stroke-linecap="round"/><circle cx="13" cy="10" r="9" fill="${M.markFill}"/><circle cx="13" cy="10" r="5.6" fill="${M.markFill}" stroke="${M.ring}" stroke-width="4"/></svg>`
+    : `<svg viewBox="0 0 26 26" aria-hidden="true"><path fill="${M.ring}" stroke="${M.markFill}" stroke-width="1.3" d="M13 1.2c-5 0-9 3.9-9 8.7 0 6.3 9 15 9 15s9-8.7 9-15c0-4.8-4-8.7-9-8.7z"/><circle cx="13" cy="9.9" r="3.4" fill="${M.markFill}"/></svg>`;
 }
 drawPin();
 
@@ -516,17 +530,22 @@ function restyle() {
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', labelField(config.language));
     if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
-    if (type === 'fill-extrusion' || id.includes('shield')) { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
+    // Municipal lines, park outlines and road-number shields are noise on a map read in a glance.
+    if (type === 'fill-extrusion' || id.includes('shield') || id === 'boundary_3' || id === 'park_outline' || id === 'natural_earth') { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (type === 'background') paint(id, 'background-color', M.land);
     else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
     else if (type === 'fill' && /residential|landuse_(school|hospital|cemetery)/.test(id)) paint(id, 'fill-color', M.resid);
-    else if (type === 'fill' && /park|wood|grass|landcover/.test(id)) paint(id, 'fill-color', M.park);
+    else if (type === 'fill' && /park|wood|grass|landcover/.test(id)) { paint(id, 'fill-color', M.park); if (id === 'park') paint(id, 'fill-outline-color', M.park); }
     else if (type === 'fill' && /water/.test(id)) paint(id, 'fill-color', M.water);
     else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
-      const main = /motorway|trunk|primary/.test(id), casing = /casing/.test(id);
-      paint(id, 'line-color', casing ? M.casing : main ? M.major : M.road);
-    } else if (type === 'symbol' && id.startsWith('poi')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); paint(id, 'icon-opacity', 0.75); }
+      const main = /motorway|trunk|primary/.test(id) && !/link/.test(id), small = /minor|street|service|path/.test(id), casing = /casing/.test(id);
+      paint(id, 'line-color', casing ? main ? M.majorCasing : M.casing : main ? M.major : small ? M.minor : M.road);
+    } else if (type === 'line' && /waterway/.test(id)) paint(id, 'line-color', M.water);
+    else if (type === 'line' && id.startsWith('boundary')) { paint(id, 'line-color', M.majorCasing); paint(id, 'line-width', 1); }
+    else if (type === 'symbol' && id.startsWith('poi')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); paint(id, 'icon-opacity', night ? 0.55 : 0.75); }
     else if (type === 'symbol' && id.startsWith('highway-name')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); }
+    else if (type === 'symbol' && /^label_(city|town)/.test(id)) { paint(id, 'text-color', M.city); paint(id, 'text-halo-color', M.land); paint(id, 'text-halo-width', 1.6); paint(id, 'text-halo-blur', 0); }
+    else if (type === 'symbol' && id.startsWith('label')) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); paint(id, 'text-halo-width', 1.4); paint(id, 'text-halo-blur', 0); }
     else if (type === 'symbol' && night) { paint(id, 'text-color', M.label); paint(id, 'text-halo-color', M.land); }
     else if (night && type === 'fill') {
       if (layer.paint?.['fill-pattern']) { hiddenAtNight.set(id, map.getLayoutProperty(id, 'visibility') ?? 'visible'); map.setLayoutProperty(id, 'visibility', 'none'); }
@@ -583,7 +602,6 @@ function applyThreeD(animate = true) {
   drawTilt();
 }
 const tilt = document.getElementById('tilt');
-if (config.language === 'ar') { tilt.style.right = 'auto'; tilt.style.left = 'calc(var(--inset-left) + 10px)'; }
 function drawTilt() {
   tilt.hidden = !state.tilt || !!state.tiltHidden || pinning() || still() || webglLost || failed || (ready && !buildingLayers.length);
   tilt.textContent = threeD ? '2D' : '3D';
@@ -605,7 +623,7 @@ function styleAerialOverlays() {
     if (OWN_LAYERS.has(id)) continue;
     if (type === 'symbol') {
       set(id, 'text-color', '#FFFFFF');
-      set(id, 'text-halo-color', '#1A1612');
+      set(id, 'text-halo-color', '#0D1730');
       set(id, 'text-halo-width', 2);
     } else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
       const casing = /casing/.test(id);
@@ -675,7 +693,8 @@ const placeStop = (existing, point, color, square) => {
 };
 function drawStops() {
   startMarker = placeStop(startMarker, state.pickup, M.ring, false);
-  endMarker = placeStop(endMarker, state.dropoff, C.clay, true);
+  endMarker = placeStop(endMarker, state.dropoff, M.ring, true);
+  layLabels();
   const guards = [state.pickup, state.dropoff].filter(validPoint), guardKey = guards.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (guardKey !== drawnGuard) {
     drawnGuard = guardKey;
@@ -696,6 +715,20 @@ function drawStops() {
     if (eta && name) landmarkWidths.observe(name);
   }
 }
+// Names sit outside the road between the stops (north above, south below) and slide sideways to stay whole on the screen.
+function layLabels() {
+  const other = state.driver && state.focus ? state.driver : null;
+  for (const [stop, point, far] of [[startMarker, state.pickup, other ?? state.dropoff], [endMarker, state.dropoff, other ?? state.pickup]]) {
+    const el = stop?.getElement?.(), label = el?.querySelector?.('.stop-label');
+    if (!label || !validPoint(point)) continue;
+    el.classList?.toggle('below', validPoint(far) && point.latitude < far.latitude);
+    if (typeof map.project !== 'function' || !label.style?.setProperty) continue;
+    const x = map.project([point.longitude, point.latitude]).x, half = (label.offsetWidth || 0) / 2;
+    const low = (state.insets.left ?? 0) + 8 + half, high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half;
+    label.style.setProperty('--nudge', `${x < -20 || x > mapEl.clientWidth + 20 || low > high ? 0 : Math.round(Math.max(low, Math.min(high, x)) - x)}px`);
+  }
+}
+map.on('move', () => { if (state.mode === 'route') layLabels(); });
 function applyMode() {
   if (state.mode === drawnMode) return;
   const was = drawnMode;
@@ -732,17 +765,17 @@ map.once('style.load', () => {
   applyThreeD(false);
   applyAerial();
   map.addSource('road', { type: 'geojson', data: empty });
-  map.addLayer({ id: 'road-casing', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.routeCasing, 'line-width': 8 } });
-  map.addLayer({ id: 'road', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.route, 'line-width': 4.5 } });
+  map.addLayer({ id: 'road-casing', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.routeCasing, 'line-width': 10 } });
+  map.addLayer({ id: 'road', type: 'line', source: 'road', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.route, 'line-width': 6 } });
   map.addSource('approach', { type: 'geojson', data: empty });
-  map.addLayer({ id: 'approach-casing', type: 'line', source: 'approach', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.routeCasing, 'line-width': 9 } });
-  map.addLayer({ id: 'approach', type: 'line', source: 'approach', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.approach, 'line-width': 5 } });
+  map.addLayer({ id: 'approach-casing', type: 'line', source: 'approach', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.routeCasing, 'line-width': 10.5 } });
+  map.addLayer({ id: 'approach', type: 'line', source: 'approach', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': M.approach, 'line-width': 6.5 } });
   map.addSource('accuracy', { type: 'geojson', data: empty });
   map.addLayer({ id: 'accuracy', type: 'circle', source: 'accuracy', paint: { 'circle-color': C.blue, 'circle-opacity': 0.12,
     'circle-stroke-color': C.blue, 'circle-stroke-opacity': 0.3, 'circle-stroke-width': 1 } });
   map.addSource('user-accuracy', { type: 'geojson', data: empty });
-  map.addLayer({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy', paint: { 'circle-color': '#2F6FED', 'circle-opacity': 0.12,
-    'circle-stroke-color': '#2F6FED', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
+  map.addLayer({ id: 'user-accuracy', type: 'circle', source: 'user-accuracy', paint: { 'circle-color': '#0A84E0', 'circle-opacity': 0.12,
+    'circle-stroke-color': '#0A84E0', 'circle-stroke-opacity': 0.25, 'circle-stroke-width': 1 } });
   const car = carImage();
   if (car) map.addImage('nearby-car', car, { pixelRatio: 2 });
   map.addSource('cars', { type: 'geojson', data: empty });
@@ -849,7 +882,7 @@ function draw(paddingChanged = false) {
       map.getSource(id).setData(points ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } } : empty);
     }
   }
-  const roadOpacity = state.driver ? 0.3 : 1;
+  const roadOpacity = state.driver ? 0.35 : 1;
   if (roadOpacity !== drawnRoadOpacity) {
     drawnRoadOpacity = roadOpacity;
     map.setPaintProperty('road', 'line-opacity', roadOpacity);
@@ -880,9 +913,9 @@ function carImage() {
     g.translate(4, 4); g.scale(52 / 40, 52 / 40);
     g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.shadowOffsetY = 1;
     const body = new Path2D('M19 4h2a7 7 0 0 1 7 7v18a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7V11a7 7 0 0 1 7-7z');
-    g.fillStyle = C.forest; g.fill(body);
-    g.shadowColor = 'transparent'; g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(body);
-    g.fillStyle = '#BFE3EE'; g.fill(new Path2D('M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z'));
+    g.fillStyle = C.clay; g.fill(body);
+    g.shadowColor = 'transparent'; g.strokeStyle = '#0D1730'; g.lineWidth = 2.5; g.stroke(body);
+    g.fillStyle = '#0D1730'; g.fill(new Path2D('M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z'));
     return g.getImageData(0, 0, size, size);
   } catch { return null; }
 }
@@ -916,7 +949,7 @@ function drawUser() {
   if (!userMarker) {
     const el = document.createElement('div');
     el.className = 'user-dot';
-    el.style.cssText = 'width:16px;height:16px;box-sizing:border-box;border-radius:8px;background:#2F6FED;border:3px solid #fff;box-shadow:0 0 0 1px rgba(47,111,237,.25),0 1px 4px rgba(0,0,0,.35)';
+    el.style.cssText = 'width:20px;height:20px;box-sizing:border-box;border-radius:10px;background:#0A84E0;border:3px solid #fff;box-shadow:0 0 0 1px rgba(10,132,224,.3),0 1px 4px rgba(0,0,0,.35)';
     userMarker = new ml.Marker({ element: el });
     userMarker.setLngLat([user.longitude, user.latitude]).addTo(map);
   }
