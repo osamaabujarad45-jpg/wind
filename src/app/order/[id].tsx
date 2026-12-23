@@ -54,7 +54,7 @@ import {
 import { DoneArt } from '../../art-scene';
 import { layers, motion, radius, sheet, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, CodeCells, ControlStrip, JourneyRail, Note, PersonRow, SignPanel, SkeletonCard, SkeletonList, StopMark } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(motion.appear.ms);
 
@@ -82,7 +82,7 @@ export default function OrderScreen() {
 }
 
 function OrderDetail({ me }: { me: Me | null }) {
-  const { palette, shadow } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
@@ -1122,17 +1122,15 @@ function OrderDetail({ me }: { me: Me | null }) {
           <Txt variant="caption" clamp={4} style={{ color: palette.onFill }}>{maneuverText(maneuver.step, c)}</Txt>
         </View>
         {safetyButton}
-      </View> : <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
+      </View> : <ControlStrip across>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        <View style={[styles.topPill, shadow]}>
+        <View style={styles.topPill}>
           <Txt variant="label" numberOfLines={1}>{orderCode(order.id)}</Txt>
           {!accept && <Txt variant="micro" numberOfLines={1}>{`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`}</Txt>}
         </View>
-        <View pointerEvents="box-none" style={[styles.topActions, { flexDirection: row }]}>
-          {topSafetyButton}
-          {topHelpButton}
-        </View>
-      </View>}
+        {topSafetyButton}
+        {topHelpButton}
+      </ControlStrip>}
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
@@ -1168,14 +1166,13 @@ function OrderDetail({ me }: { me: Me | null }) {
       {offerRows}
     </View>}
         {!focusedPanel && activeStatuses.includes(order.status) && <>
-          <View style={styles.liveHead}>
+          <SignPanel style={styles.liveHead}>
             <Row gap={8} style={{ flexWrap: 'wrap' }}>
               <Badge label={statusText(c, order, mine, now)} status={order.status} />
             </Row>
-            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} />
-          </View>
-          {etaLeads && eta &&
-            <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero />}
+            {etaLeads && eta && <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero sign />}
+            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} sign />
+          </SignPanel>
           {codeAtDoor && <View>{codes}</View>}
           {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
           {order.status === 'on_hold' && <>
@@ -1482,20 +1479,19 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
   </View>;
 }
 
-/** Where the driver goes next, marked like the route line (olive dot = pickup, clay square = drop-off). */
+/** Where the driver goes next, marked as on the map and the route line. */
 function NextStop({ label, place, note, point, dropoff, onNavigate }: { label: string; place: string; note?: string; point?: Point | null; dropoff: boolean; onNavigate: () => void }) {
-  const { palette } = useTheme();
   const { c } = useCopy();
   const styles = useStyles();
   return <View>
     <Row gap={10} style={styles.infoRow}>
-      <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
+      <StopMark end={dropoff} size={20} />
       <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
         <Txt variant="caption">{label}</Txt>
         <Txt variant="h2">{place}</Txt>
         {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
       </View>
-      <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
+      <IconButton icon="navigate-outline" label={c.navigate} tone="forest" onPress={onNavigate} />
     </Row>
     {!!point && <PostcodeLine point={point} address={[place, note].filter(Boolean).join(' · ')} tone="subtle" />}
   </View>;
@@ -1583,12 +1579,10 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
   </View>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
-  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
-  topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: radius.pill, paddingHorizontal: space[4], paddingVertical: space[2] },
-  topActions: { alignItems: 'center', gap: space[2] },
-  nav: { alignItems: 'center', gap: space[3], backgroundColor: palette.forest, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
+  topPill: { flex: 1, minWidth: 0, minHeight: 56, justifyContent: 'center', paddingHorizontal: space[1], paddingVertical: space[1] },
+  nav: { alignItems: 'center', gap: space[3], backgroundColor: colors.sign, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   liveHead: { gap: 8, marginBottom: 8 },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },

@@ -113,11 +113,11 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   retryText: { fontSize: 14, lineHeight: 24, fontFamily: face.medium, color: palette.ink, textAlign: 'center' },
   stop: { alignItems: 'center', gap: 8 },
   pickupMark: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive },
-  dropoffMark: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
+  dropoffMark: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.forest },
   label: { flex: 1, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, color: palette.ink },
   diagram: { fontSize: 11, lineHeight: 19, fontFamily: face.medium, color: palette.secondary },
   road: { position: 'absolute', backgroundColor: palette.card, opacity: 0.75, borderRadius: 4 },
   line: { position: 'absolute', height: 4, borderRadius: 2, backgroundColor: palette.forest },
   pickup: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: palette.olive, borderWidth: 3, borderColor: palette.card },
-  dropoff: { position: 'absolute', width: 16, height: 16, borderRadius: 4, backgroundColor: palette.clay, borderWidth: 3, borderColor: palette.card },
+  dropoff: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: palette.forest, borderWidth: 3, borderColor: palette.card },
 }));

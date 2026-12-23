@@ -329,7 +329,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   fieldRow: { alignItems: 'center', gap: 12 },
   // the route's own ends, as on the route line and the map: an ink pickup ring and a clay drop-off square
   dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
-  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
+  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.forest },
   service: { alignItems: 'center', gap: 8, flexShrink: 1 },
   // Let the input scroll its own text, never the whole page, on a narrow phone.
   inputWrap: { flex: 1, minWidth: 0, alignItems: 'center', borderBottomWidth: 1, borderColor: palette.hair },

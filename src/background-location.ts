@@ -129,7 +129,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
         foregroundService: {
           notificationTitle: resolvedLang === 'en' ? 'Wind' : 'ويند',
           notificationBody: resolvedLang === 'en' ? 'Sharing location during delivery' : 'مشاركة الموقع أثناء التوصيل',
-          notificationColor: '#1A1612', killServiceOnDestroy: false,
+          notificationColor: '#143FC4', killServiceOnDestroy: false,
         },
       });
       return true;

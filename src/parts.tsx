@@ -20,10 +20,10 @@ import {
 import { themeChoices, themedStyles, useTheme } from './theme-context';
 import { face, lineOf } from './theme';
 import { formatMoney } from './format-money';
+import { StopMark } from './wind-kit';
 import type { WalletBalanceSummary } from './wallet-contract';
 
-// Each service wears its line's accent (theme.ts lines): Ride blue, Send (parcel and freight) olive, Shop berry. Clay now means
-// only the logo pin and the destination; ONE-12: the accent stays on the icon and badge.
+// Each service wears its line's accent (theme.ts lines): Ride blue, Send (parcel and freight) olive, Shop berry. ONE-12: the accent stays on the icon and badge.
 export const serviceMeta: Record<Service, { icon: IconName }> = {
   parcel: { icon: 'cube-outline' }, ride: { icon: 'car-outline' }, freight: { icon: 'bus-outline' }, shop: { icon: 'basket-outline' },
 };
@@ -81,20 +81,15 @@ export function SlotPicker({ slots, value, onChange }: { slots: number[]; value:
   </>;
 }
 
-// A raised chip: the line's tint face on a deeper base of the line colour, so each service reads as a small solid object
-// (UI polish 23 Nov: "more depth"). The base is the line colour at 35%, which stays a darker edge on the Day and Night tints.
-export function ServiceIcon({ service, size = 40 }: { service: Service; size?: number }) {
+/** A service's mark: its icon on its line's tint. */
+export function ServiceIcon({ service, size = 44 }: { service: Service; size?: number }) {
   const meta = serviceMeta[service], line = useTheme().lines[lineOf[service]];
-  const depth = Math.max(2, Math.round(size * 0.09)), corner = size * 0.3;
-  return <View style={{ width: size, height: size + depth }}>
-    <View style={{ position: 'absolute', top: depth, width: size, height: size, borderRadius: corner, backgroundColor: `${line.color}59` }} />
-    <View style={{ width: size, height: size, borderRadius: corner, backgroundColor: line.tint, alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={meta.icon} size={size * 0.5} color={line.color} />
-    </View>
+  return <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: line.tint, alignItems: 'center', justifyContent: 'center' }}>
+    <Ionicons name={meta.icon} size={size * 0.54} color={line.color} />
   </View>;
 }
 
-// Pickup (olive dot) joined to drop-off (clay square): the route spine used on booking, trip and job screens.
+// The open ring joined to the pin by the road: the route as booking, trip and job screens draw it, and as the map does.
 // The word that names each end comes from the copy dictionary in the reader's language, never a literal.
 export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, compact }: {
   from: string; to: string; fromNote?: string; toNote?: string; onFrom?: () => void; onTo?: () => void; ride?: boolean; compact?: boolean;
@@ -105,7 +100,7 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, comp
   const stop = (label: string, place: string, note: string | undefined, first: boolean, onPress?: () => void) => {
     const body = <View style={[styles.stop, { flexDirection: row }]}>
       <View style={[styles.rail, compact && { paddingTop: 19 }]}>
-        <View style={first ? styles.dot : styles.square} />
+        <StopMark end={!first} />
         {first && <View style={styles.spine} />}
       </View>
       <View style={{ flex: 1, justifyContent: 'center', paddingBottom: !compact && first ? 12 : 0 }}>
@@ -130,8 +125,8 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, comp
  * Live ETA headline like ride trackers: minutes as the headline ("Arriving now" in the last minute), then road distance
  * left and the latest arrival clock time. A slow-checkpoint estimate has no upper bound, so no clock time either.
  */
-export function EtaLine({ eta, toPickup, slow, km, now, hero = false }: { eta: [number, number]; toPickup: boolean; slow: boolean; km?: number | null; now: number; hero?: boolean }) {
-  const { palette } = useTheme();
+export function EtaLine({ eta, toPickup, slow, km, now, hero = false, sign = false }: { eta: [number, number]; toPickup: boolean; slow: boolean; km?: number | null; now: number; hero?: boolean; sign?: boolean /* on a SignPanel */ }) {
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
   const { stamp } = useFormat();
@@ -144,10 +139,10 @@ export function EtaLine({ eta, toPickup, slow, km, now, hero = false }: { eta: [
   const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(', ');
   // polite: a screen reader hears a new estimate when it changes, without interrupting
   return <View accessibilityLiveRegion="polite" testID="eta-line"><Row gap={10}>
-    <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.forest} />
+    {!sign && <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.forest} />}
     <View style={{ flex: 1 }}>
-      <Txt variant={hero ? 'h1' : 'h2'} style={hero && styles.etaHero}>{head}</Txt>
-      {!!detail && <Txt variant="caption">{detail}</Txt>}
+      <Txt variant={hero ? 'h1' : 'h2'} style={[hero && styles.etaHero, sign && { color: colors.onSign }]}>{head}</Txt>
+      {!!detail && <Txt variant="label" style={{ color: sign ? colors.onSignSoft : palette.secondary }}>{detail}</Txt>}
     </View>
   </Row></View>;
 }
@@ -693,9 +688,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   helpLinkTarget: { minHeight: 44, justifyContent: 'center' },
   link: { color: palette.olive, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
   stop: { alignItems: 'stretch', gap: 10, minHeight: 48 },
-  rail: { width: 12, alignItems: 'center', paddingTop: 5 },
-  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
-  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
-  spine: { flex: 1, width: 4, borderRadius: 2, backgroundColor: palette.ink, marginTop: 3, marginBottom: -2 },
-  etaHero: { fontSize: 24, lineHeight: 42, fontFamily: face.semibold, fontVariant: ['tabular-nums'], color: palette.ink },
+  rail: { width: 16, alignItems: 'center', paddingTop: 6 },
+  spine: { flex: 1, width: 3, backgroundColor: palette.forest, marginTop: 2, marginBottom: -4 },
+  etaHero: { fontVariant: ['tabular-nums'] },
 }));

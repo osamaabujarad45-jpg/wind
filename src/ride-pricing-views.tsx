@@ -86,7 +86,7 @@ export function CaptainSharedJobCard({ order, carrying, vehicle, commissionRate 
         </Row>;
       })}
       <Row gap={10} style={styles.stopRow}>
-        <View style={[styles.square, { backgroundColor: palette.clay }]} />
+        <View style={[styles.square, { backgroundColor: palette.forest }]} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Txt variant="label">{order.dropoffArea || order.dropoffNote ? isolate(order.dropoffArea || order.dropoffNote) : to}</Txt>
           <Txt variant="caption">{`${c.sharedJobDropHere} · ${km} ${c.km}`}</Txt>

@@ -1620,7 +1620,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pinTopCard: { flex: 1, alignItems: 'center', gap: space[2], backgroundColor: palette.card, borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[1], borderWidth: 1, borderColor: palette.line },
   pinPostcodeDock: { position: 'absolute', alignItems: 'flex-start', zIndex: layers.topBar },
   pinSwatchPickup: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.card, borderWidth: 3, borderColor: palette.forest },
-  pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.clay },
+  pinSwatchDropoff: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.forest },
   locate: { position: 'absolute', bottom: 0, maxHeight: '100%' },
   pinAddress: { justifyContent: 'center' },
   pinDock: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: layers.dock },

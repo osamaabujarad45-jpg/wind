@@ -1,27 +1,63 @@
-// Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
-// Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
+// Wind 5, "the sign": the shared pieces the screens are built from (docs/design/SYSTEM.md). Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
-import { useEffect, useState } from 'react';
+import { Children, Fragment, useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
-import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Art, type ArtName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
-import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
+import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
 export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
-/** Floating controls over the map, stacked in the end corner, clear of the sheet's resting peek. */
+/** Every floating button of a map screen, joined in one upright strip in the end corner, clear of the sheet's resting edge.
+ *  One strip means nothing can drift into its neighbour: a screen adds a button here, never beside it. */
 export function MapControls({ bottom, sideInset = 0, children }: { bottom: number; sideInset?: number; children: React.ReactNode }) {
   const { rtl } = useCopy();
-  return <View pointerEvents="box-none" style={[{ position: 'absolute', zIndex: layers.controls, gap: space[2], bottom: bottom + space[4] }, rtl ? { left: space[4] + sideInset } : { right: space[4] + sideInset }]}>{children}</View>;
+  return <View pointerEvents="box-none" style={[{ position: 'absolute', zIndex: layers.controls, bottom: bottom + space[3] }, rtl ? { left: space[3] + sideInset } : { right: space[3] + sideInset }]}>
+    <ControlStrip>{children}</ControlStrip>
+  </View>;
 }
 
-/** A labelled pill floating on the map (identity, Roads, a step title). 44 tall, the float shadow, never a status. */
+/** Buttons that share one plate, split by hairlines: upright beside the map, or `across` in a top bar. */
+export function ControlStrip({ children, across = false, style }: { children: React.ReactNode; across?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { palette, floatShadow } = useTheme();
+  const { row } = useCopy();
+  const items = Children.toArray(children).filter(Boolean);
+  if (!items.length) return null;
+  return <RailContext.Provider value>
+    <View style={[{ borderRadius: radius.lg, backgroundColor: palette.card, flexDirection: across ? row : 'column', alignItems: 'center' }, floatShadow, style]}>
+      {items.map((item, i) => <Fragment key={i}>
+        {i > 0 && !across && <View style={{ height: 1, alignSelf: 'stretch', marginHorizontal: space[2], backgroundColor: palette.hair }} />}
+        {item}
+      </Fragment>)}
+    </View>
+  </RailContext.Provider>;
+}
+
+/** The one panel of a journey: white on cobalt, like the road signs. It holds a single fact (the arrival, the price, the day's
+ *  earnings) and whatever explains it; a screen has at most one. */
+export function SignPanel({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { colors } = useTheme();
+  return <View style={[{ borderRadius: radius.xl, backgroundColor: colors.sign, paddingHorizontal: space[4], paddingVertical: space[4], gap: space[3] }, style]}>{children}</View>;
+}
+
+/** Where a trip starts (an open ring) and where it ends (a solid pin): the same two marks on the map, in lists and in forms. */
+export function StopMark({ end = false, size = 16, color, hole }: { end?: boolean; size?: number; color?: string; hole?: string }) {
+  const { palette } = useTheme();
+  const ink = color ?? palette.forest, gap = hole ?? palette.card;
+  if (!end) return <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: size * 0.27, borderColor: ink, backgroundColor: gap }} />;
+  return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: size * 0.9, height: size * 0.9, borderRadius: size * 0.45, borderBottomRightRadius: 1, backgroundColor: ink, transform: [{ rotate: '45deg' }] }} />
+    <View style={{ position: 'absolute', width: size * 0.32, height: size * 0.32, borderRadius: size * 0.16, backgroundColor: gap }} />
+  </View>;
+}
+
+/** A labelled plate floating on the map (identity, Roads, a step title). 48 tall, the float shadow, never a status. */
 export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   icon?: IconName; label: string; onPress?: () => void; leading?: React.ReactNode; accessibilityLabel?: string;
 }) {
@@ -35,7 +71,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
     : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;
 }
 
-/** What each line looks like in 3D, everywhere it is offered: Home, Welcome and the booking's own options. */
+/** What each line looks like, everywhere it is offered: Home, Welcome and the booking's own options. */
 export const lineArt: Record<Line, ArtName> = { ride: 'car', send: 'parcel', shop: 'bag' };
 // The chosen object arrives in its own way: the car drives in, the parcel drops, the bag swings on its handles.
 const drive = (from: number) => ({ from: { transform: [{ translateX: from }] }, '70%': { transform: [{ translateX: -from / 9 }] }, to: { transform: [{ translateX: 0 }] } });
@@ -46,10 +82,10 @@ const arrival = {
 } as const;
 const { lift } = css.create({ lift: { transitionProperty: 'transform', transitionDuration: '260ms', transitionTimingFunction: cubicBezier(0.34, 1.45, 0.64, 1) } });
 
-/** The three lines on Home as a radio group of 3D tiles (only enabled lines). The chosen one wears an ink edge and its object
- *  stands taller, so the choice never depends on colour. `compact` keeps one short row beside live orders and on short windows. */
+/** The three lines on Home as a radio group of tiles (only enabled lines). The chosen one turns to the sign colour, dark under
+ *  white words, and its object stands taller, so the choice never depends on hue. `compact` keeps one short row beside live orders and on short windows. */
 export function ServiceTiles({ value, onChange, items, label: groupLabel, compact = false }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; compact?: boolean }) {
-  const { palette, colors, lines } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const [focused, setFocused] = useState<Line | null>(null);
@@ -64,28 +100,29 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
         style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
-          { backgroundColor: on ? lines[line].tint : palette.card, borderColor: on ? palette.ink : palette.line }, focused === line && focusRing(colors.focus),
+          { backgroundColor: on ? colors.sign : palette.card, borderColor: on ? colors.sign : palette.line }, focused === line && focusRing(colors.focus),
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
           <Moving.View key={on ? 'on' : 'off'} style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
             <Art name={lineArt[line]} size={flat ? 34 : 76} rtl={rtl} />
           </Moving.View>
         </Moving.View>
-        <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
+        <Txt variant={flat ? 'label' : 'title'} center style={{ color: on ? colors.onSign : palette.ink }}>{label}</Txt>
       </Pressable>;
     })}
   </View>;
 }
 
-/** The question of the home screen ("Where to?"), 52 tall, opening Search. */
+/** The question of the home screen ("Where to?"), opening Search: the destination mark, the question, and the way on. */
 /** `accessibilityLabel` is the spoken question without bidi marks when `label` isolates user text; `clamp` caps a long address. */
 export function SearchPill({ label, onPress, accessibilityLabel, clamp }: { label: string; onPress: () => void; accessibilityLabel?: string; clamp?: number }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.search, { flexDirection: row }]}>
-    <Ionicons name="search" size={iconSize.lg} color={palette.ink} />
+    <StopMark end size={20} />
     <Txt variant="title" clamp={clamp} style={{ flex: 1 }}>{label}</Txt>
+    <View style={styles.searchGo}><Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.onFill} /></View>
   </Press>;
 }
 
@@ -117,11 +154,11 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   </Press>;
 }
 
-/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px forest edge. */
+/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px cobalt edge on a cobalt tint. */
 export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
-  const { palette, lines } = useTheme();
+  const { palette, colors, lines } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const large = useWindowDimensions().fontScale > wrapAbove;
@@ -131,7 +168,7 @@ export function OptionRow({ service, icon, art, title, subtitle, price, selected
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
     style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
-      borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
+      backgroundColor: selected ? colors.actionSoft : palette.card, borderColor: selected ? palette.forest : palette.line, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {art || (line && !icon) ? <Art name={art ?? (service === 'freight' ? 'truck' : lineArt[line!])} size={subtitle ? 52 : 40} rtl={rtl} />
       : !!icon && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
         <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
@@ -184,27 +221,29 @@ export function Awning({ open, stripes, drop }: { open: boolean; stripes: number
   </View>;
 }
 
+const brandInk = '#0D1730'; // on the yellow vehicle in both themes
 const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', transitionDuration: `${motion.cameraFit}ms`, transitionTimingFunction: 'ease-out' } });
 
-/** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): solid ink behind,
- *  lane dashes ahead, a disc where the order is now, the clay square where it is going. */
-export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean }) {
-  const { palette } = useTheme();
+/** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): the solid line is behind, the
+ *  lane dashes are ahead, the yellow vehicle is now, and the pin is where it is going. `sign` draws it on a SignPanel. */
+export function JourneyRail({ step, label, live = false, sign = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean; sign?: boolean }) {
+  const { palette, colors } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   const still = useReducedMotion();
   const done = step === 4;
+  const road = sign ? colors.onSign : palette.forest, ahead = sign ? colors.onSignSoft : palette.field, ground = sign ? colors.sign : palette.card;
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={[styles.road, { flexDirection: row }]}>
-    {step > 0 && <View style={styles.roadStart} />}
-    <Moving.View style={[styles.roadDone, !still && roadEase, { flexGrow: step }]} />
-    <View style={[styles.roadHere, done && { backgroundColor: palette.clay }]}>
-      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={brand.forest} />
-        : live ? <Pulse color={palette.clay} size={10} /> : <View style={styles.roadEye} />}
+    {step > 0 && <StopMark size={14} color={road} hole={ground} />}
+    <Moving.View style={[styles.roadDone, { backgroundColor: road }, !still && roadEase, { flexGrow: step }]} />
+    <View style={[styles.roadHere, done && { backgroundColor: road }]}>
+      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={ground} />
+        : live ? <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} /> : <View style={styles.roadEye} />}
     </View>
     {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
-      {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={styles.roadDash} />)}
+      {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={[styles.roadDash, { backgroundColor: ahead }]} />)}
     </Moving.View>}
-    {!done && <View style={styles.roadEnd} />}
+    {!done && <StopMark end size={18} color={road} hole={ground} />}
   </View>;
 }
 
@@ -251,7 +290,7 @@ export function Note({ icon, children, tone }: { icon: IconName; children: strin
   </View>;
 }
 
-/** Wind 4 Safety Sky surface (safety, trust, cash certainty, privacy, custody): sky tint + sky icon + ink copy. */
+/** Safety surface (safety, trust, cash certainty, privacy, custody): sky tint + sky icon + ink copy. */
 export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 'safety' }: {
   icon?: IconName; children: string; tone?: 'safety' | 'warn' | 'muted';
 }) {
@@ -356,7 +395,7 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
   const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  return <Press onPress={onPress} accessibilityLabel={label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row, paddingHorizontal: 6 }]}>
+  return <Press onPress={onPress} accessibilityLabel={label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row, paddingHorizontal: space[2] }]}>
     <View>
       {/* The shared Avatar: its letter does not scale with text size, so it stays inside the 32 px disc at 200%. */}
       <Avatar name={initial} size={32} />
@@ -369,7 +408,7 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  chip: { minHeight: sizes.touchMin, borderRadius: radius.pill, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
+  chip: { minHeight: sizes.control, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
   tiles: { gap: space[2] },
   tilesTall: { paddingTop: space[3] }, // the objects stand taller than their tiles
   // Equal thirds, or (large text) each tile as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
@@ -379,23 +418,22 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   serviceEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
   serviceLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   serviceArt: { marginTop: -space[4] },
-  search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
-  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  search: { minHeight: 60, borderRadius: radius.lg, borderWidth: 1.5, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[3], paddingVertical: 6 },
+  searchGo: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  road: { height: 24, alignItems: 'center' },
-  roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
-  roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.ink },
-  roadHere: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.ink },
-  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.clay },
+  road: { height: 28, alignItems: 'center' },
+  roadDone: { flexBasis: 0, height: 5 },
+  roadHere: { width: 28, height: 28, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.clay },
+  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: brandInk },
   roadAhead: { flexBasis: 0, alignItems: 'center', gap: 6, paddingHorizontal: 6 },
-  roadDash: { flex: 1, height: 4, borderRadius: 2, backgroundColor: palette.field },
-  roadEnd: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
+  roadDash: { flex: 1, height: 4, borderRadius: 2 },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },
+  plate: { minHeight: 28, borderRadius: 6, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },
   plateText: { writingDirection: 'ltr', letterSpacing: 1.2, fontVariant: ['tabular-nums'], color: palette.ink },
-  round: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  round: { width: sizes.control, height: sizes.control, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   banner: { minHeight: sizes.control, borderRadius: radius.md, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   bannerAction: { minHeight: sizes.touchMin, justifyContent: 'center', paddingHorizontal: space[1] },
   safetyRow: { borderRadius: radius.md, alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
