@@ -123,5 +123,5 @@ export async function check(page, screen, language, theme) {
 
 export function finish(screens, variants, only) {
   console.log(`${checked.size} views, ${failures} findings`);
-  return Number(!checked.size || failures > 0 || checked.size !== screens.length * variants.length || only?.some(id => !screens.some(s => s.id === id)));
+  return Number(!checked.size || failures > 0 || checked.size !== screens.length * variants.length || Boolean(only?.some(id => !screens.some(s => s.id === id))));
 }

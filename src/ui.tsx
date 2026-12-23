@@ -335,6 +335,8 @@ export function BoundedFooter({ children, share = 0.45 }: { children: React.Reac
 /** Browser text enlargement never reaches RN Web's fontScale, so a line limit leaves room there for 200% text while a long name or
  *  description still cannot push the rest of the screen away. */
 const WEB_LINES = 3;
+/** For text in a fixed-height box over the map: the browser keeps the plain limit; native scales box and limit together. */
+export const webClamp = (lines: number) => Platform.OS === 'web' ? lines : undefined;
 
 export function Txt({ children, variant = 'body', style, center, numberOfLines, clamp, selectable, header, accessibilityLabel }: {
   children: React.ReactNode; variant?: TextVariant; style?: StyleProp<TextStyle>; center?: boolean; numberOfLines?: number; selectable?: boolean;

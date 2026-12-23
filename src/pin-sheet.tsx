@@ -11,7 +11,7 @@ import { useAerialMode } from './map-aerial';
 import { PostcodeLine } from './postcode-line';
 import { reverseKey, reversePlace } from './reverse-place';
 import { PinMap, usePinZoom } from './route-map';
-import { Button, fill, IconButton, Txt, useCopy } from './ui';
+import { Button, fill, IconButton, Txt, useCopy, webClamp } from './ui';
 import { useReducedMotion } from './motion';
 import { mapReadyMs } from './runtime-config';
 import { radius } from './theme';
@@ -154,15 +154,15 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
                 accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
-                {failed ? <Txt variant="caption" numberOfLines={2}>{unavailable ?? c.pinSheetUnavailable}</Txt>
+                {failed ? <Txt variant="caption" numberOfLines={2} clamp={webClamp(2)}>{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                     <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                   </>
-                  : issue ? <Txt variant="label" numberOfLines={2}>{issue}</Txt>
+                  : issue ? <Txt variant="label" numberOfLines={2} clamp={webClamp(2)}>{issue}</Txt>
                   : <>
-                    <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
-                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
+                    <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{label?.name ? isolate(label.name) : title}</Txt>
+                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2} clamp={webClamp(label?.name ? 1 : 2)}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
                   </>}
               </View>
             </ScrollView>

@@ -28,8 +28,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  // Keep native map chrome to one line; browser text enlargement needs room to reflow.
-  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" {...(Platform.OS === 'web' ? { numberOfLines: 1 } : { clamp: 1 })} style={{ flexShrink: 1 }}>{label}</Txt></>;
+  const body = <>{leading}{icon && <Ionicons name={icon} size={iconSize.md} color={palette.ink} />}<Txt variant="label" clamp={1} style={{ flexShrink: 1 }}>{label}</Txt></>;
   return onPress
     ? <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row }]}>{body}</Press>
     : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;

@@ -39,7 +39,7 @@ import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
-import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
+import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy, webClamp } from '../ui';
 import { layers, radius, sizes, space } from '../theme';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -1270,15 +1270,15 @@ function BookForm() {
               <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: Math.round(PIN_ADDRESS * pinScale) }]}
                 accessibilityLabel={aloud(mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
                   : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinLine, pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
-                {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
+                {mapFailed ? <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
                     <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                     <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
-                  : !pinServed ? <Txt variant="label" numberOfLines={2}>{c.pinOutsideArea}</Txt>
+                  : !pinServed ? <Txt variant="label" numberOfLines={2} clamp={webClamp(2)}>{c.pinOutsideArea}</Txt>
                   : <>
-                    <Txt variant="label" header numberOfLines={1}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                    <Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>
+                    <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
+                    <Txt variant="caption" numberOfLines={1} clamp={webClamp(1)}>{pinLine}</Txt>
                   </>}
               </View>
             </ScrollView>
