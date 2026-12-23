@@ -100,6 +100,9 @@ try {
     const stuck = await advance(driver.token,far);
     assert.deepEqual([stuck.status,stuck.ride,arrivedEvents(far.id)],['at_pickup',undefined,0],'GPS elsewhere: the step succeeds without a clock');
     assert.equal((await call('/orders/'+far.id,{token:admin.token})).ride.arrivedAt,null,'support can still record it by hand');
+    const farEpoch = (await call('/orders/'+far.id+flags,{token:driver.token})).recovery.assignmentEpoch, start = expect => call('/orders/'+far.id+'/arrive',{token:driver.token,body:{expectedAssignmentEpoch:farEpoch},expect});
+    assert.equal((await start(409)).error,'arrival_too_far','the captain is told what is missing');
+    await at(driver,31.9); assert.equal((await start(200)).ride.arrivalSource,'gps','and starts the wait once at the pickup'); assert.equal(arrivedEvents(far.id),1);
     await call('/orders/'+far.id+'/cancel',{token:customer.token,body:{}});
 
     const ride = await assigned(); await at(driver,31.9);

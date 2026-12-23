@@ -1025,6 +1025,10 @@ function OrderDetail({ me }: { me: Me | null }) {
       {mine && activeStatuses.includes(order.status) && <>
         {order.service === 'ride' && order.status === 'in_transit' && !order.safetyHold && <Button title={c.rideNoCode} variant="ghost" size="sm" disabled={!!busy}
           onPress={() => confirm(c.rideNoCodeConfirm, () => act('advance', `/orders/${order.id}/advance`, { noCode: true }), c.rideNoCodeAction, c.no)} />}
+        {/* The arrived step went through without a location at the pickup, so no wait is running: the captain can start it here, and a refusal says what is missing. */}
+        {order.service === 'ride' && order.status === 'at_pickup' && !order.ride?.arrivedAt && order.recovery?.assignmentEpoch != null && !order.safetyHold && <Button title={c.rideArrive}
+          variant="outline" icon="location-outline" disabled={!!busy} loading={busy === 'arrive'}
+          onPress={() => act('arrive', `/orders/${order.id}/arrive`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch! })} />}
         {rideNoShow && !focusedPanel && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
           onPress={() => openProblemSheet('no_show')} />}
         {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
