@@ -18,6 +18,13 @@ echo "$SHA  $APK" | sha256sum -c - >/dev/null || { echo "sha256 mismatch" >&2; e
 DIR=/srv/wind-public/download
 install -d -m 755 /srv/wind-public "$DIR"
 NAME="wind-$VERSION-vc$CODE.apk"
+# Android refuses a lower versionCode over a higher one, so an older build, or another file under a published code, is
+# published only as a deliberate rollback for new installs: sudo WIND_APK_ROLLBACK=1 bash publish-apk.sh …
+if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
+  LIVE=$(sed -n 's/.*"versionCode":\([0-9]*\).*/\1/p' "$DIR/latest.json"); LIVE_SHA=$(sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p' "$DIR/latest.json")
+  [[ "$LIVE" =~ ^[0-9]+$ ]] || { echo "unreadable $DIR/latest.json" >&2; exit 1; }
+  if ((10#$CODE < LIVE)) || { ((10#$CODE == LIVE)) && [ "$SHA" != "$LIVE_SHA" ]; }; then echo "versionCode $CODE is not newer than the published $LIVE" >&2; exit 1; fi
+fi
 install -m 644 "$APK" "$DIR/.$NAME.new" && mv -f "$DIR/.$NAME.new" "$DIR/$NAME"
 cp -f "$DIR/$NAME" "$DIR/.wind.apk.new" && chmod 644 "$DIR/.wind.apk.new" && mv -f "$DIR/.wind.apk.new" "$DIR/wind.apk"
 BYTES=$(stat -c %s "$DIR/wind.apk")
