@@ -89,7 +89,7 @@ import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyP
 import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompress } from 'node:zlib';
+import { brotliCompress, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
@@ -6860,13 +6860,23 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       if (!(error instanceof HttpError)) payload = { ...(payload as object), reference: correlationId };
     }
   }
-  if (status === 429 || status === 503) res.setHeader('Retry-After', (payload as Row)?.error === 'intake_paused' ? '300' : '60');
+  // A restart takes seconds: phones told to wait a minute would leave a live trip frozen for that minute.
+  if (status === 429 || status === 503) res.setHeader('Retry-After', draining ? '5' : (payload as Row)?.error === 'intake_paused' ? '300' : '60');
   if (draining) res.setHeader('Connection', 'close');
-  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
+  const text = JSON.stringify(payload);
+  // Fifty trips are about 55 KB of JSON and a captain's phone reads them every ten seconds: ten times less over mobile data.
+  const packed = text && text.length >= 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))
+    ? await gzipText(text).catch(() => undefined) : undefined;
+  if (res.destroyed) return;
+  res.writeHead(status, { 'Content-Type': 'application/json', ...(packed && { 'Content-Encoding': 'gzip', 'Content-Length': packed.length, Vary: 'Accept-Encoding' }) })
+    .end(packed ?? text);
 });
-server.requestTimeout = 30_000;
+const gzipText = promisify<string, Buffer>(gzip);
+server.requestTimeout = 75_000; // a 700 KB shop photo on a slow uplink; the app gives it 60 s
 server.headersTimeout = 10_000;
-server.keepAliveTimeout = 5_000;
+// Longer than the two minutes a reverse proxy keeps an idle connection. When Node closed first, the proxy sent the next request
+// down a dying connection and answered 502 for a write it cannot repeat.
+server.keepAliveTimeout = 125_000;
 server.maxHeadersCount = 50;
 server.maxConnections = 2_000; // a held live request is a socket: a cap keeps one client from taking the API down
 let presenceSweepTimer: ReturnType<typeof setInterval> | undefined;
