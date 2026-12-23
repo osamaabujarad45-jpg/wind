@@ -1,7 +1,8 @@
 import { validateApiResponse } from './wire-contracts.ts';
 import { clientDiagnostics } from './client-diagnostics.ts';
 import { noteResponseClock, noteServerDate, serverOffset } from './api-clock.ts';
-export { noteServerDate, serverOffset } from './api-clock.ts';
+import { noteModeChanged, noteReached, noteUnreachable } from './api-signals.ts';
+export { noteServerDate, restoreServerOffset, serverOffset } from './api-clock.ts';
 
 const RAW_TEXT = Symbol.for('wind.api.rawText');
 
@@ -116,6 +117,16 @@ export class JpegUpload {
   }
 }
 
+// A read, a write that carries its own request id, and a safety report (one open report per person) are answered by the server
+// the same way however often they arrive. Only these are repeated after a dropped connection.
+const repeatable = (url: string, verb: string, body?: object) => verb === 'GET' ? !body
+  : typeof (body as { requestId?: unknown } | undefined)?.requestId === 'string' || /\/orders\/\d+\/sos(?:\?|$)/.test(url);
+// Every Wind refusal names its error. A page from whatever stands in between (a proxy, a host without the app) decides nothing,
+// so its "403" or "404" must not read as the server's own refusal and clear a saved command.
+const foreignStatus = (res: Response) => res.status >= 500 || res.status === 408 || res.status === 429 ? res.status : 502;
+// A live answer may be held for 12 s by the server, and a photo is up to 700 KB on a slow uplink; everything else is a few KB.
+const budgetMs = (url: string, body?: object) => body instanceof JpegUpload ? 60_000 : /\/live\?/.test(url) ? 30_000 : 20_000;
+
 export async function request<T>(url: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
   const requestToken = token, requestRevision = sessionRevision, unauthorized = onUnauthorized;
   const requestMode = modeRevision;
@@ -123,13 +134,13 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
   const startedAt = Date.now(), startedMonotonic = performance.now();
   let responseStatus: number | undefined, succeeded = false;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 20_000);
+  const timeout = setTimeout(() => controller.abort(), budgetMs(url, body));
   // The caller can give up early (a long-poll that nobody watches any more): the socket is freed at once.
   const abandon = () => controller.abort();
   signal?.addEventListener('abort', abandon);
   if (signal?.aborted) abandon();
   try {
-    let res: Response;
+    let reply: { res: Response; receivedAt: number; rawText?: string };
     const headers = {
       'Content-Type': body instanceof JpegUpload ? 'image/jpeg' : 'application/json',
       'X-Wind-Client': String(CLIENT_BUILD),
@@ -137,13 +148,23 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
       ...(ownerDeviceToken && { 'X-Wind-Control-Device': ownerDeviceToken }),
       ...(requestToken && verb !== 'GET' && requestMode !== undefined && { 'X-Wind-Mode-Revision': String(requestMode) }),
     };
-    const send = () => body instanceof JpegUpload
-      ? body.send(url, headers, controller.signal)
-      : fetch(url, { method: verb, signal: controller.signal, headers, body: body && JSON.stringify(body) });
-    try { res = await send(); }
+    // The answer counts only once its body is here: a connection cut half way through says nothing about what the server did.
+    const send = async () => {
+      const res = body instanceof JpegUpload
+        ? await body.send(url, headers, controller.signal)
+        : await fetch(url, { method: verb, signal: controller.signal, headers, body: body && JSON.stringify(body) });
+      const receivedAt = Date.now(); // the Date header is as old as the headers, not as the body
+      return { res, receivedAt, rawText: typeof res.text === 'function' ? await res.text() : undefined };
+    };
+    const lost = () => {
+      if (signal?.aborted) return new ApiError('aborted');
+      noteUnreachable();
+      return new ApiError('network');
+    };
+    try { reply = await send(); }
     catch {
-      // Mobile data drops single requests all the time. A read is safe to repeat once, inside the same 20 s budget.
-      if (signal?.aborted || controller.signal.aborted || body || (method && method !== 'GET')) throw new ApiError(signal?.aborted ? 'aborted' : 'network');
+      // Mobile data drops single requests all the time. What is safe to repeat is repeated once, inside the same budget.
+      if (signal?.aborted || controller.signal.aborted || !repeatable(url, verb, body)) throw lost();
       await new Promise<void>(resolve => {
         const finish = () => {
           clearTimeout(retry);
@@ -153,22 +174,18 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
         const retry = setTimeout(finish, 800);
         controller.signal.addEventListener('abort', finish, { once: true });
       });
-      if (controller.signal.aborted) throw new ApiError(signal?.aborted ? 'aborted' : 'network');
-      try { res = await send(); } catch { throw new ApiError(signal?.aborted ? 'aborted' : 'network'); }
+      // A write asked for before a sign-out or a profile change is never sent again after it.
+      if (controller.signal.aborted || verb !== 'GET' && (requestToken !== token || requestRevision !== sessionRevision)) throw lost();
+      try { reply = await send(); } catch { throw lost(); }
     }
-    const receivedAt = Date.now();
+    const { res, receivedAt, rawText } = reply;
     responseStatus = res.status;
     const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), receivedAt) : undefined;
-    let data, rawText: string | undefined;
-    try {
-      if (typeof res.text === 'function') {
-        rawText = await res.text();
-        data = JSON.parse(rawText);
-      } else {
-        data = await res.json();
-      }
-    }
-    catch { throw new ApiError(controller.signal.aborted ? 'network' : 'server_error', res.ok ? 502 : res.status, undefined, undefined, retryAfterMs); }
+    let data;
+    try { data = rawText === undefined ? await res.json() : JSON.parse(rawText); }
+    catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }
+    if (res.ok || typeof data?.error === 'string') noteReached();
+    if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
     if (res.status === 426 && data?.error === 'client_update_required' && !updateRequired) {
       updateRequired = true;
       for (const listener of updateListeners) listener();
@@ -180,11 +197,12 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     noteServerDate(res.headers.get('date'), receivedAt, Math.max(0, receivedAt - startedAt));
     if (res.status === 401 && requestToken && data?.error === 'unauthorized') unauthorized();
     if (!res.ok) {
+      if (typeof data?.error !== 'string') throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
       const failure = data?.offerFailure;
       const valid = failure?.schemaVersion === 1 && ['accept','decline'].includes(failure.verb)
         && failure.code === data?.error && ['invalid','authentication','unavailable','conflict','transient'].includes(failure.category)
         && ['review','sign_in','stop','refresh','reconcile'].includes(failure.recovery);
-      throw new ApiError(typeof data?.error === 'string' ? data.error : 'server_error', res.status, valid ? failure : undefined, data?.reference, retryAfterMs);
+      throw new ApiError(data.error, res.status, valid ? failure : undefined, data?.reference, retryAfterMs);
     }
     try { validateApiResponse(url, data, verb, receivedAt + serverOffset()); }
     catch { throw new ApiError('invalid_response', 502); }

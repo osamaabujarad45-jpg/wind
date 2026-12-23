@@ -361,6 +361,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
       storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
     },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision, apiSessionSigningOut: () => false, setApiSessionSigningOut() {}, configureApiModeRevision() {}, serverOffset: () => 0 },
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
     './chat-outbox': { outboxKey: id => `outbox.${id}` },

@@ -224,6 +224,7 @@ try {
       'expo-router': { useFocusEffect: cb => { focusCb = cb; } },
       './api-client': { ApiError, apiSessionRevision: () => 1, configureApi: () => {}, configureOwnerDeviceToken: () => {}, errorCode: e => e?.code ?? 'network', invalidateApiSessionActions: () => {}, request: requestStub },
       './owner-device': { isOwnerControlAndroidTarget: () => false, loadOrProvisionOwnerDeviceToken: async () => {}, provisionOwnerDeviceTokenFromUrl: async () => {} },
+      './api-signals.ts': { subscribeReached: () => () => {} },
       './offline-recovery': { cacheOrderSummaries: async () => {} },
       './wire-contracts': { readOrder: x => x },
       './storage': { storage: { get: async () => null, set: async () => {}, remove: async () => {} } },

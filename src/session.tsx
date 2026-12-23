@@ -13,6 +13,7 @@ import { clearHomeDestination } from './personal-services';
 import { deadlineWake } from './deadline-wake';
 import { createDeadlineReconciler } from './deadline-recovery';
 import { copy, webLanguage, loadLanguage } from './copy';
+import { subscribeModeChanged } from './api-signals';
 import { reloadForRelease } from './release-reload';
 import { setAuthNotice, takeAuthNotice } from './phone/notice';
 import type { OfflineSummary } from './offline-summary';
@@ -390,9 +391,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [receiveAccount]);
   useEffect(() => {
     if (!offline) return;
-    const timer = setInterval(() => { void refresh(); }, 6_000);
+    // One read at a time: on a slow link the account itself takes longer than the interval, and stacked reads slow each other.
+    let reading = false;
+    const timer = setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void refresh().finally(() => { reading = false; });
+    }, 6_000);
     return () => clearInterval(timer);
   }, [offline, refresh]);
+
+  // The server refused a write because this session is in another profile now, as after a switch whose reply was lost: read which
+  // one at once, rather than refuse every tap until the next minute's read.
+  useEffect(() => subscribeModeChanged(() => { void refreshAccount(); }), [refreshAccount]);
 
   useEffect(() => {
     (async () => {
