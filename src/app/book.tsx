@@ -39,8 +39,9 @@ import { FreightScopeForm } from '../freight-details';
 import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
-import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy, webClamp } from '../ui';
+import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
 import { layers, radius, sizes, space } from '../theme';
+import { useTextScale } from '../use-text-scale';
 import { themedStyles, useTheme } from '../theme-context';
 
 // Full-screen map pin (Uber-style): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits at the bottom
@@ -66,7 +67,7 @@ function BookForm() {
   const { me, refresh, paymentMethods } = useSession();
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
-  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const [service, setService] = useState<Service>(() => {
     const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
     if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
@@ -1059,7 +1060,7 @@ function BookForm() {
   const side = useSideSheet();
   const narrowRoute = windowWidth - (side ? SIDE_SHEET : 0) - safe.left - safe.right < 350;
   const swapAction = <IconButton icon="swap-vertical" label={c.swap} tone="muted" disabled={locked} onPress={swapStops} />;
-  const pinScale = Math.min(fontScale, maxScale);
+  const pinScale = Math.min(useTextScale(), maxScale);
   const pinFloat = Math.round(PIN_FLOAT + PIN_FLOAT_GROWTH * (pinScale - 1)) + safe.bottom;
   // React Native Web can keep the logical Dimensions orientation while a browser viewport rotates. Read the
   // document viewport for map chrome so the short-landscape rail and action dock switch sides with the actual frame.
@@ -1270,15 +1271,15 @@ function BookForm() {
               <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: Math.round(PIN_ADDRESS * pinScale) }]}
                 accessibilityLabel={aloud(mapFailed ? (pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle) : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
                   : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinLine, pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
-                {mapFailed ? <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
+                {mapFailed ? <Txt variant="label" header numberOfLines={1}>{pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}</Txt>
                   : locating || pinMoving || !mapReady ? <>
                     <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                     <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
-                  : !pinServed ? <Txt variant="label" numberOfLines={2} clamp={webClamp(2)}>{c.pinOutsideArea}</Txt>
+                  : !pinServed ? <Txt variant="label">{c.pinOutsideArea}</Txt>
                   : <>
-                    <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
-                    <Txt variant="caption" numberOfLines={1} clamp={webClamp(1)}>{pinLine}</Txt>
+                    <Txt variant="label" header numberOfLines={1}>{isolate(pinNote || pinLabel?.name || city(pinServed)[language])}</Txt>
+                    <Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>
                   </>}
               </View>
             </ScrollView>

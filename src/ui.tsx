@@ -11,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { BottomTabBarHeightContext, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { linesFor, maxScale, tailRoom, wrapAbove } from './text-scale';
+import { useTextScale } from './use-text-scale';
 import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { activeMarket } from './market-pack';
@@ -297,7 +298,7 @@ const useTextVariants = themedStyles(palette => ({
 type TextVariant = 'display' | 'h1' | 'h2' | 'title' | 'body' | 'label' | 'caption' | 'micro';
 
 export { maxScale };
-export function useLines(n?: number) { return linesFor(n, useWindowDimensions().fontScale); }
+export function useLines(n?: number) { return linesFor(n, useTextScale()); }
 
 /** Use the visible browser viewport for web sheets and footers. */
 export function useViewportHeight() {
@@ -332,12 +333,6 @@ export function BoundedFooter({ children, share = 0.45 }: { children: React.Reac
   return <ScrollView style={{ maxHeight: height * share, flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
 
-/** Browser text enlargement never reaches RN Web's fontScale, so a line limit leaves room there for 200% text while a long name or
- *  description still cannot push the rest of the screen away. */
-const WEB_LINES = 3;
-/** For text in a fixed-height box over the map: the browser keeps the plain limit; native scales box and limit together. */
-export const webClamp = (lines: number) => Platform.OS === 'web' ? lines : undefined;
-
 export function Txt({ children, variant = 'body', style, center, numberOfLines, clamp, selectable, header, accessibilityLabel }: {
   children: React.ReactNode; variant?: TextVariant; style?: StyleProp<TextStyle>; center?: boolean; numberOfLines?: number; selectable?: boolean;
   /** Line cap kept at every text scale, for chrome that must not swallow the map (the driving banner). */
@@ -348,7 +343,7 @@ export function Txt({ children, variant = 'body', style, center, numberOfLines, 
   const { align, language } = useCopy();
   const textVariants = useTextVariants();
   const scaled = useLines(numberOfLines);
-  const lines = clamp ?? (Platform.OS === 'web' && numberOfLines ? numberOfLines * WEB_LINES : scaled);
+  const lines = clamp ?? scaled;
   // T42/X-01: OS text scaling stays on up to maxScale; line heights scale with it and containers use minHeight.
   // Keyed by language: Android kept the Arabic width after an in-app switch and clipped "Your current order".
   return <Text key={language} textBreakStrategy="simple" maxFontSizeMultiplier={maxScale} numberOfLines={lines} selectable={selectable} accessibilityLabel={aloud(accessibilityLabel ?? markedWords(children))} accessibilityRole={header ? 'header' : undefined} style={[textVariants[variant], { textAlign: center ? 'center' : align }, style]}>{typeof children === 'string' && !selectable ? tailRoom(children, inkFit) : children}</Text>;
@@ -773,14 +768,14 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
   const { palette } = useTheme();
   const styles = useStyles();
   const { row, rtl, align, language } = useCopy();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
   const a11yState = expanded !== undefined || disabled ? { ...(expanded !== undefined ? { expanded } : {}), ...(disabled ? { disabled } : {}) } : undefined;
   return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={a11yState} disabled={disabled} onPress={onPress} style={[styles.listRow, { flexDirection: row }, disabled && { opacity: 0.5 }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
     <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
-      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : Platform.OS === 'web' ? WEB_LINES : linesFor(1, fontScale)}
+      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
         style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
       {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>

@@ -118,7 +118,7 @@ assert.ok(other.startsWith('صيدلية النور · ') && other.endsWith(fact
 const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
 // MAP-3: the pin panel keeps one height, so the caption always holds its one line (empty when
 // nothing is known) instead of appearing, wrapping and moving the pin.
-assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1} clamp={webClamp(1)}>{pinLine}</Txt>')
+assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>')
   && !book.includes('{!!pinLine && <Txt'),
   'Book keeps the pin caption on one fixed line, so the panel height never changes');
 assert.ok(/!!pinPhone && <IconButton icon="call-outline"[^\n]*tel:\$\{pinPhone\}/.test(book) && /!!pinWebsite && <IconButton icon="globe-outline"[^\n]*openLink\(pinWebsite/.test(book),

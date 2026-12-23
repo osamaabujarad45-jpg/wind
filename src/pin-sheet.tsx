@@ -11,8 +11,9 @@ import { useAerialMode } from './map-aerial';
 import { PostcodeLine } from './postcode-line';
 import { reverseKey, reversePlace } from './reverse-place';
 import { PinMap, usePinZoom } from './route-map';
-import { Button, fill, IconButton, Txt, useCopy, webClamp } from './ui';
+import { Button, fill, IconButton, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
+import { useTextScale } from './use-text-scale';
 import { mapReadyMs } from './runtime-config';
 import { radius } from './theme';
 import { themedStyles, useTheme } from './theme-context';
@@ -31,7 +32,8 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const styles = useStyles();
   const { c, language, rtl, row } = useCopy();
   const still = useReducedMotion();
-  const { height, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  const fontScale = useTextScale();
   const safe = useSafeAreaInsets();
   const [point, setPoint] = useState<Point>({ latitude: start.latitude, longitude: start.longitude });
   const dragged = useRef(false);
@@ -121,7 +123,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
     return () => { request.abort(); clearTimeout(timer); };
   }, [settled, spot]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = settled && answer?.key === spot ? answer.hit : null;
-  const scale = Math.min(fontScale ?? 1, 2);
+  const scale = Math.min(fontScale, 2);
   const pinFloat = Math.round(PIN_SHEET_FLOAT + PIN_SHEET_FLOAT_GROWTH * (scale - 1)) + (safe?.bottom ?? 0);
   const dragging = positioning === 'gesture';
   const busy = locating || !!positioning || (!ready && !failed);
@@ -154,15 +156,15 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
               <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
                 accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
-                {failed ? <Txt variant="caption" numberOfLines={2} clamp={webClamp(2)}>{unavailable ?? c.pinSheetUnavailable}</Txt>
+                {failed ? <Txt variant="caption">{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
                     <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                     <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
                   </>
-                  : issue ? <Txt variant="label" numberOfLines={2} clamp={webClamp(2)}>{issue}</Txt>
+                  : issue ? <Txt variant="label">{issue}</Txt>
                   : <>
-                    <Txt variant="label" header numberOfLines={1} clamp={webClamp(1)}>{label?.name ? isolate(label.name) : title}</Txt>
-                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2} clamp={webClamp(label?.name ? 1 : 2)}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
+                    <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
+                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
                   </>}
               </View>
             </ScrollView>

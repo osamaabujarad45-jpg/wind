@@ -386,6 +386,7 @@ const screens = [
     { id: 'wallet', route: '/wallet', role: 'customer' },
     { id: 'places', route: '/places', role: 'customer' },
     { id: 'merchant-account', route: '/merchant/account', role: 'merchant', shopProfile: true },
+    { id: 'pin-map-failed', route: '/place-suggest?city=tulkarm&name=Wind', role: 'customer', state: 'pin' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
 const tokens = { customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
@@ -997,7 +998,7 @@ if (!audit && (!only || only.some(id => id.startsWith('driver-')))) {
   } finally { delete process.env.WIND_DRIVER_PRESENCE; } // back to the fixture's presence-on mode, even after a failed check
 }
 // ---------- 4b. interactive states: a held quote and an offer price outside its band ----------
-if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range')) {
+if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || id === 'driver-offer-range' || id === 'pin-map-failed')) {
   const base = `http://localhost:${WEB_PORT}`;
   const stateShot = async (screen, language, token, { setup, run }, theme) => {
     const context = await browser.newContext({ viewport: phone, deviceScaleFactor: 2, locale: language === 'ar' ? 'ar-PS' : 'en-GB', reducedMotion: 'reduce' });
@@ -1028,6 +1029,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
   const calculating = screens.find(s => s.id === 'book-calculating');
   const bookingPin = screens.find(s => s.id === 'book-pin');
   const offerRange = screens.find(s => s.id === 'driver-offer-range');
+  const pinFailed = screens.find(s => s.id === 'pin-map-failed');
   // A smart-priced ride no driver has taken yet, and a fresh approved driver with no custody, so the offer form opens.
   // Its own rider: Omar already has a ride open, and one rider holds one active ride. Seeded only when that shot runs.
   let fresh, rangedJob;
@@ -1060,6 +1062,15 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
         });
         assert.equal(await confirmPin.count(), 1, 'pickup pin confirmation is present exactly once');
         await confirmPin.click({ trial: true });
+      },
+    }, theme);
+    // The map never opens: the way out must be readable in full, enlarged text included.
+    if (pinFailed) await stateShot(pinFailed, language, layla.token, {
+      run: async page => {
+        const t = copy[language];
+        await page.route('**/map.html*', route => route.abort());
+        await page.getByRole('button', { name: t.setOnMap, exact: true }).click();
+        await page.getByText(t.pinSheetUnavailable, { exact: true }).waitFor({ timeout: 45_000 });
       },
     }, theme);
     // Production's presence-off flow: with presence on, this fresh captain is offline and may not offer at all (H-02).

@@ -212,7 +212,7 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   assert.match(topPill, /\{!mapFailed && <IconButton compact icon="search"/, 'top Search icon hides on map failure so Search appears once');
   assert.match(pinSection, /styles\.pinDock,[\s\S]*?pinMoving && styles\.pinHidden[\s\S]*?styles\.locate[\s\S]*?styles\.pinAction, \{ minHeight: pinFloat \}/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
   assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools|borderTopLeftRadius/, 'no opaque bottom sheet, field, keyboard lift or growing tools box on the pin step');
-  assert.match(pinSection, /numberOfLines=\{1\} clamp=\{webClamp\(1\)\}>\{isolate\(pinNote/, 'the address is one line');
+  assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
   assert.match(pinSection, /<Skeleton width="62%"[\s\S]*?<Skeleton width="38%"/, 'moving and locating hold both address lines with kit Skeleton shimmer');
   assert.match(pinSection, /accessibilityLabel=\{[\s\S]*?pinCoordinatesSpoken/, 'UX-03: the pin coordinates are still read aloud');
   assert.match(book, /const \[creditsOpen, setCreditsOpen\] = useState\(false\);/, 'booking tracks whether MapLibre credits are expanded');

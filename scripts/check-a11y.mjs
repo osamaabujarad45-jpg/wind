@@ -53,6 +53,7 @@ function inspect({ language, theme, large, intro }) {
     }
     window.auditOrder = controls.filter(e => e.tabIndex === 0 && !e.matches(':disabled'));
   }
+  const cuts = overflow => overflow === 'hidden' || overflow === 'clip';
   const rgba = color => color.match(/[\d.]+/g).map(Number);
   const luminance = rgb => rgb.slice(0, 3).reduce((sum, channel, i) => {
     const v = channel / 255;
@@ -63,7 +64,7 @@ function inspect({ language, theme, large, intro }) {
   for (const e of text) {
     const style = getComputedStyle(e);
     if (large) {
-      if (e.clientWidth && !e.matches('input,textarea') && ((style.overflowX === 'hidden' && e.scrollWidth > e.clientWidth + 1) || (style.overflowY === 'hidden' && e.scrollHeight > e.clientHeight + 1))) errors.push(`clipped ${describe(e)}`);
+      if (e.clientWidth && !e.matches('input,textarea') && ((cuts(style.overflowX) && e.scrollWidth > e.clientWidth + 1) || (cuts(style.overflowY) && e.scrollHeight > e.clientHeight + 1))) errors.push(`clipped ${describe(e)}`);
       continue;
     }
     const fg = rgba(getComputedStyle(e, e.matches(':placeholder-shown') ? '::placeholder' : null).color);
@@ -114,7 +115,7 @@ export async function check(page, screen, language, theme) {
       if (height) e.style.lineHeight = `${height * 2}px`;
     }
   });
-  await page.waitForTimeout(100);
+  await page.waitForTimeout(400); // the app measures the larger text and lays out again
   errors.push(...await page.evaluate(inspect, { language, large: true }));
   checked.add(key);
   failures += errors.length;
