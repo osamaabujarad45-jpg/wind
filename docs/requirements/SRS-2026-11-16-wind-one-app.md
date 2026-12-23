@@ -383,7 +383,7 @@ menus are a later variant of the same model.
 | MER-06 | Partner API: an external shop system MAY create Delivery or Shipping orders with a key (PLAN A-15). | P: Souq creates parcel orders (`SOUQ_PARTNER_KEY`); Delivery orders are N |
 | MER-07 | Payouts to merchants and to goods-COD senders MUST have a channel (bank transfer or cash pickup at the office), a frequency, a minimum amount and a payout reference. A captain cash shortfall is the captain's liability under the cash rules, never the merchant's or the sender's. | N |
 | MER-08 | Merchant onboarding MUST record the trade licence (with expiry) and the payout details; an expired licence pauses the shop. | N |
-| MER-09 | Merchant commission MUST be an admin setting per merchant or category (ADM-06), computed on the goods total of completed orders net of merchant-fault refunds (DLV-22), plus any unsellable-goods credits (DLV-23, DLV-25). | N |
+| MER-09 | Merchant commission MUST be an admin setting per merchant or category (ADM-06), computed on the goods total of completed orders net of merchant-fault refunds (DLV-22), plus any unsellable-goods credits (DLV-23, DLV-25). A refund gives back a share of the commission charged on that order in proportion to the goods refunded, rounded on the running total, so a full refund gives back all of it. | N |
 
 ---
 
