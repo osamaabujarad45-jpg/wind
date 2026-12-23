@@ -9,7 +9,7 @@ import { city } from '../src/model.ts';
 import { bucketCounts, filterOrders, merchantBucket, merchantFilters, merchantSnapshot, readMerchantSnapshot, MERCHANT_SNAPSHOT_ROWS } from '../src/merchant-orders.ts';
 import { receiptActions } from '../src/receipt-actions.ts';
 import { sendToRecipient, shareMessage, shareableCode, whatsappLink } from '../src/share-message.ts';
-import { canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
+import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
 import { selectedShopPlace, shopPlaceChoices } from '../src/shop-places.ts';
 import { fetchReorder, reorderChanges } from '../src/shop-reorder.ts';
 import { publicShopState, shopStepOpen, trackShopKey, trackShopStates } from '../src/track-shop.ts';
@@ -72,9 +72,9 @@ assert.equal(canEditShopNote({ ...placed, status: 'in_transit' }), false, 'the c
 assert.equal(canEditShopNote({ ...placed, shop: { ...placed.shop, state: 'handed_over' }, status: 'at_pickup' }), false);
 assert.equal(canEditShopNote({ ...placed, shop: { ...placed.shop, role: 'merchant' } }), false, 'only the customer edits');
 assert.equal(canEditShopNote({ ...placed, service: 'parcel' }), false);
-assert.equal(shopEditBody(placed, { note: 'Second floor', qty: {} }), null, 'nothing changed');
-assert.equal(shopEditBody(placed, { note: 'ab', qty: {} }), null, 'a note under three letters is refused as at checkout');
-assert.deepEqual(shopEditBody(placed, { note: '  Third floor  ', qty: {} }), { dropoffNote: 'Third floor' });
+assert.equal(shopEditBody(placed, newShopEditDraft(placed)), null, 'nothing changed');
+assert.equal(shopEditBody(placed, { ...newShopEditDraft(placed), note: 'ab' }), null, 'a note under three letters is refused as at checkout');
+assert.deepEqual(shopEditBody(placed, { ...newShopEditDraft(placed), note: '  Third floor  ' }), { dropoffNote: 'Third floor', expectedDropoffNote: 'Second floor' });
 assert.deepEqual(shopEditBody(placed, { ...newShopEditDraft(placed), qty: { 2: 3000 } }),
   { lines: [{ lineId: 1, itemId: 10, qtyMilli: 1000, policy: 'remove' }, { lineId: 2, itemId: 11, qtyMilli: 3000, policy: 'remove' }], basketRevision: 7 });
 assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, basketRevision: 8 } }, { ...newShopEditDraft(placed), qty: { 2: 3000 } }), null, 'quantities typed for an older basket are never sent for a newer one');
@@ -83,7 +83,23 @@ assert.equal(draftQty(placed, draft, 1), 0);
 assert.deepEqual(shopEditBody(placed, draft).lines, [{ lineId: 2, itemId: 11, qtyMilli: 2000, policy: 'remove' }], 'a zero takes the line off');
 assert.equal(setDraftQty(placed, draft, 2, 0), draft, 'a basket keeps one line');
 assert.equal(shopEditBody({ ...placed, shop: { ...placed.shop, lines: [line(1, null, 1000)] } }, { ...newShopEditDraft(placed), qty: { 1: 2000 } }), null, 'a line with no item cannot be re-priced');
-assert.equal(shopEditBody({ dropoffNote: null, shop: placed.shop }, { note: 'Gate 2', qty: {} }).dropoffNote, 'Gate 2');
+assert.equal(shopEditBody({ dropoffNote: null, shop: placed.shop }, { note: 'Gate 2', noteFrom: '', qty: {} }).dropoffNote, 'Gate 2');
+{ // Another device changes the note while this form is open: a quantity edit never sends the old one back.
+  const moved = { ...placed, dropoffNote: 'Desk B' }, open = { ...newShopEditDraft(placed), qty: { 2: 3000 } };
+  assert.equal(shopEditBody(moved, open).dropoffNote, undefined, 'an untouched note is not sent, even before the form catches up');
+  assert.deepEqual(refreshShopEditDraft(moved, open), { ...open, note: 'Desk B', noteFrom: 'Desk B' }, 'an untouched note follows the saved one and the quantities stay');
+  const written = { ...open, note: 'Gate 2' };
+  assert.equal(refreshShopEditDraft(moved, written), written, 'a note being written stays');
+  assert.equal(shopEditBody(moved, written).expectedDropoffNote, 'Second floor', 'and names the note it was changing');
+  assert.equal(shopEditBody(moved, { ...written, note: 'Second floor ' }).dropoffNote, undefined, 'typed and put back is not a change');
+  assert.equal(shopEditBody(moved, { ...open, qty: {}, note: 'Desk B' }), null, 'the note both devices wrote needs no save');
+  assert.equal(shopEditBody(moved, answerShopNote(moved, written)).expectedDropoffNote, 'Desk B', 'after the refusal, saving again answers the newer note');
+  assert.equal(answerShopNote(moved, open), open, 'an untouched note never becomes a written one');
+  const basket = { ...moved, shop: { ...placed.shop, basketRevision: 8 } };
+  assert.deepEqual(refreshShopEditDraft(basket, written), { note: 'Gate 2', noteFrom: 'Second floor', qty: {}, basketRevision: 8 }, 'a changed basket restarts the quantities, not the written note');
+  const settled = refreshShopEditDraft(basket, open);
+  assert.equal(refreshShopEditDraft(basket, settled), settled, 'nothing moved: the same draft, so the form does not render again');
+}
 const ui = source('src/shop-ui.tsx');
 assert.match(ui, /api<Order>\(`\/orders\/\$\{order\.id\}\/shop\/edit`, body\)/, 'the editor posts to the edit route');
 assert.match(ui, /\(canEditShopNote\(order\) \|\| canEditShopLines\(order\)\) && <ShopEditor/);

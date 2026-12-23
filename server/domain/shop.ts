@@ -697,7 +697,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
   /** A line kept through an edit keeps the terms it was ordered at, its chosen options included: changing a quantity never drops or
    *  reprices them. Current apps name each line and the basket revision it was read from (checked by the caller). 1.1.18 and 1.1.19 send
    *  the lines they keep in saved order, without options or IDs. That says which is which only while the item still has exactly the
-   *  lines it was ordered with, on their screen and here: after any removal or replacement the edit is refused. */
+   *  lines it was ordered with, on their screen and here: after any removal or replacement the edit is refused. They also repeat the
+   *  quantity of every line they leave alone, so one this line had before may be an old screen, not a choice: it is refused too. */
   const editedLines = async (merchantId: number, orderId: number, raw: unknown, saved: Row[]) => {
     const inputs = lineInputs(raw), ids = (raw as Row[]).map(l => l.lineId as number | undefined), named = ids.filter(id => id !== undefined);
     if (named.some(id => !Number.isSafeInteger(id)) || new Set(named).size !== named.length) fail(400, 'invalid_input');
@@ -711,7 +712,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const same = saved.filter(s => Number(s.item_id) === l.itemId && !named.includes(Number(s.id))), sent = plain.filter(o => o.itemId === l.itemId);
       if (history.some(lines => linesOfItem(lines, l.itemId) !== linesOfItem(now, l.itemId))) fail(409, 'edit_closed');
       if (!same.length) return undefined;
-      return sent.length === same.length ? same[sent.indexOf(l)] : fail(409, 'edit_closed');
+      if (sent.length !== same.length) fail(409, 'edit_closed');
+      const line = same[sent.indexOf(l)], asSent = (qtyMilli: unknown, policy: unknown) => Number(qtyMilli) === l.qtyMilli && policy === l.policy;
+      if (!asSent(line.qty_milli, line.policy) && history.some(lines => lines.some(old => old.id === Number(line.id) && asSent(old.qtyMilli, old.policy)))) fail(409, 'edit_closed');
+      return line;
     });
     const catalogue = await catalogueFor(merchantId, inputs.map(l => l.itemId)), fresh = await pricedLines(merchantId, inputs.filter((_, i) => !kept[i]));
     return inputs.map((l, i) => {
@@ -820,6 +824,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const lines = await editedLines(m.id, r.id, body.lines, saved);
       const estimate = lines.reduce((sum, l) => sum + l.estimate, 0);
       if (body.expectedGoodsAgorot != null && body.expectedGoodsAgorot !== estimate) fail(409, 'price_changed');
+      // 1.1.18 and 1.1.19 repeat a whole edit after a lost reply: a basket already as sent is not written or announced again.
+      if (revision === undefined && (body.dropoffNote === undefined || String(body.dropoffNote).trim() === r.dropoff_note) && lines.length === saved.length
+        && lines.every((l, i) => l.id === Number(saved[i].id) && l.qtyMilli === Number(saved[i].qty_milli) && l.policy === saved[i].policy)) return getOrder(r.id, user);
       if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
       const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
       const ceiling = await ceilingAgorot();
@@ -830,6 +837,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.dropoffNote !== undefined) {
       if (!['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status) || s.merchant_state === 'handed_over') fail(409, 'edit_closed');
       note = text(body.dropoffNote, 200);
+      // A current app names the note it was changing. Another device's newer note is never replaced unseen.
+      if (body.expectedDropoffNote !== undefined && typeof body.expectedDropoffNote !== 'string') fail(400, 'invalid_input');
+      if (body.expectedDropoffNote !== undefined && body.expectedDropoffNote.trim() !== r.dropoff_note && note !== r.dropoff_note) fail(409, 'order_changed');
     }
     if (!basket && note === undefined) fail(400, 'invalid_input');
     if (basket) {

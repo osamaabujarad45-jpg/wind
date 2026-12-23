@@ -105,6 +105,13 @@ try {
     await at(driver,31.9); assert.equal((await start(200)).ride.arrivalSource,'gps','and starts the wait once at the pickup'); assert.equal(arrivedEvents(far.id),1);
     await call('/orders/'+far.id+'/cancel',{token:customer.token,body:{}});
 
+    // A vague fix proves nothing (the step succeeds, no clock runs); a precise one from just before the assignment is an arrival.
+    for (const [change,clock] of [['good_acc=3000',0],['good_at=(SELECT MAX(assigned_at) FROM orders)-1000',1]]) {
+      const there = await assigned(); await at(driver,31.9); await reader.run(`UPDATE driver_locations SET ${change} WHERE driver_id=?`,driver.user.id);
+      const reply = await advance(driver.token,there);
+      assert.deepEqual([reply.status,!!reply.ride?.arrivedAt,arrivedEvents(there.id)],['at_pickup',!!clock,clock],change);
+      await reader.run('DELETE FROM driver_locations'); await call('/orders/'+there.id+'/cancel',{token:customer.token,body:{}});
+    }
     const ride = await assigned(); await at(driver,31.9);
     await call('/orders/'+ride.id+'/release',{token:driver.token,body:{}});
     await call('/jobs/'+ride.id+'/accept',{token:secondDriver.token,body:{}}); await at(secondDriver,31.9);

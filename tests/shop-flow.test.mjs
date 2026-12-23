@@ -154,7 +154,7 @@ try {
 
   // ---- the customer may still change the basket before the shop accepts (DLV-11) ----
   order = await call(`/orders/${order.id}/shop/edit`, { token: customer.token, body: { lines: basket, expectedGoodsAgorot: estimate } });
-  assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_snapshots WHERE order_id = ?", order.id)).n), 2, 'an edit appends a snapshot');
+  assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_snapshots WHERE order_id = ?", order.id)).n), 1, 'a basket already as sent is not written again');
 
   // Both parts of one customer edit commit together, including inside PG's handled-refusal envelope.
   {
@@ -205,7 +205,10 @@ try {
     assert.equal(committed.shop.goodsEstimateAgorot, edit.expectedGoodsAgorot);
     assert.equal(committed.dropoffNote, edit.dropoffNote);
     assert.equal((await state()).snapshots.length, before.snapshots.length + 1);
-    order = await call(path, { token: customer.token, body: { lines: basket, expectedGoodsAgorot: estimate, dropoffNote: placeBody.dropoffNote } });
+    // Back to the first basket: without a revision this could be an old screen, so the edit names its lines and the basket it saw.
+    const back = basket.map(l => ({ ...l, lineId: committed.shop.lines.find(line => line.itemId === l.itemId).id }));
+    await err(path, { token: customer.token, body: { lines: basket, expectedGoodsAgorot: estimate } }, 409, 'edit_closed');
+    order = await call(path, { token: customer.token, body: { lines: back, basketRevision: committed.shop.basketRevision, expectedGoodsAgorot: estimate, dropoffNote: placeBody.dropoffNote } });
   }
 
   // ---- merchant inbox: the pickup code is the shop's to show ----

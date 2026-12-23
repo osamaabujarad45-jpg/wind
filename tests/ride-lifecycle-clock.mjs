@@ -42,6 +42,9 @@ export async function checkRideClock({ db, call, base, secondBase = base, custom
   assert.equal((await post(id, 'arrive', driver, {}, 409)).error, 'arrival_fix_missing');
   await fix(driver,31.9,35.19,Date.now()-125_000);
   assert.equal((await post(id, 'arrive', driver, {}, 409)).error, 'arrival_fix_stale');
+  await fix(driver); await run('UPDATE driver_locations SET accuracy=3000,good_acc=3000 WHERE driver_id=?', driver.user.id);
+  assert.equal((await post(id, 'arrive', driver, {}, 409)).error, 'arrival_fix_missing', 'a 3 km circle does not show a 300 m arrival');
+  await run('UPDATE driver_locations SET accuracy=200,good_acc=200 WHERE driver_id=?', driver.user.id);
   await fix(driver,32.2,35.6);
   assert.equal((await post(id, 'arrive', driver, {}, 409)).error, 'arrival_too_far');
   assert.equal(await count(id, 'RIDE_ARRIVED'), 0); assert.equal((await read(id))?.arrivedAt ?? null, null);
