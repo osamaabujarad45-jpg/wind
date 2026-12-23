@@ -595,7 +595,7 @@ export const en: Copy = {
   noShowMessagesSent: 'Your messages',
   noShowPays: '{name} pays',
   noShowExtraWaiting: 'Waiting 5 more minutes · {t} left',
-  noShowCashRule: "Rides are cash, so a no-show costs {name} nothing in money. Wind notes it; after two, they confirm they're at the pickup before a captain sets off.",
+  noShowCashRule: "Rides are cash, so a no-show costs {name} nothing in money. Wind notes it.",
   noShowLeave: "Leave · {name} didn't come",
   noShowWaitMore: 'Wait 5 more minutes',
   cancelRideTitle: 'Cancel your ride?',

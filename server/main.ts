@@ -4849,7 +4849,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     });
   }
   await rideLifecycle.markVerified(r, next);
-  if (next === 'at_pickup') await rideLifecycle.arriveWithAdvance(r, user.id);
+  if (next === 'at_pickup') await rideLifecycle.arriveWithAdvance(r, user.id, body);
   if (noCode) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // support phones the rider (D-7)
   if (next === 'at_pickup' || next === 'in_transit' || next === 'completed' || next === 'returned') await queuePush([r.customer_id], next, r.id);
   return (await getOrder(r.id, user));

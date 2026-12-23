@@ -105,7 +105,11 @@ try {
     const ride = await assigned(); await at(driver,31.9);
     await call('/orders/'+ride.id+'/release',{token:driver.token,body:{}});
     await call('/jobs/'+ride.id+'/accept',{token:secondDriver.token,body:{}}); await at(secondDriver,31.9);
-    const requestId = randomUUID(), step = () => call('/orders/'+ride.id+'/advance',{token:secondDriver.token,body:{expectedStatus:'assigned',requestId}});
+    // What the installed captain apps send: the assignment time they saw, and no epoch.
+    const recovery = async (id,actor) => { const seen = await call('/orders/'+id+flags,{token:actor.token}), now = Date.now();
+      return {expectedStatus:'assigned',recoveryProtocol:1,expectedAssignedAt:seen.assignedAt,expectedProofVersion:seen.proofVersion ?? null,attemptCreatedAt:now,attemptExpiresAt:now+60_000,
+        ...(seen.recovery.version != null && {expectedVersion:seen.recovery.version})}; };
+    const body = {...await recovery(ride.id,secondDriver),requestId:randomUUID()}, step = () => call('/orders/'+ride.id+'/advance',{token:secondDriver.token,body});
     const there = await step(); await step();
     assert.equal(there.status,'at_pickup'); assert.equal(there.ride.arrivalSource,'gps'); assert.equal(arrivedEvents(ride.id),1,'a resent step records one arrival');
     for (const actor of [customer,secondDriver]) {
@@ -121,6 +125,15 @@ try {
     db.prepare('UPDATE ride_lifecycle SET arrived_at=? WHERE order_id=?').run(Date.now()-6*60_000,ride.id);
     await call('/orders/'+ride.id+'/ride/no-show',{token:secondDriver.token,body:{reason:'absent',expectedAssignmentEpoch:epoch}});
     assert.equal((await call('/orders/'+ride.id,{token:customer.token})).status,'cancelled');
+    // A step delayed from before a reassignment (A, B, A again) never starts the new assignment's wait.
+    for (const late of ['plain','first epoch']) {
+      const back = await assigned(); await at(driver,31.9);
+      for (const [from,to] of [[driver,secondDriver],[secondDriver,driver]])
+        await call('/admin/orders/'+back.id+'/assign',{token:admin.token,body:{driverId:to.user.id,expectedDriverId:from.user.id,expectedStatus:'assigned',reason:'Synthetic captain change before pickup'}});
+      const reply = await call('/orders/'+back.id+'/advance',{token:driver.token,body:{expectedStatus:'assigned',requestId:randomUUID(),...(late==='first epoch' && {expectedAssignmentEpoch:1})}});
+      assert.deepEqual([reply.status,arrivedEvents(back.id)],['at_pickup',0],late);
+      await call('/orders/'+back.id+'/cancel',{token:customer.token,body:{}});
+    }
     await reader.run('DELETE FROM driver_locations');
     console.log('ride-clock SQLite: the ordinary arrived step starts the wait when GPS agrees; detail, list and journey match; a reassigned captain can use it');
   }

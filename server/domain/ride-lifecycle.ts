@@ -255,9 +255,12 @@ export class RideLifecycle {
   }
 
   /** The captain's ordinary "arrived" step starts the rider's free wait when GPS confirms it. Without that the step still
-   *  succeeds and no clock runs, so every installed app gains the wait and none can be stopped by it. */
-  async arriveWithAdvance(order: Row, driverId: number) {
+   *  succeeds and no clock runs, so every installed app gains the wait and none can be stopped by it.
+   *  The step must belong to this assignment: a recovery command was already checked against its assignment time; any other step
+   *  names the epoch or can only mean the first one, so a delayed step from before a reassignment never starts the new wait. */
+  async arriveWithAdvance(order: Row, driverId: number, step: Row) {
     if (this.db.backend !== 'sqlite' || order.service !== 'ride' || !(await this.available())) return;
+    if (step.recoveryProtocol !== 1 && Number(order.assignment_epoch) !== (step.expectedAssignmentEpoch ?? 1)) return;
     const row = await this.db.one('SELECT arrived_at,driver_id,assignment_epoch FROM ride_lifecycle WHERE order_id=?', order.id);
     if (row?.arrived_at != null && Number(row.driver_id) === driverId && Number(row.assignment_epoch) === Number(order.assignment_epoch)) return;
     await this.recordGpsArrival(order, driverId);

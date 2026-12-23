@@ -710,6 +710,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
     {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
+        waitedSeconds={order.ride?.graceUntil && order.ride.arrivedAt ? (order.ride.graceUntil - order.ride.arrivedAt) / 1000 : 5 * 60}
         callsTried={callAttempts.id === id ? callAttempts.count : 0}
         messagesSent={captainMessages.id === id ? captainMessages.count : 0}
         busy={busy === 'no-show'}
