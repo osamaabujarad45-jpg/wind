@@ -774,11 +774,13 @@ try {
 db.exec('BEGIN IMMEDIATE');
 try {
   db.exec(`CREATE INDEX IF NOT EXISTS shop_ledger_order ON shop_ledger(order_id);
-    CREATE INDEX IF NOT EXISTS orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents);
-    CREATE INDEX IF NOT EXISTS orders_status_money ON orders(status, service, price, commission, discount);
-    CREATE INDEX IF NOT EXISTS orders_settled ON orders(status, COALESCE(completed_at, updated_at));
     CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(auth_session_hash);
     CREATE INDEX IF NOT EXISTS native_push_tokens_session ON native_push_tokens(auth_session_hash);`);
+  // As above, a development table older than the rating column keeps the plain indexes: a missing column must not stop the start.
+  if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
+    db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents);
+      CREATE INDEX IF NOT EXISTS orders_status_money ON orders(status, service, price, commission, discount);
+      CREATE INDEX IF NOT EXISTS orders_settled ON orders(status, COALESCE(completed_at, updated_at));`);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
