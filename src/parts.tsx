@@ -1,6 +1,6 @@
 // Pieces shared by the customer, driver and admin screens.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Platform, Share, StyleSheet, View, type TextStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { api, apiSessionRevision, errorCode, privacyUrl, SUPPORT_URL, useApi } from './api';
@@ -15,10 +15,10 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
 import {
-  Appear, Avatar, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy, type IconName,
+  Appear, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy, type IconName,
 } from './ui';
 import { themeChoices, themedStyles, useTheme } from './theme-context';
-import { face, lineOf } from './theme';
+import { face, journeyState, lineOf, radius, sizes, space } from './theme';
 import { formatMoney } from './format-money';
 import { StopMark } from './wind-kit';
 import type { WalletBalanceSummary } from './wallet-contract';
@@ -198,21 +198,28 @@ export function MoreOrders({ more }: { more: ReturnType<typeof useOrders>['more'
   </View>;
 }
 
-/** The trip in a line. Inside one town its name says nothing, so the places do. */
-export function tripTitle(order: Pick<Order, 'pickupCity' | 'dropoffCity' | 'pickupNote' | 'dropoffNote'>, language: 'ar' | 'en', rtl: boolean) {
+type TripPlaces = Pick<Order, 'pickupCity' | 'dropoffCity' | 'pickupNote' | 'dropoffNote'>;
+/** Where a trip starts and ends, in words. Inside one town its name says nothing, so the places do. */
+export function tripEnds(order: TripPlaces, language: 'ar' | 'en'): [string, string] {
   const here = order.pickupCity === order.dropoffCity && !!order.pickupNote && !!order.dropoffNote;
+  return [isolate(here ? order.pickupNote! : city(order.pickupCity)[language]), isolate(here ? order.dropoffNote! : city(order.dropoffCity)[language])];
+}
+
+/** The trip in a line. */
+export function tripTitle(order: TripPlaces, language: 'ar' | 'en', rtl: boolean) {
   // Each place is isolated (FSI…PDI) and a leading mark sets the line's direction, so two Latin notes on an Arabic screen
   // still read pickup first: without them the line took the direction of its first letter and the arrow pointed backwards.
-  const place = isolate;
-  return `${rtl ? '\u200f' : '\u200e'}${place(here ? order.pickupNote! : city(order.pickupCity)[language])} ${rtl ? '←' : '→'} ${place(here ? order.dropoffNote! : city(order.dropoffCity)[language])}`;
+  const [from, to] = tripEnds(order, language);
+  return `${rtl ? '\u200f' : '\u200e'}${from} ${rtl ? '←' : '→'} ${to}`;
 }
 
 export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
 }) {
-  const { lines, palette, statusTone } = useTheme();
+  const { lines, palette, shadow, statusTone } = useTheme();
+  const styles = useStyles();
   const { c, language, money, rtl } = useCopy();
-  const { time } = useFormat();
+  const { time, stamp } = useFormat();
   const { me } = useSession();
   // An unchanged polling payload skips parent setState (src/api.ts); schedule one timer for the 30-min bookedAhead boundary.
   const [, setReleaseTick] = useState(0);
@@ -236,24 +243,51 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
   const open = () => router.push(`/order/${order.id}`);
   if (grounded) {
     const service = c[order.service] + (order.shared ? `, ${c.shared}` : '');
-    const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? time(order.createdAt);
-    return <Press accessibilityLabel={[orderCode(order.id), service, route, money(total), state, when].join(', ')}
-      onPress={open} style={{ paddingVertical: 12, minHeight: 48 }}>
-      <Row gap={12} style={{ alignItems: 'flex-start' }}>
-        <Ionicons name={serviceMeta[order.service].icon} size={22} color={lines[lineOf[order.service]].color} style={{ marginTop: 4 }} />
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Txt variant="title">{route}</Txt>
-          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
-            <Txt variant="caption" style={{ flexShrink: 1 }}>{service}</Txt>
-            <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
-          </Row>
-          <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>
-          <Row gap={8} style={{ flexWrap: 'wrap' }}>
-            <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
-            <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
-          </Row>
+    const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? stamp(order.createdAt);
+    const label = [orderCode(order.id), service, route, money(total), state, when].join(', ');
+    const badge = <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>;
+    const mark = <Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={lines[lineOf[order.service]].color} />;
+    // A live order is a plate: what is happening and what it costs on top, the road under it. An order that is over is one
+    // quiet line of a list, with its price in the end column. The two never look alike.
+    if (isOpen(order)) {
+      const [from, to] = tripEnds(order, language);
+      const waitsOnYou = yourTurn || journeyState[order.status] === 'attention';
+      return <Press accessibilityLabel={label} onPress={open} style={[styles.livePlate, shadow, waitsOnYou && { borderColor: palette.warn }]}>
+        <Row gap={space[3]} style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <View style={{ flexShrink: 1, minHeight: 29, justifyContent: 'center' }}>{badge}</View>
+          <Txt variant="title" style={styles.figure}>{money(total)}</Txt>
+        </Row>
+        <View>
+          {[from, to].map((place, i) => <Row key={i} gap={space[3]} style={{ alignItems: 'stretch' }}>
+            <View style={styles.liveRail}>
+              <View style={[styles.liveSpine, i === 0 ? { top: 22, bottom: 0 } : { top: 0, height: 8 }]} />
+              <View style={{ marginTop: 7 }}><StopMark end={i === 1} /></View>
+            </View>
+            <Txt variant="title" numberOfLines={2} style={{ flex: 1, paddingBottom: i === 0 ? space[1] : 0 }}>{place}</Txt>
+          </Row>)}
         </View>
-        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.faint} style={{ marginTop: 6 }} />
+        <Row gap={space[2]} style={styles.liveFoot}>
+          {mark}
+          <Txt variant="micro" style={{ flexGrow: 1, flexShrink: 1 }}>{service}</Txt>
+          <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
+          <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
+        </Row>
+      </Press>;
+    }
+    return <Press accessibilityLabel={label} onPress={open} style={{ paddingVertical: space[3], minHeight: sizes.rowTall }}>
+      <Row gap={space[3]} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <Row gap={space[3]} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 190, alignItems: 'flex-start' }}>
+          <View style={{ height: 26, justifyContent: 'center' }}>{mark}</View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt variant="label">{route}</Txt>
+            <Txt variant="micro">{when}</Txt>
+            <Txt variant="micro">{service + ' · ' + ltr(orderCode(order.id))}</Txt>
+          </View>
+        </Row>
+        <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end' }}>
+          <Txt variant="label" style={[styles.figure, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{money(total)}</Txt>
+          {badge}
+        </View>
       </Row>
     </Press>;
   }
@@ -344,7 +378,7 @@ function InviteRow() {
   const share = () => Share.share({ message: fill(c.inviteMessage, { code: data.code, r }) }).catch(() => undefined); // dismissed or unsupported
   return <View>
     <ListRow icon="gift-outline" label={c.inviteTitle} multiline expanded={open} onPress={() => setOpen(v => !v)} />
-    {open && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+    {open && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
       <Txt variant="caption">{fill(c.inviteBody, { r })}</Txt>
       <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <View accessible accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)}>
@@ -366,13 +400,29 @@ function InviteRow() {
 
 // The customer's own credits, read-only here: the row carries the balance only when there is something to show.
 // A failed or offline load leaves the row quiet, so Account keeps rendering without an error banner.
+function FactRow({ icon, label, value, note, tone, onPress }: { icon: IconName; label: string; value?: string; note?: string; tone?: string; onPress?: () => void }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { rtl } = useCopy();
+  const body = <Row gap={space[3]} style={styles.factRow}>
+    <View style={styles.factIcon}><Ionicons name={icon} size={iconSize.lg} color={palette.secondary} /></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Txt variant="label">{label}</Txt>
+      {!!note && <Txt variant="caption" style={{ color: tone ?? palette.secondary }}>{note}</Txt>}
+    </View>
+    {!!value && <Txt variant="title" style={styles.figure}>{value}</Txt>}
+    {onPress && <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.faint} />}
+  </Row>;
+  return onPress ? <Press accessibilityLabel={value ? `${label}: ${value}` : label} onPress={onPress}>{body}</Press> : body;
+}
+
 function WalletRow() {
   const { c, language } = useCopy();
   const { data } = useApi<WalletBalanceSummary>('/me/wallet');
   const value = data && data.creditCount > 0
     ? formatMoney(data.availableMajor, language, data.currency.symbol[language], { exponent: data.currency.exponent })
     : undefined;
-  return <ListRow icon="wallet-outline" label={c.wallet} value={value} onPress={() => router.push('/wallet')} />;
+  return <FactRow icon="wallet-outline" label={c.wallet} value={value} onPress={() => router.push('/wallet')} />;
 }
 
 export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) {
@@ -408,17 +458,12 @@ export function PlanCard({ disclosure = false }: { disclosure?: boolean } = {}) 
   const nextStep = c.subPending;
   const action = !sub && <View style={{ marginTop: 10, alignSelf: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.subscribe} size="sm" icon="sparkles-outline"
     variant={disclosure ? 'outline' : 'primary'} onPress={subscribe} loading={busy} /></View>;
-  if (disclosure) return sub ? <Row gap={12} style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 8 }}>
-    <Ionicons name="sparkles-outline" size={iconSize.lg} color={palette.secondary} />
-    <View style={{ flex: 1, gap: 2 }}>
-      <Txt variant="label">{title}</Txt>
-      <Txt variant="caption" style={{ color: sub.status === 'active' ? palette.olive : palette.warn }}>{expiry ?? c[sub.status]}</Txt>
-      {!expiry && <Txt variant="caption">{nextStep}</Txt>}
-      <ErrorText>{error}</ErrorText>
-    </View>
-  </Row> : <View>
+  if (disclosure) return sub ? <View>
+    <FactRow icon="sparkles-outline" label={title} note={expiry ?? `${c[sub.status]}. ${nextStep}`} tone={sub.status === 'active' ? palette.olive : palette.warn} />
+    <ErrorText>{error}</ErrorText>
+  </View> : <View>
     <ListRow icon="sparkles-outline" label={title} expanded={open} onPress={() => setOpen(v => !v)} />
-    {open && <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+    {open && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
       <Txt>{pitch}</Txt>
       {action}
       <ErrorText>{error}</ErrorText>
@@ -523,6 +568,15 @@ export function needsVerifyEmailNudge(me: Me | null | undefined, allowAdd = fals
   return offerAdd || offerVerify;
 }
 
+/** Text with ratings in it: the app's font has no star, so "★" is drawn as an icon in the line. Readers hear the text as written. */
+export function StarText({ children, variant = 'caption', style, numberOfLines }: { children: string; variant?: 'title' | 'label' | 'caption' | 'micro'; style?: TextStyle; numberOfLines?: number }) {
+  const { palette } = useTheme();
+  const parts = children.split('★');
+  return <Txt variant={variant} style={style} numberOfLines={numberOfLines} accessibilityLabel={aloud(children)}>
+    {parts.flatMap((part, i) => i === 0 ? [part] : [<Ionicons key={i} name="star" size={variant === 'title' ? iconSize.sm : iconSize.xs} color={style?.color ?? palette.ink} />, part])}
+  </Txt>;
+}
+
 export function VerifyEmailNudge({ allowAdd = false, inline = false }: { allowAdd?: boolean; inline?: boolean }) {
   const { palette } = useTheme();
   const { me } = useSession();
@@ -579,9 +633,10 @@ function ThemeRow({ captain }: { captain: boolean }) {
 }
 
 export function AccountScreen() {
-  const { palette } = useTheme();
+  const { colors, shadow } = useTheme();
+  const styles = useStyles();
   const { me, signOut, forget, language, setLanguage } = useSession();
-  const { c, err, openLink } = useCopy();
+  const { c, err, openLink, rtl } = useCopy();
   const [deleteError, setDeleteError] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [password, setPassword] = useState('');
@@ -609,30 +664,49 @@ export function AccountScreen() {
   const profile = me.accountProfile;
   const mode = profile?.mode === 'captain' ? c.profileCaptain : profile?.mode === 'shop' ? profile.shop?.name ?? c.profileShop : c.profilePersonal;
   const updates = profile?.updates?.count ?? 0;
-  const details = [
-    user.role === 'admin' && c[user.role],
+  const facts = [
     user.vehicle && c[user.vehicle],
     user.rating != null && `★ ${user.rating}`,
     user.priceRating != null && fill(c.priceStars, { r: user.priceRating }),
     user.role === 'driver' && !!user.trips && fill(c.tripsCount, { n: user.trips }),
-  ].filter(Boolean).join(' · ');
-  const identity = <Row gap={12} style={{ paddingVertical: 12 }}>
+  ].filter((fact): fact is string => !!fact);
+  const details = [user.role === 'admin' && c[user.role], ...facts].filter(Boolean).join(' · ');
+  // Who is signed in, on the sign: name, number, and with several profiles which one is in use and the way to the others.
+  const identity = <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
     <View>
-      <Avatar name={user.name} size={52} />
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.idTile, { backgroundColor: colors.onSign }]}>
+        <Txt variant="h1" center clamp={1} style={{ color: colors.signDeep }}>{Array.from(user.name.trim())[0] || '•'}</Txt>
+      </View>
       {updates > 0 && <ProfileDot />}
     </View>
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="display" header>{isolate(user.name)}</Txt>
-      <Txt variant="caption">{profile ? isolate(mode) + ' · ' : ''}{ltr(user.phone)}</Txt>
-      {!!details && <Txt variant="caption">{details}</Txt>}
+      <Txt variant="h1" header style={{ color: colors.onSign }}>{isolate(user.name)}</Txt>
+      <Txt variant="label" style={[styles.figure, { color: colors.onSignSoft }]}>{ltr(user.phone)}</Txt>
+      {user.role === 'admin' && <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c[user.role]}</Txt>}
     </View>
-    {profile && <Ionicons name="swap-horizontal-outline" size={iconSize.lg} color={palette.olive} />}
   </Row>;
+  const customer = profile?.mode !== 'shop' && user.role === 'customer';
+  const sign = [styles.idSign, { backgroundColor: colors.sign }, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
   return <Screen>
     <Header title={c.account} />
-    <View style={{ marginBottom: 12 }}>
+    <View style={[styles.idPlate, shadow]}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
-        onPress={openProfiles}>{identity}</Press> : identity}
+        onPress={openProfiles} style={sign}>
+        {identity}
+        <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>
+          <Txt variant="label" style={{ flex: 1, color: colors.onSign }}>{isolate(mode)}</Txt>
+          <Ionicons name="swap-horizontal" size={iconSize.md} color={colors.onSign} />
+          <Txt variant="label" style={{ color: colors.onSign }}>{c.profileSwitch}</Txt>
+        </Row>
+      </Press> : <View style={sign}>{identity}</View>}
+      {facts.length > 0 && <Row gap={0} style={styles.idFacts}>
+        {facts.map((fact, i) => <View key={fact} style={[styles.idFact, i > 0 && (rtl ? styles.idFactRtl : styles.idFactLtr)]}><StarText variant="label">{fact}</StarText></View>)}
+      </Row>}
+      {customer && <View style={{ paddingVertical: space[2] }}>
+        <WalletRow />
+        <PlanCard disclosure />
+        <InviteRow />
+      </View>}
     </View>
     <ListGroup bare>
       <ListRow icon="create-outline" label={c.editProfile} onPress={() => router.push('/profile')} />
@@ -649,11 +723,6 @@ export function AccountScreen() {
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </ListGroup>
-    {profile?.mode !== 'shop' && user.role === 'customer' && <ListGroup bare>
-      <PlanCard disclosure />
-      <WalletRow />
-      <InviteRow />
-    </ListGroup>}
     <ListGroup bare>
       {user.role === 'customer'
         ? <ListRow icon="shield-checkmark-outline" label={c.promoSafe} tone="muted" onPress={() => router.push({ pathname: '/help', params: { topic: 'code' } })} />
@@ -669,6 +738,9 @@ export function AccountScreen() {
     <ListGroup bare>
       {/* Signing out is undone by signing in, so it is neutral; deleting the account cannot be undone, so it carries the danger tone. */}
       <ListRow icon="log-out-outline" label={c.logout} tone="muted" action onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setDeleteError(err(e))); }, c.logout, c.no)} />
+    </ListGroup>
+    {/* Apart from everything else, and last: the one row here that cannot be undone. */}
+    <ListGroup bare>
       {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
         : <View style={{ padding: 16, gap: 8 }}>
           <Txt>{c.deleteReauth}</Txt>
@@ -686,9 +758,24 @@ export function AccountScreen() {
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   helpLinkTarget: { minHeight: 44, justifyContent: 'center' },
-  link: { color: palette.olive, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
+  link: { color: palette.forest, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
   stop: { alignItems: 'stretch', gap: 10, minHeight: 48 },
   rail: { width: 16, alignItems: 'center', paddingTop: 6 },
   spine: { flex: 1, width: 3, backgroundColor: palette.forest, marginTop: 2, marginBottom: -4 },
   etaHero: { fontVariant: ['tabular-nums'] },
+  figure: { fontVariant: ['tabular-nums'] },
+  idPlate: { backgroundColor: palette.card, borderRadius: radius.xl, marginBottom: space[4] },
+  idSign: { borderRadius: radius.xl, padding: space[4], gap: space[3] },
+  idTile: { width: 56, height: 56, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  idMode: { minHeight: sizes.touchMin, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space[2] },
+  idFacts: { flexWrap: 'wrap', paddingVertical: space[2] },
+  factRow: { minHeight: sizes.row, paddingHorizontal: space[4], paddingVertical: space[2] },
+  factIcon: { width: space[8], height: space[8], alignItems: 'center', justifyContent: 'center' },
+  idFact: { flexGrow: 1, minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[3] },
+  idFactLtr: { borderLeftWidth: 1, borderLeftColor: palette.hair },
+  idFactRtl: { borderRightWidth: 1, borderRightColor: palette.hair },
+  livePlate: { backgroundColor: palette.card, borderRadius: radius.lg, borderWidth: 1.5, borderColor: 'transparent', paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] },
+  liveRail: { width: 16, alignItems: 'center' },
+  liveSpine: { position: 'absolute', width: 3, backgroundColor: palette.forest },
+  liveFoot: { flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] },
 }));

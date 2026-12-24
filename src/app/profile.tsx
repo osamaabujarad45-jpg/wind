@@ -1,6 +1,6 @@
 // Edit profile: display name (POST /api/me). The phone card proves control with a code and changes the number only with the current password.
 import { cloneElement, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, apiSessionRevision } from '../api';
 import { announce } from '../announcements';
@@ -12,10 +12,10 @@ import { codeInput } from '../phone/flow';
 import { useSession, type Me } from '../session';
 import { Avatar, Button, ErrorText, Field, FilterChips, fill, haptic, Header, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
-import { face } from '../theme';
+import { face, radius, space } from '../theme';
 
 export default function Profile() {
-  const { palette } = useTheme();
+  const { palette, shadow } = useTheme();
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const { date } = useFormat();
@@ -61,7 +61,7 @@ export default function Profile() {
     } finally { setSavingOffer(false); }
   }
 
-  const section = { borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 16 };
+  const section = [{ backgroundColor: palette.card, borderRadius: radius.lg, padding: space[4], marginBottom: space[3] }, shadow];
   return <PhoneCard key={user.id} layout={(phoneContent, phoneAction, phoneEditing) =>
     <EmailCard key={user.id} layout={(emailContent, emailAction, emailEditing) => {
       const saveName = <Button title={c.save} icon="checkmark-outline" onPress={save} loading={busy} />;
@@ -71,19 +71,19 @@ export default function Profile() {
       return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Screen>
             <Header title={c.profile} back />
-            <Row gap={12} style={{ paddingVertical: 12 }}>
-              <Avatar name={name.trim() || user.name} size={48} />
+            <Row gap={space[3]} style={{ alignItems: 'flex-end', marginBottom: space[2] }}>
+              <View style={{ marginBottom: space[3] }}><Avatar name={name.trim() || user.name} size={50} /></View>
               <View style={{ flex: 1 }}>
                 <Field label={c.name} value={name} onChangeText={next => { setName(next); setSaved(false); }} placeholder={c.nameHint} autoComplete="name" disabled={busy}
                   onSubmitEditing={changed ? save : undefined} />
-                {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption">
-                  {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}
-                </Txt>}
               </View>
             </Row>
+            {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption" style={{ marginBottom: space[3] }}>
+              {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}
+            </Txt>}
             <ErrorText>{error}</ErrorText>
-            {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 10 }}>{c.nameSaved}</Txt>}
-            {changed && inline(saveName)}
+            {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: space[3] }}>{c.nameSaved}</Txt>}
+            {changed && <View style={{ marginBottom: space[4] }}>{inline(saveName)}</View>}
             <View style={section}>{phoneContent(inline(phoneAction))}</View>
             <View style={section}>{emailContent(inline(emailAction))}</View>
             {me.rideOfferSeconds !== undefined && <View style={section}>
@@ -92,7 +92,7 @@ export default function Profile() {
                 items={(['20', '30', '40'] as const).map(key => ({ key, label: fill(c.dispatchOfferSeconds, { n: key }) }))}
                 value={String(me.rideOfferSeconds) as '20' | '30' | '40'} onChange={seconds => { void saveOffer(seconds); }} />
             </View>}
-            <Row style={{ ...section, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', paddingHorizontal: space[4], paddingVertical: space[2] }}>
               <Txt variant="caption">{c.memberSince}</Txt>
               <Txt variant="caption">{date(user.createdAt)}</Txt>
             </Row>

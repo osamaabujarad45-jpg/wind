@@ -126,7 +126,7 @@ export function ProfileDock() {
 
   return <View style={[StyleSheet.absoluteFill, { zIndex: 20 }]} pointerEvents={leaving ? 'none' : 'auto'} accessibilityViewIsModal={!leaving}>
     {shown && !turning && <>
-      <Moving.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(18,14,10,0.62)' }, !reduced && { animationName: appear, animationDuration: '180ms' }]}>
+      <Moving.View style={[StyleSheet.absoluteFill, { backgroundColor: palette.shade }, !reduced && { animationName: appear, animationDuration: '180ms' }]}>
         <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={c.close} style={{ flex: 1 }} />
       </Moving.View>
       <View pointerEvents="box-none" style={[styles.place, { bottom: Math.max(space[4], height - (anchor || height) + space[2]) }]}>
@@ -154,7 +154,7 @@ export function ProfileDock() {
                         <Txt variant="title" numberOfLines={2} style={under && { color: colors.onAction }}>{isolate(entry.name)}</Txt>
                         {!!entry.state && <Txt variant="caption" numberOfLines={2} style={under && { color: colors.onAction }}>{entry.state}</Txt>}
                       </View>
-                      {current ? <Ionicons name="checkmark-circle" size={24} color={under ? colors.onAction : palette.olive} />
+                      {current ? <Ionicons name="checkmark-circle" size={24} color={under ? colors.onAction : palette.forest} />
                         : entry.to ? <Ionicons name="add" size={24} color={under ? colors.onAction : palette.secondary} /> : null}
                     </Press>
                   </Moving.View>
