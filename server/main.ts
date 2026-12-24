@@ -5188,7 +5188,7 @@ route('POST', '/api/location', async ({ user, body, req }) => {
 // request waits here and returns as soon as the driver's next fix is stored, so the marker moves within network
 // latency of the upload instead of up to a poll interval later. Held under the clients' 20 s request timeout.
 // ponytail: in-process waiters, one API process; several instances need shared pub/sub (e.g. Redis) here.
-const LIVE_HOLD = 12_000, LIVE_WATCHERS = 20, LIVE_TOTAL = 200; // per order, and in total: a link must not pin sockets
+const LIVE_HOLD = 12_000, LIVE_WATCHERS = 20, LIVE_TOTAL = 1_000; // per order, and in total (half of maxConnections): a link must not pin sockets
 type LiveWaiter = { wake: () => void; stateAware: boolean };
 const fixWaiters = new Map<number, Set<LiveWaiter>>(); // keyed by order id: a reassignment wakes the same watchers
 let liveTotal = 0;

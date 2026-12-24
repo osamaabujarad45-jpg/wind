@@ -373,19 +373,29 @@ export class SqlitePushOutbox {
     );
   }
 
+  /** One commit for the claimed batch, not one for each phone: a commit waits for the disk, and a job alert rings up to 100
+   * captains. Every delivery has answered by now (they give up after 10 s, well inside the lease). */
+  private async settleBatch(rows: SqliteOutboxRow[], outcomes: DeliveryOutcome[], now: number): Promise<void> {
+    const { db } = this.deps;
+    await db.scope(async () => {
+      await db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const [index, row] of rows.entries()) await this.settleRow(row, outcomes[index]!, Math.max(now, Date.now()));
+        await db.exec('COMMIT');
+      } catch (error) { await db.exec('ROLLBACK'); throw error; }
+    });
+  }
+
   /** Drain all currently due batches (respecting `now` override for deterministic testing). */
   async drainBatch(now = Date.now(), maxBatches = 16): Promise<number> {
     let processed = 0;
     for (let batch = 0; batch < maxBatches; batch++) {
       const claimed = await this.claimBatch(8, now);
       if (!claimed.length) break;
-      await Promise.all(claimed.map(row => this.deps.db.scope(async () => {
+      const outcomes = await Promise.all(claimed.map(row => this.deps.db.scope(async (): Promise<DeliveryOutcome> => {
         const currentNow = Math.max(now, Date.now());
         const invalid = await this.freshnessReason(row, currentNow);
-        if (invalid) {
-          await this.settleRow(row, { state: 'obsolete', reason: invalid }, currentNow);
-          return;
-        }
+        if (invalid) return { state: 'obsolete', reason: invalid };
         const remainingSeconds = Math.max(1, Math.ceil((row.expires_at - currentNow) / 1000));
         const urgent = isUrgentPushKind(row.kind);
         let outcome: DeliveryOutcome;
@@ -401,8 +411,9 @@ export class SqlitePushOutbox {
         } catch {
           outcome = { state: 'retry', reason: 'delivery_error' };
         }
-        await this.settleRow(row, outcome, Math.max(currentNow, Date.now()));
+        return outcome;
       })));
+      await this.settleBatch(claimed, outcomes, now);
       processed += claimed.length;
     }
     return processed;

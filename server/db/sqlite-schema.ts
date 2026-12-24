@@ -767,4 +767,19 @@ try {
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
+// Money and dashboard reads, measured at 60,000 orders (docs/performance-2026-12.md). SQLite answers on the event loop, so a
+// scan here stops every other request: without the first index one look at the dashboard held the API for over three seconds.
+// The next three carry every column their totals add up, so a captain's balance or earnings never read the order rows. The last
+// two are the children of a session: without them each session that ends reads every phone's push address.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`CREATE INDEX IF NOT EXISTS shop_ledger_order ON shop_ledger(order_id);
+    CREATE INDEX IF NOT EXISTS orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents);
+    CREATE INDEX IF NOT EXISTS orders_status_money ON orders(status, service, price, commission, discount);
+    CREATE INDEX IF NOT EXISTS orders_settled ON orders(status, COALESCE(completed_at, updated_at));
+    CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(auth_session_hash);
+    CREATE INDEX IF NOT EXISTS native_push_tokens_session ON native_push_tokens(auth_session_hash);`);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
+
 }
