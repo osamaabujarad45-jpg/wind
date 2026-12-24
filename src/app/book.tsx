@@ -1283,7 +1283,7 @@ function BookForm() {
             <View style={{ flexDirection: row, alignItems: 'center', height: pin.address + (mapFailed ? pin.slot : 0) }}>
               <ScrollView style={{ flex: 1, height: Math.round(pin.address) }} keyboardShouldPersistTaps="handled">
                 <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: pin.address }]}
-                  accessibilityLabel={aloud(mapFailed ? c.pinUnavailable : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
+                  accessibilityLabel={aloud(mapFailed ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinUnavailable}` : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
                     : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinLine, pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
                   {mapFailed ? <Txt variant="label">{c.pinUnavailable}</Txt>
                     : locating || pinMoving || !mapReady ? <>

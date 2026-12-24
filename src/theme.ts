@@ -168,7 +168,7 @@ export const sheetDepth = {
 // ---------- scales ----------
 export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 8: 32, 12: 48 } as const;
 export const radius = { sm: 8, md: 12, lg: 16, xl: 20, pill: 999 } as const;
-export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64, sheetPeek: 176, pinPanel: 196, adminRail: 248, contentMax: 640 } as const;
+export const sizes = { touchMin: 48, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64, sheetPeek: 176, pinPanel: 196, adminRail: 248, contentMax: 640 } as const;
 
 /** The type roles `Txt variant=…` draws (src/ui.tsx `useTextVariants`; tests/design-tokens.test.mjs keeps the two equal).
  *  Line height is at least 1.7x the size (the dots under a final ي sit half an em below the baseline). */

@@ -47,7 +47,7 @@ const motion = runInNewContext(`(() => { const palette = ${JSON.stringify(palett
   const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)}; const themeMotion = ${JSON.stringify(themeMotion)};
   const cubicBezier = () => 'ease'; const EASE_OUT = cubicBezier(...themeMotion.ease);
   return (${literal(ui, 'themedStyles(palette => css.create(')}); })()`);
-const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)};
+const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)};
   return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
 const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const radius = ${JSON.stringify(radius)}; const sizes = ${JSON.stringify(sizes)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
   return (${literal(book, 'StyleSheet.create(')}); })()`, native);
@@ -91,7 +91,7 @@ for (const [name, source] of [['IconButton', iconButton], ['Choices', choices], 
 assert.match(choices, /label\?: string/, 'a choice group takes an optional name');
 assert.match(choices, /accessibilityRole="radiogroup"/);
 assert.match(choices, /accessibilityLabel=\{aloud\(label\)\}/, 'the name reaches the screen reader as the group name');
-for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
+for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<(?:Picture)?Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
 assert.match(chips, /label\?: string/, 'chip groups accept a translated name');
 assert.match(chips, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(label\)\}/);
 // The "Tomorrow" chip must select the next Hebron date, even on a 23- or 25-hour day.

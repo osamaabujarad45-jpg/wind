@@ -256,9 +256,9 @@ assert.ok(routeNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)')
 assert.ok(mapSheetSource.includes('!focused || !open || !expandable') && mapSheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'MapSheet collapses on Android hardware Back only while focused');
 assert.ok(shopSource.includes('disabled={!merchantOpen || !available}') && shopSource.includes('canIncrease={merchantOpen && available}') && shopSource.includes('c.shopNowUnavailable'), 'shop items respect item.available on Add and QtyControl increases while allowing decrease/removal');
 assert.ok(supportSource.includes("for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });") && !supportSource.includes('borderRadius: 14'), 'support queues every incoming staff reply in order and uses token radius');
-assert.ok(bookSource.includes('contentContainerStyle={{ gap: space[2] }}') && pinSheetSource.includes('contentContainerStyle={{ gap: 8 }}'),
-  'pin controls use 8dp spacing and preserve 48dp hit areas when height is constrained');
-assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
+assert.ok(/<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\}[^\n]*\n\s*<ControlStrip>/.test(pinSheetSource),
+  'pin controls are one strip of 48dp keys that scrolls when height is constrained');
+assert.ok(pinSheetSource.includes("<IconButton icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet keeps locate, and says when it is locating');
 const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
 
@@ -486,10 +486,8 @@ assert.ok(
   !bookSource.includes('styles.skeleton'),
   'book.tsx: both pin-step address lines use the kit Skeleton',
 );
-assert.match(bookSource, /pinTopCard: \{ flex: 1, alignItems: 'center', gap: space\[2\], backgroundColor: palette\.card, borderRadius: radius\.xl/, 'pin top card radius on tokens');
-assert.match(bookSource, /pinUnavailableCard: \{ gap: space\[3\], padding: space\[4\], borderRadius: radius\.lg/, 'pin unavailable card on tokens');
-assert.ok(bookSource.includes('shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }]}>'),
-  'pin locate stack mirrors the reading edge and stays inside the rail above the action dock');
+assert.ok(bookSource.includes('<ControlStrip across') && pinSheetSource.includes('<ControlStrip across'), 'both full-screen pins close from the same joined top strip');
+assert.ok(bookSource.includes('pinPanel({') && pinSheetSource.includes('pinPanel({'), 'both full-screen pins keep one panel height, from src/pin-layout.ts');
 assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
 assert.ok(sizes.control >= 48 && sizes.touchMin >= 44, 'the token touch floors stay at 48 / 44');
 

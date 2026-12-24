@@ -248,19 +248,18 @@ function load(file, modules, extra = {}) {
   assert.match(book, /const describe = \(point: Point, signal\?: AbortSignal\) => reversePlace\(point, language, signal\);/);
 }
 
-// 6. Full-screen PinSheet (Uber-style): the map mounts at once with no bottom slide covering it; address floats at top and Confirm floats at bottom.
+// 6. Full-screen PinSheet (Uber-style): the map mounts at once with no bottom slide covering it; one panel of a fixed height holds the address and Confirm.
 {
   const sheet = read('../src/pin-sheet.tsx');
   assert.doesNotMatch(sheet, /mapHeight/, 'the map is not delayed until a layout pass');
-  assert.doesNotMatch(sheet, /styles\.panel\b|borderTopLeftRadius/, 'no opaque bottom slide covers the full-screen map');
   assert.match(sheet, /<PinMap fill height=\{height\}/);
-  assert.match(sheet, /const pinFloat = Math\.round\(PIN_SHEET_FLOAT \+ PIN_SHEET_FLOAT_GROWTH \* \(scale - 1\)\) \+ \(safe\?\.bottom \?\? 0\);/, 'one fixed floating bottom clearance from text size only');
+  assert.match(sheet, /const panel = pinPanel\(\{ scale, width, height, bottom: safe\?\.bottom \?\? 0, labels: \[c\.confirmPin\] \}\), pinFloat = panel\.height;/, 'the panel keeps one height, from the text size and the window only');
   assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat, left: safe\?\.left, right: safe\?\.right \}\}/, 'the pin sits at the centre of the free area');
   assert.match(sheet, /reversePlace\(point, language, request\.signal\)/, 'what is under the pin is named, abortably');
   assert.match(sheet, /return \(\) => \{ request\.abort\(\); clearTimeout\(timer\); \};/, 'a new drag or closing aborts the request');
   assert.match(sheet, /const label = settled && answer\?\.key === spot \? answer\.hit : null;/, 'a moved pin never shows the last spot’s name');
   assert.match(sheet, /c\.pinZoomIn[\s\S]*c\.pinZoomOut/, 'zoom controls');
-  assert.match(sheet, /dragging && styles\.hidden/, 'floating controls and Confirm recede while dragging');
+  assert.match(sheet, /dragging && styles\.hidden/, 'the control strip recedes while dragging');
 }
 
 // 6b. P-Place: the reverse answer belongs to the tapped place only, and is aborted when another place is tapped or the sheet closes.
@@ -575,11 +574,18 @@ function hostHarness() {
   assert.deepEqual(plain(math.pinFrame({ top: 80, bottom: 240 })), { position: 'absolute', top: 0, bottom: 160, left: 0, right: 0 });
   assert.deepEqual(plain(math.pinFrame({ top: 60, bottom: 0, left: 340 })), { position: 'absolute', top: 60, bottom: 0, left: 340, right: 0 }, 'a side panel shifts it sideways');
   const sheet = read('../src/pin-sheet.tsx');
-  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: Math\.round\(PIN_SHEET_ADDRESS \* scale\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
-    'the address scrolls in a fixed-height floating top pill while Confirm floats at the bottom');
-  assert.match(sheet, /style=\{\[styles\.controls, end, \{ bottom: pinFloat \+ 4 \}, dragging && styles\.hidden\]\}/, 'floating controls stay above the confirm action');
-  assert.match(sheet, /<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\} contentContainerStyle=\{\{ gap: 8 \}\}>/, 'controls stay in a scrollable rail when text or the viewport grows');
-  assert.match(sheet, /\{zoomable && <IconButton compact icon="add"[\s\S]*\{zoomable && <IconButton compact icon="remove"/);
+  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: panel\.address \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?<Button title=\{c\.confirmPin\}/,
+    'the address scrolls in its fixed place while Confirm keeps its own');
+  const { pinPanel } = await import('../src/pin-layout.ts');
+  for (const scale of [1, 1.3, 1.6, 2]) for (const [width, height] of [[320, 568], [360, 640], [390, 844], [844, 390], [768, 1024]]) {
+    const p = pinPanel({ scale, width, height, bottom: 24, labels: ['Confirm this place'] });
+    assert.ok(p.confirm >= 52 && p.slot >= 44, 'Confirm and the postcode row keep a full touch height');
+    assert.ok(p.height >= p.confirm + 24, `Confirm fits in the panel (${width}x${height} at ${scale})`);
+    assert.ok(p.height <= height * 0.62, `the map keeps the rest (${width}x${height} at ${scale}: ${p.height})`);
+  }
+  assert.match(sheet, /style=\{\[styles\.controls, end, \{ bottom: pinFloat \+ space\[1\] \}, dragging && styles\.hidden\]\}/, 'the strip stands on the panel');
+  assert.match(sheet, /<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\}[^\n]*\n\s*<ControlStrip>/, 'the strip scrolls when text or the viewport leaves less room');
+  assert.match(sheet, /\{zoomable && <IconButton icon="add"[\s\S]*\{zoomable && <IconButton icon="remove"/);
   assert.match(sheet, /\[title, label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s title and coordinates are spoken');
   assert.match(read('../src/route-map.native.tsx'), /export const usePinZoom = \(\) => false;/, 'iOS (Apple or Google) has no zoom buttons');
   for (const file of ['route-map.tsx', 'route-map.android.tsx']) assert.match(read(`../src/${file}`), /usePinZoom = \(\) => useMapRenderer\('(web|android)'\) === 'maplibre'/);

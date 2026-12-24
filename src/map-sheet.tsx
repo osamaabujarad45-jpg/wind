@@ -198,7 +198,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          <View onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
+          {/* The drawn grip takes 28 of the layout, so the closed summary answers a tap as well: everything on it that is
+              not a control of its own opens the sheet, and controls inside keep their touch because they answer first. */}
+          <View onStartShouldSetResponder={() => expandable && !open} onResponderRelease={() => onOpenChange(true)}
+            onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}

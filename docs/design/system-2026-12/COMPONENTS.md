@@ -7,7 +7,7 @@ Boards: **Foundations**, **Components** (page "System"). New components live in 
 Everything else is unchanged. Add:
 
 ```ts
-export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
+export const sizes = { touchMin: 48, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
   sheetPeek: 176, pinPanel: 188, adminRail: 248, contentMax: 640 } as const;      // controlLg, rowTall, pinPanel are new
 export const sheet = { peekMax: 0.45, full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, dim: 'rgba(14,31,25,0.18)' } as const;
 export const motion = {

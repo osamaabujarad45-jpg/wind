@@ -5,6 +5,7 @@ import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
 import * as mapSheetGeometry from '../src/map-sheet-geometry.ts';
 
+const GRIP = 28; // what the grip takes of the layout (src/theme.ts sheet.grip.area)
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
@@ -131,6 +132,14 @@ check('48dp grip is layout space, not hitSlop over service headers', () => {
   assert.equal(peeks.at(-1), 0, 'a landscape sheet reserves horizontal, not bottom, map space');
   grip.props.onPress();
   assert.equal(opened, true, 'the real target still expands the sheet');
+  // The grip reaches down behind the header, which lies over it: a tap there lands on the header, so the header has to open the sheet too.
+  opened = false;
+  const summary = children(children(find(tree, node => node.type === 'Animated.View'))[0])[1];
+  assert.equal(summary.props.onStartShouldSetResponder(), true, 'the closed summary answers a tap');
+  summary.props.onResponderRelease();
+  assert.equal(opened, true, 'and opens the sheet');
+  tree = view.render(view.exports.MapSheet, { ...props, open: true });
+  assert.equal(children(children(find(tree, node => node.type === 'Animated.View'))[0])[1].props.onStartShouldSetResponder(), false, 'an open sheet leaves its header alone');
 });
 
 check('Arabic landscape sheet is on the reading end and expanded body remains usable', () => {
@@ -190,30 +199,30 @@ check('DOT-R5: portrait scrollHeader sheet holds collapsed peek when snapped ope
   const view = renderer('map-sheet.tsx', false, { width: 390, height: 580 });
   const peeks = [];
   const baseProps = { header: 'summary', children: 'body', scrollHeader: true, onOpenChange() {}, onPeek: value => peeks.push(value) };
-  // Closed mount at portrait 390x580: header measures 234px -> peek = 48 + 234 = 282
+  // Closed mount at portrait 390x580: header measures 234px -> peek = 28 (the grip's layout) + 234 = 262
   let tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
   let room = find(tree, node => node.type === 'View' && flatten(node.props.style).justifyContent === 'flex-end');
   let sheet = find(tree, node => node.type === 'Animated.View');
   layout(room, 580); layout(children(children(sheet)[0])[1], 234);
   tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
-  assert.equal(peeks.at(-1), 282, 'collapsed portrait sheet reports its true peek');
+  assert.equal(peeks.at(-1), 262, 'collapsed portrait sheet reports its true peek');
 
   // Snapped open: scrollHeader shrinks headerLimit (0.65 -> 0.36) so header re-measures smaller (160px).
-  // MapSheet must hold the collapsed 282px peek while open instead of emitting a bogus 208px inset.
+  // MapSheet must hold the collapsed 262px peek while open instead of emitting a bogus 188px inset.
   const countBeforeOpen = peeks.length;
   tree = view.render(view.exports.MapSheet, { ...baseProps, open: true });
   sheet = find(tree, node => node.type === 'Animated.View');
   layout(children(children(sheet)[0])[1], 160);
   tree = view.render(view.exports.MapSheet, { ...baseProps, open: true });
   assert.equal(peeks.length, countBeforeOpen, 'expanding a portrait sheet must not emit a bogus smaller peek inset');
-  assert.equal(peeks.at(-1), 282);
+  assert.equal(peeks.at(-1), 262);
 
-  // Snapped closed: header returns to 234px and reports 282px cleanly.
+  // Snapped closed: header returns to 234px and reports 262px cleanly.
   tree = view.render(view.exports.MapSheet, { ...baseProps, open: false });
   sheet = find(tree, node => node.type === 'Animated.View');
   layout(children(children(sheet)[0])[1], 234);
   view.render(view.exports.MapSheet, { ...baseProps, open: false });
-  assert.equal(peeks.at(-1), 282, 'collapsing restores the collapsed peek inset');
+  assert.equal(peeks.at(-1), 262, 'collapsing restores the collapsed peek inset');
 });
 
 const sheetParts = {
@@ -243,17 +252,17 @@ check('DOT-R5: rotating an open side sheet to portrait reports portrait sizes as
   tree = view.render(view.exports.MapSheet, props);
   layout(header(tree), 160);
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 160 + 70, 'a portrait size that grows after the rotation still reaches the map');
+  assert.equal(peeks.at(-1), GRIP + 160 + 70, 'a portrait size that grows after the rotation still reaches the map');
 
   const count = peeks.length;
   layout(header(tree), 100); // an ordinary open-sheet remeasure smaller
   tree = view.render(view.exports.MapSheet, props);
   assert.equal(peeks.length, count, 'a smaller open footprint is held (no bogus smaller inset)');
   tree = view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), 48 + 100 + 70, 'collapsing reports again at once');
+  assert.equal(peeks.at(-1), GRIP + 100 + 70, 'collapsing reports again at once');
   layout(header(tree), 150); // the closed header then lays out under its larger limit
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), 48 + 150 + 70, 'and the closed layout corrects it to the exact collapsed footprint');
+  assert.equal(peeks.at(-1), GRIP + 150 + 70, 'and the closed layout corrects it to the exact collapsed footprint');
 });
 
 check('DOT-R5: keyboard and footer changes while open are held, and collapse reports the exact footprint', () => {
@@ -264,7 +273,7 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   let tree = view.render(view.exports.MapSheet, props);
   layout(room(tree), 640); layout(header(tree), 200); layout(footer(tree), 70);
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 200 + 70);
+  assert.equal(peeks.at(-1), GRIP + 200 + 70);
   const count = peeks.length;
   tree = view.render(view.exports.MapSheet, { ...props, open: true });
   layout(header(tree), 140); // opened: the scrollHeader limit shrinks
@@ -280,7 +289,7 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   tree = view.render(view.exports.MapSheet, { ...props, open: false });
   layout(header(tree), 200);
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), 48 + 200 + 70, 'collapse reports the exact collapsed footprint');
+  assert.equal(peeks.at(-1), GRIP + 200 + 70, 'collapse reports the exact collapsed footprint');
 });
 
 check('DOT-R5: a portrait size smaller than the stale landscape one keeps the larger inset until collapse', () => {
@@ -294,12 +303,12 @@ check('DOT-R5: a portrait size smaller than the stale landscape one keeps the la
   tree = view.render(view.exports.MapSheet, props);
   Object.assign(dims, { width: 390, height: 580 });
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 150 + 70);
+  assert.equal(peeks.at(-1), GRIP + 150 + 70);
   layout(header(tree), 110); // wider in portrait, so shorter
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 150 + 70, 'held: a larger inset frames the map higher but never hides it behind the sheet');
+  assert.equal(peeks.at(-1), GRIP + 150 + 70, 'held: a larger inset frames the map higher but never hides it behind the sheet');
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), 48 + 110 + 70, 'collapsing reports the exact portrait footprint');
+  assert.equal(peeks.at(-1), GRIP + 110 + 70, 'collapsing reports the exact portrait footprint');
 });
 
 check('DOT-R5: a sheet that mounts open still reports a footer measured after its header', () => {
@@ -310,10 +319,10 @@ check('DOT-R5: a sheet that mounts open still reports a footer measured after it
   let tree = view.render(view.exports.MapSheet, props);
   layout(header(tree), 120);
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 120, 'the header alone reports first');
+  assert.equal(peeks.at(-1), GRIP + 120, 'the header alone reports first');
   layout(footer(tree), 80);
   view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), 48 + 120 + 80, 'the footer measured later still reaches the map');
+  assert.equal(peeks.at(-1), GRIP + 120 + 80, 'the footer measured later still reaches the map');
 });
 
 check('an open portrait sheet dims the map behind it, a tap there collapses it, and the sheet has a 1px rim', () => {
@@ -374,7 +383,7 @@ check('web visual-viewport shrink keeps window-dimension bottom-sheet classifica
   headerWrap.props.onLayout({ nativeEvent: { layout: { height: 100 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 80 } } });
   tree = closedView.render(closedView.exports.MapSheet, closedProps);
-  const expectedPeek = 48 + 100 + 80;
+  const expectedPeek = GRIP + 100 + 80;
   const closedAnim = find(tree, node => node.type === 'Animated.View');
   const translateY = flatten(closedAnim.props.style).transform[0].translateY.value;
   assert.equal(translateY, Math.round(500 * 0.92) - expectedPeek, 'closed snap uses bottom-sheet travel, not side-sheet 0');

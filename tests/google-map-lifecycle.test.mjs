@@ -71,6 +71,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './map-aerial': { useAerialMode: () => ({ aerial: false, toggle() {}, fallback() {} }) }, './postcode-line': { PostcodeLine: 'PostcodeLine' }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
+    './pin-layout': require('../src/pin-layout.ts'), './wind-kit': { ControlStrip: 'ControlStrip' },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },

@@ -38,7 +38,7 @@ export function FactRow({ icon, children, color, tone, strong }: { icon: IconNam
 export function Stars({ value, variant = 'caption' }: { value: number; variant?: 'caption' | 'label' | 'title' }) {
   const { palette } = useTheme();
   const { row } = useCopy();
-  return <View accessible accessibilityLabel={`★ ${value}`} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+  return <View accessible accessibilityLabel={aloud(`★ ${value}`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
     <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={palette.clay} />
     <Txt variant={variant} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{String(value)}</Txt>
   </View>;
