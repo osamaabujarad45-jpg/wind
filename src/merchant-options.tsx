@@ -1,6 +1,7 @@
 // The options a shop gives an item (a size, an extra topping): one name per option in the shop's own language, and what it
 // adds to the price. The customer meets them in src/shop-item-sheet.tsx.
-import { useWindowDimensions, View } from 'react-native';
+import { useTextScale } from './use-text-scale';
+import { View } from 'react-native';
 import { optionExtra, renameDraft, type GroupDraft, type OptionDraft } from './merchant-input';
 import { MAX_VARIANT_GROUPS, MAX_VARIANT_OPTIONS } from './shop-variants';
 import { space } from './theme';
@@ -14,7 +15,7 @@ const newOption = (): OptionDraft => ({ id: newId(), nameAr: '', nameEn: '', ext
 export function OptionGroupsEditor({ value, onChange, disabled }: { value: GroupDraft[]; onChange: (next: GroupDraft[]) => void; disabled: boolean }) {
   const { palette } = useTheme();
   const { c, language, row } = useCopy();
-  const stacked = useWindowDimensions().fontScale > wrapAbove; // side by side, the price field is too narrow for large text
+  const stacked = useTextScale() > wrapAbove; // side by side, the price field is too narrow for large text
   const nameOf = (x: { nameAr: string; nameEn: string }) => language === 'ar' ? x.nameAr : x.nameEn;
   const setGroup = (id: string, change: (g: GroupDraft) => GroupDraft) => onChange(value.map(g => g.id === id ? change(g) : g));
   const setOption = (groupId: string, id: string, change: (o: OptionDraft) => OptionDraft) =>

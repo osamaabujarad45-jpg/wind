@@ -58,9 +58,10 @@ export function PriceSign({ label, amount, loading, children }: { label: string;
   const { colors } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
+  const large = useTextScale() > wrapAbove; // the label keeps a line of its own, instead of breaking beside the price
   return <SignPanel style={styles.sign}>
-    <View accessibilityLiveRegion="polite" style={[styles.signPrice, { flexDirection: row }]}>
-      <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, flexBasis: 110, color: colors.onSign }}>{label}</Txt>
+    <View accessibilityLiveRegion="polite" style={[styles.signPrice, large ? { flexDirection: 'column', alignItems: 'stretch' } : { flexDirection: row }]}>
+      <Txt variant="label" style={[!large && { flex: 1, minWidth: 110 }, { color: colors.onSign }]}>{label}</Txt>
       {loading ? <Skeleton width={96} height={36} style={{ backgroundColor: colors.signDeep }} />
         : <Txt variant="display" header style={[styles.amount, { color: colors.onSign }]}>{amount}</Txt>}
     </View>

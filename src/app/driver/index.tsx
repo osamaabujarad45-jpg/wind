@@ -639,7 +639,7 @@ export default function Jobs() {
         {!idleOffline && jobs?.filter(order => order.id !== selected?.id).map(order => <Plate key={order.id}><View testID={`captain-job-choice-${order.id}`} style={styles.offer}>
           <Press onPress={() => select(order)} accessibilityLabel={`${c[order.service]}, ${tripTitle(order, language, rtl)}, ${c.earnLabel} ${earn(order)}`} style={styles.offerRow}>
             <Row gap={space[3]} style={{ flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-              <Row gap={space[3]} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 150 * textScale, alignItems: 'stretch' }}>
+              <Row gap={space[3]} style={{ flex: 1, minWidth: Math.min(150 * textScale, 230), alignItems: 'stretch' }}>
                 <View style={styles.offerRail}><StopMark size={14} /><View style={styles.offerSpine} /><StopMark end size={16} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   {tripEnds(order, language).map((place, i) => <Txt key={i} variant="title" numberOfLines={2}>{place}</Txt>)}

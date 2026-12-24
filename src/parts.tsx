@@ -134,7 +134,7 @@ export function EtaLine({ eta, toPickup, slow, km, now, hero = false, sign = fal
   const less = slow ? null : etaBucket(hi); // a checkpoint delay has no upper bound to promise; callers already drop stale/hidden ETAs
   const head = here ? toPickup ? c.arrivingPickup : c.arrivingDropoff
     : less ? fill(toPickup ? c.etaLessPickup : c.etaLessDropoff, { n: less })
-    : fill(toPickup ? slow ? c.etaToPickupSlow : c.etaToPickup : slow ? c.etaToDropoffSlow : c.etaToDropoff, { lo, hi });
+    : fill(toPickup ? slow ? c.etaToPickupSlow : c.etaToPickup : slow ? c.etaToDropoffSlow : c.etaToDropoff, { lo: `${lo}\u2060`, hi: `\u2060${hi}` }); // word joiners: 22–31 stays on one line
   // Arriving: no distance (a road route from a rounded origin still reads 0.2 km at the pin). "By" rounds up a minute.
   const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(', ');
   // polite: a screen reader hears a new estimate when it changes, without interrupting
@@ -268,7 +268,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
         </View>
         <Row gap={space[2]} style={styles.liveFoot}>
           {mark}
-          <Txt variant="micro" style={{ flexGrow: 1, flexShrink: 1 }}>{service}</Txt>
+          <Txt variant="micro" style={{ flex: 1, minWidth: 72 }}>{service}</Txt>
           <Txt variant="micro">{ltr(orderCode(order.id))}</Txt>
           <Txt variant="micro" style={{ flexShrink: 1 }}>{when}</Txt>
         </Row>
@@ -276,7 +276,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
     }
     return <Press accessibilityLabel={label} onPress={open} style={{ paddingVertical: space[3], minHeight: sizes.rowTall }}>
       <Row gap={space[3]} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <Row gap={space[3]} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 190, alignItems: 'flex-start' }}>
+        <Row gap={space[3]} style={{ flex: 1, minWidth: 190, alignItems: 'flex-start' }}>
           <View style={{ height: 26, justifyContent: 'center' }}>{mark}</View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Txt variant="label">{route}</Txt>

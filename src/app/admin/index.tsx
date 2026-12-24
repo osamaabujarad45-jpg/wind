@@ -138,13 +138,13 @@ export default function Dashboard() {
 
   return <Screen onRefresh={reloadAll}>
     <Header title={c.dashboard} />
-    <ErrorText>{error && err(error)}</ErrorText>
+    <ErrorText>{data && error && err(error)}</ErrorText>
     {(intake.data || intakeLoadError) && <View style={{ marginBottom: space[2] }}>
       {intake.data?.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
         text={intake.data.reason ? `${c.intakePausedBanner} · ${isolate(intake.data.reason)}` : c.intakePausedBanner} />}
       {intakeLoadError && <AdminLine>
         <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
+          <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
           <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadIntake(); }} />
         </Row>
       </AdminLine>}
@@ -152,7 +152,7 @@ export default function Dashboard() {
       {intake.data && <SignPanel style={{ gap: space[1], marginBottom: space[2] }}>
         {!intake.data.paused && <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.intakeOpenLabel}</Txt>}
         <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
-          <Txt variant="h1" style={{ flexGrow: 1, flexShrink: 1, color: colors.onSign, fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
+          <Txt variant="h1" style={{ flexGrow: 1, flexShrink: 0, color: colors.onSign, fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
           {canToggleIntake && <Button
             title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
             variant="soft"
@@ -180,14 +180,14 @@ export default function Dashboard() {
     </View>}
     {(!!outbox.data?.items.length || !!outboxLoadError) && <AdminLine>
       {outboxLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: outbox.data?.items.length ? space[2] : 0 }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(outboxLoadError)}</ErrorText></View>
+        <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(outboxLoadError)}</ErrorText></View>
         <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadOutbox(); }} />
       </Row>}
       {!!outbox.data?.items.length && <>
         <Banner icon="notifications-off-outline" tone="attention" text={fill(c.outboxReviewCount, { n: outbox.data.items.length })} />
         <ErrorText>{outboxError}</ErrorText>
         {outbox.data.items.map(item => <Row key={item.id} style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', paddingVertical: space[1] }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          <View style={{ flex: 1, minWidth: 140 }}>
             {item.orderId > 0
               ? <ReviewLink href={`/order/${item.orderId}`} label={`${orderCode(item.orderId)} · ${item.kind}`}>{ltr(orderCode(item.orderId))}{` · ${ltr(item.kind)}`}</ReviewLink>
               : <Txt variant="label">{ltr(item.kind)}</Txt>}
@@ -198,7 +198,7 @@ export default function Dashboard() {
         </Row>)}
       </>}
     </AdminLine>}
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
       {data.backupStale && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
         <Banner icon="cloud-offline-outline" tone="problem" text={`${c.backupStaleTitle} · ${c.backupStaleBody}`} />
       </View>}

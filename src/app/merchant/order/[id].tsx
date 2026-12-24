@@ -67,7 +67,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const inFlightFor = useRef<string | null>(null);
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
-  if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
+  if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
   const liveIds = new Set(live.map(l => l.id));
@@ -156,7 +156,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
     {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
       <Txt variant="label">{c.merchantQuestion}</Txt>
       {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
-        <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 180, minWidth: 0 }}>
+        <View style={{ flex: 1, minWidth: 180 }}>
           <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
         </View>
         <Button title={c.merchantRemoveQuestion} label={`${c.merchantRemoveQuestion}: ${name(line)}`} size="sm" variant="ghost" disabled={!!busy}
@@ -257,7 +257,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
       {requestOpen && <SignPanel style={{ gap: space[1], paddingVertical: space[3] }}>
         <Txt variant="label" style={{ color: colors.onSignSoft }}>{`${step} · ${c.merchantAcceptLeft}`}</Txt>
         <Row gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <Txt variant="display" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, flexGrow: 1, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
+          <Txt variant="display" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
           {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="soft" size="sm" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>

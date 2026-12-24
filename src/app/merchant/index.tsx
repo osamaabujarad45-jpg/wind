@@ -72,7 +72,7 @@ export default function MerchantHome() {
   useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, serverNow())).map(order => order.id), arrived =>
     localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
-  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} /> : <SkeletonList rows={4} />}</Screen>;
+  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} error={mine.error} /> : <SkeletonList rows={4} />}</Screen>;
   if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
@@ -178,7 +178,7 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
   return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label}
     style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1] }}>
     <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-      <Txt variant="title" style={{ flexGrow: 1, fontVariant: ['tabular-nums'] }}>{code}</Txt>
+      <Txt variant="title" style={{ flexGrow: 1, flexShrink: 0, fontVariant: ['tabular-nums'] }}>{code}</Txt>
       {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
     </Row>
     <Txt variant="caption">{lines}</Txt>

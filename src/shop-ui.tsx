@@ -393,7 +393,7 @@ function ShopEditor({ order, onReload }: { order: Order; onReload: () => Promise
     {lines && order.shop!.lines.filter(l => !l.removed).map(l => {
       const name = lineName(l, language);
       return <Row key={l.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 4 }}>
-        <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}</Txt>
+        <Txt variant="title" style={{ flex: 1, minWidth: 112 }}>{isolate(name)}</Txt>
         <QtyControl item={l} qtyMilli={draftQty(order, draft, l.id)} name={name} locked={busy} onChange={q => { if (canAct() && draftRef.current.basketRevision === order.shop?.basketRevision) setInput(setDraftQty(order, draftRef.current, l.id, q)); }} />
       </Row>;
     })}

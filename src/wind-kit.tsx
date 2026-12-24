@@ -1,7 +1,8 @@
 // Wind 5, "the sign": the shared pieces the screens are built from (docs/design/SYSTEM.md). Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
+import { useTextScale } from './use-text-scale';
 import { Children, Fragment, useEffect, useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
 import { brandInk, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
@@ -91,7 +92,7 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
   const [focused, setFocused] = useState<Line | null>(null);
   const reduced = useReducedMotion();
   // Large text: tiles take the width their words need and wrap, instead of squeezing three labels into thirds.
-  const large = useWindowDimensions().fontScale > wrapAbove, flat = compact || large;
+  const large = useTextScale() > wrapAbove, flat = compact || large;
   // Browser text enlargement can leave fontScale at 1. Let flex layout measure each object and word together before
   // deciding how many equal tiles fit on the row.
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
@@ -161,7 +162,7 @@ export function OptionRow({ service, icon, art, title, subtitle, price, selected
   const { palette, colors, lines } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const line = service ? lineOf[service] : null;
   const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.

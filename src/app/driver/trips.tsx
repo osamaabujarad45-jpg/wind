@@ -21,8 +21,8 @@ export default function Trips() {
     : data?.length === 0 ? <Button title={c.jobs} onPress={() => router.navigate('/driver')} /> : undefined;
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter>{footer}</BoundedFooter>}>
     <Header title={c.trips} />
-    <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : data.length === 0
+    <ErrorText>{data && error && err(error)}</ErrorText>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : data.length === 0
       ? <View style={styles.heading}><Txt variant="h1" header>{c.noTrips}</Txt><Txt>{c.noTripsDesc}</Txt></View>
       : <>
         {next && <View style={styles.next}><CaptainNextStop orders={active} /></View>}

@@ -79,8 +79,8 @@ export default function Earnings() {
 
   return <Screen onRefresh={() => Promise.all([reload(), cash.reload()])} footer={footer}>
     <Header title={c.earnings} />
-    <ErrorText>{error && err(error)}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={3} decorative /></View>) : (() => {
+    <ErrorText>{data && error && err(error)}</ErrorText>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={3} decorative /></View>) : (() => {
       const periods: { key: PeriodKey; label: string }[] = [
         { key: 'today', label: c.today },
         { key: 'week', label: c.week },
@@ -126,7 +126,7 @@ export default function Earnings() {
     <View style={styles.section}>
       <Txt variant="h2" header style={styles.heading}>{c.cashSettlement}</Txt>
       {/* A failed first load says what went wrong under the heading: a lone Retry would not. */}
-      {!balance ? (cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />) : <>
+      {!balance ? (cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />) : <>
         {remaining !== undefined && remaining <= 0 && <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push('/help')} /></View>}
         <Plate style={styles.plate}>
           <LedgerLine strong label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} detail={c.earningsTipsNote} />
@@ -195,7 +195,7 @@ function LedgerLine({ label, amount, detail, status, strong, children }: { label
   const styles = useStyles();
   return <PlateRow pad style={styles.line}>
     <Row gap={space[2]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: strong ? 'center' : 'flex-start' }}>
-      <Txt variant={strong ? 'title' : 'label'} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{label}</Txt>
+      <Txt variant={strong ? 'title' : 'label'} style={{ flex: 1, minWidth: 110 }}>{label}</Txt>
       <Txt variant={strong ? 'h1' : 'title'} style={styles.amount}>{amount}</Txt>
     </Row>
     {!!detail && <Txt variant="caption">{detail}</Txt>}

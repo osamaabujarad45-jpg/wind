@@ -1,8 +1,9 @@
 // Shop delivery: the shops a customer can order from (SRS DLV-01). Shops are found by looking: a kind by its picture, a shop by its
 // cover, an item by its photo. A closed shop stays listed, says "Closed" in words with today's hours, and can still be opened to
 // browse; placing an order is refused until it opens (ONE-13 applies to the whole line).
+import { useTextScale } from '../../use-text-scale';
 import { useDeferredValue, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { Art } from '../../art';
@@ -28,7 +29,7 @@ type FoundItem = MerchantItem & { merchantId: number; merchantName: string };
 function ShopCard({ shop, onPress }: { shop: Merchant; onPress: () => void }) {
   const { palette, shadow } = useTheme();
   const { c, language, money } = useCopy();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const kind = kindOf(shop), title = language === 'ar' ? kind.nameAr : kind.nameEn;
   const hours = todayHours(shop, c, listSep(language)), town = isCity(shop.city) ? city(shop.city)[language] : '';
   const fee = fill(c.shopDeliveryFee, { r: money(shop.deliveryFeeAgorot / 100) }), least = fill(c.shopMinimum, { r: money(shop.minOrderAgorot / 100) }), prep = fill(c.shopPrepTime, { n: shop.prepMinutes });
@@ -48,7 +49,7 @@ function ShopCard({ shop, onPress }: { shop: Merchant; onPress: () => void }) {
   </Press>;
   return <Press onPress={onPress} accessibilityLabel={label} style={[styles.card, { backgroundColor: palette.card }, shadow]}>
     <Row gap={space[3]} style={[styles.sign, large && { flexWrap: 'wrap' }]}>
-      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+      <View style={{ flex: 1, minWidth: 140 }}>
         <Txt variant="h1">{isolate(shop.name)}</Txt>
         <Txt variant="caption">{[title, town].filter(Boolean).join(' · ')}</Txt>
       </View>

@@ -44,7 +44,7 @@ export default function MerchantCatalogue() {
   const outOfStockCount = (allItems?.length ?? 0) - inStockCount;
   const noMatches = !!allItems?.length && filtered.length === 0;
   useAnnouncement(focused && !editing && noMatches ? c.merchantNoMatchingItems : '');
-  if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} />{error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />}</Screen>;
+  if (!data) return <Screen><Header title={c.merchantCatalogue} back={back} />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   function toggle(item: MerchantItem) {
     return once(async () => {
       setBusy(item.id);

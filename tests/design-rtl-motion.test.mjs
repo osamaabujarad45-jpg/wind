@@ -395,7 +395,7 @@ assert.ok(
   merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
   merchantCatalogueSource.includes('minHeight: sizes.rowTall') &&
   merchantCatalogueSource.includes('space[2]') &&
-  merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
+  merchantCatalogueSource.includes('<Loading failed onRetry={reload} error={error} />'),
   'merchant/catalogue.tsx adopts SkeletonList, tall rows for its pictures, space tokens, and error retry',
 );
 assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
@@ -403,7 +403,7 @@ for (const [name, source] of [
   ['merchant/shop.tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/shop.tsx'), 'utf8')],
   ['merchant/order/[id].tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/order/[id].tsx'), 'utf8')],
 ]) {
-  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
+  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} error={error} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
 }
 for (const [name, source, needle] of [
   ['admin/index.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/index.tsx'), 'utf8'), '<SkeletonCard /><SkeletonList rows={3} decorative />'],
@@ -462,7 +462,7 @@ assert.ok(
 );
 assert.ok(
   earningsSource.includes('<Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push(\'/help\')} />') &&
-  earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
+  earningsSource.includes('cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
 assert.match(earningsSource, /periodBar: \{ borderRadius: radius\.md, padding: space\[1\] \}/, 'earnings period bar on tokens');

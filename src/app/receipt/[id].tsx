@@ -36,10 +36,10 @@ export default function Receipt() {
   if (!order || !me) {
     const signedOut = !me || error === 'unauthorized' || error === 'session_changed';
     const terminal = error === 'not_found' || error === 'forbidden';
-    return <Screen><Header title={c.receipt} back /><ErrorText>{error && err(error)}</ErrorText>
+    return <Screen><Header title={c.receipt} back /><ErrorText>{error && (signedOut || terminal) ? err(error) : undefined}</ErrorText>
       {signedOut ? <Button title={c.signIn} icon="log-in-outline" onPress={() => router.replace('/auth')} />
         : terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        : error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}
+        : error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}
     </Screen>;
   }
 

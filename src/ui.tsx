@@ -447,7 +447,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   const stackTrailing = !!trailing && fontScale > wrapAbove;
   const tone = {
     // `soft` (the second choice) is an outline: its pale fill read as disabled, and several together looked equal.
@@ -515,14 +515,16 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
   const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
-  return <View style={[styles.choices, { flexDirection: row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
+  // Large text: three answers side by side break their words, so they stand one under the other.
+  const large = useTextScale() > wrapAbove, stacks = large && !tabs && items.length === 3;
+  return <View style={[styles.choices, { flexDirection: stacks ? 'column' : row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
     accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}>
     {items.map(item => {
       const on = item.key === value, off = !!disabled || !!item.disabled;
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={aloud(item.label)} accessibilityState={{ checked: on, disabled: off }} disabled={off} aria-checked={on}
         onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
-        style={[webNoOutline, wraps ? { flexGrow: 1, flexBasis: '30%' } : { flex: 1 }]}>
+        style={[webNoOutline, stacks ? null : wraps ? { flexGrow: 1, flexBasis: large ? '45%' : '30%' } : { flex: 1 }]}>
         <Animated.View style={[!still && !underline && choiceMotion.transition,
           underline ? [styles.underlineChoice, on && { borderBottomColor: palette.forest }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
@@ -719,12 +721,17 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
 }
 
 export function ErrorText({ children }: { children?: string }) {
+  const { palette } = useTheme();
+  const { row, align } = useCopy();
   const styles = useStyles();
   const reduced = useReducedMotion();
   useEffect(() => { if (children && Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(children)); }, [children]);
   if (!children) return null;
   return <Animated.View entering={reduced ? undefined : FadeInDown.duration(themeMotion.choice)}>
-    <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(children)} style={styles.error}>{children}</Text>
+    <View style={[styles.errorBox, { flexDirection: row }]}>
+      <Ionicons name="alert-circle" size={iconSize.md} color={palette.error} style={styles.errorMark} />
+      <Text maxFontSizeMultiplier={maxScale} accessibilityRole="alert" accessibilityLabel={aloud(children)} style={[styles.error, { textAlign: align }]}>{children}</Text>
+    </View>
   </Animated.View>;
 }
 
@@ -859,7 +866,14 @@ export function Empty({ icon, title, body, action }: { icon: IconName; title: st
 export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?: () => void; error?: unknown }) {
   const { palette } = useTheme();
   const { c, err } = useCopy();
-  if (failed && onRetry) return <View style={{ paddingVertical: 16, gap: 8 }}>{!!error && <ErrorText>{err(error)}</ErrorText>}<Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
+  if (failed && onRetry) return <View style={{ marginVertical: space[2], padding: space[4], gap: space[3], borderRadius: radius.lg, backgroundColor: palette.card }}>
+    {/* Nothing arrived: what happened and the way back, on one plate. A red box is for something the person must correct. */}
+    {!!error && <Row gap={space[3]}>
+      <Ionicons name={error === 'network' || errorCode(error) === 'network' ? 'cloud-offline-outline' : 'alert-circle-outline'} size={iconSize.xl} color={palette.secondary} />
+      <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant="title">{err(error)}</Txt></View>
+    </Row>}
+    <Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} />
+  </View>;
   return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.forest} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
 }
 
@@ -1052,7 +1066,9 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   inputDisabled: { borderColor: palette.dash, backgroundColor: palette.muted }, // a locked field must not look typeable (A53 walk, 18 Nov)
   fieldError: { flex: 1, color: palette.error, fontSize: 14, lineHeight: 24, fontFamily: face.semibold },
   input: { fontFamily: face.regular, flex: 1, minWidth: 0, width: '100%', minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
-  error: { color: palette.error, backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, fontSize: 14, lineHeight: 24, fontFamily: face.semibold, marginBottom: space[3], overflow: 'hidden', textAlign: 'center' },
+  errorBox: { gap: space[2], alignItems: 'flex-start', backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, marginBottom: space[3] },
+  errorMark: { marginTop: 3 },
+  error: { flex: 1, color: palette.error, fontSize: 14, lineHeight: 24, fontFamily: face.semibold },
   badge: { alignItems: 'center', gap: 6, paddingVertical: 2, paddingHorizontal: space[2], borderRadius: radius.sm, alignSelf: 'flex-start', maxWidth: '100%' },
   badgeQuiet: { paddingHorizontal: 0 },
   badgeText: { fontSize: 13, lineHeight: 23, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it

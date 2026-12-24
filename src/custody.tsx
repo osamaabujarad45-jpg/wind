@@ -25,7 +25,7 @@ function Steps({ orderId }: { orderId: number }) {
   const { c } = useCopy();
   const { time } = useFormat();
   const { data, error, reload } = useApi<{ steps: Step[] }>(`/orders/${orderId}/custody`);
-  if (!data) return <Loading failed={!!error} onRetry={reload} />;
+  if (!data) return <Loading failed={!!error} onRetry={reload} error={error} />;
   const words = c as Record<string, string | undefined>;
   return <View style={{ gap: 10 }}>
     {data.steps.map((s, i) => {

@@ -1,7 +1,8 @@
 // One shop's catalogue (DLV-01): its cover, its facts, its sections kept in reach, and every item with a picture. Weighed items say
 // "estimate" and step by 250 g; counted ones by one. Adding from a second shop asks before the cart is cleared (DLV-02).
+import { useTextScale } from '../../use-text-scale';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
@@ -49,7 +50,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
 }: CatalogueItemRowProps) {
   const { palette, colors } = useTheme();
   const { rtl } = useCopy();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const choices = !!item.variantGroups?.length;
   const onAdd = useCallback(() => choices ? onOpen(item) : onChange(item, 1000), [choices, onOpen, onChange, item]);
   const onQtyChange = useCallback((q: number) => onChange(item, q), [onChange, item]);
@@ -88,7 +89,7 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
 
 export default function ShopStore() {
   const { palette } = useTheme();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const { id, destinationOrder, item: opened } = useLocalSearchParams<{ id: string; destinationOrder?: string; item?: string }>();
   const { c, err, language, money } = useCopy();
   const { me } = useSession();

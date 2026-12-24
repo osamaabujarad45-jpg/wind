@@ -1,7 +1,8 @@
 // The shop line's shared pieces: a shop's cover, an item's photo, the rail of shop kinds, what a shop costs and takes. A photo the shop took always wins; until there
 // is one, drawn goods of its kind stand in for it, so no shop and no item is ever a blank row.
+import { useTextScale } from './use-text-scale';
 import { useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { API_URL } from './api';
 import { Art, type ArtName } from './art';
 import { aloud, isolate, ltr, type Merchant, type MerchantItem } from './model';
@@ -29,7 +30,7 @@ export function MediaPhoto({ photo, style, label }: { photo: string; style?: Sty
 export function ShopFacts({ shop }: { shop: Pick<Merchant, 'prepMinutes' | 'deliveryFeeAgorot' | 'minOrderAgorot'> }) {
   const { palette } = useTheme();
   const { c, money, row } = useCopy();
-  const stacked = useWindowDimensions().fontScale > wrapAbove; // large text: one figure a line, its name beside it
+  const stacked = useTextScale() > wrapAbove; // large text: one figure a line, its name beside it
   const facts = [
     { name: c.shopFactPrep, figure: fill(c.minutesShort, { m: shop.prepMinutes }), spoken: fill(c.shopPrepTime, { n: shop.prepMinutes }) },
     { name: c.shopFactDelivery, figure: money(shop.deliveryFeeAgorot / 100), spoken: fill(c.shopDeliveryFee, { r: money(shop.deliveryFeeAgorot / 100) }) },

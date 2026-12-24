@@ -57,8 +57,8 @@ export default function AdminOrders() {
       extraData={{ columns, language }}
       keyExtractor={order => String(order.id)}
       renderItem={({ item: order }) => <DispatchRow order={order} columns={columns} />}
-      ListHeaderComponent={<View>{header}<ErrorText>{error && err(error)}</ErrorText></View>}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="receipt-outline" title={c.noOrdersFilter} />}
+      ListHeaderComponent={<View>{header}<ErrorText>{data && error && err(error)}</ErrorText></View>}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="receipt-outline" title={c.noOrdersFilter} />}
       ListFooterComponent={data?.length ? <MoreOrders more={more} /> : null}
       refreshControl={refreshControl}
       style={screenScrollStyle}
@@ -171,8 +171,8 @@ function Incidents({ header }: { header: ReactElement }) {
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
         </>}
     </AdminLine>}
-    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
-    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="shield-checkmark-outline" title={c.noIncidents} />}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (data && error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="shield-checkmark-outline" title={c.noIncidents} />}
     refreshControl={refreshControl}
     style={screenScrollStyle}
     contentContainerStyle={screenContentStyle}
@@ -245,8 +245,8 @@ function Disputes({ header }: { header: ReactElement }) {
           </View>
         </>}
     </AdminLine>}
-    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
-    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="flag-outline" title={c.noDisputes} />}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (data && error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="flag-outline" title={c.noDisputes} />}
     refreshControl={refreshControl}
     style={screenScrollStyle}
     contentContainerStyle={screenContentStyle}

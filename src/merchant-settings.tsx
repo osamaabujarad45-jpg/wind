@@ -213,7 +213,7 @@ export function useMerchantStatement(enabled: boolean) {
 
 export function MerchantStatement({ data, error, reload }: ReturnType<typeof useMerchantStatement>) {
   const { c, money, err } = useCopy();
-  if (!data) return <Loading failed={!!error} onRetry={reload} />;
+  if (!data) return <Loading failed={!!error} onRetry={reload} error={error} />;
   return <>
     <Plate><PlateRow pad>
       <Row gap={12}>

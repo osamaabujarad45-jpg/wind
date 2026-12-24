@@ -71,7 +71,7 @@ export default function Roads() {
   const header = <View>
     <Header title={c.roads} back />
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.roadsIntro}</Txt>
-    <ErrorText>{failure || (error && err(error))}</ErrorText>
+    <ErrorText>{failure || (data && error && err(error))}</ErrorText>
     {!!data?.length && activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
       <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
         items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
@@ -79,7 +79,7 @@ export default function Roads() {
     {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4] }}>
       <Txt variant="label" header style={{ marginBottom: space[2] }}>{c.roadCorridors}</Txt>
       {!!corridors.error && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: space[2] }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
+        <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
         <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadCorridors(); }} />
       </Row>}
       <Plate>{visibleCorridors.map(item => {
@@ -89,7 +89,7 @@ export default function Roads() {
         return <View key={item.key} accessible accessibilityLabel={aloud([routeLabel, stateLabel, delayLabel].filter(Boolean).join(' · '))}
           style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[2] }}>
           <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
-            <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{routeLabel}</Txt>
+            <Txt variant="label" style={{ flex: 1, minWidth: 140 }}>{routeLabel}</Txt>
             <Row gap={space[2]} style={{ alignItems: 'center' }}>
               {!!delayLabel && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'], color: tones[roadTone[item.state]].fg }}>{delayLabel}</Txt>}
               <Badge label={stateLabel} tone={tones[roadTone[item.state]]} />
@@ -154,7 +154,7 @@ export default function Roads() {
           onPress={() => confirm(fill(c.roadRemoveConfirm, { name: isolate(road.name) }), () => send(`rm${road.id}`, `/admin/roads/${road.id}/remove`, {}, c.roadRemoved), c.roadRemove, c.no)} />}
       </Card>}
       ListHeaderComponent={header}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />}
       ListFooterComponent={adminFooter}
       refreshControl={refreshControl}
       style={screenScrollStyle}

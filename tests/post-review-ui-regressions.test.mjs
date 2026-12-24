@@ -219,7 +219,7 @@ assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRe
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
 assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');
 assert.match(ui, /ring && focusRing\(colors\.focus\)/, 'the ring uses the system focus colour, not a service hue');
-assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
+assert.match(ui, /\{!!error && <Row[\s\S]{0,420}\{err\(error\)\}<\/Txt><\/View>\s*<\/Row>\}\s*<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
 // 18. Pulling to refresh the captain's earnings reloads the cash settlement too; reaching the cash limit is announced.
 const earnings = read('../src/app/driver/earnings.tsx');

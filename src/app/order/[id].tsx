@@ -86,7 +86,7 @@ export default function OrderScreen() {
 
 function OrderDetail({ me }: { me: Me | null }) {
   const { palette, colors, stateLook } = useTheme();
-  const largeText = useTextScale() > wrapAbove;
+  const textScale = useTextScale(), largeText = textScale > wrapAbove;
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
@@ -195,7 +195,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width } = useWindowDimensions();
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
@@ -298,7 +298,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) {
     const terminal = error === 'not_found' || error === 'forbidden';
-    return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} /> : error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
+    return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{terminal && error ? err(error) : undefined}</ErrorText>{terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} /> : error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
   }
 
   const role = me.user.role;
@@ -1141,10 +1141,12 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>
     </>}
   </>;
+  // The metres to the turn are never cut: where the buttons leave too little beside them, they go under the buttons.
+  const turnBelow = largeText || width - 208 < 110 * textScale;
   // clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map
   const turn = maneuver && <>
     <Txt variant="h2" clamp={1} style={{ color: colors.onSign }}>{maneuverDistance(maneuver.metres, c)}</Txt>
-    <Txt variant="label" clamp={largeText ? 2 : 3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>
+    <Txt variant="label" clamp={turnBelow ? 2 : 3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
@@ -1160,11 +1162,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         <Row gap={space[3]}>
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
           <Ionicons name={maneuverIcon(maneuver.step)} size={36} color={palette.clay} />
-          <View style={{ flex: 1 }}>{!largeText && turn}</View>
+          <View style={{ flex: 1 }}>{!turnBelow && turn}</View>
           {safetyButton}
         </Row>
-        {/* Large text: the distance and the road take the width under the buttons instead of a tall narrow column between them. */}
-        {largeText && turn}
+        {/* Large text or a narrow phone: the distance and the road take the width under the buttons instead of a tall narrow column between them. */}
+        {turnBelow && turn}
       </View> : <ControlStrip across>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={styles.topPill}>
@@ -1513,6 +1515,7 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
 function NextStop({ label, place, note, person, dropoff, eta, km }: { label: string; place: string; note?: string; person?: string; dropoff: boolean; eta?: string; km?: string }) {
   const { palette } = useTheme();
   const { rtl } = useCopy();
+  const large = useTextScale() > wrapAbove; // the town keeps the whole line; the minutes go under it
   const who = person ? `${label} · ${isolate(person)}` : label;
   return <Row gap={12} style={{ alignItems: 'flex-start' }}>
     <View style={{ paddingTop: 3 }}><StopMark end={dropoff} size={20} hole={palette.paper} /></View>
@@ -1520,8 +1523,9 @@ function NextStop({ label, place, note, person, dropoff, eta, km }: { label: str
       <Txt variant="caption">{who}</Txt>
       <Txt variant="h1">{place}</Txt>
       {!!note && <Txt variant="label" numberOfLines={2} style={{ color: palette.secondary }}>{isolate(note)}</Txt>}
+      {!!eta && large && <Txt variant="h2" style={{ fontVariant: ['tabular-nums'] }}>{km ? `${eta} · ${km}` : eta}</Txt>}
     </View>
-    {!!eta && <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end', paddingTop: 24 }}>
+    {!!eta && !large && <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end', paddingTop: 24 }}>
       <Txt variant="h2" style={{ fontVariant: ['tabular-nums'] }}>{eta}</Txt>
       {!!km && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{km}</Txt>}
     </View>}
@@ -1623,7 +1627,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
   sectionBody: { paddingHorizontal: space[4], paddingBottom: space[4] },
   code: { alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
-  codeText: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },
+  codeText: { flex: 1, minWidth: 140, gap: 2 },
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },

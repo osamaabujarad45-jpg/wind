@@ -172,7 +172,7 @@ function EmailCard({ layout }: { layout: ContactLayout }) {
       {/* One unit, so the icon never sits alone. minWidth 0: on the web a flex text will not shrink below an unbreakable
           address, which pushed the badge past the field edge. The row wraps, so the badge moves down before the address
           splits mid-word; only an address wider than the field wraps. */}
-      <Row gap={10} style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: '100%' }}>
+      <Row gap={10} style={{ flex: 1, minWidth: 180 }}>
         <Ionicons name={emailVerifiedAt ? 'checkmark-circle' : 'mail-outline'} size={16} color={emailVerifiedAt ? palette.olive : palette.secondary} />
         <Txt variant="title" selectable={!!email} style={{ flexShrink: 1, minWidth: 0 }}>{email ? ltr(email) : c.emailNotAdded}</Txt>
       </Row>

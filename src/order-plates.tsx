@@ -1,6 +1,7 @@
 // The plates an order is read from: grouped rows on one surface, the captain's card with a real number plate, and the tools a
 // captain reaches for while driving. Presentation only; the screens pass the state and the actions.
-import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useTextScale } from './use-text-scale';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, isolate, ltr } from './model';
 import { wrapAbove } from './text-scale';
@@ -110,7 +111,7 @@ export function MoneyRow({ label, amount, detail, strong, color }: { label: stri
   const { palette } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  const stacked = useWindowDimensions().fontScale > wrapAbove;
+  const stacked = useTextScale() > wrapAbove;
   return <View accessible accessibilityLabel={aloud([`${label}: ${amount}`, detail].filter(Boolean).join(', '))}
     style={[styles.money, stacked ? styles.moneyStacked : { flexDirection: row }]}>
     <View style={[styles.moneyLabel, stacked && styles.moneyLabelStacked]}>

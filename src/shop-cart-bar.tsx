@@ -1,5 +1,6 @@
 // The cart while a customer is still choosing: how many things, from which shop or to which page, and what they come to.
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useTextScale } from './use-text-scale';
+import { StyleSheet, View } from 'react-native';
 import { cartGoods, type Cart } from './shop-cart';
 import { radius, sizes, space } from './theme';
 import { useTheme } from './theme-context';
@@ -12,7 +13,7 @@ export const cartCount = (cart: Pick<Cart, 'lines'>) => cart.lines.reduce((n, li
 export function ShopCartBar({ cart, title, onPress }: { cart: Cart; title: string; onPress: () => void }) {
   const { palette } = useTheme();
   const { c, money, row } = useCopy();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const goods = cartGoods(cart), total = money(goods / 100), short = cart.minOrderAgorot - goods;
   return <View style={{ gap: space[2] }}>
     {short > 0 && <Txt variant="caption">{fill(c.shopBelowMinimum, { r: money(short / 100) })}</Txt>}
