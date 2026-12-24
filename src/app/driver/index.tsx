@@ -335,11 +335,11 @@ export default function Jobs() {
     <Button title={SUPPORT_URL.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
       icon={SUPPORT_URL.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} onPress={() => openLink(SUPPORT_URL!)} />
   </BoundedFooter> : undefined}>
-    <View style={styles.approval}>
-      <Ionicons name="shield-checkmark-outline" size={28} color={palette.olive} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
-      <Txt variant="display" header>{c.pendingTitle}</Txt>
-      <Txt>{SUPPORT_URL ? c.pendingDesc : fill(c.pendingCallBack, { phone: ltr(me?.user.phone ?? '') })}</Txt>
-    </View>
+    <SignPanel style={styles.approval}>
+      <Ionicons name="time-outline" size={32} color={palette.clay} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+      <Txt variant="h1" header style={{ color: colors.onSign }}>{c.pendingTitle}</Txt>
+      <Txt style={{ color: colors.onSign }}>{SUPPORT_URL ? c.pendingDesc : fill(c.pendingCallBack, { phone: ltr(me?.user.phone ?? '') })}</Txt>
+    </SignPanel>
     <VerifyEmailNudge />
   </Screen>;
 
@@ -674,7 +674,7 @@ export default function Jobs() {
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
-  approval: { gap: space[3], paddingVertical: space[6] },
+  approval: { gap: space[2], marginVertical: space[5] },
   summary: { paddingBottom: space[3], gap: space[2] },
   // The collapsed sheet reserves the footer after measuring its header. Keep the offline reason above the docked
   // location/availability action on tall tablets where the two are otherwise close to the same baseline.

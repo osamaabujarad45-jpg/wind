@@ -1,8 +1,9 @@
 // Road status: crowd-reported checkpoint conditions (SPEC-road-status.md). Everyone signed in reads it;
 // active drivers and administrators report; administrators choose which checkpoints are listed.
+import { Plate } from '../order-plates';
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { AccessibilityInfo, FlatList, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, FlatList, View } from 'react-native';
 import { api, useApi } from '../api';
 import type { CorridorReliability } from '../corridor-reliability';
 import { cities, city, isServiceCity, isolate, ltr, type CityId, type Point, type Road, aloud } from '../model';
@@ -75,18 +76,18 @@ export default function Roads() {
       <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
         items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
     </View>}
-    {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: space[3] }}>
+    {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4] }}>
       <Txt variant="label" header style={{ marginBottom: space[2] }}>{c.roadCorridors}</Txt>
       {!!corridors.error && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: space[2] }}>
         <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
         <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadCorridors(); }} />
       </Row>}
-      {visibleCorridors.map(item => {
+      <Plate>{visibleCorridors.map(item => {
         const routeLabel = fill(c.routeFromTo, { from: city(item.from)[language], to: city(item.to)[language] });
         const stateLabel = c[`road_${item.state}`];
         const delayLabel = item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
         return <View key={item.key} accessible accessibilityLabel={aloud([routeLabel, stateLabel, delayLabel].filter(Boolean).join(' · '))}
-          style={{ paddingVertical: space[2], borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line }}>
+          style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[2] }}>
           <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
             <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{routeLabel}</Txt>
             <Row gap={space[2]} style={{ alignItems: 'center' }}>
@@ -95,7 +96,7 @@ export default function Roads() {
             </Row>
           </Row>
         </View>;
-      })}
+      })}</Plate>
       {moreCorridors && <Button title={c.showMore} variant="ghost" size="sm" onPress={() => setCorridorsExpanded(true)} />}
     </View>}
   </View>;
@@ -109,7 +110,7 @@ export default function Roads() {
         return <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={item[language]}
           disabled={!!busy || (!on && draft.cities.length >= 3)}
           onPress={() => setDraft(d => ({ ...d, cities: on ? d.cities.filter(x => x !== item.id) : [...d.cities, item.id] }))}
-          style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
+          style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.md, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
           <Txt variant="label" style={{ color: on ? palette.onFill : palette.ink }}>{item[language]}</Txt>
         </Press>;
       })}

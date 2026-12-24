@@ -1,5 +1,6 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
+import { Plate, PlateRow } from './order-plates';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOnce } from './use-once';
 import { AccessibilityInfo, Platform, Pressable, View } from 'react-native';
@@ -286,7 +287,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       <Section title={isolate(s.merchantName)} />
       {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
       {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
-      <ShopLines order={order} />
+      <Plate><PlateRow style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 }}><ShopLines order={order} /></PlateRow></Plate>
       {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor key={`${order.id}:${apiSessionRevision()}`} order={order} onReload={onReload} />}
       {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
         onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
@@ -295,7 +296,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
         <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
         <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={aloud(fill(c.shopStars, { n }))}
           onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
-          <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
+          <Ionicons name="star-outline" size={24} color={palette.forest} /></Pressable>)}</Row>
       </View>}
       {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
       {!change && <ErrorText>{error}</ErrorText>}

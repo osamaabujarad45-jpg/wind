@@ -1368,7 +1368,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
   orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
   messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
 }) {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const styles = useStyles();
   const { c, err, row, rtl } = useCopy();
   const { stamp } = useFormat();
@@ -1447,7 +1447,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
     {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
-        {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}
+        {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}
           accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`)}>
           {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
           <Txt>{isolate(m.body)}</Txt>
@@ -1627,11 +1627,11 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
-  unsent: { backgroundColor: palette.olivePale, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
+  unsent: { backgroundColor: colors.actionSoft, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
   send: { width: 48, height: 48, borderRadius: 24, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
-  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 24, backgroundColor: palette.olivePale },
+  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.actionSoft },
 }));
 
 function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: number; fareCents: number; review: NonNullable<Order['pickupPayReview']>; onDone: () => unknown }) {

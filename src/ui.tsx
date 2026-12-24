@@ -373,9 +373,9 @@ export function Section({ title, action, onAction }: { title: string; action?: s
 export function Card({ children, style, tone = 'card' }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; tone?: 'card' | 'muted' | 'olive' | 'forest' | 'warn' }) {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
-  // warn: something waiting on a person (attention). Clay is not a card tone: it means only the logo pin and the destination.
-  const bg = { card: palette.card, muted: palette.muted, olive: palette.olivePale, forest: palette.forest, warn: palette.warnPale }[tone];
-  return <View style={[styles.card, { backgroundColor: bg }, tone === 'card' && shadow, style]}>{children}</View>;
+  // warn: something waiting on a person (attention): a plate with a warn edge, the same edge its row carries in the order list. Clay is not a card tone: it means only the logo pin and the destination.
+  const bg = { card: palette.card, muted: palette.muted, olive: palette.olivePale, forest: palette.forest, warn: palette.card }[tone];
+  return <View style={[styles.card, { backgroundColor: bg }, tone === 'warn' && { borderWidth: 2, borderColor: palette.warn }, tone === 'card' && shadow, style]}>{children}</View>;
 }
 
 // Staggered entrance for content the user is waiting on. Not for virtualized rows.

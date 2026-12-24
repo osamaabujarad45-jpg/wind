@@ -25,7 +25,7 @@ export default function SupportScreen() {
 }
 
 function SupportThread() {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
   const params = useLocalSearchParams<{ order?: string; draft?: string; topic?: string }>();
@@ -119,8 +119,8 @@ function SupportThread() {
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: space[2] }}>
         {shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
-          alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}>
-          {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}
+          alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}>
+          {m.fromStaff && <Txt variant="micro" style={{ color: palette.forest }}>{c.supportFromWind}</Txt>}
           {m.orderId != null && m.orderId !== thread?.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
           <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
           <Txt variant="micro">{stamp(m.createdAt)}</Txt>

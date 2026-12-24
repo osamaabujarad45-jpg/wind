@@ -1,7 +1,8 @@
 // Help & support: FAQ, contact, privacy. Open to everyone, signed in or not (store requirement).
 // /help?topic=password opens that answer directly (linked from "Forgot password?" on sign-in).
+import { Plate, PlateRow } from '../order-plates';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { Linking, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
@@ -92,10 +93,10 @@ export default function Help() {
     </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>
-    <View style={{ borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, marginBottom: 20 }}>
-      {shown.map((key, i) => {
+    <Plate style={{ marginBottom: 20 }}>
+      {shown.map(key => {
         const expanded = open === key;
-        return <View key={key} style={i < shown.length - 1 && { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+        return <PlateRow key={key} style={{ paddingHorizontal: 16 }}>
           <Press accessibilityState={{ expanded }} accessibilityLabel={c[`q_${key}`]}
             onPress={() => setOpen(expanded ? null : key)}>
             <Row gap={12} style={{ minHeight: 52, paddingVertical: 8 }}>
@@ -106,9 +107,9 @@ export default function Help() {
           {expanded && <View style={{ paddingBottom: 14 }}>
             <Txt>{key === 'password' ? passwordAnswer : c[`a_${key}`]}</Txt>
           </View>}
-        </View>;
+        </PlateRow>;
       })}
-    </View>
+    </Plate>
 
     {!contact && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.noSupportLine}</Txt>}
     <ListGroup bare>
