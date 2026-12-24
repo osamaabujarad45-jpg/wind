@@ -69,6 +69,7 @@ import { doorCash } from './domain/door-cash.ts';
 import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
+import { createLocationJudge } from './domain/location-judge.ts';
 import { registerOpenSearchRoutes, remindOpenSearches, RIDE_SEARCH_MS } from './domain/open-search.ts';
 import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } from './domain/alert-account.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
@@ -5072,6 +5073,7 @@ registerActiveGpsRoutes(route, async ({ user, body, req }) => {
   return { sessionId, generation: generation + (existing?.id === sessionId ? 0 : 1), seq: Number(current!.seq), assignments: authority.assignments };
 });
 
+const judgeLocation = createLocationJudge();
 route('POST', '/api/location', async ({ user, body, req }) => {
   needActive(user);
   need(user, 'driver');
@@ -5120,27 +5122,16 @@ route('POST', '/api/location', async ({ user, body, req }) => {
   // accept, and the marker upsert itself cannot move backward. Older fixes are dropped.
   // Still 2xx: a background task stops on 409, and newer fixes keep coming.
   if (age > 60_000 || fixAt < Number(since) - 15_000) return { ok: true, accepted: false };
-  // A jump no vehicle can make (over 70 m/s, ~250 km/h, beyond both fixes' error) is a GPS outlier (urban multipath,
-  // a network fix): keep the last good one. A more precise fix always wins.
-  // Two yardsticks: the last *plausible* fix (good_*), which the reference follows, and the last displayed fix, which
-  // catches the next real fix after a wild one won on accuracy (that froze the marker kilometres away for minutes).
+  // Impossible jumps and forged places keep the last good fix (location-judge.ts). Two yardsticks: the last *plausible* fix
+  // (good_*), which the reference follows, and the last displayed fix, which catches the next real fix after a bypass.
   const last = (await one('SELECT lat, lng, updated_at, accuracy, good_lat, good_lng, good_at, good_acc FROM driver_locations WHERE driver_id = ?', user.id));
-  const plausible = (ref: { lat: number; lng: number; at: number; accuracy: number | null } | null) => {
-    if (!ref || fixAt <= ref.at) return false;
-    const metres = crowKm({ latitude: ref.lat, longitude: ref.lng }, { latitude: lat, longitude: lng }) * 1000
-      - (accuracy ?? 50) - (ref.accuracy ?? 50);
-    return metres / Math.max(1, (fixAt - ref.at) / 1000) <= 70;
-  };
-  const reference = last ? (last.good_at != null
-    ? { lat: last.good_lat, lng: last.good_lng, at: last.good_at, accuracy: last.good_acc }
-    : { lat: last.lat, lng: last.lng, at: last.updated_at, accuracy: last.accuracy }) : null;
   const displayed = last ? { lat: last.lat, lng: last.lng, at: last.updated_at, accuracy: last.accuracy } : null;
-  const outcome = !last ? 'ok'
-    : plausible(reference) ? 'ok' // plausible: the reference moves on
-    : plausible(displayed) ? 'bypass' // next to the fix on screen: real movement, not a new outlier
-    : (accuracy ?? 50) < (reference?.accuracy ?? 50) ? 'bypass' // a more precise fix always wins
-    : 'reject';
-  if (outcome === 'reject') return { ok: true, accepted: false };
+  const good = last && last.good_at != null ? { lat: last.good_lat, lng: last.good_lng, at: last.good_at, accuracy: last.good_acc } : displayed;
+  const { outcome, reason } = await judgeLocation(user.id, { lat, lng, at: fixAt, accuracy }, displayed && good && { good, displayed }, async () =>
+    (await all(`SELECT pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, user.id))
+      .map(o => ({ from: o.pickup_lat != null ? { latitude: o.pickup_lat, longitude: o.pickup_lng } : city(o.pickup_city),
+        to: o.dropoff_lat != null ? { latitude: o.dropoff_lat, longitude: o.dropoff_lng } : city(o.dropoff_city) })));
+  if (outcome === 'reject') return { ok: true, accepted: false, ...(reason && { reason }) };
   // Only a plausible fix becomes the reference; a wild one may be shown, but it never becomes the yardstick.
   // The accuracy is stored as its effective value (an unreported accuracy is 50 m), so the reference never keeps a
   // stale accuracy from an earlier fix.
