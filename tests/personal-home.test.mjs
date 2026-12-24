@@ -361,7 +361,7 @@ test('Orders hides unavailable filters and keeps orders from disabled services r
 test('Welcome (Wind 4) is one screen: the line, one sentence, the three lines, and Let\'s go completes onboarding immediately', async () => {
   const h = harness({ enabled: ['parcel'] });
   const tree = await h.render('welcome');
-  assert.ok(nodes(tree).some(n => n.type === 'StatusBar' && n.props.style === 'light'), 'dusk hero keeps light status bar icons');
+  assert.ok(nodes(tree).some(n => n.type === 'StatusBar' && n.props.style === 'dark'), 'the pale sky takes dark status bar icons');
   assert.equal(nodes(tree).filter(n => n.type === 'Card').length, 0, 'no card: the sheet is the screen');
   assert.ok(!nodes(tree).some(n => n.props.accessibilityRole === 'radio'));
   // The hero illustration is decoration: screen readers skip it.
