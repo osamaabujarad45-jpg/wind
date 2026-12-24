@@ -10,12 +10,12 @@ One Expo app serves three roles, chosen by the account that signs in:
 
 The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its only npm dependency is `pg`, for the gated PostgreSQL path.
 
-## Current live deployment — 23 December 2026 (web `1.1.20`, APK `1.1.19`)
+## Current live deployment — 24 December 2026 (web `1.1.20`, APK `1.1.19`)
 
 The workspace targets **1.1.20** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://windapp-ps.israelcentral.cloudapp.azure.com`**. The published Android app is `1.1.19` `vc78`; `1.1.20` is being built for this address. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
 - **Scope:** Wind is designed as one app for three lines (ride, send, shop), and all three are on in production (`WIND_ENABLED_SERVICES=parcel,ride,shop`, owner instruction of 23 December 2026, which replaces the parcel-only decision C73). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
-- **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and student-subscription Azure (`4.223.118.16.sslip.io`) endpoints are retired.
+- **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and earlier Azure (`4.223.118.16.sslip.io`, `20.217.202.98.sslip.io`) endpoints are retired.
 - Email codes (Cloudflare Email Service) need a sending domain first. The live-tracking pass of 22 October is recorded in [the QA report](docs/QA-2026-10-21.md) and the [readiness workflow](docs/QA-WORKFLOW-2026-10-21.md).
 
 ## Release reference — 4 October 2026 (historical)

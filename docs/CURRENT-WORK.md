@@ -2,7 +2,7 @@
 
 **24 Dec 2026 · Wind moved to a new Azure server and is live again at `fd539f2c`** (address `https://windapp-ps.israelcentral.cloudapp.azure.com`; record: `docs/operations/deploy.md`).
 - **Why:** Azure stopped the old server on 23 December. Data came back from that morning's backup.
-- **Phones:** Android 1.1.19 switches to the new server by itself on its second launch. Older versions, and Home Screen installs of the old address, must install again.
+- **Phones:** Android 1.1.17, 1.1.18 and 1.1.19 switch to the new server by themselves on their second launch. Older versions, and Home Screen installs of the old address, must install again.
 - **Now live too:** the shop order editor (#370), refund limits (#372), places from a short Google Maps code (#369).
 - **Next:** build, sign, check and publish Android 1.1.20 (`vc79`); `/download/wind.apk` is empty on the new server until then.
 
