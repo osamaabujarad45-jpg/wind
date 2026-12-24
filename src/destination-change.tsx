@@ -5,7 +5,9 @@ import { deadlineSeconds } from './api-clock';
 import { city, isServiceCity, servedCity, serviceCities, type CityId, type DestinationChange, type Order, type Point } from './model';
 import PinSheet from './pin-sheet';
 import { canPin } from './route-map';
-import { Button, Card, ErrorText, Field, FilterChips, fill, Row, Txt, useCopy } from './ui';
+import { PlateRow } from './order-plates';
+import { space } from './theme';
+import { Button, ErrorText, Field, FilterChips, fill, ListRow, Row, Txt, useCopy } from './ui';
 
 type Props = { order: Order; customer: boolean; driver: boolean; now: number; onChange: (order: Order) => void };
 
@@ -55,13 +57,17 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
 
   if ((!customer && !driver) || !['assigned', 'at_pickup', 'in_transit'].includes(order.status)) return null;
   if (!pending && !customer) return null;
-  if (customer && !order.canChangeDestination && !pending) return <Card><Txt variant="title">{c.changeDestination}</Txt>
-    <Txt variant="caption">{c.changeDestinationUnavailable}</Txt></Card>;
+  if (customer && !order.canChangeDestination && !pending) return <PlateRow pad><Txt variant="label">{c.changeDestination}</Txt>
+    <Txt variant="caption">{c.changeDestinationUnavailable}</Txt></PlateRow>;
 
   const edit = () => { setPreview(null); setError(''); };
-  return <Card>
-    <Txt variant="title">{c.changeDestination}</Txt>
-    <Txt variant="caption" style={{ marginTop: 4 }}>{pending ? customer ? c.destinationWaiting : c.destinationDriverRequest : c.changeDestinationIntro}</Txt>
+  // At rest it is one row among the order's others; a proposal waiting on someone stays open.
+  if (!pending && !editing) return <PlateRow><ListRow label={c.changeDestination} icon="location-outline" expanded={false} onPress={() => setEditing(true)} /></PlateRow>;
+  return <PlateRow>
+    {!pending && <ListRow label={c.changeDestination} icon="location-outline" expanded disabled={!!busy} onPress={() => { setEditing(false); edit(); }} />}
+    <View style={{ paddingHorizontal: space[4], paddingTop: pending ? space[3] : 0, paddingBottom: space[4] }}>
+    {pending && <Txt variant="title">{c.changeDestination}</Txt>}
+    <Txt variant="caption">{pending ? customer ? c.destinationWaiting : c.destinationDriverRequest : c.changeDestinationIntro}</Txt>
     {change && <View style={{ gap: 4, marginTop: 10 }} accessibilityLiveRegion="polite">
       <Txt>{city(change.city)[language]} · {change.note}</Txt>
       <Txt variant="title">{fill(c.destinationReview, { old: money(change.oldPrice - change.oldDiscount), next: money(change.price - change.discount) })}</Txt>
@@ -72,7 +78,6 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       {(change.road.slow.length > 0 || change.road.closed.length > 0) && <Txt variant="caption">{fill(c.destinationRoads, { names: [...change.road.slow, ...change.road.closed].join(' · ') })}</Txt>}
       {(expired || stale) && <Txt variant="caption">{stale ? c.err_order_changed : c.destinationExpired}</Txt>}
     </View>}
-    {!pending && customer && !editing && <View style={{ marginTop: 10 }}><Button title={c.changeDestination} variant="outline" onPress={() => setEditing(true)} /></View>}
     {!pending && customer && editing && <View style={{ marginTop: 10, gap: 8 }}>
       <FilterChips items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
         disabled={!!busy} onChange={value => { setSelected(value); setPoint(null); edit(); }} />
@@ -106,5 +111,6 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       else { setSelected(near); setPoint(next); edit(); }
       setPin(false);
     }} />}
-  </Card>;
+    </View>
+  </PlateRow>;
 }
