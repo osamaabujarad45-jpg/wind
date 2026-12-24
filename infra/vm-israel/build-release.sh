@@ -5,7 +5,7 @@
 # Output: /home/agent/releases/wind-<label>.tar.gz plus its .sha256 file. It never touches the workspace's node_modules.
 set -euo pipefail
 WS=${1:?workspace}; LABEL=${2:-candidate}
-API_HOST=${WIND_API_HOST:?public API host name, e.g. 20.217.202.98.sslip.io}
+API_HOST=${WIND_API_HOST:?public API host name, e.g. windapp-ps.israelcentral.cloudapp.azure.com}
 export PATH=/home/agent/node24/bin:$PATH
 OUT=/home/agent/releases; STAGE=$(mktemp -d /tmp/wind-release-XXXXXX)
 mkdir -p "$OUT"
