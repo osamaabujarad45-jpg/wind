@@ -66,13 +66,15 @@ async function mount(options = {}) {
       startBackgroundLocation: async (actor, orderId) => { h.starts.push([actor, orderId]); return h.armed; },
       stopBackgroundLocation: async () => { h.stops++; },
     },
-    './location-delivery': { MIN_GAP: 1000, locationCadence: () => 5000, movingHeading: () => null },
+    './location-delivery': { MIN_GAP: 1000, clockProblem: () => undefined, fixAge: () => 0, locationCadence: () => 5000, movingHeading: () => null },
+    './api-clock': { serverNow: () => Date.now() },
     './driver-location-diagnostics': { driverLocationDiagnostics: () => ({}), sameDiagnostics: () => true },
     './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },
     './background-permission': { requestBackgroundTracking: async () => { h.osPrompts++; return 'granted'; } },
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
     './location-permission-timeout': { boundedPermission: fn => fn() },
+    './keep-screen-on': { keepScreenOn: () => { h.screenHeld = (h.screenHeld ?? 0) + 1; return () => { h.screenHeld--; }; } },
   };
   const sandbox = {
     exports: {}, Promise, Date, Error,
@@ -98,6 +100,22 @@ async function mount(options = {}) {
   await h.settle();
   return h;
 }
+
+test('the screen stays on only while a job is being shared from the open app', async () => {
+  const h = await mount({ state: 'sharing' });
+  await h.tick(3_000);
+  assert.equal(h.screenHeld, 1);
+  await h.tick(3_000); await h.settle();
+  assert.equal(h.screenHeld, 1, 're-renders do not stack holds');
+  await h.appState('background');
+  assert.equal(h.screenHeld, 0);
+  await h.appState('active'); await h.tick(3_000);
+  assert.equal(h.screenHeld, 1);
+  h.unmount();
+  assert.equal(h.screenHeld, 0);
+  assert.ok(!(await mount({ orders: [], state: 'off' })).screenHeld, 'no job, no hold');
+  assert.ok(!(await mount({ background: true, state: 'sharing' })).screenHeld, 'the captain build shares with the screen locked');
+});
 
 test('an active order opens exactly one foreground watcher, and re-renders do not add another', async () => {
   const h = await mount();

@@ -42,6 +42,7 @@ const PAGE = 50;
 const IMPROVEMENT_WINDOW = 30 * 86_400_000;
 const LIST_PAGE = 100;
 const LIST_MAX = 1000;
+const HOUR = 3_600_000, DAY = 24 * HOUR;
 
 /** 0599123456 → 059 ••• 3456: lists never show a whole number (admin.md: full number on the person's page only). */
 export const maskPhone = (phone: unknown) => {
@@ -50,7 +51,7 @@ export const maskPhone = (phone: unknown) => {
 };
 const tagsOf = (value: unknown) => String(value ?? '').split(',').filter(Boolean);
 
-export function registerSupportRoutes(route: Register, deps: Deps): void {
+export function registerSupportRoutes(route: Register, deps: Deps) {
   const { one, all, run, fail } = deps;
 
   const message = (m: Row, viewer: number) => ({ id: m.id, fromStaff: !!m.from_staff, mine: m.sender_id === viewer, body: m.body,
@@ -299,4 +300,33 @@ export function registerSupportRoutes(route: Register, deps: Deps): void {
       : await all("SELECT id, tags FROM support_threads WHERE status = 'open' AND tags <> ''");
     return SUPPORT_TAGS.map(tag => ({ tag, count: rows.filter(r => tagsOf(r.tags).includes(tag)).length }));
   });
+
+  /** A message Wind sends first (a refused application, for one), inside the caller's transaction. It joins the open conversation or
+   *  opens one, so the person can answer it. A question of theirs that still waits for staff keeps waiting. */
+  async function writeToPerson(userId: number, staffId: number, body: string) {
+    if (!await deps.holdPerson(userId)) fail(409, 'person_deleted');
+    const now = Date.now();
+    const open = () => one("SELECT id FROM support_threads WHERE user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1", userId);
+    const thread = await open();
+    if (thread) await run('UPDATE support_threads SET updated_at = ? WHERE id = ?', now, thread.id);
+    else await run("INSERT INTO support_threads (user_id, order_id, status, tags, last_from, created_at, updated_at, waiting_since) VALUES (?, NULL, 'open', '', 'staff', ?, ?, NULL)",
+      userId, now, now);
+    await run('INSERT INTO support_messages (thread_id, sender_id, from_staff, body, created_at) VALUES (?, ?, 1, ?, ?)', (thread ?? await open())!.id, staffId, body, now);
+    await deps.queuePush([userId], 'support_reply', 0, '/support');
+  }
+
+  /** Someone has waited an hour or more for an answer. */
+  const waitingLong = async (now: number) => !!await one(`SELECT 1 AS waiting FROM support_threads WHERE status = 'open' AND last_from = 'user'
+    AND waiting_since BETWEEN ? AND ? LIMIT 1`, now - 3 * DAY, now - HOUR);
+  /** Rings the staff again for messages nobody has answered: at most every three hours, for three days. The caller skips the night. */
+  async function remindWaiting(now: number) {
+    if (!await waitingLong(now)) return false; // no write lock on a quiet sweep
+    return deps.tx(async () => {
+      if (!await waitingLong(now)) return false;
+      try { await deps.limit('support-reminder:system', 1, 3 * HOUR - 60_000); } catch { return false; }
+      await deps.queuePush(await deps.staffIds(), 'attention', 0, '/admin/support');
+      return true;
+    });
+  }
+  return { writeToPerson, remindWaiting };
 }

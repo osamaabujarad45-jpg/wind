@@ -288,13 +288,14 @@ function createSessionHarness({
   let apiClientMod;
   let sharedApi;
   if (useRealApiClient) {
-    const apiClockMod = { noteResponseClock() {}, noteServerDate() {}, serverOffset: () => 0 };
+    const apiClockMod = { noteResponseClock() {}, noteServerDate() {}, restoreServerOffset() {}, serverOffset: () => 0 };
     const apiClientSandbox = {
       module: { exports: {} }, exports: {},
       require: name => {
         if (name === './wire-contracts.ts') return { validateApiResponse() {} };
         if (name === './client-diagnostics.ts') return { clientDiagnostics: { record() {}, clear() {} } };
         if (name === './api-clock.ts') return apiClockMod;
+        if (name === './api-signals.ts') return { noteReached() {}, noteUnreachable() {}, noteModeChanged() {} };
         assert.fail(`missing api-client stub: ${name}`);
       },
       fetch: (...args) => fetchImpl(...args),
@@ -368,6 +369,7 @@ function createSessionHarness({
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: qaProfile ? { phoneTest: qaProfile } : {} } } },
     './api': sharedApi,
     './api-client': apiClientMod,
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
     './chat-outbox': { outboxKey: id => `outbox.${id}` },

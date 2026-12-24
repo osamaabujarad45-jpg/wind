@@ -54,6 +54,7 @@ async function fixture({lang='en',version=8}={}){
  const cp=copy[lang],ownerHooks=hooks(),editorHooks=hooks(),requests=[],timers=new Map();let t=0,epoch=1,success=0,path=detail;
  const api=(path,body)=>{const d=deferred();requests.push({path,body,...d});return d.p};
  const fetcher=compiled('src/api.ts','useApi')({...ownerHooks.api,api,ApiError,errorCode:e=>e.message,terminal:()=>false,nextPollDelayMs:x=>x,
+   subscribeReached:()=>()=>{},lastKnownOrder(){},forgetOrder(){},keepOrders(){},orderPath:/^$/,MAX_OFFLINE_BACKOFF_MS:20_000,
    AppState:{addEventListener:()=>({remove(){}})},serializedPayload:JSON.stringify,setTimeout:f=>{timers.set(++t,f);return t},clearTimeout:n=>timers.delete(n)});
  const owner=()=>ownerHooks.render(()=>fetcher(path,4000));
  const draw=compiled('src/shop-ui.tsx','ShopEditor')({...editorHooks.api,React,...edit,api,ApiError,apiSessionRevision:()=>epoch,

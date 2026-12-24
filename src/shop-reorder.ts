@@ -8,13 +8,13 @@ type ShopAgain = {
   basketTermsVersion?: number;
   lines: { itemId: number; qtyMilli: number; policy: ShopPolicy; byWeight?: boolean }[];
   items?: MerchantItem[];
-  changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null }[];
+  changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null; /** still sold, with choices to make again */ chooseAr?: string; chooseEn?: string }[];
 };
 
 /** One line per changed item for the cart's "what changed" note, or null when nothing changed. */
-export function reorderChanges(again: Pick<ShopAgain, 'changes'>, language: string, unavailable: string, money: (shekels: number) => string) {
+export function reorderChanges(again: Pick<ShopAgain, 'changes'>, language: string, unavailable: string, money: (shekels: number) => string, choose?: (group: string) => string) {
   return again.changes.length
-    ? again.changes.map(change => `${language === 'ar' ? change.nameAr : change.nameEn}: ${change.kind === 'unavailable' ? unavailable : money((change.toAgorot ?? 0) / 100)}`).join('\n')
+    ? again.changes.map(change => `${language === 'ar' ? change.nameAr : change.nameEn}: ${change.kind === 'unavailable' ? choose && change.chooseAr ? choose((language === 'ar' ? change.chooseAr : change.chooseEn) ?? '') : unavailable : money((change.toAgorot ?? 0) / 100)}`).join('\n')
     : null;
 }
 
@@ -33,6 +33,8 @@ export async function fetchReorder(orderId: number, post: <T>(path: string, body
     lines.push({ itemId: item.id, nameAr: item.nameAr, nameEn: item.nameEn, unitAgorot: item.priceAgorot,
       byWeight: item.byWeight, qtyMilli: line.qtyMilli, policy: line.policy });
   }
+  // Nothing to put in the cart by itself, but the shop still sells it: go and choose, rather than "no items available".
+  if (!lines.length && again.changes.some(change => change.chooseAr)) return chooseFresh;
   const cart: Cart = { merchantId: merchant.id, merchantName: merchant.name, city: merchant.city, minOrderAgorot: merchant.minOrderAgorot,
     deliveryFeeAgorot: merchant.deliveryFeeAgorot, serviceFeeAgorot: merchant.serviceFeeAgorot,
     ...(typeof merchant.open === 'boolean' && { open: merchant.open }), lines };

@@ -104,6 +104,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     '../../storage': { storage: { exclusive: run => run(), get: async key => store.get(key) ?? null, set: async (key, value) => { if (value === null) store.delete(key); else store.set(key, value); } } },
     '../../booking': { newRequestId: () => randomUUID() }, // a real UUID: a saved cash command with any other id is refused
     '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard' },
+    '../../alert-account': { AlertAccountSettings: 'AlertAccountSettings' }, '../../cash-corrections': { CashCorrections: 'CashCorrections' },
     '../../admin-layout': {
       useAdminColumns: () => false,
       AdminLine: 'AdminLine', AdminActions: 'AdminActions', AdminFields: 'AdminFields',

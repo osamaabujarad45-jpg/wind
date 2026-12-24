@@ -307,11 +307,11 @@ const earningsSource = fs.readFileSync(path.join(srcDir, 'app/driver/earnings.ts
 assert.ok(flowViewsSource.includes('export function ProblemSheetCard') && flowViewsSource.includes('export function NoShowDecisionCard') && flowViewsSource.includes('export function CancelOrderCard') && flowViewsSource.includes('export function TripCallModal'), 'flow-views exports D-Problem, D-NoShow, O-Cancel, and D-Call components');
 assert.ok(orderScreenSource.includes('<ProblemSheetCard') && orderScreenSource.includes('<NoShowDecisionCard') && orderScreenSource.includes('<CancelOrderCard') && orderScreenSource.includes('<TripCallModal') && orderScreenSource.includes('c.chatPrivacyNote') && orderScreenSource.includes('c.chatMessagesOnlySub') && orderScreenSource.includes('c.chatQuickReplies'), 'order/[id].tsx wires D-Problem, D-NoShow, O-Cancel, D-Call, and D-Chat upgrades');
 assert.ok(!earningsSource.includes('PlanCard') && earningsSource.includes('c.earningsAfterCut') && earningsSource.includes('c.earningsHandInOffice') && earningsSource.includes('c.earningsTipsNote'), 'driver/earnings.tsx wires D-Earnings and drops month-plan PlanCard');
-// Cash pricing Group 7: Q-CaptainCar, Q-CaptainPapers (insurance "Not needed for now"), Q-DocCamera wired in captain-apply.tsx.
+// Cash pricing Group 7: Q-CaptainCar, Q-CaptainPapers (insurance "Not needed for now") wired in captain-apply.tsx.
 const captainSignupViewsSource = fs.readFileSync(path.join(srcDir, 'captain-signup-views.tsx'), 'utf8');
 const captainApplySource = fs.readFileSync(path.join(srcDir, 'app/captain-apply.tsx'), 'utf8');
-assert.ok(captainSignupViewsSource.includes('export function CaptainCarStep') && captainSignupViewsSource.includes('export function CaptainPapersStep') && captainSignupViewsSource.includes('export function DocCameraModal') && captainSignupViewsSource.includes('c.captainInsuranceNotNeeded'), 'captain-signup-views exports Q-CaptainCar, Q-CaptainPapers (with insurance deferred), and Q-DocCamera');
-assert.ok(captainApplySource.includes('<CaptainCarStep') && captainApplySource.includes('<CaptainPapersStep') && captainApplySource.includes('<DocCameraModal'), 'captain-apply.tsx wires all Group 7 captain sign-up steps');
+assert.ok(captainSignupViewsSource.includes('export function CaptainCarStep') && captainSignupViewsSource.includes('export function CaptainPapersStep') && captainSignupViewsSource.includes('export function PaperNumberModal') && captainSignupViewsSource.includes('c.captainInsuranceNotNeeded'), 'captain-signup-views exports Q-CaptainCar, Q-CaptainPapers (with insurance deferred), and the paper number sheet');
+assert.ok(captainApplySource.includes('<CaptainCarStep') && captainApplySource.includes('<CaptainPapersStep') && captainApplySource.includes('<PaperNumberModal'), 'captain-apply.tsx wires all Group 7 captain sign-up steps');
 
 // R2.1: Skeleton shimmer respects useReducedMotion and cleans up on unmount; kit, MapSheet, and admin/support avoid off-scale drift.
 const adminSupportSource = fs.readFileSync(path.join(srcDir, 'app/admin/support.tsx'), 'utf8');
@@ -438,7 +438,7 @@ assert.ok(
   'admin-assign.tsx adopts OptionRow, SkeletonList, and space tokens while preserving error retry and blocked reasons',
 );
 assert.doesNotMatch(adminAssignSource, /minHeight:\s*44\b|marginBottom:\s*12\b/, 'admin-assign.tsx removes hardcoded 44/12 spacing literals');
-assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 8, 'admin/index.tsx adopts Banner across all 8 ops alert surfaces');
+assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 9, 'admin/index.tsx adopts Banner across all 9 ops alert surfaces');
 assert.doesNotMatch(adminIndexSource, /paddingVertical:\s*10\b|marginTop:\s*10\b|gap:\s*14\b/, 'admin/index.tsx removes off-scale 10/14 spacing literals');
 assert.ok(
   adminSupportSource.includes('<FilterChips<\'all\' | Tag> label={c.supportTopics}') &&

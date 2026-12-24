@@ -741,21 +741,15 @@ function BookForm() {
     to: { city: dropoffCity, chosen: dropoffChosen, point: dropoffPoint, note: dropoffNote }, contact, detail, option, recipientName, recipientPhone,
     rider: forOther ? riderPhone : null, when, slot, pieces: pieceCount, loadingHelp, payer: cashPayer } satisfies BookingDraft : null);
 
-  // An unknown answer becomes a real absence at the command's deadline: check again then, so Edit and Discard unlock by themselves.
+  // While the answer is unknown, keep asking: the network returns long before the deadline, and by then a captain may be on the way.
+  // At the command's deadline an unknown answer becomes a real absence, so Edit and Discard unlock by themselves.
   const settlesAt = pending && outcome?.state === 'unknown' ? pendingSettlesAt(pending) : null;
   // Legacy commands have no deadline and can settle only when a receipt appears.
   useEffect(() => {
     if (!pending || outcome?.state !== 'unknown') return;
     const recheck = () => { if (!sending.current) void checkPending(pending); };
-    if (settlesAt === null) {
-      const again = setInterval(recheck, 15_000);
-      return () => clearInterval(again);
-    }
-    let again: ReturnType<typeof setInterval> | undefined;
-    const timer = setTimeout(() => {
-      recheck();
-      again = setInterval(recheck, 15_000);
-    }, Math.max(0, settlesAt - Date.now()) + 1_000);
+    const again = setInterval(recheck, 15_000);
+    const timer = settlesAt === null ? undefined : setTimeout(recheck, Math.max(0, settlesAt - Date.now()) + 1_000);
     return () => { clearTimeout(timer); clearInterval(again); };
   }, [pending, outcome?.state, settlesAt, checkPending]);
 

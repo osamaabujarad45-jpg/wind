@@ -231,7 +231,9 @@ assert.match(kit, /accessibilityRole=\{role\} accessibilityLiveRegion="polite"/,
 assert.match(ui, /export const size = \{ control: sizes\.control, large: sizes\.controlLg, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
 // 20. A failed location send is not "starting" (K18): the diagnostics carry the receipt's failure and the captain's status says so.
 assert.match(driver, /locating && work\.diagnostics\.lastSendFailed \? c\.offline : locating \? c\.locationStarting : c\.locationOff/, 'a failed send reads as offline');
-assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true \};\n\s*setState\(denied \|\| denials !== at \? current : 'starting', session\);/, 'web marks a failed send');
+assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true, problem: undefined \};\n\s*setState\(denied \|\| denials !== at \? current : 'starting', session\);/, 'web marks a failed send');
+// A forged place, a wrong clock or a mock-location app is named before the general "starting" (F8 to F10).
+assert.match(driver, /located \? c\.sharingLocation : trouble \? c\[`location_\$\{trouble\}`\] : locating/, 'the captain is told what is wrong with the position');
 // A send that settles after its effect stopped (or for another session) leaves the receipt and state alone; a denial holds "off".
 assert.match(read('../src/driver-work.tsx'), /const setState = \(value[^\n]*=> \{\n\s*if \(!live\(session\)\) return;/, 'a stale web effect cannot set the state');
 assert.equal(read('../src/driver-work.tsx').match(/if \(!live\(session\)\) return;/g)?.length, 3, 'an answered and a failed send check they are still live');

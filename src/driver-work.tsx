@@ -3,14 +3,16 @@ import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { api, ApiError, apiSessionRevision, errorCode } from './api';
 import { activeStatuses, type Order } from './model';
+import { serverNow } from './api-clock';
 import { useSession } from './session';
 import { activeGpsTestEnabled, backgroundLocationDiagnostics, backgroundLocationEnabled, backgroundLocationState, deliverForegroundDriverFix, startBackgroundLocation, stopBackgroundLocation } from './background-location';
-import { MIN_GAP, locationCadence, movingHeading, type TrackingReceipt } from './location-delivery';
+import { MIN_GAP, clockProblem, fixAge, locationCadence, movingHeading, type LocationProblem, type TrackingReceipt } from './location-delivery';
 import { driverLocationDiagnostics, sameDiagnostics, type DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, subscribePresenceError, suspendPresence } from './driver-presence-runtime';
 import type { PresenceState } from './driver-presence';
 import { requestBackgroundTracking, type BackgroundResult } from './background-permission';
 import { createPresenceStartGuard } from './presence-start-guard';
+import { keepScreenOn } from './keep-screen-on';
 import { createLocationWebClock } from './location-web-clock';
 import { boundedPermission } from './location-permission-timeout';
 
@@ -18,9 +20,10 @@ import { boundedPermission } from './location-permission-timeout';
 export async function acceptPosition(service: Order['service']) {
   if (service !== 'parcel' && service !== 'freight') return;
   const fix = await boundedPermission(() => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), 4_000).catch(() => null);
-  if (!fix || fix.coords.accuracy == null) return;
+  const age = fix && fixAge(fix.timestamp);
+  if (!fix || fix.coords.accuracy == null || age == null) return;
   const { latitude, longitude, accuracy } = fix.coords;
-  return { latitude, longitude, accuracy, at: fix.timestamp };
+  return { latitude, longitude, accuracy, at: serverNow() - age }; // the server compares it with its own clock
 }
 
 type Tracking = 'idle' | 'off' | 'starting' | 'sharing';
@@ -327,6 +330,11 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
           && sameDiagnostics(previous.diagnostics, nextDiagnostics)
           ? previous : { actor, orderId, value, diagnostics: nextDiagnostics, revision: lifecycle.revision, session });
     };
+    const blame = (problem: LocationProblem) => {
+      if (diagnosticReceipt?.problem === problem) return;
+      diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), problem };
+      setState(current);
+    };
     // Keep only the latest fresh callback while a request or cadence window is active.
     const later = () => { if (!wait && queued && !stopped && !denied) wait = setTimeout(flush, Math.max(0, Math.max(MIN_GAP, locationCadence(queued.coords.speed,queued.coords.accuracy)) - clock.sinceAttempt(monotonic()))); };
     const flush = () => { wait = undefined; const next = queued; queued = null; if (next) void publish(next); };
@@ -334,8 +342,10 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     const publish = async (position: GeolocationPosition, fresh = false) => {
       const { timestamp, coords: { latitude, longitude, accuracy } } = position, heading = movingHeading(position.coords.heading, position.coords.speed, position.coords.accuracy);
       if (clock.observe(Date.now())) queued = null;
+      const age = fixAge(timestamp);
+      if (age === null && !stopped && clockProblem()) blame('clock');
       // A late or replayed fix must not move the driver backward.
-      if (stopped || (denied && !fresh) || !clock.isNew(timestamp) || !Number.isFinite(timestamp) || Date.now() - timestamp > 30_000 || timestamp > Date.now() + 5_000) return;
+      if (stopped || (denied && !fresh) || !clock.isNew(timestamp) || age === null) return;
       if (fresh) denied = false;
       if (publishing || clock.sinceAttempt(monotonic()) < Math.max(MIN_GAP, locationCadence(position.coords.speed,accuracy))) {
         if (!queued || timestamp > queued.timestamp) queued = position;
@@ -346,16 +356,16 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
       const session = apiSessionRevision(), at = denials;
       try {
         // Heading/accuracy only draw the marker; drop values the API would refuse rather than lose the fix.
-        const receipt = await api<{ accepted?: boolean }>('/location', { latitude, longitude, age: Math.max(0, Date.now() - timestamp),
+        const receipt = await api<{ accepted?: boolean; reason?: string }>('/location', { latitude, longitude, age,
           ...(heading != null && { heading }),
           ...(accuracy != null && accuracy >= 0 && accuracy <= 5000 && { accuracy }) });
         if (!live(session)) return;
         const receivedAt = Date.now();
-        diagnosticReceipt = { id: '', lastSentAt: 0, fixAt: diagnosticReceipt?.fixAt ?? 0, acknowledgedAt: receivedAt };
+        diagnosticReceipt = { id: '', lastSentAt: 0, fixAt: diagnosticReceipt?.fixAt ?? 0, acknowledgedAt: receivedAt, problem: receipt.reason ? 'gps' : diagnosticReceipt?.problem };
         if (clock.observe(receivedAt)) queued = null;
-        if (!denied && denials === at && receipt.accepted !== false && timestamp <= receivedAt + 5_000 && receivedAt - timestamp <= 30_000) {
+        if (!denied && denials === at && receipt.accepted !== false && fixAge(timestamp, receivedAt) !== null) {
           clock.accepted(timestamp, monotonic());
-          diagnosticReceipt.fixAt = timestamp;
+          diagnosticReceipt.fixAt = timestamp; diagnosticReceipt.problem = undefined;
           setState('sharing', session);
         } // a refused or late fix leaves the state as it was, as on native; the diagnostics drop a failed send and show the acknowledgement
         else setState(current, session);
@@ -363,7 +373,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
         queued = null; // do not replay a location after a network failure
         if (!live(session)) return;
         // Say the send failed, as the native receipt does (K18); the next answered send writes a receipt without it.
-        diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), failed: true };
+        diagnosticReceipt = { ...(diagnosticReceipt ?? { id: '', lastSentAt: 0, fixAt: 0 }), failed: true, problem: undefined };
         setState(denied || denials !== at ? current : 'starting', session);
         void reload();
       } finally {
@@ -476,8 +486,12 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   }, [actor, ready, foreground, nativeOrderId, result?.actor, permission, servicesEnabled, activeOrderKey, nativeOrdersKnown, lifecycle.revision, language, trackingRetry]);
 
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
-  const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
+  const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off'
+    : savedTracking === 'sharing' && trackingResult?.diagnostics?.problem ? 'starting' : savedTracking ?? 'starting'; // the last good place may be under a minute old, but nothing is being shared now
   const hasOrder = !!order;
+  // Without background location a locked phone stops the customer's map, so Wind holds the screen on while it shares.
+  const holdScreen = (tracking === 'starting' || tracking === 'sharing') && (Platform.OS === 'web' || !backgroundLocationEnabled());
+  useEffect(() => holdScreen ? keepScreenOn('wind-active-delivery') : undefined, [holdScreen]);
   const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS, backgroundLocationEnabled()), [hasOrder]);
   const diagnostics = trackingResult?.actor === actor && trackingResult.orderId === order?.id && trackingResult.revision === lifecycle.revision
     && trackingResult.session === apiSessionRevision() && foreground && permission?.granted && servicesEnabled && trackingResult.diagnostics

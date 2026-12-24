@@ -79,6 +79,7 @@ function session({ marketId = 'ps', marketsPromise, methodsPromise, failKey, fai
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision,
       apiSessionSigningOut: () => false, setApiSessionSigningOut() {},
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; }, serverOffset: () => 0 },
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },
     './chat-outbox': chatOutbox,

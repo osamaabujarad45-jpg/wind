@@ -19,3 +19,16 @@ export function clientAddress(req: IncomingMessage, trustProxy = process.env.WIN
   }
   return req.socket.remoteAddress ?? 'unknown';
 }
+
+/** One subscriber's addresses. An IPv4 address stands for itself; an IPv6 line is given a whole /64, so a fresh address from the same
+ *  line is still the same caller. */
+export function addressBlock(address: string): string {
+  const plain = address.replace(/%.*$/, '').toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(plain);
+  if (mapped) return mapped[1];
+  if (!/^[0-9a-f:]*:[0-9a-f:.]*$/.test(plain)) return address;
+  const [head, tail] = plain.split('::');
+  const left = head ? head.split(':') : [], right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}

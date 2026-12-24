@@ -4,13 +4,14 @@
 import { useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { ScrollView, View } from 'react-native';
-import { AdminActions, AdminLine, useAdminColumns } from '../../admin-layout';
+import { AdminActions, AdminFields, AdminLine, useAdminColumns } from '../../admin-layout';
+import { CaptainFacts } from '../../captain-papers-card';
 import { api, useApi } from '../../api';
 import { city, isCity, isolate, ltr, type Merchant, type Subscription, type User } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
-import { Button, confirm, Empty, ErrorText, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
+import { Button, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 export default function Approvals() {
@@ -29,6 +30,7 @@ export default function Approvals() {
   const once = useOnce();
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState('');
+  const [declining, setDeclining] = useState<{ id: number; reason: string } | null>(null); // one refusal is written at a time
 
   // Oldest request first: whoever has waited longest is answered first.
   const waitingDrivers = (drivers.data ?? []).filter(u => u.status === 'pending').sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
@@ -54,13 +56,16 @@ export default function Approvals() {
   const decide = (key: string, path: string, body: object) => once(async () => {
     if (busy) return;
     setBusy(key); setFailure('');
-    try { await api(path, body); haptic.success(); }
+    try { await api(path, body); haptic.success(); setDeclining(null); }
     catch (e) { haptic.error(); setFailure(err(e)); list.current?.scrollTo({ y: 0 }); } // another admin may have decided it first: the reload shows what happened
     finally { await reload(); setBusy(null); }
   });
   const approveDriver = (u: User) => confirm(fill(c.approvalConfirm, { name: isolate(u.name) }),
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval
       ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel, false);
+  // A refusal says why, and the applicant reads it in their support conversation; they can apply again at once.
+  const declineDriver = (u: User) => u.captainApproval && declining && void decide(`decline${u.id}`, `/admin/users/${u.id}/decline`,
+    { reason: declining.reason.trim(), expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision });
   // A-03, as on the Plans tab: the decision names who, which plan and how much before it is sent.
   const decidePlan = (s: Subscription, action: 'activate' | 'reject') => confirm(
     fill(action === 'activate' ? c.subActivateReview : c.subRejectReview, { n: isolate(s.userName ?? ''), p: s.plan === 'plus' ? c.plusTitle : c.proTitle, a: money(s.price) }),
@@ -87,10 +92,23 @@ export default function Approvals() {
             </View>
             <View style={columns ? { flex: 1 } : { width: '100%' }}>
               {u.vehicle && <Txt variant="label">{c[u.vehicle]}</Txt>}
+              <CaptainFacts user={u} />
               {u.createdAt != null && <Txt variant="caption">{fill(c.approvalsSince, { date: date(u.createdAt) })}</Txt>}
             </View>
-            <Button title={c.approve} size="sm" label={`${c.approve}: ${u.name}`} loading={busy === `driver${u.id}`} disabled={!!busy} onPress={() => approveDriver(u)} />
+            <AdminActions>
+              <Button title={c.approve} size="sm" label={`${c.approve}: ${u.name}`} loading={busy === `driver${u.id}`} disabled={!!busy} onPress={() => approveDriver(u)} />
+              {u.captainApproval?.state === 'under_review' && declining?.id !== u.id && <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" disabled={!!busy}
+                onPress={() => setDeclining({ id: u.id, reason: '' })} />}
+            </AdminActions>
           </Row>
+          {declining?.id === u.id && <AdminFields>
+            <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining.reason} maxLength={500} disabled={!!busy} onChangeText={reason => setDeclining({ id: u.id, reason })} />
+            <AdminActions>
+              <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5}
+                onPress={() => declineDriver(u)} />
+              <Button title={c.cancel} size="sm" label={`${c.cancel}: ${u.name}`} variant="ghost" disabled={!!busy} onPress={() => setDeclining(null)} />
+            </AdminActions>
+          </AdminFields>}
         </AdminLine>)}
       </>}
       {waitingPlans.length > 0 && <>

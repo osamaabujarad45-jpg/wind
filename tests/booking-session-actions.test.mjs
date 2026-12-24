@@ -205,9 +205,11 @@ try {
       if (failure === 'network') { const down = gate(); down.reject(new Error('offline')); down.promise.catch(() => {}); h.state.transport = down; }
       else h.state.responses['/orders'] = { answer: { error: 'server_error' }, status: 503 };
       await h.submit();
-      // The receipt promise includes the one permitted read retry.
+      // Each promise includes the one repeat a dropped connection allows: the same command, which the server saves once.
       await Promise.allSettled(h.state.requests);
-      assert.equal(h.state.sent.filter(s => s.body !== undefined).length, 1, 'never retry the booking POST');
+      const posts = h.state.sent.filter(s => s.body !== undefined);
+      assert.equal(posts.length, failure === 'network' ? 2 : 1, 'an answered POST is never sent again');
+      assert.ok(posts.every(post => JSON.stringify(post) === JSON.stringify(posts[0])), 'the repeat is the very same command');
       assert.equal(h.state.sent.filter(s => s.body === undefined).length, failure === 'network' ? 2 : 1, 'bounded receipt reads');
       if (failure === 'network') assert.equal(errors.at(-1), 'bookingOfflineSaved', 'a saved command says so');
       assert.equal(h.state.writes.length, 1, 'the command stays saved');

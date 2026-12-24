@@ -6,6 +6,8 @@ export function noteServerDate(date: string | null, now = Date.now(), roundTripM
   const server = date ? Date.parse(date) : NaN;
   if (Number.isFinite(server) && roundTripMs <= 5_000) offset = Math.abs(server - now) > 5_000 + roundTripMs ? server - now : 0;
 }
+/** The last known difference, for a launch that has heard nothing from the server yet. A real answer replaces it. */
+export function restoreServerOffset(saved: number) { if (!offset && Number.isSafeInteger(saved)) offset = saved; }
 type ClockEnvelope = { serverTime: number };
 const anchors = new WeakMap<object, { server: number; monotonic: number }>();
 /** The entire measured transit interval is charged conservatively against a deadline. */

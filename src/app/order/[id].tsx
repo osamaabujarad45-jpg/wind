@@ -30,7 +30,7 @@ import PinSheet from '../../pin-sheet';
 import { DestinationChangeCard } from '../../destination-change';
 import { CaptainCard, DrivingTools, FactRow, Plate, PlateRow, Tool } from '../../order-plates';
 import { FreightDetails } from '../../freight-details';
-import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, secondsUntil } from '../../ride-flow';
+import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, searchUnanswered, secondsUntil } from '../../ride-flow';
 import { arrivingNow, kmLabel } from '../../map-math';
 import { advanceRequest, type AdvanceRequest } from '../../driver-command';
 import { recoverDriverAction } from '../../driver-recovery';
@@ -472,7 +472,10 @@ function OrderDetail({ me }: { me: Me | null }) {
         void reload(); // One read-only refresh. Never replay Cancel or overwrite newer feedback on completion.
         return;
       }
-      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status)) {
+      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status || e.status >= 500)) {
+        const fresh = await api<Order>(orderDetailPath(order.id)).catch(() => null);
+        if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
+        if (fresh?.driverId === accountId) { setData(fresh); work.update(fresh); haptic.success(); return; } // only the answer was lost
         await Promise.all([reload(), work.reload()]);
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
@@ -593,6 +596,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const etaLeads = showEta && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
   // The code is asked for at the door: it joins the closed sheet when the arrival is near (or cannot be estimated), and leads the open one before that.
   const codeSoon = codeAtDoor && (!etaLeads || !eta || eta[1] <= 10);
+  // The vehicle as the customer looks for it at the kerb: its kind, then the car itself when the captain gave it.
+  const vehicleLine = [order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar)].filter(Boolean).join(' · ') || undefined;
   const isWaiting = (isCustomer || mine) && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status);
   const waitingLeft = waitingEndsAt == null ? 0 : secondsUntil(waitingEndsAt, now, order.journey);
   const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
@@ -652,7 +657,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
-  const waitLabel = isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
+  // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
+  const unanswered = finding && (order.dispatch ? order.dispatch.state === 'exhausted' : searchUnanswered(order, now));
+  const waitLabel = isCustomer && searchMinutes >= 1 && !unanswered && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
   const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
     ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
     : null;
@@ -884,7 +891,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <Plate><PlateRow pad>
         <CaptainCard title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} rating={order.driverRating}
-          vehicle={order.driverVehicle ? c[order.driverVehicle] : undefined} plate={order.driverPlate ?? undefined} approved={isCustomer}
+          vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved={isCustomer}
           onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />
       </PlateRow></Plate>
     </Appear> : null}
@@ -1188,9 +1195,9 @@ function OrderDetail({ me }: { me: Me | null }) {
       {/* Keep a growing minute count from wrapping the title below the closed sheet's edge. */}
       {compactSearch && waitLabel}
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
-      {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
-      {isCustomer && order.dispatch?.state === 'exhausted' && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
-        onPress={() => act('dispatch-retry', `/orders/${order.id}/dispatch/retry`)} />}
+      {isCustomer && (unanswered || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{unanswered ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
+      {isCustomer && unanswered && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
+        onPress={() => act('dispatch-retry', `/orders/${order.id}/${order.dispatch ? 'dispatch/retry' : 'search-again'}`)} />}
       {offerRows}
     </View>}
         {!focusedPanel && activeStatuses.includes(order.status) && (mine ? <View style={styles.drive}>
@@ -1220,7 +1227,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
           {isCustomer && order.driverName && !showParcelPickupCard && <CaptainCard name={order.driverName} rating={order.driverRating}
-            vehicle={order.driverVehicle ? c[order.driverVehicle] : undefined} plate={order.driverPlate ?? undefined} approved onMessage={openChat}
+            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {waitingClock}
           {codeSoon && <View>{codes}</View>}

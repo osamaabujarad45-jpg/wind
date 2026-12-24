@@ -6,6 +6,7 @@ import * as Crypto from 'expo-crypto';
 import Constants from 'expo-constants';
 import { API_URL } from './api';
 import { apiModeRevision } from './api-client.ts';
+import { noteServerDate } from './api-clock.ts';
 import { deliverDriverFix, type ActiveGps, type TrackingContext, type TrackingReceipt } from './location-delivery';
 import { acquireActiveGps } from './active-gps-session';
 import { driverLocationDiagnostics } from './driver-location-diagnostics';
@@ -183,14 +184,15 @@ const deliveryIO = {
     acknowledge: receipt => SecureStore.setItemAsync(RECEIPT, JSON.stringify(receipt), accessible).then(() => invalidateRead(RECEIPT)),
     monotonic: () => globalThis.performance?.now?.() ?? Date.now(),
     post: async (token, body, modeRevision) => {
-      const controller = new AbortController();
+      const controller = new AbortController(), sentAt = Date.now();
       const timer = setTimeout(() => controller.abort(), 15_000);
       try {
         const response = await fetch(`${API_URL}/api/location`, { method: 'POST', signal: controller.signal,
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
             ...(modeRevision !== undefined && { 'X-Wind-Mode-Revision': String(modeRevision) }) }, body: JSON.stringify(body) });
-        const receipt = await response.json().catch(() => null) as { accepted?: boolean } | null;
-        return { status: response.ok && !receipt ? 502 : response.status, accepted: receipt?.accepted };
+        noteServerDate(response.headers.get('date'), Date.now(), Date.now() - sentAt); // a clock corrected while Wind is in the background
+        const receipt = await response.json().catch(() => null) as { accepted?: boolean; reason?: string } | null;
+        return { status: response.ok && !receipt ? 502 : response.status, accepted: receipt?.accepted, reason: receipt?.reason };
       } finally { clearTimeout(timer); }
     },
   } satisfies Parameters<typeof deliverDriverFix>[1];

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ScrollView, View } from 'react-native';
 import { AdminActions, AdminFields, AdminLine, AdminStatus } from '../../admin-layout';
+import { AlertAccountSettings } from '../../alert-account';
 import { api, useApi } from '../../api';
 import { fractionSettings, invalidSetting, settingVisible, tariffNumber, type Settings, defaultSettings } from '../../model';
 import { PasswordCard, useFormat } from '../../parts';
@@ -177,6 +178,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       {!!message && <View accessibilityLiveRegion="polite"><Txt variant="label">{message}</Txt></View>}
       <Button title={c.save} icon="save-outline" onPress={save} loading={busy} />
     </View>
+    <AlertAccountSettings />
     <Promos scroll={scroll} />
     <View style={{ gap: space[2], marginTop: space[4] }}>
       <Button title={c.language} icon="language-outline" variant="soft" onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />

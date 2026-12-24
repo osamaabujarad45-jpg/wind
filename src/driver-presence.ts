@@ -1,4 +1,4 @@
-import { locationCadence, MIN_GAP, movingHeading, type DriverFix } from './location-delivery.ts';
+import { fixAge, locationCadence, MIN_GAP, movingHeading, type DriverFix } from './location-delivery.ts';
 
 export type PresenceState = 'offline' | 'starting' | 'online' | 'stale' | 'reconnecting' | 'busy' | 'ineligible' | 'unavailable';
 type Pending = { kind:'online'|'offline'; commandId:string };
@@ -174,8 +174,8 @@ export function createPresenceController(io:PresenceIO) {
     const record=active,epoch=generation,token=await io.token(),now=io.now(),monotonic=io.monotonic?.()??now;
     if(!record)return false;
     if(!token||!await bound(record,token,epoch)){if(epoch===generation){invalidate();await io.write(null);}return false;}
-    const {latitude,longitude,accuracy,speed}=fix.coords;
-    if(fix.mocked===true||!Number.isFinite(fix.timestamp)||fix.timestamp>now+5000||now-fix.timestamp>30000||
+    const {latitude,longitude,accuracy,speed}=fix.coords,age=fixAge(fix.timestamp,now);
+    if(fix.mocked===true||!Number.isFinite(fix.timestamp)||age===null||
       !Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180||(latitude===0&&longitude===0))return false;
     const clockRewound=record.lastTriedAt!==undefined && now<record.lastTriedAt-5000;
     if(!clockRewound && record.lastFixAt!==undefined && fix.timestamp<=record.lastFixAt)return false;
@@ -187,7 +187,7 @@ export function createPresenceController(io:PresenceIO) {
     if(!await same(token,epoch))return false;active=next;lastAttemptMonotonic=monotonic;
     const heading=movingHeading(fix.coords.heading,speed,accuracy);
     const result=await send('/driver/presence/location',token,{deviceId:next.deviceId,sessionId:next.sessionId,seq:next.locationSeq,
-      ageMs:Math.max(0,Math.round(now-fix.timestamp)),latitude,longitude,
+      ageMs:Math.round(age),latitude,longitude,
       ...(typeof accuracy==='number'&&Number.isFinite(accuracy)&&accuracy>=0&&accuracy<=5000?{accuracy}:{}),...(heading!==undefined?{heading}:{})});
     if(!await same(token,epoch))return false;
     if(refused(result.status)) {const code=report(result);invalidate(code==='presence_active_job'?'busy':result.status===403?'ineligible':'offline');return false;}

@@ -5,7 +5,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
-import { CaptainPapersCard } from '../../captain-papers-card';
+import { CaptainFacts, CaptainPapersCard } from '../../captain-papers-card';
 import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -21,12 +21,12 @@ export default function Users() {
   const { c, err, language } = useCopy();
   const { date, time } = useFormat();
   const { me } = useSession();
-  const [role, setRole] = useState<'all' | Role>('all');
+  const [role, setRole] = useState<'all' | Role | 'no_papers'>('all');
   const [q, setQ] = useState('');
   // The search waits for a pause in typing, and the rows already on screen stay until the new ones arrive (no spinner per key).
   const [asked, setAsked] = useState('');
   useEffect(() => { const t = setTimeout(() => setAsked(q.trim()), 300); return () => clearTimeout(t); }, [q]);
-  const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : `&role=${role}`}`;
+  const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : role === 'no_papers' ? '&role=driver&papers=missing' : `&role=${role}`}`;
   const fetched = useApi<User[]>(path);
   const { error, reload } = fetched;
   // Keep the rows already on screen only for the path that fetched them: a new role tab or search must not show (or leave
@@ -42,7 +42,12 @@ export default function Users() {
   // One user open at a time: a closed row is a scannable line (design review 17 Nov: ~300 px and four buttons per user).
   const [openId, setOpenId] = useState<number | null>(null);
   // A Dashboard paper warning names one captain. The names are used once, so the same link works again after this list was searched.
-  const { captain, name: captainName } = useLocalSearchParams<{ captain?: string; name?: string }>();
+  const { captain, name: captainName, papers } = useLocalSearchParams<{ captain?: string; name?: string; papers?: string }>();
+  useFocusEffect(useCallback(() => {
+    if (papers !== 'missing') return;
+    setRole('no_papers'); setQ(''); setAsked('');
+    router.setParams({ papers: undefined });
+  }, [papers]));
   useFocusEffect(useCallback(() => {
     if (!captain || !captainName) return;
     setRole('driver'); setQ(captainName); setAsked(captainName.trim()); setOpenId(Number(captain));
@@ -118,7 +123,7 @@ export default function Users() {
     <Header title={c.users} />
     <Field label={c.search} value={q} onChangeText={setQ} placeholder={c.usersSearch} />
     <View style={{ marginBottom: 12 }}>
-      <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
+      <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'no_papers', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : key === 'no_papers' ? c.captainsNoPapers : c[key] }))} value={role} onChange={setRole} />
     </View>
     <ErrorText>{actionError || (error && err(error))}</ErrorText>
   </View>;
@@ -156,9 +161,10 @@ export default function Users() {
             <Txt variant="caption">{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
             {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
+            <CaptainFacts user={user} />
             <Txt variant="micro">{date(user.createdAt)}</Txt>
           </View>}
-          {openId === user.id && user.role === 'driver' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}
+          {openId === user.id && user.role === 'driver' && user.captainApproval?.state !== 'under_review' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}
           {openId === user.id && user.role !== 'admin' && me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt && <View style={{ marginTop: 12 }}>
             <Txt variant="label">{c.identityTitle}</Txt>
             {identity?.id === user.id && identity.confirmedAt
