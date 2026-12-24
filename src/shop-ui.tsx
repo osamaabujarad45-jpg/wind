@@ -2,7 +2,7 @@
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOnce } from './use-once';
-import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
@@ -17,9 +17,8 @@ import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
 import { resolveBatchedConsentOutcome } from './shop-variants';
 import { announce } from './announcements';
-import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
+import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
-import { face } from './theme';
 
 const WEIGHT_STEP = 250; // grams
 
@@ -59,12 +58,13 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={locked || disabled} accessibilityState={{ disabled: locked || disabled }}
       onPress={() => { if (locked || disabled) return; haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
-      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: palette.muted }}>
-      <Ionicons name={icon} size={18} color={locked || disabled ? palette.faint : palette.ink} />
+      style={({ pressed }) => [{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.5 }]}>
+      <Ionicons name={icon} size={20} color={locked || disabled ? palette.faint : palette.ink} />
     </Pressable>;
-  return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
+  // One joined control, like the strips over the map: less, how many, more.
+  return <View style={{ flexDirection: row, alignItems: 'center', alignSelf: 'flex-start', borderRadius: 12, backgroundColor: palette.muted }}>
     {key(-step, removable && qtyMilli - step < min ? 'trash-outline' : 'remove', removable && qtyMilli - step < min ? c.shopRemove : c.stepperDecrease, !removable && qtyMilli - step < min)}
-    <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(`${name} ${shown}`)} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
+    <Txt variant="label" center accessibilityLabel={`${name} ${shown}`} style={{ minWidth: 36, writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{shown}</Txt>
     {key(step, 'add', c.stepperIncrease, !canIncrease || qtyMilli + step > max)}
   </View>;
 }

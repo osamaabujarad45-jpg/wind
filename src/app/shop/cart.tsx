@@ -2,14 +2,15 @@
 // goods, delivery fee and service fee as their own lines; cash named as the method; the drop-off pin and a landmark note.
 // The footer offers the missing pin before checkout. A failed place keeps the cart (A11Y-07/14).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type ScrollView, View } from 'react-native';
+import { type ScrollView, type StyleProp, View, type ViewStyle } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
 import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
 import { shopBasketTermsPath, shopGoodsTerms, supportsShopBasketTerms } from '../../shop-order-contract';
-import { city, goodsCapFor, isServiceCity, isolate, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { city, goodsCapFor, isServiceCity, isolate, lineAgorot, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { takeFormDraft, useFormDraft } from '../../form-draft';
 import { readDeliveryDraft, type DeliveryDraft } from '../../form-draft-state';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
@@ -22,8 +23,8 @@ import { cartGoods, cartLineKey, clearCart, refreshCart, setLineQuantity, setPol
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { ShopCartLowerNote } from '../../shop-pricing-views';
 import { QtyControl } from '../../shop-ui';
-import { Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Row, Screen, Section, Txt, useCopy } from '../../ui';
-import { space } from '../../theme';
+import { Button, Card, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, iconSize, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { radius, sizes, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { Note } from '../../wind-kit';
 
@@ -308,41 +309,62 @@ export default function ShopCart() {
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
     {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error || (cart.open === false ? c.err_shop_closed : '')}</ErrorText>}
     {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
-    <View style={{ marginBottom: space[5] }} onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
-      <Section title={c.shopItems} />
-      <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
-      {!!shortage && <Txt variant="label" style={{ marginBottom: space[2] }}>{shortage}</Txt>}
-      {cart.lines.map(l => {
+    <Slip style={{ paddingBottom: space[2] }}>
+    <View onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 0 }}>
+        <Txt variant="h2" header>{c.shopItems}</Txt>
+        <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
+      </Row>
+      {!!shortage && <Txt variant="label" style={{ color: palette.warn }}>{shortage}</Txt>}
+      {cart.lines.map((l, i) => {
         const baseName = language === 'ar' ? l.nameAr : l.nameEn;
         const variantLabel = language === 'ar' ? l.variantSummaryAr : l.variantSummaryEn;
         const name = variantLabel ? `${baseName} · ${variantLabel}` : baseName;
         const lineKey = cartLineKey(l.itemId, l.selectionKey);
         const expanded = policyItem === lineKey;
-        return <View key={lineKey} style={{ paddingTop: space[2], borderTopWidth: 1, borderTopColor: palette.line }}>
+        return <View key={lineKey} style={{ paddingVertical: space[3], borderTopWidth: i ? 1 : 0, borderTopColor: palette.hair, gap: space[2] }}>
+          <Row style={{ alignItems: 'flex-start', justifyContent: 'space-between' }} gap={space[4]}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Txt variant="title">{isolate(baseName)}</Txt>
+              {!!variantLabel && <Txt variant="caption">{isolate(variantLabel)}</Txt>}
+            </View>
+            <View>
+              <Txt variant="title" style={figure}>{money(lineAgorot(l.unitAgorot, l.qtyMilli) / 100)}</Txt>
+              {l.byWeight && <Txt variant="micro">{c.shopEstimateShort}</Txt>}
+            </View>
+          </Row>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
-            <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}{l.byWeight ? ` · ${c.shopEstimateShort}` : ''}</Txt>
             {/* A placement in flight freezes the basket: no quantity edits until the order lands or fails (F-05). */}
             <View pointerEvents={busy ? 'none' : 'auto'} style={busy ? { opacity: 0.5 } : undefined}>
               <QtyControl item={l} qtyMilli={l.qtyMilli} name={name} canIncrease={cart.open !== false} onChange={q => { if (!busy) setLineQuantity(shopInfo, l.itemId, l.selectionKey ?? '', q); }} />
             </View>
+            <Press accessibilityLabel={`${c.shopIfMissing}: ${c[`shopPolicy_${l.policy}`]}`} accessibilityState={{ expanded }} disabled={busy}
+              containerStyle={{ flexShrink: 1 }} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }} onPress={() => setPolicyItem(expanded ? null : lineKey)}>
+              <Row gap={space[2]}>
+                <View style={{ flexShrink: 1 }}>
+                  <Txt variant="micro">{c.shopIfMissing}</Txt>
+                  <Txt variant="label">{c[`shopPolicy_${l.policy}`]}</Txt>
+                </View>
+                <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={iconSize.sm} color={palette.secondary} />
+              </Row>
+            </Press>
           </Row>
-          <ListRow icon="swap-horizontal-outline" label={c.shopIfMissing} value={c[`shopPolicy_${l.policy}`]} expanded={expanded} disabled={busy}
-            onPress={() => setPolicyItem(expanded ? null : lineKey)} />
           {expanded && <Choices label={`${name} · ${c.shopIfMissing}`} value={l.policy} onChange={(p: ShopPolicy) => setPolicy(l.itemId, p, l.selectionKey ?? '')} disabled={busy}
             items={shopPolicies.map(p => ({ key: p, label: c[`shopPolicy_${p}`] }))} />
           }
         </View>;
       })}
     </View>
-    {weighed && <View style={{ marginBottom: space[5] }}>
-      <Section title={c.shopAgreedTitle} />
-      <Txt variant="caption">{c.shopAgreedHint}</Txt>
+    </Slip>
+    {weighed && <Slip>
+      <Txt variant="h2" header>{c.shopAgreedTitle}</Txt>
+      <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.shopAgreedHint}</Txt>
       <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
         items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
-    </View>}
-    <View style={{ marginBottom: space[5] }}>
-      <Section title={c.shopDeliverTo} />
-      {(!outsideTown || reason !== townRule) && <Txt variant="caption">{townRule}</Txt>}
+    </Slip>}
+    <Slip>
+      <Txt variant="h2" header>{c.shopDeliverTo}</Txt>
+      {(!outsideTown || reason !== townRule) && <Txt variant="caption" style={{ marginBottom: space[2] }}>{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
         <ErrorText>{err(selectedError)}</ErrorText>
         <Button title={c.retry} variant="ghost" loading={reloadingSelected} disabled={reloadingSelected}
@@ -350,27 +372,30 @@ export default function ShopCart() {
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
       {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} disabled={busy} />}
       <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} disabled={busy} />
-      {point && <Button title={c.shopPinChange} variant="outline" icon="location-outline" disabled={busy} onPress={openPin} />}
+      {point && <View style={{ marginBottom: space[3] }}><Button title={c.shopPinChange} variant="outline" icon="location-outline" disabled={busy} onPress={openPin} /></View>}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} disabled={busy} />
       <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" disabled={busy} />
-    </View>
+    </Slip>
     <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail} disabled={busy} onChange={setRailChoice} />
-    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: space[4], gap: space[1] }}>
-      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="title" header style={{ flexShrink: 1 }}>{payCash ? c.shopCashAtDoor : c.total}</Txt>
-        <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((goods + fees) / 100)}</Txt>
+    <Slip>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={[figure, { color: palette.ink }]}>{money(goods / 100)}</Txt></Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={[figure, { color: palette.ink }]}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={[figure, { color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }]}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
+      {/* The one figure of the page: what the customer hands over. The rule above it closes the sum, as on a paper receipt. */}
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 0, borderTopWidth: 2, borderTopColor: palette.ink, marginTop: space[3], paddingTop: space[2] }}>
+        <Txt variant="h2" header style={{ flexShrink: 1 }}>{payCash ? c.shopCashAtDoor : c.total}</Txt>
+        <Txt variant="display" style={figure}>{money((goods + fees) / 100)}</Txt>
       </Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goods / 100)}</Txt></Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
-      <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
-      {weighed && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
-      <Txt variant="caption">{payCash ? <>{c.shopCashOnly} {c.noChangeBook}</> : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
-      {!footer && <>
+      <View style={{ gap: space[2], marginTop: space[2] }}>
+        {weighed && <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
+        <Txt variant="caption">{payCash ? <>{c.shopCashOnly} {c.noChangeBook}</> : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
+        <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
+      </View>
+      {!footer && <View style={{ marginTop: space[4] }}>
         {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
-        <Button title={c.shopPlace} trailing={money((goods + fees) / 100)} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
-      </>}
-    </View>
+        <Button title={c.shopPlace} size="lg" trailing={money((goods + fees) / 100)} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
+      </View>}
+    </Slip>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
       onConfirm={p => {
         if (busy) return;
@@ -379,6 +404,13 @@ export default function ShopCart() {
         setDeliveryAddress({ point: p, note: pinAddress.note }); setError('');
       }} />}
   </Screen>;
+}
+
+const figure = { writingDirection: 'ltr', fontVariant: ['tabular-nums'] } as const;
+
+/** One part of the order slip: what is bought, how much more a weighed item may cost, where it goes, what is paid. */
+function Slip({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <Card style={[{ borderRadius: radius.xl, marginBottom: space[3] }, style]}>{children}</Card>;
 }
 
 // Home, Work and other places pinned for a ride or a parcel, in one tap (same-town pins only).
