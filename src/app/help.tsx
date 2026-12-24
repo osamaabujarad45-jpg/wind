@@ -41,7 +41,7 @@ export default function Help() {
   const pickedOrderRef = pickedOrder && canReadOrders && pickedOrder.sessionRev === sessionRev && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
   const orderRef = paramOrderRef ?? pickedOrderRef;
   // The email answer is only true where the server can send a reset; until it says so, give the support path, which always works.
-  const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean }>({});
+  const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean; supportUrl?: string }>({});
   useEffect(() => {
     let active = true;
     void api<typeof resetOptions>('/auth/options').then(options => { if (active) setResetOptions(options); }).catch(() => {});
@@ -75,10 +75,10 @@ export default function Help() {
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
   const [linkFailed, setLinkFailed] = useState(false);
   const openLink = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
-  const supportUrl = SUPPORT_URL;
+  const supportUrl = SUPPORT_URL ?? resetOptions.supportUrl ?? null; // a build without its own contact uses the server's
   const contact = supportUrl && (() => openLink(orderRef && supportUrl.startsWith('https://wa.me/')
     ? `${supportUrl}?text=${encodeURIComponent(`${c.brand} · ${orderRef}`)}` : supportUrl));
-  const contactIcon = SUPPORT_URL?.startsWith('mailto:') ? 'mail-outline' : 'chatbubble-outline';
+  const contactIcon = supportUrl?.startsWith('mailto:') ? 'mail-outline' : supportUrl?.startsWith('tel:') ? 'call-outline' : 'chatbubble-outline';
   const footer = canUseSession ? <Button title={c.supportMessage} icon="chatbubbles-outline"
     onPress={() => router.push({ pathname: '/support', params: orderRef ? { order: String(Number(orderRef.slice(2))) } : {} })} />
     : contact ? <><ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText><Button title={c.support} icon={contactIcon} onPress={contact} /></> : undefined;

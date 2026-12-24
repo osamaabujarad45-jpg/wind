@@ -11,6 +11,7 @@ import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, sub
 import type { PresenceState } from './driver-presence';
 import { requestBackgroundTracking, type BackgroundResult } from './background-permission';
 import { createPresenceStartGuard } from './presence-start-guard';
+import { keepScreenOn } from './keep-screen-on';
 import { createLocationWebClock } from './location-web-clock';
 import { boundedPermission } from './location-permission-timeout';
 
@@ -478,6 +479,9 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const savedTracking = trackingResult?.actor === actor && trackingResult.orderId === order?.id ? trackingResult.value : undefined;
   const tracking: Tracking = !order ? 'idle' : !foreground || !permission?.granted || !servicesEnabled ? 'off' : savedTracking ?? 'starting';
   const hasOrder = !!order;
+  // Without background location a locked phone stops the customer's map, so Wind holds the screen on while it shares.
+  const holdScreen = (tracking === 'starting' || tracking === 'sharing') && (Platform.OS === 'web' || !backgroundLocationEnabled());
+  useEffect(() => holdScreen ? keepScreenOn('wind-active-delivery') : undefined, [holdScreen]);
   const fallbackDiagnostics = useMemo(() => driverLocationDiagnostics(null, hasOrder ? null : false, null, Platform.OS, backgroundLocationEnabled()), [hasOrder]);
   const diagnostics = trackingResult?.actor === actor && trackingResult.orderId === order?.id && trackingResult.revision === lifecycle.revision
     && trackingResult.session === apiSessionRevision() && foreground && permission?.granted && servicesEnabled && trackingResult.diagnostics

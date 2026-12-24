@@ -29,6 +29,7 @@ type Deps = {
   lockCashDriver: (driverId: number) => Promise<void>;
   settle: <T>(work: () => Promise<T>) => Promise<T>;
   needCashFinance: (user: User) => Promise<void>;
+  uuid: RegExp;
   queuePush: (ids: number[], kind: 'cash', order: number, path?: string) => Promise<void>;
 };
 
@@ -58,5 +59,43 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
     await deps.queuePush([entry.driver_id as number], 'cash', 0, '/driver/earnings');
     if (body.decision === 'confirm') await deps.postCashJournal(entry.id as number);
     return deps.cashEntry((await deps.one('SELECT * FROM cash_entries WHERE id = ?', entry.id))!);
+  }));
+
+  // A charge or payout typed for the wrong captain or amount is taken back whole by one entry of the opposite sign that names it.
+  // It forgives nothing: the captain's balance returns to where it was, so it needs no second approver, unlike a credit typed on
+  // its own. The audit row links the two entries, and both stay on the captain's statement.
+  const manual = "kind = 'adjustment' AND amount_cents > 0 AND order_id IS NULL AND (source IS NULL OR source = 'payout')";
+  const reversalOf = async (entryId: number) => {
+    const event = await deps.one("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED' AND detail LIKE ? LIMIT 1", `{"entryId":${entryId},%`);
+    return event ? Number(JSON.parse(event.detail).reversalId) : null;
+  };
+  route('GET', '/api/admin/cash/:id/adjustments', async ({ user, params }) => {
+    deps.need(user, 'admin');
+    await deps.needCashFinance(user);
+    const rows = await deps.all(`SELECT * FROM cash_entries WHERE driver_id = ? AND ${manual} ORDER BY id DESC LIMIT 20`, Number(params[0]));
+    return Promise.all(rows.map(async row => ({ ...deps.cashEntry(row), reversedBy: await reversalOf(Number(row.id)) })));
+  });
+  route('POST', '/api/admin/cash/:id/reverse', async ({ user, params, body }) => deps.settle(async () => {
+    deps.need(user, 'admin');
+    await deps.needCashFinance(user);
+    const reason = deps.text(body.reason, 500);
+    if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
+    if (typeof body.requestId !== 'string' || !deps.uuid.test(body.requestId)) deps.fail(400, 'invalid_request_id');
+    const entry = (await deps.one(`SELECT * FROM cash_entries WHERE id = ? AND ${manual}`, Number(params[0]))) ?? deps.fail(404, 'not_found');
+    await deps.lockCashDriver(entry.driver_id);
+    const done = await reversalOf(Number(entry.id));
+    const saved = await deps.one('SELECT * FROM cash_entries WHERE request_id = ?', body.requestId);
+    // The same press sent again after a lost reply reads back the entry it already made.
+    if (saved) return Number(saved.id) === done && saved.recorded_by === user.id ? deps.cashEntry(saved) : deps.fail(409, 'idempotency_conflict');
+    if (done !== null) deps.fail(409, 'cash_already_reversed');
+    if (!(await deps.one("SELECT 1 FROM users WHERE id = ? AND role = 'driver' AND phone NOT LIKE 'deleted-%'", entry.driver_id))) deps.fail(404, 'not_found');
+    const now = Date.now();
+    const id = Number((await deps.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, request_id)
+      VALUES (?, 'adjustment', ?, ?, 'confirmed', ?, ?, ?)`, entry.driver_id, -Number(entry.amount_cents), reason, user.id, now, body.requestId)).lastInsertRowid);
+    await deps.run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CASH_REVERSED', ?, ?)",
+      user.id, JSON.stringify({ entryId: Number(entry.id), reversalId: id, reason }), now);
+    await deps.queuePush([entry.driver_id as number], 'cash', 0, '/driver/earnings');
+    await deps.postCashJournal(id);
+    return deps.cashEntry((await deps.one('SELECT * FROM cash_entries WHERE id = ?', id))!);
   }));
 }

@@ -258,10 +258,10 @@ try {
   const ids = { orderId: order.id };
   const bodyFor = method => (['POST', 'PATCH', 'PUT'].includes(method) ? { body: {} } : {});
 
-  // 2. Every admin/opencode route across installed + additive inventories refuses customer, driver, pending-driver, demoted-admin, and blocked tokens.
+  // 2. Every admin route across installed + additive inventories refuses customer, driver, pending-driver, demoted-admin, and blocked tokens.
   const installedAdmin = installed.endpoints.filter(e => e.roles === 'admin' || e.path.startsWith('/api/admin/')).map(e => ({ ...e, additive: false }));
   const additiveAdmin = additions.modules.flatMap(m => m.endpoints)
-    .filter(e => e.path.startsWith('/api/admin/') || e.path.startsWith('/api/opencode'))
+    .filter(e => e.path.startsWith('/api/admin/'))
     .map(e => ({ ...e, additive: true }));
   assert.ok(additiveAdmin.some(e => e.method === 'POST' && e.path === '/api/admin/orders/:id/pickup-pay-review'));
   const adminEndpoints = [...installedAdmin, ...additiveAdmin];

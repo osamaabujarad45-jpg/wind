@@ -168,7 +168,7 @@ export async function reorderShop(order: Pick<Order, 'id' | 'customerId'>, t: { 
       return;
     }
     const { again, cart } = result;
-    const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money);
+    const changes = reorderChanges(again, t.language, c.shopNowUnavailable, t.money, group => fill(c.shopChoose, { group }));
     if (!cart.lines.length) { fail(changes ? c.shopNoItems + '\n' + changes : c.shopNoItems); return; }
     const openCart = () => {
       if (!replaceCart(cart)) { fail(t.err(new ApiError('invalid_response', 502))); return; }
@@ -224,6 +224,9 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
     : null;
   // Until every item is answered there is no total to promise.
   const goodsAfter = !change ? null : !batchItems ? change.goodsAfterAgorot : batchPreview?.ok ? batchPreview.goodsAfterAgorot : null;
+  // One question at a time gets the same warning as several: either answer may leave less than the shop's minimum, which ends the order.
+  const ends = (goods: number) => goods === 0 || goods < (change?.minimumAgorot ?? 0);
+  const answerEnds = batchPreview?.ok ? batchPreview.belowMinimum : goodsAfter !== null && ends(goodsAfter);
   const batchDecision = batchItems && decisionsReady
     ? (batchItems.every(item => lineDecisions[String(item.lineId)] === 'approve') ? 'approve'
       : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
@@ -252,7 +255,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
             <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
             <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goodsAfter / 100)}</Txt>
           </Row>
-          {batchPreview?.ok && batchPreview.belowMinimum ? <Txt variant="label">{c.shopConsentCancels}</Txt> : <>
+          {answerEnds ? <Txt variant="label">{c.shopConsentCancels}</Txt> : <>
             <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
             {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
             <Money label={c.shopCashAtDoor} value={money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
@@ -265,7 +268,11 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
           {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
           {!batchItems && <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
-            onPress={() => act('decline', consentPath, { changeId: change.id, decision: 'decline' })} />}
+            onPress={() => {
+              const decline = () => act('decline', consentPath, { changeId: change.id, decision: 'decline' });
+              if (ends(s.goodsAgorot - change.fromAgorot)) confirm(c.shopConsentCancels, decline, c.shopDecline, c.cancel);
+              else void decline();
+            }} />}
         </Row>
       </View>
       <ErrorText>{error}</ErrorText>

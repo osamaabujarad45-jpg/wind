@@ -164,6 +164,10 @@ export default function Jobs() {
     : offline ? c.accept_go_online
     : blocked(order) ? (order.service === 'parcel' && carrying.every(o => o.service === 'parcel') ? c.accept_blocked_parcels
       : order.service === 'ride' && order.shared && pooledLoad ? seatsReason : c.accept_blocked_exclusive) : null;
+  // After an answer that never came, or a refusal because things moved on: the order itself says whose job it is.
+  const settledOrder = (order: Order) => api<Order>(`/orders/${order.id}?capacityProtocol=1&recoveryProtocol=1`).catch(() => null);
+  const uncertain = (e: unknown) => e instanceof ApiError && (!e.status || e.status >= 500);
+  const isMine = (order: Order) => order.driverId === me?.user.id && ['assigned','at_pickup','in_transit'].includes(order.status);
   async function acceptJob(order: Order) {
     if (acceptReason(order) !== null) return;
     setBusy(order.id);
@@ -191,14 +195,10 @@ export default function Jobs() {
     } catch (e) {
       if (!current()) return;
       const failure = e instanceof ApiError ? e.offerFailure : undefined;
-      if (failure?.recovery === 'reconcile' || e instanceof ApiError && !e.status) {
-        try {
-          const fresh = await api<Order>(`/orders/${order.id}?capacityProtocol=1&recoveryProtocol=1`);
-          if (!current()) return;
-          if (fresh.driverId === me?.user.id && ['assigned','at_pickup','in_transit'].includes(fresh.status)) {
-            work.update(fresh); router.push(`/order/${fresh.id}`); return;
-          }
-        } catch { /* Keep the existing refusal/unknown outcome; never resend acceptance automatically. */ }
+      if (failure?.recovery === 'reconcile' || uncertain(e)) {
+        const fresh = await settledOrder(order); // unreadable: keep the refusal or unknown outcome; never resend acceptance automatically
+        if (!current()) return;
+        if (fresh && isMine(fresh)) { work.update(fresh); router.push(`/order/${fresh.id}`); return; }
       }
       haptic.error();
       setActionError(err(e));
@@ -222,11 +222,19 @@ export default function Jobs() {
         setActionError(c.locationOff);
         return;
       }
-      await api<Order>(`/jobs/${order.id}/offer`, { price, ...capacityCommand(order) });
+      const saved = await api<Order>(`/jobs/${order.id}/offer`, { price, ...capacityCommand(order) });
+      if (!current()) return;
       haptic.success();
       setOffering(null);
+      if (isMine(saved)) { work.update(saved); router.push(`/order/${saved.id}`); return; } // the customer took it before this answer
       reload();
-    } catch (e) { haptic.error(); setActionError(err(e)); reload(); } finally { setBusy(null); }
+    } catch (e) {
+      const fresh = uncertain(e) ? await settledOrder(order) : null;
+      if (!current()) return;
+      if (fresh && isMine(fresh)) { setOffering(null); work.update(fresh); router.push(`/order/${fresh.id}`); return; }
+      if (fresh?.myOffer?.price === price) { haptic.success(); setOffering(null); reload(); return; } // it arrived; only the answer was lost
+      haptic.error(); setActionError(err(e)); reload();
+    } finally { setBusy(null); }
   }
 
   async function declineJob(order: Order) {
@@ -479,6 +487,7 @@ export default function Jobs() {
           {assigned && !open && takeableJobs.length > 0 && <View testID="captain-open-offers" style={styles.rule}>
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
           </View>}
+          {!!profile?.papersRefusal && <Banner icon="document-text-outline" tone="problem" role="alert" text={err(profile.papersRefusal)} action={c.support} onAction={() => router.push('/support')} />}
           {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           {!here && !assigned && mapGpsFailed && !actionError && <Banner icon="location-outline" text={c.locationOff} tone="attention" action={c.useLocation} onAction={locate} />}
           {cashRemainingCents !== undefined && cashRemainingCents <= 0

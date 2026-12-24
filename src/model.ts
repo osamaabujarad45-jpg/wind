@@ -264,8 +264,11 @@ export function settingVisible(
   }
 }
 
+/** What a captain wrote about the car when applying. */
+export type CaptainCar = { make?: string; colour?: string; year?: number; seats?: number; sharedRides?: boolean };
 export type User = {
-  captainApproval?: { applicationId: string; revision: number; state: 'under_review' | 'review' };
+  captainApproval?: { applicationId: string; revision: number; state: 'under_review' | 'review'; papers?: { licence?: string; registration?: string } };
+  captainCar?: CaptainCar; // admin lists only
   accountMode?: AccountMode;
   modeRevision?: number;
   id: number; phone: string; name: string; role: Role; status: UserStatus;
@@ -329,7 +332,7 @@ export type Order = {
   proofVersion?: number; // assigned Captain's proof version after a safety hold resolves
   createdAt: number; updatedAt: number;
   assignedAt?: number | null; pickedUpAt?: number | null; completedAt?: number | null; // status timeline
-  customerName?: string; driverName?: string; driverPhone?: string; driverVehicle?: Vehicle | null;
+  customerName?: string; driverName?: string; driverPhone?: string; driverVehicle?: Vehicle | null; driverCar?: string;
   driverPlate?: string | null; driverRating?: number | null;
   pairBlocked?: boolean; // the viewer asked not to be matched with the other person again (completed orders, the viewer's own choice only)
   sharedRun?: boolean; // the driver carries other orders right now: no straight-to-you ETA (SPEC-courier-run-eta.md)

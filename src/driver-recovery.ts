@@ -1,6 +1,6 @@
 import { api, ApiError } from './api';
 import { apiSessionRevision, serverOffset } from './api-client';
-import { driverCommandBody, earlierOutcome, newDriverCommand, otherOrderNotice, readDriverCommand, resumeDriverCommand, settleOtherOrder, type DriverAction, type DriverCommand, type DriverReceipt } from './driver-command';
+import { commandMatches, driverCommandBody, earlierOutcome, newDriverCommand, otherOrderNotice, readDriverCommand, resumeDriverCommand, settleOtherOrder, type DriverAction, type DriverCommand, type DriverReceipt } from './driver-command';
 import { recoveryStorage } from './recovery-storage';
 import { effectiveRuntime } from './runtime-config';
 import { storage } from './storage';
@@ -33,7 +33,10 @@ export function recoverDriverAction(actorId: number, order: Order, action?: Driv
       receipt: (command: DriverCommand) => api<DriverReceipt>(`/orders/${command.orderId}/actions/${command.requestId}`),
       send: (command: DriverCommand) => api<Order>(`/orders/${command.orderId}/${command.action}`, driverCommandBody(command)),
     };
-    let earlier = !!saved && action !== undefined;
+    // The same tap again after a lost reply is the same action, so its outcome is this action's own. Anything else that was
+    // saved, even the same button at a later step, went first and is reported as the earlier one.
+    const again = !!saved && saved.action === action && samePayload(saved.payload, payload) && commandMatches(saved, actorId, order);
+    let earlier = !!saved && action !== undefined && !again;
     if (saved && action !== undefined && saved.actorId === actorId && saved.orderId !== order.id) {
       const settled = await settleOtherOrder(io, actorId, saved, id => api<Order>(`/orders/${id}?recoveryProtocol=1&capacityProtocol=1&journeyProtocol=1`));
       if (settled.state === 'other_order') return settled;
@@ -53,6 +56,7 @@ export function recoverDriverAction(actorId: number, order: Order, action?: Driv
       if (settled.state === 'applied') return earlierOutcome(settled, true);
       if (settled.state === 'rejected') { saved = null; earlier = false; }
     }
+    let unsent = false;
     if (!saved) {
       // Refresh the recovery envelope while keeping the proof tied to the snapshot the Captain saw.
       const fresh = await api<Order>(`/orders/${order.id}?recoveryProtocol=1&capacityProtocol=1&journeyProtocol=1`);
@@ -66,10 +70,12 @@ export function recoverDriverAction(actorId: number, order: Order, action?: Driv
       if (payload.code && order.journey?.boarding?.pinRevision !== fresh.journey?.boarding?.pinRevision) throw new ApiError('boarding_challenge_changed', 409);
       const now = Date.now() + serverOffset();
       saved = newDriverCommand(actorId, fresh, action!, payload, now, effectiveRuntime(now).values.commandMaxAgeMs);
-      order = fresh;
+      order = fresh; unsent = true;
       await recoveryStorage.write('command', saved, effectiveRuntime(now).values.commandMaxAgeMs);
     }
-    const result = await resumeDriverCommand(io, actorId, order);
+    // Nobody can have answered a command that never left the phone: on a slow network the receipt read is a whole extra wait.
+    const result = await resumeDriverCommand(unsent ? { ...io, receipt: async command => ({ schemaVersion: 1, orderId: command.orderId,
+      requestId: command.requestId, state: 'unknown' }) } : io, actorId, order);
     if (result.state === 'conflict') {
       // The fresh snapshot invalidates the old version/assignment; that command cannot change the new state.
       await recoveryStorage.write('command', null, 1);

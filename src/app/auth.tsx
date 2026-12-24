@@ -67,9 +67,12 @@ export default function Auth() {
   const [entraTry, setEntraTry] = useState(0);
   const [error, setErrorText] = useState('');
   const setError = (text: string) => { setBlocked(false); setErrorText(text); }; // every message but a blocked one drops the support button
+  // A build without its own support contact uses the server's, so a forgotten password or a suspended account always has a way back.
+  const [servedSupport, setServedSupport] = useState<string | null>(null);
+  const supportUrl = SUPPORT_URL ?? servedSupport;
   const showError = (e: unknown) => {
     const isBlocked = errorCode(e) === 'blocked';
-    setErrorText(isBlocked && !SUPPORT_URL ? c.err_blocked_nosupport : err(e));
+    setErrorText(isBlocked && !supportUrl ? c.err_blocked_nosupport : err(e));
     setBlocked(isBlocked);
   };
   // null while the policy loads; 'failed' when the server could not say, so a dropped request never reads as closed signup.
@@ -82,11 +85,11 @@ export default function Auth() {
   const passwordRef = useRef<TextInput>(null);
   useEffect(() => {
     let active = true;
-    void api<{ registrationOpen: boolean; profiles?: true; emailReset?: boolean; emailResetLinkProof?: boolean }>('/auth/options').then(options => {
+    void api<{ registrationOpen: boolean; profiles?: true; emailReset?: boolean; emailResetLinkProof?: boolean; supportUrl?: string }>('/auth/options').then(options => {
       if (active) {
         setRegistration(options.registrationOpen ? 'open' : 'closed'); setProfileSignup(!!options.profiles);
         if (options.profiles) setRole('customer');
-        setEmailReset(!!options.emailReset); setEmailResetLink(!!options.emailResetLinkProof);
+        setEmailReset(!!options.emailReset); setEmailResetLink(!!options.emailResetLinkProof); setServedSupport(options.supportUrl ?? null);
       }
     }).catch(() => { if (active) setRegistration('failed'); }); // signup stays shut until the server confirms its policy
     return () => { active = false; };
@@ -225,8 +228,7 @@ export default function Auth() {
     if (next === 'up' && !isValidPhone(phone)) setPhone('');
   }
 
-  const authBlocked = blocked && !!error && !!SUPPORT_URL;
-  const supportUrl = SUPPORT_URL;
+  const authBlocked = blocked && !!error && !!supportUrl;
   // Android Back returns to sign-in from sign-up or a reset, as the on-screen link does, instead of closing Wind. A running sign-up or email reset keeps the screen.
   useEffect(() => {
     if (Platform.OS !== 'android' || !focused || mode === 'in') return;

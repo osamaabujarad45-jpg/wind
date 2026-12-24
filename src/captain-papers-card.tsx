@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminStatus } from './admin-layout';
 import { api, useApi } from './api';
-import { paperDay, paperEnd, paperReason, paperRefOk, paperStates, PAPER_KINDS, type CaptainPapers, type PaperKind, type PaperState, unexplainedRefusal } from './captain-papers';
+import { applicationFacts, paperDay, paperEnd, paperReason, paperRefOk, paperStates, PAPER_KINDS, type CaptainPapers, type PaperKind, type PaperState, unexplainedRefusal } from './captain-papers';
 import { licenceExpiryError, licenceExpiryText } from './merchant-input';
 import { isolate, licenceExpiryFromText, ltr, type User } from './model';
 import { Button, Card, confirm, ErrorText, Field, fill, haptic, Loading, Row, Txt, useCopy } from './ui';
@@ -100,4 +100,13 @@ function Papers({ user }: { user: User }) {
         </AdminActions>
       </Card>}
   </View>;
+}
+
+/** The applicant's own words about the car (and paper numbers), wherever a captain is decided or looked up. */
+export function CaptainFacts({ user }: { user: User }) {
+  const { c } = useCopy();
+  const { car, seats, licence, registration } = applicationFacts(user);
+  const lines = [[car && isolate(car), seats && `${c.captainSeatsLabel}: ${seats}`].filter(Boolean).join(' · '),
+    licence && `${c.captainPaperLicence}: ${ltr(licence)}`, registration && `${c.captainPaperRegistration}: ${ltr(registration)}`].filter(Boolean) as string[];
+  return lines.map(line => <Txt key={line} variant="caption" selectable>{line}</Txt>);
 }

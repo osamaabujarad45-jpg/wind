@@ -368,18 +368,6 @@ for (const table of ['orders', 'quotes'])
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
 if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
   db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
-  // Optional local operator history must not change the installed delivery schema.
-  if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
-    id TEXT PRIMARY KEY,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    input TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
-    provider_job_id TEXT,
-    result TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  );`);
 db.exec('PRAGMA user_version = 2; COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
@@ -776,6 +764,23 @@ db.exec('BEGIN IMMEDIATE');
 try {
   db.exec(sqliteQuoteGuard);
   db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
+
+// Money and dashboard reads, measured at 60,000 orders (docs/performance-2026-12.md). SQLite answers on the event loop, so a
+// scan here stops every other request: without the first index one look at the dashboard held the API for over three seconds.
+// The next three carry every column their totals add up, so a captain's balance or earnings never read the order rows. The last
+// two are the children of a session: without them each session that ends reads every phone's push address.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`CREATE INDEX IF NOT EXISTS shop_ledger_order ON shop_ledger(order_id);
+    CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(auth_session_hash);
+    CREATE INDEX IF NOT EXISTS native_push_tokens_session ON native_push_tokens(auth_session_hash);`);
+  // As above, a development table older than the rating column keeps the plain indexes: a missing column must not stop the start.
+  if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
+    db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents);
+      CREATE INDEX IF NOT EXISTS orders_status_money ON orders(status, service, price, commission, discount);
+      CREATE INDEX IF NOT EXISTS orders_settled ON orders(status, COALESCE(completed_at, updated_at));`);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 

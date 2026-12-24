@@ -91,7 +91,7 @@ try {
   await call('/location', { token: driver.token, body: { latitude: 31.5, longitude: 35.5, age: 30_000 } });
   seen = (await call(`/orders/${order.id}`, { token: customer.token })).driverLocation;
   assert.deepEqual([seen.latitude, seen.accuracy], [31.9601, null]);
-  // GPS outlier: a 5 km jump in a moment from a fix no more precise is ignored; a more precise one always wins.
+  // GPS outlier: a 5 km jump in a moment from a fix no more precise is ignored; a more precise one wins.
   assert.equal((await call('/location', { token: driver.token, body: { latitude: 32.0051, longitude: 35.2201, accuracy: 60 } })).accepted, false);
   assert.equal((await call('/location', { token: driver.token, body: { latitude: 32.0051, longitude: 35.2201, accuracy: 10 } })).accepted, true);
   await call('/location', { token: driver.token, body: { latitude: 31.9601, longitude: 35.2201, accuracy: 5, age: 0 } });
@@ -139,8 +139,10 @@ try {
   await call(`/jobs/${order2.id}/accept`, { token: driver2.token, body: {} });
   const here = { latitude: 31.9801, longitude: 35.2301, accuracy: 30 };
   assert.equal((await call('/location', { token: driver2.token, body: here })).accepted, true);
-  assert.equal((await call('/location', { token: driver2.token, body: { latitude: 32.9, longitude: 35.9, accuracy: 3 } })).accepted, true,
-    'a more precise fix always wins');
+  assert.equal((await call('/location', { token: driver2.token, body: { latitude: 32.03, longitude: 35.2301, accuracy: 3 } })).accepted, true,
+    'a more precise fix wins within a town');
+  assert.deepEqual(await call('/location', { token: driver2.token, body: { latitude: 32.9, longitude: 35.9, accuracy: 3 } }),
+    { ok: true, accepted: false, reason: 'outside_area' }, 'a place far outside the service area is never stored, however precise');
   assert.equal((await call('/location', { token: driver2.token, body: { ...here, accuracy: 60 } })).accepted, true,
     'the next real fix is measured against the plausible one, not the wild one');
   const back = (await call(`/orders/${order2.id}`, { token: customer.token })).driverLocation;
@@ -161,7 +163,7 @@ try {
   await call(`/admin/users/${driver3.user.id}/approve`, { token: admin.token, body: {} });
   const swapOrder = await book({});
   await call(`/jobs/${swapOrder.id}/accept`, { token: driver2.token, body: {} });
-  await call('/location', { token: driver2.token, body: { latitude: 31.7, longitude: 35.3, accuracy: 10 } });
+  await call('/location', { token: driver2.token, body: { latitude: 31.9802, longitude: 35.2302, accuracy: 10 } });
   const current = (await call(`/orders/${swapOrder.id}`, { token: customer.token })).driverLocation;
   const heldSwap = call(`/orders/${swapOrder.id}/live?since=${current.updatedAt}&driver=${driver2.user.id}`, { token: customer.token });
   void heldSwap.catch(() => {});

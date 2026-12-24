@@ -361,6 +361,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
       storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
     },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision, apiSessionSigningOut: () => false, setApiSessionSigningOut() {}, configureApiModeRevision() {}, serverOffset: () => 0 },
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
     './chat-outbox': { outboxKey: id => `outbox.${id}` },
@@ -465,6 +466,7 @@ test('DriverWorkProvider does zero background polling for non-captains and memoi
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
     './location-permission-timeout': { boundedPermission: fn => fn() },
+    './keep-screen-on': { keepScreenOn: () => () => {} },
   };
   const sandbox = {
     exports: {},

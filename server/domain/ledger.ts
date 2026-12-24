@@ -72,9 +72,14 @@ export class Ledger {
     const receivable = await this.ensureAccount(`driver:${entry.driver_id}:receivable`, 'driver_receivable', Number(entry.driver_id));
     const pay = isCaptainPay(entry.source);
     const remittance = entry.kind === 'remittance';
+    // A correction books against the account of the entry it takes back (cash-ops.ts writes the audit row before this runs).
+    const correction = !remittance && amount < 0 && entry.source == null && entry.order_id == null
+      ? await this.db.one("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED' AND detail LIKE ? LIMIT 1", `%"reversalId":${Number(entry.id)},%`) : undefined;
+    const source = correction
+      ? (await this.db.one('SELECT source FROM cash_entries WHERE id = ?', Number(JSON.parse(correction.detail).entryId)))?.source : entry.source;
     const other = pay
       ? await this.ensureAccount('platform:operating_expense', 'operating_expense', null)
-      : remittance || entry.source === 'payout' || entry.order_id != null // an order's sender fare is money passing through, not revenue
+      : remittance || source === 'payout' || entry.order_id != null // an order's sender fare is money passing through, not revenue
         ? await this.ensureAccount('platform:provider_clearing', 'provider_clearing', null)
         : await this.ensureAccount('platform:revenue', 'platform_revenue', null);
     const debitReceivable = remittance ? amount < 0 : amount > 0;

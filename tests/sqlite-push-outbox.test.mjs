@@ -240,7 +240,7 @@ try {
 
   // And a background job: an order is never cancelled for waiting too long without its sender hearing it.
   const stale = await book();
-  db.prepare('UPDATE orders SET created_at = 1 WHERE id = ?').run(stale.id);
+  db.prepare('UPDATE orders SET created_at = 1, job_alerted_at = 1, updated_at = 1 WHERE id = ?').run(stale.id);
   db.exec("CREATE TRIGGER notice_fails BEFORE INSERT ON push_outbox BEGIN SELECT RAISE(ABORT, 'notice write failed'); END");
   try { await assert.rejects(expireStaleDemand()); } finally { db.exec('DROP TRIGGER notice_fails'); }
   assert.equal(state(stale.id).status, 'searching');
