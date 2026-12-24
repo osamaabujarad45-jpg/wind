@@ -9,9 +9,9 @@
 
 **App session, start here:**
 - **Base:** work from `origin/master`. Older local branches lack the move below and still name the stopped server.
-- **Changed by the move (#376, #377):** the server address in `scripts/`, `infra/vm-israel/`, three test files, the install QR and the docs. The stopped address is in `scripts/retired-api-hosts.json`, and a release build refuses it. No screen, map, database schema or API changed.
-- **Database:** a new migration takes the next free number on `origin/master`. Name it in the handoff, because it runs on the live database at the next release.
-- **`runtimeVersion`:** it follows the app version. Say in the handoff if a change touches native code, plugins or `app.config.js`, because that needs a new APK instead of an over-the-air update.
+- **Changed by the move (#376, #377):** the server address and backup account name in `scripts/`, `infra/vm-israel/`, three test files, the install QR and the docs. The stopped address is in `scripts/retired-api-hosts.json`, and a release build refuses it. No screen, map, database schema or API changed.
+- **Database:** the live database is SQLite. Make schema changes additive in `server/db/sqlite-schema.ts` and keep `user_version` at 3, so the previous release can still open the database after a rollback. They run when the API starts at the next release. Add the matching PostgreSQL migration with the next free number after `POSTGRES_SCHEMA_VERSION` on `origin/master`. Name both in the handoff.
+- **`runtimeVersion`:** it follows the app version. Say in the handoff if a change touches native code, plugins or `app.config.js`, because that needs a new app version and a new APK, not an over-the-air update.
 - **Handoff:** give the base commit, the last commit, the files changed, the checks run with their results, and what is unfinished. The hosting session compares it with `origin/master`, gets it reviewed, then merges and releases it.
 
 **24 Dec 2026 · Wind moved to a new Azure server and is live again; web release `a1391f40` and Android 1.1.20 (`vc79`) are out** (address `https://windapp-ps.israelcentral.cloudapp.azure.com`; record: `docs/operations/deploy.md`).
