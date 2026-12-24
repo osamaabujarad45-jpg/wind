@@ -234,7 +234,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   scrolledHeaderDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.hair, marginBottom: space[2] },
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: sheet.grip.touch, marginBottom: GRIP - sheet.grip.touch, paddingTop: 10, alignItems: 'center' },
-  grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.dash },
+  grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.field },
   footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

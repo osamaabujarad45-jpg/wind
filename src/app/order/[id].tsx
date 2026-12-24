@@ -1228,7 +1228,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         </>)}
       </View>}
       footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : doorLater ? <BoundedFooter>
-        <Button title={advanceTitle} size="lg" icon="arrow-forward-circle-outline" variant="outline" disabled={!!busy} reason={c.wait_busy} onPress={openDoor} />
+        <Button title={advanceTitle} size="lg" icon="arrow-forward-circle-outline" variant="outline" loading={!!busy} disabled={!!busy} onPress={openDoor} />
       </BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: space[2] }}>
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && doorEditOpen && <>

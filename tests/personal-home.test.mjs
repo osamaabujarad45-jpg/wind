@@ -53,6 +53,7 @@ function harness(opts = {}) {
     'react-native-safe-area-context': passthrough,
     'expo-status-bar': passthrough,
     '@expo/vector-icons': passthrough, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+    'src/light-filter.tsx': { LightFilter: 'LightFilter' },
     'src/ui.tsx': { ...Object.fromEntries(['Appear', 'BoundedFooter', 'Button', 'Card', 'Choices', 'Empty', 'FilterChips', 'InstallLink', 'ListGroup', 'Logo', 'Press', 'Row', 'Screen', 'Txt'].map(name => [name, name])),
       screenContentStyle: {}, screenScrollStyle: {}, usePullRefresh: () => undefined,
       iconSize: {}, headingFont: {}, haptic: { tap() {} }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]), useLines: n => n,
@@ -148,7 +149,7 @@ function nodes(tree) {
 const home = '(customer)/index';
 
 const ordersTab = '(customer)/orders';
-const choices = tree => nodes(tree).filter(n => n.type === 'Choices' || n.type === 'FilterChips').map(n => n.props);
+const choices = tree => nodes(tree).filter(n => n.type === 'Choices' || n.type === 'FilterChips' || n.type === 'LightFilter').map(n => n.props);
 const radios = tree => nodes(tree).filter(n => n.props.accessibilityRole === 'radio').map(n => n.props);
 const selected = tree => radios(tree).find(p => p.accessibilityState.checked)?.accessibilityLabel;
 const labels = tree => nodes(tree).map(n => n.props.accessibilityLabel);
@@ -543,7 +544,7 @@ test('Home defers cache writes until hydration completes and preserves cached fi
   assert.equal(afterPlacesOnly.shopDelivery?.note, 'Blue Gate', 'cached shopDelivery survives places-only partial load');
 });
 
-test('Home sheet stays non-expandable when body is empty and hides 3D toggle while open in portrait', async () => {
+test('Home sheet stays non-expandable when body is empty and never offers a 3D view of a map with nothing to follow', async () => {
   const emptyHome = harness({ orders: [], places: { saved: [], recent: [] } });
   const emptyTree = await emptyHome.render(home);
   const emptySheet = nodes(emptyTree).find(n => n.type === 'MapSheet');
@@ -558,10 +559,9 @@ test('Home sheet stays non-expandable when body is empty and hides 3D toggle whi
   const sheet = nodes(tree).find(n => n.type === 'MapSheet');
   assert.equal(sheet?.props.expandable, true, 'Home sheet expands when saved places exist');
   const mapNode = t => nodes(t).find(n => n.type === 'SceneMap' || n.type?.name === 'SceneMap');
-  assert.equal(mapNode(tree)?.props.tiltHidden, false, '3D toggle stays visible while sheet is at peek');
+  assert.ok(!mapNode(tree)?.props.tilt, 'Home has one map control, locate');
   sheet.props.onOpenChange(true);
   tree = await withPlaces.render(home);
-  assert.equal(mapNode(tree)?.props.tiltHidden, true, '3D toggle hides behind expanded portrait sheet');
 
   // Switching to Shop when no nudge/error/cars exist collapses and locks expansion cleanly.
   const shopTab = nodes(tree).find(n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Shop');
@@ -569,5 +569,4 @@ test('Home sheet stays non-expandable when body is empty and hides 3D toggle whi
   tree = await withPlaces.render(home);
   assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.expandable, false, 'Shop tab with empty body is not expandable');
   assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.open, false, 'switching to empty Shop tab closes open sheet');
-  assert.equal(mapNode(tree)?.props.tiltHidden, false, 'closing sheet restores 3D toggle');
 });

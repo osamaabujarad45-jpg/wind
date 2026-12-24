@@ -134,7 +134,8 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
         },
       }),
     },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' } }) },
+    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },
+    '../profile-row': { ProfileRow: 'ProfileRow' }, '../theme': { radius: {}, sizes: {}, space: [] },
     '../ui': {
       Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
       Field: 'Field', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
@@ -429,8 +430,8 @@ test('returning to the same mounted /profiles screen refreshes stale pending Cap
   let tree = await h.render({ triggerFocus: true });
   assert.equal(h.refreshCalls, 1, 'initial focus performs one refresh');
   assert.equal(h.timers, 0, 'no polling timers are registered');
-  const captainRowBefore = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRowBefore = walk(tree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRowBefore = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRowBefore = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRowBefore.props.value, copy.en.profileState_under_review);
   assert.equal(captainRowBefore.props.expanded, false, 'pending Captain opens status disclosure instead of switching');
   assert.equal(shopRowBefore.props.value, copy.en.profileState_under_review);
@@ -447,8 +448,8 @@ test('returning to the same mounted /profiles screen refreshes stale pending Cap
   await h.render({ triggerFocus: true });
   assert.equal(h.refreshCalls, 2, 'refocusing triggers a fresh server read');
   tree = await h.render();
-  const captainRowAfter = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRowAfter = walk(tree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRowAfter = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRowAfter = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRowAfter.props.value, undefined, 'approved Captain clears under-review label on refocus');
   assert.equal(shopRowAfter.props.value, undefined, 'active Shop clears under-review label on refocus');
   assert.equal(captainRowAfter.props.expanded, undefined, 'available Captain is now directly switchable');
@@ -480,7 +481,7 @@ test('intervening blur+approval+refocus during an in-flight read coalesces into 
   await releaseFirst();
   assert.equal(h.refreshCalls, 2, 'intervening focus events coalesce into exactly one trailing refresh');
   const tree = await h.render();
-  const captainRow = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
+  const captainRow = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
   assert.equal(captainRow.props.value, undefined, 'trailing refresh updates screen to approved Captain without another blur/focus');
 
   // If the user leaves again before the in-flight read settles, no trailing refresh fires while unfocused.
@@ -529,7 +530,7 @@ test('work-in-hand permission and resume-work gate stay intact under focus refre
   const h = harness({ initialMe: captainBusy });
   h.setServerMe(captainBusy);
   const tree = await h.render({ triggerFocus: true });
-  const personalRow = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profilePersonal);
+  const personalRow = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profilePersonal);
   await personalRow.props.onPress();
   assert.deepEqual(h.switchCalls, [], 'work-in-hand still blocks switching out of Captain');
   assert.ok(walk(tree).some(n => n.type === 'Button' && n.props.title === copy.en.captainResumeWork), 'Resume work remains primary footer CTA');
@@ -590,7 +591,8 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     '../api': s.sharedApi,
     '../model': model,
     '../session': { useSession: () => s.sessionValue },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' } }) },
+    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },
+    '../profile-row': { ProfileRow: 'ProfileRow' }, '../theme': { radius: {}, sizes: {}, space: [] },
     '../ui': {
       Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
       Field: 'Field', fill: (str, v) => str.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
@@ -641,8 +643,8 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
   assert.equal(s.tokenWrites, 1, 'refocusing /profiles must NOT rewrite token storage');
   assert.equal(s.apiClientMod.apiSessionCredential(), 'qa-token-1', 'existing QA credential stays intact');
   assert.ok(meCalls > meCallsBeforeRefocus, 'refocus reads GET /me on existing credential');
-  const captainRow = walk(refreshedTree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRow = walk(refreshedTree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRow = walk(refreshedTree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRow = walk(refreshedTree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRow.props.value, undefined, 'approved Captain renders after refocus');
   assert.equal(shopRow.props.value, undefined, 'active Shop renders after refocus');
 });

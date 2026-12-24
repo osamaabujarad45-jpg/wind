@@ -66,7 +66,7 @@ expectMatch(ms, `borderTopLeftRadius: sheet\\.radius\\b`, 'map-sheet.tsx borderT
 expectMatch(ms, `borderTopRightRadius: sheet\\.radius\\b`, 'map-sheet.tsx borderTopRightRadius must read sheet.radius');
 expectMatch(ms, `SIDE_SHEET = sheet\\.side\\b`, 'map-sheet.tsx SIDE_SHEET must read sheet.side');
 expectMatch(ms, `GRIP = sheet\\.grip\\.area\\b`, 'map-sheet.tsx GRIP must read sheet.grip.area');
-expectMatch(ms, `grip: \\{ width: sheet\\.grip\\.width, height: sheet\\.grip\\.height, borderRadius: 3, backgroundColor: palette\\.dash\\b`, 'map-sheet.tsx grip must read sheet.grip tokens and palette.dash');
+expectMatch(ms, `grip: \\{ width: sheet\\.grip\\.width, height: sheet\\.grip\\.height, borderRadius: 3, backgroundColor: palette\\.field\\b`, 'map-sheet.tsx grip must read sheet.grip tokens and palette.field');
 expectMatch(ms, `\\.\\.\\.motion\\.sheetSpring\\b`, 'map-sheet.tsx spring must read motion.sheetSpring');
 
 // Runtime regression: StateMark handles unknown future statuses safely without crashing on look.mark,

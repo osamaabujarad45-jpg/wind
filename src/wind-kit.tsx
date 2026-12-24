@@ -4,7 +4,7 @@ import { Children, Fragment, useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
-import { journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import { brandInk, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Art, type ArtName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
@@ -221,7 +221,6 @@ export function Awning({ open, stripes, drop }: { open: boolean; stripes: number
   </View>;
 }
 
-const brandInk = '#0D1730'; // on the yellow vehicle in both themes
 const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', transitionDuration: `${motion.cameraFit}ms`, transitionTimingFunction: 'ease-out' } });
 
 /** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): the solid line is behind, the

@@ -40,6 +40,8 @@ const bookNearby = (service: Service, hit: EnrichedMapHit) => {
 
 const placeKey = (city: string, note: string) => `${city.length}:${city}:${note}`;
 
+const MORE_LINK = 44; // the row under the live strips: 44, not 48, so that it still fits the peek of a 360-wide phone
+
 export default function Home() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
@@ -239,7 +241,7 @@ export default function Home() {
   // whole tap target cannot fit. The grip also reveals the remaining orders.
   const [stripContent, setStripContent] = useState(0);
   const remaining = (peekSpace ?? 0) - stripContent;
-  const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
+  const linkGap = compact && remaining > 0 && remaining < MORE_LINK ? remaining : 0;
   // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
   const services = choice && <View style={styles.services}>
     <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
@@ -355,5 +357,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   place: { minHeight: 48, alignItems: 'center', gap: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: palette.hair },
   strips: { gap: space[2], marginBottom: space[1] },
   banner: { marginBottom: space[2] },
-  more: { minHeight: 44, justifyContent: 'center' },
+  more: { minHeight: MORE_LINK, justifyContent: 'center' },
 }));

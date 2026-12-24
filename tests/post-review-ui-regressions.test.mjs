@@ -170,7 +170,7 @@ assert.equal(fill(copy.ar.routeFromTo, { from: 'رام الله', to: 'نابل�
 assert.equal(fill(copy.en.routeFromTo, { from: 'Ramallah', to: 'Nablus' }), 'Ramallah to Nablus');
 
 // 12. The language switch is labelled in context and tagged with the language it is written in.
-for (const [name, source] of [['welcome', welcome], ['auth', auth]])
+for (const [name, source] of [['welcome', welcome], ['auth', read('../src/auth-sign.tsx')]])
   assert.match(source, /<Press accessibilityLabel=\{c\.languageSwitch\} accessibilityLanguage=\{language === 'ar' \? 'en' : 'ar'\}/, `${name} language switch`);
 assert.ok(!arabic.test(copy.ar.languageSwitch) && copy.ar.languageSwitch.includes(copy.ar.language), 'Arabic screen: the switch speaks English ("Language: English")');
 assert.ok(arabic.test(copy.en.languageSwitch) && copy.en.languageSwitch.includes(copy.en.language), 'English screen: the switch speaks Arabic');
@@ -214,7 +214,7 @@ assert.match(auth, /if \(busy\) return;\s*setNotice\(''\);/);
 const book = read('../src/app/book.tsx');
 assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/g) ?? []).length, 2, 'a recipient name without a phone blocks both the field error and the sheet');
 assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
-assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while another action runs');
+assert.match(order, /disabled=\{!!value \|\| busy\} onPress=\{\(\) => onRate\(n\)\}/, 'stars wait while another action runs');
 assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"[^>]*><Banner icon="refresh-outline" text=\{c\.updatesPaused\} tone="attention" action=\{c\.retry\} onAction=\{\(\) => \{ void reload\(\); \}\} \/><\/View>/, 'the paused-updates banner is announced');
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
 assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');

@@ -58,7 +58,7 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={locked || disabled} accessibilityState={{ disabled: locked || disabled }}
       onPress={() => { if (locked || disabled) return; haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
-      style={({ pressed }) => [{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.5 }]}>
+      style={({ pressed }) => [{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.5 }]}>
       <Ionicons name={icon} size={20} color={locked || disabled ? palette.faint : palette.ink} />
     </Pressable>;
   // One joined control, like the strips over the map: less, how many, more.
@@ -287,7 +287,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
         <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={aloud(fill(c.shopStars, { n }))}
-          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
       </View>}
       {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}

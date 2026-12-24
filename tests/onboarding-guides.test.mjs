@@ -376,9 +376,9 @@ test('iPhone and touch iPad browsers show installation once per entry, installed
 });
 
 test('float shadow and sheet depth tokens, in Day and Night, reach every screen through useTheme()', () => {
-  assert.match(shadows.day.float, /rgba\(26,22,18,/);
+  assert.match(shadows.day.float, /rgba\(13,23,48,/);
   assert.ok(shadows.night.float.includes(colors.night.line), 'Night floats with the line edge, as cards do');
-  assert.equal(sheetDepth.dim, 'rgba(26,22,18,0.18)');
+  assert.equal(sheetDepth.dim, 'rgba(13,23,48,0.24)');
   assert.equal(sheetDepth.rim.night, colors.night.line);
   const context = read('../src/theme-context.tsx');
   assert.match(context, /floatShadow: ViewStyle;/);
@@ -397,8 +397,8 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(open, /<Stack\.Screen name="tour"/, 'the tour is outside every guard, like Help');
   assert.match(read('../src/app/help.tsx'), /<ListRow label=\{c\.appTour\} icon="compass-outline" onPress=\{\(\) => router\.push\('\/tour'\)\} \/>/);
   const book = read('../src/app/book.tsx');
-  assert.match(book, /<View pointerEvents="box-none" style=\{\[styles\.pinHelp,[\s\S]*?mapReady && !mapFailed && !locating && !creditsOpen && !locationError && !side && !shortPin && pinScale <= 1\.3 && <PinDragCoach moving=\{pinMoving\} \/>[\s\S]*?<\/View>/,
-    'PinDragCoach stays in the pinHelp action dock and yields while locating, reporting an error, in short landscape, or at large text');
+  assert.match(book, /\{!mapFailed && <View style=\{\[styles\.pinSlot,[^\n]*\n\s*\{mapReady && !locating && !creditsOpen && !locationError && !shortLandscape && pinScale <= 1\.3 && <PinDragCoach moving=\{pinMoving\} \/>\}/,
+    'PinDragCoach shares the fixed row under the address and yields while locating, reporting an error, in short landscape, or at large text');
   const driver = read('../src/app/driver/index.tsx');
   assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
   // MapSheet scrim (layers.mapOverlay = 1) stays behind floating top bars (layers.topBar = 4) and below the sheet container (layers.sheet = 5).

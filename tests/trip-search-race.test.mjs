@@ -123,12 +123,13 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       IconButton: 'IconButton',
       iconSize: { md: 20 },
       maxScale: 2,
-      Press: 'Press',
+      Press: 'Press', RailContext: { Provider: 'RailProvider' },
       Txt: 'Txt',
       useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink }),
     },
-    './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
-    './theme': { face: { medium: 'ReadexPro_500Medium' }, layers: { modal: 7 } },
+    './art': { Art: 'Art' }, './booking-views': { Road: 'Road' }, './wind-kit': { lineArt: {} },
+    './theme-context': { useTheme: () => ({ palette: {}, colors: {}, shadow: {} }), themedStyles: fn => () => fn({}, { colors: {}, shadow: {}, floatShadow: {} }) },
+    './theme': { face: { medium: 'ReadexPro_500Medium' }, layers: { modal: 7 }, lineOf: {}, radius: {}, sizes: {}, space: [] },
   };
 
   const { TripSearch, formatSearchDistance } = compileModule('src/trip-search.tsx', mocks, {

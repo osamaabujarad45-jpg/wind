@@ -59,7 +59,7 @@ export function PriceSign({ label, amount, loading, children }: { label: string;
   const styles = useStyles();
   const { row } = useCopy();
   return <SignPanel style={styles.sign}>
-    <View style={[styles.signPrice, { flexDirection: row }]}>
+    <View accessibilityLiveRegion="polite" style={[styles.signPrice, { flexDirection: row }]}>
       <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, flexBasis: 110, color: colors.onSign }}>{label}</Txt>
       {loading ? <Skeleton width={96} height={36} style={{ backgroundColor: colors.signDeep }} />
         : <Txt variant="display" header style={[styles.amount, { color: colors.onSign }]}>{amount}</Txt>}

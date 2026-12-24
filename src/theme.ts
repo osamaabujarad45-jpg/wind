@@ -13,6 +13,7 @@ import type { OrderStatus, Service } from './model';
 export type ThemeName = 'day' | 'night';
 
 export const brand = { forest: '#143FC4' /* cobalt */, lime: '#FFC72C' /* taxi yellow on cobalt */, clay: '#FFC72C' } as const;
+export const brandInk = '#0D1730'; // what is written or drawn on taxi yellow, by day and by night
 
 export const colors = {
   day: {

@@ -37,7 +37,7 @@ function account({ linked = true } = {}) {
     './session': { useSession: () => ({ me: { user: { id: 1, role: 'customer', name: 'Test', phone: '0599000000' } }, forget: async () => { forgot++; }, signOut: async () => {}, language: 'en', setLanguage() {} }) },
     './use-once': { useOnce: () => { let busy = false; return async work => { if (busy) return; busy = true; try { return await work(); } finally { busy = false; } }; } },
     './entra-auth': { entraConfigured: true, prepareEntraRequest: async nonce => ({ nonce }), signInWithEntra: async () => new Promise(resolve => { resolveMicrosoft = resolve; }) },
-    ...themeModules('./'),
+    ...themeModules('./'), './wind-kit': { StopMark: 'StopMark' },
     './ui': { ...ui, iconSize: { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 }, confirm: (_text, yes) => yes(), useCopy: () => ({ c, err: e => e.message }), haptic: { error() {}, success() {} } },
   };
   const context = { exports: {}, setInterval: fn => { refreshChallenge = fn; return 1; }, clearInterval: () => { refreshChallenge = null; }, require: name => { assert.ok(name in modules, name); return modules[name]; } };

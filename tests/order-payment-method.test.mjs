@@ -64,7 +64,7 @@ if (postgres) {
   const cart = readFileSync(new URL('../src/app/shop/cart.tsx', import.meta.url), 'utf8');
   assert.match(book, /payCash \? fill\(c\.parcelRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.parcelRequestPay, \{ p: money\(pay\), m: railName \}\)/);
   assert.match(book, /payCash \? fill\(c\.rideRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.rideRequestPay, \{ p: money\(pay\), m: railName \}\)/);
-  assert.match(book, /\{payCash \? <>\s*<Txt variant="label">\{service === 'parcel' \? parcelCashLine : c\.bookingCashTerms\}<\/Txt>\s*<Txt variant="caption">\{c\.noChangeBook\}<\/Txt>\s*<\/> : <Txt variant="label">\{fill\(c\.payByRail, \{ m: railName \}\)\}<\/Txt>\}/);
+  assert.match(book, /\(payCash \? <>\s*<Txt variant="label" style=\{onSign\}>\{service === 'parcel' \? parcelCashLine : c\.bookingCashTerms\}<\/Txt>\s*<Txt variant="caption" style=\{onSignSoft\}>\{c\.noChangeBook\}<\/Txt>\s*<\/> : <Txt variant="label" style=\{onSign\}>\{fill\(c\.payByRail, \{ m: railName \}\)\}<\/Txt>\)\}/);
   assert.match(book, /\.\.\.\(service === 'parcel' && payCash && \{ cashPayer \}\)/, 'a non-cash parcel sends no cash payer');
   assert.match(book, /\.\.\.\(!payCash && \{ paymentMethod: selectedRail \}\)/);
   assert.equal(book.match(/cashPayment=\{payCash\}/g)?.length, 2, 'the parcel who-pays chips and the ride cash rule follow the rail');

@@ -73,7 +73,7 @@ function ordersScreen(lang) {
       ['usePullRefresh', onRefresh => ({ type: 'RefreshControl', props: { refreshing: false, onRefresh } })],
       ['useCopy', () => ({ c, rtl: lang === 'ar', err: String })],
     ]),
-    '../../wind-kit': { SkeletonList: 'SkeletonList' },
+    '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' },
   };
   function require(name) {
     if (!Object.hasOwn(mock, name)) throw new Error('Unexpected Orders module: ' + name);
@@ -88,7 +88,7 @@ const countsOf = view => copyOf(view, 'caption');
 const rowsOf = view => nodes(view, 'OrderRow').map(node => node.props.order.id);
 const field = view => nodes(view, 'Field')[0].props;
 const tabs = view => nodes(view, 'Choices')[0].props;
-const filters = view => nodes(view, 'FilterChips')[0].props;
+const filters = view => nodes(view, 'LightFilter')[0].props;
 
 for (const lang of ['en', 'ar']) {
   const { c, calls, context, more, saved, searchInput, render } = ordersScreen(lang);

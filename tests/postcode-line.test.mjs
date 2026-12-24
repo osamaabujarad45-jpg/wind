@@ -125,8 +125,8 @@ const spokenHost = nodes.find(n => n.type === 'View' && typeof n.props?.accessib
 assert.ok(spokenHost.props.accessibilityLabel.includes('P 3 0 0 0 2 3 3'), 'spoken label reads code digit by digit');
 const copyBtn = nodes.find(n => n.type === 'Press');
 assert.ok(copyBtn.props.accessibilityLabel.includes('P 3 0 0 0 2 3 3'), 'copy button speaks code digit by digit');
-assert.equal(copyBtn.props.style.minWidth, 44);
-assert.equal(copyBtn.props.style.minHeight, 44);
+assert.equal(copyBtn.props.style.minWidth, 48);
+assert.equal(copyBtn.props.style.minHeight, 48);
 
 // Pressing copy copies address + postcode and announces "Copied".
 copyBtn.props.onPress();

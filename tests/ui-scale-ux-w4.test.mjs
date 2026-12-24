@@ -196,8 +196,8 @@ assert.doesNotMatch(read('src/app/book.tsx'), /setInterval\([^\n]*\b1_?000\b/, '
   assert.match(receipt, /gap=\{stacked \? space\[1\] : space\[2\]\}/, 'receipt/[id].tsx uses space tokens for stacked rows');
 
   const book = read('src/app/book.tsx');
-  assert.match(book, /<ScrollView style=\{\{ flex: 1, height: Math\.round\(PIN_ADDRESS \* pinScale\) \}\}/, 'book.tsx preserves MAP.md fixed scroll height');
-  assert.match(book, /style=\{\[styles\.pinAddress, \{ minHeight: Math\.round\(PIN_ADDRESS \* pinScale\) \}\]\}/, 'book.tsx keeps minHeight on pinAddress inner view');
+  assert.match(book, /<ScrollView style=\{\{ flex: 1, height: Math\.round\(pin\.address\) \}\}/, 'book.tsx preserves MAP.md fixed scroll height');
+  assert.match(book, /style=\{\[styles\.pinAddress, \{ minHeight: pin\.address \}\]\}/, 'book.tsx keeps minHeight on pinAddress inner view');
 }
 
 console.log('ui-scale-ux-w4 ok');
