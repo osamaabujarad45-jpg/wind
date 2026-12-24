@@ -5,7 +5,7 @@
 For the owner. From 1.1.6 (23 November 2026) the pilot runs three services in one app: **rides** (private car or shared
 seats, in town and between towns), **parcels**, and **orders from shops and restaurants** in Tulkarm. Start with people you know.
 
-Production: <https://20.217.202.98.sslip.io>. Install page for everyone: <https://20.217.202.98.sslip.io/install.html>.
+Production: <https://windapp-ps.israelcentral.cloudapp.azure.com>. Install page for everyone: <https://windapp-ps.israelcentral.cloudapp.azure.com/install.html>.
 
 ## Before the first invite
 
@@ -19,7 +19,7 @@ Production: <https://20.217.202.98.sslip.io>. Install page for everyone: <https:
 Send the install link with this message. Android downloads the app; iPhone opens it in Safari and adds it to the Home Screen.
 
 > السلام عليكم، هذا تطبيق ويند: مشاوير داخل البلد وبين المدن (سيارة خاصة أو مقعد مشترك أرخص)، توصيل طرود، وطلبات من المحلات والمطاعم.
-> حمّل التطبيق من هذا الرابط: https://20.217.202.98.sslip.io/install.html
+> حمّل التطبيق من هذا الرابط: https://windapp-ps.israelcentral.cloudapp.azure.com/install.html
 > سجّل برقم جوالك. الدفع نقداً للسائق، وبعد الدفع أعطه رمز الرحلة أو رمز التسليم الظاهر في التطبيق.
 > لأي ملاحظة: «حسابي» ← «المساعدة والدعم».
 

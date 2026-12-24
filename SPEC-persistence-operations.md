@@ -21,7 +21,7 @@ npm run test:persistence
 npm run test:contracts
 npm run test:scenarios
 npm run test:readiness
-npm run check:deployment -- --origin https://20.217.202.98.sslip.io
+npm run check:deployment -- --origin https://windapp-ps.israelcentral.cloudapp.azure.com
 ```
 
 ## Project structure

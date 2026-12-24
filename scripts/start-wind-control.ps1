@@ -50,7 +50,7 @@ try {
         '-o', 'GlobalKnownHostsFile=none', '-o', 'UpdateHostKeys=no',
         '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none',
         '-o', 'ExitOnForwardFailure=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
-        '-L', "127.0.0.1:${port}:127.0.0.1:${port}", 'windadmin@20.217.202.98'
+        '-L', "127.0.0.1:${port}:127.0.0.1:${port}", 'windadmin@windapp-ps.israelcentral.cloudapp.azure.com'
     )
     $tunnel = Start-Process -FilePath $ssh -ArgumentList $sshArguments -WindowStyle Hidden -PassThru
     $deadline = [Diagnostics.Stopwatch]::StartNew()

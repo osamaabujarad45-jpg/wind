@@ -28,8 +28,8 @@ Before changing the shortcut or closing public admin access, pause new cash entr
 9. After the installer and quote checks succeed, run `sudo bash "$helper" publish "$stage"`, then `sudo bash "$helper" verify "$stage"`. Publication activates the validated combined Caddy configuration once the versioned APK, alias and manifest are synchronized. Verify public readiness, customer access, and public denial for both administrators. On the owner's PC, open the private Wind Control launcher, sign in and open the cash screen. Verify the QA administrator is denied through the tunnel. Keep credentials and session tokens out of logs. Use the following listener probes.
 
    ```bash
-   curl -fsS https://20.217.202.98.sslip.io/api/ready
-   curl -fsSI https://20.217.202.98.sslip.io/download/wind.apk
+   curl -fsS https://windapp-ps.israelcentral.cloudapp.azure.com/api/ready
+   curl -fsSI https://windapp-ps.israelcentral.cloudapp.azure.com/download/wind.apk
    curl -fsSi -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:4142/api/ready
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: other.example:4142' -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:4142/api/ready
    curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS -H 'Origin: https://other.example' -H 'Access-Control-Request-Method: POST' http://127.0.0.1:4142/api/auth/login
