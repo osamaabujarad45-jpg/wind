@@ -7,7 +7,8 @@ import type { PaymentRailId } from './payment-rails';
 import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-payment';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
-import { CodeCells, MoneyLine, SafetyRow } from './wind-kit';
+import { CaptainCard, Plate, PlateRow } from './order-plates';
+import { CodeCells, MoneyLine, SafetyRow, SignPanel } from './wind-kit';
 
 function formatTimer(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -18,16 +19,17 @@ function formatTimer(seconds: number): string {
 export function CaptainCollectCard({ order, commissionRate, payerName, differentAmountOpen, onToggleDifferentAmount }: {
   order: Order; commissionRate: number; payerName: string; differentAmountOpen: boolean; onToggleDifferentAmount: () => void;
 }) {
+  const { colors } = useTheme();
   const styles = useStyles();
   const { c, money } = useCopy();
   const s = collectCashSummary(order, commissionRate);
   const name = isolate(payerName);
   return <View style={styles.stack} testID="captain-collect-card">
-    <View style={styles.hero}>
-      <Txt variant="caption" center>{fill(c.collectFrom, { name })}</Txt>
-      <Txt variant="display" center style={styles.heroAmount}>{money(s.collect)}</Txt>
-      <Txt variant="caption" center>{c.cash}</Txt>
-    </View>
+    <SignPanel style={styles.hero}>
+      <Txt variant="label" style={{ color: colors.onSignSoft }}>{fill(c.collectFrom, { name })}</Txt>
+      <Txt variant="display" style={[styles.heroAmount, { color: colors.onSign }]}>{money(s.collect)}</Txt>
+      <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.cash}</Txt>
+    </SignPanel>
     <Card style={styles.card}>
       {order.shop ? <>
         <MoneyLine label={fill(c.collectShopGoodsFor, { shop: isolate(order.shop.merchantName) })} value={money(s.goods)} />
@@ -59,25 +61,25 @@ export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onS
   const name = isolate(riderName);
   const paying = { paymentMethod, paymentSettlement };
   return <View style={styles.stack} testID="captain-trip-code-panel">
-    <Txt variant="label" style={{ color: palette.secondary }}>{isCashOrder(paying)
+    <Txt variant="title">{isCashOrder(paying)
       ? fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })
       : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`}</Txt>
     <View style={styles.heading}>
       <Txt variant="h1" header>{fill(c.tripCodeAskTitle, { name })}</Txt>
+      <Txt variant="caption">{fill(c.tripCodeOfflineNote, { n: maxAttempts, name })}</Txt>
     </View>
-    <Txt variant="caption">{fill(c.tripCodeOfflineNote, { n: maxAttempts, name })}</Txt>
-    <Press onPress={onSupport} accessibilityLabel={fill(c.tripCodeCantFind, { name })} style={styles.supportRow}>
-      <Row gap={12}>
-        <View style={[styles.supportIcon, { backgroundColor: palette.bluePale }]}>
-          <Ionicons name="call-outline" size={iconSize.md} color={palette.blue} />
-        </View>
-        <View style={styles.grow}>
-          <Txt variant="title">{fill(c.tripCodeCantFind, { name })}</Txt>
-          <Txt variant="caption">{c.tripCodeSupportConfirms}</Txt>
-        </View>
-        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
-      </Row>
-    </Press>
+    <Plate style={styles.lone}><PlateRow>
+      <Press onPress={onSupport} accessibilityLabel={fill(c.tripCodeCantFind, { name })} style={styles.supportRow}>
+        <Row gap={12}>
+          <Ionicons name="help-buoy-outline" size={iconSize.lg} color={palette.secondary} />
+          <View style={styles.grow}>
+            <Txt variant="label">{fill(c.tripCodeCantFind, { name })}</Txt>
+            <Txt variant="caption">{c.tripCodeSupportConfirms}</Txt>
+          </View>
+          <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+        </Row>
+      </Press>
+    </PlateRow></Plate>
   </View>;
 }
 
@@ -154,12 +156,12 @@ export function CaptainDigitalPaymentCard({ order }: { order: Pick<Order, 'payme
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   stack: { gap: 12, paddingVertical: 6 },
-  hero: { alignItems: 'center', gap: 2, paddingVertical: 6 },
+  hero: { gap: 0 },
   heroAmount: { fontSize: 40, lineHeight: 68 },
   card: { gap: 2, borderWidth: 1, borderColor: palette.hair },
   heading: { gap: 4 },
-  supportRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
-  supportIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  supportRow: { paddingHorizontal: 16, paddingVertical: 12 },
+  lone: { marginBottom: 0 },
   waitRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 10, justifyContent: 'space-between' },
   grow: { flex: 1, minWidth: 0 },
   tabular: { fontVariant: ['tabular-nums'] },
