@@ -2,7 +2,7 @@
 // goods, delivery fee and service fee as their own lines; cash named as the method; the drop-off pin and a landmark note.
 // The footer offers the missing pin before checkout. A failed place keeps the cart (A11Y-07/14).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type ScrollView, type StyleProp, View, type ViewStyle } from 'react-native';
+import { type ScrollView, type StyleProp, type TextStyle, View, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
@@ -406,7 +406,7 @@ export default function ShopCart() {
   </Screen>;
 }
 
-const figure = { writingDirection: 'ltr', fontVariant: ['tabular-nums'] } as const;
+const figure: TextStyle = { writingDirection: 'ltr', fontVariant: ['tabular-nums'] };
 
 /** One part of the order slip: what is bought, how much more a weighed item may cost, where it goes, what is paid. */
 function Slip({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {

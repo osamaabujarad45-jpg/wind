@@ -351,7 +351,7 @@ const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   route: { alignItems: 'stretch', padding: space[2], borderRadius: radius.xl, backgroundColor: palette.card, ...shadow },
   fields: { flex: 1, minWidth: 0, gap: space[1] },
   // Let the input scroll its own text, never the whole page, on a narrow phone.
-  inputWrap: { flex: 1, minWidth: 0, minHeight: 52, alignItems: 'center', borderRadius: radius.md, borderWidth: 2, borderColor: 'transparent' },
+  inputWrap: { minHeight: 52, alignItems: 'center', borderRadius: radius.md, borderWidth: 2, borderColor: 'transparent' },
   inputWrapOn: { borderColor: palette.forest, backgroundColor: palette.card },
   input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: space[3], fontSize: 17, lineHeight: 29, fontFamily: face.medium, color: palette.ink },
   inputOn: { fontFamily: face.semibold },
