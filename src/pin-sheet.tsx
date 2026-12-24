@@ -1,6 +1,6 @@
 // Full-screen pin (Uber-style, MAP.md §3) for checkpoint positions on Roads, the shop delivery address, the merchant's shop,
-// a destination change, and place suggestions: the map is 100% full screen with no bottom slide covering it. The resolved place
-// sits in a compact floating top pill, and only Confirm floats at the bottom (receding while dragging).
+// a destination change, and place suggestions: a full-screen map with three pieces that never move. A plate on top names the task,
+// one strip holds the map's controls, and one panel of a fixed height (src/pin-layout.ts) holds the place and Confirm.
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,12 +15,11 @@ import { Button, fill, IconButton, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
 import { useTextScale } from './use-text-scale';
 import { mapReadyMs } from './runtime-config';
-import { radius } from './theme';
+import { layers, radius, sheet, sizes, space } from './theme';
+import { pinPanel } from './pin-layout';
+import { ControlStrip } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
 
-/** Reserved bottom clearance for the floating Confirm pill at 100% text; grows with OS text size only. */
-export const PIN_SHEET_FLOAT = 76, PIN_SHEET_FLOAT_GROWTH = 18;
-const PIN_SHEET_ADDRESS = 48;
 const ZOOM = { start: 16, min: 8, max: 19 };
 
 export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, pointIssue, onLocate, autoLocate = false }: {
@@ -28,11 +27,11 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   pointIssue?: (point: Point) => string | undefined;
   onLocate?: (signal: AbortSignal, canRequest: boolean) => Promise<Point>; autoLocate?: boolean;
 }) {
-  const { shadow } = useTheme();
+  const { palette, sheetShadow } = useTheme();
   const styles = useStyles();
   const { c, language, rtl, row } = useCopy();
   const still = useReducedMotion();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const fontScale = useTextScale();
   const safe = useSafeAreaInsets();
   const [point, setPoint] = useState<Point>({ latitude: start.latitude, longitude: start.longitude });
@@ -124,15 +123,15 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   }, [settled, spot]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = settled && answer?.key === spot ? answer.hit : null;
   const scale = Math.min(fontScale, 2);
-  const pinFloat = Math.round(PIN_SHEET_FLOAT + PIN_SHEET_FLOAT_GROWTH * (scale - 1)) + (safe?.bottom ?? 0);
+  const panel = pinPanel({ scale, width, height, bottom: safe?.bottom ?? 0, labels: [c.confirmPin] }), pinFloat = panel.height;
   const dragging = positioning === 'gesture';
   const busy = locating || !!positioning || (!ready && !failed);
   const issue = settled && selected ? pointIssue?.(point) : undefined;
   const confirmable = settled && selected && !issue;
   const detail = label ? placeDetail(label, language) : '';
   const short = height < 520;
-  const end = short || rtl ? { left: 8 + (safe?.left ?? 0) } : { right: 8 + (safe?.right ?? 0) };
-  const railRoom = Math.max(48, height - topHeight - pinFloat - (short || rtl ? 12 : 64));
+  const end = short || rtl ? { left: space[1] + (safe?.left ?? 0) } : { right: space[1] + (safe?.right ?? 0) };
+  const railRoom = Math.max(sizes.control, height - topHeight - pinFloat - space[6]);
   const spoken = fill(c.pinCoordinatesSpoken, { lat: point.latitude.toFixed(5), lng: point.longitude.toFixed(5) });
   const zoomTo = (next: number) => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)));
   return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
@@ -150,54 +149,57 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
           }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); setCreditsOpen(false); }} />
       </View>
       <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopHeight(prev => prev === h ? prev : h); }}>
-        <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
-          <IconButton compact icon="close" label={c.cancel} onPress={onClose} />
-          <View style={[styles.topCard, shadow]}>
-            <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: Math.round(PIN_SHEET_ADDRESS * scale) }} keyboardShouldPersistTaps="handled">
-              <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: Math.round(PIN_SHEET_ADDRESS * scale) }]}
-                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
-                {failed ? <Txt variant="caption">{unavailable ?? c.pinSheetUnavailable}</Txt>
-                  : busy ? <>
-                    <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-                    <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: 8, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-                  </>
-                  : issue ? <Txt variant="label">{issue}</Txt>
-                  : <>
-                    <Txt variant="label" header numberOfLines={1}>{label?.name ? isolate(label.name) : title}</Txt>
-                    <Txt variant="caption" numberOfLines={label?.name ? 1 : 2}>{detail || (label?.name ? title : hint ?? c.pinSheetHint)}</Txt>
-                  </>}
-              </View>
-            </ScrollView>
-          </View>
-        </View>
+        <ControlStrip across style={styles.plate}>
+          <IconButton icon="close" label={c.cancel} onPress={onClose} />
+          <Txt variant="title" header style={styles.title}>{title}</Txt>
+        </ControlStrip>
       </SafeAreaView>
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={topHeight} bottom={pinFloat} onError={setLocationError} />}
-      {!locationError && !creditsOpen && !dragging && !failed && settled && !issue && <View pointerEvents="box-none" style={[styles.postcodeDock, { top: topHeight + 4, left: 60 + (safe?.left ?? 0), right: 16 + (safe?.right ?? 0) }]}>
-        <PostcodeLine point={point} address={label?.name || title} tone="pill" compact />
-      </View>}
-      {/* UX-03: locate and zoom float in the end corner above Confirm and recede while dragging so the full map stays open. */}
+      {/* UX-03: one strip on the panel's top edge; it recedes while dragging so the full map stays open. */}
       <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
-        style={[styles.controls, end, { bottom: pinFloat + 4 }, dragging && styles.hidden]}>
-        <ScrollView style={{ maxHeight: railRoom, flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
-        {onLocate && <IconButton compact icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
-        {zoomable && <IconButton compact icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
-        {zoomable && <IconButton compact icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
-        {zoomable && <IconButton compact icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!ready} onPress={() => { if (!aerial && zoom < 15) zoomTo(16); toggleAerial(); }} />}
-        {screenReader && <>
-          <IconButton compact icon="chevron-up" label={c.pinNudgeNorth} disabled={!ready} onPress={() => nudgePin(0.0004, 0)} />
-          <IconButton compact icon="chevron-down" label={c.pinNudgeSouth} disabled={!ready} onPress={() => nudgePin(-0.0004, 0)} />
-          <IconButton compact icon="chevron-forward" label={c.pinNudgeEast} disabled={!ready} onPress={() => nudgePin(0, 0.00045)} />
-          <IconButton compact icon="chevron-back" label={c.pinNudgeWest} disabled={!ready} onPress={() => nudgePin(0, -0.00045)} />
-        </>}
+        style={[styles.controls, end, { bottom: pinFloat + space[1] }, dragging && styles.hidden]}>
+        <ScrollView style={{ maxHeight: railRoom, flexGrow: 0 }} contentContainerStyle={{ padding: space[2] }} showsVerticalScrollIndicator={false}>
+          <ControlStrip>
+            {onLocate && <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />}
+            {zoomable && <IconButton icon="add" label={c.pinZoomIn} disabled={!ready || zoom >= ZOOM.max} onPress={() => zoomTo(Math.floor(zoom) + 1)} />}
+            {zoomable && <IconButton icon="remove" label={c.pinZoomOut} disabled={!ready || zoom <= ZOOM.min} onPress={() => zoomTo(Math.ceil(zoom) - 1)} />}
+            {zoomable && <IconButton icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!ready} onPress={() => { if (!aerial && zoom < 15) zoomTo(16); toggleAerial(); }} />}
+            {screenReader && <IconButton icon="chevron-up" label={c.pinNudgeNorth} disabled={!ready} onPress={() => nudgePin(0.0004, 0)} />}
+            {screenReader && <IconButton icon="chevron-down" label={c.pinNudgeSouth} disabled={!ready} onPress={() => nudgePin(-0.0004, 0)} />}
+            {screenReader && <IconButton icon="chevron-forward" label={c.pinNudgeEast} disabled={!ready} onPress={() => nudgePin(0, 0.00045)} />}
+            {screenReader && <IconButton icon="chevron-back" label={c.pinNudgeWest} disabled={!ready} onPress={() => nudgePin(0, -0.00045)} />}
+          </ControlStrip>
         </ScrollView>
       </View>
-      {!failed && <View pointerEvents={dragging ? 'none' : 'box-none'} accessibilityElementsHidden={dragging} importantForAccessibility={dragging ? 'no-hide-descendants' : 'auto'}
-        style={[styles.action, { paddingBottom: 12 + (safe?.bottom ?? 0) }, dragging && styles.hidden]}>
-        <View pointerEvents="box-none" style={[styles.actionInner, shadow]}>
-          <Button title={c.confirmPin} icon="checkmark" disabled={!confirmable}
-            hint={issue ?? (locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait)} onPress={() => { if (confirmable) onConfirm(point); }} />
+      {/* One panel of a fixed height: what is under the pin, its postcode, and the one action. */}
+      <View style={[styles.panel, sheetShadow, { height: panel.height, paddingBottom: space[3] + (safe?.bottom ?? 0), paddingLeft: space[4] + (safe?.left ?? 0), paddingRight: space[4] + (safe?.right ?? 0) }]}>
+        <View style={[styles.panelRow, panel.inline && { flexDirection: row, alignItems: 'center', gap: space[4] }]}>
+          <View style={panel.inline && { flex: 1, minWidth: 0 }}>
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1, height: panel.address }} keyboardShouldPersistTaps="handled">
+              <View accessible accessibilityLiveRegion="polite" style={[styles.address, { minHeight: panel.address }]}
+                accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
+                {failed ? <Txt variant="label">{unavailable ?? c.pinSheetUnavailable}</Txt>
+                  : busy ? <>
+                    <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                    <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                  </>
+                  : issue ? <Txt variant="label" style={{ color: palette.error }}>{issue}</Txt>
+                  : label?.name ? <>
+                    <Txt variant="title" clamp={1}>{isolate(label.name)}</Txt>
+                    {!!detail && <Txt variant="caption" numberOfLines={1}>{detail}</Txt>}
+                  </> : <Txt variant="caption" numberOfLines={2}>{detail || (hint ?? c.pinSheetHint)}</Txt>}
+              </View>
+            </ScrollView>
+            <View style={{ height: panel.slot, justifyContent: 'center' }}>
+              {settled && !issue && !locationError && !creditsOpen && <PostcodeLine point={point} address={label?.name || title} tone="subtle" compact />}
+            </View>
+          </View>
+          <View style={[styles.confirm, { height: panel.confirm }, panel.inline && { flex: 1 }]}>
+            {!failed && <Button title={c.confirmPin} disabled={!confirmable}
+              hint={issue ?? (locating ? c.locating : !selected ? c.locationChooseOnMap : c.pin_wait)} onPress={() => { if (confirmable) onConfirm(point); }} />}
+          </View>
         </View>
-      </View>}
+      </View>
     </View>
   </Modal>;
 }
@@ -228,15 +230,15 @@ export function PinLocationNotice({ message, top, bottom, onError }: {
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   frame: { flex: 1, backgroundColor: palette.paper },
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 10, paddingTop: 8 },
-  topRow: { alignItems: 'center', gap: 8 },
-  topCard: { flex: 1, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 22, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
-  postcodeDock: { position: 'absolute', alignItems: 'flex-start' },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2] },
+  plate: { width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center' },
+  title: { flex: 1, paddingHorizontal: space[3], paddingVertical: space[2] },
+  panel: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: layers.dock, paddingTop: space[3], backgroundColor: palette.card, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius },
+  panelRow: { width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center' },
+  confirm: { marginTop: space[1], justifyContent: 'flex-end' },
   notice: { position: 'absolute', borderRadius: 12, backgroundColor: palette.card },
   noticeCard: { gap: 8, padding: 8 },
   controls: { position: 'absolute' },
-  action: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, alignItems: 'center' },
-  actionInner: { width: '100%', maxWidth: 420, borderRadius: radius.xl },
   address: { justifyContent: 'center' },
   skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   hidden: { opacity: 0 },

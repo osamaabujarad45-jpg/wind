@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-J96YuAmkkRDxVIGIlOCxLXRkjR7lCYrY+pit3yp07FU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CKS9627T2ZKRBApAuIKQch/hbgjnptqakc1yrM59/ps='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -723,8 +723,11 @@ function layLabels() {
     if (!label || !validPoint(point)) continue;
     el.classList?.toggle('below', validPoint(far) && point.latitude < far.latitude);
     if (typeof map.project !== 'function' || !label.style?.setProperty) continue;
-    const x = map.project([point.longitude, point.latitude]).x, half = (label.offsetWidth || 0) / 2;
-    const low = (state.insets.left ?? 0) + 8 + half, high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half;
+    const { x, y } = map.project([point.longitude, point.latitude]), half = (label.offsetWidth || 0) / 2;
+    // A name level with the page's own buttons starts beside them, never under them.
+    const railBottom = mapEl.clientHeight - state.insets.bottom - 12, railTop = railBottom - (rail?.offsetHeight || 0), under = el.classList?.contains('below');
+    const beside = railTop < railBottom && y + (under ? 46 : -14) > railTop && y + (under ? 14 : -76) < railBottom ? 60 : 0;
+    const low = (state.insets.left ?? 0) + 8 + half + (config.language === 'ar' ? beside : 0), high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half - (config.language === 'ar' ? 0 : beside);
     label.style.setProperty('--nudge', `${x < -20 || x > mapEl.clientWidth + 20 || low > high ? 0 : Math.round(Math.max(low, Math.min(high, x)) - x)}px`);
   }
 }

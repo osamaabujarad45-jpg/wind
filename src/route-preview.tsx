@@ -78,7 +78,7 @@ export default function RoutePreview({ pickupTitle, dropoffTitle, fill, insets, 
       accessible={labelled} accessibilityRole={labelled ? 'image' : undefined}
       accessibilityLabel={aloud(labelled ? `${c.routeDiagram}: ${fillIn(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}` : undefined)}>
       {w > 0 && h > 0 && <>
-        <View style={[styles.line, { left: mid.x - len / 2, top: mid.y - 2, width: len, transform: [{ rotate: `${angle}rad` }] }]} />
+        <View style={[styles.line, { left: mid.x - len / 2, top: mid.y - 3, width: len, transform: [{ rotate: `${angle}rad` }] }]} />
         <View style={[styles.pickup, { left: a.x - 8, top: a.y - 8 }]} />
         <View style={[styles.dropoff, { left: b.x - 8, top: b.y - 8 }]} />
       </>}
@@ -108,16 +108,16 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   // edges, browser layout keeps the first measured auto-width/height when the sheet or viewport resizes.
   overlay: { position: 'absolute', left: 0, right: 0 },
   column: { flexGrow: 1, justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  words: { backgroundColor: palette.card, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, gap: 2 },
+  words: { backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
   retry: { alignSelf: 'center', minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 16, backgroundColor: palette.card, borderRadius: 12 },
   retryText: { fontSize: 14, lineHeight: 24, fontFamily: face.medium, color: palette.ink, textAlign: 'center' },
   stop: { alignItems: 'center', gap: 8 },
-  pickupMark: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive },
-  dropoffMark: { width: 10, height: 10, borderRadius: 2, backgroundColor: palette.forest },
-  label: { flex: 1, fontSize: 13, lineHeight: 23, fontFamily: face.semibold, color: palette.ink },
-  diagram: { fontSize: 11, lineHeight: 19, fontFamily: face.medium, color: palette.secondary },
+  pickupMark: { width: 14, height: 14, borderRadius: 7, borderWidth: 4, borderColor: palette.forest, backgroundColor: palette.card },
+  dropoffMark: { width: 14, height: 14, borderRadius: 7, borderBottomRightRadius: 1, transform: [{ rotate: '45deg' }], backgroundColor: palette.forest },
+  label: { flex: 1, fontSize: 15, lineHeight: 26, fontFamily: face.semibold, color: palette.ink },
+  diagram: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, color: palette.secondary },
   road: { position: 'absolute', backgroundColor: palette.card, opacity: 0.75, borderRadius: 4 },
-  line: { position: 'absolute', height: 4, borderRadius: 2, backgroundColor: palette.forest },
-  pickup: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: palette.olive, borderWidth: 3, borderColor: palette.card },
-  dropoff: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: palette.forest, borderWidth: 3, borderColor: palette.card },
+  line: { position: 'absolute', height: 6, borderRadius: 3, backgroundColor: palette.forest },
+  pickup: { position: 'absolute', width: 16, height: 16, borderRadius: 8, backgroundColor: palette.card, borderWidth: 4, borderColor: palette.forest },
+  dropoff: { position: 'absolute', width: 16, height: 16, borderRadius: 8, borderBottomRightRadius: 1, transform: [{ rotate: '45deg' }], backgroundColor: palette.forest, borderWidth: 2, borderColor: palette.card },
 }));

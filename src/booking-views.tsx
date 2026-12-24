@@ -60,7 +60,7 @@ export function PriceSign({ label, amount, loading, children }: { label: string;
   const { row } = useCopy();
   return <SignPanel style={styles.sign}>
     <View style={[styles.signPrice, { flexDirection: row }]}>
-      <Txt variant="label" style={{ flexShrink: 1, color: colors.onSign }}>{label}</Txt>
+      <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, flexBasis: 110, color: colors.onSign }}>{label}</Txt>
       {loading ? <Skeleton width={96} height={36} style={{ backgroundColor: colors.signDeep }} />
         : <Txt variant="display" header style={[styles.amount, { color: colors.onSign }]}>{amount}</Txt>}
     </View>
@@ -140,8 +140,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   roadEnd: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   roadLine: { position: 'absolute', top: '25%', bottom: '25%', left: 14.5, width: 3 },
   sign: { gap: space[1], paddingVertical: space[3] },
-  signPrice: { alignItems: 'center', justifyContent: 'space-between', gap: space[3], minHeight: 68 },
-  amount: { fontSize: 40, lineHeight: 68, writingDirection: 'ltr' },
+  signPrice: { flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space[3], minHeight: 68 },
+  amount: { flexShrink: 0, fontSize: 40, lineHeight: 68, writingDirection: 'ltr' },
   choices: { backgroundColor: palette.card, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, overflow: 'hidden' },
   choice: { alignItems: 'center', gap: space[3], minHeight: 68, paddingHorizontal: space[3], paddingVertical: space[2] },
   chosen: { position: 'absolute', top: 0, bottom: 0, width: 5 },
