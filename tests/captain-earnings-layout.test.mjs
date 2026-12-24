@@ -44,8 +44,9 @@ const modules = {
   '../../parts': { PlanCard: 'PlanCard', useFormat: () => ({ time: String }) },
   '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Header: 'Header', Loading: 'Loading',
     Press: 'Press', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c: copy[language], money: amount => `₪ ${amount}`, err: String }),
-    haptic: { success() {} }, confirm: (_prompt, yes) => yes() },
-  '../../wind-kit': { Banner: 'Banner', SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
+    haptic: { success() {} }, iconSize: {}, confirm: (_prompt, yes) => yes() },
+  '../../order-plates': { Plate: 'Plate', PlateRow: 'PlateRow' },
+  '../../wind-kit': { Banner: 'Banner', SignPanel: 'SignPanel', SkeletonCard: 'SkeletonCard', SkeletonList: 'SkeletonList' },
   ...themeModules('../../'),
 };
 const sandbox = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };

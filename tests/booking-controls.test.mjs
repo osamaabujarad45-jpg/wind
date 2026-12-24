@@ -185,7 +185,7 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   // Not a live button, and not a dimmed disabled one either: plain text in the AA secondary ink, with no button role.
   assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'a row without onPress is not a button');
   assert.doesNotMatch(search, /disabled=\{!onPress\}/, 'no 50% washed disabled row');
-  assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
+  assert.match(search, /\{!inputText && <>[\s\S]*?\{serviceCities\.map/, 'towns always show before typing, whatever is saved');
 }
 
 // Exercise both Ask Wind callbacks with the real draft formatter; support opens, nothing is sent.

@@ -291,9 +291,9 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
     'c.noChangeDriver moved out of sticky sheet header into decision card');
   assert.match(jobs, /offlineNotice: \{ marginBottom: space\[6\] \}/,
     'offline reason keeps a measured gap above the docked availability action');
-  assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
-    'Earnings hero uses elevated Night/Day card surface');
-  assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start'/,
+  assert.match(earnings, /<SignPanel style=\{styles\.sign\}>[\s\S]*?<Txt variant="display" header[^\n]*money\(bucket\.earnedNet \?\? bucket\.net\)/,
+    'the day’s earnings are the one figure on the sign');
+  assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: strong \? 'center' : 'flex-start'/,
     'Earnings LedgerLine wraps cleanly at large text without clipping amounts');
   assert.match(earnings, /choice: \{ minHeight: sizes\.control/,
     'Earnings handover radio choices meet the 48dp touch floor');

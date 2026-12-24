@@ -44,7 +44,8 @@ assert.doesNotMatch(orderSrc, /setData\(\{\s*\.\.\.order,\s*sharing:/, 'share/un
 
 // 3. Trips & Earnings: unknown-status fallbacks and zero-earnings hero label.
 const tripsSrc = read('src/app/driver/trips.tsx');
-assert.ok(tripsSrc.includes('(statusTone[order.status] ?? statusTone.completed).fg'), 'trips dot guards unknown future statuses');
+assert.ok(tripsSrc.includes('<OrderRow order={order} grounded />'), 'the captain’s trips are the same rows as everyone’s orders');
+assert.ok(read('src/ui.tsx').includes('?? statusTone.completed') || read('src/ui.tsx').includes('?? stateLook.done'), 'their status badge guards unknown future statuses');
 const earningsSrc = read('src/app/driver/earnings.tsx');
 assert.ok(earningsSrc.includes('bucket.gross > 0 && bucket.commission > 0'), 'earnings hero omits percentage when gross is zero');
 assert.ok(earningsSrc.includes('(tones[entryTone[entry.status]] ?? tones.warn).fg'), 'earnings entries guard unknown future statuses');

@@ -465,8 +465,8 @@ assert.ok(
   earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
-assert.match(earningsSource, /periodBar: \{ backgroundColor: palette\.muted, borderRadius: radius\.pill, padding: space\[1\], marginBottom: space\[3\] \}/, 'earnings period bar on tokens');
-assert.match(earningsSource, /periodTab: \{ flex: 1, minHeight: sizes\.touchMin, borderRadius: radius\.pill/, 'earnings period tab keeps the 44 touch floor via sizes.touchMin');
+assert.match(earningsSource, /periodBar: \{ borderRadius: radius\.md, padding: space\[1\] \}/, 'earnings period bar on tokens');
+assert.match(earningsSource, /periodTab: \{ minHeight: sizes\.touchMin, borderRadius: radius\.sm/, 'earnings period tab keeps the 48 touch floor via sizes.touchMin');
 assert.match(earningsSource, /capAlert: \{ marginVertical: space\[2\] \}/, 'cash-limit alert spacing on tokens (the Banner draws the surface)');
 assert.ok(
   officeUiSource.includes('<Countdown') &&

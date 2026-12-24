@@ -1,6 +1,6 @@
 // The panel under a full-screen pin (booking and pin-sheet.tsx): one height from the text scale, the window and the longest
 // label it can show, never measured and never changed by what it holds, so nothing it shows moves the pin under a finger.
-import { sizes, space } from './theme';
+import { sizes, space } from './theme.ts';
 
 const ADDRESS = 54, SLOT = 44, LINE = 28, LETTER = 8.8; // two address lines, the postcode row, a button's line and its mean letter width
 
