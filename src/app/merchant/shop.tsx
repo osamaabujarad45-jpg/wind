@@ -18,7 +18,7 @@ export default function ShopSettings() {
   const merchant = data?.merchant;
   const statement = useMerchantStatement(!!merchant && merchant.status !== 'pending');
   if (!shop) return <Redirect href="/merchant" />;
-  if (!merchant) return <Screen><Header title={c.merchantMode} />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
+  if (!merchant) return <Screen><Header title={c.merchantMode} />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
 
   const canPause = merchant.status !== 'pending';
   return <Screen onRefresh={() => Promise.all([reload(), statement.reload()])}

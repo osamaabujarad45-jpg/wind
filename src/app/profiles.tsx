@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { api, ApiError, SUPPORT_URL } from '../api';
 import { isolate, type AccountMode } from '../model';
 import { captainStateLabel, shopStateLabel, useProfileSwitch } from '../profile-switch';
+import { ProfileRow } from '../profile-row';
 import { useSession } from '../session';
-import { Avatar, BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Row, Screen, Txt, useCopy } from '../ui';
+import { space } from '../theme';
+import { BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Screen, Txt, useCopy } from '../ui';
 
 const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
 
@@ -130,33 +132,33 @@ export default function Profiles() {
   const footer = primary === 'work' ? <Button title={c.captainResumeWork} onPress={() => router.replace('/driver/trips')} />
     : primary === 'confirm' ? <>{switchWarning}{submitSwitch}<Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} /></>
     : primary === 'update' ? switchUpdate : null;
+  // The profile in use leads, on the sign; the others wait under it in their usual order.
+  const rows = ([
+    { mode: 'personal', node: <ProfileRow icon="person" label={c.profilePersonal} name={me?.user.name} current={mode === 'personal'} value={rowState('personal')} disabled={busy} onPress={() => select('personal')} /> },
+    profile.captain && { mode: 'captain', node: <>
+      <ProfileRow icon="car-sport" label={c.profileCaptain} current={mode === 'captain'} value={rowState('captain', captainState)} disabled={busy}
+        expanded={profile.captain.available ? undefined : statusOpen}
+        onPress={() => { if (profile.captain?.available) void select('captain'); else setStatusOpen(open => !open); }} />
+      {statusOpen && !profile.captain.available && <ListGroup bare><ListRow
+        label={SUPPORT_URL?.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
+        icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} disabled={busy}
+        onPress={() => { if (SUPPORT_URL) openLink(SUPPORT_URL); else router.push('/support'); }} /></ListGroup>}
+    </> },
+    profile.shop && { mode: 'shop', node: <ProfileRow icon="storefront" label={profile.shop.name} current={mode === 'shop'} value={rowState('shop',
+      shopStateLabel(c, profile.shop.state), profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined)}
+      disabled={busy} onPress={() => select('shop')} /> },
+  ] as ({ mode: AccountMode; node: React.ReactNode } | null | undefined | false)[]).filter(row => !!row).sort((a, b) => Number(b.mode === mode) - Number(a.mode === mode));
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Screen footer={footer ? <BoundedFooter>{footer}</BoundedFooter> : undefined}>
       <Header title={c.profiles} back />
-      {me && <Row gap={12} style={{ paddingVertical: 12, marginBottom: 12 }}>
-        <Avatar name={me.user.name} size={52} />
-        <Txt variant="display" header style={{ flex: 1 }}>{isolate(me.user.name)}</Txt>
-      </Row>}
       {primary !== 'update' && switchUpdate}
+      {workInHand && <ErrorText>{c.err_work_in_hand}</ErrorText>}
+      <View style={{ marginBottom: space[3] }}>
+        {rows.map(row => <Fragment key={row.mode}>{row.node}</Fragment>)}
+      </View>
       {!noticeRef && profile.updates?.ref && <ListGroup bare><ListRow icon="notifications-outline"
         label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })} disabled={busy}
         onPress={() => router.replace({ pathname: '/profiles', params: { notice: profile.updates!.ref! } })} /></ListGroup>}
-      {workInHand && <ErrorText>{c.err_work_in_hand}</ErrorText>}
-      <ListGroup bare>
-        <ListRow below icon="person-circle-outline" label={c.profilePersonal} value={rowState('personal')} disabled={busy} onPress={() => select('personal')} />
-        {profile.captain && <View>
-          <ListRow below icon="car-outline" label={c.profileCaptain} value={rowState('captain', captainState)} disabled={busy}
-            expanded={profile.captain.available ? undefined : statusOpen}
-            onPress={() => { if (profile.captain?.available) void select('captain'); else setStatusOpen(open => !open); }} />
-          {statusOpen && !profile.captain.available && <ListRow
-            label={SUPPORT_URL?.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
-            icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} disabled={busy}
-            onPress={() => { if (SUPPORT_URL) openLink(SUPPORT_URL); else router.push('/support'); }} />}
-        </View>}
-        {profile.shop && <ListRow below multiline icon="storefront-outline" label={isolate(profile.shop.name)} value={rowState('shop',
-          shopStateLabel(c, profile.shop.state), profile.shopOrdersOpen ? fill(c.profileShopOrders, { n: profile.shopOrdersOpen }) : undefined)}
-          disabled={busy} onPress={() => select('shop')} />}
-      </ListGroup>
       {confirm && !workInHand && primary !== 'confirm' && <View style={{ gap: 8, marginBottom: 16 }}>
         {switchWarning}
         {submitSwitch}
@@ -174,7 +176,7 @@ export default function Profiles() {
             if (!signingOut) { setPageError(''); setNotice(''); setSigningOut(true); }
             else if (!busy) { setPassword(''); setSigningOut(false); }
           }} />
-        {signingOut && <View style={{ paddingHorizontal: 14 }}>
+        {signingOut && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
           <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} onSubmitEditing={endOtherSessions} />
           {submitSignOut}
           <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => { setPassword(''); setSigningOut(false); }} />

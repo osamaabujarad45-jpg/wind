@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
+import { sheet, face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
 import { dayKey, HEBRON, scheduleSlots } from '../src/booking.ts';
 import { copy, fill } from '../src/copy.ts';
 import { aloud, city, isolate, ltr } from '../src/model.ts';
@@ -47,11 +47,11 @@ const motion = runInNewContext(`(() => { const palette = ${JSON.stringify(palett
   const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)}; const themeMotion = ${JSON.stringify(themeMotion)};
   const cubicBezier = () => 'ease'; const EASE_OUT = cubicBezier(...themeMotion.ease);
   return (${literal(ui, 'themedStyles(palette => css.create(')}); })()`);
-const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)};
+const partStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)};
   return (${literal(parts, 'StyleSheet.create(')}); })()`, native);
-const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const radius = ${JSON.stringify(radius)}; const sizes = ${JSON.stringify(sizes)}; const space = ${JSON.stringify(space)}; const sheetShadow = {};
+const bookStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const radius = ${JSON.stringify(radius)}; const sizes = ${JSON.stringify(sizes)}; const space = ${JSON.stringify(space)}; const sheet = ${JSON.stringify(sheet)}; const colors = {}; const sheetShadow = {};
   return (${literal(book, 'StyleSheet.create(')}); })()`, native);
-const searchStyles = runInNewContext(`(() => { const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const theme = { name: 'day', shadow: {} };
+const searchStyles = runInNewContext(`(() => { const sizes = ${JSON.stringify(sizes)}; const radius = ${JSON.stringify(radius)}; const space = ${JSON.stringify(space)}; const colors = {}; const shadow = {}; const palette = ${JSON.stringify(palette)}; const face = ${JSON.stringify(face)}; const layers = ${JSON.stringify(layers)}; const theme = { name: 'day', shadow: {} };
   return (${literal(search, 'StyleSheet.create(')}); })()`, native);
 
 // ---------- the target is a box, not a slop over the neighbour ----------
@@ -69,8 +69,8 @@ atLeast(styles.input.minHeight, 'the Field');
 atLeast(styles.chip.minHeight, 'a day or time chip');
 atLeast(motion.choice.minHeight, 'a choice');
 atLeast(partStyles.stop.minHeight, 'a route stop');
-const schedule = between(book, '<ListRow icon="calendar-outline" label={c.whenTitle} multiline', '{(showFare');
-assert.match(schedule, /onPress=\{\(\) => .*reveal\('schedule'\)/, 'the schedule row opens the schedule section');
+const schedule = between(book, '<ListRow icon="time-outline" label={c.whenTitle} multiline', '</Plate>');
+assert.match(schedule, /onPress=\{\(\) => \{ if \(sheetOpen && scheduleOpen\) setScheduleOpen\(false\); else reveal\('schedule'\); \}\}/, 'the schedule row opens the schedule section');
 assert.match(book, /<SceneMap fill shared inert=\{step === 'search'\} tilt=\{step === 'trip'\} tiltHidden=\{step === 'trip' && sheetOpen && !side\}/,
   'the expanded portrait review hides the 3D control without resetting the camera');
 assert.deepEqual([
@@ -91,7 +91,7 @@ for (const [name, source] of [['IconButton', iconButton], ['Choices', choices], 
 assert.match(choices, /label\?: string/, 'a choice group takes an optional name');
 assert.match(choices, /accessibilityRole="radiogroup"/);
 assert.match(choices, /accessibilityLabel=\{aloud\(label\)\}/, 'the name reaches the screen reader as the group name');
-for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
+for (const label of ['size', 'loadingHelp', 'whenTitle']) assert.match(book, new RegExp(`<(?:Picture)?Choices label=\\{c\\.${label}\\}`), `Booking names the ${label} group`);
 assert.match(chips, /label\?: string/, 'chip groups accept a translated name');
 assert.match(chips, /accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(label\)\}/);
 // The "Tomorrow" chip must select the next Hebron date, even on a 23- or 25-hour day.
@@ -156,7 +156,8 @@ assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the si
 
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');
-assert.match(book, /<RouteLine compact from=\{pickupTitle \|\| c.whereFrom\}/, 'long locked stops never expand over the booking form');
+assert.match(book, /<RoutePlate stacked=\{narrowRoute\} maxHeight=\{Math\.round\(windowHeight \* 0\.3\)\}/, 'long stops never expand over the booking form');
+assert.match(book, /from=\{\{ label: service === 'ride' \? c\.pickup_ride : c\.pickup, place: pickupTitle \|\| c\.whereFrom/, 'the plate names each end in the reader’s language');
 assert.match(routeLine, /numberOfLines=\{1\} clamp=\{compact && Platform\.OS !== 'web' \? 1 : undefined\}/);
 assert.match(routeLine, /compact \? <View accessible accessibilityLabel=\{aloud\(/, 'locked stops still speak their full name and role');
 assert.match(routeLine, /ride \? c\.pickup_ride : c\.pickup/, 'the pickup word comes from the copy dictionary');
@@ -184,7 +185,7 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   // Not a live button, and not a dimmed disabled one either: plain text in the AA secondary ink, with no button role.
   assert.match(search, /\{onPress \? <Press [^\n]*onPress=\{onPress\}[^\n]*\n\s*: <View accessible accessibilityLabel=\{aloud\(label\)\}/, 'a row without onPress is not a button');
   assert.doesNotMatch(search, /disabled=\{!onPress\}/, 'no 50% washed disabled row');
-  assert.match(search, /!savedStops\.length && !recentStops\.length && serviceCities\.map/, 'towns still show when only outside stops are saved');
+  assert.match(search, /\{!inputText && <>[\s\S]*?\{serviceCities\.map/, 'towns always show before typing, whatever is saved');
 }
 
 // Exercise both Ask Wind callbacks with the real draft formatter; support opens, nothing is sent.
@@ -195,7 +196,7 @@ for (const key of ['pickup', 'dropoff', 'pickup_ride', 'dropoff_ride', 'schedule
   assert.match(views, /tiers && mode !== 'closed' && <Card/, 'the route card omits the price comparison without parcel tiers');
   const formatter = between(views, 'function pinSupportDraft(', 'export function routeSupportDraft');
   const open = between(book, 'const openPinSupport =', 'const openRouteSupport =');
-  const preview = between(book, '<Button label={c.pinNeededAskWind}', '/>').match(/onPress=\{(.+)\}/)?.[1];
+  const preview = between(book, '<IconButton icon="help-circle-outline" label={c.pinNeededAskWind}', '/>').match(/onPress=\{(.+)\}/)?.[1];
   const review = between(book, '<ParcelPinNeededCard', '/>').match(/onAskWind=\{(.+)\}/)?.[1];
   assert.ok(preview && review);
   const callbacks = ts.transpileModule(`${formatter}\n${open}\nglobalThis.ask = { preview: ${preview}, review: ${review} };`,

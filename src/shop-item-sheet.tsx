@@ -20,8 +20,8 @@ import { wrapAbove } from './text-scale';
 export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, action, onAdd, onClose }: {
   item: MerchantItem; /** the shop's kind: whose object stands in for an item with no photo */ kind?: ShopKind; canAdd: boolean; initialQtyMilli?: number; /** the button's verb when the item is not going to a cart */ action?: string; onAdd: (variants: VariantSelection[], qtyMilli: number) => void; onClose: () => void;
 }) {
-  const { c, language, money, rtl } = useCopy();
-  const { lines } = useTheme();
+  const { c, language, money, row, rtl } = useCopy();
+  const { colors } = useTheme();
   const styles = useStyles();
   const still = useReducedMotion();
   const height = useViewportHeight();
@@ -42,8 +42,8 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
   const stop = !canAdd ? c.shopClosed : item.available === false || !unitRange(item.priceAgorot, groups) ? c.shopNowUnavailable : missing ? fill(c.shopChoose, { group: isolate(nameOf(missing)) }) : priced.ok ? '' : c.shopNowUnavailable;
   // The item large, as wide as the sheet: its own photo, or the object that stands for it. A short window keeps the room for choices.
   const picture = !!item.photo || !!kind;
-  const hero = picture && <View style={{ height: compact ? 132 : Math.min(230, height * 0.28), alignItems: 'center', justifyContent: 'center', backgroundColor: lines.shop.tint }}>
-    {!!kind && <Art name={itemArt(item, kind)} size={compact ? 104 : 168} rtl={rtl} />}
+  const hero = picture && <View style={{ height: compact ? 120 : Math.min(190, height * 0.24), alignItems: 'center', justifyContent: 'center', backgroundColor: colors.actionSoft }}>
+    {!!kind && <Art name={itemArt(item, kind)} size={compact ? 100 : 144} rtl={rtl} />}
     {!!item.photo && <MediaPhoto photo={item.photo} />}
   </View>;
   const head = <Row style={styles.head}>
@@ -53,9 +53,7 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
     </View>
     <IconButton icon="close" tone="muted" label={c.close} onPress={onClose} />
   </Row>;
-  const amount = <Row style={{ justifyContent: 'center' }}>
-    <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={canAdd} removable={false} onChange={setQty} />
-  </Row>;
+  const amount = <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={canAdd} removable={false} onChange={setQty} />;
   return <Modal visible transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={styles.frame} accessibilityViewIsModal>
       <Pressable style={styles.shade} onPress={onClose} accessible={false} importantForAccessibility="no" tabIndex={-1} />
@@ -67,14 +65,14 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
           {groups.map(group => <OptionGroup key={group.id} group={group} byWeight={item.byWeight} name={nameOf(group)} nameOf={nameOf}
             picked={picked.find(s => s.groupId === group.id)?.optionIds ?? []}
             onPick={id => setPicked(now => toggleOption(groups, now, group.id, id))} />)}
-          {compact && <View style={{ paddingBottom: space[4] }}>{amount}</View>}
+          {compact && <Row style={{ paddingBottom: space[4] }}>{amount}</Row>}
           </View>
         </ScrollView>
-        <View style={styles.foot}>
+        <View style={[styles.foot, !compact && { flexDirection: row, flexWrap: 'wrap', alignItems: 'center' }]}>
           {!compact && amount}
-          <Button size="lg" title={stop || action || c.shopAdd} trailing={stop ? undefined : total}
+          <View style={compact ? undefined : { flex: 1, minWidth: 176 }}><Button size="lg" title={stop || action || c.shopAdd} trailing={stop ? undefined : total}
             label={stop || `${action ? `${action} ${name}` : fill(c.shopAddItem, { item: name })}, ${total}`}
-            disabled={!!stop} onPress={() => { if (priced.ok) onAdd(picked, qty); }} />
+            disabled={!!stop} onPress={() => { if (priced.ok) onAdd(picked, qty); }} /></View>
         </View>
       </SafeAreaView>
     </View>
@@ -93,35 +91,38 @@ function OptionGroup({ group, byWeight, name, nameOf, picked, onPick }: {
     : group.minSelect > 1 ? fill(c.shopChooseRange, { a: group.minSelect, b: group.maxSelect }) : fill(c.shopChooseUpTo, { n: group.maxSelect });
   const rule = [group.required && c.optionRequired, count].filter(Boolean).join(' · ');
   return <View accessibilityRole={one ? 'radiogroup' : undefined} accessibilityLabel={aloud(one ? [name, rule].filter(Boolean).join(', ') : undefined)} style={{ marginBottom: space[5] }}>
-    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: space[1] }}>
+    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: space[2] }}>
       <Txt variant="title" header style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
-      {!!rule && <Txt variant="caption">{rule}</Txt>}
+      {!!rule && <Txt variant={group.required && picked.length < Math.max(1, group.minSelect) ? 'label' : 'caption'}>{rule}</Txt>}
     </Row>
-    {group.options.map(option => {
+    <View style={styles.options}>{group.options.map((option, i) => {
       const on = picked.includes(option.id);
       const label = nameOf(option);
       const added = money(option.deltaAgorot / 100);
       const extra = option.deltaAgorot ? fill(c.shopExtra, { r: byWeight ? fill(c.shopPerKg, { r: added }) : added }) : '';
       const icon = one ? (on ? 'radio-button-on' : 'radio-button-off') : on ? 'checkbox' : 'square-outline';
       return <Press key={option.id} accessibilityRole={one ? 'radio' : 'checkbox'} accessibilityState={{ checked: on }} disabled={!option.available || (full && !on)}
-        accessibilityLabel={aloud([label, extra, !option.available && c.shopNowUnavailable].filter(Boolean).join(', '))} onPress={() => onPick(option.id)} style={styles.option}>
+        accessibilityLabel={aloud([label, extra, !option.available && c.shopNowUnavailable].filter(Boolean).join(', '))} onPress={() => onPick(option.id)} style={[styles.option, i > 0 && styles.optionNext, on && styles.optionOn]}>
         <Row gap={space[3]}>
-          <Ionicons name={icon} size={iconSize.xl} color={on ? palette.ink : palette.field} />
+          <Ionicons name={icon} size={iconSize.xl} color={on ? palette.forest : palette.field} />
           <Txt variant={on ? 'title' : 'body'} style={{ flex: 1, color: palette.ink }}>{isolate(label)}</Txt>
           <Txt variant="label" style={{ fontVariant: ['tabular-nums'], color: palette.secondary }}>{option.available ? extra && (byWeight ? extra : ltr(extra)) : c.shopNowUnavailable}</Txt>
         </Row>
       </Press>;
-    })}
+    })}</View>
   </View>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   frame: { flex: 1, justifyContent: 'flex-end' },
   shade: { ...StyleSheet.absoluteFill, backgroundColor: palette.shade },
   sheet: { width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, overflow: 'hidden' },
   head: { alignItems: 'flex-start', paddingHorizontal: space[4], paddingTop: space[5], paddingBottom: space[3] },
   price: { fontVariant: ['tabular-nums'], color: palette.secondary },
   body: { paddingHorizontal: space[4], paddingTop: space[2] },
-  option: { minHeight: sizes.control, justifyContent: 'center', borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[2] },
-  foot: { gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[4], borderTopWidth: 1, borderTopColor: palette.line },
+  options: { borderRadius: radius.lg, overflow: 'hidden', backgroundColor: palette.card },
+  option: { minHeight: sizes.row, justifyContent: 'center', paddingHorizontal: space[4], paddingVertical: space[2] },
+  optionNext: { borderTopWidth: 1, borderTopColor: palette.hair },
+  optionOn: { backgroundColor: colors.actionSoft },
+  foot: { gap: space[3], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[4], borderTopWidth: 1, borderTopColor: palette.line, backgroundColor: palette.card },
 }));

@@ -15,11 +15,12 @@ assert.match(home, /const peekPlaces = primary \|\| fontScale > wrapAbove \|\| h
   'Home hides the extra quick place from collapsed peek when an active order leads');
 assert.match(read('../public/map.html'), /\.maplibregl-ctrl-attrib-button \{ width: 44px; height: 44px;/,
   'Map credits keep a full 44px touch target');
-assert.match(home, /\{ bottom: \(side \? 0 : peek\) \+ \(rtl \? 12 : 52\) \}/,
-  'Home locate clears the 44px credits button by 8px in LTR portrait and landscape');
+assert.match(home, /<MapControls bottom=\{side \? 0 : peek\} sideInset=\{side \? SIDE_SHEET : 0\}>/, 'Home locate stands on the sheet, through the shared control strip');
+assert.match(read('../src/wind-kit.tsx'), /rtl \? \{ left: space\[3\] \+ sideInset \} : \{ right: space\[3\] \+ sideInset \}/, 'the strip keeps to one side of the map');
+assert.match(read('../public/map.html'), /#map\.rail-right \.maplibregl-ctrl-bottom-right \{ left: var\(--inset-left\); right: auto;/, 'and the credits to the other, so they never meet');
 // The pill is the kit's SearchPill (design system 3); the breathing room lives in its style.
 assert.match(home, /<SearchPill label=\{destination\}/, 'Home asks its question with the kit SearchPill');
-assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: space\[3\]/,
+assert.match(read('../src/wind-kit.tsx'), /search: \{[^}]*paddingVertical: 6 \}/,
   'Home "Where to?" pill gives Arabic descenders/hamzas vertical breathing room');
 assert.match(home, /const strips = active\.slice\(0, stripCount\);/,
   'Home leads the peek with up to two live strips, most urgent first (P-HomeActive)');
@@ -27,7 +28,7 @@ assert.match(home, /\.sort\(\(a, b\) => urgency\(b\) - urgency\(a\) \|\| liveRid
   'attention before live before waiting; among equals a live ride leads');
 assert.match(home, /\{more > 0 && <Press accessibilityRole="link" accessibilityLabel=\{moreLabel\} onPress=\{\(\) => router\.push\('\/orders'\)\}/,
   'Home sends the remaining live orders to Orders with a labelled link');
-assert.match(home, /more: \{ minHeight: 44,/,
+assert.match(home, /const MORE_LINK = 44;[\s\S]*more: \{ minHeight: MORE_LINK,/,
   'Home more-orders link meets the 44pt touch target');
 
 // 2. Shared OrderRow & EtaLine: route-vs-price gap and optional hero display ETA for live tracking.
@@ -37,23 +38,23 @@ assert.match(parts, /export function EtaLine\([^)]*hero = false/,
   'EtaLine supports hero display mode for live tracking');
 assert.match(parts, /testID="eta-line"/,
   'EtaLine exposes a deterministic test hook');
-assert.match(parts, /etaHero: \{ fontSize: 24, lineHeight: 42/,
-  'EtaLine hero uses 24px tabular-nums display typography');
+assert.match(parts, /<Txt variant=\{hero \? 'h1' : 'h2'\} style=\{\[hero && styles\.etaHero[\s\S]*etaHero: \{ fontVariant: \['tabular-nums'\]/,
+  'EtaLine hero takes the h1 role with even figures');
 
 // 3. Live Order Tracking (Claude Wind Design System):
 //    - Floating map-first top bar (pointerEvents="box-none" row + compact pill, no full-width opaque strip)
 //    - Filled semantic Badge + 4-step journey progress rail directly in collapsed live sheet header
 //    - Hero EtaLine when etaLeads
 //    - Bordered .w-plate kerb plate pill + 1-tap Chat action beside Call on live Person card
-assert.match(order, /<View pointerEvents="box-none" style=\{\[styles\.topRow, \{ flexDirection: row \}\]\}>/,
+assert.match(order, /<SafeAreaView edges=\{\['top'\]\} pointerEvents="box-none" style=\{\[styles\.topBar,[\s\S]*?<ControlStrip across>/,
   'Live order top bar floats over the map with box-none pass-through');
 assert.match(order, /<Badge label=\{statusText\(c, order, mine, now\)\} status=\{order\.status\} \/>/,
   'Live order sheet header uses Wind semantic filled Badge');
-assert.match(order, /<View style=\{styles\.liveHead\}>[\s\S]*?<JourneyRail step=\{railStep\} label=\{c\.tripProgress\}/,
+assert.match(order, /<SignPanel style=\{styles\.liveHead\}>[\s\S]*?<JourneyRail step=\{railStep\} label=\{c\.tripProgress\}/,
   'Live order sheet header shows the kit JourneyRail without expanding Details');
 assert.match(read('../src/wind-kit.tsx'), /export function JourneyRail[\s\S]*?accessibilityRole="progressbar"/,
   'JourneyRail exposes progressbar accessibility semantics');
-assert.match(order, /<EtaLine eta=\{eta\} km=\{km\} now=\{now\} slow=\{alerts\.length > 0\} toPickup=\{toPickup\} hero \/>/,
+assert.match(order, /<EtaLine eta=\{eta\} km=\{km\} now=\{now\} slow=\{alerts\.length > 0\} toPickup=\{toPickup\} hero sign \/>/,
   'Live order sheet uses hero EtaLine typography');
 const kitSrc = read('../src/wind-kit.tsx');
 assert.match(order, /<PersonRow[\s\S]*?plate=\{plate\}[\s\S]*?messageLabel=\{c\.messages\}/,
@@ -69,12 +70,12 @@ assert.match(sheet, /const reported = useRef<\{ side: boolean; peek: number \} \
 assert.match(sheet, /if \(side \|\| !open \|\| last\?\.side !== side \|\| value > last\.peek\)/,
   'MapSheet holds a smaller peek while a portrait sheet is open, and reports a rotation or a larger footprint');
 
-// 5. Book's service choice is the kit OptionRow (P-Review) inside a named radio group; no local copy of the row remains.
+// 5. Book's service choice is a named radio group of pictures, locked while a request is on its way.
 const book = read('../src/app/book.tsx');
-assert.match(book, /<View accessibilityRole="radiogroup" accessibilityLabel=\{c\.personalServices\} style=\{styles\.services\}>/,
+assert.match(book, /<PictureChoices label=\{c\.personalServices\} value=\{service\} disabled=\{serviceControlsLocked\}/,
   'Book groups its service options as a named radio group');
-assert.match(book, /<OptionRow key=\{line\} service=\{s\}[^>]*selected=\{on\} disabled=\{serviceControlsLocked\}/,
-  'Book draws each service option with the kit OptionRow, locked while a request is on its way');
+assert.match(read('../src/booking-views.tsx'), /<View accessibilityRole="radiogroup" accessibilityLabel=\{aloud\(label\)\}[\s\S]*?disabled=\{disabled\} accessibilityRole="radio" accessibilityState=\{\{ checked: on \}\}/,
+  'each picture is a radio that says when it is chosen and locks with the group');
 assert.doesNotMatch(book, /serviceOn/, 'the local service row style is gone');
 
 // 6. R3.1: Home active-order live car on shared SceneMap in browse mode without camera hijack.
@@ -132,7 +133,7 @@ assert.match(mapHtml, /if \(!moved && !free\(\)\) \{/,
 }
 
 // Physical C60 walk (12 Dec): the courier's own order screen told them to follow the courier on the map.
-assert.match(order, /\{live && order\.sharedRun && !mine && location && !location\.stale && <Row/,
+assert.match(order, /live && order\.sharedRun && !mine && location && !location\.stale && <FactRow/,
   'the shared-run note (no ETA, follow the courier) shows only to the people following the courier');
 
 console.log('Slice 2 Home + LiveTracking + DOT-R5 regressions passed');

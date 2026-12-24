@@ -125,7 +125,7 @@ export default function Users() {
     <View style={{ marginBottom: 12 }}>
       <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'no_papers', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : key === 'no_papers' ? c.captainsNoPapers : c[key] }))} value={role} onChange={setRole} />
     </View>
-    <ErrorText>{actionError || (error && err(error))}</ErrorText>
+    <ErrorText>{actionError || (data && error ? err(error) : undefined)}</ErrorText>
   </View>;
 
   return <Screen scroll={false}>
@@ -218,7 +218,7 @@ export default function Users() {
           </View>}
       </AdminLine>}
       ListHeaderComponent={header}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="people-outline" title={c.noUsers} />}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="people-outline" title={c.noUsers} />}
       refreshControl={refreshControl}
       style={screenScrollStyle}
       contentContainerStyle={screenContentStyle}

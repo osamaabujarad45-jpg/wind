@@ -4,7 +4,7 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 
 - Machine-readable tokens: [`design/tokens.json`](../../design/tokens.json) (generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`; `tests/design-tokens.test.mjs` fails if it drifts).
 - Visual boards: Design canvas "Wind Design System 4 (canonical)" on claude.ai (artifact `AGVVwx6eJTXJJRV7hwrL8R`, private to the owner account). Older boards: design system `RStqwTQ9eqkKgo5k5i7Y6u`, canvas `WnPQQhPMucVDXmipsSCuhJ`.
-- Brand is **Wind 4** ("The road between us" / الطريق بيننا — owner decision, 7 December 2026): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, the clay-ring waw mark, one-screen Dusk Welcome, and Readex Pro ([`brand-4/README.md`](brand-4/README.md)).
+- Look is **Wind 5, "the sign"** (23 December 2026): the road signs, the cobalt of Hebron glass and the yellow of the shared taxis, on a cool white ground, in IBM Plex Sans Arabic. The waw mark keeps its Wind 4 geometry in the new colours. It replaces the limestone and clay look; [`brand-4/README.md`](brand-4/README.md) is history. The visual boards above show Wind 4 and are out of date.
 
 ## 1. Quick start for an agent
 
@@ -18,9 +18,10 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 1. **A road sign, not a brochure.** One hero (ETA, fare, the decision), one primary action pinned at the bottom, few words.
 2. **Transparent by layout.** Price, who pays, "cash only", the breakdown, what happens next and when a countdown ends are visible before the person commits (the SKILL's "never cut" table). Honesty comes from layout and required facts, not extra sentences; the text budget only goes down.
 3. **State is a mark and a word.** Five journey states (wait, live, attention, problem, done), each a fixed word plus an icon; colour is the third signal.
-4. **Accessible by default.** 44 px touch targets (48 for primary controls), 200% text, TalkBack, RTL, reduced motion and contrast are part of done.
-5. **Arabic first.** Compose in Arabic, then check English. Readex Pro draws both scripts.
-6. **Feels good.** Soft depth, one calm motion language, skeletons instead of spinners, immediate press feedback, no animation just to be seen.
+4. **Accessible by default.** 48 px touch targets, 200% text, TalkBack, RTL, reduced motion and contrast are part of done.
+5. **Arabic first.** Compose in Arabic, then check English. IBM Plex Sans Arabic draws both scripts, the arrows and ₪.
+6. **Nothing floats alone.** Buttons over a map live in one joined strip (`ControlStrip`, `MapControls`) placed from the sheet's real top edge; a screen adds a button to the strip, never beside it.
+7. **Feels good.** Crisp plates, one calm motion language, skeletons instead of spinners, immediate press feedback, no animation just to be seen.
 
 ## 3. Colour
 
@@ -28,33 +29,37 @@ Source: `src/theme.ts` (`colors` v2 roles, `palettes` v1 keys screens use, `line
 
 | Role | Day | Use |
 | --- | --- | --- |
-| ground / surface | `#F5EFE5` / `#FFFFFF` | limestone page / cards, sheets |
-| ink / inkSecondary / inkFaint | `#1A1612` / `#5E554B` / `#675E53` | text (all AA on ground, surface and muted) |
-| action | warm ink `#1A1612` fill, white `#FFFFFF` label, ember `#FF9C6B` on ink (Night: ember `#FF9466` fill, ink label) | the one primary button |
-| clay / clayInk | `#E05A2B` / `#B0431D` | clay for logo head and destination marker only; `clayInk` for clay text |
-| lines & safety | Ride & Safety Sky `#2A5FBF`, Send `#436B2A`, Shop `#8B3A62` | service glyphs and Safety Sky trust moments (`SafetyRow`, verified, share trip, help) |
-| states | wait warm grey, live ink/ember (Night ember/ink), attention ochre `#82570A`, problem red `#B3261E`, done warm grey | badges, dots, ETA figure |
+| ground / surface | `#F3F5FA` / `#FFFFFF` | page and sheet / cards, fields, lists |
+| ink / inkSecondary / inkFaint | `#0D1730` / `#46526C` / `#56617B` | text (all AA on ground, surface and muted) |
+| action (`forest`) | cobalt `#143FC4` fill, white label (Night: `#8FB0FF` fill, ink label) | the one primary button, links, selected choices, the route, both stop marks |
+| sign, onSign, onSignSoft | `#143FC4`, `#FFFFFF`, `#D5DFFB` (Night sign `#1B3694`) | `SignPanel`: the one fact of a journey |
+| yellow (`lime`, `clay`) | `#FFC72C` | the vehicle and whatever is live now: a fill under ink, or a mark on cobalt; never text, never a button |
+| lines | Ride `#0A5F9E`, Send `#17703F`, Shop `#94286A` | service icons and badges only; Ride blue also marks safety (`SafetyRow`, verified) |
+| states | wait grey outline, live yellow with ink, attention `#8A4600` on `#FFE8CC`, problem `#BE1E2D`, done grey | badges and dots |
 
-Rules: service hues only on service glyphs; Safety Sky (`blue`/`bluePale`) reserved for Ride and high-trust safety moments; clay only on logo head and destination; amber waits on a person; solid red is a real problem; ember only on ink (Day) or as the Night action. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
+Rules: one cobalt fill area per screen at rest (the sign panel or the primary button carries the eye); yellow means moving now; service hues only on service icons; amber waits on a person; solid red is a real problem. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
 
 ## 4. Type
 
-Readex Pro, one file per weight (`face.regular|medium|semibold|bold`); never `fontWeight`. Roles in `src/theme.ts` `type` (mirrors `src/ui.tsx`): display 28/48, h1 22/38, h2 18/31, title 16/28, body 15/26, label 14/24, caption 13/23, micro 12/22. **Line height is at least 1.7× the size** (Arabic dots under a final ي). Nothing under 12 except the drawn route diagram (11). Money and times use tabular figures. Android 14+ non-linear text scaling is handled in `src/text-scale.ts` and `theme-context.tsx`.
+IBM Plex Sans Arabic, one file per weight (`face.regular|medium|semibold|bold`); never `fontWeight`. Roles in `src/theme.ts` `type` (mirrors `src/ui.tsx`): display 30/52, h1 24/41, h2 19/33, title 17/29, body 16/28, label 15/26, caption 14/24, micro 13/23. The web uses small subsets of it named Wind Sans (`scripts/subset-web-fonts.mjs`). **Line height is at least 1.7× the size** (Arabic dots under a final ي). Nothing under 13. Money and times use tabular figures. Android 14+ non-linear text scaling is handled in `src/text-scale.ts` and `theme-context.tsx`.
 
 ## 5. Space, shape, depth, motion
 
 - **Space** 4-px scale `space` {4, 8, 12, 16, 20, 24, 32, 48}: 8 inside a group, 16–24 between groups. Off-scale 6/10/14 are drift; new code uses the scale.
-- **Radius** `radius` {8, 12, 16, 24, pill}. Pill = primary button and controls floating on the map; 12 = fields and selectable values; underline = switching a view.
+- **Radius** `radius` {8, 12, 16, 20, pill}: 12 = buttons, fields, chips; 16 = plates over the map, option rows, lists; 20 = cards and the sign panel; 24 = the sheet. Pill only for the switch and progress marks: controls are rounded squares, not circles.
 - **Sizes** `sizes`: touch 44, control 48, large control 56, row 56 (tall 64), tab bar 64, pin panel 196, content max 640.
 - **Depth** `shadows.{day,night}`: `card`, `float` (controls over the map), `sheet`; Night uses a 1-px edge instead of a shadow. `sheetDepth` is the dim and rim of an open sheet.
 - **Motion** `motion`: press scale .97 / 120 ms, choice 160, appear 240 with 40 stagger (max 8), sheet spring 26/240/.9, pin lift 14 px / 160, camera fit 600, live pulse 900. Ease `cubic-bezier(.23,1,.32,1)`. A change of state is explained, never performed; every use respects `useReducedMotion`.
 - **Layers** `layers`: map 0 … toast 8 (see `theme.ts`).
+- **Pictures** `src/art.tsx`: flat objects in the brand colours with one hard-edged shade, drawn from `scripts/art/flat/`. They mark a service, a shop or a finished moment, and never carry a fact alone.
 
 ## 6. Components
 
 Primitives live in `src/ui.tsx`: `Screen, Header, Row, Section, Card, ListGroup, Txt, Button, IconButton, Press, Check, Choices, Stepper, FilterChips, Field, CodeField, Badge, Pulse, Radar, Empty, Loading, ErrorText, Reason, Avatar, Logo, ListRow, TabBar, SideRail`. Map and flow components: `src/map-sheet.tsx` (`MapSheet`), `src/scene-map.tsx`, `src/parts.tsx` (`RouteLine`, `OrderRow`, `AccountScreen`), `src/shop-ui.tsx`. The design-system-3 kit is `src/wind-kit.tsx`: `MapControls, MapChip, ServiceTiles, SearchPill, StateMark, LiveStrip, OptionRow, PersonRow, JourneyRail, Countdown, Banner, Note, Skeleton, CodeCells, ProfileChip`. 3D objects: `src/art.tsx`, `src/art-scene.tsx`. Shop pictures: `src/shop-pictures.tsx`, `src/photo-field.tsx`, `src/merchant-starters.tsx`. Profile switch: `src/profile-dock.tsx` (specs in [`system-2026-12/COMPONENTS.md`](system-2026-12/COMPONENTS.md)). Use a kit component where one exists, and never draw a local copy; a new shared component goes in the kit with anatomy, states and accessibility written in COMPONENTS.md.
 
 ## 7. The map contract
+
+**What it looks like** (`public/map.html`, one `THEMES` table for Day and Night): cool grey land, white roads with a firm edge on the main ones, soft green parks, town names in ink; municipal lines, road-number shields and park outlines are off. The route is a 6 px cobalt line in a white case. The start is an open ring, the end a solid pin (`StopMark` draws the same two in lists). A stop's name sits on the outer side of its stop (north above, south below) and slides sideways to stay whole, so it never lies on the route. The vehicle is yellow. The page's own buttons (3D, recentre) share one strip above the sheet, opposite the credits. The tile host is named once (`STYLE_URL`), plus the Content-Security-Policy and preconnect at the top of the page.
 
 Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; nothing moves under a finger; the pin panel has one height; the camera has one owner. Edits to `public/map.html` need a new CSP `sha256` for the inline script (`tests/booking-map-feedback.test.mjs`), or every map goes blank. Two more rules from device QA (16 December; [`MAP.md`](system-2026-12/MAP.md) rules 5 and 6): **map labels speak the UI language at every zoom** (Arabic UI: the Arabic name or no label, never the `name:en`/`name:latin` fallback `map.html` coalesces to today), and **every icon the style references loads** — a sprite that logs missing images (`addImage` failures) ships broken.
 
@@ -103,6 +108,7 @@ Device QA on iPhone Safari and the Tab S4 found whole classes of failure the old
 | 2026-12-06 | Canonical entry + `design/tokens.json` + cross-agent entry files. Day olive darkened; sheet grip uses `field`. Every screen is in scope; one PR per slice. |
 | 2026-12-07 | Owner approved adopting **Wind 4** brand (`brand-4/`): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, clay-ring waw mark, and one-screen Dusk Welcome, keeping post-Dec-3 focus rings, map ground parity, and safety contracts intact. |
 | 2026-12-16 | §7.5 screen-frame contracts (scroll, footer CTA, no dead ends, row naming, themed frame, tablet widths, installed-web-app frame) and two map rules (label language, sprite completeness), from iPhone + Tab S4 device QA. Gaps V1–V8 in the audit file; fixes are implementation slices that keep doc, kit and screens together. |
+| 2026-12-23 | **Wind 5, "the sign"**: cobalt, taxi yellow and cool white replace limestone and clay; IBM Plex Sans Arabic replaces Readex Pro (which has no ₪ or arrows); sign panel, joined control strips, stop marks, new map style, flat pictures. Requested by the owner: "make it like never before", "many overlapping in the UI", "look like AI generated". |
 
 ## 12. Known gaps (tracked in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md))
 

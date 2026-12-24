@@ -1,0 +1,146 @@
+// The plates an order is read from: grouped rows on one surface, the captain's card with a real number plate, and the tools a
+// captain reaches for while driving. Presentation only; the screens pass the state and the actions.
+import { useTextScale } from './use-text-scale';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { aloud, isolate, ltr } from './model';
+import { wrapAbove } from './text-scale';
+import { palettes, radius, sizes, space } from './theme';
+import { themedStyles, useTheme } from './theme-context';
+import { Avatar, type IconName, iconSize, Press, Txt, useCopy } from './ui';
+
+/** Rows that belong together on one surface. The hairlines are the gaps between the rows that are really drawn, so a row that
+ *  renders nothing leaves no line behind. Every direct child is a PlateRow (or renders one). */
+export function Plate({ children, style, label }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; label?: string }) {
+  const { shadow } = useTheme();
+  const styles = useStyles();
+  return <View accessibilityLabel={aloud(label)} style={[styles.plate, shadow, style]}>{children}</View>;
+}
+
+/** One row of a plate. `pad` is for plain content; a ListRow brings its own padding. */
+export function PlateRow({ children, pad = false, style }: { children: React.ReactNode; pad?: boolean; style?: StyleProp<ViewStyle> }) {
+  const styles = useStyles();
+  return <View style={[styles.row, pad && styles.pad, style]}>{children}</View>;
+}
+
+/** A fact with its mark, on the same column as a ListRow's icon and label. */
+export function FactRow({ icon, children, color, tone, strong }: { icon: IconName; children: string; color?: string; tone?: 'attention'; strong?: boolean }) {
+  const { palette, stateLook } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  const ink = tone === 'attention' ? stateLook.attention.mark : color;
+  return <PlateRow style={[styles.fact, { flexDirection: row }]}>
+    <View style={styles.factIcon}><Ionicons name={icon} size={iconSize.md} color={ink ?? palette.secondary} /></View>
+    <Txt variant={strong ? 'label' : 'caption'} style={[styles.factText, { color: ink ?? (strong ? palette.ink : palette.secondary) }]}>{children}</Txt>
+  </PlateRow>;
+}
+
+/** A rating: one drawn star and the figure. The font has no star, so a typed one falls back to another face. */
+export function Stars({ value, variant = 'caption' }: { value: number; variant?: 'caption' | 'label' | 'title' }) {
+  const { palette } = useTheme();
+  const { row } = useCopy();
+  return <View accessible accessibilityLabel={aloud(`★ ${value}`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+    <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={palette.clay} />
+    <Txt variant={variant} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{String(value)}</Txt>
+  </View>;
+}
+
+/** A vehicle's number plate: white with a black edge by day and by night, as it is on the car. Read left to right. */
+export function NumberPlate({ value }: { value: string }) {
+  const styles = useStyles();
+  return <View style={styles.numberPlate}><Txt variant="title" clamp={1} style={styles.numberPlateText}>{ltr(value)}</Txt></View>;
+}
+
+/** Who is driving: name and approval, rating and vehicle, the plate to look for, then Message and Call. */
+export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, onCall }: {
+  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; onCall?: () => void;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row } = useCopy();
+  return <View style={[styles.captain, { flexDirection: row }]}>
+    <Avatar name={name} size={sizes.control} />
+    <View style={styles.captainText}>
+      {!!title && <Txt variant="caption">{title}</Txt>}
+      <View style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+        <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
+        {approved && <Ionicons name="shield-checkmark" size={iconSize.sm} color={palette.blue} accessibilityLabel={aloud(c.driverApproved)} accessibilityRole="image" />}
+      </View>
+      <View style={[styles.captainFacts, { flexDirection: row }]}>
+        {!!plate && <NumberPlate value={plate} />}
+        {rating != null && <Stars value={rating} />}
+        {!!vehicle && <Txt variant="caption">{vehicle}</Txt>}
+      </View>
+    </View>
+    {onMessage && <Tool icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
+    {onCall && <Tool icon="call-outline" label={`${c.call} ${name}`} onPress={onCall} />}
+  </View>;
+}
+
+/** A square control on the sheet's ground: `big` is the driving size. */
+export function Tool({ icon, label, onPress, big }: { icon: IconName; label: string; onPress: () => void; big?: boolean }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.tool, big && styles.toolBig]}>
+    <Ionicons name={icon} size={big ? 24 : iconSize.lg} color={palette.ink} />
+  </Press>;
+}
+
+/** What a captain needs at the wheel, on one line: the way there, then the person. Navigate is the filled one while driving is
+ *  the job; once the captain has arrived the sheet's own button takes over and Navigate steps back. */
+export function DrivingTools({ lead, onNavigate, onMessage, onCall, callName }: {
+  lead: boolean; onNavigate?: () => void; onMessage?: () => void; onCall?: () => void; callName: string;
+}) {
+  const { palette, colors } = useTheme();
+  const styles = useStyles();
+  const { c, row, rtl } = useCopy();
+  const fg = lead ? palette.onFill : colors.onActionSoft;
+  return <View style={[styles.tools, { flexDirection: row }]}>
+    {onNavigate && <Press onPress={onNavigate} accessibilityLabel={c.navigate} containerStyle={styles.navigateWrap}
+      style={[styles.navigate, { flexDirection: row, backgroundColor: lead ? palette.forest : colors.actionSoft }]}>
+      <Ionicons name="navigate" size={iconSize.xl} color={fg} style={rtl && { transform: [{ scaleX: -1 }] }} />
+      <Txt variant="title" center style={{ color: fg, flexShrink: 1 }}>{c.navigate}</Txt>
+    </Press>}
+    {onMessage && <Tool big icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
+    {onCall && <Tool big icon="call-outline" label={`${c.call} ${callName}`} onPress={onCall} />}
+  </View>;
+}
+
+/** Money in columns: the label at the reading start, the figure on the far edge in tabular digits, every figure on one line. */
+export function MoneyRow({ label, amount, detail, strong, color }: { label: string; amount: string; detail?: string; strong?: boolean; color?: string }) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { row, rtl } = useCopy();
+  const stacked = useTextScale() > wrapAbove;
+  return <View accessible accessibilityLabel={aloud([`${label}: ${amount}`, detail].filter(Boolean).join(', '))}
+    style={[styles.money, stacked ? styles.moneyStacked : { flexDirection: row }]}>
+    <View style={[styles.moneyLabel, stacked && styles.moneyLabelStacked]}>
+      <Txt variant={strong ? 'title' : 'body'} style={{ color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
+      {!!detail && <Txt variant="caption">{detail}</Txt>}
+    </View>
+    <Txt variant={strong ? 'h2' : 'title'} style={{ color: color ?? palette.ink, fontVariant: ['tabular-nums'], flexShrink: 0, textAlign: stacked === rtl ? 'right' : 'left' }}>{amount}</Txt>
+  </View>;
+}
+
+const useStyles = themedStyles(palette => StyleSheet.create({
+  plate: { backgroundColor: palette.hair, borderRadius: radius.xl, overflow: 'hidden', marginBottom: space[3], gap: 1 },
+  row: { backgroundColor: palette.card },
+  pad: { paddingHorizontal: space[4], paddingVertical: space[3] },
+  fact: { alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3], minHeight: sizes.control },
+  factIcon: { width: space[8], height: space[6], alignItems: 'center', justifyContent: 'center' },
+  factText: { flex: 1 },
+  numberPlate: { minHeight: 30, borderRadius: 6, borderWidth: 2, borderColor: palettes.day.ink, backgroundColor: palettes.day.card, paddingHorizontal: space[2], justifyContent: 'center' },
+  numberPlateText: { writingDirection: 'ltr', letterSpacing: 1.5, fontVariant: ['tabular-nums'], color: palettes.day.ink },
+  captain: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
+  captainText: { flex: 1, minWidth: 0, gap: 2 },
+  captainFacts: { alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], rowGap: 2 },
+  tool: { width: sizes.control, height: sizes.control, borderRadius: radius.md, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' },
+  toolBig: { width: sizes.controlLg, height: sizes.controlLg },
+  tools: { alignItems: 'stretch', gap: space[2] },
+  navigateWrap: { flex: 1, minWidth: 0 },
+  navigate: { minHeight: sizes.controlLg, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[3] },
+  money: { minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'space-between', gap: space[3] },
+  moneyStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
+  moneyLabel: { flex: 1, minWidth: 0 },
+  moneyLabelStacked: { flex: 0 },
+}));

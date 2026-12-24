@@ -7,7 +7,7 @@ Boards: **Foundations**, **Components** (page "System"). New components live in 
 Everything else is unchanged. Add:
 
 ```ts
-export const sizes = { touchMin: 44, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
+export const sizes = { touchMin: 48, control: 48, controlLg: 56, controlSm: 40, row: 56, rowTall: 64, tabbar: 64,
   sheetPeek: 176, pinPanel: 188, adminRail: 248, contentMax: 640 } as const;      // controlLg, rowTall, pinPanel are new
 export const sheet = { peekMax: 0.45, full: 0.92, radius: 24, grip: { width: 36, height: 4, area: 48 }, dim: 'rgba(14,31,25,0.18)' } as const;
 export const motion = {
@@ -140,3 +140,15 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 - Live regions announce state changes once (the order screen's announcer pattern).
 - Reduced motion: no pulse, no rings (one static ring), no pin lift; padding and camera changes are instant.
 - Arabic: layout mirrors through `row`/`rtl` from `useCopy()`; directional icons flip; numbers, codes, plates and phones stay LTR; user-written names go through `isolate()` on screen, and every spoken label through `aloud()` (the shared components do it; a raw primitive or an announcement does it itself).
+
+## Wind 5 pieces (24 December 2026)
+
+- **`SignPanel`** (`src/wind-kit.tsx`): the one cobalt plate of a screen, with the fact that matters now (arrival, money, a new shop order, a pickup code). One a screen. Text on it is `colors.onSign` or `colors.onSignSoft`; yellow on it is `palette.clay`.
+- **`Plate` and `PlateRow`** (`src/order-plates.tsx`): every other list or group of facts. Rows are split by a one pixel gap, never by lines a screen draws itself. `pad` for text rows, `paddingHorizontal: 16` around a `ListRow`.
+- **`LightFilter`** (`src/light-filter.tsx`): filters over a list. `FilterChips` stays for choosing a value in a form.
+- **`AdminLine`** (`src/admin-layout.tsx`): one surface per row of an operator's list, two pixels apart. A count that waits for the operator stands on yellow.
+- **`Field inline`** (`src/ui.tsx`): a short number beside its label, for a long settings form. Large text puts the label back on top.
+- **`Loading failed error={error}`** (`src/ui.tsx`): nothing arrived. It says why and offers Retry on one plate; a screen shows no second message. `ErrorText` is for something the person must correct, or a refresh that failed over data still on screen.
+- **`Card tone="warn"`**: a decision that waits on the person, a plate with a warn edge.
+- **Rows that wrap**: for the growing child use `flex: 1` with a `minWidth`. On a phone, Yoga ignores `flexBasis` when a wrapping row has exactly one child that both grows and shrinks, so the row never wraps and the text falls to one letter a line. A short figure (a clock, an order code) takes `flexGrow: 1, flexShrink: 0`.
+- **Large text**: decide with `useTextScale() > wrapAbove`, which also sees text enlarged in a browser; `useWindowDimensions().fontScale` does not.

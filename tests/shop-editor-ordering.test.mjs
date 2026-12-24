@@ -189,7 +189,7 @@ for(const mode of ['unmount','session']){
 test('both native/accessibility stepper controls lock; unrelated catalogue counters stay active by default',()=>{
  const cp=copy.en;let presses=0;
  const draw=(locked)=>{const h=hooks(),f=compiled('src/shop-ui.tsx','QtyControl')({...h.api,React,useTheme:()=>({palette:{}}),
-  useCopy:()=>({c:cp,row:'row'}),qtyLabel:()=> '1',WEIGHT_STEP:50,View:'View',Pressable:'Pressable',Text:'Text',Ionicons:'Ionicons',
+  useCopy:()=>({c:cp,row:'row'}),qtyLabel:()=> '1',WEIGHT_STEP:50,View:'View',Pressable:'Pressable',Text:'Text',Txt:'Txt',Ionicons:'Ionicons',
   AccessibilityInfo:{announceForAccessibility(){}},Platform:{OS:'web'},aloud:s=>s,haptic:{tap(){}},maxScale:2,face:{medium:'system'}});
   return h.render(()=>f({item:{byWeight:false},qtyMilli:1000,name:'Tea',locked,onChange:()=>presses++}))};
  const locked=draw(true),active=draw(undefined);for(const i of [0,2]){const n=locked.children[i];assert.equal(n.props.disabled,true);assert.equal(n.props.accessibilityState.disabled,true);n.props.onPress();assert.equal(presses,0)}

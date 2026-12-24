@@ -30,9 +30,9 @@ export function FreightScopeForm({ draft, onChange, disabled, invalid }: { draft
     <Txt variant="label">{c.freightEquipment}</Txt>
     {([['straps', c.freightStraps], ['refrigeration', c.freightCold]] as const).map(([key, label]) => <Press key={key}
       accessibilityRole="checkbox" accessibilityLabel={label} accessibilityState={{ checked: draft.equipment.includes(key) }} disabled={disabled}
-      style={{ padding: 14, minHeight: 48, borderWidth: 1, borderColor: palette.olive, borderRadius: 12 }}
+      style={{ padding: 14, minHeight: 48, borderWidth: 1, borderColor: palette.forest, borderRadius: 12 }}
       onPress={() => onChange({ ...draft, equipment: draft.equipment.includes(key) ? draft.equipment.filter(x => x !== key) : [...draft.equipment, key] })}>
-      <Row gap={10}><Ionicons name={draft.equipment.includes(key) ? 'checkbox-outline' : 'square-outline'} size={22} color={palette.olive} /><Txt>{label}</Txt></Row>
+      <Row gap={10}><Ionicons name={draft.equipment.includes(key) ? 'checkbox-outline' : 'square-outline'} size={22} color={palette.forest} /><Txt>{label}</Txt></Row>
     </Press>)}
   </View>;
 }

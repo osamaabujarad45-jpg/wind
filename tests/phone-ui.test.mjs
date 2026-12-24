@@ -83,9 +83,10 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   for (const axis of ['width', 'height']) assert.ok(dimension(style('stepperKey'), axis) >= 48, `Stepper ${axis} reaches 48dp`);
   assert.doesNotMatch(stepper, /hitSlop/, 'Stepper targets do not overlap');
   const sheet = readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
-  const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\barea:\s*(\d+)/)?.[1]);
+  const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\btouch:\s*(\d+)/)?.[1]);
   assert.ok((sheet.includes('const GRIP = sheet.grip.area') ? gripArea : Number(sheet.match(/const GRIP = (\d+)/)?.[1])) >= 48, 'the grip has a real 48dp target');
-  assert.match(sheet, /gripArea: \{ height: GRIP/);
+  assert.match(sheet, /onStartShouldSetResponder=\{\(\) => expandable && !open\}/, 'and what the header covers of it opens the sheet as well');
+  assert.match(sheet, /gripArea: \{ height: sheet\.grip\.touch, marginBottom: GRIP - sheet\.grip\.touch/);
   assert.match(sheet, /accessibilityState=\{\{ expanded: open \}\} aria-expanded=\{open\} style=\{styles\.gripArea\}/);
   const admin = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.url), 'utf8');
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
@@ -161,7 +162,7 @@ for (const [input, expected] of [
       return {};
     } },
     '../model': model, '../parts': { HelpLinks: 'HelpLinks', useFormat: () => ({ date: () => '' }), useEntraReauth: () => ({}) },
-    '../install-link': { InstallLink: 'InstallLink' }, '../phone-recovery': { PhoneRecovery: 'PhoneRecovery' }, '../phone-card': { PhoneCard: 'PhoneCard' },
+    '../auth-sign': { AuthSign: 'AuthSign' }, '../install-link': { InstallLink: 'InstallLink' }, '../phone-recovery': { PhoneRecovery: 'PhoneRecovery' }, '../phone-card': { PhoneCard: 'PhoneCard' },
     '../announcements': { announce() {} },
     '../session': { useSession: () => ({ me: { user, capabilities: { emailVerification: !profileLinkMode, emailVerificationLink: profileLinkMode } },
       refresh: async () => { if (inboxConfirmed) user.emailVerifiedAt = 1; }, signIn: async () => {}, language }) },
@@ -357,7 +358,7 @@ for (const [input, expected] of [
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
-      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
+      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' }, '../../order-plates': { Plate: 'Plate', PlateRow: 'PlateRow' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
       '../../shop-art': { itemArt: () => 'basket', kindOf: () => ({ key: 'grocery', category: 'grocery' }) }, '../../shop-pictures': { ItemPicture: 'ItemPicture' },
       '../../shop-ui': { itemPrice: i => String(i.priceAgorot) }, '../../merchant-starters': { missingStarters: () => [], StarterRail: 'StarterRail', StarterShelf: 'StarterShelf' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
@@ -401,7 +402,7 @@ for (const [input, expected] of [
       let spoken, focused = true;
       const render = catalogueHarness({ items: () => items, announce: text => { spoken = text; }, focused: () => focused });
       const search = tree => find(tree, node => node.type === 'Field' && node.props.label === c.merchantSearchItems);
-      const filters = tree => find(tree, node => node.type === 'FilterChips' && node.props.label === c.merchantCatalogue);
+      const filters = tree => find(tree, node => node.type === 'LightFilter' && node.props.label === c.merchantCatalogue);
       const empty = tree => find(tree, node => node.type === 'Empty')?.props.title;
       const shelf = tree => find(tree, node => node.type === 'StarterShelf');
       search(render()).props.onChangeText('unmatched');
@@ -746,7 +747,7 @@ console.log('Phone UI rules passed');
   const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const apple = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
-  assert.match(order, /accessibilityLabel=\{aloud\(`\$\{label\} \$\{n\}\/5`\)\}.*minWidth: 48, minHeight: 48/, 'rating stars');
+  assert.match(order, /const starTarget = \{ flex: 1, minWidth: 48, height: 56/, 'rating stars');
   assert.match(order, /send: \{ width: 48, height: 48/, 'chat Send');
   assert.match(order, /quick: \{ minHeight: 48/, 'quick replies');
   assert.match(map, /#recenter \{[^}]*width: 48px; height: 48px/, 'web/Android Recenter');
@@ -761,5 +762,5 @@ console.log('Phone UI rules passed');
 }
 { // A live trip named the customer twice for the driver: sheet header and body card (A53, 8 Nov).
   const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
-  assert.ok(order.includes("{(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}"), 'body card skips the customer over the live map');
+  assert.ok(order.includes("{(isAdmin || !live) && <PlateRow pad><Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} /></PlateRow>}"), 'body card skips the customer over the live map');
 }

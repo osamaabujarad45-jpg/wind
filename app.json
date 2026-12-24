@@ -28,7 +28,7 @@
         "android.permission.READ_MEDIA_AUDIO"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#1A1612",
+        "backgroundColor": "#143FC4",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -51,7 +51,7 @@
           "isAndroidForegroundServiceEnabled": false
         }
       ],
-      ["expo-font", { "fonts": ["./assets/fonts/ReadexPro-Regular.ttf", "./assets/fonts/ReadexPro-Medium.ttf", "./assets/fonts/ReadexPro-Bold.ttf", "./assets/fonts/ReadexPro-SemiBold.ttf"] }],
+      ["expo-font", { "fonts": ["./assets/fonts/IBMPlexSansArabic-Regular.ttf", "./assets/fonts/IBMPlexSansArabic-Medium.ttf", "./assets/fonts/IBMPlexSansArabic-Bold.ttf", "./assets/fonts/IBMPlexSansArabic-SemiBold.ttf"] }],
       "expo-system-ui",
       [
         "expo-localization",
@@ -64,7 +64,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F5EFE5"
+          "backgroundColor": "#F3F5FA"
         }
       ]
     ],

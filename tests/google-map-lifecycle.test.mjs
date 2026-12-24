@@ -71,6 +71,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './map-aerial': { useAerialMode: () => ({ aerial: false, toggle() {}, fallback() {} }) }, './postcode-line': { PostcodeLine: 'PostcodeLine' }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
+    './pin-layout': require('../src/pin-layout.ts'), './wind-kit': { ControlStrip: 'ControlStrip' },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
@@ -280,8 +281,7 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
     h.render(h.exports.default, { start: first, onConfirm() {} });
     assert.equal(all(h.tree, 'IconButton').filter(b => b.icon === 'add' || b.icon === 'remove').length, zoom ? 2 : 0,
       zoom ? 'the baseline page has working zoom buttons' : 'Apple and Google pins show no zoom buttons that would do nothing');
-    const scroll = find(h.tree, 'ScrollView');
-    assert.ok(scroll && find({ props: scroll }, 'View')?.accessible, 'the address sits in a scroll view at large text');
+    assert.ok(all(h.tree, 'ScrollView').some(scroll => find({ props: scroll }, 'View')?.accessible), 'the address sits in a scroll view at large text');
     h.unmount();
   }
   const h = harness('pin-sheet.tsx');
@@ -732,7 +732,7 @@ for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 22
   h.tree.props.onFail(); h.render(); h.tree.props.onFail(); h.render();
   const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
   const frame = flatten(h.tree.props.style);
-  if (fill) assert.deepEqual(plain(frame), { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#EDE5D6' }, 'exhausted maps must still fill the screen');
+  if (fill) assert.deepEqual(plain(frame), { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#E3E8F1' }, 'exhausted maps must still fill the screen');
   else { assert.equal(frame.height, 280); assert.equal(frame.width, '100%'); }
   if (kind === 'route' && fill) {
     assert.equal(find(h.tree, 'Pressable'), undefined, 'the full-screen route fallback keeps Retry in the preview column');

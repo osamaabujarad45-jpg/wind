@@ -22,7 +22,7 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, MapControls, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 
@@ -39,6 +39,8 @@ const bookNearby = (service: Service, hit: EnrichedMapHit) => {
 };
 
 const placeKey = (city: string, note: string) => `${city.length}:${city}:${note}`;
+
+const MORE_LINK = 44; // the row under the live strips: 44, not 48, so that it still fits the peek of a 360-wide phone
 
 export default function Home() {
   const { palette, shadow } = useTheme();
@@ -154,7 +156,7 @@ export default function Home() {
         if (me) rememberHomeDestination(me.user.id, place.key, { city: place.city, note: place.note, point: place.point });
         book(service, place.params);
       }} style={[styles.place, { flexDirection: row }]}>
-      <Ionicons name={place.icon} size={iconSize.md} color={palette.olive} />
+      <Ionicons name={place.icon} size={iconSize.md} color={palette.forest} />
       <View style={{ flex: 1 }}>
         <Txt variant="label" numberOfLines={2}>{isolate(place.title)}</Txt>
         {place.title !== place.note && <Txt variant="caption" numberOfLines={2}>{isolate(place.note)}</Txt>}
@@ -239,7 +241,7 @@ export default function Home() {
   // whole tap target cannot fit. The grip also reveals the remaining orders.
   const [stripContent, setStripContent] = useState(0);
   const remaining = (peekSpace ?? 0) - stripContent;
-  const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
+  const linkGap = compact && remaining > 0 && remaining < MORE_LINK ? remaining : 0;
   // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
   const services = choice && <View style={styles.services}>
     <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
@@ -269,7 +271,7 @@ export default function Home() {
   if (!hasHomeBody && open) setOpen(false);
   return <View onLayout={mapHostActive() ? e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height) : undefined}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+    {focused && <SceneMap fill shared sceneHeight={sceneHeight} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
@@ -280,10 +282,10 @@ export default function Home() {
         <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>
     </SafeAreaView>
-    {!(sheetOpen && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 52) }]}>
+    {!(sheetOpen && !side) && <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-    </View>}
-    {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 68 : 108) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    </MapControls>}
+    {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + 72 }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
     {place ? <PlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
@@ -301,7 +303,7 @@ export default function Home() {
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={2} />)}
       {cars && <Row gap={space[2]} style={{ marginBottom: space[2] }}>
-        <Ionicons name="car-outline" size={iconSize.sm} color={palette.olive} />
+        <Ionicons name="car-outline" size={iconSize.sm} color={palette.forest} />
         <Txt variant="caption" style={{ flex: 1 }}>{nearbyLabel}</Txt>
       </Row>}
       {sheetOpen && service && service !== 'shop' && quickPlaces.length > 0 && <>
@@ -316,7 +318,7 @@ export default function Home() {
         {bookable?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
             onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
-            <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
+            <Ionicons name="location-outline" size={iconSize.md} color={palette.forest} />
             <View style={{ flex: 1 }}>
               <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
               <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>
@@ -350,11 +352,10 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   identity: { flexShrink: 1 },
-  locate: { position: 'absolute', maxWidth: '85%' },
   note: { position: 'absolute', left: space[3], right: space[3], backgroundColor: palette.card, borderRadius: radius.md, padding: space[3] },
   services: { marginBottom: space[2] },
   place: { minHeight: 48, alignItems: 'center', gap: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: palette.hair },
   strips: { gap: space[2], marginBottom: space[1] },
   banner: { marginBottom: space[2] },
-  more: { minHeight: 44, justifyContent: 'center' },
+  more: { minHeight: MORE_LINK, justifyContent: 'center' },
 }));

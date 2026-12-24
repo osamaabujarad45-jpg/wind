@@ -127,7 +127,7 @@ assert.match(mapPage, /const NIGHT = config\.theme === 'night';/);
 const nightMap = mapPage.match(/\bnight: \{([^}]+)\}/)[1]; // THEMES.night: both palettes stay loaded for a live Day/Night switch
 assert.match(nightMap, new RegExp(`route: '${colors.night.route}'`, 'i'));
 assert.match(nightMap, new RegExp(`routeCasing: '${colors.night.routeCasing}'`, 'i'));
-assert.match(mapPage, /paint: \{ 'line-color': M\.route, 'line-width': 4\.5 \}/, 'the route reads the theme, not a fixed colour');
+assert.match(mapPage, /paint: \{ 'line-color': M\.route, 'line-width': 6 \}/, 'the route reads the theme, not a fixed colour');
 
 // captains' Night follows the real sun in Ramallah (published times, within 5 minutes)
 const near = (ms, iso, what) => assert.ok(Math.abs(ms - Date.parse(iso)) <= 5 * 60_000, `${what}: ${new Date(ms).toISOString()} vs ${iso}`);

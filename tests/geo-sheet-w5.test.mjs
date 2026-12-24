@@ -9,8 +9,10 @@ import {
   SHEET_GRIP_AREA,
   SHEET_PEEK_MAX,
 } from '../src/map-sheet-geometry.ts';
+import { sheet } from '../src/theme.ts';
 
-assert.equal(SHEET_GRIP_AREA, 48, 'grip area token matches src/theme.ts sheet.grip.area (48dp touch target)');
+assert.equal(SHEET_GRIP_AREA, sheet.grip.area, 'the geometry reads the grip from src/theme.ts');
+assert.equal(sheet.grip.touch, 48, 'the grip button is 48dp tall; what the header covers of it answers through the header (booking-map-sheet)');
 // 1. Compact 320x568 phone at 200% text (huge headerHeight = 320): closed sheet must respect peekMax (45%).
 const phone320 = computeMapSheetLayout({
   viewportWidth: 320,
@@ -118,9 +120,9 @@ assert.equal(webKeyboardPortrait.expanded, Math.round(500 * 0.92));
 const openJob = { viewportWidth: 360, viewportHeight: 756, roomHeight: 756, insetTop: 40, topClearance: 113, headerHeight: 175, footerHeight: 178, hasFooter: true, open: true };
 const roomy = computeMapSheetLayout(openJob);
 assert.ok(roomy.headerLimit >= 175, `the header fits (${roomy.headerLimit})`);
-assert.ok(roomy.expanded - 48 - 178 - roomy.headerLimit >= roomy.headerLimit - 1, 'and the body keeps at least as much');
+assert.ok(roomy.expanded - 28 - 178 - roomy.headerLimit >= roomy.headerLimit - 1, 'and the body keeps at least as much');
 // With the keyboard up there is no room to spare: the earlier cap stands.
-assert.equal(computeMapSheetLayout({ ...openJob, roomHeight: 460 }).headerLimit, Math.min(144, Math.floor(420 * 0.32) - 48));
+assert.equal(computeMapSheetLayout({ ...openJob, roomHeight: 460 }).headerLimit, Math.min(144, Math.floor(420 * 0.32) - 28));
 // The map keeps the resting peek while that taller header is open (MAP.md rule 1).
 const liveOpen = computeMapSheetLayout({ ...openJob, scrollHeader: false }), closedJob = computeMapSheetLayout({ ...openJob, open: false });
 assert.ok(liveOpen.peek > closedJob.peek, 'the open header is taller than at rest');

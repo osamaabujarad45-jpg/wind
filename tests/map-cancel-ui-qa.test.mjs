@@ -53,7 +53,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const find = (n, pred) => pred(n) ? n : childrenOf(n).reduce((acc, ch) => acc ?? find(ch, pred), null);
   const render = props => { cursor = 0; return MapSheet(props); };
 
-  // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 48 - 180 = 151px)
+  // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 28 - 180 = 171px)
   const props = { header: 'hdr', footer: 'ftr', children: 'body', open: false, scrollHeader: true, topClearance: 76, onOpenChange() {}, onPeek() {} };
   let tree = render(props);
   const room = find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
@@ -61,14 +61,14 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const headerWrap = childrenOf(childrenOf(sheetView)[0])[1];
   const footerWrap = childrenOf(room)[1];
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
   tree = render(props);
   const headerScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const closedMaxH = flatten(headerScroll.props.style).maxHeight;
-  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - 48 - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
-  assert.ok(48 + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
-  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - 48, 'footer container caps at the peek budget minus the grip');
+  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - 28 - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
+  assert.ok(28 + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
+  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - 28, 'footer container caps at the peek budget minus the grip');
 
   // Extreme: 320x568 at 200% text with a tall footer (200px). The closed header must yield below any floor rather than
   // push the closed sheet past the 45% budget and crush the map strip (15 Dec review: strip fell to 16-27%).
@@ -80,10 +80,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const extremeScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const extremeMax = flatten(extremeScroll.props.style).maxHeight;
   assert.ok(extremeMax < 64, 'closed header yields below the old 64dp floor when the footer exceeds the budget');
-  assert.ok(48 + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
+  assert.ok(28 + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
 
   // Landscape side sheet (915x412, footer 160px): full-height side column keeps header readable instead of collapsing to 0-6px.
@@ -98,7 +98,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.equal(flatten(find(tree, n => n.type === 'Animated.View').props.style).right, 0, 'landscape LTR side-sheet stays pinned to right:0');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
 
   // Expanded sheet with topClearance = 76 on 844px screen: expanded height must stay <= 844 - 76 = 768 (never overlapping topBar)
@@ -127,10 +127,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   emptyFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
   emptyTree = render({ ...props, header: null, open: false });
   const yAfterFooter = flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value;
-  assert.equal(yAfterFooter, (844 - 76) - (48 + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
+  assert.equal(yAfterFooter, (844 - 76) - (28 + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
   // Now async active orders arrive in header (148px): onLayout snaps y immediately before the next commit/paint.
   emptyHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
-  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
+  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (28 + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
 
   // Same-pass sibling onLayouts (room -> header -> footer without an intermediate render) must keep both fresh heights.
   hooks.length = 0;
@@ -143,7 +143,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   passRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   passHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
   passFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
-  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
+  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (28 + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
 
   // Peek-only sheet (expandable=false, e.g. PlaceSheet): shrinking header and footer must keep y === 0 both synchronously and after re-render.
   hooks.length = 0;
@@ -204,17 +204,17 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 {
   const bookSrc = read('src/app/book.tsx');
   assert.match(bookSrc, /topClearance=\{topBar\}/, 'Book MapSheet clears floating top Route card');
-  assert.match(bookSrc, /\{!!pending && <>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
+  assert.match(bookSrc, /\{!!pending && <View style=\{styles\.pendingTrip\}>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
   assert.match(bookSrc, /setPriority\(f\.priority === 'same_day' && canSameDay \? 'same_day' : 'standard'\)/, 'Order again normalizes same_day after cutoff');
   assert.match(bookSrc, /if \(p\.service !== 'ride'\) setGoodsOk\(true\)/, 'Pending parcel/freight recovery restores goodsOk');
   assert.match(bookSrc, /const chosen = slot !== null \? slot : slots\[0\] \?\? null;/, 'Aged-out manual schedule slot is not silently remapped');
-  assert.match(bookSrc, /styles\.pinAskWind/, 'Parcel pin support ghost action has a legible pill surface');
+  assert.match(bookSrc, /<IconButton icon="help-circle-outline" label=\{c\.pinNeededAskWind\}\s*\n\s*onPress=\{\(\) => openPinSupport\(/, 'a parcel pin keeps its way to ask Wind, beside the address');
 
   const parcelSrc = read('src/parcel-pricing-views.tsx');
   assert.doesNotMatch(parcelSrc, /boundaryRing|pinChips|ParcelPinOverlay/, 'the pin has no simulated town boundary or duplicate base prices');
   assert.doesNotMatch(bookSrc, /ParcelPinOverlay|parcelPinBottom/, 'Book keeps the parcel quote on Confirm without a second floating price');
   assert.match(parcelSrc, /parcelTierSummary[\s\S]*?pinNeededBody/, 'area comparisons remain in booking review');
-  assert.match(bookSrc, /styles\.pinHelp[\s\S]*?!creditsOpen && !locationError && !side && !shortPin[\s\S]*?<PinDragCoach/, 'a first-use tip never competes with map credits, errors, or the side panel');
+  assert.match(bookSrc, /!locating && !creditsOpen && !locationError && !shortLandscape && pinScale <= 1\.3 && <PinDragCoach/, 'a first-use tip never competes with map credits, errors, a sideways phone or large text');
   console.log('PASS Book compact closed footer, Pin overlay clearance, and booking state regressions');
 }
 

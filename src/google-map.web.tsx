@@ -175,7 +175,7 @@ export default function RouteMap(props: RouteMapProps) {
         strokeColor: onMap.blue, strokeOpacity: 0.3, strokeWeight: 1, clickable: false });
       s.driver = new maps.Marker({ map, position: toLng(maps, pickup), clickable: false, icon: symbol(ARROW, onMap.blue) });
       s.driver.setVisible(false);
-      for (const [p, path, color] of [[pickup, DOT, onMap.olive], [dropoff, SQUARE, onMap.clay]] as const)
+      for (const [p, path, color] of [[pickup, DOT, onMap.olive], [dropoff, SQUARE, onMap.forest]] as const)
         new maps.Marker({ map, position: toLng(maps, p), clickable: false, icon: symbol(path, color) });
       latest.current.drawLines(); latest.current.drawClosed(); latest.current.drawDriver();
     }).catch(() => { if (!disposed) { terminal.current = true; setFailed(true); } });
@@ -427,7 +427,7 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
     <View style={pinFrame(insets)}>
       <View ref={host} style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={[styles.pin, failed && { opacity: 0 }]}>
-        <Ionicons name="location-sharp" size={44} color={palette.clay} />
+        <Ionicons name="location-sharp" size={44} color={palette.forest} />
       </View>
     </View>
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>

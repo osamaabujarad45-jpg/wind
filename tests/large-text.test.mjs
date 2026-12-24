@@ -81,7 +81,7 @@ assert.ok(txt.includes(">{typeof children === 'string' && !selectable ? tailRoom
 assert.ok(ui.includes("const inkFit = Platform.OS === 'android';"), 'room for the tail on Android only');
 for (const label of ['tailRoom(title, inkFit)', 'tailRoom(label, inkFit)']) assert.ok(ui.includes(`>{${label}}</Text>`), `${label} in ui.tsx (Button, Badge)`);
 assert.equal(ui.split('>{ownText(tailRoom(item.label, inkFit))}</Text>').length - 1, 2, 'Choices and FilterChips labels: isolated on screen, plain when spoken');
-assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 13, lineHeight: 26 }'),
+assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 15, lineHeight: 26 }'),
   'a small button sets size and line together, so large text keeps its ratio');
 assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useTextScale\(\)\); \}/);
 assert.match(ui, /maxFontSizeMultiplier=\{maxScale\} \/\* A11Y-03: 200%; two lines in the shared bar/, 'tab labels follow the 200% floor (A11Y-03, design review H-08)');
@@ -126,7 +126,7 @@ for (const path of tsxFiles(srcDir)) {
 // 4. Fixed `height:` / `lineHeight:` in the style sheets of the shared kit and the order screen is for icons, dots and bars only.
 // Expressions count as much as literals. A lineHeight set together with its fontSize is fine (it
 // scales with the font), so they are exempt.
-const iconOnly = new Set(['iconButton', 'iconButtonCompactFace', 'stepperKey','listIcon', 'emptyIcon', 'barPill', 'grip', 'send', 'segment']);
+const iconOnly = new Set(['iconButton', 'iconButtonCompactFace', 'stepperKey','listIcon', 'emptyIcon', 'barPill', 'barMark', 'grip', 'send', 'segment']);
 for (const file of ['../src/ui.tsx', '../src/app/order/[id].tsx']) {
   for (const [, name, style] of read(file).matchAll(/\n  (\w+): \{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
     const pins = /(?<![A-Za-z])(height|lineHeight)\s*:/g;

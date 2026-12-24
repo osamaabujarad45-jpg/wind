@@ -112,7 +112,7 @@ export default function AdminSupport() {
 }
 
 function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: () => void; onChanged: () => unknown; drafts: { current: Record<number, string> } }) {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const styles = useStyles();
   const { c, err, openLink, rtl, language } = useCopy();
   const columns = useContext(WideContext) && !onBack;
@@ -203,8 +203,8 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
     <View>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={loadingEarlier} disabled={loadingEarlier} onPress={loadEarlier} />}
       <View style={{ gap: space[2] }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
-        alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? palette.olivePale : palette.muted }]}>
-        {m.fromStaff && <Txt variant="micro" style={{ color: palette.olive }}>{c.supportFromWind}</Txt>}
+        alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? colors.actionSoft : palette.muted }]}>
+        {m.fromStaff && <Txt variant="micro" style={{ color: palette.forest }}>{c.supportFromWind}</Txt>}
         {m.orderId != null && m.orderId !== data.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
         <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
         <Txt variant="micro">{stamp(m.createdAt)}</Txt>
@@ -231,12 +231,12 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
   </View>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   split: { gap: space[6], alignItems: 'flex-start' },
   listPane: { width: '36%', maxWidth: 340 },
   threadPane: { flex: 1, minWidth: 0, alignSelf: 'stretch', borderColor: palette.line },
-  row: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.line, paddingVertical: space[3], paddingHorizontal: space[2], gap: 2, minHeight: sizes.touchMin },
-  rowOn: { backgroundColor: palette.olivePale },
+  row: { backgroundColor: palette.card, borderRadius: radius.sm, marginBottom: 2, paddingVertical: space[3], paddingHorizontal: space[4], gap: 2, minHeight: sizes.touchMin },
+  rowOn: { backgroundColor: colors.actionSoft },
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
   tag: { minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, justifyContent: 'center' },
   tagOn: { backgroundColor: palette.forest, borderColor: palette.forest },

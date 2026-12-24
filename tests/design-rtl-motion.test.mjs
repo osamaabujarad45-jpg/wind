@@ -256,9 +256,9 @@ assert.ok(routeNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)')
 assert.ok(mapSheetSource.includes('!focused || !open || !expandable') && mapSheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'MapSheet collapses on Android hardware Back only while focused');
 assert.ok(shopSource.includes('disabled={!merchantOpen || !available}') && shopSource.includes('canIncrease={merchantOpen && available}') && shopSource.includes('c.shopNowUnavailable'), 'shop items respect item.available on Add and QtyControl increases while allowing decrease/removal');
 assert.ok(supportSource.includes("for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });") && !supportSource.includes('borderRadius: 14'), 'support queues every incoming staff reply in order and uses token radius');
-assert.ok(bookSource.includes('contentContainerStyle={{ gap: space[2] }}') && pinSheetSource.includes('contentContainerStyle={{ gap: 8 }}'),
-  'pin controls use 8dp spacing and preserve 48dp hit areas when height is constrained');
-assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
+assert.ok(/<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\}[^\n]*\n\s*<ControlStrip>/.test(pinSheetSource),
+  'pin controls are one strip of 48dp keys that scrolls when height is constrained');
+assert.ok(pinSheetSource.includes("<IconButton icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet keeps locate, and says when it is locating');
 const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
 
@@ -291,7 +291,7 @@ const rideViewsSource = fs.readFileSync(path.join(srcDir, 'ride-pricing-views.ts
 const receiptSource = fs.readFileSync(path.join(srcDir, 'app/receipt/[id].tsx'), 'utf8');
 assert.ok(rideViewsSource.includes('export function RideReviewSection') && rideViewsSource.includes('export function CaptainSharedJobCard') && rideViewsSource.includes('export function ReceiptCashHeader') && rideViewsSource.includes('export function ReceiptTipNote') && rideViewsSource.includes('export function ReceiptRatingCard'), 'ride-pricing-views exports B-RideReview, D-SharedJob, and R-ReceiptCash components');
 assert.ok(bookSource.includes('<RideReviewSection') && bookSource.includes('sharedRideAllowed(pickupCity, dropoffCity)') && bookSource.includes('quotedTotal={price}') && bookSource.includes('c.rideRequestCash'), 'book.tsx wires B-RideReview with Tulkarm<->Nablus shared corridor gating, authoritative quotedTotal, and cash CTA');
-assert.ok(driverIndexSource.includes('<CaptainSharedJobCard') && driverIndexSource.includes('styles.decisionSelected') && driverIndexSource.includes('minWidth: 120'), 'driver/index.tsx wires D-JobsFix single-filled selected card, 120px single-line offer button, and D-SharedJob');
+assert.ok(driverIndexSource.includes('<CaptainSharedJobCard') && driverIndexSource.includes('styles.earnSign, assigned ? styles.earnPlain : { backgroundColor: colors.sign }') && driverIndexSource.includes('minWidth: 120'), 'driver/index.tsx leads the opened job with what it pays, 120px single-line offer button, and D-SharedJob');
 assert.ok(receiptSource.includes('<ReceiptCashHeader') && receiptSource.includes('<ReceiptTipNote />') && receiptSource.includes('<ReceiptRatingCard') && receiptSource.includes('useOnce') && receiptSource.includes('c.receiptPromo'), 'receipt/[id].tsx wires R-ReceiptCash hero total, promo dash line, PAY-08 tip note, and useOnce-guarded inline customer rating');
 // Cash pricing Group 5: P-CartPrice, D-ShopFee, and P-DriverLowered wired across shop/cart.tsx, driver/index.tsx, and shop-ui.tsx.
 const shopPricingViewsSource = fs.readFileSync(path.join(srcDir, 'shop-pricing-views.tsx'), 'utf8');
@@ -395,7 +395,7 @@ assert.ok(
   merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
   merchantCatalogueSource.includes('minHeight: sizes.rowTall') &&
   merchantCatalogueSource.includes('space[2]') &&
-  merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
+  merchantCatalogueSource.includes('<Loading failed onRetry={reload} error={error} />'),
   'merchant/catalogue.tsx adopts SkeletonList, tall rows for its pictures, space tokens, and error retry',
 );
 assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
@@ -403,7 +403,7 @@ for (const [name, source] of [
   ['merchant/shop.tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/shop.tsx'), 'utf8')],
   ['merchant/order/[id].tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/order/[id].tsx'), 'utf8')],
 ]) {
-  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
+  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} error={error} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
 }
 for (const [name, source, needle] of [
   ['admin/index.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/index.tsx'), 'utf8'), '<SkeletonCard /><SkeletonList rows={3} decorative />'],
@@ -462,11 +462,11 @@ assert.ok(
 );
 assert.ok(
   earningsSource.includes('<Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push(\'/help\')} />') &&
-  earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
+  earningsSource.includes('cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
-assert.match(earningsSource, /periodBar: \{ backgroundColor: palette\.muted, borderRadius: radius\.pill, padding: space\[1\], marginBottom: space\[3\] \}/, 'earnings period bar on tokens');
-assert.match(earningsSource, /periodTab: \{ flex: 1, minHeight: sizes\.touchMin, borderRadius: radius\.pill/, 'earnings period tab keeps the 44 touch floor via sizes.touchMin');
+assert.match(earningsSource, /periodBar: \{ borderRadius: radius\.md, padding: space\[1\] \}/, 'earnings period bar on tokens');
+assert.match(earningsSource, /periodTab: \{ minHeight: sizes\.touchMin, borderRadius: radius\.sm/, 'earnings period tab keeps the 48 touch floor via sizes.touchMin');
 assert.match(earningsSource, /capAlert: \{ marginVertical: space\[2\] \}/, 'cash-limit alert spacing on tokens (the Banner draws the surface)');
 assert.ok(
   officeUiSource.includes('<Countdown') &&
@@ -486,10 +486,8 @@ assert.ok(
   !bookSource.includes('styles.skeleton'),
   'book.tsx: both pin-step address lines use the kit Skeleton',
 );
-assert.match(bookSource, /pinTopCard: \{ flex: 1, alignItems: 'center', gap: space\[2\], backgroundColor: palette\.card, borderRadius: radius\.xl/, 'pin top card radius on tokens');
-assert.match(bookSource, /pinUnavailableCard: \{ gap: space\[3\], padding: space\[4\], borderRadius: radius\.lg/, 'pin unavailable card on tokens');
-assert.ok(bookSource.includes('shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }]}>'),
-  'pin locate stack mirrors the reading edge and stays inside the rail above the action dock');
+assert.ok(bookSource.includes('<ControlStrip across') && pinSheetSource.includes('<ControlStrip across'), 'both full-screen pins close from the same joined top strip');
+assert.ok(bookSource.includes('pinPanel({') && pinSheetSource.includes('pinPanel({'), 'both full-screen pins keep one panel height, from src/pin-layout.ts');
 assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
 assert.ok(sizes.control >= 48 && sizes.touchMin >= 44, 'the token touch floors stay at 48 / 44');
 

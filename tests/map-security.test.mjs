@@ -25,18 +25,18 @@ function render(colors) {
       marker: stopMarker(C.forest, false).innerHTML };`, context);
   return JSON.parse(JSON.stringify(context.result));
 }
-const defaults = { forest: '#1A1612', olive: '#436B2A', clay: '#E05A2B', blue: '#2A5FBF' }; // Wind 4
+const defaults = { forest: '#143FC4', olive: '#17703F', clay: '#FFC72C', blue: '#0A5F9E' }; // Wind 5
 assert.deepEqual(render(undefined).colors, defaults);
 const valid = { forest: '#112233', olive: '#aAbBcC', clay: '#ABCDEF', blue: '#123abc', ignored: 'not a palette key' };
 const accepted = render(valid);
 assert.deepEqual(accepted.colors, { forest: valid.forest, olive: valid.olive, clay: valid.clay, blue: valid.blue });
-assert.ok(accepted.icon.includes('fill="#112233"'));
+assert.ok(accepted.icon.includes('fill="#ABCDEF"'));
 assert.ok(accepted.marker.includes('solid #112233'));
 const injection = '"><image href="x" onerror="globalThis.compromised=true"/><circle fill="';
 const poisoned = render({ blue: injection, olive: 'red;position:fixed;inset:0;background:url(https://attacker.invalid/x)',
   clay: { toString: 'untrusted' }, forest: injection, extra: injection });
 assert.deepEqual(poisoned.colors, defaults, 'markup, CSS declarations, objects and arrays cannot become colors');
-assert.ok(poisoned.icon.includes('fill="#1A1612"'));
+assert.ok(poisoned.icon.includes('fill="#FFC72C"'));
 assert.doesNotMatch(poisoned.icon, /onerror|<image|compromised/);
 assert.doesNotMatch(poisoned.marker, /position:fixed|attacker|url\(/);
 for (const invalid of [null, [], 'blue', 7, { blue: '#123' }, { blue: '#12345678' }, { blue: '#123456\n' },

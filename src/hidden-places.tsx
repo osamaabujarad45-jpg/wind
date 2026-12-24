@@ -57,7 +57,7 @@ export function HiddenPlaces({ onReloader }: { onReloader: (reload: () => Promis
       </AdminLine>;
     })}
     {!!hits && !hits.length && <Txt variant="caption">{c.placeHideNoMatch}</Txt>}
-    {!list ? hidden.error ? <><ErrorText>{err(hidden.error)}</ErrorText><Loading failed onRetry={hidden.reload} /></> : <SkeletonList rows={3} />
+    {!list ? hidden.error ? <Loading failed onRetry={hidden.reload} error={hidden.error} /> : <SkeletonList rows={3} />
       : !list.length ? !q && <Empty icon="eye-off-outline" title={c.placeHiddenNone} /> : <View>
         <Section title={`${c.placeSuggestHidden} · ${list.length}`} />
         {list.map(item => <AdminLine key={item.id} style={{ paddingVertical: 8 }}>

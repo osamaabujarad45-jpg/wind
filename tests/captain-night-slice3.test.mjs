@@ -52,9 +52,10 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../freight-details': { FreightDetails: 'FreightDetails' },
     '../../ride-flow': rideFlow,
     '../../driver-presence-card': { BackgroundLocationAction: 'BackgroundLocationAction', useDriverPresencePanel: () => ({ status: null, disclosure: null, connect: null, disconnect: null }) },
+    '../../captain-availability': { AvailabilitySign: 'AvailabilitySign' }, '../../order-plates': { FactRow: 'FactRow', Plate: 'Plate', PlateRow: 'PlateRow' }, '../../use-text-scale': { useTextScale: () => 1 },
     '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0], stage: orders[0].status === 'returning' ? 'return' : 'deliver' } : undefined },
     '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
-    '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
+    '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripEnds: () => ['A', 'B'], tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
     '../../local-alert': { localAlert() {}, useNewIds() {} },
     '../../use-once': { useOnce: () => work => work() },
@@ -67,7 +68,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
     '../../profile-switch': { ProfileButton: 'ProfileButton', openProfiles() {}, profilesLabel: (_c, n) => n ? `Updates ${n}` : 'Profiles', useProfileUpdates: () => 0 },
     '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
-    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', ProfileChip: 'ProfileChip', SkeletonList: 'SkeletonList' },
+    '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', ProfileChip: 'ProfileChip', SignPanel: 'SignPanel', SkeletonList: 'SkeletonList', StopMark: 'StopMark' },
     ...themeModules('../../'),
   };
   const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; }, AbortController };
@@ -283,17 +284,17 @@ test('C-ToPickup (G4): the next stop names the cash to collect, except on a retu
 test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in Jobs and Earnings', () => {
   const jobs = read('../src/app/driver/index.tsx');
   const earnings = read('../src/app/driver/earnings.tsx');
-  assert.match(jobs, /decision: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
-    'selected job decision card uses elevated Night/Day card surface with border');
+  assert.match(jobs, /styles\.earnSign, assigned \? styles\.earnPlain : \{ backgroundColor: colors\.sign \}[\s\S]*?<Plate style=\{styles\.plate\}>/,
+    'the opened job is a sign with its pay over a plate with its facts, by day and by night');
   assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline \|\| counterBlocked\}/,
     'Offer your price button respects offline and cash-ceiling guards');
   assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
     'c.noChangeDriver moved out of sticky sheet header into decision card');
   assert.match(jobs, /offlineNotice: \{ marginBottom: space\[6\] \}/,
     'offline reason keeps a measured gap above the docked availability action');
-  assert.match(earnings, /hero: \{ backgroundColor: palette\.card, borderRadius: radius\.lg, borderWidth: 1, borderColor: palette\.line, padding: space\[4\]/,
-    'Earnings hero uses elevated Night/Day card surface');
-  assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start'/,
+  assert.match(earnings, /<SignPanel style=\{styles\.sign\}>[\s\S]*?<Txt variant="display" header[^\n]*money\(bucket\.earnedNet \?\? bucket\.net\)/,
+    'the day’s earnings are the one figure on the sign');
+  assert.match(earnings, /flexWrap: 'wrap', justifyContent: 'space-between', alignItems: strong \? 'center' : 'flex-start'/,
     'Earnings LedgerLine wraps cleanly at large text without clipping amounts');
   assert.match(earnings, /choice: \{ minHeight: sizes\.control/,
     'Earnings handover radio choices meet the 48dp touch floor');

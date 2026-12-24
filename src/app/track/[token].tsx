@@ -15,7 +15,8 @@ import RouteMap from '../../route-map';
 import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Plate, PlateRow } from '../../order-plates';
+import { Banner, PersonRow, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
   driverTrackingEnded?: true; shopState?: TrackShopState;
@@ -23,7 +24,7 @@ type Tracking = { orderCode: string; status: OrderStatus; service: Service; pick
   driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
 
 export default function TrackScreen() {
-  const { palette, statusTone } = useTheme();
+  const { colors, palette } = useTheme();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, err, language } = useCopy();
@@ -110,17 +111,14 @@ export default function TrackScreen() {
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />
     {error && <View style={styles.note}><Banner icon="cloud-offline-outline" tone="attention" text={c.trackPaused} action={c.retry} onAction={() => { void reload(); }} /></View>}
-    <View style={styles.summary}>
+    <SignPanel style={styles.summary}>
       {/* Only the status is live: the ETA line changes with every estimate and would talk over the page. */}
-      <Row gap={8}>
-        <View style={[styles.mark, { backgroundColor: statusTone[data.status].mark }]} />
-        <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant={showEta ? 'label' : 'h2'}>{statusText(c, data)}</Txt></View>
-      </Row>
-      {showEta && <EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
+      <View accessibilityLiveRegion="polite"><Txt variant={showEta ? 'label' : 'h1'} style={{ color: showEta ? colors.onSignSoft : colors.onSign }}>{statusText(c, data)}</Txt></View>
+      {showEta && <EtaLine sign hero eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
         now={now} slow={delayed} toPickup={toPickup} />}
-      {data.shopState && shopStepOpen(data.status) && <Txt variant="label">{c[trackShopKey(data.shopState)]}</Txt>}
-      {showEta && delayed && <Txt variant="caption" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
-    </View>
+      {data.shopState && shopStepOpen(data.status) && <Txt variant="label" style={{ color: colors.onSign }}>{c[trackShopKey(data.shopState)]}</Txt>}
+      {showEta && delayed && <Txt variant="label" style={{ color: palette.clay }}>{c.trackDelayed}</Txt>}
+    </SignPanel>
     <View style={styles.map}>
       {/* Anonymous tracking draws the free baseline only: a Google-keyed build still makes zero paid calls here (T15). */}
       <RouteMap forceBaseline pickup={from} dropoff={to} focus={toPickup ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
@@ -130,18 +128,18 @@ export default function TrackScreen() {
     {location && <Txt variant="caption" style={[styles.note, freshness?.stale && { color: palette.warn }]}>
       {fill(freshness?.stale ? c.lastDriver : c.trackUpdated, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })}
     </Txt>}
-    <RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} />
-    {data.driver && <View style={styles.driver}><PersonRow name={data.driver.firstName} initial={data.driver.firstName} detail={data.driver.vehicle ? c[data.driver.vehicle] : undefined} /></View>}
-    {location && etaData?.sharedRun && <Txt variant="caption" style={styles.note}>{c.courierRun}</Txt>}
+    <Plate>
+      {data.driver && <PlateRow pad><PersonRow name={data.driver.firstName} initial={data.driver.firstName} detail={data.driver.vehicle ? c[data.driver.vehicle] : undefined} />
+        {location && etaData?.sharedRun && <Txt variant="caption">{c.courierRun}</Txt>}</PlateRow>}
+      <PlateRow pad><RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} /></PlateRow>
+    </Plate>
     {/* The recipient may never have used Wind: say whose page this is (design review D-41). */}
     <Row gap={space[2]} style={{ justifyContent: 'center', marginTop: space[4] }}><Logo size={28} decorative /><Txt variant="h2">{c.brand}</Txt></Row>
   </Screen>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles(() => StyleSheet.create({
   summary: { gap: space[1], marginBottom: space[3] },
-  mark: { width: 8, height: 8, borderRadius: 4 },
   map: { borderRadius: radius.lg, overflow: 'hidden', marginBottom: space[2] },
   note: { marginBottom: space[3] },
-  driver: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: space[3], marginTop: space[3] },
 }));

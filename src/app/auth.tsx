@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, Image, KeyboardAvoidingView, Platform, TextInput, useWindowDimensions, View } from 'react-native';
+import { BackHandler, KeyboardAvoidingView, Platform, TextInput, useWindowDimensions, View } from 'react-native';
 import { router, useIsFocused } from 'expo-router';
 import { api, errorCode, privacyUrl, SUPPORT_URL, TERMS_URL } from '../api';
 import { isValidPhone, normalizeEmail, normalizePhone, vehicles, type Vehicle } from '../model';
+import { AuthSign } from '../auth-sign';
 import { HelpLinks } from '../parts';
 import { InstallLink } from '../install-link';
 import { useSession, type Me } from '../session';
@@ -13,9 +14,13 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { phoneApi } from '../phone/client';
 import { clock, codeInput, gateOf, secondsUntil, type Capabilities } from '../phone/flow';
 import { takeAuthNotice } from '../phone/notice';
-import { Appear, BoundedFooter, Button, Check, Choices, ErrorText, Field, fill, haptic, Loading, Logo, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { Appear, BoundedFooter, Button, Check, Choices, ErrorText, Field, fill, haptic, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
-import { face, radius, sizes, space } from '../theme';
+import { face, sizes, space } from '../theme';
+
+type AuthField = 'name' | 'phone' | 'email' | 'password' | 'plate' | 'code' | 'consent';
+/** Refusals that are about one field. Anything else (wrong password, no connection, blocked) is about the whole form. */
+const fieldOf: Partial<Record<string, AuthField>> = { invalid_phone: 'phone', phone_taken: 'phone', invalid_email: 'email', email_taken: 'email', weak_password: 'password', invalid_plate: 'plate', wrong_email_code: 'code', consent_required: 'consent' };
 
 export default function Auth() {
   const { palette } = useTheme();
@@ -24,8 +29,6 @@ export default function Auth() {
   const { height, width, fontScale } = useWindowDimensions();
   const focused = useIsFocused();
   const compact = height < 700 || fontScale > 1.4;
-  const [artworkFailed, setArtworkFailed] = useState(false);
-  const artwork = Math.min(256, Math.round(height * 0.22), Math.round(width * 0.52));
   const once = useOnce();
   const [mode, setMode] = useState<'in' | 'up' | 'reset' | 'phone'>('in');
   // Forgot password by email (server has email): ask for a code, then code + new password.
@@ -66,7 +69,11 @@ export default function Auth() {
   const [entraPrepareFailed, setEntraPrepareFailed] = useState(false);
   const [entraTry, setEntraTry] = useState(0);
   const [error, setErrorText] = useState('');
-  const setError = (text: string) => { setBlocked(false); setErrorText(text); }; // every message but a blocked one drops the support button
+  // The field a message is about, when it is about one: the message then stands under that field, not over the button.
+  const [errorAt, setErrorAt] = useState<AuthField | null>(null);
+  const setError = (text: string, field: AuthField | null = null) => { setBlocked(false); setErrorText(text); setErrorAt(field); }; // every message but a blocked one drops the support button
+  const at = (field: AuthField) => errorAt === field ? error : undefined;
+  const typing = (field: AuthField, set: (text: string) => void) => (text: string) => { set(text); if (errorAt === field) setError(''); };
   // A build without its own support contact uses the server's, so a forgotten password or a suspended account always has a way back.
   const [servedSupport, setServedSupport] = useState<string | null>(null);
   const supportUrl = SUPPORT_URL ?? servedSupport;
@@ -74,6 +81,7 @@ export default function Auth() {
     const isBlocked = errorCode(e) === 'blocked';
     setErrorText(isBlocked && !supportUrl ? c.err_blocked_nosupport : err(e));
     setBlocked(isBlocked);
+    setErrorAt(isBlocked ? null : fieldOf[errorCode(e)] ?? null);
   };
   // null while the policy loads; 'failed' when the server could not say, so a dropped request never reads as closed signup.
   const [registration, setRegistration] = useState<'open' | 'closed' | 'failed' | null>(null);
@@ -110,11 +118,11 @@ export default function Auth() {
 
   async function reset(resend = false) {
     if (busy) return;
-    if (!phone.trim()) return setError(err('invalid_input'));
+    if (!phone.trim()) return setError(err('invalid_input'), 'phone');
     const sending = !resetSent || resend;
     if (sending && Date.now() < resendAt) return;
-    if (!sending && !(emailResetLink ? /^[A-Za-z0-9_-]{32}$/.test(code.trim()) : code.length === 6)) return setError(err('wrong_email_code'));
-    if (!sending && (password.length < 12 || password.length > 100)) return setError(err('weak_password'));
+    if (!sending && !(emailResetLink ? /^[A-Za-z0-9_-]{32}$/.test(code.trim()) : code.length === 6)) return setError(err('wrong_email_code'), 'code');
+    if (!sending && (password.length < 12 || password.length > 100)) return setError(err('weak_password'), 'password');
     await once(async () => {
       setBusy(true);
       setError('');
@@ -160,14 +168,14 @@ export default function Auth() {
     if (busy) return;
     setNotice('');
     if (mode === 'reset') return reset();
-    if (mode === 'in' && (!phone.trim() || !password)) return setError(err('invalid_input'));
+    if (mode === 'in' && (!phone.trim() || !password)) return setError(err('invalid_input'), phone.trim() ? 'password' : 'phone');
     if (mode === 'up') {
-      if (!name.trim()) return setError(err('invalid_input'));
-      if (invalidEmail) return setError(err('invalid_email'));
-      if (!isValidPhone(phone)) return setError(err('invalid_phone'));
-      if (role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2) return setError(err('invalid_plate'));
-      if (password.length < 12 || password.length > 100) return setError(err('weak_password'));
-      if (!consent) return setError(err('consent_required'));
+      if (!name.trim()) return setError(err('invalid_input'), 'name');
+      if (invalidEmail) return setError(err('invalid_email'), 'email');
+      if (!isValidPhone(phone)) return setError(err('invalid_phone'), 'phone');
+      if (role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2) return setError(err('invalid_plate'), 'plate');
+      if (password.length < 12 || password.length > 100) return setError(err('weak_password'), 'password');
+      if (!consent) return setError(err('consent_required'), 'consent');
     }
     await once(async () => {
       setBusy(true);
@@ -189,7 +197,8 @@ export default function Auth() {
     if (busy || !entraRequest) return;
     setNotice('');
     if (mode === 'up' && (!consent || !name.trim() || invalidEmail || !isValidPhone(phone) || (role === 'driver' && vehicle !== 'bicycle' && plate.trim().length < 2))) {
-      return setError(err(!consent ? 'consent_required' : !name.trim() ? 'invalid_input' : invalidEmail ? 'invalid_email' : !isValidPhone(phone) ? 'invalid_phone' : 'invalid_plate'));
+      return !consent ? setError(err('consent_required'), 'consent') : !name.trim() ? setError(err('invalid_input'), 'name') : invalidEmail ? setError(err('invalid_email'), 'email')
+        : !isValidPhone(phone) ? setError(err('invalid_phone'), 'phone') : setError(err('invalid_plate'), 'plate');
     }
     await once(async () => {
       setBusy(true);
@@ -238,25 +247,16 @@ export default function Auth() {
   const submitButton = <Button title={mode === 'in' ? c.signIn : c.createAccount} onPress={submit}
     size="lg" variant={authBlocked ? 'outline' : 'primary'} loading={busy} disabled={!!upMissing} reason={upMissing ? err(upMissing) : undefined} />;
   const supportButton = supportUrl && <Button title={c.support} icon="mail-outline" onPress={() => openLink(supportUrl)} />;
+  const backLink = <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} disabled={busy} onPress={() => changeMode('in')} style={{ minHeight: sizes.control, marginTop: space[2], alignItems: 'center', justifyContent: 'center' }}>
+    <Txt variant="label" style={{ color: palette.forest }}>{c.backToSignIn}</Txt>
+  </Press>;
   const renderScreen = (content: ReactNode, primary?: ReactNode) => <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Screen key={mode} footer={primary ? <BoundedFooter>{primary}</BoundedFooter> : undefined}>
       <View style={{ width: '100%', maxWidth: 448, alignSelf: 'center', paddingTop: width >= sizes.contentMax && !compact ? space[8] : 0 }}>
-        <Row gap={space[2]} style={{ justifyContent: 'space-between', marginBottom: compact ? space[2] : space[4], flexWrap: 'wrap' }}>
-          <Row gap={space[2]}>
-            <Logo size={36} decorative />
-            <Txt variant="h2">{c.brand}</Txt>
-          </Row>
-          <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
-            style={{ minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center' }}>
-            <Txt variant="label" style={{ color: palette.ink }}>{c.language}</Txt>
-          </Press>
-        </Row>
-        {mode === 'in' && !compact && !artworkFailed && <Image testID="auth-hills" source={require('../../assets/welcome-hills.jpg')} resizeMode="cover"
-          onError={() => setArtworkFailed(true)}
-          style={{ width: '100%', height: artwork, borderRadius: radius.xl, marginBottom: space[4] }}
-          accessible={false} accessibilityIgnoresInvertColors importantForAccessibility="no" />}
+        <AuthSign title={mode === 'in' ? c.signIn : mode === 'up' ? c.signUp : mode === 'reset' ? c.resetTitle : c.phone_recovery_title}
+          compact={compact || mode !== 'in'} language={language} onLanguage={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
         {content}
-        <View style={{ marginTop: space[5], paddingTop: space[2], borderTopWidth: 1, borderColor: palette.line, gap: space[2] }}>
+        <View style={{ marginTop: space[6], gap: space[1] }}>
           <HelpLinks privacy={!(mode === 'up' && registration === 'open')} support={false} />
           <InstallLink />
         </View>
@@ -267,89 +267,81 @@ export default function Auth() {
     onDone={text => { setMode('in'); setPassword(''); setError(''); setNotice(text); }} layout={(content, action) => renderScreen(<>{content}{action}</>)} />;
   const waitReason = wait > 0 ? fill(c.phone_resend_wait, { t: clock(wait) }) : undefined;
   if (mode === 'reset') return renderScreen(<>
-    <Txt variant="display" header style={{ marginBottom: 4 }}>{c.resetTitle}</Txt>
-    <Txt variant="caption" style={{ marginBottom: 12 }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
-    <Field label={c.identifier} value={phone} onChangeText={next => { setPhone(next); setResetSent(false); setCode(''); setPassword(''); }} autoComplete="username"
+    <Txt style={{ marginBottom: space[4] }}>{emailResetLink ? (resetSent ? c.resetLinkSent : c.resetLinkBody) : resetSent ? c.resetSent : c.resetBody}</Txt>
+    <Field label={c.identifier} value={phone} onChangeText={typing('phone', next => { setPhone(next); setResetSent(false); setCode(''); setPassword(''); })} error={at('phone')} autoComplete="username"
       maxLength={254} disabled={busy} onSubmitEditing={resetSent ? undefined : submit} />
     {resetSent && <Appear>
       <Field label={emailResetLink ? c.emailLinkProof : c.emailCodeLabel} value={code}
-        onChangeText={next => setCode(emailResetLink ? next.trim() : codeInput(next))} keyboardType={emailResetLink ? "default" : "number-pad"}
+        onChangeText={typing('code', next => setCode(emailResetLink ? next.trim() : codeInput(next)))} error={at('code')} keyboardType={emailResetLink ? "default" : "number-pad"}
         autoCorrect={false} autoComplete={emailResetLink ? undefined : "one-time-code"} maxLength={emailResetLink ? 32 : 6} disabled={busy} returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
-      <Field label={c.newPassword} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={c.passwordMinimum} secureTextEntry revealable={focused}
+      <Field label={c.newPassword} inputRef={passwordRef} value={password} onChangeText={typing('password', setPassword)} error={at('password')} hint={c.passwordMinimum} secureTextEntry revealable={focused}
         maxLength={100} disabled={busy} autoComplete="new-password" onSubmitEditing={submit} />
     </Appear>}
-    <ErrorText>{error}</ErrorText>
+    <ErrorText>{errorAt ? undefined : error}</ErrorText>
     {resetSent && <Button title={c.resetSave} icon="key-outline" onPress={submit} loading={busy && !sendingReset} disabled={sendingReset} hint={c.wait_busy} />}
     <Button title={resetSent ? emailResetLink ? c.emailResendLink : c.emailResend : emailResetLink ? c.emailSendLink : c.resetSend}
       icon={resetSent ? undefined : 'mail-outline'} variant={resetSent ? 'ghost' : 'primary'} loading={sendingReset}
       disabled={busy || wait > 0} reason={waitReason ?? c.wait_busy} onPress={resetSent ? () => reset(true) : submit} />
     <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
-      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
+      <Txt variant="caption" style={{ color: palette.forest, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
     </Press>
-    <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} disabled={busy} style={{ minHeight: 44, justifyContent: 'center' }}
-      onPress={() => changeMode('in')}>
-      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
-    </Press>
+    {backLink}
   </>);
   const primary = mode === 'up' && registration === 'failed' ? <Button title={c.retry} onPress={() => { setRegistration(null); setPolicyTry(n => n + 1); }} />
     : authBlocked || mode === 'up' && registration === 'closed' ? supportButton : undefined;
   return renderScreen(<>
-    {mode === 'up' && <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} disabled={busy}
-      onPress={() => changeMode('in')} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }}>
-      <Txt variant="label">{c.backToSignIn}</Txt>
-    </Press>}
-    <Txt variant="display" header style={{ marginBottom: space[4] }}>{mode === 'in' ? c.signIn : c.signUp}</Txt>
     {mode === 'up' && registration === null ? <Loading />
     : mode === 'up' && registration === 'failed' ? <ErrorText>{c.err_registration_check}</ErrorText>
     : mode === 'up' && registration === 'closed' ? <Txt style={{ marginBottom: 12 }}>{c.err_registration_closed}</Txt>
     : <>
+    {mode === 'up' && !profileSignup && <Appear>
+      <Txt variant="label" style={{ marginBottom: space[2] }}>{c.iAm}</Txt>
+      <Choices label={c.iAm} items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={role} onChange={setRole} disabled={busy} />
+      {role === 'driver' && <Appear>
+        <Txt variant="label" style={{ marginVertical: space[2] }}>{c.vehicle}</Txt>
+        <Choices label={c.vehicle} items={vehicles.map(v => ({ key: v, label: c[v] }))} value={vehicle} onChange={setVehicle} disabled={busy} />
+        {vehicle !== 'bicycle' && <View style={{ marginTop: space[2] }}>
+          <Field label={c.plate} value={plate} onChangeText={typing('plate', setPlate)} error={at('plate')} placeholder={c.plateHint} maxLength={12} disabled={busy} />
+        </View>}
+      </Appear>}
+      <View style={{ height: space[2] }} />
+    </Appear>}
     {mode === 'up' && <Appear>
-      <Field label={c.name} value={name} onChangeText={setName} autoComplete="name" maxLength={60} disabled={busy}
-        returnKeyType="next" onSubmitEditing={() => emailRef.current?.focus()} />
-      <Field label={c.recoveryEmailOptional} inputRef={emailRef} value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" maxLength={254} disabled={busy}
+      <Field label={c.name} value={name} onChangeText={typing('name', setName)} error={at('name')} autoComplete="name" maxLength={60} disabled={busy}
         returnKeyType="next" onSubmitEditing={() => phoneRef.current?.focus()} />
     </Appear>}
-    <Field label={mode === 'in' ? c.identifier : c.phone} inputRef={phoneRef} value={phone} onChangeText={setPhone}
+    <Field label={mode === 'in' ? c.identifier : c.phone} inputRef={phoneRef} value={phone} onChangeText={typing('phone', setPhone)} error={at('phone')}
       icon={mode === 'up' ? 'phone-portrait-outline' : 'person-outline'} autoCorrect={false}
       placeholder={mode === 'up' ? c.phoneHint : undefined} keyboardType={mode === 'up' ? 'phone-pad' : 'default'}
       autoComplete={mode === 'up' ? 'tel' : 'username'} maxLength={254} disabled={busy}
-      returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />
-    <Field label={c.password} icon="lock-closed-outline" revealable={focused} inputRef={passwordRef} value={password} onChangeText={setPassword} hint={mode === 'up' ? c.passwordMinimum : undefined} secureTextEntry maxLength={100} disabled={busy}
+      returnKeyType="next" onSubmitEditing={() => (mode === 'up' ? emailRef : passwordRef).current?.focus()} />
+    {mode === 'up' && <Field label={c.recoveryEmailOptional} inputRef={emailRef} value={email} onChangeText={typing('email', setEmail)} error={at('email')} keyboardType="email-address" autoComplete="email" maxLength={254} disabled={busy}
+      returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()} />}
+    <Field label={c.password} icon="lock-closed-outline" revealable={focused} inputRef={passwordRef} value={password} onChangeText={typing('password', setPassword)} error={at('password')} hint={mode === 'up' ? c.passwordMinimum : undefined} secureTextEntry maxLength={100} disabled={busy}
       autoComplete={mode === 'in' ? 'password' : 'new-password'} onSubmitEditing={submit} />
     {mode === 'up' && <Appear>
-      {!profileSignup && <>
-        <Txt variant="label" style={{ marginBottom: space[2] }}>{c.iAm}</Txt>
-        <Choices items={[{ key: 'customer', label: c.customer }, { key: 'driver', label: c.driver }]} value={role} onChange={setRole} disabled={busy} />
-      </>}
-      {!profileSignup && role === 'driver' && <Appear>
-        <Txt variant="label" style={{ marginVertical: space[2] }}>{c.vehicle}</Txt>
-        <Choices items={vehicles.map(v => ({ key: v, label: c[v] }))} value={vehicle} onChange={setVehicle} disabled={busy} />
-        {vehicle !== 'bicycle' && <View style={{ marginTop: 12 }}>
-          <Field label={c.plate} value={plate} onChangeText={setPlate} placeholder={c.plateHint} maxLength={12} disabled={busy} />
-        </View>}
-      </Appear>}
-      <View style={{ height: 8 }} />
-      <Check checked={consent} onChange={setConsent} label={c.consent} disabled={busy} />
+      <Check checked={consent} onChange={next => { setConsent(next); if (errorAt === 'consent') setError(''); }} error={at('consent')} label={c.consent} disabled={busy} />
       <Row gap={16} style={{ ...(rtl ? { paddingRight: 32 } : { paddingLeft: 32 }), flexWrap: 'wrap', marginBottom: 8 }}>
-        <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => openLink(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.olive }}>{c.privacy}</Txt></Press>
-        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.olive }}>{c.terms}</Txt></Press>
+        <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => openLink(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.forest }}>{c.privacy}</Txt></Press>
+        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.forest }}>{c.terms}</Txt></Press>
       </Row>
     </Appear>}
     {mode === 'in' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} style={{ minHeight: sizes.touchMin, marginBottom: space[2], justifyContent: 'center' }}
       onPress={() => { if (emailReset || emailResetLink) changeMode('reset'); else router.push({ pathname: '/help', params: { topic: 'password' } }); }}>
-      <Txt variant="label" style={{ color: palette.olive, fontFamily: face.semibold }}>{emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword}</Txt>
+      <Txt variant="label" style={{ color: palette.forest, fontFamily: face.semibold }}>{emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword}</Txt>
     </Press>}
     {mode === 'in' && !!notice && <View accessibilityLiveRegion="polite"><Txt variant="caption" center style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: 8 }}>{notice}</Txt></View>}
-    <ErrorText>{error}</ErrorText>
+    <ErrorText>{errorAt ? undefined : error}</ErrorText>
     {submitButton}
     {entraConfigured && <Button title={entraPrepareFailed ? c.entraRetry : c.entraSignIn} variant="ghost"
       disabled={busy || (!entraRequest && !entraPrepareFailed)} reason={c.wait_busy}
       onPress={entraPrepareFailed ? () => { setError(''); setEntraPrepareFailed(false); setEntraTry(n => n + 1); } : entraSignIn} />}
     {mode === 'in' && <View style={{ marginTop: space[2] }}>
-      <Button title={c.signUp} variant="ghost" disabled={busy} onPress={() => changeMode('up')} />
+      <Button title={c.signUp} variant="outline" size="lg" disabled={busy} onPress={() => changeMode('up')} />
     </View>}
+    {mode === 'up' && backLink}
     {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={c.phone_recovery_open} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => changeMode('phone')}>
-      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
+      <Txt variant="caption" style={{ color: palette.forest, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
     </Press>}
     {mode === 'in' && !!phoneNote && <Txt variant="caption" center style={{ paddingVertical: space[2] }}>{phoneNote}</Txt>}
     {mode === 'in' && phoneGate === 'failed' && <Button title={c.retry} variant="ghost" disabled={busy} reason={c.wait_busy}

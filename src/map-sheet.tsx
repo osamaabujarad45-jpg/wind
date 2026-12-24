@@ -198,13 +198,16 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          <View onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
+          {/* The drawn grip takes 28 of the layout, so the closed summary answers a tap as well: everything on it that is
+              not a control of its own opens the sheet, and controls inside keep their touch because they answer first. */}
+          <View onStartShouldSetResponder={() => expandable && !open} onResponderRelease={() => onOpenChange(true)}
+            onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
         {expandable && <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
-          refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} />}
+          refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           {...webBody}>
           {children}
@@ -230,8 +233,8 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   scrolledHeaderDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.hair, marginBottom: space[2] },
   grab: { cursor: 'grab', touchAction: 'none' } as object,
-  gripArea: { height: GRIP, alignItems: 'center', justifyContent: 'center' },
-  grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 2, backgroundColor: palette.field },
+  gripArea: { height: sheet.grip.touch, marginBottom: GRIP - sheet.grip.touch, paddingTop: 10, alignItems: 'center' },
+  grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.field },
   footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

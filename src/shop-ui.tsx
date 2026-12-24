@@ -1,8 +1,9 @@
 // Shop delivery pieces shared by the order screen, the cart and merchant mode. Prices and codes stay left-to-right in Arabic;
 // every timer is announced in words (A11Y-08) and every state names its actor (DLV-09).
+import { Plate, PlateRow } from './order-plates';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOnce } from './use-once';
-import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
@@ -17,9 +18,8 @@ import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
 import { resolveBatchedConsentOutcome } from './shop-variants';
 import { announce } from './announcements';
-import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, maxScale, Row, Section, Txt, useCopy } from './ui';
+import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
-import { face } from './theme';
 
 const WEIGHT_STEP = 250; // grams
 
@@ -59,12 +59,13 @@ export function QtyControl({ item, qtyMilli, name, onChange, canIncrease = true,
   const key = (d: number, icon: 'remove' | 'add' | 'trash-outline', label: string, disabled = false) =>
     <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${name}`)} disabled={locked || disabled} accessibilityState={{ disabled: locked || disabled }}
       onPress={() => { if (locked || disabled) return; haptic.tap(); onChange(qtyMilli + d < min ? 0 : Math.min(max, qtyMilli + d)); }}
-      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: palette.muted }}>
-      <Ionicons name={icon} size={18} color={locked || disabled ? palette.faint : palette.ink} />
+      style={({ pressed }) => [{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.5 }]}>
+      <Ionicons name={icon} size={20} color={locked || disabled ? palette.faint : palette.ink} />
     </Pressable>;
-  return <View style={{ flexDirection: row, alignItems: 'center', gap: 6 }}>
+  // One joined control, like the strips over the map: less, how many, more.
+  return <View style={{ flexDirection: row, alignItems: 'center', alignSelf: 'flex-start', borderRadius: 12, backgroundColor: palette.muted }}>
     {key(-step, removable && qtyMilli - step < min ? 'trash-outline' : 'remove', removable && qtyMilli - step < min ? c.shopRemove : c.stepperDecrease, !removable && qtyMilli - step < min)}
-    <Text maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(`${name} ${shown}`)} style={{ minWidth: 64, textAlign: 'center', fontFamily: face.medium, color: palette.ink, writingDirection: 'ltr' }}>{shown}</Text>
+    <Txt variant="label" center accessibilityLabel={`${name} ${shown}`} style={{ minWidth: 36, writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{shown}</Txt>
     {key(step, 'add', c.stepperIncrease, !canIncrease || qtyMilli + step > max)}
   </View>;
 }
@@ -134,7 +135,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
-    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: 8, paddingTop: 8, gap: 4 }}>
+    <View style={{ borderTopWidth: totalsOnly ? 0 : 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: totalsOnly ? 0 : 8, gap: 4 }}>
       <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
       {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between' }}>
         <Txt variant="body">{c.shopDeliveryFeeLine}</Txt>
@@ -286,7 +287,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       <Section title={isolate(s.merchantName)} />
       {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
       {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
-      <ShopLines order={order} />
+      <Plate><PlateRow style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 }}><ShopLines order={order} /></PlateRow></Plate>
       {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor key={`${order.id}:${apiSessionRevision()}`} order={order} onReload={onReload} />}
       {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
         onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
@@ -294,8 +295,8 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       {order.status === 'completed' && s.merchantRating == null && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{fill(c.shopRateMerchant, { shop: isolate(s.merchantName) })}</Txt>
         <Row style={{ marginTop: 4 }}>{[1, 2, 3, 4, 5].map(n => <Pressable key={n} accessibilityRole="button" accessibilityLabel={aloud(fill(c.shopStars, { n }))}
-          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <Ionicons name="star-outline" size={24} color={palette.olive} /></Pressable>)}</Row>
+          onPress={() => act('rate', `/orders/${order.id}/shop/rate`, { rating: n })} style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="star-outline" size={24} color={palette.forest} /></Pressable>)}</Row>
       </View>}
       {['completed', 'cancelled', 'returned'].includes(order.status) && <Button title={c.shopOrderAgain} variant="soft" icon="refresh" loading={busy === 'again'} onPress={again} />}
       {!change && <ErrorText>{error}</ErrorText>}
@@ -392,7 +393,7 @@ function ShopEditor({ order, onReload }: { order: Order; onReload: () => Promise
     {lines && order.shop!.lines.filter(l => !l.removed).map(l => {
       const name = lineName(l, language);
       return <Row key={l.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 4 }}>
-        <Txt variant="title" style={{ flexGrow: 1, flexBasis: 112, minWidth: 0 }}>{isolate(name)}</Txt>
+        <Txt variant="title" style={{ flex: 1, minWidth: 112 }}>{isolate(name)}</Txt>
         <QtyControl item={l} qtyMilli={draftQty(order, draft, l.id)} name={name} locked={busy} onChange={q => { if (canAct() && draftRef.current.basketRevision === order.shop?.basketRevision) setInput(setDraftQty(order, draftRef.current, l.id, q)); }} />
       </Row>;
     })}

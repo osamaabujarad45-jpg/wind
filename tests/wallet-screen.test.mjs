@@ -46,7 +46,7 @@ function walletScreen(language = 'en') {
     '../format-money': { formatMoney },
     '../model': { aloud, ltr },
     '../parts': { useFormat: () => ({ date: ms => `DATE(${ms})` }) },
-    '../theme': { space: [0, 4, 8, 12, 16, 20, 24, 32, 48] },
+    '../theme': { space: [0, 4, 8, 12, 16, 20, 24, 32, 48], radius: {} }, '../theme-context': { useTheme: () => ({ colors: {}, palette: {}, shadow: {} }) },
     '../ui': {
       Card: 'Card', Empty: 'Empty', Header: 'Header', Loading: 'Loading', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
       useCopy: () => ({
@@ -54,7 +54,7 @@ function walletScreen(language = 'en') {
         row: language === 'ar' ? 'row-reverse' : 'row', align: language === 'ar' ? 'right' : 'left',
       }),
     },
-    '../wind-kit': { MoneyLine: 'MoneyLine', SkeletonList: 'SkeletonList' },
+    '../wind-kit': { MoneyLine: 'MoneyLine', SignPanel: 'SignPanel', SkeletonList: 'SkeletonList' },
   };
   const sandbox = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };
   runInNewContext(ts.transpileModule(read('src/app/wallet.tsx'), {
@@ -119,7 +119,7 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
     './use-once': { useOnce: () => work => work() },
     './entra-auth': { entraConfigured: false, prepareEntraRequest: async () => null, signInWithEntra: async () => null },
     './format-money': { formatMoney },
-    ...themeModules('./'),
+    ...themeModules('./'), './wind-kit': { StopMark: 'StopMark' },
     './ui': {
       ...ui, iconSize: { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? '')),
       confirm: (_text, yes) => yes(), haptic: { error() {}, success() {} },
@@ -143,7 +143,8 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
     },
     walletRow(tree) {
       const node = nodes(tree).find(entry => typeof entry.type === 'function' && entry.type.name === 'WalletRow');
-      return node?.type();
+      const row = node?.type();
+      return row && typeof row.type === 'function' ? { type: row.type.name, props: row.props } : row;
     },
   };
 }
@@ -234,7 +235,7 @@ for (const language of ['ar', 'en']) {
     const screen = account({ language, wallet: { data: jodWallet } });
     const tree = screen.render();
     const row = screen.walletRow(tree);
-    const listRow = first(row, 'ListRow');
+    const listRow = first(row, 'FactRow');
     assert.equal(listRow?.props.icon, 'wallet-outline');
     assert.equal(listRow?.props.label, c.wallet);
     assert.equal(listRow?.props.value, format(jodWallet.availableMajor));
@@ -245,7 +246,7 @@ for (const language of ['ar', 'en']) {
   {
     const screen = account({ language, wallet: { data: emptyWallet } });
     const row = screen.walletRow(screen.render());
-    assert.equal(first(row, 'ListRow')?.props.value, undefined, 'no balance when there are no credits');
+    assert.equal(first(row, 'FactRow')?.props.value, undefined, 'no balance when there are no credits');
   }
 }
 {
@@ -262,7 +263,7 @@ for (const language of ['ar', 'en']) {
   const tree = screen.render();
   assert.equal(first(tree, 'Header')?.props.title, c.account, 'Account still renders');
   const row = screen.walletRow(tree);
-  assert.equal(first(row, 'ListRow')?.props.value, undefined);
+  assert.equal(first(row, 'FactRow')?.props.value, undefined);
   assert.equal(ofType(row, 'Loading').length + ofType(row, 'ErrorText').length, 0, 'the wallet row adds no error UI');
   assert.equal(nodes(tree).some(node => node.type === 'ErrorText' && String(node.props.children).includes('offline')), false,
     'Account shows no wallet error banner');

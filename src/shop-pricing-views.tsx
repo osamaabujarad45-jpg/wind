@@ -5,17 +5,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, isolate, SHOP_DELIVERY_MIN_FARE, shopDeliveryBreakdown, shopDeliveryFeeChips, type Order } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
-import { MoneyLine, SafetyRow } from './wind-kit';
+import { MoneyLine } from './wind-kit';
 
-/** P-CartPrice Safety Sky disclosure: captain may lower delivery down to ₪7 floor, never up without asking. */
+/** P-CartPrice disclosure, said with the other cash terms under the total: captain may lower delivery down to ₪7 floor, never up without asking. */
 export function ShopCartLowerNote({ deliveryFeeAgorot }: { deliveryFeeAgorot: number }) {
   const { c, money } = useCopy();
   if (deliveryFeeAgorot <= SHOP_DELIVERY_MIN_FARE * 100) return null;
-  return <View style={{ marginVertical: 8 }}>
-    <SafetyRow icon="cash-outline">
-      {fill(c.shopCartLowerNote, { floor: money(SHOP_DELIVERY_MIN_FARE) })}
-    </SafetyRow>
-  </View>;
+  return <Txt variant="caption">{fill(c.shopCartLowerNote, { floor: money(SHOP_DELIVERY_MIN_FARE) })}</Txt>;
 }
 
 /** D-ShopFee: captain chooses standard delivery fee or lowers it down to ₪7, seeing live goods vs delivery earnings. */

@@ -135,13 +135,13 @@ export function RouteCheckpoints({ avoids, through }: { avoids: string[]; throug
   const { c, language } = useCopy();
   if (!avoids.length && !through.length) return null;
   const sep = language === 'ar' ? '، ' : ', ';
-  return <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 4 }}>
-    {avoids.length > 0 && <Row gap={8}>
-      <Ionicons name="git-branch-outline" size={16} color={palette.olive} />
-      <Txt variant="caption" style={{ flex: 1, color: palette.olive }}>{fill(c.routeAvoids, { names: avoids.join(sep) })}</Txt>
+  return <View accessibilityLiveRegion="polite" style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+    {avoids.length > 0 && <Row gap={12} style={{ alignItems: 'flex-start' }}>
+      <Ionicons name="git-branch-outline" size={18} color={palette.secondary} style={{ width: 32, textAlign: 'center' }} />
+      <Txt variant="caption" style={{ flex: 1 }}>{fill(c.routeAvoids, { names: avoids.join(sep) })}</Txt>
     </Row>}
-    {through.length > 0 && <Row gap={8}>
-      <Ionicons name="alert-circle-outline" size={16} color={palette.error} />
+    {through.length > 0 && <Row gap={12} style={{ alignItems: 'flex-start' }}>
+      <Ionicons name="alert-circle-outline" size={18} color={palette.error} style={{ width: 32, textAlign: 'center' }} />
       <Txt variant="caption" style={{ flex: 1, color: palette.error }}>{fill(c.routeThrough, { names: through.join(sep) })}</Txt>
     </Row>}
   </View>;

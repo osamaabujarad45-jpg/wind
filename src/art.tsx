@@ -1,4 +1,4 @@
-// Wind's 3D objects: one clay-toy set rendered offline by scripts/art/render.mjs (same light, same angle, transparent ground).
+// Wind's flat objects: one set in two tones, drawn by scripts/art/flat.mjs (one light from the top left, transparent ground).
 // They mark a service line, a kind of shop, an item without its own photo, or a finished moment; they never carry a fact alone,
 // so they are hidden from screen readers and the words beside them stay visible.
 import { Image, type ImageStyle, type StyleProp } from 'react-native';
@@ -73,10 +73,10 @@ export const heroSources = {
 } as const;
 export type HeroName = keyof typeof heroSources;
 
-// Vehicles were rendered facing right; in Arabic the road runs the other way.
+// Vehicles are drawn facing right; in Arabic the road runs the other way.
 const facing = new Set<string>(['car', 'van', 'truck', 'scooter']);
 
-/** A square 3D object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones and pass
+/** A square object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones and pass
  *  `hero` above that. `rtl` turns a vehicle to face the way the page reads. */
 export function Art({ name, size, style, rtl, hero }: { size: number; style?: StyleProp<ImageStyle>; rtl?: boolean } & ({ name: ArtName; hero?: false } | { name: HeroName; hero: true })) {
   return <Image source={hero ? heroSources[name] : artSources[name]} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"

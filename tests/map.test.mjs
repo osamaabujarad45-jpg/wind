@@ -364,7 +364,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   { // A refused cancel changed nothing on screen: the error sat in the body of a closed sheet (A53).
     const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
     const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('footer={focusedPanel ? undefined : accept && dockAccept ?'));
-    assert.ok(header.includes('{codeAtDoor && <View>{codes}</View>}') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
+    assert.ok(header.includes('{codeSoon && <View>{codes}</View>}') && screen.includes('const codeSoon = codeAtDoor && (!etaLeads || !eta || eta[1] <= 10);') && screen.includes('{codeAtDoor && !codeSoon && <Plate>') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
     const code = screen.slice(screen.indexOf('function OrderCode'), screen.indexOf('const useStyles', screen.indexOf('function OrderCode')));
     assert.ok(code.includes('<CodeCells code={digits}') && code.indexOf('<CodeCells code={digits}') < code.indexOf('{hint}</Txt>'), 'the digits precede long instructions');
     assert.ok(screen.includes('footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter>') &&
@@ -387,7 +387,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       assert.ok(book.includes("if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }") && book.includes('setError(c.fixMarked); fixMarked.current = true;'), 'and the fix-marked banner clears with the last marked field'); }
     // A booked-ahead order is neither finding nor active: its closed sheet showed a bare grip (A53, 8 Nov).
     assert.ok(header.includes('{!focusedPanel && !!booked && <Row') && screen.includes("const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor"), 'a closed sheet still says when a booked-ahead order is due');
-    assert.ok(screen.includes('{!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}') && screen.includes("order.status === 'searching' && order.scheduledFor && !booked"),
+    assert.ok(screen.includes('{!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}') && screen.includes("order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup' || order.status === 'searching' && !booked)"),
       'and the open sheet does not say it twice, including the scheduled dispatch window');
     // The header's copy may carry a condition (a locked or paused ride drops the old "ask for the PIN"), never a second place.
     // Any ErrorText whose expression mentions the action error counts, however it is wrapped.
@@ -428,7 +428,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const sceneMap = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
   assert.ok(!androidMap.includes('accessible={!!label}') && sceneMap.includes('label={`${c.routeOnMap}'), 'the route label travels in the page update');
   assert.ok(sceneMap.includes('fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })') && !/[←→]/.test(sceneMap), 'the baseline route is described in words ("A to B"), never a spoken arrow');
-  assert.ok(mapPage.includes('right: calc(var(--inset-right) + 10px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
+  assert.ok(mapPage.includes('#rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
   const appleSource = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
   assert.ok(appleSource.includes('!props.follow && stop') && appleSource.includes('fitBounds([driver, stop])') && appleSource.includes('fitToCoordinates(corners'), 'iOS frames the car with its next stop for anyone not driving');
   assert.ok(mapPage.includes("mapEl.setAttribute('aria-label', update.label)") && mapPage.indexOf('id="recenter"') > mapPage.indexOf('<div id="map"></div>'), 'map.html labels the map; Recenter is outside it');

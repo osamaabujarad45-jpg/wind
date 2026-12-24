@@ -168,7 +168,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
     {groups.map(group => ({ ...group, visible: visibleKeys(group.keys) })).filter(group => group.visible.length > 0).map(group => <AdminLine key={group.title}>
       <Txt variant="h2" header>{c[group.title]}</Txt>
       {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.percentNote}</Txt>}
-      <AdminFields>{group.visible.map(key => <Field key={key} keyboardType="decimal-pad" disabled={busy}
+      <AdminFields>{group.visible.map(key => <Field key={key} inline keyboardType="decimal-pad" disabled={busy}
         label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>

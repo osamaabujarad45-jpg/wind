@@ -177,7 +177,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
 // Dismiss has to run before the step changes: once the search field is unmounted there is nothing left to blur.
 const search = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const pick = search.match(/const pick = (\(place[^\n]*\});/)?.[1]?.replace(": TripPlace", "");
-const mapRow = search.match(/<Button title=\{c\.setOnMap\} icon="pin-outline" onPress=\{(\(\) => \{[^\n]*\})\} \/>/)?.[1];
+const mapRow = search.match(/choice\(c\.setOnMap, <Ionicons [^>]*\/>, (\(\) => \{[^\n]*?\}), field/)?.[1];
 assert.ok(pick && mapRow, 'the two ways out of the search step must be present');
 const order = [];
 const leaving = {
@@ -295,7 +295,7 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
     assert.equal(spoken({ mapReady: false }), c.pin_wait);
     assert.equal(spoken({ locating: true }), c.locating);
     assert.equal(spoken({ pinServed: null }), c.pinOutsideArea);
-    assert.equal(spoken({ mapFailed: true }), title);
+    assert.equal(spoken({ mapFailed: true }), `${title}. ${c.pinUnavailable}`, 'the panel names the step and says why there is no map');
     if (mode === 'gesture') {
       state.onGesture();
       assert.equal(spoken(), c.pin_wait);

@@ -1,7 +1,9 @@
 // One shop's catalogue (DLV-01): its cover, its facts, its sections kept in reach, and every item with a picture. Weighed items say
 // "estimate" and step by 250 g; counted ones by one. Adding from a second shop asks before the cart is cleared (DLV-02).
+import { useTextScale } from '../../use-text-scale';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useApi } from '../../api';
 import { isolate, listSep, type Merchant, type MerchantItem } from '../../model';
@@ -10,13 +12,16 @@ import { useSession } from '../../session';
 import { cartGoods, clearCart, otherShop, qtyOf, setQuantity, setVariantQuantity, useCart } from '../../shop-cart';
 import { priceItemWithVariants, unitRange, type VariantSelection } from '../../shop-variants';
 import { ShopItemSheet } from '../../shop-item-sheet';
-import { ItemPicture, ShopCover, ShopFacts } from '../../shop-pictures';
+import { ShopCartBar } from '../../shop-cart-bar';
+import { ShopSearch } from '../../shop-search';
+import { ItemPicture, OpenSign, ShopCover, ShopFacts } from '../../shop-pictures';
 import { kindOf } from '../../shop-art';
 import type { ShopKind } from '../../shop-kinds';
 import { qtyLabel, QtyControl, todayHours } from '../../shop-ui';
-import { Badge, Button, confirm, Empty, ErrorText, Field, FilterChips, fill, Header, IconButton, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh } from '../../ui';
+import { confirm, Empty, ErrorText, FilterChips, fill, Header, iconSize, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh } from '../../ui';
 import { useTheme } from '../../theme-context';
-import { space } from '../../theme';
+import { radius, sizes, space } from '../../theme';
+import { wrapAbove } from '../../text-scale';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type CatalogueItemRowProps = {
@@ -30,18 +35,22 @@ type CatalogueItemRowProps = {
   unavailableText: string;
   /** How many are in the cart, in words, for an item with options (its lines are edited in the cart). */
   inCart: string;
+  /** The rows of a section share one plate: the ends round it. */
+  first: boolean;
+  last: boolean;
   onChange: (item: MerchantItem, qty: number) => void;
   onOpen: (item: MerchantItem) => void;
 };
 
 const SEARCH_FROM = 12; // a short menu is read, not searched
 
-/** An item: tap it to see it large and choose; the plus on its picture adds a plain one straight away. */
+/** An item: tap it to see it large and choose; the plus beside its price adds a plain one straight away. */
 const CatalogueItemRow = memo(function CatalogueItemRow({
-  item, kind, qty, merchantOpen, name, priceText, addLabel, unavailableText, inCart, onChange, onOpen,
+  item, kind, qty, merchantOpen, name, priceText, addLabel, unavailableText, inCart, first, last, onChange, onOpen,
 }: CatalogueItemRowProps) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const { rtl } = useCopy();
+  const large = useTextScale() > wrapAbove;
   const choices = !!item.variantGroups?.length;
   const onAdd = useCallback(() => choices ? onOpen(item) : onChange(item, 1000), [choices, onOpen, onChange, item]);
   const onQtyChange = useCallback((q: number) => onChange(item, q), [onChange, item]);
@@ -49,31 +58,38 @@ const CatalogueItemRow = memo(function CatalogueItemRow({
   // so sold-out or closed-shop items cannot be added or increased while still allowing decrease and removal.
   // A required choice with nothing left to pick is sold out too.
   const available = item.available !== false && unitRange(item.priceAgorot, item.variantGroups ?? []) !== null;
-  return <View style={{ paddingVertical: space[3], borderTopWidth: 1, borderTopColor: palette.line }}>
-    <Row gap={space[3]} style={{ alignItems: 'flex-start' }}>
-      <Press onPress={() => onOpen(item)} containerStyle={{ flex: 1, minWidth: 0 }} style={{ minHeight: 92, justifyContent: 'center', gap: space[1] }}
-        accessibilityLabel={[name, priceText, available ? '' : unavailableText, inCart].filter(Boolean).join(', ')}>
-        <Txt variant="title" style={{ color: available ? palette.ink : palette.secondary }}>{isolate(name)}</Txt>
-        <Txt variant="label" style={{ fontVariant: ['tabular-nums'], color: palette.secondary }}>{priceText}</Txt>
-        {!available && <Txt variant="caption" style={{ color: palette.warn }}>{unavailableText}</Txt>}
-        {!!inCart && <Txt variant="label" style={{ color: palette.ink, writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{inCart}</Txt>}
-      </Press>
-      <View>
-        <ItemPicture item={item} kind={kind} size={92} faded={!available} />
-        {(choices || qty === 0) && <View style={[styles.add, rtl ? { left: -space[1] } : { right: -space[1] }]}>
-          <IconButton icon="add" tone="card" edge disabled={!merchantOpen || !available} label={addLabel} onPress={onAdd} />
-        </View>}
+  return <View style={[styles.item, { backgroundColor: palette.card }, first ? styles.itemFirst : { borderTopWidth: 1, borderTopColor: palette.hair }, last && styles.itemLast]}>
+    <Row gap={space[3]} style={{ alignItems: 'stretch' }}>
+      {/* The picture opens the item for a finger; the name beside it is the one stop for a reader and a keyboard. */}
+      <Pressable accessible={false} importantForAccessibility="no" aria-hidden tabIndex={-1} onPress={() => onOpen(item)}>
+        <ItemPicture item={item} kind={kind} size={84} faded={!available} />
+      </Pressable>
+      <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between' }}>
+        <Press onPress={() => onOpen(item)} accessibilityLabel={[name, priceText, available ? '' : unavailableText, inCart].filter(Boolean).join(', ')} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }}>
+          <Txt variant="title" style={{ color: available ? palette.ink : palette.secondary }}>{isolate(name)}</Txt>
+          {!available && <Txt variant="caption" style={{ color: palette.warn }}>{unavailableText}</Txt>}
+        </Press>
+        {/* The price and the control share a line, so prices make a column and adding never moves the row. */}
+        <Row style={{ justifyContent: 'space-between', flexWrap: large ? 'wrap' : 'nowrap', rowGap: space[1] }}>
+          <Txt variant="label" style={{ flexShrink: 1, fontVariant: ['tabular-nums'], color: available ? palette.ink : palette.secondary }}>{priceText}</Txt>
+          <Row gap={space[3]} style={{ marginLeft: rtl ? undefined : 'auto', marginRight: rtl ? 'auto' : undefined }}>
+            {!!inCart && <Txt variant="label" style={{ color: palette.forest, writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{inCart}</Txt>}
+            {choices || qty === 0
+              ? <Press accessibilityLabel={addLabel} disabled={!merchantOpen || !available} dim={false} onPress={onAdd}
+                style={[styles.add, { backgroundColor: merchantOpen && available ? colors.actionSoft : palette.muted }]}>
+                <Ionicons name="add" size={iconSize.xl} color={merchantOpen && available ? colors.onActionSoft : palette.faint} />
+              </Press>
+              : <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={merchantOpen && available} onChange={onQtyChange} />}
+          </Row>
+        </Row>
       </View>
     </Row>
-    {!choices && qty > 0 && <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end', marginTop: space[2] }}>
-      <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={merchantOpen && available} onChange={onQtyChange} />
-    </View>}
   </View>;
 });
 
-/** One fact about the shop: its icon and its words. */
 export default function ShopStore() {
   const { palette } = useTheme();
+  const large = useTextScale() > wrapAbove;
   const { id, destinationOrder, item: opened } = useLocalSearchParams<{ id: string; destinationOrder?: string; item?: string }>();
   const { c, err, language, money } = useCopy();
   const { me } = useSession();
@@ -139,7 +155,7 @@ export default function ShopStore() {
     const list: StoreRow[] = allSections.length >= 2 ? [{ type: 'sections', key: 'sections' }] : [];
     for (const { section, items } of groupedSections) {
       list.push({ type: 'section', key: `s:${section}`, section });
-      for (const item of items) list.push({ type: 'item', key: String(item.id), item });
+      items.forEach((item, i) => list.push({ type: 'item', key: String(item.id), item, first: i === 0, last: i === items.length - 1 }));
     }
     return list;
   }, [allSections.length, groupedSections]);
@@ -151,22 +167,22 @@ export default function ShopStore() {
   if (listed && listed !== seen) setSeen(listed);
   const choosing = choosingId === null ? undefined : listed ?? (seen?.id === choosingId ? { ...seen, available: false } : undefined);
   const total = money(cartGoods(mine) / 100);
-  const hours = todayHours(m, c, listSep(language));
-  const footer = mine ? <Button title={c.shopCart} trailing={total} label={fill(c.shopViewCart, { shop: m.name, total })} icon="basket-outline"
-    onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
+  // Open round the clock is the sign's own sentence; it is not said twice.
+  const today = todayHours(m, c, listSep(language)), hours = today === c.shopOpenAllDay ? null : today;
+  const footer = mine ? <ShopCartBar cart={mine} title={c.shopCart} onPress={() => router.push({ pathname: '/shop/cart', params: { destinationOrder } })} /> : undefined;
   const header = <View>
-    <ShopCover merchant={m} height={m.cover ? 196 : 164} style={{ marginTop: -space[2], marginHorizontal: -size.gutter, marginBottom: space[4] }} />
     <Header title={isolate(m.name)} back subtitle={language === 'ar' ? kind.nameAr : kind.nameEn} />
-    <View style={{ gap: space[2], marginBottom: space[4] }}>
-      <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
-        <Badge label={m.open ? c.shopOpen : c.shopClosed} status={m.open ? 'completed' : 'requested'} icon={m.open ? 'checkmark-circle-outline' : 'time-outline'} />
-        {!!hours && <Txt variant="caption" style={{ flexShrink: 1 }}>{hours}</Txt>}
-      </Row>
-      {!m.open && <Txt>{c.shopClosedBody}</Txt>}
+    <ShopCover merchant={m} height={m.cover ? 176 : 124} style={{ marginHorizontal: -size.gutter }} />
+    <View style={[styles.facts, { backgroundColor: palette.card }]}>
       <ShopFacts shop={m} />
+      <Row style={{ flexWrap: large ? 'wrap' : 'nowrap', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] }}>
+        <OpenSign shop={m} />
+        {!!hours && <Txt variant="caption" style={{ flexShrink: 1, fontVariant: ['tabular-nums'] }}>{hours}</Txt>}
+      </Row>
+      {!m.open && <Txt variant="label">{c.shopClosedBody}</Txt>}
     </View>
     {error && <ErrorText>{err(error)}</ErrorText>}
-    {data.items.length >= SEARCH_FROM && <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} icon="search-outline" />}
+    {data.items.length >= SEARCH_FROM && <ShopSearch label={c.merchantSearchItems} value={query} onChangeText={setQuery} />}
   </View>;
   const renderRow = ({ item: entry }: { item: StoreRow }) => {
     // The sections stay under the finger while the list moves; choosing one shows only it.
@@ -183,7 +199,7 @@ export default function ShopStore() {
     const base = item.byWeight ? `${fill(c.shopPerKg, { r: money(lowest / 100) })} ${c.shopEstimateShort}` : money(lowest / 100);
     return <CatalogueItemRow item={item} kind={kind} qty={choices ? 0 : qtyOf(mine, item.id, '')} merchantOpen={m.open} name={name}
       priceText={varies ? fill(c.shopFrom, { r: base }) : base} addLabel={fill(c.shopAddItem, { item: name })} unavailableText={c.shopNowUnavailable}
-      inCart={chosen ? qtyLabel(chosen, item.byWeight, c) : ''} onChange={change} onOpen={openItem} />;
+      inCart={chosen ? qtyLabel(chosen, item.byWeight, c) : ''} first={entry.first} last={entry.last} onChange={change} onOpen={openItem} />;
   };
   return <Screen scroll={false} footer={footer}>
     <FlatList data={rows} keyExtractor={entry => entry.key} renderItem={renderRow} extraData={`${language}:${activeSection}:${m.open}:${total}:${JSON.stringify(mine?.lines.map(line => [line.itemId, line.qtyMilli]) ?? [])}`}
@@ -200,8 +216,14 @@ export default function ShopStore() {
   </Screen>;
 }
 
-type StoreRow = { type: 'sections'; key: string } | { type: 'section'; key: string; section: string } | { type: 'item'; key: string; item: MerchantItem };
+type StoreRow = { type: 'sections'; key: string } | { type: 'section'; key: string; section: string } | { type: 'item'; key: string; item: MerchantItem; first: boolean; last: boolean };
 /** The sections row is the first after the list's header; the header counts as 0. */
 const stickySections = [1];
 
-const styles = StyleSheet.create({ add: { position: 'absolute', bottom: -space[1] } });
+const styles = StyleSheet.create({
+  facts: { marginHorizontal: -size.gutter, paddingHorizontal: size.gutter, paddingVertical: space[3], gap: space[2], marginBottom: space[4] },
+  item: { padding: space[3] },
+  itemFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  itemLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  add: { width: sizes.control, height: sizes.touchMin, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+});

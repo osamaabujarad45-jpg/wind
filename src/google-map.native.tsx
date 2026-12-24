@@ -103,7 +103,7 @@ export default function RouteMap(props: RouteMapProps) {
     {/* Lines follow roads only (provider geometry); never a straight pickup→dropoff line. */}
     {props.road && <Polyline coordinates={props.road.map(([longitude, latitude]) => ({ latitude, longitude }))} strokeColor={onMap.forest} strokeWidth={4} />}
     <Marker coordinate={pickup} title={pickupTitle} pinColor={onMap.olive} />
-    <Marker coordinate={dropoff} title={dropoffTitle} pinColor={onMap.clay} />
+    <Marker coordinate={dropoff} title={dropoffTitle} pinColor={onMap.forest} />
     {(props.closed ?? []).map(p => <Marker key={`${p.latitude},${p.longitude}`} coordinate={p} anchor={{ x: 0.5, y: 0.5 }}>
       <Ionicons name="remove-circle" size={24} color={onMap.error} />
     </Marker>)}
@@ -167,7 +167,7 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
         pendingCenter.current = null; reported.current = { latitude: r.latitude, longitude: r.longitude }; callbacks.current.onChange(reported.current);
       }} />
     <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: '50%', marginLeft: -22, marginTop: -42 }}>
-      <Ionicons name="location-sharp" size={44} color={palette.clay} />
+      <Ionicons name="location-sharp" size={44} color={palette.forest} />
     </View>
   </View></View>;
 }

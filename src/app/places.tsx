@@ -102,8 +102,8 @@ export default function SavedPlaces() {
   if (me && me.user.role !== 'customer') return <Redirect href="/" />;
   return <Screen onRefresh={reload}>
     <Header title={c.savedPlaces} back />
-    <ErrorText>{failure || (error && err(error))}</ErrorText>
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : editing && draft ? <>
+    <ErrorText>{failure || (data && error && err(error))}</ErrorText>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : editing && draft ? <>
       <Txt variant="h2" style={{ marginBottom: space[3] }}>{editing.label === 'other' ? isolate(editing.note) : c[`place_${editing.label}`]}</Txt>
       <Choices label={c.savedPlaces} value={draft.label} disabled={!!busy}
         items={(['home', 'work', 'other'] as const).map(label => ({ key: label, label: c[`place_${label}`] }))}

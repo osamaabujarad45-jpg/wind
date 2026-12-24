@@ -17,8 +17,10 @@ import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
 import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
-import { Badge, Button, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
-import { space } from '../../theme';
+import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { radius, space } from '../../theme';
+import { LightFilter } from '../../light-filter';
+import { Plate, PlateRow } from '../../order-plates';
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
 
@@ -70,7 +72,7 @@ export default function MerchantHome() {
   useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, serverNow())).map(order => order.id), arrived =>
     localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
-  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} /> : <SkeletonList rows={4} />}</Screen>;
+  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} error={mine.error} /> : <SkeletonList rows={4} />}</Screen>;
   if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
@@ -98,26 +100,33 @@ export default function MerchantHome() {
     : undefined;
   return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])} footer={footer}>
     <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
-    <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: space[3] }}>
-      <Txt variant="title" style={{ flexShrink: 1 }}>{isolate(merchant.name)}</Txt>
-      <Txt variant="caption" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
-    </Row>
     {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
-    {merchant.status === 'active' && <MerchantBusy merchant={merchant} reload={mine.reload} />}
+    {/* An order that waits for an answer comes before everything, on its own sign with its clock. */}
+    {shown.filter(order => fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} lead />)}
+    <Plate>
+      <PlateRow pad><Row gap={space[3]}>
+        <Txt variant="title" style={{ flex: 1 }}>{isolate(merchant.name)}</Txt>
+        <Row gap={space[2]}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: merchant.status === 'active' && !merchant.pausedNew ? palette.olive : palette.field }} />
+          <Txt variant="label" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
+        </Row>
+      </Row></PlateRow>
+      {merchant.status === 'active' && <PlateRow style={{ paddingHorizontal: space[4] }}><MerchantBusy merchant={merchant} reload={mine.reload} /></PlateRow>}
+    </Plate>
     {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{open.length}</Txt>
     </Row>}
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
-    {inbox.data && <FilterChips label={c.merchantInbox} value={filter} onChange={setFilter}
+    {inbox.data && <LightFilter label={c.merchantInbox} value={filter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
     {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} /> : <SkeletonList rows={4} />)
       : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
-      : shown.map(order => <InboxRow key={order.id} order={order} />)}
+      : shown.some(order => !fresh.includes(order)) && <Plate style={{ marginTop: space[1] }}>{shown.filter(order => !fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} />)}</Plate>}
     {!shopProfile && <>
-      <View style={{ borderTopWidth: 1, borderTopColor: palette.line, marginTop: space[4], marginBottom: space[5] }}>
-        <ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} />
-        <MerchantControls merchant={merchant} reload={mine.reload} />
-      </View>
+      <Plate style={{ marginTop: space[4], marginBottom: space[5] }}>
+        <PlateRow style={{ paddingHorizontal: space[4] }}><ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} /></PlateRow>
+        <PlateRow pad><MerchantControls merchant={merchant} reload={mine.reload} /></PlateRow>
+      </Plate>
       <MerchantHours merchant={merchant} reload={mine.reload} />
       <MerchantDaysOff merchant={merchant} reload={mine.reload} />
       <MerchantPrep merchant={merchant} reload={mine.reload} />
@@ -128,24 +137,23 @@ export default function MerchantHome() {
 
 /** The last orders saved on this phone while the connection is down: what is on the counter, and the code a captain will ask for. */
 function SavedOrders({ rows, onRetry }: { rows: MerchantSnapshot['orders']; onRetry: () => void }) {
-  const { palette } = useTheme();
   const { c, money } = useCopy();
   return <View>
     <Txt variant="label" style={{ marginBottom: space[2] }}>{c.merchantOffline}</Txt>
-    {rows.map(row => <View key={row.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[3], gap: space[1] }}>
+    <Plate>{rows.map(row => <PlateRow key={row.id} pad style={{ gap: space[1] }}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{ltr(`W-${String(row.id).padStart(5, '0')}`)}</Txt>
         <Txt variant="label">{c[`merchantFilter_${row.bucket}`]}</Txt>
       </Row>
       <Txt variant="caption">{fill(c.merchantLines, { n: row.lines, r: money(row.goodsAgorot / 100) })}</Txt>
       {!!row.pickupCode && <Txt variant="label">{`${c.shopPickupCode}: ${ltr(row.pickupCode)}`}</Txt>}
-    </View>)}
+    </PlateRow>)}</Plate>
     <Button title={c.retry} variant="ghost" icon="refresh-outline" onPress={onRetry} />
   </View>;
 }
 
-function InboxRow({ order }: { order: Order }) {
-  const { palette } = useTheme();
+function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
+  const { colors, palette, shadow } = useTheme();
   const { c, money } = useCopy();
   const s = order.shop!;
   const acceptDeadline = shopAcceptDeadline(order);
@@ -157,10 +165,20 @@ function InboxRow({ order }: { order: Order }) {
   const code = ltr(`W-${String(order.id).padStart(5, '0')}`);
   const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
   const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
-  return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={[code, step, lines, deadline].filter(Boolean).join(', ')}
-    style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[3], gap: space[1] }}>
+  const label = [code, step, lines, deadline].filter(Boolean).join(', ');
+  if (lead) return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label} focusColor={colors.onSign} containerStyle={{ marginBottom: space[3] }}
+    style={[{ backgroundColor: colors.sign, borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[3] }, shadow]}>
+    <Row gap={space[3]}>
+      <Txt variant="h2" style={{ flex: 1, color: colors.onSign }}>{step}</Txt>
+      <Txt variant="label" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{code}</Txt>
+    </Row>
+    <Txt variant="label" style={{ color: colors.onSign, fontVariant: ['tabular-nums'] }}>{lines}</Txt>
+    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
+  </Press>;
+  return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label}
+    style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1] }}>
     <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-      <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{code}</Txt>
+      <Txt variant="title" style={{ flexGrow: 1, flexShrink: 0, fontVariant: ['tabular-nums'] }}>{code}</Txt>
       {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
     </Row>
     <Txt variant="caption">{lines}</Txt>

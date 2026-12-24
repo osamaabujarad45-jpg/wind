@@ -12,11 +12,15 @@ import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
 import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, ShopSwap, useCountdown } from '../../../shop-ui';
-import { BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
+import { Badge, BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
-import { SkeletonCard, SkeletonList } from '../../../wind-kit';
+import { space } from '../../../theme';
+import { Plate, PlateRow } from '../../../order-plates';
+import { SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
 import { MAX_BATCH_CHANGES, priceItemWithVariants, unitRange, type VariantSelection } from '../../../shop-variants';
 import { ShopItemSheet } from '../../../shop-item-sheet';
+
+const plateBody = { paddingHorizontal: space[4], paddingBottom: space[3] };
 
 export default function MerchantOrder() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -26,7 +30,7 @@ export default function MerchantOrder() {
 }
 
 function MerchantOrderDetail({ id }: { id: string }) {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { c, language, money, rtl, err } = useCopy();
   const { time } = useFormat();
   const { data: order, error, reload, setData } = useApi<Order>(`/orders/${Number(id)}`, 10_000);
@@ -63,7 +67,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const inFlightFor = useRef<string | null>(null);
   const acceptDeadline = shopAcceptDeadline(order);
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
-  if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
+  if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
   const s = order.shop;
   const live = s.lines.filter(l => !l.removed);
   const liveIds = new Set(live.map(l => l.id));
@@ -137,9 +141,109 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
     : `${g} ${c.merchantGramsUnit}`;
+  const code4 = s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
+    : s.returnCode && !order.driverTrackingEnded ? { label: c.merchantReturnCode, digits: s.returnCode } : null;
+  // The code is what the counter needs now, so it is the sign: read across the counter, digit by digit.
+  const codeSign = code4 && <SignPanel style={{ marginBottom: space[4], gap: 0 }}>
+    <Txt variant="label" style={{ color: colors.onSignSoft }}>{code4.label}</Txt>
+    <Txt variant="display" selectable center accessibilityLabel={fill(c.merchantCodeSpoken, { code: code4.digits.split('').join(' ') })}
+      style={{ color: colors.onSign, fontSize: 44, lineHeight: 75, writingDirection: 'ltr', letterSpacing: 12, fontVariant: ['tabular-nums'] }}>{code4.digits}</Txt>
+  </SignPanel>;
+  // Before the shop answers, what was asked for stands right under the clock; a long list goes under the answer, so Accept stays near the clock.
+  const itemsLead = requestOpen && live.length <= 6;
+  const items = <View style={{ marginBottom: space[5] }}>
+    {!itemsLead && <Section title={c.shopItems} />}
+    {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
+      <Txt variant="label">{c.merchantQuestion}</Txt>
+      {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 180 }}>
+          <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
+        </View>
+        <Button title={c.merchantRemoveQuestion} label={`${c.merchantRemoveQuestion}: ${name(line)}`} size="sm" variant="ghost" disabled={!!busy}
+          onPress={() => setBatchDraft(prev => { const next = { ...prev }; delete next[line.id]; return next; })} />
+      </Row>)}
+      <Button title={c.merchantSendQuestion} size="sm" icon="send-outline" loading={busy === 'batch'} disabled={!!busy || batchBody.length !== draftItems.length}
+        onPress={() => act('batch', `/merchant/orders/${order.id}/changes/batch`, { changes: batchBody })} />
+      <ErrorText>{lineFailure('batch')}</ErrorText>
+    </Card>}
+    <Plate>{live.map(l => {
+      const weight = editing === l.id && l.byWeight ? assessWeight(grams, l.qtyMilli, l.unitAgorot) : null;
+      const orderedHint = weight ? fill(c.merchantWeightOrdered, { qty: weightDisplay(l.qtyMilli), p: money(l.estimateAgorot / 100) }) : '';
+      const actualText = weight?.state === 'valid'
+        ? fill(weight.outlier ? c.merchantWeightOutlier : c.merchantWeightActual, { qty: weightDisplay(weight.grams), p: money(weight.priceAgorot / 100) })
+        : '';
+      return <PlateRow key={l.id} pad>
+      <Row gap={space[3]} style={{ justifyContent: 'space-between' }}>
+        <Txt variant="title" style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}</Txt>
+        <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
+      </Row>
+      {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
+        <Button title={c.merchantEditLine} size="sm" variant="soft" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
+      </View>}
+      {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
+        {/* The customer's own rule for a missing item. Beside the item it read as an order to the shop. */}
+        <Txt variant="label">{`${c.shopIfMissing}: ${c[`shopPolicy_${l.policy}`]}`}</Txt>
+        {weight && <>
+          <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams}
+            onChangeText={setGrams}
+            placeholder={String(l.qtyMilli)} hint={orderedHint}
+            error={weight.state === 'invalid' ? c.merchantWeightRange : undefined} keyboardType="number-pad" disabled={!!busy} />
+          {weight.state === 'valid' && <View accessibilityLiveRegion="polite">
+            <Txt variant="caption" style={weight.outlier ? { color: palette.warn } : undefined}>{actualText}</Txt>
+          </View>}
+          <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={weight.state !== 'valid' || !!busy} loading={busy === `w${l.id}`}
+            onPress={() => {
+              if (weight.state !== 'valid') return;
+              const run = () => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: weight.grams });
+              const ending = ends(l, weight.priceAgorot);
+              if (weight.outlier || ending) confirm(ending ? `${actualText}\n${c.shopConsentCancels}` : actualText, run, c.merchantSaveWeight, c.cancel, ending);
+              else void run();
+            }} />
+          <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
+        </>}
+        {l.policy !== 'remove' && <>
+          <Txt variant="label" style={{ marginTop: 6 }}>{c.merchantSubstitute}</Txt>
+          <Choices label={c.merchantSubstitute} value={substitute} onChange={key => {
+            const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(key));
+            setSubstitute(key); setSubstituteVariants([]);
+            if (chosen) {
+              const qty = quantityFor(l, chosen);
+              setSubstituteQty(qty);
+              if (chosen.variantGroups?.length) setSubstituteSheet(chosen);
+            }
+          }} disabled={!!busy}
+            items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId && unitRange(i.priceAgorot, i.variantGroups ?? []) !== null).map(i => ({ key: String(i.id), label: `${isolate(name(i))} ${money(i.priceAgorot / 100)}` }))} />
+          {!!selectedReplacement?.variantGroups?.length && selectedPriced?.ok && <Txt variant="caption">{fill(c.merchantChosenPrice, { p: money(lineAgorot(selectedPriced.unitAgorot, substituteQty) / 100) })}</Txt>}
+          {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" disabled={!!busy} onPress={catalogue.reload} /></>}
+          <Button title={l.policy === 'ask_first' && batchMode ? c.merchantAddQuestion : l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline"
+            disabled={!substitute || !selectedPriced?.ok || !!busy || (batchMode && l.policy === 'ask_first' && draftItems.length >= MAX_BATCH_CHANGES && !batchDraft[l.id])} loading={busy === `s${l.id}`}
+            onPress={() => {
+              const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
+              if (!chosen?.available || !selectedPriced?.ok) return;
+              const qtyMilli = substituteQty;
+              if (l.policy === 'ask_first' && batchMode) {
+                setBatchDraft(prev => ({ ...prev, [l.id]: { itemId: chosen.id, qtyMilli, variants: substituteVariants } }));
+                setEditing(null); setSubstitute(''); setSubstituteVariants([]); setFailure(null);
+                return;
+              }
+              const expectedAgorot = lineAgorot(selectedPriced.unitAgorot, qtyMilli);
+              const run = () => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, expectedAgorot, ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
+              if (l.policy !== 'ask_first' && ends(l, expectedAgorot)) confirm(c.shopConsentCancels, run, c.merchantSubstituteSave, c.cancel);
+              else void run();
+            }} />
+          <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
+        </>}
+        <Button title={c.merchantRemoveLine} size="sm" variant="danger" disabled={!!busy} loading={busy === `r${l.id}`}
+          onPress={() => confirm([fill(c.merchantRemoveConfirm, { item: name(l) }), ...(ends(l, 0) ? [c.shopConsentCancels] : [])].join('\n'), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
+        <ErrorText>{lineFailure(`r${l.id}`)}</ErrorText>
+        <Button title={c.cancel} size="sm" variant="ghost" disabled={!!busy} onPress={() => { setEditing(null); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteSheet(null); setFailure(null); }} />
+      </View>}
+    </PlateRow>; })}</Plate>
+  </View>;
   return <Screen onRefresh={reload} footer={footer && <BoundedFooter><ErrorText>{actionError}</ErrorText>{footer}</BoundedFooter>}>
     <Header title={ltr(code)} back />
-    <Txt variant="label" style={{ marginBottom: 12 }}>{step}</Txt>
+    {!requestOpen && <Row style={{ marginBottom: space[4] }}><Badge label={step} status={order.status} /></Row>}
+    {codeSign}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
     {!footer && !requested && s.state !== 'preparing' && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>
@@ -148,34 +252,36 @@ function MerchantOrderDetail({ id }: { id: string }) {
         ? fill(s.office.closed.action === 'collected' ? c.officeShopCollectedAt : c[`officeClosed_${s.office.closed.action}`], { t: time(s.office.closed.at) })
         : fill(c.officeUntil, { t: time(s.office.until) })}</Txt>
     </Card>}
-    {(requested || requestFailure) && <View style={{ marginBottom: 20, gap: 8 }}>
+    {(requested || requestFailure) && <View style={{ marginBottom: space[5], gap: space[3] }}>
       {requested && !requestOpen && <Txt>{c.shopAcceptExpired}</Txt>}
-      {requestOpen &&
-        <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <View style={{ flexGrow: 1, flexBasis: 136 }}>
-            <Txt variant="caption">{c.merchantAcceptLeft}</Txt>
-            <Txt variant="display">{ltr(clock.text)}</Txt>
-          </View>
-          {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="outline" loading={busy === 'extend'} disabled={!!busy}
+      {requestOpen && <SignPanel style={{ gap: space[1], paddingVertical: space[3] }}>
+        <Txt variant="label" style={{ color: colors.onSignSoft }}>{`${step} · ${c.merchantAcceptLeft}`}</Txt>
+        <Row gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Txt variant="display" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
+          {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="soft" size="sm" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
-        </Row>}
+        </Row>
+        <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c.merchantAcceptTimeout}</Txt>
+      </SignPanel>}
       {requestFailure?.action === 'extend' && <ErrorText>{requestFailure.message}</ErrorText>}
-      {requestOpen && <>
-        <Txt variant="caption">{c.merchantAcceptTimeout}</Txt>
-        {!acceptable && <Reason>{c.err_shop_paused}</Reason>}
-        <Row style={{ marginTop: 8, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          <Txt variant="label" style={{ flexShrink: 1 }}>{c.merchantPrepMinutes}</Txt>
+      {itemsLead && items}
+      {requestOpen && !acceptable && <Reason>{c.err_shop_paused}</Reason>}
+      <Plate style={{ marginBottom: 0 }}>
+      {requestOpen && <PlateRow pad>
+        <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <Txt variant="title" style={{ flexShrink: 1 }}>{c.merchantPrepMinutes}</Txt>
           <Stepper value={prep} min={1} max={180} step={5} label={c.merchantPrepMinutes} onChange={setPrep} disabled={!!busy} />
         </Row>
-      </>}
+      </PlateRow>}
       {/* Accept stays in reach of the countdown (A11Y-08) and still follows the amount it confirms: while a request is shown the
           basket totals sit here, above it, instead of after the items. */}
-      <ShopLines order={order} totalsOnly />
+      <PlateRow style={plateBody}><ShopLines order={order} totalsOnly /></PlateRow>
+      </Plate>
       {requestOpen && acceptable && <Button title={c.merchantAccept} icon="checkmark" loading={busy === 'accept'} disabled={!!busy}
         onPress={() => act('accept', `/merchant/orders/${order.id}/accept`, shop || prepChoice !== null ? { prepMinutes: prep } : {})} />}
       {/* Outside the open request: a refusal that lands as the clock runs out stays readable. */}
       {requestFailure?.action === 'accept' && <ErrorText>{requestFailure.message}</ErrorText>}
-      {(requestOpen || requestFailure?.action === 'reject') && <View style={{ borderTopWidth: 1, borderTopColor: palette.line }}>
+      {(requestOpen || requestFailure?.action === 'reject') && <View>
         {requestOpen && <>
           <ListRow icon="close-outline" label={rejectOpen ? c.merchantRejectWhy : c.merchantReject} expanded={rejectOpen} disabled={!!busy} onPress={() => setRejectOpen(!rejectOpen)} />
           {rejectOpen && <View style={{ gap: 8 }}>
@@ -189,100 +295,12 @@ function MerchantOrderDetail({ id }: { id: string }) {
       </View>}
     </View>}
     {s.handoverException && s.state === 'preparing' && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
-    <View style={{ marginBottom: 20 }}>
-      <Section title={c.shopItems} />
-      {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
-        <Txt variant="label">{c.merchantQuestion}</Txt>
-        {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
-          <View style={{ flexShrink: 1, flexGrow: 1, flexBasis: 180, minWidth: 0 }}>
-            <ShopSwap from={name(line)} to={ready?.label ?? c.shopNowUnavailable} fromAgorot={line.finalAgorot ?? line.estimateAgorot} toAgorot={ready?.toAgorot} />
-          </View>
-          <Button title={c.merchantRemoveQuestion} label={`${c.merchantRemoveQuestion}: ${name(line)}`} size="sm" variant="ghost" disabled={!!busy}
-            onPress={() => setBatchDraft(prev => { const next = { ...prev }; delete next[line.id]; return next; })} />
-        </Row>)}
-        <Button title={c.merchantSendQuestion} size="sm" icon="send-outline" loading={busy === 'batch'} disabled={!!busy || batchBody.length !== draftItems.length}
-          onPress={() => act('batch', `/merchant/orders/${order.id}/changes/batch`, { changes: batchBody })} />
-        <ErrorText>{lineFailure('batch')}</ErrorText>
-      </Card>}
-      {live.map(l => {
-        const weight = editing === l.id && l.byWeight ? assessWeight(grams, l.qtyMilli, l.unitAgorot) : null;
-        const orderedHint = weight ? fill(c.merchantWeightOrdered, { qty: weightDisplay(l.qtyMilli), p: money(l.estimateAgorot / 100) }) : '';
-        const actualText = weight?.state === 'valid'
-          ? fill(weight.outlier ? c.merchantWeightOutlier : c.merchantWeightActual, { qty: weightDisplay(weight.grams), p: money(weight.priceAgorot / 100) })
-          : '';
-        return <View key={l.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 8 }}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <Txt style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}</Txt>
-          <Txt style={{ writingDirection: 'ltr' }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
-        </Row>
-        {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: 'flex-start' }}>
-          <Button title={c.merchantEditLine} variant="ghost" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
-        </View>}
-        {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
-          {/* The customer's own rule for a missing item. Beside the item it read as an order to the shop. */}
-          <Txt variant="label">{`${c.shopIfMissing}: ${c[`shopPolicy_${l.policy}`]}`}</Txt>
-          {weight && <>
-            <Field label={fill(c.merchantActualWeight, { item: name(l) })} value={grams}
-              onChangeText={setGrams}
-              placeholder={String(l.qtyMilli)} hint={orderedHint}
-              error={weight.state === 'invalid' ? c.merchantWeightRange : undefined} keyboardType="number-pad" disabled={!!busy} />
-            {weight.state === 'valid' && <View accessibilityLiveRegion="polite">
-              <Txt variant="caption" style={weight.outlier ? { color: palette.warn } : undefined}>{actualText}</Txt>
-            </View>}
-            <Button title={c.merchantSaveWeight} size="sm" variant="outline" disabled={weight.state !== 'valid' || !!busy} loading={busy === `w${l.id}`}
-              onPress={() => {
-                if (weight.state !== 'valid') return;
-                const run = () => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: weight.grams });
-                const ending = ends(l, weight.priceAgorot);
-                if (weight.outlier || ending) confirm(ending ? `${actualText}\n${c.shopConsentCancels}` : actualText, run, c.merchantSaveWeight, c.cancel, ending);
-                else void run();
-              }} />
-            <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
-          </>}
-          {l.policy !== 'remove' && <>
-            <Txt variant="label" style={{ marginTop: 6 }}>{c.merchantSubstitute}</Txt>
-            <Choices label={c.merchantSubstitute} value={substitute} onChange={key => {
-              const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(key));
-              setSubstitute(key); setSubstituteVariants([]);
-              if (chosen) {
-                const qty = quantityFor(l, chosen);
-                setSubstituteQty(qty);
-                if (chosen.variantGroups?.length) setSubstituteSheet(chosen);
-              }
-            }} disabled={!!busy}
-              items={(catalogue.data?.items ?? []).filter(i => i.available && i.id !== l.itemId && unitRange(i.priceAgorot, i.variantGroups ?? []) !== null).map(i => ({ key: String(i.id), label: `${isolate(name(i))} ${money(i.priceAgorot / 100)}` }))} />
-            {!!selectedReplacement?.variantGroups?.length && selectedPriced?.ok && <Txt variant="caption">{fill(c.merchantChosenPrice, { p: money(lineAgorot(selectedPriced.unitAgorot, substituteQty) / 100) })}</Txt>}
-            {!!catalogue.error && <><ErrorText>{err(catalogue.error)}</ErrorText><Button title={c.retry} variant="ghost" disabled={!!busy} onPress={catalogue.reload} /></>}
-            <Button title={l.policy === 'ask_first' && batchMode ? c.merchantAddQuestion : l.policy === 'ask_first' ? c.merchantAskCustomer : c.merchantSubstituteSave} size="sm" variant="outline"
-              disabled={!substitute || !selectedPriced?.ok || !!busy || (batchMode && l.policy === 'ask_first' && draftItems.length >= MAX_BATCH_CHANGES && !batchDraft[l.id])} loading={busy === `s${l.id}`}
-              onPress={() => {
-                const chosen = (catalogue.data?.items ?? []).find(i => i.id === Number(substitute));
-                if (!chosen?.available || !selectedPriced?.ok) return;
-                const qtyMilli = substituteQty;
-                if (l.policy === 'ask_first' && batchMode) {
-                  setBatchDraft(prev => ({ ...prev, [l.id]: { itemId: chosen.id, qtyMilli, variants: substituteVariants } }));
-                  setEditing(null); setSubstitute(''); setSubstituteVariants([]); setFailure(null);
-                  return;
-                }
-                const expectedAgorot = lineAgorot(selectedPriced.unitAgorot, qtyMilli);
-                const run = () => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, expectedAgorot, ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
-                if (l.policy !== 'ask_first' && ends(l, expectedAgorot)) confirm(c.shopConsentCancels, run, c.merchantSubstituteSave, c.cancel);
-                else void run();
-              }} />
-            <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
-          </>}
-          <Button title={c.merchantRemoveLine} size="sm" variant="danger" disabled={!!busy} loading={busy === `r${l.id}`}
-            onPress={() => confirm([fill(c.merchantRemoveConfirm, { item: name(l) }), ...(ends(l, 0) ? [c.shopConsentCancels] : [])].join('\n'), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
-          <ErrorText>{lineFailure(`r${l.id}`)}</ErrorText>
-          <Button title={c.cancel} size="sm" variant="ghost" disabled={!!busy} onPress={() => { setEditing(null); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteSheet(null); setFailure(null); }} />
-        </View>}
-      </View>; })}
-    </View>
+    {!itemsLead && items}
     {substituteSheet && <ShopItemSheet item={substituteSheet} canAdd={!busy} action={c.merchantChoose} initialQtyMilli={substituteQty}
       onAdd={(variants, qty) => { setSubstituteVariants(variants); setSubstituteQty(qty); setSubstituteSheet(null); }} onClose={() => setSubstituteSheet(null)} />}
-    {s.state === 'preparing' && <View style={{ marginBottom: 20 }}>
+    {s.state === 'preparing' && <View style={{ marginBottom: space[5] }}>
       <Section title={c.merchantPacking} />
-      <Txt variant="caption">{c.merchantPackingHint}</Txt>
+      <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.merchantPackingHint}</Txt>
       {cleanPacking.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'} disabled={!!busy}
           onChange={k => setPacking(cleanPacking.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}
@@ -300,15 +318,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
           onPress={() => act('ready', `/merchant/orders/${order.id}/ready`, { packages: cleanPacking })} />
       </View>
     </View>}
-    {!(requested || requestFailure) && <View style={{ marginBottom: 16 }}><ShopLines order={order} totalsOnly /></View>}
-    {s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') && <Card tone="olive">
-      <Txt variant="label">{c.merchantShowCode}</Txt>
-      <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.pickupCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.pickupCode}</Txt>
-    </Card>}
-    {s.returnCode && !order.driverTrackingEnded && <Card tone="muted">
-      <Txt variant="label">{c.merchantReturnCode}</Txt>
-      <Txt variant="h1" selectable accessibilityLabel={fill(c.merchantCodeSpoken, { code: s.returnCode.split('').join(' ') })} style={{ writingDirection: 'ltr', letterSpacing: 8, textAlign: 'center' }}>{s.returnCode}</Txt>
-    </Card>}
+    {!(requested || requestFailure) && <Plate><PlateRow style={plateBody}><ShopLines order={order} totalsOnly /></PlateRow></Plate>}
     {['completed', 'returned'].includes(order.status) && s.customerRatingByMerchant == null && <RateCustomer order={order} onDone={setData} />}
   </Screen>;
 }
