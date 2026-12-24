@@ -21,11 +21,16 @@ type Deps = {
 };
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
+/** Every count of tries at one account, from every address. The addresses it remembers stay. */
+export async function clearLoginTries(run: Deps['run'], account: string) {
+  const key = `login:${sha(account)}`;
+  await run('DELETE FROM request_limits WHERE key = ? OR key LIKE ?', key, `${key}:%`); // hashes hold no wildcard
+}
+
 export function loginLimits({ one, run, limit }: Deps) {
   const everyone = (account: string) => `login:${sha(account)}`;
   const pair = (account: string, address: string) => `${everyone(account)}:${sha(address)}`;
   const known = (account: string, address: string) => `login-known:${sha(account)}:${sha(address)}`;
-  const drop = (prefix: string) => run('DELETE FROM request_limits WHERE key = ? OR key LIKE ?', prefix, `${prefix}:%`); // hashes hold no wildcard
   return {
     /** Count one try. The address goes first: its refused tries never fill the account's ceiling. */
     async attempt(account: string, address: string) {
@@ -41,10 +46,10 @@ export function loginLimits({ one, run, limit }: Deps) {
     },
     /** A new password was set by its owner or by support: nobody waits out an earlier lock. */
     async clear(...accounts: (string | null | undefined)[]) {
-      for (const account of accounts) if (account) await drop(everyone(account));
+      for (const account of accounts) if (account) await clearLoginTries(run, account);
     },
     async forget(...accounts: (string | null | undefined)[]) {
-      for (const account of accounts) if (account) { await drop(everyone(account)); await drop(`login-known:${sha(account)}`); }
+      for (const account of accounts) if (account) { await clearLoginTries(run, account); await run('DELETE FROM request_limits WHERE key LIKE ?', `login-known:${sha(account)}:%`); }
     },
   };
 }

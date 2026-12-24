@@ -4497,8 +4497,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
  *  The fee saved by the first accept stands, even if the resend names another. */
 const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
   && order.driverId === driverId && activeStatuses.includes(order.status);
-/** The same for an offer: the customer may take it before the captain hears that it arrived. */
-const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && activeStatuses.includes(order.status);
+/** The same for an offer: the customer may take it before the captain hears that it arrived. Once the job has moved on, a price is refused. */
+const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && order.status === 'assigned';
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
