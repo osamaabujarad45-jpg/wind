@@ -400,7 +400,7 @@ test('the routes: Welcome finishes onboarding, /tour goes back, and Help links t
   assert.match(book, /\{!mapFailed && <View style=\{\[styles\.pinSlot,[^\n]*\n\s*\{mapReady && !locating && !creditsOpen && !locationError && !shortLandscape && pinScale <= 1\.3 && <PinDragCoach moving=\{pinMoving\} \/>\}/,
     'PinDragCoach shares the fixed row under the address and yields while locating, reporting an error, in short landscape, or at large text');
   const driver = read('../src/app/driver/index.tsx');
-  assert.match(driver, /\{profile\?\.captainOnline && !assigned && <CaptainOnlineGuide \/>\}/);
+  assert.match(driver, /\{profile\?\.captainOnline && !assigned && !selected && <CaptainOnlineGuide \/>\}/);
   // MapSheet scrim (layers.mapOverlay = 1) stays behind floating top bars (layers.topBar = 4) and below the sheet container (layers.sheet = 5).
   assert.ok(layers.mapOverlay < layers.topBar && layers.topBar < layers.sheet, 'layers stacking order preserves scrim < topBar < sheet');
   const sheetSrc = read('../src/map-sheet.tsx');

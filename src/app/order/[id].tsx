@@ -54,6 +54,8 @@ import {
 } from '../../ui';
 import { DoneArt } from '../../art-scene';
 import { layers, motion, radius, sheet, space } from '../../theme';
+import { wrapAbove } from '../../text-scale';
+import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, ControlStrip, JourneyRail, Note, PersonRow, SignPanel, SkeletonCard, SkeletonList, StopMark } from '../../wind-kit';
 
@@ -84,6 +86,7 @@ export default function OrderScreen() {
 
 function OrderDetail({ me }: { me: Me | null }) {
   const { palette, colors, stateLook } = useTheme();
+  const largeText = useTextScale() > wrapAbove;
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
@@ -1148,15 +1151,17 @@ function OrderDetail({ me }: { me: Me | null }) {
       fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
-      {maneuver ? <View accessibilityLiveRegion="polite" style={[styles.nav, { flexDirection: row }]}>
+      {maneuver ? <View accessibilityLiveRegion="polite" style={[styles.nav, { flexDirection: row, flexWrap: 'wrap' }]}>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        <Ionicons name={maneuverIcon(maneuver.step)} size={34} color={palette.lime} />
+        <Ionicons name={maneuverIcon(maneuver.step)} size={36} color={palette.clay} />
         <View style={{ flex: 1 }}>
-          <Txt variant="h2" style={{ color: palette.onFill }}>{maneuverDistance(maneuver.metres, c)}</Txt>
+          <Txt variant="h2" clamp={1} style={{ color: colors.onSign }}>{maneuverDistance(maneuver.metres, c)}</Txt>
           {/* clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map */}
-          <Txt variant="caption" clamp={4} style={{ color: palette.onFill }}>{maneuverText(maneuver.step, c)}</Txt>
+          {!largeText && <Txt variant="label" clamp={3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>}
         </View>
         {safetyButton}
+        {/* Large text: the road takes the width under the buttons instead of a tall narrow column between them. */}
+        {largeText && <Txt variant="label" clamp={3} style={{ width: '100%', color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>}
       </View> : <ControlStrip across>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={styles.topPill}>

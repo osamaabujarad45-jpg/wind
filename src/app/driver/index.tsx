@@ -18,7 +18,9 @@ import { BackgroundLocationAction, useDriverPresencePanel } from '../../driver-p
 import { backgroundLocationEnabled } from '../../background-location';
 import { CaptainNextStop, nextCaptainStop } from '../../captain-next-stop';
 import { CaptainDisclosure } from '../../captain-disclosure';
-import { RouteLine, ServiceIcon, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { AvailabilitySign } from '../../captain-availability';
+import { FactRow, Plate, PlateRow } from '../../order-plates';
+import { RouteLine, tripEnds, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { useSecondTick } from '../../use-second-tick';
 import { localAlert, useNewIds } from '../../local-alert';
 import { useOnce } from '../../use-once';
@@ -29,8 +31,9 @@ import { OfferClock } from '../../driver-offer-clock';
 import { openProfiles, profilesLabel, ProfileButton, useProfileUpdates } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Pulse, Reason, Row, Screen, Txt, useCopy } from '../../ui';
 import { layers, radius, sizes, space } from '../../theme';
+import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, MapChip, MapControls, ProfileChip, SkeletonList } from '../../wind-kit';
+import { Banner, MapChip, MapControls, ProfileChip, SignPanel, SkeletonList, StopMark } from '../../wind-kit';
 
 type JobsPage = { version: 1; jobs: Order[]; nextCursor: string | null };
 
@@ -44,7 +47,8 @@ const offerWindowSeconds = (offer: { expiresAt: number; issuedAt: number }) => {
 type JobSelection = { page: string; id: number; chosen: boolean };
 
 export default function Jobs() {
-  const { palette, stateLook } = useTheme();
+  const { colors, palette, stateLook } = useTheme();
+  const textScale = useTextScale();
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
   const { c, money, err, language, rtl, openLink } = useCopy();
@@ -376,10 +380,13 @@ export default function Jobs() {
   const trackingLabel = located ? c.sharingLocation : trouble ? c[`location_${trouble}`] : locating && work.diagnostics.lastSendFailed ? c.offline : locating ? c.locationStarting : c.locationOff;
   // The standard build stops sharing when Wind is left, so its healthy status is the instruction itself: one line that the closed sheet has room for.
   const foregroundOnly = Platform.OS !== 'web' && !backgroundLocationEnabled();
-  const trackingStatus = <Row gap={8} style={{ alignItems: 'flex-start' }}>
-    <Ionicons name={located ? 'locate' : 'location-outline'} size={16} color={located ? palette.olive : palette.warn} style={{ marginTop: 3 }} />
-    <Txt variant="label" style={{ flex: 1, color: located ? palette.olive : palette.warn }}>{located && foregroundOnly ? c.keepWindOpen : trackingLabel}</Txt>
-  </Row>;
+  // Trouble on the captain's own phone is a plate that says what to do; sharing that works is one quiet line.
+  const trackingStatus = trouble || !located && !locating
+    ? <Banner icon={trouble === 'clock' ? 'time-outline' : 'location-outline'} tone="attention" role="alert" text={trackingLabel} />
+    : <Row gap={space[2]} style={{ alignItems: 'flex-start' }}>
+      <Ionicons name={located ? 'locate' : 'location-outline'} size={iconSize.md} color={located ? palette.olive : palette.warn} style={{ marginTop: 4 }} />
+      <Txt variant="label" style={{ flex: 1, color: located ? palette.secondary : palette.warn }}>{located && foregroundOnly ? c.keepWindOpen : trackingLabel}</Txt>
+    </Row>;
   const changeAvailability = profile?.captain?.state === 'approved' && <Button title={profile.captainOnline ? c.captainGoOffline : c.captainGoOnline}
     variant={profile.captainOnline ? 'ghost' : needsTracking ? 'outline' : 'primary'} loading={availabilityPending} onPress={toggleAvailability} />;
   const connect = profile ? !profile.captainOnline && changeAvailability : showPresence && presence.connect;
@@ -429,13 +436,15 @@ export default function Jobs() {
     || cursors.length > 0 || pagingUnavailable || !!error || !!work.error || !!actionError));
   // Offline and idle, the sheet lists no jobs (C-Offline), so there is nothing for a Jobs button to open.
   const footer = primary || (!open && selected && !idleOffline && <Button title={c.jobs} onPress={() => setManualOpen(true)} />);
-  const headingRow = <View style={styles.rule}>
+  const headingRow = <PlateRow style={styles.opens}>
     <CaptainDisclosure icon="trail-sign-outline" label={c.headingTo} value={me?.user.heading ? city(me.user.heading.city)[language] : c.headingAny}
       expanded={headingOpen} onPress={() => { setHeadingOpen(value => !value); setManualOpen(true); }} />
     {headingOpen && <FilterChips label={c.headingTo} items={[{ key: 'any' as const, label: c.headingAny }, ...cities.map(x => ({ key: x.id, label: x[language] }))]}
       value={me?.user.heading?.city ?? 'any'} disabled={headingBusy} onChange={key => { void head(key); }} />}
-    {me?.user.heading && <Txt variant="caption">{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
-  </View>;
+    {me?.user.heading && <Txt variant="caption" style={{ paddingBottom: space[2] }}>{fill(c.headingUntil, { city: city(me.user.heading.city)[language], t: time(me.user.heading.until) })}</Txt>}
+  </PlateRow>;
+  // Working or not is read from across the car: the sign is lit while Wind sends jobs, and a plain plate when it does not.
+  const availabilityLeads = !assigned && (!selected || idleOffline);
 
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap key={driverId} active={mapActive} preview={preview} top={topBar || 60} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
@@ -471,25 +480,22 @@ export default function Jobs() {
       </BoundedFooter>}
       header={<View style={styles.summary}>
         {consentOpen ? <Txt variant="h1" header>{c.presence_consent_title}</Txt> : <>
-          {assigned ? <CaptainNextStop orders={carrying} /> : selected && !open && !idleOffline ? <Row gap={12}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="label">{c.earnLabel}</Txt>
-              <Txt variant="display" header style={{ color: palette.olive }}>{earn(selected)}</Txt>
-            </View>
-            <ServiceIcon service={selected.service} size={32} />
-          </Row> : !showPresence && !profile && jobs?.length === 0 && !pagingUnavailable && cursors.length === 0 && <Txt variant="h1" header>{c.noJobs}</Txt>}
-          {nextCash && <Row gap={8} style={styles.fact}>
-            <Ionicons name="cash-outline" size={iconSize.sm} color={palette.olive} />
-            <Txt variant="label" style={{ flex: 1 }}>{nextCash}</Txt>
+          {assigned ? <CaptainNextStop orders={carrying} /> : selected && !open && !idleOffline ? <SignPanel style={styles.earnSign}>
+            <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.earnLabel}</Txt>
+            <Txt variant="display" header style={[styles.earnFigure, { color: colors.onSign }]}>{earn(selected)}</Txt>
+            <Txt variant="label" style={{ color: colors.onSign }}>{tripTitle(selected, language, rtl)}</Txt>
+          </SignPanel> : !showPresence && !profile && jobs?.length === 0 && !pagingUnavailable && cursors.length === 0 && <Txt variant="h1" header>{c.noJobs}</Txt>}
+          {nextCash && <Row gap={space[2]} style={styles.fact}>
+            <Ionicons name="cash-outline" size={iconSize.md} color={palette.olive} style={{ marginTop: 4 }} />
+            <Txt variant="title" style={{ flex: 1 }}>{nextCash}</Txt>
           </Row>}
-          {assigned && !open && primary !== resume && <View testID="captain-active-order" style={styles.rule}>
+          {assigned && !open && primary !== resume && <Plate style={styles.plate}><View testID="captain-active-order" style={styles.linkRow}>
             <ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} />
-          </View>}
-          {assigned && !open && takeableJobs.length > 0 && <View testID="captain-open-offers" style={styles.rule}>
+          </View></Plate>}
+          {assigned && !open && takeableJobs.length > 0 && <Plate style={styles.plate}><View testID="captain-open-offers" style={styles.linkRow}>
             <ListRow icon="flash-outline" label={`${c.jobs} (${takeableJobs.length})`} onPress={() => setManualOpen(true)} />
-          </View>}
+          </View></Plate>}
           {!!profile?.papersRefusal && <Banner icon="document-text-outline" tone="problem" role="alert" text={err(profile.papersRefusal)} action={c.support} onAction={() => router.push('/support')} />}
-          {here && !assigned && <Txt variant="caption">{c.nearbyVisible}</Txt>}
           {!here && !assigned && mapGpsFailed && !actionError && <Banner icon="location-outline" text={c.locationOff} tone="attention" action={c.useLocation} onAction={locate} />}
           {cashRemainingCents !== undefined && cashRemainingCents <= 0
             ? <Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapFull} action={c.earnings} onAction={() => router.push('/driver/earnings')} />
@@ -505,44 +511,45 @@ export default function Jobs() {
                 onPress={() => openLocationSettings(false)} />
             </View>}
           </View>}
-          {profile ? <View accessibilityLiveRegion="polite">
-            <Row gap={8}>
-              <Ionicons name={profile.captainOnline ? 'radio-outline' : 'power-outline'} size={16} color={profile.captainOnline ? palette.olive : palette.secondary} />
-              <Txt variant={!assigned && (!selected || idleOffline) ? 'h1' : 'label'} style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
-            </Row>
+          {profile ? <View accessibilityLiveRegion="polite" style={{ gap: space[2] }}>
+            {availabilityLeads
+              ? <AvailabilitySign on={profile.captainOnline} title={profile.captainOnline ? c.captainOnline : c.captainOffline}
+                detail={!selected && profile.captainOnline && jobs?.length === 0 ? c.noJobsDesc : undefined} />
+              : <Row gap={space[2]}>
+                <View style={[styles.dot, { backgroundColor: profile.captainOnline ? stateLook.live.mark : stateLook.wait.mark }]} />
+                <Txt variant="label" style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+              </Row>}
             {!profile.captainOnline && profile.captainOfflineReason && <Txt variant="caption" style={styles.offlineNotice}>
               {profile.captainOfflineReason === 'idle' ? c.captainIdleNotice
                 : profile.captainOfflineReason === 'ride_due' ? c.captainRideNotice : c.captainLaunchOfflineNotice}
             </Txt>}
             {profile.captain?.state !== 'approved' && <Txt variant="caption">{c.captainFinishWork}</Txt>}
           </View> : showPresence && presence.status}
-          {profile?.captainOnline && !assigned && <CaptainOnlineGuide />}
+          {here && !assigned && !selected && <Txt variant="caption">{c.nearbyVisible}</Txt>}
+          {profile?.captainOnline && !assigned && !selected && <CaptainOnlineGuide />}
           {/* C-Offline (G1): Heading to and Today sit in the peek, above the docked Go online. */}
-          {idleOffline && <>
+          {idleOffline && <Plate style={styles.plate}>
             {headingRow}
-            <View testID="captain-today" style={styles.rule}>
+            <PlateRow style={styles.opens}><View testID="captain-today">
               <CaptainDisclosure icon="wallet-outline" label={c.today} onPress={() => router.push('/driver/earnings')}
                 value={earnings.data ? `${money(earnings.data.today.earnedNet ?? earnings.data.today.net)} · ${fill(c.tripsCount, { n: earnings.data.today.jobs })}` : undefined} />
-            </View>
-          </>}
+            </View></PlateRow>
+          </Plate>}
         </>}
       </View>}>
 
       {consentOpen ? presence.disclosure : <>
         <VerifyEmailNudge />
-        {assigned && open && primary !== resume && <View style={styles.rule}>
-          <ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} />
-        </View>}
-        {assigned && work.known && <View style={styles.rule}>
-          <DriverSupportCard diagnostics={work.diagnostics} open={supportOpen} onToggle={() => setSupportOpen(value => !value)} />
-        </View>}
+        {assigned && open && primary !== resume && <Plate>
+          <View style={styles.linkRow}><ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} /></View>
+        </Plate>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
-        {!idleOffline && !!jobs?.length && <Txt variant="title" style={styles.jobsCount}>{fill(c.jobsNearCount, { n: jobs.length })}</Txt>}
-        {idleOffline ? null : selected ? <View testID={`captain-job-decision-${selected.id}`} style={[styles.decision, styles.decisionSelected]}>
-          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Row gap={6} style={styles.servicePill}>
-              <ServiceIcon service={selected.service} size={18} />
-              <Txt variant="label" style={{ flexShrink: 1 }}>
+                {idleOffline ? null : selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
+          {/* What it pays leads; the sign is taken while a trip is running, so there it stays plain. */}
+          <View style={[styles.earnSign, assigned ? styles.earnPlain : { backgroundColor: colors.sign }]}>
+            <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 0 }}>
+              <Txt variant="label" style={{ color: assigned ? palette.secondary : colors.onSignSoft }}>{c.earnLabel}</Txt>
+              <Txt variant="label" style={{ flexShrink: 1, color: assigned ? palette.ink : colors.onSign }}>
                 {selected.service === 'ride'
                   ? fill(seatsOf(selected) === 1 ? c.jobRideSeatTag : c.jobRideSeatsTag, { n: seatsOf(selected) })
                   : selected.service === 'parcel' && selected.option in c
@@ -550,47 +557,31 @@ export default function Jobs() {
                     : c[selected.service]}
               </Txt>
             </Row>
-            <View style={{ flexShrink: 0, alignItems: rtl ? 'flex-start' : 'flex-end' }}>
-              <Txt variant="caption">{c.earnLabel}</Txt>
-              <Txt variant={assigned ? 'title' : 'display'} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{earn(selected)}</Txt>
-            </View>
-          </Row>
+            <Txt variant={assigned ? 'h1' : 'display'} style={[styles.earnFigure, assigned && styles.earnFigurePlain, { color: assigned ? palette.ink : colors.onSign }]}>{earn(selected)}</Txt>
+            <Txt variant="label" style={[styles.distance, { color: assigned ? palette.secondary : colors.onSignSoft }]}>
+              {selected.pickupKm != null ? `${fill(c.pickupFromYou, { km: selected.pickupKm })} · ` : ''}
+              {selected.pickupCity === selected.dropoffCity && selected.routeKm == null ? c.sameCity
+                : `${selected.routeKm ?? `≈ ${distanceKm(city(selected.pickupCity), city(selected.dropoffCity))}`} ${c.km}`}
+            </Txt>
+          </View>
           {selected.service === 'ride' && selected.shared && <CaptainSharedJobCard order={selected} carrying={carrying} vehicle={vehicle} commissionRate={rate} />}
           {selected.service === 'shop' && selected.shop && selectedShopFee != null && <CaptainShopFeePanel order={selected} chosenFee={selectedShopFee} commissionRate={rate}
             disabled={busy !== null || blocked(selected) || !work.known || offline}
             onChooseFee={fee => setShopFeeChoice({ id: selected.id, fee })} />}
-          <RouteLine from={selected.pickupArea || city(selected.pickupCity)[language]} to={selected.dropoffArea || city(selected.dropoffCity)[language]}
-            fromNote={selected.pickupNote || undefined} toNote={selected.dropoffNote || (selected.service === 'parcel' ? c.jobParcelReceiverCode : undefined)} ride={selected.service === 'ride'} />
-          <Txt variant="caption">
-            {selected.pickupCity === selected.dropoffCity && selected.routeKm == null ? c.sameCity
-              : `${selected.routeKm ?? `≈ ${distanceKm(city(selected.pickupCity), city(selected.dropoffCity))}`} ${c.km}`}
-            {selected.pickupKm != null ? ` · ${fill(c.pickupFromYou, { km: selected.pickupKm })}` : ''}
-          </Txt>
-          <Row gap={8} style={styles.fact}>
-            <Ionicons name="cash-outline" size={iconSize.sm} color={palette.olive} />
-            <Txt variant="label" style={{ flex: 1 }}>{selected.shop
+          <Plate style={styles.plate}>
+            <PlateRow pad>
+              <RouteLine from={selected.pickupArea || city(selected.pickupCity)[language]} to={selected.dropoffArea || city(selected.dropoffCity)[language]}
+                fromNote={selected.pickupNote || undefined} toNote={selected.dropoffNote || (selected.service === 'parcel' ? c.jobParcelReceiverCode : undefined)} ride={selected.service === 'ride'} />
+            </PlateRow>
+            {selected.scheduledFor && <FactRow icon="calendar-outline" strong>{fill(c.pickupAt, { t: time(selected.scheduledFor) })}</FactRow>}
+            <FactRow icon="cash-outline" strong>{selected.shop
               ? fill(c.shopJobCash, { shop: isolate(selected.shop.merchantName), p: money(selected.shop.cashAgorot / 100) })
-              : fill(selected.discount > 0 ? c.collectCash : c.customerPays, { p: money(selected.price - selected.discount) })}</Txt>
-          </Row>
-          <Txt variant="caption">{c.noChangeDriver}</Txt>
-          {selected.scheduledFor && <Row gap={8} style={styles.fact}>
-            <Ionicons name="calendar-outline" size={iconSize.sm} color={palette.secondary} />
-            <Txt variant="label" style={{ flex: 1 }}>{fill(c.pickupAt, { t: time(selected.scheduledFor) })}</Txt>
-          </Row>}
-          {selected.service === 'ride' && <Row gap={8} style={styles.fact}>
-            <Ionicons name={selected.shared ? 'people-outline' : 'person-outline'} size={iconSize.sm} color={palette.secondary} />
-            <Txt variant="label" style={{ flex: 1 }}>{fill(selected.shared ? c.jobSharedSeats : c.jobPrivateRide, { n: selected.option })}</Txt>
-          </Row>}
+              : fill(selected.discount > 0 ? c.collectCash : c.customerPays, { p: money(selected.price - selected.discount) })}</FactRow>
+            <FactRow icon="wallet-outline">{c.noChangeDriver}</FactRow>
+            {selected.service === 'ride' && <FactRow icon={selected.shared ? 'people-outline' : 'person-outline'}>{fill(selected.shared ? c.jobSharedSeats : c.jobPrivateRide, { n: selected.option })}</FactRow>}
+          </Plate>
           <FreightDetails order={selected} />
           {selected.myOffer && <Txt variant="label">{fill(c.yourOffer, { p: money(selected.myOffer.price) })}</Txt>}
-          {(!!selected.detail || !!selected.customerStats) && <View style={styles.rule}>
-            <CaptainDisclosure icon="information-circle-outline" label={c.details} expanded={detailsFor === selected.id} onPress={() => setDetailsFor(detailsFor === selected.id ? null : selected.id)} />
-            {detailsFor === selected.id && <>
-              {!!selected.detail && <Txt>{isolate(selected.detail)}</Txt>}
-              {selected.customerStats && <Txt variant="caption">{selected.customerStats.trips ? [selected.customerStats.rating != null && fill(c.customerStars, { r: selected.customerStats.rating }),
-                fill(c.tripsCount, { n: selected.customerStats.trips })].filter(Boolean).join(' · ') : c.newCustomer}</Txt>}
-            </>}
-          </View>}
           {open && offerClock(selected)}
           {waiting && !(waiting === c.dispatchExpired && selected.dispatch?.myOffer && clock.current) && <Reason>{waiting}</Reason>}
           {/* One decision at a time: while a price is being written, Accept at the fare waits behind Cancel. */}
@@ -613,7 +604,7 @@ export default function Jobs() {
               <Button title={c.cancel} variant="ghost" disabled={busy !== null} onPress={() => setOffering(null)} />
             </View>
           </> : <>
-            <Row gap={8} style={styles.jobActions}>
+            <Row gap={space[2]} style={styles.jobActions}>
               <View style={styles.acceptWrap}>{acceptButton}</View>
               {!selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && <View style={styles.offerWrap}>
                 <Button title={c.offerPrice} variant="outline"
@@ -624,6 +615,14 @@ export default function Jobs() {
             </Row>
             {!selected.dispatch && selected.recommendedPrice != null && !(assigned && blocked(selected)) && counterBlocked && <Reason>{c.err_over_cash_ceiling}</Reason>}
           </>}
+          {(!!selected.detail || !!selected.customerStats) && <Plate style={styles.plate}><PlateRow style={styles.opens}>
+            <CaptainDisclosure icon="information-circle-outline" label={c.details} expanded={detailsFor === selected.id} onPress={() => setDetailsFor(detailsFor === selected.id ? null : selected.id)} />
+            {detailsFor === selected.id && <>
+              {!!selected.detail && <Txt>{isolate(selected.detail)}</Txt>}
+              {selected.customerStats && <Txt variant="caption">{selected.customerStats.trips ? [selected.customerStats.rating != null && fill(c.customerStars, { r: selected.customerStats.rating }),
+                fill(c.tripsCount, { n: selected.customerStats.trips })].filter(Boolean).join(' · ') : c.newCustomer}</Txt>}
+            </>}
+          </PlateRow></Plate>}
           {selected.dispatch?.myOffer && <Button title={c.dispatchDecline} variant="ghost" disabled={busy !== null || !clock.current || dispatchAcceptance(selected, now) === null}
             onPress={() => decline(selected)} />}
           {/* Only once the offer has ended: leaving for Profile mid-offer stopped this screen's clock and let the offer lapse unseen. */}
@@ -636,31 +635,38 @@ export default function Jobs() {
           <Txt>{cursors.length ? c.jobsNoMoreDesc : c.noJobsDesc}</Txt>
         </View>}
 
-        {!idleOffline && headingRow}
-        {!idleOffline && jobs?.filter(order => order.id !== selected?.id).map(order => <View key={order.id} testID={`captain-job-choice-${order.id}`} style={styles.rule}>
+        {!idleOffline && !!jobs?.length && jobs.length > (selected ? 1 : 0) && <Txt variant="h2" header style={styles.jobsCount}>{fill(c.jobsNearCount, { n: jobs.length })}</Txt>}
+        {!idleOffline && jobs?.filter(order => order.id !== selected?.id).map(order => <Plate key={order.id}><View testID={`captain-job-choice-${order.id}`} style={styles.offer}>
           <Press onPress={() => select(order)} accessibilityLabel={`${c[order.service]}, ${tripTitle(order, language, rtl)}, ${c.earnLabel} ${earn(order)}`} style={styles.offerRow}>
-            <Row gap={8} style={{ flexWrap: 'wrap' }}>
-              <ServiceIcon service={order.service} size={28} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Txt variant="label">{tripTitle(order, language, rtl)}</Txt>
-                <Txt variant="caption">{c[order.service]}</Txt>
-              </View>
-              <Row gap={4} style={{ flexShrink: 0 }}>
-                <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{earn(order)}</Txt>
-                <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={16} color={palette.secondary} />
+            <Row gap={space[3]} style={{ flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+              <Row gap={space[3]} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 150 * textScale, alignItems: 'stretch' }}>
+                <View style={styles.offerRail}><StopMark size={14} /><View style={styles.offerSpine} /><StopMark end size={16} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  {tripEnds(order, language).map((place, i) => <Txt key={i} variant="title" numberOfLines={2}>{place}</Txt>)}
+                </View>
               </Row>
+              <View style={{ flexShrink: 0, alignItems: rtl ? 'flex-start' : 'flex-end' }}>
+                <Txt variant="h1" style={styles.offerEarn}>{earn(order)}</Txt>
+                <Txt variant="caption">{c.earnLabel}</Txt>
+              </View>
             </Row>
+            <Txt variant="caption" style={{ marginTop: space[1] }}>{[c[order.service], order.pickupKm != null && fill(c.pickupFromYou, { km: order.pickupKm }), order.scheduledFor && fill(c.pickupAt, { t: time(order.scheduledFor) })].filter(Boolean).join(' · ')}</Txt>
           </Press>
           {offerClock(order, false)}
-        </View>)}
+        </View></Plate>)}
         {!idleOffline && pagingUnavailable && !!jobs?.length && <Txt variant="caption" style={styles.section}>{c.jobsPagingUnavailable}</Txt>}
         {!idleOffline && cursors.length > 0 && <Button title={c.jobsPreviousPage} variant="ghost" onPress={() => changePage(cursors.slice(0, -1))} />}
         {!idleOffline && page?.nextCursor && !badCursor && <Button title={c.jobsNextPage} variant="ghost" onPress={() => changePage([...cursors, page.nextCursor!])} />}
-        <View style={styles.options}>
-          {primary !== disconnect && disconnect}
-          {(Platform.OS === 'web' || backgroundLocationEnabled()) && <BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}
-            onOpenSettings={openLocationSettings} />}
-        </View>
+        {/* What the captain sets once and leaves: under the offers, which are what the sheet is for. */}
+        <Plate style={styles.options}>
+          {!idleOffline && headingRow}
+          {(Platform.OS === 'web' || backgroundLocationEnabled()) && <PlateRow style={styles.opens}><BackgroundLocationAction onRequest={() => work.requestBackgroundTracking()}
+            onOpenSettings={openLocationSettings} /></PlateRow>}
+          {assigned && work.known && <PlateRow style={styles.opens}>
+            <DriverSupportCard diagnostics={work.diagnostics} open={supportOpen} onToggle={() => setSupportOpen(value => !value)} />
+          </PlateRow>}
+        </Plate>
+        {primary !== disconnect && disconnect}
       </>}
     </MapSheet>
   </View>;
@@ -675,15 +681,25 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   offlineNotice: { marginBottom: space[6] },
   statusAction: { minHeight: sizes.touchMin, justifyContent: 'center' },
   section: { paddingVertical: space[3], gap: space[2] },
-  rule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
-  decision: { backgroundColor: palette.card, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, padding: space[4], marginVertical: space[2], gap: space[2] },
-  decisionSelected: { borderWidth: 2, borderColor: palette.ink },
-  jobsCount: { marginTop: space[1] },
+  plate: { marginBottom: 0 },
+  linkRow: { backgroundColor: palette.card, paddingHorizontal: space[4] },
+  opens: { paddingHorizontal: space[4] },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  earnSign: { borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[3], gap: 0 },
+  earnPlain: { backgroundColor: palette.card },
+  earnFigure: { fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] },
+  earnFigurePlain: { fontSize: 24, lineHeight: 41 },
+  decision: { gap: space[3], marginBottom: space[4] },
+  distance: { fontVariant: ['tabular-nums'] },
+  jobsCount: { marginTop: space[3], marginBottom: space[2] },
   jobActions: { flexWrap: 'wrap', alignItems: 'stretch' },
   acceptWrap: { flex: 1, minWidth: 160 },
   offerWrap: { minWidth: 120, flexShrink: 0 },
-  servicePill: { alignItems: 'center', borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[3], paddingVertical: space[1], maxWidth: '65%' },
-  fact: { alignItems: 'flex-start', paddingTop: space[1] },
+  fact: { alignItems: 'flex-start' },
+  offer: { backgroundColor: palette.card, paddingHorizontal: space[4], paddingBottom: space[1] },
   offerRow: { minHeight: sizes.touchMin, paddingVertical: space[3], justifyContent: 'center' },
-  options: { marginTop: space[4], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
+  offerRail: { width: 16, alignItems: 'center', paddingVertical: 7 },
+  offerSpine: { flex: 1, width: 3, backgroundColor: palette.forest },
+  offerEarn: { fontVariant: ['tabular-nums'] },
+  options: { marginTop: space[3] },
 }));
