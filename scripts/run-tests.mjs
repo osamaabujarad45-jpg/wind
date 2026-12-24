@@ -63,6 +63,7 @@ const suites = [
   "api-focus.test.mjs",
   "live-order-sync.test.mjs",
   "location-judge.test.mjs",
+  "location-silence.test.mjs",
   "road-approach.test.mjs",
   "google-maps-loader.test.mjs",
   "api.test.mjs",

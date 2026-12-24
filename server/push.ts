@@ -67,14 +67,15 @@ const pushWords: Record<string, { ar: string; en: string }> = {
   admin_unassigned: { ar: 'نُقل أحد طلباتك إلى كابتن آخر. راجع قائمة طلباتك قبل التوجه للاستلام.', en: 'One of your jobs moved to another captain. Check your job list before heading to pickup.' },
   dispatch_assigned: { ar: 'عيّنت الإدارة كابتن لطلبك. افتح ويند للتفاصيل.', en: 'Dispatch assigned a captain to your order. Open Wind for details.' },
   // Shop delivery (CON-09: the service and the next step are in the sentence).
-  merchant_order: { ar: 'طلب جديد لمحلك. افتح ويند واقبله قبل انتهاء المهلة.', en: 'A new order for your shop. Open Wind and accept it before time runs out.' },
+  merchant_order: { ar: 'طلب جديد لمحلك. افتح ويند واقبله قبل انتهاء المهلة.', en: 'A new order for your shop. Accept it before time runs out.' },
   shop_consent: { ar: 'المحل يسأل عن تغيير في طلب التسوق. افتح ويند للرد.', en: 'The shop is asking about a change to your shop order. Open Wind to answer.' },
   shop_update: { ar: 'تحديث على طلب التسوق. افتح ويند للتفاصيل.', en: 'An update on a shop order. Open Wind for details.' },
   profile_update: { ar: 'لديك تحديث. افتح ويند لاختيار ملفك.', en: 'You have an update. Open Wind to choose your profile.' },
   captain_profile_update: { ar: 'لديك تحديث في ملف الكابتن. افتح ويند للتفاصيل.', en: 'You have a Captain update. Open Wind to see it.' },
   shop_profile_update: { ar: 'لديك تحديث لمحلك. افتح ويند للتفاصيل.', en: 'You have a shop update. Open Wind to see it.' },
-  captain_offline: { ar: 'توقّف استقبال الطلبات. لديك مشوار قريب.', en: 'You went offline because you have a ride coming up.' },
-  captain_idle: { ar: 'توقّف استقبال الطلبات بعد 30 دقيقة من عدم النشاط.', en: 'You went offline after 30 minutes of inactivity.' },
+  captain_offline: { ar: 'توقّف استقبال الطلبات. لديك مشوار قريب.', en: 'You went offline: a ride is coming up.' },
+  captain_idle: { ar: 'توقّف استقبال الطلبات بعد 30 دقيقة خمول.', en: 'You went offline after 30 idle minutes.' },
+  location_silent: { ar: 'افتح ويند لمشاركة موقعك.', en: 'Open Wind to share your location.' },
   // SHIP-19: returned goods wait at the Wind office (said daily until collected).
   office: { ar: 'غرضك المُرجَع في مكتب ويند. افتح ويند لمعرفة موعد الاستلام قبل انتهاء المهلة.', en: 'Your returned item is at the Wind office. Open Wind to see how long it is kept.' },
 };

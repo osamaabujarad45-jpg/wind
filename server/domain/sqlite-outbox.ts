@@ -78,7 +78,7 @@ export function sanitizeOutboxReason(raw: unknown): string {
 }
 
 export function outboxTtlSeconds(kind: PushKind, offerTtlMs: number): number {
-  if (kind === 'job') return 300;
+  if (kind === 'job' || kind === 'location_silent') return 300;
   if (kind === 'offer') return Math.max(60, Math.round(offerTtlMs / 1000));
   return 3600;
 }
@@ -312,6 +312,9 @@ export class SqlitePushOutbox {
         }
       } else if (row.kind === 'unaccepted' || row.kind === 'released') {
         if (order.status !== 'searching') return 'superseded_state';
+      } else if (row.kind === 'location_silent') {
+        if (!['assigned', 'at_pickup', 'in_transit'].includes(String(order.status)) || Number(order.driver_id) !== row.user_id
+          || await one('SELECT 1 FROM driver_locations WHERE driver_id = ? AND updated_at > ?', row.user_id, row.occurred_at)) return 'superseded_state';
       } else if (row.kind === 'offer_accepted') {
         if (order.status !== 'assigned' || Number(order.driver_id) !== row.user_id) return 'superseded_state';
       } else {
