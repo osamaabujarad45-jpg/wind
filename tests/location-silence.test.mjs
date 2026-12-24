@@ -33,6 +33,12 @@ try {
   assert.equal(await later(LOCATION_SILENT_MS - 5_000), 0);
   assert.equal(await later(LOCATION_SILENT_MS + 5_000), 1); assert.equal(await told(), 2, 'a second silence is a second notice');
 
+  // A captain whose phone takes no notices is left out: they would hold the places of the captains a notice can reach.
+  await persistence.run('DELETE FROM push_outbox WHERE kind = ?', 'location_silent');
+  await persistence.run('UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?', customer.id, driver.id);
+  assert.equal(await later(LOCATION_SILENT_MS + 5_000), 0);
+  await persistence.run('UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?', driver.id, customer.id);
+
   // Not after an hour, not for a job booked for later, not once the jobs are over.
   await persistence.run("DELETE FROM push_outbox WHERE kind = 'location_silent'");
   assert.equal(await later(61 * 60_000), 0);

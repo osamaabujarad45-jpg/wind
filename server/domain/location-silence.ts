@@ -17,6 +17,7 @@ export async function remindSilentCaptains(db: Persistence, notify: (driverId: n
     LEFT JOIN driver_locations l ON l.driver_id = o.driver_id
     WHERE o.status IN ('assigned', 'at_pickup', 'in_transit') AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?)
       AND ${since} <= ? AND ${since} > ?
+      AND (EXISTS (SELECT 1 FROM push_subscriptions w WHERE w.user_id = o.driver_id) OR EXISTS (SELECT 1 FROM native_push_tokens n WHERE n.user_id = o.driver_id AND n.disabled_at IS NULL))
       AND NOT EXISTS (SELECT 1 FROM push_outbox p WHERE p.user_id = o.driver_id AND p.kind = 'location_silent' AND p.occurred_at > ${since})
     GROUP BY o.driver_id LIMIT 50`, now, now - LOCATION_SILENT_MS, now - GIVE_UP_MS);
   for (const s of silent) await notify(Number(s.driver_id), Number(s.order_id), Number(s.silent_since));
