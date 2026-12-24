@@ -10,9 +10,9 @@ One Expo app serves three roles, chosen by the account that signs in:
 
 The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its only npm dependency is `pg`, for the gated PostgreSQL path.
 
-## Current live deployment — 24 December 2026 (web `1.1.20`, APK `1.1.19`)
+## Current live deployment — 24 December 2026 (web `1.1.20`, APK `1.1.20`)
 
-The workspace targets **1.1.20** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://windapp-ps.israelcentral.cloudapp.azure.com`**. The published Android app is `1.1.19` `vc78`; `1.1.20` is being built for this address. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
+The workspace targets **1.1.20** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://windapp-ps.israelcentral.cloudapp.azure.com`**. The published Android app is `1.1.20` `vc79`. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
 - **Scope:** Wind is designed as one app for three lines (ride, send, shop), and all three are on in production (`WIND_ENABLED_SERVICES=parcel,ride,shop`, owner instruction of 23 December 2026, which replaces the parcel-only decision C73). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
 - **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and earlier Azure (`4.223.118.16.sslip.io`, `20.217.202.98.sslip.io`) endpoints are retired.
@@ -115,7 +115,7 @@ The logo is the Arabic و drawn as a gust of wind holding a destination dot. `sc
 
 The current live deployment runbook is [`docs/operations/deploy.md`](docs/operations/deploy.md)
 (Israel Central Azure VM at `https://windapp-ps.israelcentral.cloudapp.azure.com`, currently running
-`1.1.20` release `/opt/wind-releases/20261224000915`). Earlier Railway and
+`1.1.20` release `/opt/wind-releases/20261224004430`). Earlier Railway and
 `4.223.118.16.sslip.io` references above are historical/retired; the live web
 and mobile apps no longer call them.
 
