@@ -1,20 +1,22 @@
 // "Where to?": pickup and destination fields over instant suggestions from the server's Palestine place index, with saved
 // and recent places first. Works offline for towns and saved places. The fallback asks OpenStreetMap's wider search.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, errorCode } from './api';
 import { city, crowKm, foldPlace, isServiceStop, isolate, ltr, samePlace, servedCity, serviceCities, type CityId, type Places, type Point, type Service, aloud } from './model';
-import { ServiceIcon } from './parts';
+import { Art } from './art';
+import { Road } from './booking-views';
 import { rerankLocalHits, searchPlaces } from './place-search';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from './place-detail';
 import { parsePostcode, spokenPostcode } from './postcode';
 import { LINK_INPUT_LIMIT, placeInputValue, needsLocalityReference, resolveLocalitySearch, sharedSearchInput, type SharedLocation, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
-import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, Txt, useCopy, type IconName } from './ui';
+import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, RailContext, Txt, useCopy, type IconName } from './ui';
+import { lineArt } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
-import { face, layers } from './theme';
+import { face, layers, lineOf, radius, sizes, space } from './theme';
 
 export type TripPlace = { city: CityId; point: Point | null; note: string };
 export type TripField = 'pickup' | 'dropoff';
@@ -58,16 +60,22 @@ function Row({ icon, title, titleLine, accessibilityTitle, detail, detailLine, d
     </View>
     {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
   </>;
-  return <View style={[styles.rowWrap, { flexDirection: row }]}>
+  return <RailContext.Provider value><View style={[styles.rowWrap, { flexDirection: row }]}>
     {onPress ? <Press containerStyle={{ flex: 1 }} accessibilityLabel={label} onPress={onPress} style={[styles.row, { flexDirection: row }]}>{content}</Press>
       : <View accessible accessibilityLabel={aloud(label)} style={[styles.row, { flex: 1, flexDirection: row }]}>{content}</View>}
     {phone && <IconButton icon="call-outline" tone="muted" label={`${c.placeSuggestPhone}: ${phone}`} onPress={() => visit(`tel:${phone}`)} />}
     {website && <IconButton icon="globe-outline" tone="muted" label={`${c.placeSuggestWebsite}: ${websiteHost(website)}`} onPress={() => visit(website)} />}
     {onForget && <IconButton icon="trash-outline" tone="muted" label={`${c.forgetPlace}: ${title}`} onPress={onForget} />}
-  </View>;
+  </View></RailContext.Provider>;
 }
 
-export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest }: {
+/** Results on one plate, split by hairlines; nothing at all while it has no rows. */
+function Plate({ children }: { children: React.ReactNode }) {
+  const styles = useStyles();
+  return Children.toArray(children).length ? <View style={styles.plate}><View style={styles.plateRows}>{children}</View></View> : null;
+}
+
+export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest, intro }: {
   service?: Service; // named above the fields: the sheet looked the same for a ride and a parcel (UI review 23 Nov)
   field: TripField; onField: (field: TripField) => void;
   pickupText: string; dropoffText: string; near: Point | null;
@@ -76,6 +84,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
   places: Places;
   locating: boolean; locationError?: string; notice?: string; onRetry?: () => void;
   onPick: (field: TripField, place: TripPlace) => void; onMap: (field: TripField, at?: Point, locality?: EnrichedMapHit) => void; onLocate: () => void; onClose: () => void; onForget: (id: number) => void;
+  intro?: React.ReactNode; // what is being sent, asked before the places and put away while typing
   onSuggest?: (field: TripField, name: string) => void; // a typed place the index does not know can be proposed for the public map
 }) {
   const { palette } = useTheme();
@@ -242,40 +251,45 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       value={query[which]} placeholder={value || placeholder} placeholderTextColor={value ? palette.ink : palette.secondary /* the field's only label; faint was 4.1:1 on the focused muted fill */} onFocus={() => { if (which !== field) latestSharedLookup.current = null; onField(which); }} maxLength={LINK_INPUT_LIMIT + 1}
       onChangeText={text => { latestSharedLookup.current = null; setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
       style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />
-    {!!query[which] && <IconButton icon="close" tone="muted" compact label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
+    {!!query[which] && <IconButton icon="close" label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
+    {/* An empty pickup takes the phone's position in one tap, also while the destination is being typed. */}
+    {which === 'pickup' && field !== 'pickup' && !value && !query.pickup && <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={onLocate} />}
   </View>;
+  const choice = (label: string, icon: React.ReactNode, onPress: () => void, second = false, disabled = false) => <Press accessibilityLabel={label} onPress={onPress} disabled={disabled}
+    containerStyle={styles.choiceCell} style={[styles.choice, { flexDirection: row }, second && (rtl ? styles.splitRight : styles.splitLeft)]}>
+    {icon}
+    <Txt variant="label" style={{ flexShrink: 1 }}>{label}</Txt>
+  </Press>;
   return <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
       <View style={styles.top}>
         <View style={[styles.bar, { flexDirection: row }]}>
           <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={onClose} />
-          {service && <View style={[styles.service, { flexDirection: row }]}>
-            <ServiceIcon service={service} size={24} />
-            <Txt variant="label">{c[service]}</Txt>
-          </View>}
+          {service && <>
+            <Txt variant="h1" header clamp={2} style={{ flex: 1 }}>{c[service]}</Txt>
+            <Art name={service === 'freight' ? 'truck' : lineArt[lineOf[service]]} size={48} rtl={rtl} />
+          </>}
         </View>
-        <View style={styles.rail}>
-          <View style={[styles.fieldRow, { flexDirection: row }]}>
-            <View style={styles.dot} />
+        <RailContext.Provider value><View style={[styles.route, { flexDirection: row }]}>
+          <Road />
+          <View style={styles.fields}>
             {input('pickup', c.whereFrom, pickupText)}
-          </View>
-          <View style={[styles.fieldRow, { flexDirection: row }]}>
-            <View style={styles.square} />
             {input('dropoff', c.whereTo, dropoffText)}
           </View>
-        </View>
+        </View></RailContext.Provider>
       </View>
-      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}>
-        {field === 'pickup' && <Press accessibilityLabel={c.useLocation} onPress={onLocate} disabled={locating} style={[styles.row, styles.rowLine, { flexDirection: row }]}>
-          {locating ? <ActivityIndicator size="small" color={palette.olive} /> : <Ionicons name="navigate" size={iconSize.md} color={palette.olive} />}
-          <Txt variant="label" style={{ flex: 1, textAlign: align }}>{locating ? c.locating : c.useLocation}</Txt>
-        </Press>}
-        {!!locationError && <Txt variant="caption" style={{ marginBottom: 8, textAlign: align }}>{locationError}</Txt>}
+      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
+        {!inputText && intro}
+        <View style={[styles.plate, styles.choices, { flexDirection: row }]}>
+          {field === 'pickup' && choice(locating ? c.locating : c.useLocation, locating ? <ActivityIndicator size="small" color={palette.forest} /> : <Ionicons name="locate" size={iconSize.lg} color={palette.forest} />, onLocate, false, locating)}
+          {choice(c.setOnMap, <Ionicons name="map-outline" size={iconSize.lg} color={palette.forest} />, () => { Keyboard.dismiss(); haptic.tap(); onMap(field); }, field === 'pickup')}
+        </View>
+        {!!locationError && <Txt variant="caption" style={{ textAlign: align }}>{locationError}</Txt>}
         {!!notice && <ErrorText>{notice}</ErrorText>}
         {onRetry && <Button title={c.retry} size="sm" variant="soft" onPress={onRetry} />}
         {!!linkUrl && !linked && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
         {!!postcodeQuery && !postcodeState && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {postcodeState?.hit && (() => {
+        {!!postcodeState?.hit && <Plate>{(() => {
           const hit = postcodeState.hit;
           const served = servedCity(hit);
           if (!served) return null;
@@ -284,62 +298,76 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
             accessibilityTitle={`${spokenPostcode(hit.postcode)}, ${hit.town}`}
             distance={formatSearchDistance(distanceOrigin, hit, c.km)}
             onPress={() => pick({ city: served, point: { latitude: hit.latitude, longitude: hit.longitude }, note: `${hit.postcode} · ${hit.town}` })} />;
-        })()}
-        {postcodeState?.status === 'not_found' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.postcodeNotFound}</Txt>}
-        {postcodeState?.status === 'offline' && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
-        {sharedPoint && <Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
-          onPress={() => { if (latestSharedLookup.current !== lookup) return; Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} />}
-        {!!sharedError && <Txt variant="caption" style={{ marginVertical: 8, textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
+        })()}</Plate>}
+        {postcodeState?.status === 'not_found' && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.postcodeNotFound}</Txt>}
+        {postcodeState?.status === 'offline' && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchOffline}</Txt>}
+        {sharedPoint && <Plate><Row icon="link-outline" title={c.sharedLocationUse} detail={`${sharedPoint.latitude.toFixed(5)}, ${sharedPoint.longitude.toFixed(5)}`}
+          onPress={() => { if (latestSharedLookup.current !== lookup) return; Keyboard.dismiss(); haptic.tap(); onMap(field, sharedPoint); }} /></Plate>}
+        {!!sharedError && <Txt variant="caption" style={{ textAlign: align }}>{c[sharedMessage[sharedError]]}</Txt>}
         {!inputText && <>
-          {savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
+          <Plate>{savedStops.map(p => <Row key={`s${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)}
             detail={`${p.point ? '' : `${c.placeNoPin} · `}${p.label === 'other' ? city(p.city)[language] : `${city(p.city)[language]} · ${p.note}`}`} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} onForget={() => onForget(p.id)} />)}
           {outsideStops.map(p => <Row key={`x${p.id}`} icon={p.label === 'home' ? 'home-outline' : p.label === 'work' ? 'briefcase-outline' : 'star-outline'} title={placeName(p.label, p.note)} detail={c.placeOutsideArea} onForget={() => onForget(p.id)} />)}
-          {recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}
-          {!savedStops.length && !recentStops.length && serviceCities.map(item => <Row key={item.id} icon="business-outline" title={item[language]} onPress={() => pick({ city: item.id, point: null, note: '' })} />)}
+          </Plate>
+          <Plate>{recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}</Plate>
+          {/* The towns stand like the board at a road junction: the name, and how far it is from the start. */}
+          <View style={[styles.plate, styles.towns, { flexDirection: row }]} accessibilityLabel={c.cities}>
+            {serviceCities.map(item => {
+              const distance = formatSearchDistance(distanceOrigin, item, c.km);
+              return <Press key={item.id} accessibilityLabel={[item[language], distance].filter(Boolean).join(', ')} onPress={() => pick({ city: item.id, point: null, note: '' })}
+                containerStyle={styles.townCell} style={[styles.town, { flexDirection: row }]}>
+                <Txt variant="label" style={{ flex: 1 }}>{item[language]}</Txt>
+                {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
+              </Press>;
+            })}
+          </View>
         </>}
-        {saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
+        <Plate>{saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
         {(shownHits && !near && distanceOrigin ? rerankLocalHits(shownHits, distanceOrigin) : shownHits)?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
-        {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}
+        {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}</Plate>
         {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchMapNone}</Txt>}
-        {shown?.failed && <Txt variant="caption" center style={{ marginVertical: 12 }}>{c.searchOffline}</Txt>}
-        {(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
-          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
+        {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchMapNone}</Txt>}
+        {shown?.failed && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchOffline}</Txt>}
+        <Plate>{(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
+          detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}</Plate>
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
-          <View style={{ marginTop: 10 }}><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
+          <View><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
         {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {onSuggest && !!term && !!shown && !shown.failed && <Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { if (!isCurrent()) return; Keyboard.dismiss(); onSuggest(field, term); }} />}
-        {(!!shown?.hits.length || !!wideHits?.length) && <Txt variant="micro" style={{ marginTop: 12, textAlign: align }}>{c.mapCredit}</Txt>}
+        {onSuggest && !!term && !!shown && !shown.failed && <Plate><Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { if (!isCurrent()) return; Keyboard.dismiss(); onSuggest(field, term); }} /></Plate>}
+        {(!!shown?.hits.length || !!wideHits?.length) && <Txt variant="micro" style={{ textAlign: align }}>{c.mapCredit}</Txt>}
       </ScrollView>
-      <View style={styles.footer}>
-        <Button title={c.setOnMap} icon="pin-outline" onPress={() => { Keyboard.dismiss(); haptic.tap(); onMap(field); }} />
-      </View>
     </KeyboardAvoidingView>
   </SafeAreaView>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   screen: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: layers.modal, backgroundColor: palette.paper },
-  column: { flex: 1 },
-  top: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, backgroundColor: palette.card, borderBottomWidth: 1, borderBottomColor: palette.hair },
-  bar: { alignItems: 'center', gap: 8 },
-  rail: { gap: 4 },
-  fieldRow: { alignItems: 'center', gap: 12 },
-  // the route's own ends, as on the route line and the map: an ink pickup ring and a clay drop-off square
-  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
-  square: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.forest },
-  service: { alignItems: 'center', gap: 8, flexShrink: 1 },
+  column: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center' },
+  top: { gap: space[2], paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[3] },
+  bar: { alignItems: 'center', gap: space[3] },
+  // The route card: the ring and the pin joined by the road, a field beside each; the field being answered is white in a cobalt edge.
+  route: { alignItems: 'stretch', padding: space[2], borderRadius: radius.xl, backgroundColor: palette.card, ...shadow },
+  fields: { flex: 1, minWidth: 0, gap: space[1] },
   // Let the input scroll its own text, never the whole page, on a narrow phone.
-  inputWrap: { flex: 1, minWidth: 0, alignItems: 'center', borderBottomWidth: 1, borderColor: palette.hair },
-  inputWrapOn: { borderBottomWidth: 2, borderColor: palette.forest },
-  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 8, fontSize: 16, lineHeight: 28, fontFamily: face.medium, color: palette.ink },
-  inputOn: { minHeight: 54, fontSize: 22, lineHeight: 38, fontFamily: face.semibold },
+  inputWrap: { flex: 1, minWidth: 0, minHeight: 52, alignItems: 'center', borderRadius: radius.md, borderWidth: 2, borderColor: 'transparent' },
+  inputWrapOn: { borderColor: palette.forest, backgroundColor: palette.card },
+  input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: space[3], fontSize: 17, lineHeight: 29, fontFamily: face.medium, color: palette.ink },
+  inputOn: { fontFamily: face.semibold },
+  list: { gap: space[3], paddingHorizontal: space[4], paddingBottom: space[6] },
+  plate: { borderRadius: radius.lg, backgroundColor: palette.card, overflow: 'hidden', ...shadow },
+  plateRows: { marginBottom: -1 }, // the last hairline falls outside the plate
+  choices: { flexWrap: 'wrap' },
+  choiceCell: { flexGrow: 1, flexBasis: 'auto' },
+  choice: { minHeight: 52, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[2] },
+  splitRight: { borderRightWidth: 1, borderRightColor: palette.hair },
+  splitLeft: { borderLeftWidth: 1, borderLeftColor: palette.hair },
   distance: { fontVariant: ['tabular-nums'], flexShrink: 0 },
-  rowWrap: { alignItems: 'center', gap: 4, borderBottomWidth: 1, borderBottomColor: palette.hair },
-  row: { alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8 },
-  rowLine: { borderBottomWidth: 1, borderBottomColor: palette.hair },
-  footer: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.paper, borderTopWidth: 1, borderTopColor: palette.hair },
-  wait: { paddingVertical: 16, alignItems: 'center' },
+  rowWrap: { alignItems: 'center', borderBottomWidth: 1, borderBottomColor: palette.hair },
+  row: { alignItems: 'center', gap: space[3], minHeight: 60, paddingVertical: space[2], paddingHorizontal: space[3] },
+  towns: { flexWrap: 'wrap', paddingVertical: space[1] },
+  townCell: { flexGrow: 1, flexBasis: '50%', minWidth: 136 },
+  town: { minHeight: 48, alignItems: 'center', gap: space[2], paddingHorizontal: space[4] },
+  wait: { paddingVertical: space[4], alignItems: 'center' },
 }));
