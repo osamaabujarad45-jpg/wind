@@ -46,7 +46,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --node-only ]; then
   exit
 fi
 
-HOST=${1:?public host name, e.g. 20.217.202.98.sslip.io}
+HOST=${1:?public host name, e.g. windapp-ps.israelcentral.cloudapp.azure.com}
 BACKUP_ACCOUNT=${2:-}   # private Azure Blob account for the off-host backup copy (deploy.md)
 CADDY_TEMPLATE=$(dirname -- "$0")/Caddyfile
 [ -r "$CADDY_TEMPLATE" ] || { echo "copy the vm-israel/Caddyfile alongside provision.sh" >&2; exit 1; }

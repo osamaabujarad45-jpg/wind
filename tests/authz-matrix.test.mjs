@@ -103,7 +103,7 @@ try {
       assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': [deviceSecret, deviceSecret] })).status, 403);
       assert.equal(adminRequestAllowed(admin.user.id, 'admin', {
         socket: { remoteAddress: '198.51.100.10' },
-        headers: { host: '20.217.202.98.sslip.io', 'x-wind-control-device': `${deviceSecret}, ${deviceSecret}` },
+        headers: { host: 'windapp-ps.israelcentral.cloudapp.azure.com', 'x-wind-control-device': `${deviceSecret}, ${deviceSecret}` },
         headersDistinct: { 'x-wind-control-device': [deviceSecret, deviceSecret] },
       }, 'active'), false, 'duplicate X-Wind-Control-Device headers must be rejected');
       assert.equal((await controlLogin('0599810008', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
@@ -212,7 +212,7 @@ try {
         const base = require('./app.json').expo;
         const cfg = require('./app.config.js')({ config: base });
         console.log(JSON.stringify({ name: cfg.name, scheme: cfg.scheme, pkg: cfg.android.package, updatesEnabled: cfg.updates.enabled, extraKeys: Object.keys(cfg.extra), hasSharing: cfg.plugins.some(p => (Array.isArray(p) ? p[0] : p) === 'expo-sharing') }));
-      `], { cwd: new URL('.', root), env: { ...process.env, WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io', EAS_BUILD: '', WIND_LOCAL_TEST: '' }, encoding: 'utf8' });
+      `], { cwd: new URL('.', root), env: { ...process.env, WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://windapp-ps.israelcentral.cloudapp.azure.com', EAS_BUILD: '', WIND_LOCAL_TEST: '' }, encoding: 'utf8' });
       const ownerCfg = JSON.parse(cfgOut.trim());
       assert.equal(ownerCfg.name, 'Wind Control');
       assert.equal(ownerCfg.scheme, 'wind-control');
@@ -222,7 +222,7 @@ try {
       assert.ok(!ownerCfg.extraKeys.includes('ownerControlDeviceToken'), 'app.config.js never puts secrets in extra');
       assert.throws(() => execFileSync(process.execPath, ['-e', `require('./app.config.js')`], {
         cwd: new URL('.', root),
-        env: { ...process.env, WIND_OWNER_APP: '1', EAS_BUILD: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' },
+        env: { ...process.env, WIND_OWNER_APP: '1', EAS_BUILD: '1', EXPO_PUBLIC_API_URL: 'https://windapp-ps.israelcentral.cloudapp.azure.com' },
         stdio: 'pipe',
       }), 'WIND_OWNER_APP=1 must be refused under EAS_BUILD');
     } finally { delete process.env.WIND_CONTROL_DEVICE_TOKEN_HASH; }

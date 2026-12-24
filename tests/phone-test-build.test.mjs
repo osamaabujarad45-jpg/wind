@@ -150,12 +150,12 @@ try {
         process.env.EXPO_PUBLIC_API_URL = `https://${host}`;
         assert.throws(build, /retired API host/, host);
       }
-      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io';
+      process.env.EXPO_PUBLIC_API_URL = 'https://windapp-ps.israelcentral.cloudapp.azure.com';
       assert.doesNotThrow(build, 'the current production address builds');
-      process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io/';
+      process.env.EXPO_PUBLIC_API_URL = 'https://windapp-ps.israelcentral.cloudapp.azure.com/';
       assert.doesNotThrow(build, 'one trailing slash is dropped by the app');
       for (const tail of ['/api', '/?', '/#', '?', '#', '//', '\\', '\\api']) { // the app appends /api/… to this text
-        process.env.EXPO_PUBLIC_API_URL = `https://20.217.202.98.sslip.io${tail}`;
+        process.env.EXPO_PUBLIC_API_URL = `https://windapp-ps.israelcentral.cloudapp.azure.com${tail}`;
         assert.throws(build, /no credentials, path/, tail);
       }
     } finally {
@@ -280,7 +280,7 @@ try {
     assert.equal(captainNoGs.android.googleServicesFile, undefined);
 
     // 3. Control app: ps.wind.app.control, zero background GPS.
-    const control = loadConfig({ WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' });
+    const control = loadConfig({ WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://windapp-ps.israelcentral.cloudapp.azure.com' });
     assert.equal(control.android.package, EXPECTED_PACKAGES.control);
     assert.equal(control.extra.appFlavor, 'control');
     assert.equal(control.extra.backgroundLocationEnabled, false);
@@ -297,7 +297,7 @@ try {
 
     // 5. Invalid flavors and conflicting flags fail fast.
     assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'merchant' }), /Invalid WIND_APP_FLAVOR/);
-    assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'captain', WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://20.217.202.98.sslip.io' }), /cannot be combined/);
+    assert.throws(() => loadConfig({ WIND_APP_FLAVOR: 'captain', WIND_OWNER_APP: '1', EXPO_PUBLIC_API_URL: 'https://windapp-ps.israelcentral.cloudapp.azure.com' }), /cannot be combined/);
     assert.throws(() => loadConfig({ ...testBase, WIND_APP_FLAVOR: 'consumer', WIND_TEST_ROLE: 'customer' }), /cannot be combined/);
 
     // 6. Defense-in-depth manifest plugin strips leaked background GPS & location FGS services on consumer builds, keeps them on captain builds.

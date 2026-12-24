@@ -5,7 +5,7 @@
 # After installing, provision the 256-bit owner-device token once via Android Keystore:
 #   adb -s <serial> shell am start -a android.intent.action.VIEW -d "wind-control://provision#token=<SECRET>" ps.wind.app.control
 param(
-  [string]$ApiUrl = 'https://20.217.202.98.sslip.io',
+  [string]$ApiUrl = 'https://windapp-ps.israelcentral.cloudapp.azure.com',
   [string]$DeviceSerial = 'R5CTB0FJP9Z',
   [switch]$Install
 )

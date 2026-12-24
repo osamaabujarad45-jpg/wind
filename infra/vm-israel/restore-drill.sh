@@ -2,8 +2,8 @@
 # Restore drill for the Israel Central host: sudo bash restore-drill.sh <copy> <blob-name> [<photo-archive>]
 # Proves that an OFF-HOST backup restores and serves, without touching /data, the live API or ingress (NFR-06).
 # The VM's identity may only create backup blobs (role "Wind backup blob creator"), so the operator fetches the copy:
-#   az storage blob list --account-name windbakur0a1i9b -c wind-backups --auth-mode login --prefix wind-<yyyymmdd> --query "[].name" -o tsv
-#   az storage blob download --account-name windbakur0a1i9b -c wind-backups --auth-mode login -n <blob-name> -f wind-drill.db
+#   az storage blob list --account-name windbak46bd7fea -c wind-backups --auth-mode login --prefix wind-<yyyymmdd> --query "[].name" -o tsv
+#   az storage blob download --account-name windbak46bd7fea -c wind-backups --auth-mode login -n <blob-name> -f wind-drill.db
 #   scp wind-drill.db windadmin@<host>:/home/windadmin/   (then delete the local copy)
 # Fetch the shop photos the same way: the newest wind-media-<stamp>.tar at or before the copy's hour (photos are sent only when they change).
 # The drill then:
