@@ -18,7 +18,7 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 1. **A road sign, not a brochure.** One hero (ETA, fare, the decision), one primary action pinned at the bottom, few words.
 2. **Transparent by layout.** Price, who pays, "cash only", the breakdown, what happens next and when a countdown ends are visible before the person commits (the SKILL's "never cut" table). Honesty comes from layout and required facts, not extra sentences; the text budget only goes down.
 3. **State is a mark and a word.** Five journey states (wait, live, attention, problem, done), each a fixed word plus an icon; colour is the third signal.
-4. **Accessible by default.** 44 px touch targets (48 for primary controls), 200% text, TalkBack, RTL, reduced motion and contrast are part of done.
+4. **Accessible by default.** 48 px touch targets, 200% text, TalkBack, RTL, reduced motion and contrast are part of done.
 5. **Arabic first.** Compose in Arabic, then check English. IBM Plex Sans Arabic draws both scripts, the arrows and ₪.
 6. **Nothing floats alone.** Buttons over a map live in one joined strip (`ControlStrip`, `MapControls`) placed from the sheet's real top edge; a screen adds a button to the strip, never beside it.
 7. **Feels good.** Crisp plates, one calm motion language, skeletons instead of spinners, immediate press feedback, no animation just to be seen.
