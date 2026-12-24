@@ -57,7 +57,7 @@ export default function Book() {
 }
 
 function BookForm() {
-  const { palette, colors, shadow, sheetShadow } = useTheme();
+  const { palette, colors, sheetShadow } = useTheme();
   const styles = useStyles();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ service?: string; from?: string; to?: string; toLat?: string; toLng?: string; toNote?: string; fromCity?: string; fromLat?: string; fromLng?: string; fromNote?: string; pick?: string; when?: string; again?: string; keep?: string; saved?: string; sharedLat?: string; sharedLng?: string; sharedLink?: string; sharedError?: string; sharedSeq?: string }>();
@@ -1475,7 +1475,7 @@ function BookForm() {
         </View>}
         {isCustomer && <View style={styles.promo}>
           {applied ? <Row gap={8}>
-            <Ionicons name="pricetag" size={16} color={palette.olive} />
+            <Ionicons name="pricetag" size={16} color={palette.forest} />
             <View style={{ flex: 1 }}>
               <Txt variant="label">{pending ? fill(c.promoApplied, { code: isolate(applied.code), d: money(applied.discount) }) : c.promoCode}</Txt>
             </View>
@@ -1492,7 +1492,7 @@ function BookForm() {
           </> : <View>
             {/* Every credit the customer holds is offered: the first one alone hid the rest. */}
             {price >= 2 && credits.map(credit => <Press key={credit.code} accessibilityLabel={fill(c.useCredit, { r: money(credit.amount), code: credit.code })} onPress={() => applyPromo(credit.code)} disabled={promoBlocked || checking}>
-              <Row gap={8} style={styles.textAction}><Ionicons name="gift-outline" size={16} color={palette.olive} /><Txt variant="label" style={{ flex: 1 }}>{fill(c.useCredit, { r: money(credit.amount), code: credit.code })}</Txt></Row>
+              <Row gap={8} style={styles.textAction}><Ionicons name="gift-outline" size={16} color={palette.forest} /><Txt variant="label" style={{ flex: 1 }}>{fill(c.useCredit, { r: money(credit.amount), code: credit.code })}</Txt></Row>
             </Press>)}
             {!locked && <ListRow icon="pricetag-outline" label={c.promoAdd} onPress={() => setPromoOpen(true)} expanded={false} />}
           </View>)}
@@ -1547,15 +1547,15 @@ function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: City
   const startAlign = rtl ? 'flex-end' : 'flex-start';
   // One action that adds this pin and keeps the place's label.
   if (existing) return <Press accessibilityLabel={c.savePin} onPress={() => void onSave(existing.label, placeCity, trimmed, point, true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
-    <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePin}</Txt></Row>
+    <Row gap={6} style={styles.textAction}><Ionicons name="pin-outline" size={16} color={palette.forest} /><Txt variant="label">{c.savePin}</Txt></Row>
   </Press>;
   if (!open) return <Press accessibilityLabel={c.savePlace} onPress={() => setOpen(true)} style={{ alignSelf: startAlign, marginTop: -6, marginBottom: 8 }}>
-    <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.olive} /><Txt variant="label">{c.savePlace}</Txt></Row>
+    <Row gap={6} style={styles.textAction}><Ionicons name="bookmark-outline" size={16} color={palette.forest} /><Txt variant="label">{c.savePlace}</Txt></Row>
   </Press>;
   return <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 8 }}>
     {(['home', 'work', 'other'] as const).map(label => <Press key={label} accessibilityLabel={`${c.savePlace}: ${c[`place_${label}`]}`}
       onPress={() => { setOpen(false); void onSave(label, placeCity, trimmed, point); }}>
-      <Row gap={6} style={styles.textAction}><Ionicons name={placeIcons[label]} size={16} color={palette.olive} /><Txt variant="label">{c[`place_${label}`]}</Txt></Row>
+      <Row gap={6} style={styles.textAction}><Ionicons name={placeIcons[label]} size={16} color={palette.forest} /><Txt variant="label">{c[`place_${label}`]}</Txt></Row>
     </Press>)}
   </View>;
 }

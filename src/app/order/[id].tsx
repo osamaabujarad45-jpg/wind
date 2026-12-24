@@ -28,7 +28,7 @@ import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
 import PinSheet from '../../pin-sheet';
 import { DestinationChangeCard } from '../../destination-change';
-import { CaptainCard, DrivingTools, FactRow, Plate, PlateRow, Tool } from '../../order-plates';
+import { CaptainCard, DrivingTools, FactRow, Plate, PlateRow } from '../../order-plates';
 import { FreightDetails } from '../../freight-details';
 import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, searchUnanswered, secondsUntil } from '../../ride-flow';
 import { arrivingNow, kmLabel } from '../../map-math';
@@ -90,7 +90,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
-  const { c, language, money, err, row, rtl, openLink } = useCopy();
+  const { c, language, money, err, rtl, openLink } = useCopy();
   // A reason this build has no words for (a newer build's, or support's own holds) shows the title alone, never "undefined".
   const reasonLine = (title: string, key: string) => {
     const label = (c as Record<string, string | undefined>)[key];
@@ -1141,6 +1141,11 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>
     </>}
   </>;
+  // clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map
+  const turn = maneuver && <>
+    <Txt variant="h2" clamp={1} style={{ color: colors.onSign }}>{maneuverDistance(maneuver.metres, c)}</Txt>
+    <Txt variant="label" clamp={largeText ? 2 : 3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>
+  </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
@@ -1151,17 +1156,15 @@ function OrderDetail({ me }: { me: Me | null }) {
       fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
-      {maneuver ? <View accessibilityLiveRegion="polite" style={[styles.nav, { flexDirection: row, flexWrap: 'wrap' }]}>
-        <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        <Ionicons name={maneuverIcon(maneuver.step)} size={36} color={palette.clay} />
-        <View style={{ flex: 1 }}>
-          <Txt variant="h2" clamp={1} style={{ color: colors.onSign }}>{maneuverDistance(maneuver.metres, c)}</Txt>
-          {/* clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map */}
-          {!largeText && <Txt variant="label" clamp={3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>}
-        </View>
-        {safetyButton}
-        {/* Large text: the road takes the width under the buttons instead of a tall narrow column between them. */}
-        {largeText && <Txt variant="label" clamp={3} style={{ width: '100%', color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>}
+      {maneuver ? <View accessibilityLiveRegion="polite" style={styles.nav}>
+        <Row gap={space[3]}>
+          <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
+          <Ionicons name={maneuverIcon(maneuver.step)} size={36} color={palette.clay} />
+          <View style={{ flex: 1 }}>{!largeText && turn}</View>
+          {safetyButton}
+        </Row>
+        {/* Large text: the distance and the road take the width under the buttons instead of a tall narrow column between them. */}
+        {largeText && turn}
       </View> : <ControlStrip across>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
         <View style={styles.topPill}>
@@ -1187,7 +1190,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!focusedPanel && !!booked && <Row gap={8} style={{ marginBottom: 4 }}>
-      <Ionicons name="calendar-outline" size={18} color={palette.olive} />
+      <Ionicons name="calendar-outline" size={18} color={palette.forest} />
       <Txt variant="h2" numberOfLines={2} style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(booked) })}</Txt>
     </Row>}
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
@@ -1438,7 +1441,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
       <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
       <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
         onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.ink }]}>
-        <Txt variant="label" style={{ color: messagesOnly ? palette.card : palette.olive }}>{c.chatMessagesOnly}</Txt>
+        <Txt variant="label" style={{ color: messagesOnly ? palette.card : palette.forest }}>{c.chatMessagesOnly}</Txt>
       </Press>
     </Row>}
     {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
@@ -1456,7 +1459,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
         {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
-          <Txt variant="label" style={{ color: palette.olive }}>{c.chatResend}</Txt>
+          <Txt variant="label" style={{ color: palette.forest }}>{c.chatResend}</Txt>
         </Press>}
         <Press accessibilityLabel={`${c.chatDiscard}: ${u.body}`} disabled={busy} style={styles.unsentAction}
           onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(outbox.current, u.requestId)); }, c.chatDiscard, c.cancel)}>
@@ -1472,7 +1475,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
       <Txt variant="micro" style={{ marginBottom: 4 }}>{c.chatQuickReplies}</Txt>
       <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
         {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
-          <Txt variant="label" style={{ color: palette.olive }}>{c[key]}</Txt>
+          <Txt variant="label" style={{ color: palette.forest }}>{c[key]}</Txt>
         </Press>)}
       </View>
       {/* Send sits beside the field, as in messaging apps: below it, the keyboard would cover it while typing. */}
@@ -1610,7 +1613,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
 const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
   topPill: { flex: 1, minWidth: 0, minHeight: 56, justifyContent: 'center', paddingHorizontal: space[1], paddingVertical: space[1] },
-  nav: { alignItems: 'center', gap: space[3], backgroundColor: colors.sign, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
+  nav: { gap: space[1], backgroundColor: colors.sign, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   liveHead: { gap: space[2], marginBottom: space[2] },
   drive: { gap: space[3] },
   waiting: { gap: space[1] },

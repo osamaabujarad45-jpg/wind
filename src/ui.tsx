@@ -191,7 +191,7 @@ export function usePullRefresh(onRefresh?: () => Promise<unknown>) {
   const { palette } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const refresh = onRefresh && (async () => { setRefreshing(true); try { await onRefresh(); } finally { setRefreshing(false); } });
-  return refresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.olive} /> : undefined;
+  return refresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} /> : undefined;
 }
 
 export function Screen({ children, onRefresh, footer, scrollRef, scroll = true }: {
@@ -647,14 +647,16 @@ export function CodeField({ label, value, onChangeText, length = 6, disabled, on
 }
 
 // error: shown under the field it belongs to (SYSTEM.md: error text near fields), with a red edge.
-export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, revealable, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength }: {
+export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, revealable, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength, inline }: {
   label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; multiline?: boolean;
   hint?: string; // a rule the value must meet, shown under the field while typing (a placeholder vanishes at the first letter)
   keyboardType?: 'default' | 'phone-pad' | 'decimal-pad' | 'number-pad' | 'email-address'; secureTextEntry?: boolean; revealable?: boolean; autoCorrect?: boolean; autoComplete?: 'tel' | 'password' | 'new-password' | 'name' | 'email' | 'username' | 'one-time-code';
   onSubmitEditing?: () => void; onBlur?: () => void; returnKeyType?: 'go' | 'next'; inputRef?: React.RefObject<TextInput | null>; icon?: IconName; error?: string; disabled?: boolean; maxLength?: number;
+  inline?: boolean; // a short number beside its label, for a long form of settings; large text puts the label back on top
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
+  const scale = useTextScale();
   const { align, row, c } = useCopy();
   const [revealed, setRevealed] = useState(false);
   const canReveal = secureTextEntry && revealable;
@@ -679,14 +681,16 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
     const sub = Keyboard.addListener('keyboardDidHide', () => ref.current?.blur());
     return () => sub.remove();
   }, [focused, ref]);
+  const beside = inline && scale <= wrapAbove;
   return <View style={styles.field}>
+    <View style={beside && { flexDirection: row, alignItems: 'center', gap: space[3] }}>
     {/* Tapping the label focuses its field, as on the web (A53 walk, 22 Nov). Screen readers already hear the label on the input,
         so the label and its text are hidden from them, and it is no keyboard stop on the web (Haiku PR #105 M1, M2). */}
-    <Pressable accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden tabIndex={-1}
+    <Pressable accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden tabIndex={-1} style={beside && { flex: 1 }}
       disabled={disabled} onPress={() => ref.current?.focus()}>
-      <Txt variant="label" style={{ marginBottom: 6 }}>{label}</Txt>
+      <Txt variant="label" style={{ marginBottom: beside ? 0 : 6 }}>{label}</Txt>
     </Pressable>
-    <View style={[styles.inputWrap, { flexDirection: row }, focused && styles.inputFocused, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && { alignItems: 'flex-start' }]}>
+    <View style={[styles.inputWrap, { flexDirection: row }, focused && styles.inputFocused, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && { alignItems: 'flex-start' }, beside && { width: 112 }]}>
       {icon && <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />}
       <TextInput ref={ref} maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityHint={aloud(error || hint)} aria-disabled={disabled} editable={!disabled} maxLength={maxLength} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={disabled ? palette.secondary : palette.faint}
         multiline={multiline} keyboardType={keyboardType} secureTextEntry={secureTextEntry && !visible} autoComplete={autoComplete === 'password' ? 'current-password' : autoComplete} autoCorrect={secureTextEntry ? false : autoCorrect} textAlign={inputAlign}
@@ -703,6 +707,7 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
         style={{ minWidth: sizes.touchMin, minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={iconSize.xl} color={palette.secondary} />
       </Press>}
+    </View>
     </View>
     {!!error && <Row gap={5} style={{ marginTop: 5 }}>
       <Ionicons name="alert-circle" size={14} color={palette.error} />
@@ -796,7 +801,7 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
 // Looping "live" dot: state indication for anything in progress.
 export function Pulse({ color: given, size: s = 8 }: { color?: string; size?: number }) {
   const { palette } = useTheme();
-  const color = given ?? palette.olive;
+  const color = given ?? palette.forest;
   const reduced = useReducedMotion();
   return <Animated.View style={[{ width: s, height: s, borderRadius: s, backgroundColor: color },
     !reduced && {
@@ -809,7 +814,7 @@ export function Pulse({ color: given, size: s = 8 }: { color?: string; size?: nu
 // Reduced motion keeps one static ring so the state still reads without movement.
 export function Radar({ color: given, size: s = 120, children }: { color?: string; size?: number; children?: React.ReactNode }) {
   const { palette } = useTheme();
-  const color = given ?? palette.olive;
+  const color = given ?? palette.forest;
   const reduced = useReducedMotion();
   const ring = (delay: number): StyleProp<ViewStyle> => [
     { position: 'absolute', width: s, height: s, borderRadius: s / 2, borderWidth: 2, borderColor: color, backgroundColor: `${color}22` },
@@ -855,7 +860,7 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
   const { palette } = useTheme();
   const { c, err } = useCopy();
   if (failed && onRetry) return <View style={{ paddingVertical: 16, gap: 8 }}>{!!error && <ErrorText>{err(error)}</ErrorText>}<Button title={c.retry} icon="refresh" variant="soft" onPress={onRetry} /></View>;
-  return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.olive} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
+  return <View style={{ padding: 32 }} accessible accessibilityRole="progressbar" accessibilityLabel={c.loadingState}><ActivityIndicator color={palette.forest} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden /></View>;
 }
 
 // ---------- tabs ----------

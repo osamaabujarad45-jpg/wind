@@ -52,8 +52,8 @@ for (const gone of ['merchantPinOutsideTown', 'supportImprovements', 'supportImp
 
 // 1. Guest tracking: pull to refresh, a polite status, a support way out, and feedback when a link will not open.
 assert.match(track, /<Screen onRefresh=\{reload\}/, 'guest tracking exposes pull-to-refresh');
-const summary = between(track, '<View style={styles.summary}>', '<View style={styles.map}>');
-assert.match(summary, /accessibilityLiveRegion="polite"><Txt variant=\{showEta \? 'label' : 'h2'\}>\{statusText\(c, data\)\}/, 'the status is announced');
+const summary = between(track, '<SignPanel style={styles.summary}>', '<View style={styles.map}>');
+assert.match(summary, /accessibilityLiveRegion="polite"><Txt variant=\{showEta \? 'label' : 'h1'\}[^>]*>\{statusText\(c, data\)\}/, 'the status is announced');
 assert.doesNotMatch(between(summary, 'accessibilityLiveRegion', '</View>'), /EtaLine/, 'the ETA line is outside the live region (it changes every estimate)');
 assert.match(track, /SUPPORT_URL \? <Button title=\{c\.support\}[^>]*variant="ghost"[^>]*onPress=\{\(\) => open\(SUPPORT_URL!\)\}/, 'support is a second choice that opens the support line');
 assert.match(track, /Linking\.openURL\(url\)\.catch\(\(\) => setLinkFailed\(true\)\)/, 'a link that will not open is not swallowed');
@@ -62,12 +62,12 @@ assert.doesNotMatch(track, /\.catch\(\(\) => undefined\)/, 'no swallowed openURL
 
 // 1. Merchant Accept sits with the countdown and the preparation minutes, before the items and packing.
 const group = between(merchant, '{(requested || requestFailure) && <View', '{s.handoverException');
-const order_ = ['<Txt variant="display">{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />', 'title={c.merchantAccept}',
+const order_ = ['>{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />', 'title={c.merchantAccept}',
   "{requestFailure?.action === 'accept' && <ErrorText>"].map(marker => group.indexOf(marker));
 assert.ok(order_.every((at, i) => at >= 0 && (i === 0 || at > order_[i - 1])),
   'in one group, before the items: countdown, preparation minutes, the totals Accept confirms, Accept, then its refusal');
 assert.doesNotMatch(between(merchant, '{requestOpen && <>', '</>}'), /requestFailure\?\.action === 'accept'/, 'the accept refusal is not hidden inside the open request');
-assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <View style=\{\{ marginBottom: 16 \}\}><ShopLines order=\{order\} totalsOnly \/><\/View>\}/,
+assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <Plate><PlateRow[^>]*><ShopLines order=\{order\} totalsOnly \/><\/PlateRow><\/Plate>\}/,
   'the totals show once: in the request group while it is shown, after the items otherwise');
 
 // 1. Background location: Settings recovery next to the warning and in the optional card.
@@ -135,7 +135,7 @@ assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the del
 assert.match(order, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/);
 
 // 6. Line edit failures show inside the open line editor, next to the action that failed.
-const editor = between(merchant, '{editing === l.id && <View', '{s.state === \'preparing\' && <View style={{ marginBottom: 20 }}>');
+const editor = between(merchant, '{editing === l.id && <View', '{s.state === \'preparing\' && <View style={{ marginBottom: space[5] }}>');
 for (const action of ['w', 's', 'r']) assert.match(editor, new RegExp(`<ErrorText>\\{lineFailure\\(\`${action}\\$\\{l\\.id\\}\`\\)\\}</ErrorText>`), `${action} failure in the editor`);
 assert.match(merchant, /requestFailure \|\| \/\^\[wsr\]\\d\+\$\/\.test\(failure\?\.action \?\? ''\) \? undefined : failure\?\.message/, 'line failures stay out of the Ready area');
 assert.ok(['w12', 's3', 'r40'].every(a => /^[wsr]\d+$/.test(a)) && !['ready', 'prep', 'reject'].some(a => /^[wsr]\d+$/.test(a)), 'only line actions match');

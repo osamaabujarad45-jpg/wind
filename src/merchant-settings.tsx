@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Plate, PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
@@ -9,7 +10,6 @@ import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
 import { Button, Check, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Section, Stepper, Txt, useCopy } from './ui';
-import { useTheme } from './theme-context';
 
 type Statement = {
   balanceAgorot: number;
@@ -96,6 +96,7 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
   const activePreset = HOURS_PRESETS.find(p => p.open === opens && p.close === closes)?.id ?? '';
   return <View style={{ marginBottom: 24 }}>
     <Section title={c.merchantHours} />
+    <Plate><PlateRow pad>
     <FilterChips label={c.merchantHours} value={activePreset} onChange={id => {
       const preset = HOURS_PRESETS.find(p => p.id === id);
       if (!preset) return;
@@ -117,6 +118,7 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
     </View>
     {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
+    </PlateRow></Plate>
   </View>;
 }
 
@@ -145,15 +147,15 @@ function PrepEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: b
     finally { setBusy(false); }
   }
 
-  return <View style={{ marginBottom: 24 }}>
-    <Section title={c.merchantPrepMinutes} />
+  return <Plate style={{ marginBottom: 24 }}><PlateRow pad>
+    <Txt variant="title" header style={{ marginBottom: 8 }}>{c.merchantPrepMinutes}</Txt>
     <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
       <Stepper value={minutes} min={1} max={180} step={5} label={c.merchantPrepMinutes} onChange={v => { setMinutes(v); if (saved) onSaved(false); }} />
       <Button title={c.save} size="sm" variant="outline" loading={busy} disabled={!dirty || busy} onPress={save} />
     </Row>
     {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
     <ErrorText>{error}</ErrorText>
-  </View>;
+  </PlateRow></Plate>;
 }
 
 /** A rush: minutes added to every new order for the next hour. It lives beside the orders, because that is when a shop needs it. */
@@ -194,7 +196,7 @@ export function MerchantDaysOff({ merchant, reload }: MerchantSettingsProps) {
     catch (e) { setError(err(e)); }
     finally { setBusy(false); }
   }
-  return <View style={{ marginBottom: 24 }}>
+  return <Plate style={{ marginBottom: 12 }}><PlateRow style={{ paddingHorizontal: 16 }}>
     <ListRow icon="calendar-outline" label={c.merchantDaysOff} value={off.length ? off.map(label).join(' · ') : undefined} below expanded={open} onPress={() => setOpen(!open)} />
     {open && <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 0 }}>
       {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: 138 }}>
@@ -202,7 +204,7 @@ export function MerchantDaysOff({ merchant, reload }: MerchantSettingsProps) {
       </View>)}
     </Row>}
     <ErrorText>{error}</ErrorText>
-  </View>;
+  </PlateRow></Plate>;
 }
 
 export function useMerchantStatement(enabled: boolean) {
@@ -210,24 +212,25 @@ export function useMerchantStatement(enabled: boolean) {
 }
 
 export function MerchantStatement({ data, error, reload }: ReturnType<typeof useMerchantStatement>) {
-  const { palette } = useTheme();
   const { c, money, err } = useCopy();
   if (!data) return <Loading failed={!!error} onRetry={reload} />;
   return <>
-    <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 12 }}>
-      <Txt variant="title" header>{c.merchantBalance}</Txt>
-      <Txt variant="display">{money(data.balanceAgorot / 100)}</Txt>
+    <Plate><PlateRow pad>
+      <Row gap={12}>
+        <Txt variant="title" header style={{ flex: 1 }}>{c.merchantBalance}</Txt>
+        <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(data.balanceAgorot / 100)}</Txt>
+      </Row>
       <Txt variant="caption">{fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })}</Txt>
-    </View>
+    </PlateRow></Plate>
     {!!error && <ErrorText>{err(error)}</ErrorText>}
     {!!data.entries.length && <View style={{ marginTop: 16 }}>
       <Section title={c.merchantStatement} />
-      {data.entries.slice(0, 20).map(e => <Row key={e.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, justifyContent: 'space-between', paddingVertical: 8 }}>
+      <Plate>{data.entries.slice(0, 20).map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
         <Txt variant="caption" style={{ flex: 1 }}>{[
           (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
         ].filter(Boolean).join(' · ')}</Txt>
-        <Txt variant="caption" style={{ writingDirection: 'ltr' }}>{money(e.amountAgorot / 100)}</Txt>
-      </Row>)}
+        <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
+      </Row></PlateRow>)}</Plate>
     </View>}
   </>;
 }

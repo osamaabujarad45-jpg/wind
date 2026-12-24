@@ -136,7 +136,7 @@ export function SceneMapView(props: SceneMapProps) {
     {/* Never a blank box while the page loads over a slow connection. */}
     {drawn !== run && <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
-      <ActivityIndicator color={palette.olive} />
+      <ActivityIndicator color={palette.forest} />
     </View>}
     <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
       onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />

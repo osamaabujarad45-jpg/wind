@@ -7,7 +7,7 @@ import type { PaymentRailId } from './payment-rails';
 import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-payment';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
-import { CaptainCard, Plate, PlateRow } from './order-plates';
+import { Plate, PlateRow } from './order-plates';
 import { CodeCells, MoneyLine, SafetyRow, SignPanel } from './wind-kit';
 
 function formatTimer(seconds: number): string {

@@ -156,7 +156,7 @@ export default function Home() {
         if (me) rememberHomeDestination(me.user.id, place.key, { city: place.city, note: place.note, point: place.point });
         book(service, place.params);
       }} style={[styles.place, { flexDirection: row }]}>
-      <Ionicons name={place.icon} size={iconSize.md} color={palette.olive} />
+      <Ionicons name={place.icon} size={iconSize.md} color={palette.forest} />
       <View style={{ flex: 1 }}>
         <Txt variant="label" numberOfLines={2}>{isolate(place.title)}</Txt>
         {place.title !== place.note && <Txt variant="caption" numberOfLines={2}>{isolate(place.note)}</Txt>}
@@ -303,7 +303,7 @@ export default function Home() {
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={2} />)}
       {cars && <Row gap={space[2]} style={{ marginBottom: space[2] }}>
-        <Ionicons name="car-outline" size={iconSize.sm} color={palette.olive} />
+        <Ionicons name="car-outline" size={iconSize.sm} color={palette.forest} />
         <Txt variant="caption" style={{ flex: 1 }}>{nearbyLabel}</Txt>
       </Row>}
       {sheetOpen && service && service !== 'shop' && quickPlaces.length > 0 && <>
@@ -318,7 +318,7 @@ export default function Home() {
         {bookable?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
             onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
-            <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
+            <Ionicons name="location-outline" size={iconSize.md} color={palette.forest} />
             <View style={{ flex: 1 }}>
               <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
               <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>

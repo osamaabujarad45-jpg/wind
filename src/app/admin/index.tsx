@@ -14,9 +14,9 @@ import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '..
 import { useOnce } from '../../use-once';
 import { Badge, Button, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
-import { face, radius, sizes, space } from '../../theme';
+import { brandInk, face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
@@ -64,7 +64,7 @@ export default function Dashboard() {
   const columns = useAdminColumns();
   const { c, money, err } = useCopy();
   const { date } = useFormat();
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
   const intake = useApi<IntakeState>('/admin/intake', 30_000);
   const outbox = useApi<{ items: OutboxReviewItem[] }>('/admin/outbox/review', 30_000);
@@ -142,26 +142,27 @@ export default function Dashboard() {
     {(intake.data || intakeLoadError) && <View style={{ marginBottom: space[2] }}>
       {intake.data?.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
         text={intake.data.reason ? `${c.intakePausedBanner} · ${isolate(intake.data.reason)}` : c.intakePausedBanner} />}
-      <AdminLine>
-        {intakeLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
+      {intakeLoadError && <AdminLine>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
           <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
           <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadIntake(); }} />
-        </Row>}
-        {intake.data && <>
-          <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
-            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              {!intake.data.paused && <Txt variant="label">{c.intakeOpenLabel}</Txt>}
-              <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
-            </View>
-            {canToggleIntake && <Button
-              title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
-              variant={intake.data.paused ? 'primary' : 'outline'}
-              size="sm"
-              disabled={intakeBusy}
-              onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
-            />}
-          </Row>
-          {intakeDraft && (intakeDraft.action === 'pause' || intake.data.canResume === true) && <View style={{ marginTop: space[3], gap: space[2] }}>
+        </Row>
+      </AdminLine>}
+      {/* The first thing an operator checks: are new orders open, and how many are moving now. */}
+      {intake.data && <SignPanel style={{ gap: space[1], marginBottom: space[2] }}>
+        {!intake.data.paused && <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.intakeOpenLabel}</Txt>}
+        <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
+          <Txt variant="h1" style={{ flexGrow: 1, flexShrink: 1, color: colors.onSign, fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
+          {canToggleIntake && <Button
+            title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
+            variant="soft"
+            size="sm"
+            disabled={intakeBusy}
+            onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
+          />}
+        </Row>
+      </SignPanel>}
+      {intake.data && intakeDraft && (intakeDraft.action === 'pause' || intake.data.canResume === true) && <AdminLine>
             <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }}
               error={intakeStale ? c.err_intake_changed : intakeError} maxLength={300} disabled={intakeBusy} />
             <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
@@ -175,9 +176,7 @@ export default function Dashboard() {
               />
               <Button title={c.cancel} variant="ghost" size="sm" disabled={intakeBusy} onPress={() => { setIntakeDraft(null); setIntakeReason(''); setIntakeError(''); }} />
             </Row>
-          </View>}
-        </>}
-      </AdminLine>
+          </AdminLine>}
     </View>}
     {(!!outbox.data?.items.length || !!outboxLoadError) && <AdminLine>
       {outboxLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: outbox.data?.items.length ? space[2] : 0 }}>
@@ -256,7 +255,7 @@ export default function Dashboard() {
       {!!data.captainsWithoutPapers && <Shortcut label={c.captainsNoPapersCount} count={data.captainsWithoutPapers} onPress={() => router.navigate({ pathname: '/admin/users', params: { papers: 'missing' } })} />}
       <OfficeShelf />
 
-      <View style={{ marginTop: space[6], gap: space[2] }}>
+      <AdminLine style={{ marginTop: space[5] }}>
         <Txt variant="label">{c.profit}</Txt>
         <Txt variant="display">{money(data.profit)}</Txt>
         <Row gap={space[4]} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -273,7 +272,7 @@ export default function Dashboard() {
             {!!detail && <Txt variant="caption">{detail}</Txt>}
           </View>)}
         </Row>
-      </View>
+      </AdminLine>
 
       <ProfitChart daily={data.daily} />
 
@@ -325,9 +324,11 @@ function Shortcut({ label, count, onPress }: { label: string; count: number; onP
   return <Press accessibilityLabel={`${label}: ${count}`} onPress={onPress}>
     <AdminLine style={{ paddingVertical: 0 }}>
       <Row style={{ minHeight: sizes.control }}>
-        <Txt variant="title" style={{ color: palette.warn, minWidth: space[6], fontVariant: ['tabular-nums'] }}>{count}</Txt>
+        <View style={{ minWidth: 32, minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.sm, backgroundColor: palette.clay, alignItems: 'center', justifyContent: 'center' }}>
+          <Txt variant="title" style={{ color: brandInk, fontVariant: ['tabular-nums'] }}>{count}</Txt>
+        </View>
         <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
-        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.warn} />
+        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.secondary} />
       </Row>
     </AdminLine>
   </Press>;
@@ -363,7 +364,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   const pick = daily[safeSelected];
 
-  return <AdminLine style={{ marginTop: space[4] }}>
+  return <AdminLine>
     <Txt variant="title" header>{c.last14}</Txt>
     <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
       <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>

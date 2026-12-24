@@ -358,7 +358,7 @@ for (const [input, expected] of [
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
       '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
-      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
+      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' }, '../../order-plates': { Plate: 'Plate', PlateRow: 'PlateRow' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
       '../../shop-art': { itemArt: () => 'basket', kindOf: () => ({ key: 'grocery', category: 'grocery' }) }, '../../shop-pictures': { ItemPicture: 'ItemPicture' },
       '../../shop-ui': { itemPrice: i => String(i.priceAgorot) }, '../../merchant-starters': { missingStarters: () => [], StarterRail: 'StarterRail', StarterShelf: 'StarterShelf' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
@@ -402,7 +402,7 @@ for (const [input, expected] of [
       let spoken, focused = true;
       const render = catalogueHarness({ items: () => items, announce: text => { spoken = text; }, focused: () => focused });
       const search = tree => find(tree, node => node.type === 'Field' && node.props.label === c.merchantSearchItems);
-      const filters = tree => find(tree, node => node.type === 'FilterChips' && node.props.label === c.merchantCatalogue);
+      const filters = tree => find(tree, node => node.type === 'LightFilter' && node.props.label === c.merchantCatalogue);
       const empty = tree => find(tree, node => node.type === 'Empty')?.props.title;
       const shelf = tree => find(tree, node => node.type === 'StarterShelf');
       search(render()).props.onChangeText('unmatched');

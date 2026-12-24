@@ -15,7 +15,7 @@ import { Button, fill, IconButton, Txt, useCopy } from './ui';
 import { useReducedMotion } from './motion';
 import { useTextScale } from './use-text-scale';
 import { mapReadyMs } from './runtime-config';
-import { layers, radius, sheet, sizes, space } from './theme';
+import { layers, sheet, sizes, space } from './theme';
 import { pinPanel } from './pin-layout';
 import { ControlStrip } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';

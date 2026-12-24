@@ -110,7 +110,7 @@ assert.doesNotMatch(book, /const priceKey = JSON\.stringify/, 'book.tsx uses sca
 // 8. Token cleanup and dead export removal.
 const flowViews = read('src/flow-views.tsx');
 assert.doesNotMatch(flowViews, /marginBottom:\s*14\b|paddingHorizontal:\s*14\b|paddingVertical:\s*10\b|borderRadius:\s*12\b|borderRadius:\s*999\b/, 'flow-views.tsx uses space/radius/sizes tokens');
-assert.match(orderScreen, /nav: \{ alignItems: 'center', gap: space\[3\], backgroundColor: colors\.sign, borderRadius: radius\.lg, paddingHorizontal: space\[3\], paddingVertical: space\[2\] \}/, 'order/[id].tsx nav uses theme tokens');
+assert.match(orderScreen, /nav: \{ gap: space\[1\], backgroundColor: colors\.sign, borderRadius: radius\.lg, paddingHorizontal: space\[3\], paddingVertical: space\[2\] \}/, 'order/[id].tsx nav uses theme tokens');
 assert.match(orderScreen, /bubble: \{ maxWidth: '85%', borderRadius: radius\.lg, paddingHorizontal: space\[3\], paddingVertical: space\[2\], gap: 2 \}/, 'order/[id].tsx bubble uses theme tokens');
 const placeSuggestion = read('src/place-suggestion.tsx');
 assert.match(placeSuggestion, /map: \{ borderRadius: radius\.lg, overflow: 'hidden', marginBottom: space\[2\] \}/, 'place-suggestion.tsx map uses theme tokens');

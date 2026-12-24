@@ -16,11 +16,13 @@ import {
 import { CaptainCarStep, CaptainPapersStep, CaptainSignupSteps, PaperNumberModal } from '../captain-signup-views';
 import { useSession } from '../session';
 import { useOnce } from '../use-once';
-import { Button, Card, Header, Row, Screen, Txt, useCopy } from '../ui';
+import { Button, Header, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
+import { space } from '../theme';
+import { SignPanel } from '../wind-kit';
 
 export default function CaptainApply() {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const profile = me?.accountProfile;
@@ -104,14 +106,16 @@ export default function CaptainApply() {
           <Button title={c.back} variant="ghost" disabled={busy} onPress={() => setStep('car')} />
         </View>
       </>}
-      {step === 'review' && <Card style={{ gap: 12 }}>
-        <Row gap={10}>
-          <Ionicons name="time-outline" size={24} color={palette.warn} />
-          <Txt variant="h2" header style={{ flex: 1 }}>{c.captainReviewTitle}</Txt>
-        </Row>
-        <Txt variant="body">{c.captainReviewBody}</Txt>
-        <Button title={c.captainBackToProfiles} onPress={() => router.replace('/profiles')} />
-      </Card>}
+      {step === 'review' && <>
+        <SignPanel style={{ gap: space[1] }}>
+          <Row gap={space[2]}>
+            <Ionicons name="time-outline" size={24} color={palette.clay} />
+            <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{c.captainReviewTitle}</Txt>
+          </Row>
+          <Txt style={{ color: colors.onSign }}>{c.captainReviewBody}</Txt>
+        </SignPanel>
+        <View style={{ marginTop: space[4] }}><Button title={c.captainBackToProfiles} onPress={() => router.replace('/profiles')} /></View>
+      </>}
       <PaperNumberModal docKey={openPaper} docTitle={docTitle}
         onDone={(key, number) => setPapers(prev => ({ ...prev, [key]: number }))}
         onClose={() => setOpenPaper(null)} />

@@ -5,10 +5,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { fill, statusText } from '../../copy';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../theme-context';
 import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
-import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
-import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh } from '../../ui';
+import { MoreOrders, serviceMeta, tripTitle, useFormat, useOrders } from '../../parts';
+import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh, iconSize } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
@@ -87,22 +88,22 @@ function DispatchRow({ order, columns }: { order: Order; columns: boolean }) {
       style={{ paddingVertical: 10, minHeight: 48 }}>
       <Row gap={12} style={{ flexWrap: 'wrap', alignItems: columns ? 'center' : 'flex-start' }}>
         <Row gap={8} style={{ flex: columns ? 2.4 : 1, minWidth: 140, alignItems: 'flex-start' }}>
-          <ServiceIcon service={order.service} size={28} />
+          <View style={{ height: 26, justifyContent: 'center' }}><Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={palette.secondary} /></View>
           <View style={{ flex: 1 }}>
             <Txt variant="label" numberOfLines={2}>{route}</Txt>
             <Txt variant="caption">{service}</Txt>
           </View>
         </Row>
         {!columns && <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{total}</Txt>}
-        <Row gap={12} style={{ ...(columns ? { flex: 3 } : { width: '100%', paddingLeft: rtl ? 0 : 36, paddingRight: rtl ? 36 : 0 }), flexWrap: 'wrap' }}>
-          <View style={columns ? { flex: 1.35, minWidth: 120 } : { maxWidth: '100%' }}>
+        <Row gap={12} style={{ ...(columns ? { flex: 3 } : { width: '100%', paddingLeft: rtl ? 0 : 28, paddingRight: rtl ? 28 : 0 }), flexWrap: 'wrap' }}>
+          <View style={columns ? { flex: 1.35, minWidth: 120 } : { flexGrow: 1, maxWidth: '100%', alignItems: rtl ? 'flex-end' : 'flex-start' }}>
             <Badge label={state} status={order.status} {...order.shop?.state === 'awaiting_approval' && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
           </View>
           <View style={columns ? { flex: 1, minWidth: 92 } : undefined}>
             <Txt variant="micro">{ltr(code)}</Txt>
             <Txt variant="caption">{stamp}</Txt>
           </View>
-          {columns && <Txt variant="label" style={[{ flex: 0.65, fontVariant: ['tabular-nums'] }, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{total}</Txt>}
+          {columns && <Txt variant="label" style={[{ flex: 0.8, minWidth: 72, fontVariant: ['tabular-nums'] }, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{total}</Txt>}
         </Row>
       </Row>
     </Press>

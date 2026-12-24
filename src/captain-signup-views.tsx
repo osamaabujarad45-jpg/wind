@@ -19,7 +19,8 @@ import {
 } from './captain-signup';
 import { face, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Button, Card, ErrorText, Field, fill, maxScale, Press, Row, Txt, useCopy } from './ui';
+import { Button, ErrorText, Field, fill, maxScale, Press, Row, Stepper, Txt, useCopy } from './ui';
+import { Plate, PlateRow } from './order-plates';
 import { SafetyRow } from './wind-kit';
 
 /** Sign-up progress bar: You -> Car -> (Papers, while sign-up asks for them) -> Review. */
@@ -33,7 +34,7 @@ export function CaptainSignupSteps({ active }: { active: 'car' | 'papers' | 'rev
     {steps.map((step, idx) => {
       const done = idx <= steps.indexOf(active);
       return <View key={step} style={styles.stepCol}>
-        <View style={[styles.stepBar, { backgroundColor: done ? palette.ink : palette.line }]} />
+        <View style={[styles.stepBar, { backgroundColor: done ? palette.forest : palette.line }]} />
         <Txt variant="micro" style={{ color: done ? palette.ink : palette.secondary }}>{labels[step]}</Txt>
       </View>;
     })}
@@ -48,7 +49,7 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
   busy?: boolean;
   error?: string;
 }) {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const styles = useStyles();
   const { c, money, row } = useCopy();
   const [minSeats, maxSeats] = seatBounds(value.vehicle);
@@ -70,8 +71,8 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
         return <Press key={v} accessibilityRole="radio" accessibilityLabel={aloud(label)}
           accessibilityState={{ checked: on }} disabled={busy}
           onPress={() => pickVehicle(v)}
-          style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
-          <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
+          style={[styles.chip, on && { backgroundColor: colors.action, borderColor: colors.action }]}>
+          <Txt variant="label" style={on ? { color: colors.onAction } : undefined}>{label}</Txt>
         </Press>;
       })}
     </View>
@@ -94,26 +95,14 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
       onChangeText={plate => onChange({ ...value, plate })}
       placeholder={c.plateHint} maxLength={12} disabled={busy} />
 
-    {maxSeats > 0 && <Row gap={space[3]} style={styles.splitRow}>
+    {(maxSeats > 0 || canShare) && <Plate style={{ marginBottom: 0 }}>
+    {maxSeats > 0 && <PlateRow pad><Row gap={space[3]} style={styles.splitRow}>
       <Txt variant="title" style={{ flex: 1 }}>{c.captainSeatsLabel}</Txt>
-      <Row gap={space[2]}>
-        <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperDecrease} ${c.captainSeatsLabel}`)}
-          disabled={busy || value.seats <= minSeats}
-          onPress={() => onChange({ ...value, seats: clampSeats(value.vehicle, value.seats - 1) })}
-          style={[styles.stepBtn, (busy || value.seats <= minSeats) && styles.dim]}>
-          <Txt variant="title">−</Txt>
-        </Press>
-        <Txt variant="title" style={[styles.num, { minWidth: 28, textAlign: 'center' }]}>{String(value.seats)}</Txt>
-        <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.stepperIncrease} ${c.captainSeatsLabel}`)}
-          disabled={busy || value.seats >= maxSeats}
-          onPress={() => onChange({ ...value, seats: clampSeats(value.vehicle, value.seats + 1) })}
-          style={[styles.stepBtn, (busy || value.seats >= maxSeats) && styles.dim]}>
-          <Txt variant="title">+</Txt>
-        </Press>
-      </Row>
-    </Row>}
+      <Stepper value={value.seats} min={minSeats} max={maxSeats} label={c.captainSeatsLabel} disabled={busy}
+        onChange={seats => onChange({ ...value, seats: clampSeats(value.vehicle, seats) })} />
+    </Row></PlateRow>}
 
-    {canShare && <Row gap={space[3]} style={styles.splitRow}>
+    {canShare && <PlateRow pad><Row gap={space[3]} style={styles.splitRow}>
       <View style={{ flex: 1 }}>
         <Txt variant="title">{c.captainSharedTitle}</Txt>
         <Txt variant="caption">{fill(c.captainSharedSub, { p: money(9) })}</Txt>
@@ -121,10 +110,11 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
       <Switch value={value.sharedRides} disabled={busy}
         onValueChange={sharedRides => onChange({ ...value, sharedRides })}
         accessibilityLabel={aloud(c.captainSharedTitle)}
-        trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
+        trackColor={{ true: palette.forest, false: palette.field }} thumbColor={palette.card}
         // the same switch as the shop's stock list; react-native-web needs its own prop while on
         {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />
-    </Row>}
+    </Row></PlateRow>}
+    </Plate>}
 
     <Txt variant="caption">{c.captainCarVisibleNote}</Txt>
     <ErrorText>{error}</ErrorText>
@@ -156,10 +146,10 @@ export function CaptainPapersStep({ papers, busy, error, onOpen, onSubmit }: {
   return <View style={styles.stack}>
     <Txt variant="h1" header>{c.captainPapersTitle}</Txt>
     <Txt variant="body">{c.captainPapersBody}</Txt>
-    <Card style={styles.papersCard}>
-      {requiredRows.map((item, idx) => {
+    <Plate style={{ marginBottom: 0 }}>
+      {requiredRows.map(item => {
         const added = papers[item.key];
-        return <View key={item.key} style={[styles.paperRow, { flexDirection: row }, idx > 0 && styles.paperDivider]}>
+        return <View key={item.key} style={[styles.paperRow, { flexDirection: row }]}>
           <View style={[styles.paperBadge, { backgroundColor: added ? palette.olivePale : palette.muted }]}>
             <Ionicons name={added ? 'checkmark' : 'add'} size={18} color={added ? palette.olive : palette.ink} />
           </View>
@@ -177,7 +167,7 @@ export function CaptainPapersStep({ papers, busy, error, onOpen, onSubmit }: {
         </View>;
       })}
       {/* Owner rule (7 Dec 2026): Insurance is not needed for now; row stays for later with zero warnings/blocks. */}
-      <View style={[styles.paperRow, { flexDirection: row }, styles.paperDivider]}>
+      <View style={[styles.paperRow, { flexDirection: row }]}>
         <View style={[styles.paperBadge, { backgroundColor: palette.muted }]}>
           <Ionicons name="remove" size={18} color={palette.secondary} />
         </View>
@@ -187,7 +177,7 @@ export function CaptainPapersStep({ papers, busy, error, onOpen, onSubmit }: {
         </View>
         <Txt variant="label" style={{ color: palette.secondary }}>{c.captainLater}</Txt>
       </View>
-    </Card>
+    </Plate>
     <SafetyRow icon="shield-outline">{c.captainPapersPrivacy}</SafetyRow>
     <ErrorText>{error}</ErrorText>
     <Button title={ready ? c.captainSubmitForReview : fill(c.captainAddMoreToContinue, { n: missing.length })}
@@ -257,21 +247,16 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   chipsWrap: { flexWrap: 'wrap', gap: space[2] },
   chip: { minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   splitRow: { justifyContent: 'space-between', alignItems: 'center', paddingVertical: space[1] },
-  stepBtn: { width: sizes.control, height: sizes.control, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
-  dim: { opacity: 0.45 },
-  num: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
-  papersCard: { paddingVertical: space[1], paddingHorizontal: space[3], gap: 0 },
-  paperRow: { alignItems: 'center', gap: space[3], paddingVertical: space[3], minHeight: sizes.rowTall },
-  paperDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.hair },
-  paperBadge: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  paperRow: { alignItems: 'center', gap: space[3], padding: space[3], backgroundColor: palette.card, minHeight: sizes.rowTall },
+  paperBadge: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   paperGrow: { flex: 1, minWidth: 0, gap: space[1] },
-  addBtn: { minHeight: sizes.touchMin, minWidth: 64, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  addBtn: { minHeight: sizes.touchMin, minWidth: 64, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   addedTag: { minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center' },
   camBackdrop: { flex: 1, paddingHorizontal: space[4], paddingTop: space[12], paddingBottom: space[8], justifyContent: 'space-between' },
-  camClose: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  camTag: { paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.pill },
+  camClose: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  camTag: { paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.sm },
   camFrame: { alignSelf: 'center', width: '92%', maxWidth: 340, height: 210, borderRadius: radius.lg, borderWidth: 3, alignItems: 'center', justifyContent: 'center', padding: space[4] },
   camNativeBox: { gap: space[3] },
-  nightPrimaryBtn: { minHeight: sizes.controlLg, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[5] },
+  nightPrimaryBtn: { minHeight: sizes.controlLg, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[5] },
   nightInput: { minHeight: sizes.control, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space[3], fontFamily: face.regular, fontSize: 15, lineHeight: 26 },
 }));

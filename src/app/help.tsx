@@ -100,7 +100,7 @@ export default function Help() {
             onPress={() => setOpen(expanded ? null : key)}>
             <Row gap={12} style={{ minHeight: 52, paddingVertical: 8 }}>
               <Txt variant="title" style={{ flex: 1 }}>{c[`q_${key}`]}</Txt>
-              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={palette.olive} />
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={palette.forest} />
             </Row>
           </Press>
           {expanded && <View style={{ paddingBottom: 14 }}>

@@ -41,7 +41,7 @@ function GuideLine({ icon, text, onClose }: { icon: IconName; text: string; onCl
   const styles = useStyles();
   return <View style={styles.line}>
     <Row gap={8}>
-      <Ionicons name={icon} size={iconSize.md} color={palette.olive} />
+      <Ionicons name={icon} size={iconSize.md} color={palette.forest} />
       <Txt variant="caption" style={styles.lineText}>{text}</Txt>
       <Press accessibilityLabel={c.close} onPress={onClose} style={styles.close}>
         <Ionicons name="close" size={iconSize.md} color={palette.secondary} />

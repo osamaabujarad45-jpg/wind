@@ -15,9 +15,11 @@ import type { StarterItem } from '../../shop-kinds';
 import { ItemPicture } from '../../shop-pictures';
 import { itemPrice } from '../../shop-ui';
 import { useOnce } from '../../use-once';
-import { Button, Empty, ErrorText, Field, FilterChips, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
+import { Button, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { sizes, space } from '../../theme';
 import { useTheme } from '../../theme-context';
+import { LightFilter } from '../../light-filter';
+import { Plate, PlateRow } from '../../order-plates';
 import { SkeletonList } from '../../wind-kit';
 
 export default function MerchantCatalogue() {
@@ -68,7 +70,7 @@ export default function MerchantCatalogue() {
     {/* Keep the way to clear a filter if a refresh leaves fewer than four items. */}
     {(data.items.length >= 4 || query !== '' || stockFilter !== 'all') && <View style={{ marginBottom: space[3] }}>
       <Field label={c.merchantSearchItems} value={query} onChangeText={setQuery} maxLength={60} />
-      <FilterChips label={c.merchantCatalogue} value={stockFilter} onChange={setStockFilter} items={[
+      <LightFilter label={c.merchantCatalogue} value={stockFilter} onChange={setStockFilter} items={[
         { key: 'all', label: `${c.all} ${data.items.length}` },
         { key: 'in', label: `${c.merchantInStock} ${inStockCount}` },
         { key: 'out', label: `${c.merchantNotInStock} ${outOfStockCount}` },
@@ -77,9 +79,9 @@ export default function MerchantCatalogue() {
     {noMatches && <Empty icon="search-outline" title={c.merchantNoMatchingItems} />}
     {sections.map(section => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
-      {filtered.filter(i => i.section === section).map(i => {
+      <Plate>{filtered.filter(i => i.section === section).map(i => {
         const name = language === 'ar' ? i.nameAr : i.nameEn, price = itemPrice(i, c, money);
-        return <View key={i.id} style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: space[2] }}>
+        return <PlateRow key={i.id} style={{ paddingHorizontal: space[3], paddingVertical: space[2] }}>
           <Row gap={space[3]}>
             <Press onPress={() => setEditing({ item: i })} accessibilityLabel={`${c.edit} ${name}, ${price}`} containerStyle={{ flex: 1, minWidth: 0 }} style={{ minHeight: sizes.rowTall, justifyContent: 'center' }}>
               <Row gap={space[3]}>
@@ -88,20 +90,20 @@ export default function MerchantCatalogue() {
                   <Txt variant="title" numberOfLines={2}>{isolate(name)}</Txt>
                   <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{price}</Txt>
                   {/* The state in words, beside its switch: the switch alone is a colour. */}
-                  <Txt variant="label" style={{ color: i.available ? palette.olive : palette.warn }}>{i.available ? c.merchantInStock : c.merchantNotInStock}</Txt>
+                  <Txt variant="label" style={{ color: i.available ? palette.secondary : palette.warn }}>{i.available ? c.merchantInStock : c.merchantNotInStock}</Txt>
                 </View>
               </Row>
             </Press>
-            {busy === i.id && <ActivityIndicator size="small" color={palette.olive} />}
+            {busy === i.id && <ActivityIndicator size="small" color={palette.forest} />}
             <Switch value={i.available} onValueChange={() => { void toggle(i); }} disabled={busy !== null} hitSlop={12}
               accessibilityLabel={aloud(fill(c.merchantStockOf, { item: name }))} accessibilityState={{ busy: busy === i.id, disabled: busy !== null }}
-              trackColor={{ true: palette.olive, false: palette.field }} thumbColor={palette.card}
+              trackColor={{ true: palette.forest, false: palette.field }} thumbColor={palette.card}
               // react-native-web ignores thumbColor while the switch is on and paints its own teal
               {...(Platform.OS === 'web' && { activeThumbColor: palette.card })} />
           </Row>
           {rowError?.id === i.id && <ErrorText>{rowError.message}</ErrorText>}
-        </View>;
-      })}
+        </PlateRow>;
+      })}</Plate>
     </View>)}
     {data.items.length > 0 && !query && stockFilter === 'all' && <StarterRail items={missingStarters(kind, data.items)} onPick={starter => setEditing({ item: null, starter })} />}
   </Screen>;

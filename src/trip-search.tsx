@@ -287,8 +287,8 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {!!locationError && <Txt variant="caption" style={{ textAlign: align }}>{locationError}</Txt>}
         {!!notice && <ErrorText>{notice}</ErrorText>}
         {onRetry && <Button title={c.retry} size="sm" variant="soft" onPress={onRetry} />}
-        {!!linkUrl && !linked && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
-        {!!postcodeQuery && !postcodeState && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
+        {!!linkUrl && !linked && <View style={styles.wait}><ActivityIndicator color={palette.forest} /></View>}
+        {!!postcodeQuery && !postcodeState && <View style={styles.wait}><ActivityIndicator color={palette.forest} /></View>}
         {!!postcodeState?.hit && <Plate>{(() => {
           const hit = postcodeState.hit;
           const served = servedCity(hit);
@@ -326,7 +326,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         {(shownHits && !near && distanceOrigin ? rerankLocalHits(shownHits, distanceOrigin) : shownHits)?.map((hit, i) => <Row key={`${i}:${hit.latitude},${hit.longitude}`} icon={kindIcons[hit.kind ?? 'poi'] ?? 'location-outline'} title={hit.name}
           detailLine={placeDetail(hit, language)} distance={formatSearchDistance(distanceOrigin, hit, c.km)} phone={placePhone(hit)} website={placeWebsite(hit)} isCurrent={isCurrent} onPress={() => { if (isCurrent()) pickHit(hit); }} />)}
         {offlineTowns.map(p => <Row key={p.key} icon="business-outline" title={city(p.city)[language]} onPress={() => { if (isCurrent()) pick({ city: p.city, point: null, note: '' }); }} />)}</Plate>
-        {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
+        {!!term && !shown && <View style={styles.wait}><ActivityIndicator color={palette.forest} /></View>}
         {!!term && !!shown && !shown.failed && !shown.hits.length && !saved.length && !wideHits?.length && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchMapNone}</Txt>}
         {shown?.failed && <Txt variant="caption" center style={{ marginVertical: space[2] }}>{c.searchOffline}</Txt>}
         <Plate>{(wideHits && !near && distanceOrigin ? rerankLocalHits(wideHits, distanceOrigin) : wideHits)?.map((hit, i) => <Row key={`w${i}:${hit.latitude},${hit.longitude}`} icon="location-outline" title={hit.name}
@@ -334,7 +334,7 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
         <ErrorText>{wide?.failed}</ErrorText>
         {term.length >= 3 && !shared && !!shown && !shown.failed && shown.hits.length < 4 && (!wide || !!wide.failed) &&
           <View><Button title={c.searchMap.replace('{q}', () => isolate(term))} icon="map-outline" variant="outline" onPress={searchWider} /></View>}
-        {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.olive} /></View>}
+        {wide && !wide.hits && <View style={styles.wait}><ActivityIndicator color={palette.forest} /></View>}
         {onSuggest && !!term && !!shown && !shown.failed && <Plate><Row icon="add-circle-outline" title={c.placeSuggest} onPress={() => { if (!isCurrent()) return; Keyboard.dismiss(); onSuggest(field, term); }} /></Plate>}
         {(!!shown?.hits.length || !!wideHits?.length) && <Txt variant="micro" style={{ textAlign: align }}>{c.mapCredit}</Txt>}
       </ScrollView>
