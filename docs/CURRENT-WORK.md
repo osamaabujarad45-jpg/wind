@@ -1,5 +1,11 @@
 # CURRENT WORK — read me first
 
+**24 Dec 2026 · Wind moved to a new Azure server and is live again at `fd539f2c`** (address `https://windapp-ps.israelcentral.cloudapp.azure.com`; record: `docs/operations/deploy.md`).
+- **Why:** Azure stopped the old server on 23 December. Data came back from that morning's backup.
+- **Phones:** Android 1.1.19 switches to the new server by itself on its second launch. Older versions, and Home Screen installs of the old address, must install again.
+- **Now live too:** the shop order editor (#370), refund limits (#372), places from a short Google Maps code (#369).
+- **Next:** build, sign, check and publish Android 1.1.20 (`vc79`); `/download/wind.apk` is empty on the new server until then.
+
 **23 Dec 2026 · Web and server 1.1.20 released at `ba67d498` (05:07 UTC)** (PRs #363 to #366; record: `docs/operations/deploy.md`). The APK is still 1.1.19.
 - **All three lines (owner, 23 Dec):** ride, send and shop stay on in production. This replaces the parcel-only decision C73.
 - **Shops:** owners add a cover and item photos; a shop without photos shows a 3D object of its kind. Search finds shops and items.

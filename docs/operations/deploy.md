@@ -14,7 +14,27 @@ node tests/azure-infra.test.mjs
 
 The validation script compiles/lints the template and builds all three parameter examples with a fixed compile-only placeholder. It does not read operator secrets. The test checks compiled ingress/probe ports against the packaged API, the polling worker's minimum replica, and the separate graph-storage foundation. It has no deployment command, Azure login, or authenticated provider call.
 
-## Production host from 21 November 2026 (Israel Central)
+## Production host from 24 December 2026 (Israel Central, new subscription)
+
+The owner moved hosting to a new Pay-As-You-Go subscription (`668e61e0-…`) after Azure stopped the 21 November host on 23 December, 06:22 UTC (`SuspiciousActivity`). The procedures in the next section still apply; only the values below changed.
+
+| | 24 December host |
+| --- | --- |
+| Public address | `https://windapp-ps.israelcentral.cloudapp.azure.com` (static IP `wind-ip`, 20.217.193.214). Keep the DNS label: installed apps depend on it. |
+| VM | `wind-vm` in `wind-prod`, `israelcentral`, `Standard_D2ls_v6`, Ubuntu 24.04, 64 GB Standard SSD. The B-series quota is 0 and Azure refused an increase on 24 December. |
+| SSH | `ssh -i ~/.ssh/wind-vm-prod-1121 windadmin@windapp-ps.israelcentral.cloudapp.azure.com`; NSG rule `ssh-owner` allows only the operator's address |
+| Backups | account `windbak46bd7fea`, container `wind-backups`: hourly, create-only role, 30-day lifecycle, 14-day soft delete |
+| Provision | `sudo bash provision.sh windapp-ps.israelcentral.cloudapp.azure.com windbak46bd7fea` |
+| Road graph | `/srv/osrm-20261224`, six corpus routes answered |
+
+- **Release:** `/opt/wind-releases/20261224000915` from `master` `fd539f2c` (PR #375), package `wind-1224-fd539f2c.tar.gz`, SHA-256 `e8d5bd442a89a009ebe78bee64e28270a14406cfd6f7538554f574bf593ba488`. There is no earlier release on this host to fall back to.
+- **Data:** restored from the 23 December 06:00 UTC backup (SHA-256 `fbdeb2d2…`): 11 users, 10 orders. The newest order change in it is 16 December and the newest session use 18 December. The disabled subscription does not let the old disk be exported, so the 22 minutes after the backup could not be compared. The restore signs everyone out.
+- **Settings:** rebuilt from this runbook and the rollout records, because `/etc/wind-api.env` is on the stopped host: services `parcel,ride,shop`, `WIND_SHOP_TOWN=tulkarm`, `WIND_MIN_CLIENT_BUILD=10107`, `WIND_PROFILE_SWITCHING=1`, `WIND_POSTCODE=on`, `WIND_EXPO_PUSH_ENABLED=1`, `WIND_CONTROL_OWNER_ID=1`, the owner device token hash, presence off.
+- **Checks:** `check-deployment.mjs` 10/10; first off-server backup verified; the private Wind Control listener answers on loopback only. On a real iPhone 15 Pro (iOS 18) the site loaded in both languages and opened from the Home Screen.
+- **Installed apps:** Android `1.1.19` got the new address through EAS Update group `13c4e6c8-f01a-4c77-b084-5a4d91d8d671` (source `fc82b183`, only the address changed). The published app on the OPPO downloaded it on the first launch and used the new server on the second. Older versions and Home Screen installs of the old address must install again.
+- **Order 5:** pickup pay declined on 24 December by the owner's decision (no measured distance).
+
+## Production host from 21 November 2026 (Israel Central; stopped 23 December, history and procedures)
 
 **23 December 2026, 05:07 UTC server and web `1.1.20` (`ba67d498`, PRs #363 to #366), profile switching on:**
 
@@ -179,7 +199,7 @@ its data is backed up and those installs are rebuilt.
        4. Check `curl -fsS http://127.0.0.1:4000/api/ready` and the expected orders. If the recovery involved a restore, reapply later account changes and complete [email reconciliation and read-back](restore.md#reconcile-restored-recovery-email). Then use manual rollback step 7 to restart the backup timer, confirm its next run and reopen ingress.
      - Hourly backups (PR #103) reach a host only when `provision.sh` is re-run there: it rewrites the timer and adds `WIND_BACKUP_MAX_AGE_HOURS=3` to `/etc/wind-api.env`. Check with `systemctl list-timers wind-backup.timer` (next run within the hour) and `sudo grep WIND_BACKUP_MAX_AGE_HOURS /etc/wind-api.env`. The API reads the key only when it starts, so the 3-hour limit applies after the next install or `sudo systemctl restart wind-api`; confirm the running process has it with `sudo cat /proc/$(systemctl show -p MainPID --value wind-api)/environ | tr '\0' '\n' | grep WIND_BACKUP`. Either order is safe: a release from before the change ignores the key, and without the key a newer release keeps 26 hours. `provision.sh` replaces a key that is not a whole number of hours from 1 to 336, so a bad value cannot stop the newer release from starting.
      - First upgrade of a host provisioned before PR #101: re-run `provision.sh` first, so the hold check is in the Caddy unit and the missing-database check in the API unit, and confirm both with `systemctl cat caddy wind-api`.
-  3. Check with `node scripts/check-deployment.mjs --origin https://20.217.202.98.sslip.io`.
+  3. Check with `node scripts/check-deployment.mjs --origin https://windapp-ps.israelcentral.cloudapp.azure.com`.
 - **Rollback:**
   - `/opt/windapi-old-20261121125020` holds master `8df0f778` (PR #97); `/opt/windapi` is `078da0a2` (PR #99), installed with install-release.sh on 21 November.
   - Releases keep SQLite `user_version` 3, so the previous tree can open the database. A database created by the current schema is not rebuilt. An older database may be rebuilt once, on first start (`security_events`, `users`, `courier_block_reviews`; `server/db/sqlite-schema.ts`): drivers with no recognized vehicle become `pending`, and the `users` rebuild drops any column it does not list. Duplicate pending subscriptions are rejected on each start. Rolling back to the previous tree does not undo these changes; to return to the data from before an install, restore that install's own snapshot. `install-release.sh` writes `/data/backups/pre-install-<time>.db` (checked, kept 30 days) before every swap and prints its path; the old tree has the same `<time>`.

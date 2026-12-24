@@ -174,7 +174,7 @@ const baseExpo = req('../app.json').expo;
 const prevApiUrl = process.env.EXPO_PUBLIC_API_URL;
 const prevOwner = process.env.WIND_OWNER_APP;
 delete process.env.WIND_OWNER_APP;
-process.env.EXPO_PUBLIC_API_URL = 'https://20.217.202.98.sslip.io';
+process.env.EXPO_PUBLIC_API_URL = 'https://windapp-ps.israelcentral.cloudapp.azure.com';
 try {
   const publicCfg = req('../app.config.js')({ config: baseExpo });
   const sharingPlugin = publicCfg.plugins.find(p => Array.isArray(p) && p[0] === 'expo-sharing');
