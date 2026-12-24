@@ -370,9 +370,10 @@ export default function Jobs() {
   const activeLabel = carrying.length > 1 ? fill(c.carryingParcels, { n: carrying.length }) : c.activeOrder;
   const openActive = () => carrying.length > 1 ? router.push('/driver/trips') : router.push(`/order/${carrying[0]!.id}`);
   const resume = assigned && <Button title={activeLabel} icon="navigate-outline" onPress={openActive} />;
-  const needsTracking = assigned && work.known && !located;
+  const trouble = locating ? work.diagnostics.problem : null; // turning location on again does not cure these
+  const needsTracking = assigned && work.known && !located && !trouble;
   // A failed send (no answer or a non-2xx) is not "starting": say Wind cannot be reached (K18).
-  const trackingLabel = located ? c.sharingLocation : locating && work.diagnostics.lastSendFailed ? c.offline : locating ? c.locationStarting : c.locationOff;
+  const trackingLabel = located ? c.sharingLocation : trouble ? c[`location_${trouble}`] : locating && work.diagnostics.lastSendFailed ? c.offline : locating ? c.locationStarting : c.locationOff;
   // The standard build stops sharing when Wind is left, so its healthy status is the instruction itself: one line that the closed sheet has room for.
   const foregroundOnly = Platform.OS !== 'web' && !backgroundLocationEnabled();
   const trackingStatus = <Row gap={8} style={{ alignItems: 'flex-start' }}>
