@@ -271,10 +271,11 @@ export function Banner({ icon, text, action, onAction, tone = 'attention', role 
   const { palette, stateLook } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
+  const scale = useTextScale(); // at large text the action goes under the words instead of squeezing them to letters
   const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
-  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row }]} accessibilityRole={role} accessibilityLiveRegion="polite">
+  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row, flexWrap: 'wrap' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
     <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
-    <Txt variant="label" style={{ flex: 1, color: look.fg }}>{text}</Txt>
+    <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, flexBasis: action && scale > 1.2 ? 140 * scale : 0, color: look.fg }}>{text}</Txt>
     {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
   </View>;
 }

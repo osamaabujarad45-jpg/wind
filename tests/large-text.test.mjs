@@ -143,5 +143,6 @@ assert.ok(ui.includes('{!!right && <View style={styles.headerRight}>{right}</Vie
 assert.ok(ui.includes("headerRight: { flexShrink: 1, maxWidth: '55%' }"), 'the right slot shrinks and never takes more than 55%');
 assert.match(read('../src/app/order/[id].tsx'), /<Header title=\{orderCode\(order\.id\)\}.* back right=\{helpButton\} \/>/, 'the order status badge sits under the header, not beside the order number');
 assert.ok(read('../src/app/merchant/catalogue.tsx').includes("Platform.OS === 'web' && { activeThumbColor: palette.card }"), 'the web switch keeps the brand thumb');
+assert.match(read('../src/wind-kit.tsx'), /flexBasis: action && scale > 1\.2 \? 140 \* scale : 0[\s\S]{0,40}color: look\.fg/, 'a banner keeps its words whole: its action goes under them at large text');
 
 console.log('large-text ok');

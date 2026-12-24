@@ -1,4 +1,4 @@
-// Wind 4 first run: one screen, no carousel. The brand at dusk over the hills, one sentence of what Wind does, the active
+// Wind 4 first run: one screen, no carousel. The brand over the hills, one sentence of what Wind does, the active
 // lines, one button. Permissions are asked later, at the moment each is needed (location when a pickup is set, notifications
 // after the first booking), so nothing here asks for anything.
 import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -15,7 +15,7 @@ import { colors, radius, type Line } from '../theme';
 
 const HERO = require('../../assets/welcome-hills.jpg');
 const HERO_RATIO = 460 / 390; // the illustration's artboard; the image is sized explicitly (on web an absoluteFill image kept its 1170 px pixel size)
-const NIGHT_INK = colors.day.inverse, STONE = colors.day.onInverse; // the hero is the same in Day and Night: the brand at dusk
+const NIGHT_INK = colors.day.inverse, INK = colors.day.ink; // the hero is the same pale morning sky in Day and Night, so what lies on it is ink in both
 
 export default function Welcome() {
   const { palette } = useTheme();
@@ -39,8 +39,8 @@ export default function Welcome() {
     : c.welcomeBodyNeutral;
 
   return <View style={styles.root}>
-    {/* The dusk hero is always dark at the top edge, even in Day theme. */}
-    <StatusBar style="light" />
+    {/* The hero's sky is always pale at the top edge, even in Night theme. */}
+    <StatusBar style="dark" />
     <ScrollView bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
       <View style={{ height: hero, width: column, alignSelf: 'center' }}>
         <Image source={HERO} style={{ position: 'absolute', top: 0, left: 0, width: column, height: hero }} resizeMode="cover" accessibilityIgnoresInvertColors
@@ -48,12 +48,12 @@ export default function Welcome() {
         <SafeAreaView edges={['top']}>
           <Row gap={10} style={styles.top}>
             <Logo size={36} decorative />
-            <Txt variant="title" style={{ flex: 1, color: STONE }}>{c.brand}</Txt>
+            <Txt variant="title" style={{ flex: 1, color: INK }}>{c.brand}</Txt>
             {/* Written and spoken in the language it switches to, so a reader of that language finds it. */}
             <Press accessibilityLabel={c.languageSwitch} accessibilityLanguage={language === 'ar' ? 'en' : 'ar'}
-              focusColor={colors.night.focus}
+              focusColor={colors.day.focus}
               onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} style={styles.language}>
-              <Txt variant="label" style={{ color: STONE }}>{c.language}</Txt>
+              <Txt variant="label" style={{ color: INK }}>{c.language}</Txt>
             </Press>
           </Row>
         </SafeAreaView>
@@ -79,7 +79,7 @@ export default function Welcome() {
 const useStyles = themedStyles(palette => StyleSheet.create({
   root: { flex: 1, backgroundColor: NIGHT_INK },
   top: { paddingVertical: 10, paddingHorizontal: 20 },
-  language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(245,239,229,0.45)' },
+  language: { paddingHorizontal: 14, minHeight: 44, minWidth: 44, borderRadius: 22, justifyContent: 'center', borderWidth: 1, borderColor: colors.day.ink },
   sheet: { flexGrow: 1, alignSelf: 'center', marginTop: -36, backgroundColor: palette.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28,
     paddingHorizontal: 24, paddingTop: 28, paddingBottom: 20, gap: 14 },
   line: { flexGrow: 1, flexBasis: 88, alignItems: 'center', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 6, borderRadius: radius.xl, backgroundColor: palette.card },

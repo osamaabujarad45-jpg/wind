@@ -236,7 +236,8 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(supportSrc, /BackHandler/, 'Admin support intercepts hardware Back on phone');
   const welcomeSrc = read('src/app/welcome.tsx');
   assert.match(welcomeSrc, /0\.52/, 'Welcome hero caps height by viewport on landscape/short screens');
-  assert.match(welcomeSrc, /<StatusBar\s+style="light"\s*\/>/, 'Welcome dusk hero keeps light status bar icons in Day theme');
+  assert.match(welcomeSrc, /<StatusBar\s+style="dark"\s*\/>/, 'Welcome has a pale sky in both themes: dark status bar icons');
+  assert.equal((welcomeSrc.match(/color: INK/g) ?? []).length, 2, 'the brand and the language switch are ink on that sky, not white');
   const roadsSrc = read('src/app/roads.tsx');
   assert.match(roadsSrc, /road_need_cities/, 'Roads admin Add button distinguishes missing cities from missing name');
   assert.match(roadsSrc, /disabled=\{!!busy \|\| \(!on && draft\.cities\.length >= 3\)\}/, 'Roads city chips lock while Add is in flight');
