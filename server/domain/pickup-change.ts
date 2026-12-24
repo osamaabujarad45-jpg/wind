@@ -61,7 +61,10 @@ export function registerPickupRoutes(route: Parameters<typeof registerDestinatio
       const note = body.note === undefined ? r.pickup_note : text(body.note, 200, false);
       if (point.latitude === r.pickup_lat && point.longitude === r.pickup_lng && note === r.pickup_note) {
         // Before a captain is assigned the change applies at once, so the same request after a lost reply is already done.
-        if (r.status !== 'assigned' && r.booked_pickup_lat != null) return getOrder(id, user);
+        // With a captain, the same holds once they have accepted this very request.
+        if (r.booked_pickup_lat != null && (r.status !== 'assigned' || await db.one(`SELECT 1 FROM pickup_changes WHERE order_id = ?
+          AND state = 'accepted' AND driver_id = ? AND pickup_lat = ? AND pickup_lng = ? AND pickup_note = ?`,
+          id, r.driver_id, point.latitude, point.longitude, note))) return getOrder(id, user);
         fail(400, 'pickup_unchanged');
       }
       await safetyFree(id);

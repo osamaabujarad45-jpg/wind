@@ -3,6 +3,7 @@ import { AppState, Linking, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
 import { ApiError, apiSessionRevision, configureOwnerDeviceToken, errorCode, request } from './api-client';
+import { subscribeReached } from './api-signals.ts';
 import { cacheOrderSummaries } from './offline-recovery';
 import {
   isOwnerControlAndroidTarget,
@@ -63,6 +64,7 @@ export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
   const data = await request<T>(`${API_URL}/api${requestPath}`, body, method, signal);
   if (revision === apiSessionRevision() && /^\/orders(?:\/\d+)?(?:\?|$)/.test(path)) {
+    keepOrders(path, data, revision);
     if (Array.isArray(data)) void cacheOrderSummaries(data.map(readOrder), !/[?&](?:before|status)=/.test(path));
     else if (data && typeof data === 'object' && 'service' in data && 'id' in data) void cacheOrderSummaries([readOrder(data)]);
   }
@@ -71,6 +73,43 @@ export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST
 
 const RAW_TEXT = Symbol.for('wind.api.rawText');
 const MAX_POLL_BACKOFF_MS = 60_000;
+// A request that reached nobody costs the server nothing, so a dead spot is probed more often than a struggling server.
+const MAX_OFFLINE_BACKOFF_MS = 20_000;
+
+// What this session last read about its orders, in memory only. A screen opened while the network is down shows it, marked as not
+// updating, instead of a blank page: the captain's address and phone and the customer's code are what the two people at the door need.
+const lastDetails = new Map<string, unknown>();
+let lastList: unknown[] = [], lastRevision = 0, lastReadAt = 0;
+const LAST_KNOWN_MS = 6 * 60 * 60_000;
+const orderPath = /^\/orders\/(\d+)(?:\?|$)/;
+const updated = (order: unknown) => Number((order as { updatedAt?: unknown } | undefined)?.updatedAt) || 0;
+function keepOrders(path: string, data: unknown, revision: number) {
+  if (revision !== lastRevision) { lastDetails.clear(); lastList = []; lastRevision = revision; }
+  const id = orderPath.exec(path)?.[1];
+  if (!id) {
+    if (!Array.isArray(data) || /[?&](?:before|status)=/.test(path)) return;
+    lastList = data; lastReadAt = Date.now();
+    // The first page holds every open order: one it no longer lists has left this person, as a released job has.
+    const listed = new Set(data.map(order => String(order?.id)));
+    for (const kept of lastDetails.keys()) if (!listed.has(kept)) lastDetails.delete(kept);
+    return;
+  }
+  lastReadAt = Date.now();
+  lastDetails.delete(id); lastDetails.set(id, data);
+  if (lastDetails.size > 12) lastDetails.delete(lastDetails.keys().next().value!);
+}
+function forgetOrder(path: string) {
+  const id = orderPath.exec(path)?.[1];
+  if (!id) return;
+  lastDetails.delete(id);
+  lastList = lastList.filter(order => String((order as { id?: unknown })?.id) !== id);
+}
+function lastKnownOrder(path: string) {
+  const id = orderPath.exec(path)?.[1];
+  if (!id || lastRevision !== apiSessionRevision() || Date.now() - lastReadAt > LAST_KNOWN_MS) return undefined;
+  const detail = lastDetails.get(id), row = lastList.find(order => String((order as { id?: unknown })?.id) === id);
+  return detail && updated(detail) >= updated(row) ? detail : row;
+}
 
 function serializedPayload(value: unknown): string {
   if (value && typeof value === 'object' && RAW_TEXT in value) {
@@ -150,10 +189,16 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
         return undefined;
       }
       lastRetryAfterRef.current = e instanceof ApiError ? e.retryAfterMs : undefined;
+      const known = lastRawRef.current?.path === target || !['network', 'server_error', 'unavailable'].includes(code) ? undefined : lastKnownOrder(target);
+      if (known) {
+        lastRawRef.current = { path: target, raw: serializedPayload(known) };
+        setResult({ path: target, value: known as T });
+      }
       // Keep the last snapshot for transient failures, but never display data after access is revoked.
       if (terminal(code)) {
         if (lastRawRef.current?.path === target) lastRawRef.current = null;
         setResult(previous => previous?.path === target ? undefined : previous);
+        forgetOrder(target);
       }
       hasErrorRef.current = true;
       setError({ path: target, value: code });
@@ -166,7 +211,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
     const firstForPath = path !== null && loaded.current !== path;
     if (path !== null) loaded.current = path;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false, pending = false, foreground = true, failures = 0;
+    let stopped = false, pending = false, foreground = true, failures = 0, woken = false;
     lastRetryAfterRef.current = undefined;
     const clear = () => { if (timer) { clearTimeout(timer); timer = undefined; } };
     const tick = async () => {
@@ -175,11 +220,12 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
       const code = await load();
       pending = false;
       if (stopped || !foreground || (canLoad && !canLoad())) return;
-      if (code === undefined) { failures = 0; lastRetryAfterRef.current = undefined; } else failures++;
-      if (code && terminal(code)) return; // a revoked session or a gone order: polling again cannot help
+      if (code === undefined) { failures = 0; woken = false; lastRetryAfterRef.current = undefined; } else failures++;
+      if (code && terminal(code)) { failures = 0; return; } // a revoked session or a gone order: polling again cannot help
       const base = pollMs ?? 0;
       if (!base) return;
-      timer = setTimeout(tick, nextPollDelayMs(base, failures, lastRetryAfterRef.current));
+      timer = setTimeout(tick, nextPollDelayMs(base, failures, lastRetryAfterRef.current,
+        code === 'network' ? Math.max(base, MAX_OFFLINE_BACKOFF_MS) : undefined));
     };
     if (firstForPath || refetchOnFocus) void tick();
     // A backgrounded app must not keep the radio busy; the first poll on return brings the screen up to date —
@@ -193,7 +239,14 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
         if (!pending && refetchOnFocus) void tick();
       } else clear();
     });
-    return () => { stopped = true; clear(); subscription.remove(); generation.current++; };
+    // Another request got through: catch up now. Once per run of failures, so an endpoint that keeps failing still backs off.
+    const reached = subscribeReached(() => {
+      if (stopped || pending || !foreground || !failures || woken || !refetchOnFocus) return;
+      woken = true;
+      clear();
+      void tick();
+    });
+    return () => { stopped = true; clear(); reached(); subscription.remove(); generation.current++; };
   }, [load, pollMs, refetchOnFocus, path, canLoad]));
   const setData = useCallback((next: T) => {
     if (path !== latestPath.current) return;
@@ -201,6 +254,7 @@ export function useApi<T>(path: string | null, pollMs?: number, options?: { refe
     if (path) {
       lastRawRef.current = { path, raw: serializedPayload(next) };
       setResult({ path, value: next });
+      if (orderPath.test(path)) keepOrders(path, next, apiSessionRevision());
     }
   }, [path]);
   const reload = useCallback(() => load(true), [load]);
@@ -229,7 +283,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
   useFocusEffect(useCallback(() => {
     if (!path) { activePathRef.current = null; return; }
     activePathRef.current = path;
-    let stopped = false, since = 0, failures = 0;
+    let stopped = false, since = 0, failures = 0, woken = false;
     let lastFixRaw: string | null = null;
     let orderChangeSeq = 0;
     let foreground = AppState.currentState == null || AppState.currentState === 'active';
@@ -248,6 +302,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
         const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; orderChanged?: boolean; driverKey?: string | null }>(
           `${path}${suffix}`, undefined, undefined, request.signal);
         if (!request.signal.aborted) {
+          woken = false;
           if (answer.orderChanged) orderChangeSeq++;
           // Keep asking about the snapshot's driver until the snapshot changes.
           // The screen must hide its old driver and reload before displaying a new fix.
@@ -275,7 +330,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
           failures++;
           if (terminal(code)) { stopped = true; return; } // a revoked session or link ends the stream
           const retryAfterMs = error instanceof ApiError ? error.retryAfterMs : undefined;
-          const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), MAX_POLL_BACKOFF_MS);
+          const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS);
           pause = retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
         }
       } finally { pending = undefined; if (pendingRef.current === request) pendingRef.current = null; }
@@ -296,6 +351,12 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       if (active) { failures = 0; void poll(); }
       else pausePolling();
     });
+    const reached = subscribeReached(() => {
+      if (stopped || pending || !foreground || !failures || woken) return;
+      woken = true;
+      clearTimeout(timer); timerRef.current = null;
+      void poll();
+    });
     repollRef.current = () => { clearTimeout(timer); timer = undefined; timerRef.current = null; void poll(); };
     void poll();
     return () => {
@@ -303,6 +364,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       if (activePathRef.current === path) activePathRef.current = null;
       pausePolling();
       repollRef.current = null;
+      reached();
       subscription.remove();
     };
   }, [path]));

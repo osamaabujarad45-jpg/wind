@@ -93,6 +93,26 @@ try {
     assert.deepEqual(await retried, {});
     assert.equal(reads, 2, 'an active read still retries a transient network failure once');
     assert.equal(timers.size, 0);
+
+    // The server holds a live answer for up to 12 s: on a link that needs 5 s each way it could never arrive within 20.
+    globalThis.fetch = async () => { throw new Error('offline'); };
+    const watching = new AbortController();
+    const live = assert.rejects(request('https://test.invalid/api/orders/1/live?since=0', undefined, undefined, watching.signal), /aborted/);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([...timers.values()], [30_000, 800]);
+    watching.abort();
+    await live;
+
+    // A write with its own request id is repeated once, but never under another session.
+    let writes = 0;
+    globalThis.fetch = async () => { writes++; throw new Error('offline'); };
+    const write = assert.rejects(request('https://test.invalid/api/orders', { requestId: 'one-booking' }), /network/);
+    await new Promise(resolve => setImmediate(resolve));
+    invalidateApiSessionActions();
+    [...timers].find(([, delay]) => delay === 800)[0]();
+    await write;
+    assert.equal(writes, 1);
+    assert.equal(timers.size, 0);
   } finally {
     globalThis.setTimeout = originalTimer;
     globalThis.clearTimeout = originalClear;
