@@ -110,9 +110,8 @@ export function PhoneRecovery({ gate, onBack, onDone, layout }: {
     : <Button title={c.phone_recovery_save} icon="key-outline" onPress={save} loading={busy} disabled={!open || code.length !== 6 || !passwordOk || busy}
         reason={saveReason} />;
   return layout(<>
-    <Txt variant="display" header style={{ marginBottom: 4 }}>{c.phone_recovery_title}</Txt>
-    {notReady ? <Txt variant="caption" style={{ marginBottom: 12 }}>{c[notReady as CopyKey]}</Txt> : <>
-      <Txt variant="caption" style={{ marginBottom: 12 }}>{step === 'phone' ? c.phone_recovery_body : c.phone_recovery_proof}</Txt>
+    {notReady ? <Txt style={{ marginBottom: 16 }}>{c[notReady as CopyKey]}</Txt> : <>
+      <Txt style={{ marginBottom: 16 }}>{step === 'phone' ? c.phone_recovery_body : c.phone_recovery_proof}</Txt>
       {step === 'phone' ?
         <Field label={c.phone} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={20} disabled={busy} />
       : <>
@@ -128,7 +127,7 @@ export function PhoneRecovery({ gate, onBack, onDone, layout }: {
     </>}
     <ErrorText>{error}</ErrorText>
     <Press accessibilityRole="link" accessibilityLabel={c.backToSignIn} onPress={onBack} style={{ minHeight: 44, justifyContent: 'center' }}>
-      <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
+      <Txt variant="caption" style={{ color: palette.forest, fontFamily: face.semibold }}>{c.backToSignIn}</Txt>
     </Press>
   </>, primary);
 }

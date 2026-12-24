@@ -5,11 +5,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { city, foldPlace, isolate, isOpen, orderCode, type Service } from '../../model';
 import { bookingService, personalServices, type PersonalService } from '../../personal-services';
 import { MoreOrders, OrderRow, useOrders } from '../../parts';
+import { LightFilter } from '../../light-filter';
 import { useSession } from '../../session';
 import { radius, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
-import { Button, Choices, EmptyArt, ErrorText, Field, FilterChips, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, Choices, EmptyArt, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
 const SEARCH_FROM = 8;
@@ -75,6 +76,7 @@ export default function Orders() {
   // reason, so the empty state names the real one and the footer offers Home (current) instead of a "See all" that shows nothing.
   const filterActive = !!needle || service !== 'all';
   const filtered = filterActive && (periodOrders?.length ?? 0) > 0;
+  const failed = !!error && !data; // the list never arrived: the page says so in full, with Retry, instead of an error line over nothing
   const empty = !error && visible?.length === 0;
   const clearFilters = () => {
     setQuery('');
@@ -89,21 +91,22 @@ export default function Orders() {
     <Header title={c.orders} />
     <Choices tabs="underline" label={c.orders} items={[{ key: 'current', label: c.personalCurrent }, { key: 'past', label: c.personalPast }]}
       value={period} onChange={setPeriod} />
-    {lines.length > 0 && <FilterChips label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
-      value={service} onChange={setService} />}
+    {/* Nothing to narrow down (no orders here, or none could load): no filter over an empty page. */}
+    {lines.length > 0 && !failed && (!periodOrders || periodOrders.length > 0 || service !== 'all') && <View style={{ marginBottom: space[2] }}><LightFilter label={c.personalServices} items={[{ key: 'all', label: c.all }, ...lines.map(key => ({ key, label: labels[key] }))]}
+      value={service} onChange={setService} /></View>}
     {searchable && <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />}
     {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
     {searchable && presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
-      {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.pill, paddingHorizontal: space[1] }}>
+      {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
       </Row>)}
     </Row>}
-    <ErrorText>{error && err(error)}</ErrorText>
+    <ErrorText>{error && !failed ? err(error) : undefined}</ErrorText>
     <View accessibilityLiveRegion="polite" aria-live="polite">
-      {empty && !partialHistory && <View style={{ gap: space[2], alignItems: 'center', paddingVertical: space[8] }}>
+      {empty && !partialHistory && <View style={{ gap: space[4], alignItems: rtl ? 'flex-end' : 'flex-start', paddingVertical: space[8] }}>
         <EmptyArt icon={filtered ? 'search-outline' : 'receipt-outline'} />
-        <Txt variant="h2" center header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
+        <Txt variant="h2" header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View>}
     </View>
   </View>;
@@ -112,12 +115,21 @@ export default function Orders() {
       data={error && visible?.length === 0 ? [] : visible ?? []}
       extraData={rtl}
       keyExtractor={order => String(order.id)}
-      renderItem={({ item: order }) => <View style={{ borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      renderItem={({ item: order }) => <View style={period === 'current' ? { marginBottom: space[3] } : { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <OrderRow order={order} grounded />
       </View>}
       ListHeaderComponent={header}
       ListEmptyComponent={!visible || (error && visible.length === 0)
-        ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />)
+        ? (failed ? <View accessibilityRole="alert" style={{ gap: space[4], paddingVertical: space[6] }}>
+          <View style={{ gap: space[1] }}>
+            <Row gap={space[3]}>
+              <Ionicons name="cloud-offline-outline" size={28} color={palette.secondary} />
+              <Txt variant="h2" header style={{ flex: 1 }}>{c.offline}</Txt>
+            </Row>
+            <Txt>{err(error)}</Txt>
+          </View>
+          <Button title={c.retry} icon="refresh" onPress={reload} />
+        </View> : error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />)
         : undefined}
       ListFooterComponent={visible && period === 'past' ? <MoreOrders more={more} /> : null}
       refreshControl={refreshControl}
