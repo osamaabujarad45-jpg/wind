@@ -40,7 +40,11 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reject, setReject] = useState<(typeof merchantRejects)[number] | null>(null); // never pre-selected: the reason decides DLV-23 money
   const [busy, setBusy] = useState('');
-  const [failure, setFailure] = useState<{ action: string; message: string } | null>(null);
+  const [reported, setFailure] = useState<{ action: string; message: string; standing: string } | null>(null);
+  // A failure belongs to the step it was tried at. Once the order is seen past that step (the lost reply had gone through, or the
+  // customer cancelled), the step itself is the answer.
+  const standing = `${order?.status}:${order?.shop?.state}`;
+  const failure = reported?.standing === standing ? reported : null;
   const requestFailure = failure && ['accept', 'extend', 'reject'].includes(failure.action) ? failure : null;
   // A weight, substitute or remove failure belongs to the line editor that sent it (w12, s12, r12), not to the Ready area.
   const lineFailure = (action: string) => failure?.action === action ? failure.message : undefined;
@@ -82,7 +86,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
       setEditing(null); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteSheet(null);
       if (key === 'batch') setBatchDraft({});
     }
-    catch (e) { if (idRef.current === sentId) { setFailure({ action: key, message: err(e) }); if (key === 'batch' || key.startsWith('s')) void catalogue.reload(); } }
+    // The answer may be the part that was lost, or another device moved the order on: show what is saved now, not the old screen.
+    catch (e) { if (idRef.current === sentId) { setFailure({ action: key, message: err(e), standing }); void reload(); if (key === 'batch' || key.startsWith('s')) void catalogue.reload(); } }
     finally {
       if (inFlightFor.current === sentId) inFlightFor.current = null;
       if (idRef.current === sentId) setBusy('');
@@ -124,6 +129,11 @@ function MerchantOrderDetail({ id }: { id: string }) {
     <Txt variant="label">{ltr(code)}</Txt>
     <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} disabled={!!busy} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
   </>;
+  /** The change the shop is about to save takes the goods below its minimum, which ends the order (DLV-06): said before, not after. */
+  const ends = (line: ShopLine, toAgorot: number) => {
+    const goods = s.goodsAgorot - (line.finalAgorot ?? line.estimateAgorot) + toAgorot;
+    return goods === 0 || goods < (shop?.minOrderAgorot ?? 0);
+  };
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
     : `${g} ${c.merchantGramsUnit}`;
@@ -223,7 +233,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
               onPress={() => {
                 if (weight.state !== 'valid') return;
                 const run = () => act(`w${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { weightGrams: weight.grams });
-                if (weight.outlier) confirm(actualText, run, c.merchantSaveWeight, c.cancel, false);
+                const ending = ends(l, weight.priceAgorot);
+                if (weight.outlier || ending) confirm(ending ? `${actualText}\n${c.shopConsentCancels}` : actualText, run, c.merchantSaveWeight, c.cancel, ending);
                 else void run();
               }} />
             <ErrorText>{lineFailure(`w${l.id}`)}</ErrorText>
@@ -253,12 +264,15 @@ function MerchantOrderDetail({ id }: { id: string }) {
                   setEditing(null); setSubstitute(''); setSubstituteVariants([]); setFailure(null);
                   return;
                 }
-                act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, expectedAgorot: lineAgorot(selectedPriced.unitAgorot, qtyMilli), ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
+                const expectedAgorot = lineAgorot(selectedPriced.unitAgorot, qtyMilli);
+                const run = () => act(`s${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { substituteItemId: Number(substitute), qtyMilli, expectedAgorot, ...(substituteVariants.length ? { variants: substituteVariants } : {}) });
+                if (l.policy !== 'ask_first' && ends(l, expectedAgorot)) confirm(c.shopConsentCancels, run, c.merchantSubstituteSave, c.cancel);
+                else void run();
               }} />
             <ErrorText>{lineFailure(`s${l.id}`)}</ErrorText>
           </>}
           <Button title={c.merchantRemoveLine} size="sm" variant="danger" disabled={!!busy} loading={busy === `r${l.id}`}
-            onPress={() => confirm(fill(c.merchantRemoveConfirm, { item: name(l) }), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
+            onPress={() => confirm([fill(c.merchantRemoveConfirm, { item: name(l) }), ...(ends(l, 0) ? [c.shopConsentCancels] : [])].join('\n'), () => act(`r${l.id}`, `/merchant/orders/${order.id}/lines/${l.id}`, { remove: true }), c.merchantRemoveLine, c.cancel)} />
           <ErrorText>{lineFailure(`r${l.id}`)}</ErrorText>
           <Button title={c.cancel} size="sm" variant="ghost" disabled={!!busy} onPress={() => { setEditing(null); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteSheet(null); setFailure(null); }} />
         </View>}

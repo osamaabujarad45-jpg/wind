@@ -934,6 +934,7 @@ export const en: Copy = {
   adminShopAttention: 'Orders that need attention',
   adminAttn_no_captain: 'No captain yet',
   adminAttn_handover: 'Handover problem at the shop',
+  adminAttn_late: 'Shop late with the order',
   adminAttn_locked: 'Pickup code locked',
   adminAttn_fault: 'Fault not recorded after two days',
   adminNoShops: 'No shops yet',

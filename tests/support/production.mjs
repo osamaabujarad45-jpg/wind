@@ -54,6 +54,20 @@ export async function productionServer(name, env = {}) {
     const { accountProfile } = await call('/session/captain/availability', signedIn, { online: true, expectedRevision: signedIn.revision });
     return { ...signedIn, revision: accountProfile.revision };
   }
+  const shopDoor = { latitude: 32.315, longitude: 35.025 };
+  /** A published shop with a stocked shelf. `owner` is its session in shop mode; terms are what the admin sets at approval. */
+  async function shop(admin, phone, terms = {}, category = 'grocery') {
+    const applicant = await register(phone, `Synthetic Shop ${phone.slice(-2)}`);
+    const { merchant } = await call('/merchant/apply', applicant, { name: `Shop ${phone.slice(-2)}`, category, city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 }, phone,
+      licenceNo: 'TL-1', licenceExpiresAt: Date.now() + 365 * 86_400_000, hours: [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: 0, closeMinute: 1440 })) });
+    const { accountProfile } = await call('/session/mode', applicant, { mode: 'shop', expectedRevision: applicant.revision });
+    const seller = { ...applicant, revision: accountProfile.revision }, items = [];
+    for (const [nameEn, priceAgorot, byWeight] of [['Bread', 500], ['Cheese', 2500], ['Labneh', 1990], ['Tomatoes', 790, true], ['Meat', 5500, true]])
+      items.push(await call('/merchant/items', seller, { section: 'Food', nameAr: nameEn, nameEn, priceAgorot, byWeight: !!byWeight, requestId: randomUUID() }));
+    const approved = await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active', ...terms });
+    await call('/merchant/settings', seller, { paused: false });
+    return { ...approved, owner: seller, items };
+  }
   const booking = (service, extra = {}) => ({ service, pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupNote: 'West door', dropoffNote: 'East door',
     detail: service === 'ride' ? '' : 'Small box', option: service === 'ride' ? '1' : 'small', shared: false, contact: '0599690009', requestId: randomUUID(), ...extra });
   async function book(customer, service, extra) {
@@ -77,5 +91,5 @@ export async function productionServer(name, env = {}) {
     await main.shutdown();
     rmSync(directory, { recursive: true, force: true });
   }
-  return { ...main, call, register, login, owner, captain, booking, book, drive, deliver, close, origin, password };
+  return { ...main, call, register, login, owner, captain, shop, shopDoor, booking, book, drive, deliver, close, origin, password };
 }

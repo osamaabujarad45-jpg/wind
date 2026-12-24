@@ -83,7 +83,7 @@ test('K7/K8/K12 source wiring & Arabic/English copy parity', () => {
   const merchantOrder = read('src/app/merchant/order/[id].tsx');
   assert.match(merchantOrder, /onChangeText=\{setGrams\}/, 'preserve the entire entry until it is validated');
   assert.match(merchantOrder, /assessWeight\(grams,\s*l\.qtyMilli,\s*l\.unitAgorot\)/);
-  assert.match(merchantOrder, /if \(weight\.outlier\) confirm\(/);
+  assert.match(merchantOrder, /if \(weight\.outlier \|\| ending\) confirm\(/);
   assert.match(merchantOrder, /hint=\{orderedHint\}/);
   assert.match(merchantOrder, /title=\{c\.merchantRemovePackage\}[\s\S]*?title=\{c\.merchantReady\}/);
 
