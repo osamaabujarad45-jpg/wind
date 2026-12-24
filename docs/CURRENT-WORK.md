@@ -1,11 +1,26 @@
 # CURRENT WORK — read me first
 
+## Two Claude sessions in parallel (owner, 24 Dec 2026)
+
+| Session | Owns | Leaves alone |
+| --- | --- | --- |
+| Hosting | Azure, servers, `infra/`, `docs/operations/`, releases, the live database, pushes and merges | App screens, the map, feature fixes and their tests |
+| App | App screens, the map, feature fixes and tests, in its own copy of the code | Pushing, deploying, Azure and the live database |
+
+**App session, start here:**
+- **Base:** work from `origin/master`. Older local branches lack the move below and still name the stopped server.
+- **Changed by the move (#376, #377):** the server address and backup account name in `scripts/`, `infra/vm-israel/`, three test files, the install QR and the docs. The stopped address is in `scripts/retired-api-hosts.json`, and a release build refuses it. No screen, map, database schema or API changed.
+- **Database:** the live database is SQLite. Make schema changes additive in `server/db/sqlite-schema.ts` and keep `user_version` at 3, so the previous release can still open the database after a rollback. They run when the API starts at the next release. Add the matching PostgreSQL migration with the next free number after `POSTGRES_SCHEMA_VERSION` on `origin/master`. Name both in the handoff.
+- **`runtimeVersion`:** it follows the app version. Say in the handoff if a change touches native code, plugins or `app.config.js`, because that needs a new app version and a new APK, not an over-the-air update.
+- **Handoff:** give the base commit, the last commit, the files changed, the checks run with their results, and what is unfinished. The hosting session compares it with `origin/master`, gets it reviewed, then merges and releases it.
+
 **24 Dec 2026 · Wind moved to a new Azure server and is live again; web release `a1391f40` and Android 1.1.20 (`vc79`) are out** (address `https://windapp-ps.israelcentral.cloudapp.azure.com`; record: `docs/operations/deploy.md`).
 - **Why:** Azure stopped the old server on 23 December. Data came back from that morning's backup.
 - **Phones:** Android 1.1.17, 1.1.18 and 1.1.19 switch to the new server by themselves on their second launch. Older versions, and Home Screen installs of the old address, must install again.
 - **Now live too:** the shop order editor (#370), refund limits (#372), places from a short Google Maps code (#369).
 - **Android 1.1.20:** at `/download/wind.apk` since 00:46 UTC, 65 MB for ARM phones only (no x86). On the OPPO it installed over 1.1.19 and reached the server. No signed-in walk was done on this build.
-- **Next:** a signed-in walk on Android and on a real iPhone, then rebuild the owner's Android control app for the new address.
+- **Owner's control app:** the Android build was rebuilt from `b43f2897` for the new address on 24 December. It is on the owner's PC, not yet on the control phone, and no one has signed in to it yet.
+- **Next:** a signed-in walk on Android and on a real iPhone.
 
 **23 Dec 2026 · Web and server 1.1.20 released at `ba67d498` (05:07 UTC)** (PRs #363 to #366; record: `docs/operations/deploy.md`). The APK is still 1.1.19.
 - **All three lines (owner, 23 Dec):** ride, send and shop stay on in production. This replaces the parcel-only decision C73.
