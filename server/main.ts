@@ -70,6 +70,7 @@ import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { createLocationJudge } from './domain/location-judge.ts';
+import { remindSilentCaptains } from './domain/location-silence.ts';
 import { registerOpenSearchRoutes, remindOpenSearches, RIDE_SEARCH_MS } from './domain/open-search.ts';
 import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } from './domain/alert-account.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
@@ -2544,6 +2545,7 @@ type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returne
   | 'pickup_request' | 'pickup_accepted' | 'pickup_declined'
   | 'destination_request' | 'destination_accepted' | 'destination_declined' | 'admin_assigned' | 'admin_unassigned' | 'dispatch_assigned' // WP-02
   | 'merchant_order' | 'shop_consent' | 'shop_update' // shop delivery (SRS §7)
+  | 'location_silent' // F11
   | 'office' | 'captain_offline' | 'captain_idle'; // SHIP-19 returned goods at the office
 // T37: the subject is read at send time and must be configured (no obsolete host default).
 const PUSH_SUBJECT = () => pushSubject();
@@ -3104,6 +3106,13 @@ export async function sweepOpenSearches(now = Date.now()) {
   const changed = await persistence.atomic({ purpose: 'open_search_reminders' }, () => remindOpenSearches(openSearch, now));
   if (changed) await flushPush();
   return changed;
+}
+export async function sweepSilentCaptains(now = Date.now()) {
+  if (draining) return 0;
+  const told = await persistence.atomic({ purpose: 'silent_captains' }, () =>
+    remindSilentCaptains(persistence, (driverId, orderId, since) => queuePush([driverId], 'location_silent', orderId, undefined, since), now)); // a later silence is a new notice
+  if (told) await flushPush();
+  return told;
 }
 route('GET', '/api/push/key', async () => ({ key: b64url((await pushKeys()).publicRaw) }), true);
 route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
@@ -4488,8 +4497,8 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
  *  The fee saved by the first accept stands, even if the resend names another. */
 const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
   && order.driverId === driverId && activeStatuses.includes(order.status);
-/** The same for an offer: the customer may take it before the captain hears that it arrived. */
-const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && activeStatuses.includes(order.status);
+/** The same for an offer: the customer may take it before the captain hears that it arrived. Once the job has moved on, a price is refused. */
+const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && order.status === 'assigned';
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
@@ -7109,6 +7118,7 @@ if (import.meta.main) {
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
     scheduleMaintenance(async () => { (await sweepOpenSearches()); }, 60_000); // requests nobody has taken (RIDE-05)
+    scheduleMaintenance(async () => { (await sweepSilentCaptains()); }, 60_000); // a captain's closed app stops the customer's map (F11)
     scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
     scheduleMaintenance(async () => { await remindSupport(); }, 10 * 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers

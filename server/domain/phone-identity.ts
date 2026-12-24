@@ -2,6 +2,7 @@ import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from '
 import type { IncomingMessage } from 'node:http';
 import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { clientAddress } from './client-address.ts';
+import { clearLoginTries } from './login-limits.ts';
 import { retireFirebaseEmail } from './firebase-email.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { parsePhoneNumber, type PhoneNumber } from './phone-number.ts';
@@ -351,7 +352,7 @@ export class PhoneIdentity {
           await this.db.run('DELETE FROM sessions WHERE user_id=?',user.id);
           await this.db.run('DELETE FROM push_subscriptions WHERE user_id=?',user.id);
           for(const identifier of [user.phone,user.email?.toLowerCase(),c.target_e164,...(parsePhoneNumber(c.target_e164,'PS')?.aliases??[])].filter(Boolean))
-            await this.db.run('DELETE FROM request_limits WHERE key=?',`login:${digest(identifier)}`);
+            await clearLoginTries((sql, ...args) => this.db.run(sql, ...args), String(identifier));
         } else {
           const number=parsePhoneNumber(c.display_phone,c.country_context)!;
           if(c.purpose==='change') {
