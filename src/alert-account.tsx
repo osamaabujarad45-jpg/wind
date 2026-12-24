@@ -6,7 +6,7 @@ import { isolate, ltr } from './model';
 import { useOnce } from './use-once';
 import { Button, confirm, ErrorText, Field, haptic, Txt, useCopy } from './ui';
 
-type AlertAccount = { source: 'dashboard' | 'server' | null; accountId: number | null; name: string | null; phone: string | null;
+type AlertAccount = { source: string | null; accountId: number | null; name: string | null; phone: string | null;
   problem: 'not_set' | 'not_an_account' | 'missing' | 'administrator' | 'inactive' | 'no_notifications' | null };
 
 /** Whose phone rings when someone reports danger. Administrators get no push, so this is an ordinary account the owner names. */

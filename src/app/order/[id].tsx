@@ -855,7 +855,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <View style={styles.section}>
         <Person title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} phone={order.driverPhone}
-          sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
+          sub={[order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar), order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved={isCustomer} />
       </View>
     </Appear> : null}
@@ -1195,7 +1195,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
           {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={hearingMode ? undefined : order.driverPhone}
-          sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
+          sub={[order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar), order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
           plate={order.driverPlate ?? undefined} approved onChat={openChat}
           onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}

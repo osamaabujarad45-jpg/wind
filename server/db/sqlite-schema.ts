@@ -368,18 +368,6 @@ for (const table of ['orders', 'quotes'])
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
 if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
   db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
-  // Optional local operator history must not change the installed delivery schema.
-  if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
-    id TEXT PRIMARY KEY,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    input TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
-    provider_job_id TEXT,
-    result TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  );`);
 db.exec('PRAGMA user_version = 2; COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 

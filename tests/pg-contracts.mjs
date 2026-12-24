@@ -119,7 +119,7 @@ try {
     return { status: res.status, error: String((await res.json().catch(() => ({}))).error) };
   };
   for (const endpoint of read('additive-endpoints.json').modules.flatMap(m => m.endpoints)) {
-    const admin_ = /^\/api\/(admin|opencode)/.test(endpoint.path), driver_ = endpoint.path.startsWith('/api/driver/');
+    const admin_ = endpoint.path.startsWith('/api/admin/'), driver_ = endpoint.path.startsWith('/api/driver/');
     if (!admin_ && !driver_) continue;
     const path = endpoint.path.replace(/^\/api/, '').replace(/:\w+/g, '999999999').replaceAll('([^/]+)', '00000000-0000-4000-8000-000000000001');
     const actors_ = admin_ ? [['customer', customer], ['driver', driver]] : [['customer', customer]];

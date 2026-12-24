@@ -43,7 +43,8 @@ function renderScreen(relPath, apiMap, { name = 'default', props, states = {}, s
     },
     'expo-router': { router: { navigate() {}, push() {} } },
     'react-native': { View: 'View', ScrollView: 'ScrollView', Linking: { openURL: async () => {} } },
-    '../../admin-layout': { AdminActions: 'AdminActions', AdminLine: 'AdminLine', useAdminColumns: () => false },
+    '../../admin-layout': { AdminActions: 'AdminActions', AdminFields: 'AdminFields', AdminLine: 'AdminLine', useAdminColumns: () => false },
+    '../../captain-papers-card': { CaptainFacts: 'CaptainFacts' },
     '../../api': {
       api: async (path, body) => { sent.push([path, body]); if (fails) throw fails; return {}; },
       useApi: path => apiMap[path] ?? { data: undefined, error: undefined, reload: async () => {} },

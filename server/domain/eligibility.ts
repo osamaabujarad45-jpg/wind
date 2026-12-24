@@ -56,6 +56,10 @@ export async function measuredScopes(db: Persistence, orderIds: number[]) {
 }
 
 export type DocumentRefusal = 'driver_document_invalid' | 'vehicle_document_invalid';
+/** The owner's switch: on SQLite every captain then needs recorded papers. A bicycle has no licence, registration or inspection to
+ *  record (the admin card is not shown for one), so the rule never stops a captain on a bicycle. */
+const documentsRequired = () => process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+const PAPERLESS = 'bicycle';
 
 /** P63.3: the first lapsed document of an enrolled captain, or null. Enforced on BOTH PostgreSQL and SQLite:
  *  the latest record of each required kind (driver_license, vehicle_registration, vehicle_inspection) must be approved,
@@ -70,14 +74,14 @@ export async function driverDocumentRefusal(db: Persistence, driverId: number, n
       return rows.length === 3;
     });
     if (!tables) return null;
-    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+    const required = documentsRequired();
     const cohort = await db.one('SELECT vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id=?', driverId);
     const latestDriver = (kind: string) =>
       db.one('SELECT outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id=? AND kind=? ORDER BY id DESC LIMIT 1', driverId, kind);
     const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
       && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
     if (!cohort) {
-      if (required) return 'driver_document_invalid';
+      if (required) return (await db.one('SELECT vehicle FROM users WHERE id=?', driverId))?.vehicle === PAPERLESS ? null : 'driver_document_invalid';
       const check = await latestDriver('driver_license');
       return check && !valid(check) ? 'driver_document_invalid' : null;
     }
@@ -113,7 +117,7 @@ export async function driverDocumentRefusal(db: Persistence, driverId: number, n
 }
 
 /** O(1) batched P63.3 document-expiry check for offer list filtering (eliminates N+1 queries in offersFor). */
-export async function expiredDriverIds(db: Persistence, driverIds: readonly number[], now = Date.now()): Promise<Set<number>> {
+export async function expiredDriverIds(db: Persistence, driverIds: readonly number[], now = Date.now(), required = documentsRequired()): Promise<Set<number>> {
   const expired = new Set<number>();
   const unique = [...new Set(driverIds.filter(id => Number.isSafeInteger(id) && id > 0))];
   if (!unique.length) return expired;
@@ -126,7 +130,6 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
       return rows.length === 3;
     });
     if (!tables) return expired;
-    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
     const [cohorts, licenseRows] = await Promise.all([
       db.all(`SELECT driver_id,vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id IN (${placeholders})`, ...unique),
       db.all(`SELECT driver_id,outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id IN (${placeholders}) AND kind='driver_license' ORDER BY id DESC`, ...unique),
@@ -138,11 +141,12 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
       const id = Number(row.driver_id);
       if (!latestLicense.has(id)) latestLicense.set(id, row);
     }
+    const paperless = required ? new Set((await db.all(`SELECT id FROM users WHERE id IN (${placeholders}) AND vehicle = ?`, ...unique, PAPERLESS)).map(u => Number(u.id))) : undefined;
     const needVehicle: { driverId: number; vehicleId: number }[] = [];
     for (const driverId of unique) {
       const cohort = cohortByDriver.get(driverId);
       if (!cohort) {
-        if (required) { expired.add(driverId); continue; }
+        if (required) { if (!paperless!.has(driverId)) expired.add(driverId); continue; }
         const check = latestLicense.get(driverId);
         if (check && !valid(check)) expired.add(driverId);
         continue;
