@@ -8,6 +8,7 @@ import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-prev
 import { maxScale, useCopy } from './ui';
 import { useTheme } from './theme-context';
 import { face } from './theme';
+import { aloud } from './model';
 
 /** Which renderer a map on this platform draws with now ('google', 'maplibre', 'apple', or null once every attempt failed). */
 export function useMapRenderer(platform: string, forceBaseline?: boolean) {
@@ -58,10 +59,15 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   }
   const props = route ?? pin;
   const column = !!route && !!route.fill; // the full-screen route fallback carries Retry in its own column
+  const failureLabel = c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry;
   return <View style={[props?.fill ? StyleSheet.absoluteFill : { height: props?.height ?? 220, width: '100%' }, { backgroundColor: palette.mapWash }]}>
     {route && <RoutePreview {...route} insets={route.fallbackInsets ?? route.insets} onRetry={column ? () => retryMapProviders(choice.key) : undefined} />}
     {!column && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={c.retry} onPress={() => retryMapProviders(choice.key)}
+      {!!c.mapLoadFailed && <Text accessible accessibilityRole="alert" accessibilityLiveRegion="polite" accessibilityLabel={aloud(c.mapLoadFailed)}
+        maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' }}>
+        {c.mapLoadFailed}
+      </Text>}
+      <Pressable accessibilityRole="button" accessibilityLabel={aloud(failureLabel)} onPress={() => retryMapProviders(choice.key)}
         style={{ minHeight: 48, minWidth: 48, padding: 12, backgroundColor: palette.card, borderRadius: 12, transform: [
           { translateX: ((props?.insets?.left ?? 0) - (props?.insets?.right ?? 0)) / 2 },
           { translateY: ((props?.insets?.top ?? 0) - (props?.insets?.bottom ?? 0)) / 2 },
