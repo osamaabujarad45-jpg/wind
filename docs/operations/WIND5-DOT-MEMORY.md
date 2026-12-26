@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 20:46 UTC.
+Last updated 2026-12-26 20:58 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -17,7 +17,7 @@ This file is the durable coordination record for the Wind 4 to Wind 5 quality pa
 - Original Wind 5 source commit: `39972b17de49604d31b59cb00e01fb5ad4dae12f`.
 - Dot's verified portable source tree: `508418f37d7125b820e8c977338250a13b8a9307`, initially 1,214 tracked files.
 - The recovered integrated candidate used for the latest export contains 1,219 source files. Its accepted patch stack is held in private issue #18 and has not been pushed, merged, or deployed.
-- The local checkout is `codex/wind5-quality-1226` at `39972b17`. It has unrelated uncommitted edits and `.scratch` artifacts. Do not treat that working tree as the canonical candidate or clean it without an explicit scope.
+- The local checkout is `codex/wind5-quality-1226` at `c5797b39`, four documentation commits ahead of the original Wind 5 source `39972b17`. It has unrelated uncommitted edits and `.scratch` artifacts. Do not treat that working tree as the canonical candidate or clean it without an explicit scope.
 
 ## What has been verified
 
@@ -82,6 +82,9 @@ A second Dot with five completed GPT-6.2 Astra workers requested new work. Their
 
 ## Update log
 
+- 2026-12-26 20:55 UTC. The local checkout remains dirty on `codex/wind5-quality-1226` at `c5797b39`, four documentation commits ahead of the Wind 5 source `39972b17`. The ten pre-existing tracked dirty files are `docs/design/SYSTEM.md`, `public/map.html`, `scripts/lib/ui-geometry-audit.mjs`, `src/app/_layout.tsx`, `src/app/auth.tsx`, `src/app/book.tsx`, `src/pin-sheet.tsx`, `src/route-preview.tsx`, `src/scene-map.tsx`, and `tests/map-host-3d.test.mjs`; none is named in the candidate release stack. A local `node scripts/run-tests.mjs --list` invocation executed the old runner and exited 1 with `native-runtime: not installed: node_modules/expo-image-loader, node_modules/expo-image-manipulator, node_modules/expo-image-picker`. The command is explicitly excluded from evidence. The post-run tracked status still showed the same pre-existing ten files plus this memory edit, and no candidate test files were present. Candidate release results remain HOLD until the exact post-registration tree runs in the remote Node 24.12.0 sandbox.
+- 2026-12-26 20:54 UTC. `git wind-docker info` confirmed the required primary sandbox is stopped. Configured alternate `sbx_001m7sknp49sr4g8bytx182r0z2` is reachable with Docker 29.9.2, 8 CPUs, 15.64 GiB memory, 2.7 GiB free `/tmp` (2.9 GiB at the earlier check, so ephemeral free space changed), and Node 22.22.1. Alternate `sbx_001m9kqe602dv5zk91t84qqa8hh` is reachable with Docker 29.10.1, 8 CPUs, 15.64 GiB memory, 2.5 GiB free `/tmp`, and no `node` on PATH. Neither provides the required Node 24.12.0 runtime.
+- 2026-12-26 20:53 UTC. Checked private issue #18 and public #381. No Dot response followed the 20:46 registration-only lease update recorded below. Posted a follow-up lease in private issue #18. Its bounds are one read-only or registration-only run per assigned worker, no product or threshold edits, one-writer ownership for `scripts/run-tests.mjs`, the exact second-Dot A–E files listed in the second-Dot lease above, and no files for the evidence-audit worker. Workers stop when their exact tree cannot be proven, Node 24.12.0 is unavailable, a lane has no reproducible finding, or the requested matrix completes, then return sanitized results only through issue #18. The lease covers Lane 5's exact release matrix, runner postimage reconciliation, second-Dot lanes A–E meaning money/cash, place identity, driver presence, shop/merchant invariants, and receipts/support/recovery, plus a read-only evidence audit. It preserves tree identities, no threshold changes, and the physical/live/deployment holds.
 - 2026-12-26 20:46 UTC. Lane 3 and Lane 4 returned independent deterministic ACCEPT reports with the residual physical-storage and bundled-replay holds recorded above. The registration-only lease was updated with `offline-profile-cold-restore.test.mjs` and `shop-admin-pending-reachability.test.mjs`.
 - 2026-12-26 20:44 UTC. Independent memory recheck returned **APPROVED** after verifying both Dot patch hashes, tree `a96610b3435c8fb740a0f730226ec67eb658b59a`, the Node 22 dependency blocker, and the unintegrated release holds. Issued a registration-only worker lease for `scripts/run-tests.mjs` in issue #18.
 - 2026-12-26 20:29 UTC. Final independent recheck by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED** after the canonical-tree clarification. The reviewer confirmed the second-Dot base, apply-check requirement, mismatch handling, counts, links, holds, hashes, and private-data boundaries.
