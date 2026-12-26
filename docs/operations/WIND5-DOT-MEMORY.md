@@ -1,0 +1,70 @@
+# Wind 5 Dot coordination memory
+
+Last updated 2026-12-26 20:22 UTC.
+
+This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
+
+## Coordination links
+
+- Private source branch for Dot: [dot/wind5-508418f3](https://github.com/osama-2000236/wind/tree/dot/wind5-508418f3)
+- Private return channel: [issue #18](https://github.com/osama-2000236/wind/issues/18)
+- Public coordination only: [issue #381](https://github.com/osamaabujarad45-jpg/wind/issues/381)
+- T3 coordination thread: [Mobile app quality assessment](t3-thread://v2/df03bf3c-4d3a-48a0-99d2-0f5d8252ce8d/cc63a3c6-1d02-43c5-85c5-f1940cfd72fd)
+
+## Source identities
+
+- Wind 4 reference on public `master`: `184880a37422948e0e05886d9e62eef0c8c28044`.
+- Original Wind 5 source commit: `39972b17de49604d31b59cb00e01fb5ad4dae12f`.
+- Dot's verified portable source tree: `508418f37d7125b820e8c977338250a13b8a9307`, initially 1,214 tracked files.
+- The recovered integrated candidate used for the latest export contains 1,219 source files. Its accepted patch stack is held in private issue #18 and has not been pushed, merged, or deployed.
+- The local checkout is `codex/wind5-quality-1226` at `39972b17`. It has unrelated uncommitted edits and `.scratch` artifacts. Do not treat that working tree as the canonical candidate or clean it without an explicit scope.
+
+## What has been verified
+
+- The design check, 29 distinct deterministic test entry points, contract checks, map accessibility, booking lifecycle, offline recovery, large-text geometry, and parcel acceptance passed on Node 24.24.0 with no installs in the latest ordered stack check.
+- Accepted fixes cover map stop-label collisions and credits reachability, stale map-ready state and rotated location notices, offline Retry and saved-order reachability, clipped discounted delivery prices, admin browser text scaling, compact route plates, and closed-web map-sheet geometry.
+- EN and AR exact-export browser reruns show 40/40 settled frames, 4/4 before-resize frames, 960/960 transient target hits, 1,200/1,200 settled target hits, a raw 48px grip, reachable controls, and no runtime errors.
+- Cold reopen preserved the existing order set with zero new POSTs. The parcel retry evidence is lead-owned and must remain unchanged.
+
+## Current holds and evidence limits
+
+- The strict resize gate remains **HOLD**. It reports 12/32 transient frames green and 20/32 red only on the `windBaseTile` current-area readiness flag. Geometry and control probes are green in both languages.
+- A road-only synthetic tile fixture is insufficient proof of full exposed-area coverage. The accepted diagnostic shows that a ready flag can coexist with an empty visible strip. Do not sticky-set the flag, waive the gate, or lower thresholds.
+- Results above are supplementary Node 24.24.0 synthetic/export evidence. Required Node 24.12.0 parity, live provider behavior, physical OPPO CPH2127 acceptance, and release/deployment evidence remain unclaimed.
+- The required Docker alias sandbox was stopped at the last check. Another configured cloud sandbox was running. No local Docker, WSL, emulator, or production deployment is valid evidence for this pass.
+
+## Accepted patch references
+
+These are references only. Reapply only from the exact private issue comment and verify the postimage before integration.
+
+- Lane 1 map labels and credits: full-index patch SHA-256 `3ba12f3311e81032ffc509b8ef0cdd0db55d93aecd9ce6f67264967ea13da441`.
+- Lane 2 pin lifecycle and rotation: patch SHA-256 `9d0a358ff4194992c9573f566754f7f979262431a6e89a45c955f0a92d53c205`.
+- Lane 3 offline and welcome/auth checks: patch SHA-256 `76683b64f884082d39eb55df8b12b7e30a3e59f901cf6602cf404264b9974f06`.
+- Lane 4 shop/admin and large-text checks: patch SHA-256 `28900bcde6640c2c04209e1c1cb015f17680e3457a67ff9abf842e944fd36a69`.
+- Lane 5 browser/scenario gate patch: patch SHA-256 `08fceb116063949363d20b203770029ec68a11d1a7c35db2a2f53a233f5c6299`.
+- Recovered geometry product patches are recorded separately in issue #18. Do not apply duplicate earlier versions.
+
+## Active Dot lease issued 2026-12-26 20:17 UTC
+
+All five workers were told to reuse the frozen stack and return one short evidence comment per lane. Lane 1 has first priority. A worker stops when it has no reproducible finding, duplicates another lane, or drifts into cosmetic suggestions.
+
+1. **Tile readiness**. Build a contrasting full-area fixture with delayed, empty, and error tiles. Record per-resize generation, request/status, canvas backing size, and first painted exposed-strip frame. Make a minimal product patch only if a real coverage bug is proven.
+2. **Booking integrity**. Attack stale GPS, denied location, rotation, provider failure, retry, cancel, reopen, and Order Again for pickup and drop-off. Prove one logical order and no write on reopen.
+3. **Offline identity**. Exercise role and account changes with interrupted connection, cached orders, forced update, Retry, logout/login, and account switch. Prove no stale private data flashes.
+4. **Blocked actions and text**. Run EN/AR at 320x568, 390x844, short landscape, and 200% text across Shop, merchant, admin, booking, and map controls. Use hit tests for blocked actions, totals, prices, grip, and first-row taps.
+5. **Release matrix**. Run the integrated journey matrix on Node 24.12.0 when available. Keep tile readiness separate from settled geometry and report missing physical-device or live-provider access without substituting an emulator.
+
+## Integration rules
+
+- One writer per file. Preserve the Wind design system, 45% sheet cap, 48dp grip, Arabic/English parity, and cash wording.
+- Accept only executed checks with the actual runtime recorded. A passing deterministic harness does not prove live provider or device acceptance.
+- Review every Dot patch independently, verify its hash and postimage, apply it to a clean exact source, rerun affected checks, then rerun the integrated stack.
+- Do not push, open a PR, merge, deploy, or change production until the required review, Node 24.12.0, Docker, device, and release gates pass.
+
+## Update log
+
+- 2026-12-26 20:22 UTC. Independent read-only review by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED**. The reviewer confirmed source identities, counts, holds, links, hashes, and release language with no required findings. A whitespace and secret-like-content scan found zero trailing-whitespace lines and zero secret-like lines. Dot has not replied to the 20:17 lease.
+- 2026-12-26 20:17 UTC. Issued the five-lane high-value lease to Dot in private issue #18. Lane 1 tile readiness is the only unresolved strict browser gate. No new Dot response yet.
+- 2026-12-26 19:11 UTC. Final ordered stack check passed 29/29 entry points on Node 24.24.0. Strict transition tile readiness remained HOLD at 20/32 tile-flag-only red.
+- 2026-12-26 19:09 UTC. Fresh EN/AR exact-export run passed settled geometry and hit probes. The short 320x568 map is 194px, 34.15%, and landscape destination controls are contained.
+- 2026-12-26 18:39 UTC. Dot returned the first five lane patches. Independent stack checks accepted them, with no pushes or deployment.
