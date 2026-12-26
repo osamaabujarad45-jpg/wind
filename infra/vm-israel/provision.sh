@@ -99,7 +99,7 @@ if [ ! -f /etc/wind-api.env ]; then
 SUPPORT_CONTACT=+972597127547
 WIND_PUSH_SUBJECT=https://$HOST
 WIND_TRUST_PROXY=1
-WIND_IDENTITY_MODE=self-service
+WIND_IDENTITY_MODE=operator-verified
 WIND_ENABLED_SERVICES=parcel
 WIND_DRIVER_PRESENCE=off
 WEB_ROOT=/opt/windapi/web

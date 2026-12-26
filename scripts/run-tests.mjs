@@ -1,7 +1,8 @@
 // Keep the original suite order; every child failure stops the integration gate.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 
 const suites = [
   "shop-options-w7.test.mjs",
@@ -41,6 +42,7 @@ const suites = [
   "offline-view.test.mjs",
   "wire-contracts.test.mjs",
   "map-policy.test.mjs",
+  "map-accessibility.test.mjs",
   "client-diagnostics.test.mjs",
   "driver-recovery-api.test.mjs",
   "model.test.mjs",
@@ -302,7 +304,8 @@ const suites = [
   "postcode.test.mjs",
   "place-search-merge.test.mjs",
   "postcode-line.test.mjs",
-  "aerial.test.mjs"
+  "aerial.test.mjs",
+  "run-tests-observability.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
@@ -321,7 +324,12 @@ if (orphaned.length) throw new Error('Test files are not selected and not exempt
 const repeated = suites.filter((name, index) => suites.indexOf(name) !== index);
 if (repeated.length) throw new Error('Suites registered twice: ' + [...new Set(repeated)].join(', '));
 
-const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
+const option = name => {
+  const inline = process.argv.find(value => value.startsWith(`--${name}=`));
+  if (inline) return inline.slice(name.length + 3);
+  const index = process.argv.indexOf(`--${name}`);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+};
 const filter = option('filter');
 // --shard=1/2 runs every second suite, so two workspaces share the gate; --keep-going lists every failure in one run. Both still fail.
 const [shard, shards] = (option('shard') ?? '1/1').split('/').map(Number);
@@ -329,20 +337,55 @@ if (!(shard >= 1 && shard <= shards)) throw new Error('--shard is <part>/<parts>
 const keepGoing = process.argv.includes('--keep-going');
 const selected = suites.filter(name => !filter || name.includes(filter)).filter((_, index) => index % shards === shard - 1);
 if (!selected.length) throw new Error('No tests match the requested filter');
+if (process.argv.includes('--list')) {
+  process.stdout.write(selected.join('\n') + '\n');
+  process.exit(0);
+}
+
+const timingsPath = option('timings') ?? process.env.WIND_TEST_TIMINGS_FILE;
+const startedAt = Date.now();
+const timings = [];
+let timingsWriteFailed = false;
+const writeTimings = () => {
+  if (!timingsPath) return;
+  try {
+    mkdirSync(dirname(timingsPath), { recursive: true });
+    writeFileSync(timingsPath, JSON.stringify({
+      suites: timings,
+      selected: selected.length,
+      failed: timings.filter(entry => entry.status === 'failed').length,
+      durationMs: Date.now() - startedAt,
+    }, null, 2) + '\n');
+  } catch (error) {
+    timingsWriteFailed = true;
+    console.error(`TIMINGS WRITE FAILED: ${error instanceof Error ? error.message : String(error)}`);
+  }
+};
 const failed = [];
 for (const name of selected) {
+  const suiteStartedAt = Date.now();
   const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning',
     fileURLToPath(new URL('../tests/' + name, import.meta.url))], { stdio: 'inherit', windowsHide: true,
       env: { ...process.env, WIND_FIREBASE_API_KEY: '', WIND_FIREBASE_SERVICE_ACCOUNT: '' } });
   if (result.error) throw result.error;
+  const durationMs = Date.now() - suiteStartedAt;
   if (result.status !== 0) {
-    if (!keepGoing) process.exit(result.status ?? 1);
+    timings.push({ name, status: 'failed', durationMs });
     failed.push(name);
-    console.error('SUITE FAILED: ' + name);
+    console.error(`SUITE FAILED: ${name} (${durationMs} ms)`);
+    if (!keepGoing) {
+      writeTimings();
+      process.exit(result.status ?? 1);
+    }
+  } else {
+    timings.push({ name, status: 'passed', durationMs });
+    console.log(`SUITE PASSED: ${name} (${durationMs} ms)`);
   }
 }
-if (failed.length) {
+writeTimings();
+if (failed.length || timingsWriteFailed) {
   console.error(`Integration gate: ${failed.length} of ${selected.length} suites failed: ${failed.join(', ')}`);
+  if (timingsWriteFailed) console.error('Integration gate: timing artifact could not be written');
   process.exit(1);
 }
 console.log('Integration gate: ' + selected.length + ' suites passed');
