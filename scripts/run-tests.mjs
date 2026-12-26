@@ -345,15 +345,21 @@ if (process.argv.includes('--list')) {
 const timingsPath = option('timings') ?? process.env.WIND_TEST_TIMINGS_FILE;
 const startedAt = Date.now();
 const timings = [];
+let timingsWriteFailed = false;
 const writeTimings = () => {
   if (!timingsPath) return;
-  mkdirSync(dirname(timingsPath), { recursive: true });
-  writeFileSync(timingsPath, JSON.stringify({
-    suites: timings,
-    selected: selected.length,
-    failed: timings.filter(entry => entry.status === 'failed').length,
-    durationMs: Date.now() - startedAt,
-  }, null, 2) + '\n');
+  try {
+    mkdirSync(dirname(timingsPath), { recursive: true });
+    writeFileSync(timingsPath, JSON.stringify({
+      suites: timings,
+      selected: selected.length,
+      failed: timings.filter(entry => entry.status === 'failed').length,
+      durationMs: Date.now() - startedAt,
+    }, null, 2) + '\n');
+  } catch (error) {
+    timingsWriteFailed = true;
+    console.error(`TIMINGS WRITE FAILED: ${error instanceof Error ? error.message : String(error)}`);
+  }
 };
 const failed = [];
 for (const name of selected) {
@@ -377,8 +383,9 @@ for (const name of selected) {
   }
 }
 writeTimings();
-if (failed.length) {
+if (failed.length || timingsWriteFailed) {
   console.error(`Integration gate: ${failed.length} of ${selected.length} suites failed: ${failed.join(', ')}`);
+  if (timingsWriteFailed) console.error('Integration gate: timing artifact could not be written');
   process.exit(1);
 }
 console.log('Integration gate: ' + selected.length + ' suites passed');

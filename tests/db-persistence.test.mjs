@@ -2,13 +2,17 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Persistence, postgresSql } from '../server/db/persistence.ts';
-import { connect, dropSchema, schemaName } from './pg-support.mjs';
+import { closeAndDropSchema, connect, schemaName } from './pg-support.mjs';
 
 const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test';
 const schema = schemaName('boundary');
 const bootstrap = connect(schema);
 const pgOptions = { connectionString, pool: { options: `-c search_path=${schema},public` } };
 let sqlite;
+let cleanupFailure;
+const rememberCleanup = error => {
+  cleanupFailure = cleanupFailure ? new AggregateError([cleanupFailure, error], 'Database persistence cleanup failed') : error;
+};
 try {
 await bootstrap.run(`CREATE SCHEMA ${schema}`);
 const gate = () => { let release; const promise = new Promise(done => { release = done; }); return { promise, release }; };
@@ -70,7 +74,7 @@ for (const backend of ['sqlite', 'postgres']) {
     assert.equal(typeof late, 'function');
     await storage.detached(async () => assert.equal((await storage.one('SELECT value FROM boundary WHERE id=1')).value, 30));
     console.log(`${backend}: overlapping ownership, rollback, commit/error effects, detached scope passed`);
-  } finally { await storage.close(); }
+  } finally { try { await storage.close(); } catch (error) { rememberCleanup(error); } }
 }
 const pg = new Persistence({ ...pgOptions, poolSize: 4, statementTimeoutMs: 3000, lockTimeoutMs: 1500 });
 try {
@@ -123,7 +127,7 @@ try {
     await pause(80); assert.deepEqual(sequence, ['first-start']); finish.release();
     await Promise.all([first, second]);
     assert.deepEqual(sequence, ['first-start', 'first-end', 'second-start']);
-  } finally { await replica.close(); }
+  } finally { try { await replica.close(); } catch (error) { rememberCleanup(error); } }
 
   // Terminate the transaction's actual server connection. Its partial write is rolled back; pool recovers.
   await assert.rejects(pg.transaction(async () => {
@@ -134,7 +138,7 @@ try {
   }, { commandId: 'lost-connection', replaySafe: true }), /terminat|Connection|closed|queryable|ECONNRESET/i);
   assert.equal((await pg.one('SELECT value FROM boundary WHERE id=1')).value, 32);
   console.log('postgres: actual deadlock/stable-command retry, replay opt-in, migration lock, connection loss/recovery, PostGIS4326 passed');
-} finally { await pg.close(); }
+} finally { try { await pg.close(); } catch (error) { rememberCleanup(error); } }
 
 // Connection setup is host-paced, not part of the bounds under test: pg-pool applies
 // connectionTimeoutMillis to new connections too, so warm each pool first, retrying
@@ -170,13 +174,16 @@ try {
       await assert.rejects(bounded.transaction(() => bounded.run('UPDATE boundary SET value=value+1 WHERE id=1'), { commandId: 'lock-timeout' }), error => error.code === '55P03');
     } finally { unlock.release(); }
     await lock;
-  } finally { await locker.close(); }
+  } finally { try { await locker.close(); } catch (error) { rememberCleanup(error); } }
   assert.equal((await bounded.one('SELECT value FROM boundary WHERE id=1')).value, 32);
   console.log('postgres: bounded pool acquisition, statement timeout, lock timeout and recovery passed');
-} finally { await bounded.close(); }
+} finally {
+  try { await bounded.close(); } catch (error) { cleanupFailure = error; }
+}
 console.log(`WP02 real database boundary checks passed; synthetic schema cleaned: ${schema}`);
 } finally {
-  sqlite?.close();
-  await bootstrap.close();
-  await dropSchema(schema);
+  try { sqlite?.close(); } catch (error) { cleanupFailure = cleanupFailure ?? error; }
+  const schemaFailure = await closeAndDropSchema(schema, [bootstrap]);
+  cleanupFailure = cleanupFailure && schemaFailure ? new AggregateError([cleanupFailure, schemaFailure], 'Database persistence cleanup failed') : cleanupFailure ?? schemaFailure;
 }
+if (cleanupFailure) throw cleanupFailure;

@@ -6,14 +6,17 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Persistence } from '../server/db/persistence.ts';
 import { apiCaller } from './support/api.mjs';
-import { dropSchema, schemaName } from './pg-support.mjs';
+import { closeAndDropSchema, schemaName } from './pg-support.mjs';
 const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test';
 const schema = schemaName('api');
 let setup;
 let shutdown = async () => {};
+let cleanupFailure;
 try {
 const seed = new Persistence({ connectionString });
-try { await seed.run(`CREATE SCHEMA ${schema}`); } finally { await seed.close(); }
+try { await seed.run(`CREATE SCHEMA ${schema}`); } finally {
+  try { await seed.close(); } catch (error) { cleanupFailure = error; }
+}
 setup = new Persistence({ connectionString, pool: { options: `-c search_path=${schema},public` } });
 await setup.migrate(5702002, async () => {
   await setup.run(`CREATE TABLE users (
@@ -135,5 +138,11 @@ try {
   await call('/me', { token: registered.token, expect: 401 });
   assert.equal((await setup.one('SELECT COUNT(*) n FROM sessions')).n, 0);
   console.log(`WP02 real PG HTTP slice passed: health, readiness, register, login, me, failed-login throttles, logout; schema ${schema}`);
-} finally { await shutdown(); }
-} finally { await setup?.close(); await dropSchema(schema); }
+} finally {
+  try { await shutdown(); } catch (error) { cleanupFailure = cleanupFailure ?? error; }
+}
+} finally {
+  const schemaFailure = await closeAndDropSchema(schema, [setup]);
+  cleanupFailure = cleanupFailure && schemaFailure ? new AggregateError([cleanupFailure, schemaFailure], 'Database API cleanup failed') : cleanupFailure ?? schemaFailure;
+}
+if (cleanupFailure) throw cleanupFailure;
