@@ -63,21 +63,25 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   return <View style={[props?.fill ? StyleSheet.absoluteFill : { height: props?.height ?? 220, width: '100%' }, { backgroundColor: palette.mapWash }]}>
     {route && <RoutePreview {...route} insets={route.fallbackInsets ?? route.insets} onRetry={column ? () => retryMapProviders(choice.key) : undefined} />}
     {!column && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-      {!!c.mapLoadFailed && <Text accessible accessibilityRole="alert" accessibilityLiveRegion="polite" accessibilityLabel={aloud(c.mapLoadFailed)}
-        maxFontSizeMultiplier={maxScale} style={styles.failText}>
-        {c.mapLoadFailed}
-      </Text>}
-      <Pressable accessibilityRole="button" accessibilityLabel={aloud(c.retry)} onPress={() => retryMapProviders(choice.key)}
-        style={{ minHeight: 48, minWidth: 48, padding: 12, backgroundColor: palette.card, borderRadius: 12, transform: [
-          { translateX: ((props?.insets?.left ?? 0) - (props?.insets?.right ?? 0)) / 2 },
-          { translateY: ((props?.insets?.top ?? 0) - (props?.insets?.bottom ?? 0)) / 2 },
-        ] }}>
-        <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
-      </Pressable>
+      <View style={[styles.failure, { transform: [
+        { translateX: ((props?.insets?.left ?? 0) - (props?.insets?.right ?? 0)) / 2 },
+        { translateY: ((props?.insets?.top ?? 0) - (props?.insets?.bottom ?? 0)) / 2 },
+      ] }]}>
+        {!!c.mapLoadFailed && <Text accessible accessibilityRole="alert" accessibilityLiveRegion="polite" accessibilityLabel={aloud(c.mapLoadFailed)}
+          maxFontSizeMultiplier={maxScale} style={styles.failText}>
+          {c.mapLoadFailed}
+        </Text>}
+        <Pressable accessibilityRole="button" accessibilityLabel={aloud(c.retry)} onPress={() => retryMapProviders(choice.key)}
+          style={styles.retry}>
+          <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
+        </Pressable>
+      </View>
     </View>}
   </View>;
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
+  failure: { alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.card, borderRadius: 12 },
+  retry: { minHeight: 48, minWidth: 48, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   failText: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' },
 }));

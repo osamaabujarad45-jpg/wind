@@ -725,7 +725,9 @@ for (const file of ['route-map.native.tsx', 'google-map.native.tsx']) {
 for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 220 }, { top: 80, left: 340 }, { top: 80, right: 340 }, {}]) for (const fill of [false, true]) {
   const failures = require('../src/map-failures.ts');
   failures.retryMapProviders();
-  const h = harness('map-provider-boundary.tsx');
+  const h = harness('map-provider-boundary.tsx', false, { modules: {
+    './ui': { useCopy: () => ({ c: { mapLoadFailed: 'Map could not load', retry: 'Retry' } }) },
+  } });
   const map = kind === 'route' ? { pickup: first, dropoff: latest, pickupTitle: 'A', dropoffTitle: 'B' }
     : { center: first, onChange() {} };
   h.render(h.exports.MapProviderBoundary, { platform: 'web', [kind]: { ...map, height: 280, fill, insets }, google: 'Google', baseline: 'Baseline' });
@@ -742,11 +744,19 @@ for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 22
     h.unmount(); failures.retryMapProviders(); continue;
   }
   if (kind === 'route') assert.equal(find(h.tree, 'RoutePreview').onRetry, undefined);
-  const retry = find(h.tree, 'Pressable');
+  const overlay = h.tree.props.children.at(-1);
+  const group = overlay.props.children;
+  const [alert, button] = group.props.children;
+  assert.equal(alert.props.accessibilityRole, 'alert');
+  assert.equal(button.type, 'Pressable');
+  const panel = flatten(group.props.style);
+  assert.ok(panel.gap >= 8 && panel.backgroundColor, 'map failure and Retry share a spaced, opaque surface');
+  const retry = button.props;
   const look = flatten(retry.style);
   assert.ok(look.minHeight >= 48 && look.minWidth >= 48, 'provider Retry must carry a 48dp box');
-  assert.deepEqual(plain(look.transform), [{ translateX: ((insets.left ?? 0) - (insets.right ?? 0)) / 2 }, { translateY: ((insets.top ?? 0) - (insets.bottom ?? 0)) / 2 }],
-    'provider Retry must stay in the inset-visible region for route and pin maps');
+  assert.equal(look.transform, undefined, 'the button must not move over the alert');
+  assert.deepEqual(plain(panel.transform), [{ translateX: ((insets.left ?? 0) - (insets.right ?? 0)) / 2 }, { translateY: ((insets.top ?? 0) - (insets.bottom ?? 0)) / 2 }],
+    'the alert and Retry must move together for route and pin maps');
   retry.onPress(); h.render(); assert.equal(h.tree.type, 'Google');
   h.unmount(); failures.retryMapProviders();
 }
