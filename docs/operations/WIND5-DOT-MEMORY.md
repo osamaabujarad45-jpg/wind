@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 20:24 UTC.
+Last updated 2026-12-26 20:29 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -61,8 +61,14 @@ All five workers were told to reuse the frozen stack and return one short eviden
 - Review every Dot patch independently, verify its hash and postimage, apply it to a clean exact source, rerun affected checks, then rerun the integrated stack.
 - Do not push, open a PR, merge, deploy, or change production until the required review, Node 24.12.0, Docker, device, and release gates pass.
 
+## Second Dot lease issued 2026-12-26 20:26 UTC
+
+A second Dot with five completed GPT-6.2 Astra workers requested new work. Their reported combined patch `3aa5705c73adf16f64eb631a0e0fff8a0165353d0641286502c4db7ac04613d6` and standalone receipt patch `c25929de583e2c4610be4a6cb7ca993979e4c032b4ff194c6db34e6c295a9083` remain unverified evidence from the earlier handoff. Their required canonical base is the private branch tree `508418f37d7125b820e8c977338250a13b8a9307` plus the accepted stack recorded in issue #18, which is the 1,219-file recovered candidate. They must prove that tree and run `git apply --check` before applying anything. A mismatch means the patch stays unapplied and is reported as evidence only. The five disjoint leases are money and cash correctness, bilingual place/search identity, driver lifecycle and presence, shop/merchant domain invariants, and receipts/support/recovery contracts. These lanes avoid the active Dot's transition, booking geometry, offline identity, blocked-action layout, and integrated journey files. The return route is private issue #18.
+
 ## Update log
 
+- 2026-12-26 20:29 UTC. Final independent recheck by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED** after the canonical-tree clarification. The reviewer confirmed the second-Dot base, apply-check requirement, mismatch handling, counts, links, holds, hashes, and private-data boundaries.
+- 2026-12-26 20:26 UTC. Assigned the second Dot five disjoint cloud lanes in private issue #18. Their earlier artifacts are held as unverified until the exact tree and patch applicability are proven.
 - 2026-12-26 20:24 UTC. Dot had not replied to the private lease, so a sanitized nudge was posted on public issue #381 directing workers to the private return channel. No new worker start or patch is claimed.
 - 2026-12-26 20:22 UTC. Independent read-only review by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED**. The reviewer confirmed source identities, counts, holds, links, hashes, and release language with no required findings. A whitespace and secret-like-content scan found zero trailing-whitespace lines and zero secret-like lines. Dot has not replied to the 20:17 lease.
 - 2026-12-26 20:17 UTC. Issued the five-lane high-value lease to Dot in private issue #18. Lane 1 tile readiness is the only unresolved strict browser gate. No new Dot response yet.
