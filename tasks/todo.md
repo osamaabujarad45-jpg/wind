@@ -1,5 +1,57 @@
 # App completion checklist — 29 October 2026
 
+## Release-gate closure queue · 27 December 2026
+
+This queue extends the unfinished app-completion checklist below. Follow [tasks/plan.md](plan.md), section **Release-gate closure plan · 27 December 2026**, for acceptance criteria and evidence rules. The current candidate is `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` in remote workspace `/home/agent/workspace/wind-gate-8e8cd`. Release remains HOLD.
+
+- [ ] **RG-01** Prove candidate integrity and package completeness
+  - [ ] Record candidate identity, archive hash, file count, source tree and workspace.
+  - [ ] Classify every required fixture, asset, operational script and generated file.
+  - [ ] Verify the runner inventory without treating 316 entries as full repository coverage.
+- [ ] **RG-02** Obtain or record the required runtime and Docker worker
+  - [ ] Check all configured sandboxes, prepared dependencies, vendor links, space and memory.
+  - [ ] Record Node 24.12.0 or the exact environment blocker.
+- [ ] **RG-03A** Reconcile candidate asset provenance
+  - [ ] Restore only provenance-verified candidate inputs.
+  - [ ] Record source references and hashes for every restored file.
+- [ ] **RG-03B** Reconcile generated representations
+  - [ ] Normalize generated representations only after canonical-generator and semantic checks.
+  - [ ] Run affected design-token, SQLite quote and contract gates.
+- [ ] **RG-04** Clear strict tile readiness
+  - [ ] Run delayed, empty, cached, failed and full-area fixtures.
+  - [ ] Pass all 32 transient cases with full exposed-area coverage or open a reproduced defect task.
+- [ ] **RG-05A** Run the complete registered cloud matrix
+  - [ ] Execute all 316 entries on Node 24.12.0 in one clean remote workspace.
+  - [ ] Record lint, app/server typechecks, design, contracts, persistence, exports, load and audit separately.
+- [ ] **RG-05B** Classify and recheck matrix failures
+  - [ ] Give every failed entry a reproducible command, owner, evidence path and next action.
+  - [ ] Re-run one bounded failure domain after its required review.
+- [ ] **RG-06A** Close persistence and durable-cut gates
+  - [ ] Verify durable-write refusal, restart and abrupt-cut recovery.
+- [ ] **RG-06B** Close backup, restore and rollback operations
+  - [ ] Verify backup, restore, rollback and deployment-script checks on disposable infrastructure.
+- [ ] **RG-07** Prove the exact physical OPPO artifact
+  - [ ] Match signed APK manifest, revision, signer, role and digest to the candidate.
+  - [ ] Run supported D01–D15 parcel cases on physical OPPO CPH2127.
+- [ ] **RG-08A** Verify provider identity and approved staging delivery
+  - [ ] Record provider identity, approved channel delivery and outage behavior on staging.
+  - [ ] Keep production inspection read-only unless separately authorized.
+- [ ] **RG-08B** Verify the controlled parcel field flow
+  - [ ] Prove one durable controlled parcel outcome and recovery after a lost response.
+  - [ ] Verify actor isolation, pilot scope, service flags and support ownership.
+- [ ] **RG-09** Final independent review and release decision
+  - [ ] Obtain required final reviewer verdicts and recheck every required finding.
+  - [ ] Publish a release record with candidate, checks, device/build identity, deployment revision or blocker, rollback path and next task.
+
+### Checkpoints
+
+- [ ] **Checkpoint A** RG-01 and RG-02 establish candidate and runtime truth.
+- [ ] **Checkpoint B** RG-03A, RG-03B and RG-04 clear inputs and tile readiness.
+- [ ] **Checkpoint C** RG-05A and RG-05B close cloud-matrix evidence and failure classifications.
+- [ ] **Checkpoint D** RG-06A and RG-06B close persistence, backup and rollback evidence.
+- [ ] **Checkpoint E** RG-07, RG-08A and RG-08B close physical and provider evidence.
+- [ ] **Checkpoint F** RG-09 records the final truthful release decision.
+
 ## Active queue · Wind v5.1 · 20 December 2026
 
 Use the [execution plan](wind-v5.1-plan.md) for dependencies and [E01–E58 findings](wind-v5.1-audit.md) for source, owner and pass conditions. Previous checkmarks remain tied to their recorded revisions. All delivery and acceptance below is pending on the selected candidate.

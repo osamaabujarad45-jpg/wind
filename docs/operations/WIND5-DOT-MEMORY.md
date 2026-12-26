@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 21:56 UTC.
+Last updated 2026-12-26 22:28 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -93,6 +93,7 @@ A second Dot with five completed GPT-6.2 Astra workers requested new work. Their
 
 ## Update log
 
+- 2026-12-26 22:28 UTC. Added the release-gate closure plan and checklist to `tasks/plan.md` and `tasks/todo.md` without overwriting historical unchecked work. The queue is RG-01 candidate integrity, RG-02 runtime, RG-03A/B provenance and generated parity, RG-04 tile readiness, RG-05A/B full matrix and failure rechecks, RG-06A/B persistence and operations, RG-07 exact OPPO artifact, RG-08A/B approved staging and controlled parcel flow, and RG-09 final review. A fresh Codex Hub GPT-6.3 Astra medium/priority recheck returned **APPROVED** after the prior broad-task, production-action, evidence-pointer, title and path findings were fixed. Release remains HOLD and no product source was changed.
 - 2026-12-26 21:56 UTC. Checked both Dot issues again. Private #18 has no newer worker response after the 21:00 audit, and public #381 reports no active assigned worker. Posted a sanitized public checkpoint request, with no patches or release claim. The Codex Hub GPT-6.3 Astra high/priority read-only audit returned HOLD, found no obvious anti-slop duplication or threshold theater, and confirmed that 316 listed runner entries do not equal full repository coverage. The primary sandbox remains stopped, alternate host Node 22.22.1 and available container Node 24.24.0 are the only verified runtimes, and the exact candidate list exits 0 with 316 entries only under 24.24.0. No product files, thresholds, tests, source assets, push, merge or deployment were changed.
 - 2026-12-26 21:00 UTC. Dot's independent release-risk audit on post-registration tree `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` found no orphan, duplicate, or ordering contradiction in the runner. The six additions produce 316 unique listed entries and 158/158 shards, while the audit explicitly rejects treating 316 as all repository checks. The evidence ledger has 43 distinct direct entrypoints, with the six focused filters already inside that count. Release remains HOLD for required Node 24.12.0, strict tile readiness, incomplete full-matrix execution, physical OPPO, live provider, deployment, and the residual durable-storage/physical-cut guarantees.
 - 2026-12-26 20:59 UTC. Ember was unavailable in the advertised OpenCode catalog for the documentation review. The permitted SubQ max review found eight precision issues, all were corrected, and a fresh Codex Hub GPT-6.3 Astra low/priority recheck returned **APPROVED** with `git diff --check` exit 0. The corrected memory was committed as `b502362d` and pushed on `codex/wind5-quality-1226`; unrelated dirty files remain untouched.

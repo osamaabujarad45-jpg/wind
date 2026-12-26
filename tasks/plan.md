@@ -1,5 +1,285 @@
 # Implementation plan: finish Wind / Fastship
 
+## Release-gate closure plan · 27 December 2026
+
+### Overview
+
+The current Wind 5 release candidate is held at reference `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` in remote workspace `/home/agent/workspace/wind-gate-8e8cd`. The current identity and supplemental results are recorded in [the coordination memory](../docs/operations/WIND5-DOT-MEMORY.md#latest-release-gate-checkpoint-2026-12-26-2156-utc) and remain provisional until RG-01 proves the package. The candidate has supplemental Node 24.24.0 evidence, while the project gate requires Node 24.12.0. Strict tile readiness, the complete registered matrix, candidate packaging, physical OPPO acceptance, live-provider behavior, durable-storage and physical-cut behavior, backup and rollback, and deployment evidence remain open.
+
+This section extends the unfinished plan below. It keeps the earlier T, C, P and Q tasks intact and gives the next release-gate sequence. No product change starts until the candidate identity and runtime are proven. The release decision stays HOLD until every required evidence tier is complete.
+
+### Working decisions
+
+- Use the exact candidate reference and a clean remote workspace for every gate. Keep the dirty local checkout out of release evidence.
+- Run one remote Docker job at a time. Record the runtime, workspace, command, exit status, logs and artifact identity for every gate.
+- Treat missing files, line endings and sandbox conditions as separate evidence classes. Restore only reviewed candidate inputs and review every source change before integration.
+- Keep tile readiness separate from settled geometry. A ready flag requires full exposed-area coverage through the controlled fixture and the full resize matrix.
+- Use the physical OPPO CPH2127 for native acceptance. Browser, synthetic, emulator and historical APK results cannot close that gate.
+- Apply the canonical Wind design system and anti-slop rules to any UI change. Use the existing kit, one clear hero and primary action, restrained copy, and evidence-backed states. Cosmetic refreshes stay out of this closure pass.
+- Keep credentials, private evidence, real-user data and generated archives outside tracked planning and evidence files.
+
+### Ordered release-gate tasks
+
+#### RG-01: Prove candidate integrity and package completeness
+
+**Description** Confirm that the 1,223-file candidate archive matches the reviewed source identity and classify every missing fixture, asset, operational script and generated file before running another full gate.
+
+**Acceptance criteria**
+
+- [ ] The candidate identity, archive hash, file count, source tree and remote workspace are recorded together.
+- [ ] Every required file named by the runner and release checks is present or has an explicit owner and blocker.
+- [ ] The 316-entry runner inventory has no orphan or duplicate registration, and its limits are recorded.
+
+**Verification** Compare the clean archive or tree with `git ls-tree`, run `node scripts/run-tests.mjs --list`, inspect required fixture paths, and record the exact exit statuses in `tasks/evidence.md`.
+
+**Dependencies** None.
+
+**Files likely touched** `tasks/evidence.md`, a candidate manifest under `tasks/`, and the coordination memory when the result changes the release status.
+
+**Estimated scope** Small.
+
+#### RG-02: Obtain or record the required runtime and Docker worker
+
+**Description** Check every configured remote sandbox for Node 24.12.0, prepared Linux dependencies and the pinned Docker engine. Keep the primary stopped-worker condition visible and avoid installs or provisioning during the check.
+
+**Acceptance criteria**
+
+- [ ] A reachable worker reports Node 24.12.0 and the required vendor links, or the exact environment blocker is recorded.
+- [ ] The worker has enough space and memory for one isolated job and no unrelated job is disturbed.
+- [ ] The candidate run is labeled with the actual runtime instead of inheriting a historical version.
+
+**Verification** Run `git wind-docker info`, `git wind-docker ps`, the configured SSH checks, `node --version`, vendor-link checks and a disposable Docker readiness command. Record the worker identity and exit status.
+
+**Dependencies** RG-01.
+
+**Files likely touched** `tasks/evidence.md` and `docs/operations/WIND5-DOT-MEMORY.md` when the environment state changes.
+
+**Estimated scope** Small.
+
+#### RG-03A: Reconcile candidate asset provenance
+
+**Description** Resolve missing candidate fixtures, assets and operational scripts on a clean candidate copy. Restore an input only when its source identity and hash are proven.
+
+**Acceptance criteria**
+
+- [ ] OSRM, locality, pricing, map, backup, restore, install, deployment and operational inputs required by the selected gates are present with recorded provenance.
+- [ ] Every restored file has a source reference and hash in the evidence register.
+- [ ] No threshold, runner, test expectation or release scope is weakened to make the candidate pass.
+
+**Verification** Use `git apply --check` or a clean source copy, compare the required paths with the reviewed tree, and record the manifest and focused path checks in Docker.
+
+**Dependencies** RG-01 and RG-02.
+
+**Files likely touched** Candidate fixtures, operational scripts and `tasks/evidence.md`.
+
+**Estimated scope** Small. Split asset groups when more than five files are required.
+
+#### RG-03B: Reconcile generated representations
+
+**Description** Rebuild the generated token and schema representations on the candidate and resolve line-ending drift without changing behavior or test intent.
+
+**Acceptance criteria**
+
+- [ ] Design tokens and SQLite schema representations match their canonical generators byte-for-byte where required.
+- [ ] Semantic equality is recorded for any representation whose line ending changes.
+- [ ] The design-token, SQLite quote and contract checks pass on the candidate runtime.
+
+**Verification** Run the repository generators and semantic comparisons in Docker, then execute `design-tokens`, SQLite quote and contract suites with the actual runtime recorded.
+
+**Dependencies** RG-03A.
+
+**Files likely touched** `design/tokens.json`, schema representations, focused tests and `tasks/evidence.md`.
+
+**Estimated scope** Small.
+
+#### RG-04: Clear strict tile readiness
+
+**Description** Reproduce the 32-case resize gate with delayed, empty, cached, failed and full-area tile fixtures. Trace the first painted exposed strip, request status and generation identity before changing code.
+
+**Acceptance criteria**
+
+- [ ] All 32 required transient cases pass with full exposed-area coverage.
+- [ ] A ready flag cannot remain true for an empty, stale, failed or partial visible area.
+- [ ] Any product correction is minimal, uses the existing map seams, and has a regression case for the reproduced failure.
+
+**Verification** Run the controlled tile fixture and the full EN/AR resize matrix on the exact candidate in Docker. Record per-case results, backing size, request status, first paint and failure reason.
+
+**Dependencies** RG-02 and RG-03B.
+
+**Files likely touched** Map lifecycle source, tile fixture, focused map tests and `tasks/evidence.md` only when a defect is reproduced.
+
+**Estimated scope** Medium.
+
+#### RG-05A: Run the complete registered cloud matrix
+
+**Description** Execute all 316 registered entries on Node 24.12.0 in one clean remote workspace. Keep unit, contract, persistence, browser, export, load, audit and operational results distinct.
+
+**Acceptance criteria**
+
+- [ ] Every registered suite exits zero or has a named, reproducible blocker with the owning gate.
+- [ ] App and server typechecks, lint, design checks, contracts, PostgreSQL 18 persistence, PostgreSQL 16 parity, exports and audit checks are recorded separately.
+- [ ] No partial shard, focused filter or historical result is presented as a full-matrix pass.
+
+**Verification** Use the project runner one job at a time with the required Node version, dedicated databases and isolated ports. Preserve logs and exit codes in private evidence, then summarize sanitized results in `tasks/evidence.md`.
+
+**Dependencies** RG-03B and RG-04.
+
+**Files likely touched** `tasks/evidence.md` and test or source files only when a reproduced failure is assigned as a separate fix.
+
+**Estimated scope** Medium. This task records the matrix and makes no source fix.
+
+#### RG-05B: Classify and recheck matrix failures
+
+**Description** Classify every RG-05A failure by candidate omission, generated drift, sandbox contention, source regression or external gate. Re-run one bounded domain at a time after its cause is addressed.
+
+**Acceptance criteria**
+
+- [ ] Every failed entry has a reproducible command, owner, evidence path and next action.
+- [ ] Required fixes have a fresh review before their affected suites are rerun.
+- [ ] A focused rerun is never promoted to a full-matrix result.
+
+**Verification** Use the recorded RG-05A logs, run each bounded recheck in Docker, and update `tasks/evidence.md` with exit status and runtime.
+
+**Dependencies** RG-05A.
+
+**Files likely touched** `tasks/evidence.md` and one bounded source or test scope per child task.
+
+**Estimated scope** Small per failure domain.
+
+#### RG-06A: Close persistence and durable-cut gates
+
+**Description** Exercise durable order identity, total persistent I/O refusal, abrupt physical-cut recovery and PostgreSQL parity on disposable infrastructure.
+
+**Acceptance criteria**
+
+- [ ] A refused durable write cannot be reported as a successful order or payment.
+- [ ] Restart and abrupt-cut recovery preserve the documented durability and replay guarantees.
+- [ ] PostgreSQL parity and persistence results are separated by database version and environment.
+
+**Verification** Run the persistence suites with isolated PostgreSQL sidecars and disposable storage. Record the exact storage failure injection, recovery result, database version and artifact digest.
+
+**Dependencies** RG-03B and RG-05B.
+
+**Files likely touched** Persistence tests and `tasks/evidence.md`.
+
+**Estimated scope** Medium. Persistence changes require two independent reviewers before integration.
+
+#### RG-06B: Close backup, restore and rollback operations
+
+**Description** Run backup, restore, rollback and deployment-script checks against disposable infrastructure with the required operational inputs.
+
+**Acceptance criteria**
+
+- [ ] Backup and restore complete with verified artifact digests.
+- [ ] Rollback returns the disposable service to the recorded checkpoint.
+- [ ] Deployment scripts pass their guards and leave the disposable environment clean.
+
+**Verification** Run the operational suites and packaged dry run in Docker, record the target, checkpoint, digest and exit status, and avoid production mutation.
+
+**Dependencies** RG-03A and RG-05B.
+
+**Files likely touched** Operational scripts, release runbook evidence and `tasks/evidence.md`.
+
+**Estimated scope** Small. Deployment changes require two independent reviewers before integration.
+
+#### RG-07: Prove the exact physical OPPO artifact
+
+**Description** Build or obtain a signed QA artifact from the exact candidate, verify its manifest and signer, install it on physical OPPO CPH2127, and run the supported D01–D15 parcel matrix.
+
+**Acceptance criteria**
+
+- [ ] The package, revision, version, signer, role and SHA-256 match the candidate manifest before install.
+- [ ] Native Arabic and English map, keyboard, permissions, retry, reconnect, accessibility, notification, background and safe-area cases have evidence or a named blocker.
+- [ ] Browser and historical APK evidence stays separate from this artifact-bound result.
+
+**Verification** Use the remote Docker build and the connected physical phone. Run the project phone check with the explicit serial and `adb reverse` for the test backend. Never use an emulator or simulator.
+
+**Dependencies** RG-03B, RG-05B and the available physical device.
+
+**Files likely touched** `tasks/evidence.md`, `tasks/device-matrix.md` if the matrix needs a new tracked record, and private artifact metadata.
+
+**Estimated scope** Medium.
+
+#### RG-08A: Verify provider identity and approved staging delivery
+
+**Description** Run provider identity, approved channel delivery, outage and alert checks against an owner-approved staging target. Production inspection follows the runbook and remains read-only unless the owner separately authorizes a production mutation.
+
+**Acceptance criteria**
+
+- [ ] Provider identity and channel delivery are recorded on the staging target with an explicit outage behavior.
+- [ ] The staging target, revision and rollback path are recorded without copying secrets or real-user data.
+
+**Verification** Use the current runbook and approved staging fixtures. Record target, revision, request IDs and rollback path without copying secrets.
+
+**Dependencies** RG-06B and RG-07, plus required staging credentials and target access.
+
+**Files likely touched** `tasks/evidence.md`, `docs/operations/deploy.md` references and release records.
+
+**Estimated scope** Small.
+
+#### RG-08B: Verify the controlled parcel field flow
+
+**Description** Run one approved controlled parcel journey using the candidate artifact and staging target. Prove one durable outcome, actor isolation and recovery after a lost response.
+
+**Acceptance criteria**
+
+- [ ] One controlled journey records exactly one durable outcome and no duplicate write.
+- [ ] A second actor cannot see another actor's private payload.
+- [ ] The pilot scope, service flags and support owner match the written decision.
+
+**Verification** Use the physical artifact where a native step is required, approved staging fixtures, and the current runbook. Record the candidate, target, request IDs and recovery result without copying secrets or real-user data.
+
+**Dependencies** RG-07 and RG-08A.
+
+**Files likely touched** `tasks/evidence.md` and release records.
+
+**Estimated scope** Small.
+
+#### RG-09: Final independent review and release decision
+
+**Description** Assemble the candidate evidence ledger, review every changed logical scope and make the release decision from current evidence. Keep anti-slop review focused on user-visible problems and the canonical Wind system.
+
+**Acceptance criteria**
+
+- [ ] Each required reviewer returns `APPROVED` or `LGTM` for the final relevant diff, with a second route for authentication, money, persistence and deployment changes.
+- [ ] The release record names the candidate, branch, checks, device/build identity, deployment revision or blocker, rollback path and next concrete task.
+- [ ] Release is promoted only when all required gates pass. Otherwise the decision remains HOLD with exact blockers.
+
+**Verification** Run `git diff --check`, review the staged diff, re-run affected gates after every required finding, update the evidence ledger and coordination memory, then verify the branch and remote revision.
+
+**Dependencies** RG-01 through RG-08B.
+
+**Files likely touched** `tasks/evidence.md`, release/deployment records and `docs/operations/WIND5-DOT-MEMORY.md`.
+
+**Estimated scope** Small.
+
+### Checkpoints
+
+- **Checkpoint A after RG-01 and RG-02**. Candidate identity and runtime are either proven or blocked with exact environment evidence.
+- **Checkpoint B after RG-03A, RG-03B and RG-04**. Required inputs are complete and tile readiness is green, or every remaining defect has an assigned child task.
+- **Checkpoint C after RG-05A and RG-05B**. The registered matrix and every failure classification are current on the same candidate.
+- **Checkpoint D after RG-06A and RG-06B**. Persistence, backup and rollback evidence are current on the same candidate.
+- **Checkpoint E after RG-07, RG-08A and RG-08B**. Physical, provider and controlled-field evidence are current and tied to the candidate artifact.
+- **Checkpoint F after RG-09**. The release record contains a truthful decision and no stale readiness claim.
+
+### Risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Node 24.12.0 remains unavailable | Required matrix cannot run | Check configured workers without installing or provisioning, record the blocker and keep independent evidence work moving |
+| Candidate archive omits reviewed files | Tests and release package are not representative | Build a clean provenance manifest before restoring anything |
+| Tile readiness is declared from a partial fixture | Map can appear ready while exposed pixels are empty | Require full-area delayed, empty and failure fixtures plus the 32-case matrix |
+| Historical APK evidence is reused | Native behavior is attributed to the wrong source | Require candidate-bound manifest, signer and digest before install |
+| Storage or provider failures are inferred from unit tests | Money and order claims can be wrong in production | Use disposable persistence and approved staging/provider checks with explicit failure injection |
+| Cosmetic polish expands scope | Generated-looking UI and extra regressions | Apply the canonical Wind system and anti-slop review, changing only reproduced user-impact defects |
+
+### Open questions
+
+- Which configured sandbox can provide the required Node 24.12.0 image and prepared dependencies?
+- Which reviewed source tree supplies the missing candidate fixtures and operational scripts?
+- Which owner-approved staging provider and alert channel can support the live-provider checks?
+- When will the candidate-bound signed APK manifest be available for the physical OPPO?
+
 ## Current execution order · 20 December 2026
 
 Start with the [Wind v5.1 plan](wind-v5.1-plan.md), [58-requirement audit](wind-v5.1-audit.md) and [active queue](todo.md). These set priorities and evidence boundaries for the older work below. The audited source is `a50ceeec`. The last recorded web/API deployment is `33801bf9`. C73 selects parcel-only SQLite. C75 and pilot invitations remain blocked.
