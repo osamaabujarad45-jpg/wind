@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 21:01 UTC.
+Last updated 2026-12-26 21:56 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -16,8 +16,8 @@ This file is the durable coordination record for the Wind 4 to Wind 5 quality pa
 - Wind 4 reference on public `master`: `184880a37422948e0e05886d9e62eef0c8c28044`.
 - Original Wind 5 source commit: `39972b17de49604d31b59cb00e01fb5ad4dae12f`.
 - Dot's verified portable source tree: `508418f37d7125b820e8c977338250a13b8a9307`, initially 1,214 tracked files.
-- The recovered integrated candidate used for the latest export contains 1,219 source files. Its accepted patch stack is held in private issue #18 and has not been pushed, merged, or deployed.
-- The local checkout is `codex/wind5-quality-1226` at `c5797b39`, four documentation commits ahead of the original Wind 5 source `39972b17`. It has unrelated uncommitted edits and `.scratch` artifacts. Do not treat that working tree as the canonical candidate or clean it without an explicit scope.
+- The exact release-gate candidate is archive/tree identity `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f`, 1,223 tracked files, in remote workspace `/home/agent/workspace/wind-gate-8e8cd`. The archive is the available identity for this run and is not a local Git ref. Its accepted patch stack has not been pushed, merged, or deployed.
+- The local checkout is `codex/wind5-quality-1226` at `1047fedb` (`c5797b39` is an earlier memory checkpoint), four documentation commits ahead of the original Wind 5 source `39972b17`. It has unrelated uncommitted edits and `.scratch` artifacts. Do not treat that working tree as the canonical candidate or clean it without an explicit scope.
 
 ## What has been verified
 
@@ -43,6 +43,17 @@ These are references only. Reapply only from the exact private issue comment and
 - Lane 4 shop/admin and large-text checks: patch SHA-256 `28900bcde6640c2c04209e1c1cb015f17680e3457a67ff9abf842e944fd36a69`.
 - Lane 5 browser/scenario gate patch: patch SHA-256 `08fceb116063949363d20b203770029ec68a11d1a7c35db2a2f53a233f5c6299`.
 - Recovered geometry product patches are recorded separately in issue #18. Do not apply duplicate earlier versions.
+
+## Latest release-gate checkpoint 2026-12-26 21:56 UTC
+
+- Dot has no active worker. Private issue #18 is unchanged since `2026-12-26T21:00:25Z`; the public coordination response at `2026-12-26T21:55:34Z` reports that all bounded work and the independent audit were handed back to the lead. No new patch, test run, push, deployment, or release claim came from Dot.
+- Codex Hub `gpt-6.3-astra`, `high`, `priority` performed a read-only anti-slop and failure-classification audit of `.scratch/wind-candidate-8e8cd.tar`. It returned **HOLD** with no edits. It found no obvious duplicated local kit definitions, threshold weakening, or runner-registration theater in the examined candidate. It also confirmed that the 316-entry runner count is not full repository coverage and that synthetic checks cannot stand in for physical OPPO, native, live-provider, installed-web-app, or deployment evidence.
+- The required sandbox `sbx_001m7pgka55ta1nnb9bb9ah8yrr` remains stopped. The reachable alternate `sbx_001m7sknp49sr4g8bytx182r0z2` reports host Node `22.22.1`; its available `node:24-bookworm-slim` image reports Node `24.24.0`. No configured sandbox provides Node `24.12.0`, and no install or provisioning was attempted. Running the exact candidate's runner list inside the Node 24.24.0 container exits 0 with 316 entries.
+- The exact candidate still cannot clear the full matrix. Recorded failures include missing reviewed assets and operational scripts (`infra/osrm/west-bank.geojson`, the locality crosswalk CSV, backup/restore/install scripts, parcel-pricing and map corpora, and other operational fixtures), line-ending/generated-artifact mismatches, port 4191 contention, PostgreSQL refusal, a low-disk guard, and LF-sensitive source assertions. These are evidence classifications, not permission to patch or waive a gate.
+
+## Taste and anti-slop decisions tracked
+
+- No product design change was made during this gate pass. The decision was to preserve the canonical Wind system and avoid cosmetic or speculative polish while the evidence is incomplete. Alternatives considered were adding extra cards, pills, explanatory copy, decorative gradients, or a broad visual refresh. They were rejected because the system requires one clear hero and primary action, shared kit components, restrained text, and no generated-looking decoration. The current anti-slop review found no evidence that requires a new UI treatment.
 
 ## Active Dot lease issued 2026-12-26 20:17 UTC
 
@@ -82,6 +93,7 @@ A second Dot with five completed GPT-6.2 Astra workers requested new work. Their
 
 ## Update log
 
+- 2026-12-26 21:56 UTC. Checked both Dot issues again. Private #18 has no newer worker response after the 21:00 audit, and public #381 reports no active assigned worker. Posted a sanitized public checkpoint request, with no patches or release claim. The Codex Hub GPT-6.3 Astra high/priority read-only audit returned HOLD, found no obvious anti-slop duplication or threshold theater, and confirmed that 316 listed runner entries do not equal full repository coverage. The primary sandbox remains stopped, alternate host Node 22.22.1 and available container Node 24.24.0 are the only verified runtimes, and the exact candidate list exits 0 with 316 entries only under 24.24.0. No product files, thresholds, tests, source assets, push, merge or deployment were changed.
 - 2026-12-26 21:00 UTC. Dot's independent release-risk audit on post-registration tree `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` found no orphan, duplicate, or ordering contradiction in the runner. The six additions produce 316 unique listed entries and 158/158 shards, while the audit explicitly rejects treating 316 as all repository checks. The evidence ledger has 43 distinct direct entrypoints, with the six focused filters already inside that count. Release remains HOLD for required Node 24.12.0, strict tile readiness, incomplete full-matrix execution, physical OPPO, live provider, deployment, and the residual durable-storage/physical-cut guarantees.
 - 2026-12-26 20:59 UTC. Ember was unavailable in the advertised OpenCode catalog for the documentation review. The permitted SubQ max review found eight precision issues, all were corrected, and a fresh Codex Hub GPT-6.3 Astra low/priority recheck returned **APPROVED** with `git diff --check` exit 0. The corrected memory was committed as `b502362d` and pushed on `codex/wind5-quality-1226`; unrelated dirty files remain untouched.
 - 2026-12-26 20:59 UTC. Dot stopped Lane 5 safely when the approved cloud exposed only Node 24.24.0. The post-registration list and six focused stock filters passed, but the full 316-suite run did not start on the required runtime. The supplemental candidate matrix was interrupted at 220/252 captured cases, with no aggregate pass claim. Strict tile readiness remained 20/32 pass and 12/32 tile-only red, while geometry and hit probes stayed green. The old parcel scenario stopped on its pre-existing one-browser-POST assertion after one durable order and a receipt-only reopen; the newer collector remained untouched. No patch, push, PR, deployment, physical OPPO, or live-provider run was claimed.
