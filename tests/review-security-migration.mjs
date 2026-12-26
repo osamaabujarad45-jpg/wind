@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { connect, schemaName } from './pg-support.mjs';
+import { connect, dropSchema, schemaName } from './pg-support.mjs';
 import { initializePostgres, MIGRATION_LOCK } from '../server/db/postgres-schema.ts';
 import { phoneSchemaAvailable } from '../server/domain/phone-identity.ts';
 import { measuredCapability } from '../server/domain/eligibility.ts';
@@ -30,4 +30,4 @@ try {
   await initializePostgres(db,schema);
   assert.equal((await db.one('SELECT payload_hash FROM phone_command_results WHERE command_id=?::uuid',id)).payload_hash,row.payload_hash,'re-running migrations preserves existing receipts');
   console.log('WP08 upgrade: real migration 7->8 scrubs old fast hashes, retains receipts, gates capabilities, and remains idempotent');
-} finally {await db.close();}
+} finally {await db.close(); await dropSchema(schema);}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { connect, schemaName } from './pg-support.mjs';
+import { connect, dropSchema, schemaName } from './pg-support.mjs';
 import { initializePostgres, MIGRATION_LOCK } from '../server/db/postgres-schema.ts';
 
 // A real v8 upgrade, not a fresh-schema-only test. All data is synthetic.
@@ -44,4 +44,4 @@ try {
   await db.run("UPDATE users SET status='blocked' WHERE id=2");
   assert.equal((await db.one('SELECT COUNT(*) n FROM driver_presence_sessions')).n,0, 'suspension removes presence');
   console.log('WP07 migration: v8 upgrade, idempotence, empty defaults, owner binding and revocation cascades passed');
-} finally { await db.close(); }
+} finally { await db.close(); await dropSchema(schema); }

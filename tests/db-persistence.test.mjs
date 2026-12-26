@@ -1,18 +1,19 @@
 // Real SQLite and PostgreSQL transaction/connection tests. Retain isolated synthetic schemas for inspection.
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
 import { Persistence, postgresSql } from '../server/db/persistence.ts';
+import { connect, dropSchema, schemaName } from './pg-support.mjs';
 
 const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test';
-const schema = `wp02_boundary_${randomUUID().replaceAll('-', '')}`;
-const bootstrap = new Persistence({ connectionString });
-await bootstrap.run(`CREATE SCHEMA ${schema}`);
-await bootstrap.close();
+const schema = schemaName('boundary');
+const bootstrap = connect(schema);
 const pgOptions = { connectionString, pool: { options: `-c search_path=${schema},public` } };
+let sqlite;
+try {
+await bootstrap.run(`CREATE SCHEMA ${schema}`);
 const gate = () => { let release; const promise = new Promise(done => { release = done; }); return { promise, release }; };
 const pause = ms => new Promise(done => setTimeout(done, ms));
-const sqlite = new DatabaseSync(':memory:');
+sqlite = new DatabaseSync(':memory:');
 sqlite.exec('PRAGMA foreign_keys=ON');
 assert.equal(postgresSql("SELECT '?', \"?\", ? -- ?\n/* ? */ , ?"), "SELECT '?', \"?\", $1 -- ?\n/* ? */ , $2");
 assert.equal(postgresSql('SELECT $$?$$, $body$?$body$, ?'), 'SELECT $$?$$, $body$?$body$, $1');
@@ -71,8 +72,6 @@ for (const backend of ['sqlite', 'postgres']) {
     console.log(`${backend}: overlapping ownership, rollback, commit/error effects, detached scope passed`);
   } finally { await storage.close(); }
 }
-sqlite.close();
-
 const pg = new Persistence({ ...pgOptions, poolSize: 4, statementTimeoutMs: 3000, lockTimeoutMs: 1500 });
 try {
   assert.match((await pg.one('SELECT version() version')).version, /PostgreSQL 18/);
@@ -175,4 +174,9 @@ try {
   assert.equal((await bounded.one('SELECT value FROM boundary WHERE id=1')).value, 32);
   console.log('postgres: bounded pool acquisition, statement timeout, lock timeout and recovery passed');
 } finally { await bounded.close(); }
-console.log(`WP02 real database boundary checks passed; synthetic schema retained: ${schema}`);
+console.log(`WP02 real database boundary checks passed; synthetic schema cleaned: ${schema}`);
+} finally {
+  sqlite?.close();
+  await bootstrap.close();
+  await dropSchema(schema);
+}
