@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 20:29 UTC.
+Last updated 2026-12-26 20:46 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -65,8 +65,25 @@ All five workers were told to reuse the frozen stack and return one short eviden
 
 A second Dot with five completed GPT-6.2 Astra workers requested new work. Their reported combined patch `3aa5705c73adf16f64eb631a0e0fff8a0165353d0641286502c4db7ac04613d6` and standalone receipt patch `c25929de583e2c4610be4a6cb7ca993979e4c032b4ff194c6db34e6c295a9083` remain unverified evidence from the earlier handoff. Their required canonical base is the private branch tree `508418f37d7125b820e8c977338250a13b8a9307` plus the accepted stack recorded in issue #18, which is the 1,219-file recovered candidate. They must prove that tree and run `git apply --check` before applying anything. A mismatch means the patch stays unapplied and is reported as evidence only. The five disjoint leases are money and cash correctness, bilingual place/search identity, driver lifecycle and presence, shop/merchant domain invariants, and receipts/support/recovery contracts. These lanes avoid the active Dot's transition, booking geometry, offline identity, blocked-action layout, and integrated journey files. The return route is private issue #18.
 
+## New original-Dot results and follow-ups
+
+- Lane 2 reported a reproducible duplicate-confirm and stale recovery race on the exact accepted tree `a96610b3435c8fb740a0f730226ec67eb658b59a`, with R3 patch SHA-256 `3b983ea3a57ed736e1ac28d38c5f55f6664b76579a0c0723ab5ed93e1de05d9d`. The report says seven new SQLite cases and 12 focused entry points passed on Node 24.24.0, but the new `tests/booking-confirm-reentry.test.mjs` is not yet registered in `scripts/run-tests.mjs`. It remains unintegrated evidence until the registration and exact-stack rerun pass.
+- Lane 1 reported a current-view tile-paint R2 patch SHA-256 `58699eb806a7e50166168f3a34fcac51987d84e8e779bb12963c2515befb8b6e`. Its controlled fixture distinguishes stale backing, cached first draw, delayed strips, HTTP 503, and empty-200 tiles. The strict full-app 20/32 tile-readiness result remains unwaived and must be rerun on the exact final integration. Live-provider, physical-device, and first-display evidence remain pending.
+- The accepted stack's `node scripts/run-tests.mjs --list` currently fails before any suite because `map-sheet-closed-web`, `remake-geometry`, `remake-route-compact`, `booking-confirm-reentry`, `shop-admin-pending-reachability`, and `offline-profile-cold-restore` are orphaned. A registration-only worker lease was issued in issue #18. No test logic or threshold changes are authorized.
+- Lane 4 reported a reproducible admin pending-cancellation reachability defect. Its scoped patch SHA-256 is `99edd316fff43d196d344b7180a1a5b7a35de56f2794117e373aeeb33d66bd79`. This remains unintegrated evidence while the bundled candidate replay is pending, and no shared UI or threshold change is included.
+- Lane 3 reported a reproducible cold offline identity and durable-invalidation defect. Its R6 patch SHA-256 is `47ce400387d13e1533f2160488d1d53bafc9c3f44b3be09e0f229add3c911fea`. This remains unintegrated evidence. The in-process scope passes, while the physical cold guarantee remains HOLD when storage refuses every durable invalidation write.
+- 2026-12-26 20:42 UTC. Follow-up issue #18 comment requested release-gate registration for Lane 2 and exact full-app EN/AR retesting for Lane 1. No patch was applied locally because the dirty checkout does not match tree `a96610b3435c8fb740a0f730226ec67eb658b59a`.
+
+## Independent checks on the dirty local diff
+
+- The alternate remote sandbox had Docker 29.9.2, 8 CPUs, 15.64 GiB memory, and 2.9 GiB free `/tmp`. The required primary alias sandbox was stopped.
+- In a separate remote workspace on Node 22.22.1 without dependencies, `tests/map-security.test.mjs` passed. A custom static map check passed the CSP hash, RTL direction, left rail class, short-pin rail CSS, closed credits wiring, and no plaintext tile host checks. `git diff --check` passed.
+- Design, type, and TS-backed tests were blocked in that workspace because the runtime was Node 22.22.1 and `node_modules` was absent. No local build, npm install, emulator, or production run substituted for this gap.
+
 ## Update log
 
+- 2026-12-26 20:46 UTC. Lane 3 and Lane 4 returned independent deterministic ACCEPT reports with the residual physical-storage and bundled-replay holds recorded above. The registration-only lease was updated with `offline-profile-cold-restore.test.mjs` and `shop-admin-pending-reachability.test.mjs`.
+- 2026-12-26 20:44 UTC. Independent memory recheck returned **APPROVED** after verifying both Dot patch hashes, tree `a96610b3435c8fb740a0f730226ec67eb658b59a`, the Node 22 dependency blocker, and the unintegrated release holds. Issued a registration-only worker lease for `scripts/run-tests.mjs` in issue #18.
 - 2026-12-26 20:29 UTC. Final independent recheck by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED** after the canonical-tree clarification. The reviewer confirmed the second-Dot base, apply-check requirement, mismatch handling, counts, links, holds, hashes, and private-data boundaries.
 - 2026-12-26 20:26 UTC. Assigned the second Dot five disjoint cloud lanes in private issue #18. Their earlier artifacts are held as unverified until the exact tree and patch applicability are proven.
 - 2026-12-26 20:24 UTC. Dot had not replied to the private lease, so a sanitized nudge was posted on public issue #381 directing workers to the private return channel. No new worker start or patch is claimed.
