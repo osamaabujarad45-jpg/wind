@@ -23,7 +23,7 @@ The workspace targets **1.1.20** (Expo SDK 57). Production web/API runs on the I
 - **API at that release:** `https://wind-production-72aa.up.railway.app` (legacy)
 - **Android:** package `ps.wind.app`, version 1.0.4 / code 5.
 - **iPhone access:** [Wind web app](https://wind-production-72aa.up.railway.app) is installable from Safari's Share menu → **Add to Home Screen**. It uses the same account, API and foreground GPS flow; [iOS distribution notes](docs/IOS-ACCESS.md) cover the future native TestFlight release.
-- **Accounts:** `WIND_IDENTITY_MODE=self-service` accepts name, email,
+- **Accounts:** the historical release used `WIND_IDENTITY_MODE=self-service` and accepted name, email,
   Palestinian mobile number and password. Customers are signed in immediately;
   driver applicants select a vehicle and wait for administrator approval. Admin
   accounts cannot be self-created. Contact values are unverified until a real
@@ -126,7 +126,7 @@ Any Docker host with a persistent volume and HTTPS in front (Fly.io, Railway, a 
 ```bash
 docker build --build-arg EXPO_PUBLIC_API_URL=https://<public-api-origin> -t wind-api .
 docker run -d -p 127.0.0.1:4000:4000 -v wind-data:/data \
-  -e WIND_IDENTITY_MODE=self-service -e SUPPORT_CONTACT="<actual support contact>" \
+  -e WIND_IDENTITY_MODE=operator-verified -e SUPPORT_CONTACT="<actual support contact>" \
   -e WIND_TRUST_PROXY=1 -e WIND_PUSH_SUBJECT=https://<public-api-origin> wind-api
 ```
 
@@ -147,7 +147,7 @@ API origin. Provider delivery and real user journeys need separate checks.
 | `OSRM_URL` | unset | Self-hosted OSRM (`infra/osrm/`, Geofabrik israel-and-palestine). Unset: no road lines, straight-line estimates. Production: `http://wind-osrm:5000` on the VM's Docker network |
 | `GEOCODER_URL` | `https://nominatim.openstreetmap.org` | OpenStreetMap place search behind `GET /api/places/search` (tap-to-search, cached, 1 req/s). Point at a self-hosted Nominatim when traffic grows |
 | `SOUQ_PARTNER_KEY` | disabled | 32+ character server-only key shared with سوقنا as `WIND_PARTNER_KEY` |
-| `WIND_IDENTITY_MODE` | required in production | Current launch: `self-service`; use `operator-verified` only to close public registration deliberately |
+| `WIND_IDENTITY_MODE` | required in production | New production provisioning defaults to `operator-verified`, which keeps public registration closed until an operator enrolls the user. |
 | `WIND_CONTACT_VERIFICATION_REQUIRED` | `false` | Future verification gate. Leave false until a real proof or approval process can admit new users. |
 | `WIND_TRUST_PROXY` | required in production | `1` behind a reverse proxy, so per-address limits key on the rightmost `X-Forwarded-For` hop instead of holding every user in the proxy's bucket; `0` when directly exposed. `X-Real-IP` is ignored |
 | `WIND_PUSH_SUBJECT` | required in production | Operator contact for Web Push, a `mailto:` address or `https:` origin you control. Without it every push fails silently |
@@ -165,12 +165,14 @@ For an approved operator, `WIND_ENABLED_SERVICES=parcel,ride,freight` exposes al
 
 Production refuses a relative/missing database path, missing support contact, or missing identity gate. The image runs as uid/gid 1000 (`node`); named volumes inherit `/data` ownership. A pre-existing bind mount must be writable by uid/gid 1000. Keep the API behind HTTPS, with no publicly reachable plaintext port. SQLite requires local storage on one host; do not share its WAL directory across hosts or run several writers.
 
-The current production setting is `WIND_IDENTITY_MODE=self-service`: name, email,
-Palestinian mobile and password create a customer session immediately. A driver
-selects a vehicle but stays pending until an administrator approves the account.
-Contact values are not SMS-verified. `WIND_CONTACT_VERIFICATION_REQUIRED=true`
-is reserved for a future provider-backed or operator-approved verification flow;
-do not enable it while new self-service users have no way to pass it.
+New production provisioning uses `WIND_IDENTITY_MODE=operator-verified`, so public
+registration stays closed until an operator enrolls the user. Existing hosts keep
+their current setting until an operator changes it deliberately. When
+`self-service` is explicitly enabled, name, email, Palestinian mobile and password
+create a customer session immediately. A driver selects a vehicle but stays pending
+until an administrator approves the account. Contact values are not SMS-verified.
+`WIND_CONTACT_VERIFICATION_REQUIRED=true` remains reserved for a future
+provider-backed or operator-approved verification flow.
 
 Administrators are never self-created. Create the first real administrator from
 the server shell, passing a unique password of at least 12 characters on stdin
