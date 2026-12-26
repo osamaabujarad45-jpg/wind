@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-26 20:22 UTC.
+Last updated 2026-12-26 20:24 UTC.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -63,6 +63,7 @@ All five workers were told to reuse the frozen stack and return one short eviden
 
 ## Update log
 
+- 2026-12-26 20:24 UTC. Dot had not replied to the private lease, so a sanitized nudge was posted on public issue #381 directing workers to the private return channel. No new worker start or patch is claimed.
 - 2026-12-26 20:22 UTC. Independent read-only review by Codex Hub GPT-6.3 Astra, low effort, returned **APPROVED**. The reviewer confirmed source identities, counts, holds, links, hashes, and release language with no required findings. A whitespace and secret-like-content scan found zero trailing-whitespace lines and zero secret-like lines. Dot has not replied to the 20:17 lease.
 - 2026-12-26 20:17 UTC. Issued the five-lane high-value lease to Dot in private issue #18. Lane 1 tile readiness is the only unresolved strict browser gate. No new Dot response yet.
 - 2026-12-26 19:11 UTC. Final ordered stack check passed 29/29 entry points on Node 24.24.0. Strict transition tile readiness remained HOLD at 20/32 tile-flag-only red.
