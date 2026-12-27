@@ -261,6 +261,7 @@ const suites = [
   "shop-catalogue-reconciliation.test.mjs",
   "backup.test.mjs",
   "deploy-script.test.mjs",
+  "installed-clients.test.mjs",
   "israel-scripts.test.mjs",
   "dispatch-ranking.test.mjs",
   "dispatch-sqlite.mjs",

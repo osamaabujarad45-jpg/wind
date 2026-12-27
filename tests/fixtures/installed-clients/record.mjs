@@ -56,7 +56,8 @@ const requests = {
     bookSmart: book('ride', { pricing: 'smart' }), // the recommended fare from a server that holds none
     accept: acceptBody('ride'),
     location: recorded('POST', '/location', { ...point, age: 0, accuracy: 8 }), // src/driver-work.tsx
-    arrive: recorded('POST', '/orders/$orderId/arrive', { expectedAssignmentEpoch: stand.epoch }), // src/app/order/[id].tsx `act('arrive')`
+    // src/app/order/[id].tsx `act('arrive')`: 1.1.19 sends an empty body, 1.1.20 names the assignment it saw.
+    arrive: recorded('POST', '/orders/$orderId/arrive', /\/arrive`, \{ expectedAssignmentEpoch/.test(source('app/order/[id].tsx')) ? { expectedAssignmentEpoch: stand.epoch } : {}),
     atPickup: step('ride', 'assigned', 'advance', {}),
     pickup: step('ride', 'at_pickup', 'advance', {}), // the boarding PIN exists only on PostgreSQL, which no published app has met
     finish: step('ride', 'in_transit', 'advance', { code: stand.code }),

@@ -97,9 +97,7 @@
    "arrive": {
     "method": "POST",
     "path": "/orders/$orderId/arrive?journeyProtocol=1",
-    "body": {
-     "expectedAssignmentEpoch": "$epoch"
-    }
+    "body": {}
    },
    "atPickup": {
     "method": "POST",

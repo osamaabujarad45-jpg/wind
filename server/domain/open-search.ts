@@ -74,6 +74,7 @@ export async function remindOpenSearches(deps: Pick<Deps, 'db' | 'tx' | 'ring' |
         await act(order);
         return 1;
       });
+      if (page.length < PAGE) break;
     }
     return changed;
   };

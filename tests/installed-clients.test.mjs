@@ -178,7 +178,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     const cash = { requestId: randomUUID(), captainId: captain.id, cents: 100 };
     const entry = await once('cash record', owner, prepare(requests.handover, cash), { expect: { cash_entries: 1 }, strangers: [customer, rival],
       receipt: async () => assert.equal((await ok(owner, prepare(requests.cashReceipt, cash))).entry.amountCents, 100) });
-    await once('cash confirmation', captain, prepare(requests.confirm, { entryId: entry.id }), { expect: {}, strangers: [customer, rival] });
+    await once('cash confirmation', captain, prepare(requests.confirm, { entryId: entry.id }), { expect: {}, strangers: [customer, rival], done: settled => assert.equal(settled.status, 'confirmed') });
 
     // ---- a ride at a held quote, with the arrival clock and the trip code ----
     const held = await quote('ride');
@@ -210,7 +210,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
 
     // ---- cancelling: a ride with a captain on the way, a parcel nobody took, a basket the shop has not answered ----
     const cancel = (what, id, request, expect) => once(`${what} cancel`, customer, prepare(request, { orderId: id }), { expect, strangers: [stranger, rival], done: ended => assert.equal(ended.status, 'cancelled') });
-    order = await book('ride', requests.ride.bookSmart, { price: held.price });
+    order = await book('ride', requests.ride.bookSmart, { price: (await quote('ride')).price }); // asked again: the night fare may have begun since
     await ok(captain, prepare(requests.ride.accept, { orderId: order.id }));
     await cancel('ride', order.id, requests.cancel, { security_events: 1 }); // the reason
     order = await book('parcel', requests.parcel.book, { price: parcelPrice });

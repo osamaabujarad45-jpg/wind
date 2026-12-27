@@ -74,7 +74,11 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     const other = await book('ride');
     await persistence.run('UPDATE orders SET customer_id = ? WHERE id = ?', second.id, other.id); // somebody else's: one rider has one ride at a time
     const busy = await waiting(service, [first]);
+    const left = await persistence.one('SELECT * FROM order_offers WHERE order_id = ?', busy.id);
     await call(`/jobs/${other.id}/accept`, first, {});
+    // Taking a private ride withdraws the captain's offers; one that arrived just after must not count as an answer either.
+    await persistence.run('DELETE FROM order_offers WHERE order_id = ?', busy.id);
+    await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, ?, ?, ?)', left.order_id, left.driver_id, left.price, left.created_at, left.revision);
     await answered(busy, `${service}: a captain who took a private ride since`);
     await finish(other);
 
