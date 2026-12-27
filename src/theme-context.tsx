@@ -2,7 +2,7 @@
 // Night or Automatic choice is saved on this device (Account, every role; Automatic is Night only for captains).
 // The swap is instant, with no animated transition, so reduced motion has nothing to stop and the new theme reads at once.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { Appearance, AppState, Platform, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { curvedScale, lineHeightFor } from './text-scale';
 import { storage } from './storage';
 import { useSession } from './session';
@@ -83,6 +83,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     void storage.set(THEME_KEY, next).catch(() => {});
   }, []);
   const name = resolveTheme(choice, captain, dark);
+  // Keep Android's native controls in the same appearance as the resolved Wind theme.
+  useEffect(() => {
+    if (Platform.OS === 'android' && ready) {
+      const night = name === 'night';
+      Appearance.setColorScheme(night ? 'dark' : 'light');
+      // The native activity plugin is authoritative for the navigation bar. Expo
+      // navigation-bar's style names describe content color, so calling it here
+      // would reverse Wind's Night/Day mapping after the native sync.
+    }
+  }, [name, ready]);
   const value = useMemo<Theme>(() => ({ ...themeKits[name], choice, setChoice, ready }), [name, choice, setChoice, ready]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;

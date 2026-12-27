@@ -30,7 +30,7 @@ import { CaptainOnlineGuide } from '../../guide-coach';
 import { OfferClock } from '../../driver-offer-clock';
 import { openProfiles, profilesLabel, ProfileButton, useProfileUpdates } from '../../profile-switch';
 import { BoundedFooter, Button, ErrorText, Field, FilterChips, fill, haptic, IconButton, iconSize, ListRow, Loading, Press, Pulse, Reason, Row, Screen, Txt, useCopy } from '../../ui';
-import { layers, radius, sizes, space } from '../../theme';
+import { layers, radius, sheet, sizes, space } from '../../theme';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, MapChip, MapControls, ProfileChip, SignPanel, SkeletonList, StopMark } from '../../wind-kit';
@@ -473,7 +473,8 @@ export default function Jobs() {
       if (!value && consentOpen) setConsenting(false);
       setManualOpen(value);
     }} onPeek={setPeek} topClearance={topBar} safeBottom={false}
-      expandedRatio={0.78} scrollHeader scrollRef={scroll} onRefresh={async () => { await Promise.all([reload(), work.reload()]); }}
+      expandedRatio={selected && !idleOffline && !consentOpen ? sheet.full : 0.78}
+      scrollHeader scrollRef={scroll} onRefresh={async () => { await Promise.all([reload(), work.reload()]); }}
       footer={footer && <BoundedFooter>
         {!open && selected && offerClock(selected)}
         {footer}
@@ -673,7 +674,7 @@ export default function Jobs() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
+  top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
   approval: { gap: space[2], marginVertical: space[5] },
   summary: { paddingBottom: space[3], gap: space[2] },
   // The collapsed sheet reserves the footer after measuring its header. Keep the offline reason above the docked

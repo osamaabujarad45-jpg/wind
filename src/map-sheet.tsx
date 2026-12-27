@@ -251,6 +251,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); if (h === latest.current.room) return; latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
+        {/* A border on the rounded Android background exposes a hairline of map down both sides. */}
+        {Platform.OS === 'android' && <View pointerEvents="none" style={styles.rim} />}
         {/* On resize the summary can grow before its new height reaches the detent.
             Keep the visible portion above the pinned action until the measurement catches up. */}
         <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea,
@@ -286,7 +288,9 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   // The rim: a 1 px highlight on the top edge lifts the sheet off the map by day; at night it is the line colour.
   // Omit left/right in portrait so alignItems:'center' + maxWidth centers the sheet on wide tablets (>640dp); side/sideLeft pin to an edge in landscape.
   sheet: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', backgroundColor: palette.paper, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius,
-    borderTopWidth: 1, borderTopColor: sheetDepth.rim[name], ...sheetShadow },
+    ...(Platform.OS === 'android' ? { paddingTop: 1 } : { borderTopWidth: 1, borderTopColor: sheetDepth.rim[name] }), ...sheetShadow },
+  rim: { ...StyleSheet.absoluteFill, borderTopLeftRadius: sheet.radius, borderTopRightRadius: sheet.radius,
+    borderTopWidth: 1, borderTopColor: sheetDepth.rim[name] },
   dim: { backgroundColor: sheetDepth.dim },
   side: { left: 'auto', right: 0, width: SIDE_SHEET, alignSelf: 'auto' },
   sideLeft: { left: 0, right: 'auto', width: SIDE_SHEET, alignSelf: 'auto' },

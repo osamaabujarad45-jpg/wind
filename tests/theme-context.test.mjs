@@ -14,7 +14,7 @@ const source = ts.transpileModule(readFileSync(new URL('../src/theme-context.tsx
 
 function harness({ saved, role = 'customer', hang = false, platform = { OS: 'ios', Version: '18.0' }, fontScale = 1 }) {
   let slots = [], cursor = 0, effects = [], timers = [], session = { me: role ? { user: { role } } : null };
-  const writes = [];
+  const writes = [], appearances = [], navigationBars = [];
   let answer;
   const react = {
     createContext: value => ({ Provider: 'Provider', value }),
@@ -22,13 +22,18 @@ function harness({ saved, role = 'customer', hang = false, platform = { OS: 'ios
     useState: init => { const i = cursor++; slots[i] ??= { value: typeof init === 'function' ? init() : init };
       return [slots[i].value, next => { slots[i].value = typeof next === 'function' ? next(slots[i].value) : next; }]; },
     useRef: value => slots[cursor++] ??= { current: value },
-    useEffect: (fn, deps) => { const i = cursor++; if (!slots[i]) { slots[i] = { deps }; effects.push(fn); } },
+    useEffect: (fn, deps) => {
+      const i = cursor++;
+      if (!slots[i] || !deps || deps.some((d, j) => d !== slots[i].deps[j])) { slots[i] = { deps }; effects.push(fn); }
+    },
     useCallback: fn => { const i = cursor++; return (slots[i] ??= { fn }).fn; },
     useMemo: fn => fn(),
   };
   const modules = {
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'react-native': { AppState: { addEventListener: () => ({ remove() {} }) }, Platform: platform, useWindowDimensions: () => ({ fontScale }) },
+    'react-native': { AppState: { addEventListener: () => ({ remove() {} }) }, Platform: platform, useWindowDimensions: () => ({ fontScale }),
+      Appearance: { setColorScheme: name => appearances.push(name) } },
+    'expo-navigation-bar': { NavigationBar: { setStyle: style => navigationBars.push(style) } },
     './text-scale': require('../src/text-scale.ts'),
     './storage': { storage: {
       get: () => hang ? new Promise(() => {}) : new Promise(resolve => { answer = () => resolve(saved ?? null); }),
@@ -47,7 +52,49 @@ function harness({ saved, role = 'customer', hang = false, platform = { OS: 'ios
     for (const fn of effects.splice(0)) fn();
     return tree.props.value;
   };
-  return { render, writes, timers, answer: async () => { answer?.(); await new Promise(r => setImmediate(r)); }, session, themedStyles: context.exports.themedStyles };
+  return { render, writes, appearances, navigationBars, timers, answer: async () => { answer?.(); await new Promise(r => setImmediate(r)); }, session, themedStyles: context.exports.themedStyles };
+}
+
+// Android chooses three-button navigation contrast at launch. Keep it in step
+// with a saved Night and a subsequent change without overriding iOS or web.
+for (const [OS, Version] of [['android', '35'], ['ios', '18.0'], ['web', undefined]]) {
+  const h = harness({ saved: 'night', platform: { OS, Version } });
+  h.render();
+  assert.deepEqual(h.appearances, []);
+  await h.answer();
+  h.render().setChoice('day');
+  h.render();
+  h.render();
+  assert.deepEqual(h.appearances, OS === 'android' ? ['dark', 'light'] : []);
+  assert.deepEqual(h.navigationBars, []);
+}
+{
+  const h = harness({ saved: 'night', platform: { OS: 'android', Version: '28' } });
+  h.render();
+  await h.answer();
+  h.render().setChoice('day');
+  h.render();
+  h.render();
+  assert.deepEqual(h.appearances, ['dark', 'light']);
+  assert.deepEqual(h.navigationBars, []);
+}
+{
+  const { addNavigationButtons } = require('../plugins/with-navigation-buttons.js');
+  const template = 'class MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(null)\n  }\n}';
+  const updated = addNavigationButtons(template);
+  assert.match(updated, /super\.onCreate\(null\)\s+syncWindNavigationButtons\(\)/);
+  assert.match(updated, /super\.onNightModeChanged\(mode\)\s+syncWindNavigationButtons\(\)/);
+  assert.match(updated, /navigationBarColor = .*#0A1022.*#F3F5FA/);
+  assert.match(updated, /isNavigationBarContrastEnforced = false/);
+  assert.match(updated, /val preO = .*VERSION_CODES\.O/);
+  assert.match(updated, /val darkBar = dark \|\| preO/);
+  assert.match(updated, /if \(!preO\)/);
+  assert.match(updated, /isAppearanceLightNavigationBars = !dark/);
+  assert.equal(addNavigationButtons(updated), updated);
+  assert.throws(() => addNavigationButtons('class MainActivity {}'), /MainActivity/);
+  const appConfig = readFileSync(new URL('../app.config.js', import.meta.url), 'utf8');
+  assert.match(appConfig, /'\.\/plugins\/with-navigation-buttons'/);
+  assert.doesNotMatch(appConfig, /expo-navigation-bar/);
 }
 
 // Android 14+ draws sp sizes on a curve: themed text styles keep their line ratio there (200%: 14/24 -> 37.42 sp line),

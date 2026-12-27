@@ -5,7 +5,7 @@
 // and long-text wrapping on Jobs and Earnings.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sizes } from '../src/theme.ts';
+import { sheet as sheetTokens, sizes } from '../src/theme.ts';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -158,6 +158,7 @@ test('DOT-N4 fixture 3: idle captain with dispatched timed offer still opens imm
   const tree = h.render();
   const sheet = walk(tree).find(n => n.type === 'MapSheet');
   assert.equal(sheet.props.open, true, 'idle timed offer auto-opens');
+  assert.equal(sheet.props.expandedRatio, sheetTokens.full, 'a dispatched offer uses the full decision sheet');
   assert.ok(walk(tree).some(n => n.props.testID === 'captain-job-decision-20'));
   assert.ok(walk(tree).some(n => n.type === 'OfferClock'));
 });
@@ -168,13 +169,16 @@ test('C-Online keeps ordinary jobs row-first until a captain chooses one', () =>
   const initial = h.render();
   const sheet = walk(initial).find(n => n.type === 'MapSheet');
   assert.equal(sheet.props.open, true, 'the online board opens to the job list');
+  assert.ok(sheet.props.expandedRatio < sheetTokens.full, 'the list keeps the map in view');
   assert.equal(walk(initial).find(n => n.props.testID === 'captain-job-decision-21'), undefined, 'a normal job does not become a decision card before selection');
   const row = walk(initial).find(n => n.props.testID === 'captain-job-choice-21');
   assert.ok(row, 'the ordinary job remains a selectable row');
   const rowPress = walk(row).find(n => n.type === 'Press');
   assert.ok(rowPress, 'the ordinary job row exposes a press target');
   rowPress.props.onPress();
-  assert.ok(walk(h.render()).some(n => n.props.testID === 'captain-job-decision-21'), 'the decision card appears after selecting the row');
+  const selected = walk(h.render());
+  assert.ok(selected.some(n => n.props.testID === 'captain-job-decision-21'), 'the decision card appears after selecting the row');
+  assert.equal(selected.find(n => n.type === 'MapSheet').props.expandedRatio, sheetTokens.full, 'make room for Accept after the cash terms');
 });
 
 test('DOT-N4 fixture 4: exhausted capacity (active exclusive ride) keeps sheet collapsed, suppresses auto-selected blocked decision card, and preserves GPS diagnostics', () => {
