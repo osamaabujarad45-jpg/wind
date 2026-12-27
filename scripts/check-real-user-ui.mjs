@@ -16,7 +16,7 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
-import { assertRemakeFrame, assertRemakeTransition, measureRemakeFrame } from './lib/remake-geometry.mjs';
+import { measureRemakeFrame, remakeFrameReport, remakeResizeSummary, remakeTransitionReport } from './lib/remake-geometry.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const apiPort = Number(process.env.QA_API_PORT ?? 4291);
@@ -565,7 +565,6 @@ try {
               const measured=await monitor;
               if(measured.error)throw measured.error;
               rotation=measured.value;
-              assertRemakeTransition(rotation,{width:711,height:1138,open:false},{width,height,open:false});
             } catch(error) {
               rotationFailure=String(error.message);
               await page.setViewportSize({width,height});
@@ -580,12 +579,18 @@ try {
           const grip = await page.getByRole('button', { name: open ? c.sheetCollapse : c.sheetExpand, exact: true }).elementHandle();
           try {
             report.remakeFrame = await request.evaluate(measureRemakeFrame, { grip, open, routeLabels });
-            assertRemakeFrame(report.remakeFrame, { width, height, open });
+            for (const failure of remakeFrameReport(report.remakeFrame, { width, height, open }).failures) report.findings.push({ kind: 'REMAKE_GEOMETRY', ...failure });
           } catch (error) {
             report.findings.push({ kind: 'REMAKE_GEOMETRY', message: String(error.message) });
           } finally { await grip?.dispose(); }
-          if(rotation)report.remakeResize=rotation;
-          if(rotationFailure)report.findings.push({kind:'REMAKE_RESIZE',message:rotationFailure});
+          if(width===375 && !open) {
+            // Every one of the eight paints answers for itself, passed or not.
+            report.remakeResize=rotation;
+            report.remakePaints=remakeTransitionReport(rotation,{width:711,height:1138,open:false},{width,height,open:false});
+            if(rotationFailure)report.findings.push({kind:'REMAKE_RESIZE',message:rotationFailure});
+            for(const {paint,...result} of [{paint:'before',...report.remakePaints.before},...report.remakePaints.paints])
+              if(!result.pass)report.findings.push({kind:'REMAKE_RESIZE',paint,...result});
+          }
           allReports.push(report);
           const visible = await request.evaluate(actionFullyReachable);
           assert.ok(visible, `[${lang}] ${stage} must expose the full action without scrolling`);
@@ -701,14 +706,16 @@ try {
     const tablet = { width: 711, height: 1138 };
     for (const [who, path, stage, minMapPct, theme] of [
       [customer2, '/order/' + orderInTransit.id, '06d-order-in-transit-711', 45, 'day'],
+      // V7: the captain's stopped notice beside "Turn on location", and the order sheet over the stop labels.
       [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night'],
+      [driver1, '/order/' + orderAssigned.id, '07e-driver-order-night-711', 35, 'night'],
     ]) {
       await withSession(lang, who.token, { viewport: tablet, theme }, async page => {
         await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().waitFor();
         await page.waitForTimeout(900);
         assert.equal(new URL(page.url()).pathname.replace(/\/$/, ''), path, stage + ' redirected');
-        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true }));
+        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true, checkReading: who === driver1 }));
       });
     }
 
@@ -771,7 +778,10 @@ try {
     });
   }
 
+  const resized = allReports.filter(r => r.remakePaints);
+  const remakeResize = remakeResizeSummary(resized.map(r => r.remakePaints), 2 * 2); // two languages, two text sizes
   const summary = {
+    remakeResize,
     totalStages: allReports.length,
     stagesWithFindings: allReports.filter(r => r.findings.length > 0).length,
     totalFindings: allReports.reduce((s, r) => s + r.findings.length, 0),
@@ -791,6 +801,10 @@ try {
     runtimeErrorsCount: summary.runtimeErrorsCount,
     byKind: summary.byKind,
   }));
+  console.log('REMAKE_RESIZE_PAINTS:', JSON.stringify(remakeResize));
+  for (const r of resized) for (const p of r.remakePaints.paints) {
+    console.log(`  [${r.lang}] ${r.stage} paint ${p.paint}: tiles ${p.tilesReady ? 'ready' : 'NOT READY'}, area ${p.areaCovered ? 'ok' : 'FAILED'}, controls ${p.controlsReachable ? 'reachable' : 'BLOCKED'}${p.pass ? '' : ` (${p.failures.map(f => f.message).join('; ')})`}`);
+  }
   for (const b of behavioralFailures) console.error('BEHAVIOR_FAIL:', b);
   for (const e of runtimeErrors) console.error('RUNTIME_ERROR:', JSON.stringify(e));
   for (const r of allReports) {
@@ -800,6 +814,7 @@ try {
     }
   }
   assert.equal(summary.totalFindings, 0, `Real-user UI audit found ${summary.totalFindings} geometry/overlap/map defects (see ${outDir}/report.json)`);
+  assert.equal(remakeResize.passed, remakeResize.expected, `Remake resize passed ${remakeResize.passed} of ${remakeResize.expected} paints`);
   assert.equal(summary.behavioralFailuresCount, 0, `Real-user UI audit found ${summary.behavioralFailuresCount} behavioral failures`);
   assert.equal(summary.runtimeErrorsCount, 0, `Real-user UI audit found ${summary.runtimeErrorsCount} runtime errors`);
   console.log(`PASS real-user UI QA gate: ${summary.totalStages} stages verified with 0 overlaps, 0 obstructions, 0 crushed maps, 0 errors`);
