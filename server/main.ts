@@ -859,6 +859,7 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
   if (!candidates.length) return offers;
   const [tariff, goods] = await Promise.all([settings(), codGoodsMinorBatch(persistence, [...new Set(candidates.map(row => Number(row.order_id)))])]);
   // A lowered ceiling hides the offer without withdrawing it; raising it restores the same live revision.
+  // Filtering after the top twenty loses nothing: they are the cheapest, and one ceiling applies to the whole order.
   const affordable = candidates.filter(f => !cashCeilingExceeded(tariff, Number(f.price), goods.get(Number(f.order_id)) ?? 0));
   const drivers = [...new Set(affordable.map(row => Number(row.driver_id)))];
   const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
