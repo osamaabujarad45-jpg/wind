@@ -2,7 +2,7 @@
 // Exercises critical customer, booking, pin, cancel, order-again, driver, shop, merchant, admin, and guest flows
 // in Arabic (RTL) and English (LTR), 390dp & 320dp, Day & Night, asserting zero overlaps, zero obstructions,
 // zero crushed maps, zero duplicate cancel actions, and zero runtime/5xx errors.
-// Run with --no-build to reuse the last web export in .expo/real-user-qa-web.
+// Run with --no-build to reuse the web export in .expo/real-user-qa-web. It is rebuilt anyway if the app's files changed since.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +16,7 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
-import { startRunReport } from './lib/run-report.mjs';
+import { exportDigest, forgetExport, recordExport, savedExportMatches, startRunReport } from './lib/run-report.mjs';
 import { measureRemakeFrame, remakeFrameReport, remakeResizeSummary, remakeTransitionReport } from './lib/remake-geometry.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -27,7 +27,7 @@ const webBase = `http://127.0.0.1:${webPort}`;
 const webDir = join(root, '.expo/real-user-qa-web');
 const outDir = join(root, '.expo/real-user-qa');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
-const runReport = startRunReport(outDir, root);
+const runReport = startRunReport(outDir, root, { exportDigest: exportDigest(root, apiBase) });
 
 // Hermetic local SQLite database — never touches production or caller databases.
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-real-user-qa-')), 'qa.sqlite');
@@ -44,8 +44,9 @@ delete process.env.WIND_POSTGRES_TEST_SCHEMA;
 delete process.env.DATABASE_URL;
 delete process.env.NODE_ENV;
 
-if (!process.argv.includes('--no-build') || !existsSync(join(webDir, 'index.html'))) {
+if (!process.argv.includes('--no-build') || !savedExportMatches(webDir, runReport.run.exportDigest)) {
   console.log('Building web export for real-user QA...');
+  forgetExport(webDir);
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
     cwd: root,
     encoding: 'utf8',
@@ -53,6 +54,7 @@ if (!process.argv.includes('--no-build') || !existsSync(join(webDir, 'index.html
   });
   writeFileSync(join(outDir, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
+  recordExport(webDir, runReport.run.exportDigest);
 }
 
 // Keep the real Ramallah–Nablus geometry in the visual gate. A two-point mock

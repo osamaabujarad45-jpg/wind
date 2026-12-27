@@ -1,9 +1,9 @@
 // A check that dies during setup must not leave the last run's passing report behind.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startRunReport } from '../scripts/lib/run-report.mjs';
+import { exportDigest, forgetExport, recordExport, savedExportMatches, startRunReport } from '../scripts/lib/run-report.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-run-report-'));
 const read = () => JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
@@ -30,6 +30,25 @@ try {
     assert.ok(source.indexOf(step) > started, `${step} runs before the report starts`);
   }
   assert.equal(source.split('report.json\'').length, 1, 'every write goes through the run report');
+
+  // A saved web export is reused only for the same app files and the same API address.
+  const app = join(dir, 'app'), web = join(dir, 'web');
+  mkdirSync(join(app, 'src/app'), { recursive: true });
+  mkdirSync(web);
+  writeFileSync(join(app, 'src/app/index.tsx'), 'one');
+  writeFileSync(join(web, 'index.html'), '');
+  const api = 'http://127.0.0.1:1', digest = exportDigest(app, api);
+  assert.equal(savedExportMatches(web, digest), false, 'an export without a receipt is not trusted');
+  recordExport(web, digest);
+  assert.equal(savedExportMatches(web, exportDigest(app, api)), true);
+  assert.equal(savedExportMatches(web, exportDigest(app, 'http://127.0.0.1:2')), false, 'another API address');
+  writeFileSync(join(app, 'tests.txt'), 'not part of the app');
+  assert.equal(savedExportMatches(web, exportDigest(app, api)), true);
+  writeFileSync(join(app, 'src/app/index.tsx'), 'two');
+  assert.equal(savedExportMatches(web, exportDigest(app, api)), false, 'a changed screen needs a new export');
+  writeFileSync(join(app, 'src/app/index.tsx'), 'one');
+  forgetExport(web);
+  assert.equal(savedExportMatches(web, digest), false, 'an export that is being rebuilt is not trusted');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
