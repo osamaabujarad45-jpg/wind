@@ -126,6 +126,38 @@ async function shopTrip(admin, driver, customer, shop) {
   return { service: 'shop', fare, changed: fare !== 1000, discount: 0, missing, returned, door, variance };
 }
 
+// Immediately after the first return, the office records a payout but hands over
+// nothing. Read the earlier window *after* the reversal so retroactive netting fails.
+async function checkCorrections(admin, driver, credit) {
+  const receipts = [];
+  const window = (from, to, drawer, opening, closing) => {
+    const report = reconcileShift(process.env.DB_PATH, from, to, drawer);
+    const t = report.totals;
+    assert.equal(report.expectedDrawerDeltaCents, drawer, `drawer for [${from}, ${to})`);
+    assert.deepEqual([report.ok, report.drawerVarianceCents, t.ledgerUnexplainedAgorot], [true, 0, 0]);
+    assert.deepEqual([t.openingOwedCents, t.closingOwedCents, t.shiftManualAdjCents, t.shiftPayoutsCents],
+      [opening, closing, 0, drawer === 0 ? 0 : -drawer]);
+  };
+  for (const [intent, amount] of [['payout', 113], ['charge', 53]]) {
+    mock.timers.tick(1);
+    const from = Date.now();
+    const { id } = await call('/admin/cash/adjustment', admin, {
+      driverId: driver.id, amountCents: amount, intent, reason: 'Office cash entry', requestId: randomUUID(),
+    });
+    mock.timers.tick(1);
+    const split = Date.now();
+    await call(`/admin/cash/${id}/reverse`, admin, { reason: 'Cash never changed hands', requestId: randomUUID() });
+    receipts.push([intent === 'payout' ? 'payout' : 'adjustment', amount, 'confirmed'], ['adjustment', -amount, 'confirmed']);
+    window(from, split + 1, 0, -credit, -credit);
+    if (intent === 'payout') {
+      window(from, split, -amount, -credit, amount - credit);
+      window(split, split + 1, amount, amount - credit, -credit);
+    }
+  }
+  mock.timers.tick(1);
+  return receipts;
+}
+
 async function settle(admin, driver, index) {
   const charge = 201 + index;
   const record = (kind, amountCents, intent) => call(`/admin/cash/${kind}`, admin, {
@@ -167,6 +199,7 @@ function expectedDay(events, { charge, disputed, confirmed, pending }) {
       discounts += discount;
       if (service === 'shop') shop += door - fare;
     }
+    if (event.corrections) receipts.push(...event.corrections);
     if (event.payout) {
       payout += event.payout;
       receipts.push(['payout', event.payout, 'confirmed']);
@@ -275,6 +308,7 @@ try {
         : await trip(admin, driver, customer, service, round === 0, promoCode);
       books[i].push(event);
       if (round === 0) {
+        if (i === 0) event.corrections = await checkCorrections(admin, driver, 2 * event.fare);
         event.payout = 113 + i;
         await call('/admin/cash/adjustment', admin, {
           driverId: driver.id, amountCents: event.payout, intent: 'payout', reason: 'Morning return pay', requestId: randomUUID(),

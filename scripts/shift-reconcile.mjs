@@ -79,6 +79,19 @@ ord AS (
   WHERE o.driver_id IS NOT NULL AND o.status IN ('completed','returned')
   GROUP BY o.driver_id
 ),
+-- The office takes back a payout with an entry that has no source of its own (cash-ops.ts). It is still drawer cash, so it is booked
+-- where the payout was, as the ledger does; the reversal of a typed charge stays a manual adjustment.
+payout_reversals AS (
+  SELECT CASE WHEN json_valid(e.detail) THEN json_extract(e.detail, '$.reversalId') END AS id
+  FROM security_events e
+  JOIN cash_entries p ON p.id = CASE WHEN json_valid(e.detail) THEN json_extract(e.detail, '$.entryId') END
+  WHERE e.action = 'CASH_REVERSED' AND p.kind = 'adjustment' AND p.source = 'payout'
+),
+cash_moves AS (
+  SELECT driver_id, kind, amount_cents, status, created_at, decided_at,
+    CASE WHEN source IS NULL AND id IN (SELECT id FROM payout_reversals) THEN 'payout' ELSE source END AS source
+  FROM cash_entries
+),
 cash AS (
   SELECT
     driver_id,
@@ -92,7 +105,7 @@ cash AS (
     COALESCE(SUM(CASE WHEN kind='remittance' AND status='disputed' AND COALESCE(decided_at, created_at) >= :T0 AND COALESCE(decided_at, created_at) < :T1 THEN amount_cents ELSE 0 END), 0) AS shift_rem_disputed,
     COALESCE(SUM(CASE WHEN kind='adjustment' AND created_at < :T1 THEN amount_cents ELSE 0 END), 0) AS close_adj,
     COALESCE(SUM(CASE WHEN kind='remittance' AND status='confirmed' AND COALESCE(decided_at, created_at) < :T1 THEN amount_cents ELSE 0 END), 0) AS close_rem
-  FROM cash_entries
+  FROM cash_moves
   GROUP BY driver_id
 ),
 open_sender_cash AS (
@@ -101,6 +114,17 @@ open_sender_cash AS (
   WHERE driver_id IS NOT NULL AND cash_payer='sender' AND collected_cents IS NOT NULL AND status <> 'completed'
     AND NOT (status = 'returned' AND EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = orders.id AND e.action = 'RETURN_CASH'))
   GROUP BY driver_id
+),
+cash_reversal_payouts AS (
+  SELECT reversal.id
+  FROM cash_entries reversal
+  JOIN security_events event ON event.action = 'CASH_REVERSED'
+    AND json_valid(event.detail)
+    AND CAST(json_extract(event.detail, '$.reversalId') AS INTEGER) = reversal.id
+  JOIN cash_entries original ON original.id = CAST(json_extract(event.detail, '$.entryId') AS INTEGER)
+    AND original.driver_id = reversal.driver_id
+    AND original.source = 'payout'
+  WHERE reversal.kind = 'adjustment' AND reversal.source IS NULL
 )
 SELECT
   d.driver_id,
