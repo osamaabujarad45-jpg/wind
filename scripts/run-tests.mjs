@@ -357,6 +357,18 @@ const filter = option('filter');
 const [shard, shards] = (option('shard') ?? '1/1').split('/').map(Number);
 if (!(shard >= 1 && shard <= shards)) throw new Error('--shard is <part>/<parts>');
 const keepGoing = process.argv.includes('--keep-going');
+const rawTimeout = option('timeout-ms') ?? process.env.WIND_SUITE_TIMEOUT_MS;
+let timeoutMs = 120_000;
+if (rawTimeout !== undefined) {
+  const trimmed = rawTimeout.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error('--timeout-ms (or WIND_SUITE_TIMEOUT_MS) must be a finite integer >= 0 (0 disables timeout)');
+  }
+  timeoutMs = Number(trimmed);
+  if (!Number.isSafeInteger(timeoutMs)) {
+    throw new Error('--timeout-ms (or WIND_SUITE_TIMEOUT_MS) must be a finite integer >= 0 (0 disables timeout)');
+  }
+}
 const selected = suites.filter(name => !filter || name.includes(filter)).filter((_, index) => index % shards === shard - 1);
 if (!selected.length) throw new Error('No tests match the requested filter');
 if (process.argv.includes('--list')) {
@@ -388,9 +400,20 @@ for (const name of selected) {
   const suiteStartedAt = Date.now();
   const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning',
     fileURLToPath(new URL('../tests/' + name, import.meta.url))], { stdio: 'inherit', windowsHide: true,
+      ...(timeoutMs > 0 && { timeout: timeoutMs }),
       env: { ...process.env, WIND_FIREBASE_API_KEY: '', WIND_FIREBASE_SERVICE_ACCOUNT: '' } });
-  if (result.error) throw result.error;
   const durationMs = Date.now() - suiteStartedAt;
+  if (result.error?.code === 'ETIMEDOUT') {
+    timings.push({ name, status: 'failed', durationMs, error: 'ETIMEDOUT' });
+    failed.push(name);
+    console.error(`SUITE TIMED OUT: ${name} (${durationMs} ms, limit ${timeoutMs} ms, ETIMEDOUT)`);
+    if (!keepGoing) {
+      writeTimings();
+      process.exit(1);
+    }
+    continue;
+  }
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     timings.push({ name, status: 'failed', durationMs });
     failed.push(name);
