@@ -20,7 +20,7 @@ export const startRunReport = (outDir, root, details = {}) => {
 // A saved export is reused only when all of it is unchanged.
 const exportInputs = ['src', 'public', 'assets', 'modules', 'vendor', 'plugins', 'scripts/retired-api-hosts.json', 'index.js',
   'index.web.js', 'app.json', 'app.config.js', 'metro.config.js', 'tsconfig.json', 'package.json', 'package-lock.json'];
-const buildSetting = /^(?:EXPO_|GOOGLE_|WIND_(?:APP_FLAVOR|LOCAL_TEST|OWNER_APP|RELEASE|TEST_)|NODE_ENV$|EAS_BUILD$)/;
+const buildSetting = /^(?:EXPO_|EAS_|GOOGLE_|WIND_|NODE_ENV$)/;
 export const exportSources = (root, env = process.env) => {
   const hash = createHash('sha256');
   const add = path => {

@@ -45,6 +45,11 @@ try {
   assert.equal(reusable(), true);
   assert.equal(reusable({ ...env, HOME: '/two' }), true, 'settings the build does not read are ignored');
   assert.equal(reusable({ EXPO_PUBLIC_MAP: 'b' }), false, 'another build setting');
+  // Every setting the app's build files read must count.
+  for (const file of ['app.config.js', 'metro.config.js']) {
+    const read = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').matchAll(/process\.env\.([A-Z_]+)/g);
+    for (const [, name] of read) assert.equal(reusable({ ...env, [name]: 'changed' }), false, `${file} reads ${name}`);
+  }
   assert.equal(reusable(env, 'http://127.0.0.1:2'), false, 'another API address');
   writeFileSync(join(app, 'notes.txt'), 'not part of the app');
   writeFileSync(join(app, '.env.example'), 'EXPO_PUBLIC_MAP=');
