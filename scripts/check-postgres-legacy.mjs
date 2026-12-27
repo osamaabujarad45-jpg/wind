@@ -1,6 +1,7 @@
 // Reuse unchanged HTTP assertions; only adapt async fixture access/imports in an ignored generated copy.
 // Unsupported SQLite-specific assertions fail explicitly instead of being reported as PostgreSQL passes.
 import ts from 'typescript';
+import pg from 'pg';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -145,6 +146,18 @@ function transform(name) {
   writeFileSync(target, generated);
   return target;
 }
+// A run is evidence for the version of the server that answered it, never for the one somebody meant to start.
+// --require-major=16 refuses any other server before a suite runs.
+const required = process.argv.find(value => value.startsWith('--require-major='))?.slice('--require-major='.length);
+if (required !== undefined && !/^\d+$/.test(required)) throw new Error('--require-major takes a PostgreSQL major version, for example 16');
+let serverVersion = null;
+if (!process.argv.includes('--generate-only')) {
+  const probe = new pg.Client({ connectionString: process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test', connectionTimeoutMillis: 10_000 });
+  await probe.connect();
+  try { serverVersion = (await probe.query('SHOW server_version')).rows[0].server_version; } finally { await probe.end(); }
+  if (required !== undefined && serverVersion.split('.')[0] !== required) throw new Error(`This server is PostgreSQL ${serverVersion}, not ${required}`);
+  console.log(`PostgreSQL server ${serverVersion}`);
+}
 const results = [];
 for (const name of selected) {
   try {
@@ -156,9 +169,9 @@ for (const name of selected) {
     const passed = result.status === 0 && !result.error;
     results.push({ suite: name, status: passed ? 'passed' : 'failed', exitCode: result.status, error: result.error?.message,
       fixtureAdaptations: adaptations.get(name) });
-    console.log(`${passed ? 'PASS' : 'FAIL'} PostgreSQL legacy ${name}; ${result.stdout?.trim().split('\n').at(-1) ?? result.error?.message ?? ''}`);
+    console.log(`${passed ? 'PASS' : 'FAIL'} PostgreSQL ${serverVersion} legacy ${name}; ${result.stdout?.trim().split('\n').at(-1) ?? result.error?.message ?? ''}`);
     if (!passed) console.error(result.stderr?.slice(-3000));
   } catch (error) { results.push({ suite: name, status: 'unsupported', error: error.message }); console.error(error.message); }
 }
-writeFileSync(join(output, 'results.json'), `${JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2)}\n`);
+writeFileSync(join(output, 'results.json'), `${JSON.stringify({ generatedAt: new Date().toISOString(), serverVersion, results }, null, 2)}\n`);
 if (results.some(result => ['failed', 'unsupported'].includes(result.status))) process.exitCode = 1;
