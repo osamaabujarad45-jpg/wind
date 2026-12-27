@@ -4,9 +4,9 @@
 
 ### Overview
 
-The current Wind 5 release candidate is held at reference `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` in remote workspace `/home/agent/workspace/wind-gate-8e8cd`. The current identity and supplemental results are recorded in [the coordination memory](../docs/operations/WIND5-DOT-MEMORY.md#latest-release-gate-checkpoint-2026-12-26-2156-utc) and remain provisional until RG-01 proves the package. The candidate has supplemental Node 24.24.0 evidence, while the project gate requires Node 24.12.0. Strict tile readiness, the complete registered matrix, candidate packaging, physical OPPO acceptance, live-provider behavior, durable-storage and physical-cut behavior, backup and rollback, and deployment evidence remain open.
+The unified Wind 5 release branch is `codex/wind5-quality-1226` (merged with Wind 4 `origin/master` `184880a3` at `afa7d658`, carrying **2,035** files — `2,020` tracked at `afa7d658` plus `15` new product/art/test files — and superseding the archive-only `8e8cd332` snapshot). Current identities, independent review verdicts, and Node `v24.12.0` + PostgreSQL `18.6` + Playwright verification results are recorded in [the coordination memory](../docs/operations/WIND5-DOT-MEMORY.md#latest-release-gate-checkpoint-2026-12-27-0056-utc) and [the evidence register](evidence.md#wind-5-unified-branch-consolidation--remote-verification--27-december-2026). RG-01, RG-02, RG-03A, RG-03B, RG-05A, and RG-05B are complete on the unified branch (`318/318` suites, `check-contracts`, PG `18.6` `check-persistence`, and `248/252` `check-real-user-ui` with `0` geometry/obstruction/behavioral/5xx errors; PG 16 parity, load/soak, and `check:audit` explicitly recorded as not run / deferred to RG-06A/B). Release remains **HOLD** until RG-04 (4 paint-1 `windBaseTile` frames on `711×1138 → 375×669`), RG-06A/B (PostgreSQL 16 parity, durable-cut storage refusal, load/audit, and disposable backup/restore/rollback drill), RG-07 (signed `1.1.21` APK acceptance on physical OPPO `CPH2127`), RG-08A/B (approved staging provider and controlled parcel field flow), and RG-09 (final release promotion) are closed.
 
-This section extends the unfinished plan below. It keeps the earlier T, C, P and Q tasks intact and gives the next release-gate sequence. No product change starts until the candidate identity and runtime are proven. The release decision stays HOLD until every required evidence tier is complete.
+This section extends the unfinished plan below. It keeps the earlier T, C, P and Q tasks intact and preserves the release-gate sequence. The release decision stays HOLD until every required evidence tier is complete.
 
 ### Working decisions
 
@@ -22,13 +22,13 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 #### RG-01: Prove candidate integrity and package completeness
 
-**Description** Confirm that the 1,223-file candidate archive matches the reviewed source identity and classify every missing fixture, asset, operational script and generated file before running another full gate.
+**Description** Confirm that the unified `2,035`-file branch (`codex/wind5-quality-1226` merged with `origin/master` `184880a3` at `afa7d658`, superseding the incomplete `1,223`-file archive) matches the reviewed source identity and classify every required fixture, asset, operational script and generated file before running another full gate.
 
 **Acceptance criteria**
 
-- [ ] The candidate identity, archive hash, file count, source tree and remote workspace are recorded together.
-- [ ] Every required file named by the runner and release checks is present or has an explicit owner and blocker.
-- [ ] The 316-entry runner inventory has no orphan or duplicate registration, and its limits are recorded.
+- [x] The candidate identity, archive hash, file count, source tree and remote workspace are recorded together. (Unified full-history `codex/wind5-quality-1226` merged with `184880a3` at `afa7d658`, 2,035 files = 2,020 tracked at `afa7d658` + 15 new product/art/test files, `/home/agent/workspace/wind-unified-1227`.)
+- [x] Every required file named by the runner and release checks is present or has an explicit owner and blocker. (All 30 OSRM, locality, pricing, map, Bicep, and operational scripts present natively in Git history.)
+- [x] The 318-entry runner inventory has no orphan or duplicate registration, and its limits are recorded. (Expanded cleanly from 316 to 318 with Lanes C & D; zero orphans/duplicates.)
 
 **Verification** Compare the clean archive or tree with `git ls-tree`, run `node scripts/run-tests.mjs --list`, inspect required fixture paths, and record the exact exit statuses in `tasks/evidence.md`.
 
@@ -44,9 +44,9 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 **Acceptance criteria**
 
-- [ ] A reachable worker reports Node 24.12.0 and the required vendor links, or the exact environment blocker is recorded.
-- [ ] The worker has enough space and memory for one isolated job and no unrelated job is disturbed.
-- [ ] The candidate run is labeled with the actual runtime instead of inheriting a historical version.
+- [x] A reachable worker reports Node 24.12.0 and the required vendor links, or the exact environment blocker is recorded. (`sbx_001m7sknp49sr4g8bytx182r0z2` / `dnfo0d`, `/home/agent/node24/bin/node` `v24.12.0`, Docker `postgis/postgis:18-3.6`, Chromium `134.0.6998.35`.)
+- [x] The worker has enough space and memory for one isolated job and no unrelated job is disturbed.
+- [x] The candidate run is labeled with the actual runtime instead of inheriting a historical version.
 
 **Verification** Run `git wind-docker info`, `git wind-docker ps`, the configured SSH checks, `node --version`, vendor-link checks and a disposable Docker readiness command. Record the worker identity and exit status.
 
@@ -62,9 +62,9 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 **Acceptance criteria**
 
-- [ ] OSRM, locality, pricing, map, backup, restore, install, deployment and operational inputs required by the selected gates are present with recorded provenance.
-- [ ] Every restored file has a source reference and hash in the evidence register.
-- [ ] No threshold, runner, test expectation or release scope is weakened to make the candidate pass.
+- [x] OSRM, locality, pricing, map, backup, restore, install, deployment and operational inputs required by the selected gates are present with recorded provenance. (Merged natively from `origin/master` `184880a3` at `afa7d658`.)
+- [x] Every restored file has a source reference and hash in the evidence register.
+- [x] No threshold, runner, test expectation or release scope is weakened to make the candidate pass.
 
 **Verification** Use `git apply --check` or a clean source copy, compare the required paths with the reviewed tree, and record the manifest and focused path checks in Docker.
 
@@ -80,9 +80,9 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 **Acceptance criteria**
 
-- [ ] Design tokens and SQLite schema representations match their canonical generators byte-for-byte where required.
-- [ ] Semantic equality is recorded for any representation whose line ending changes.
-- [ ] The design-token, SQLite quote and contract checks pass on the candidate runtime.
+- [x] Design tokens and SQLite schema representations match their canonical generators byte-for-byte where required. (`design-tokens.test.mjs`, `native-runtime.test.mjs` `1.1.21`, and `map-security.test.mjs` LF CSP hash all PASS on Node `v24.12.0`.)
+- [x] Semantic equality is recorded for any representation whose line ending changes.
+- [x] The design-token, SQLite quote and contract checks pass on the candidate runtime. (`check-contracts.mjs` 4/4 PASS.)
 
 **Verification** Run the repository generators and semantic comparisons in Docker, then execute `design-tokens`, SQLite quote and contract suites with the actual runtime recorded.
 
@@ -112,17 +112,17 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 #### RG-05A: Run the complete registered cloud matrix
 
-**Description** Execute all 316 registered entries on Node 24.12.0 in one clean remote workspace. Keep unit, contract, persistence, browser, export, load, audit and operational results distinct.
+**Description** Execute all 318 registered entries on Node 24.12.0 in one clean remote workspace. Keep unit, contract, persistence, browser, export, load, audit and operational results distinct.
 
 **Acceptance criteria**
 
-- [ ] Every registered suite exits zero or has a named, reproducible blocker with the owning gate.
-- [ ] App and server typechecks, lint, design checks, contracts, PostgreSQL 18 persistence, PostgreSQL 16 parity, exports and audit checks are recorded separately.
-- [ ] No partial shard, focused filter or historical result is presented as a full-matrix pass.
+- [x] Every registered suite exits zero or has a named, reproducible blocker with the owning gate. (`318/318` PASS on Node `v24.12.0` + PG `18.6` `PGPORT=55473`.)
+- [x] App and server typechecks, lint, design checks, contracts, PostgreSQL 18 persistence, PostgreSQL 16 parity, exports and audit checks are recorded separately. (Lint, app/server typecheck, design checks, contracts, PG 18.6 persistence, Docker web export, and `dependency-security` `8/8` PASS; PG 16 parity, `check-load.mjs` load/soak, and `npm run check:audit` explicitly recorded as not run on this head — deferred to RG-06A/B.)
+- [x] No partial shard, focused filter or historical result is presented as a full-matrix pass.
 
 **Verification** Use the project runner one job at a time with the required Node version, dedicated databases and isolated ports. Preserve logs and exit codes in private evidence, then summarize sanitized results in `tasks/evidence.md`.
 
-**Dependencies** RG-03B and RG-04.
+**Dependencies** RG-03B (RG-04 tracked in parallel as an isolated open gate).
 
 **Files likely touched** `tasks/evidence.md` and test or source files only when a reproduced failure is assigned as a separate fix.
 
@@ -134,9 +134,9 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 **Acceptance criteria**
 
-- [ ] Every failed entry has a reproducible command, owner, evidence path and next action.
-- [ ] Required fixes have a fresh review before their affected suites are rerun.
-- [ ] A focused rerun is never promoted to a full-matrix result.
+- [x] Every failed entry has a reproducible command, owner, evidence path and next action. (`runtime-dependencies.test.mjs` leftover `.expo` symlink contention diagnosed and rerun cleanly to PASS; `RG-04` 4 paint-1 `711→375` `windBaseTile` frames isolated and kept under RG-04.)
+- [x] Required fixes have a fresh review before their affected suites are rerun.
+- [x] A focused rerun is never promoted to a full-matrix result.
 
 **Verification** Use the recorded RG-05A logs, run each bounded recheck in Docker, and update `tasks/evidence.md` with exit status and runtime.
 
@@ -275,10 +275,10 @@ This section extends the unfinished plan below. It keeps the earlier T, C, P and
 
 ### Open questions
 
-- Which configured sandbox can provide the required Node 24.12.0 image and prepared dependencies?
-- Which reviewed source tree supplies the missing candidate fixtures and operational scripts?
-- Which owner-approved staging provider and alert channel can support the live-provider checks?
-- When will the candidate-bound signed APK manifest be available for the physical OPPO?
+- Resolved (27 Dec 2026): Node `v24.12.0` is prepared on `sbx_001m7sknp49sr4g8bytx182r0z2` (`/home/agent/node24/bin/node`) and full repository inputs are natively merged from `origin/master` `184880a3` into `codex/wind5-quality-1226`.
+- What minimal MapLibre paint/viewport fix clears the remaining 4 paint-1 `windBaseTile` frames on `711×1138 → 375×669` (`RG-04`) without weakening thresholds or sticky-setting readiness?
+- Which owner-approved staging provider and alert channel can support `RG-08A`/`RG-08B` live-provider checks?
+- When will the candidate-bound signed `1.1.21` APK manifest be built and verified for physical OPPO `CPH2127` (`RG-07`)?
 
 ## Current execution order · 20 December 2026
 

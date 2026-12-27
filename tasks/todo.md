@@ -2,36 +2,36 @@
 
 ## Release-gate closure queue · 27 December 2026
 
-This queue extends the unfinished app-completion checklist below. Follow [tasks/plan.md](plan.md), section **Release-gate closure plan · 27 December 2026**, for acceptance criteria and evidence rules. The current candidate is `8e8cd33277c3e400a0a9d1d401ee5f8b48d5315f` in remote workspace `/home/agent/workspace/wind-gate-8e8cd`. Release remains HOLD.
+This queue extends the unfinished app-completion checklist below. Follow [tasks/plan.md](plan.md), section **Release-gate closure plan · 27 December 2026**, for acceptance criteria and evidence rules. The canonical active branch is unified `codex/wind5-quality-1226` (merged with `origin/master` `184880a3` at `afa7d658`, 2,035 files = 2,020 tracked at `afa7d658` + 15 new product/art/test files, remote workspace `/home/agent/workspace/wind-unified-1227`; supersedes archive `8e8cd332`). Release remains **HOLD**.
 
-- [ ] **RG-01** Prove candidate integrity and package completeness
-  - [ ] Record candidate identity, archive hash, file count, source tree and workspace.
-  - [ ] Classify every required fixture, asset, operational script and generated file.
-  - [ ] Verify the runner inventory without treating 316 entries as full repository coverage.
-- [ ] **RG-02** Obtain or record the required runtime and Docker worker
-  - [ ] Check all configured sandboxes, prepared dependencies, vendor links, space and memory.
-  - [ ] Record Node 24.12.0 or the exact environment blocker.
-- [ ] **RG-03A** Reconcile candidate asset provenance
-  - [ ] Restore only provenance-verified candidate inputs.
-  - [ ] Record source references and hashes for every restored file.
-- [ ] **RG-03B** Reconcile generated representations
-  - [ ] Normalize generated representations only after canonical-generator and semantic checks.
-  - [ ] Run affected design-token, SQLite quote and contract gates.
-- [ ] **RG-04** Clear strict tile readiness
-  - [ ] Run delayed, empty, cached, failed and full-area fixtures.
-  - [ ] Pass all 32 transient cases with full exposed-area coverage or open a reproduced defect task.
-- [ ] **RG-05A** Run the complete registered cloud matrix
-  - [ ] Execute all 316 entries on Node 24.12.0 in one clean remote workspace.
-  - [ ] Record lint, app/server typechecks, design, contracts, persistence, exports, load and audit separately.
-- [ ] **RG-05B** Classify and recheck matrix failures
-  - [ ] Give every failed entry a reproducible command, owner, evidence path and next action.
-  - [ ] Re-run one bounded failure domain after its required review.
-- [ ] **RG-06A** Close persistence and durable-cut gates
-  - [ ] Verify durable-write refusal, restart and abrupt-cut recovery.
+- [x] **RG-01** Prove candidate integrity and package completeness (`codex/wind5-quality-1226` merged cleanly with `origin/master` `184880a3` at `afa7d658`; 2,035 files incl. all 30 OSRM/corpus/Bicep/ops files; `318` unique runner entries, 0 orphans/duplicates — see `tasks/evidence.md`)
+  - [x] Record candidate identity, archive hash, file count, source tree and workspace.
+  - [x] Classify every required fixture, asset, operational script and generated file.
+  - [x] Verify the runner inventory without treating 318 entries as full repository coverage.
+- [x] **RG-02** Obtain or record the required runtime and Docker worker (`sbx_001m7sknp49sr4g8bytx182r0z2` / `dnfo0d`, prepared `/home/agent/node24/bin/node` `v24.12.0`, `postgis/postgis:18-3.6`, Chromium `134.0.6998.35`)
+  - [x] Check all configured sandboxes, prepared dependencies, vendor links, space and memory.
+  - [x] Record Node 24.12.0 or the exact environment blocker.
+- [x] **RG-03A** Reconcile candidate asset provenance (all OSRM, locality, pricing, map, Bicep, backup, restore, and deploy files present natively via Git merge `afa7d658`; zero weakened thresholds)
+  - [x] Restore only provenance-verified candidate inputs.
+  - [x] Record source references and hashes for every restored file.
+- [x] **RG-03B** Reconcile generated representations (`design-tokens.test.mjs`, `native-runtime.test.mjs` `1.1.21`, `map-security.test.mjs` LF CSP hash, and `check-contracts.mjs` 4/4 all PASS on Node `v24.12.0`)
+  - [x] Normalize generated representations only after canonical-generator and semantic checks.
+  - [x] Run affected design-token, SQLite quote and contract gates.
+- [ ] **RG-04** Clear strict tile readiness (`check-current-area-tile-paint.mjs` 36/36 PASS; `check-real-user-ui.mjs --no-build` 248/252 PASS with 0 geometry/overlap/obstruction/behavioral/5xx findings; **4 paint-1 `REMAKE_RESIZE` `windBaseTile` frames on `711×1138 → 375×669` remain open**)
+  - [x] Run delayed, empty, cached, failed and full-area fixtures (`36/36` PASS).
+  - [ ] Pass all 32 transient cases with full exposed-area coverage or open a reproduced defect task (4/32 paint-1 frames still red on `03e-remake-375-peek` and `03e-remake-375-200pct-peek`, AR & EN).
+- [x] **RG-05A** Run the complete registered cloud matrix (`318/318` PASS on Node `v24.12.0` + PG `18.6` `PGPORT=55473`; lint, app/server typecheck, design checks, contracts, PG 18.6 persistence, Docker web export, and `dependency-security` `8/8` recorded separately; PG 16 parity, `check-load.mjs`, and `npm run check:audit` explicitly recorded as not run on this head — deferred to RG-06A/B)
+  - [x] Execute all 318 entries on Node 24.12.0 in one clean remote workspace.
+  - [x] Record lint, app/server typechecks, design, contracts, persistence, exports, load and audit separately (PASS: lint, app/server typechecks, design, contracts, PG 18.6 persistence, Docker web export, `dependency-security` `8/8`; not run on this head / deferred to RG-06A/B: PG 16 parity, `check-load.mjs`, `npm run check:audit`).
+- [x] **RG-05B** Classify and recheck matrix failures (classified leftover `.expo` symlink contention on `runtime-dependencies.test.mjs` -> clean rerun PASS; isolated `RG-04` 4 paint-1 frames; all code fixes reviewed and approved by Gemini Helium `ge120` & `stbzu`)
+  - [x] Give every failed entry a reproducible command, owner, evidence path and next action.
+  - [x] Re-run one bounded failure domain after its required review.
+- [ ] **RG-06A** Close persistence and durable-cut gates (PG `18.6` `check-persistence.mjs` 60+ suites PASS; PG `16` legacy parity, physical storage-refusal proof, `check-load.mjs`, and `npm run check:audit` remain open)
+  - [ ] Verify durable-write refusal, restart and abrupt-cut recovery (and PostgreSQL 16 parity on the unified branch).
 - [ ] **RG-06B** Close backup, restore and rollback operations
   - [ ] Verify backup, restore, rollback and deployment-script checks on disposable infrastructure.
 - [ ] **RG-07** Prove the exact physical OPPO artifact
-  - [ ] Match signed APK manifest, revision, signer, role and digest to the candidate.
+  - [ ] Match signed `1.1.21` APK manifest, revision, signer, role and digest to the candidate.
   - [ ] Run supported D01–D15 parcel cases on physical OPPO CPH2127.
 - [ ] **RG-08A** Verify provider identity and approved staging delivery
   - [ ] Record provider identity, approved channel delivery and outage behavior on staging.
@@ -45,9 +45,9 @@ This queue extends the unfinished app-completion checklist below. Follow [tasks/
 
 ### Checkpoints
 
-- [ ] **Checkpoint A** RG-01 and RG-02 establish candidate and runtime truth.
-- [ ] **Checkpoint B** RG-03A, RG-03B and RG-04 clear inputs and tile readiness.
-- [ ] **Checkpoint C** RG-05A and RG-05B close cloud-matrix evidence and failure classifications.
+- [x] **Checkpoint A** RG-01 and RG-02 establish candidate and runtime truth.
+- [ ] **Checkpoint B** RG-03A, RG-03B and RG-04 clear inputs and tile readiness (RG-03A/B done; RG-04 open on 4 paint-1 frames).
+- [x] **Checkpoint C** RG-05A and RG-05B close cloud-matrix evidence and failure classifications.
 - [ ] **Checkpoint D** RG-06A and RG-06B close persistence, backup and rollback evidence.
 - [ ] **Checkpoint E** RG-07, RG-08A and RG-08B close physical and provider evidence.
 - [ ] **Checkpoint F** RG-09 records the final truthful release decision.
