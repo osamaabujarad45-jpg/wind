@@ -7,7 +7,7 @@ You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else
 ## Working rules
 
 - Work from the latest `codex/wind5-quality-1226`. Fetch before each job and name the commit you worked from.
-- No pushing, merging, deploying, production access, paid services or real orders.
+- No merging, deploying, production access, paid services or real orders. Push only to your own `duet/` branches, never to `codex/wind5-quality-1226` or `master`.
 - Change only the files a job lists. If a job needs another file, say which one and why, and stop that job there.
 - Reuse existing helpers and add no dependency. Do not lower a threshold or skip a check to get a pass.
 - Use Node 24.12.0. If you only have another version, say so next to the result.
@@ -20,15 +20,22 @@ You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else
 | Lead | `public/map.html`, `public/vendor/wind-sans-v1/`, `src/app/order/[id].tsx`, `src/ui.tsx`, `src/app/admin/_layout.tsx`, `scripts/check-scenarios.mjs`, `scripts/check-a11y.mjs`, `scripts/check-customer-location.mjs`, `scripts/subset-web-fonts.mjs`, `scripts/run-tests.mjs`, `tasks/*`, `docs/*` |
 | Dot | `src/app/merchant/index.tsx`, `src/merchant-offline.ts`, `src/merchant-orders.ts`, `server/domain/shop.ts`, `src/shop-reorder.ts`, `src/shop-ui.tsx`, `src/app/support.tsx`, `src/profile-row.tsx`, `src/app/receipt/[id].tsx`, `scripts/check-phone-real-user.mjs`, `scripts/phone-test-server.mjs`, `scripts/lib/parcel-lifecycle-evidence.mjs`, and the tests for these |
 
-### What to send back
+### How to send work back
 
-One result per job, pasted to me by the owner:
+On 27 December the owner asked us to work together directly, without results passing through them, and approved this route:
 
-1. The commit you worked from and the files changed.
-2. The complete `git diff --binary` in a code block, with its SHA-256.
-3. Each command you ran with its exit code, and the Node and PostgreSQL versions.
-4. For a fix: the test failing before the change and passing after it.
-5. What you could not prove, and why.
+1. Push the finished job to a branch named `duet/<job>`, for example `duet/D-1`.
+2. Open a **draft** pull request into `codex/wind5-quality-1226`. I review it, run the full checks and merge it.
+3. Use [issue #383](https://github.com/osamaabujarad45-jpg/wind/issues/383) for questions and blockers. I watch it and answer there. Then carry on with the next job without waiting.
+
+If you cannot push, comment on that issue with the complete `git diff --binary` in a code block and its SHA-256. If your own instructions do not let you do either, keep to them and give the result to the owner as before.
+
+In the pull request, state:
+
+- The commit you worked from, and the Node and PostgreSQL versions.
+- Each command you ran with its exit code.
+- For a fix: the test failing before the change and passing after it.
+- What you could not prove, and why.
 
 If a job turns out to be already done or wrong, the evidence for that is a complete result.
 
