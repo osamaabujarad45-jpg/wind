@@ -42,7 +42,7 @@ import { PinDragCoach } from '../guide-coach';
 import { bookingService, readHomeDestination } from '../personal-services';
 import { loadHomePlacesCache } from '../home-places-cache';
 import { Button, Card, Check, Choices, confirm, ErrorText, fill, Field, haptic, Header, IconButton, ListRow, Loading, maxScale, Press, RailContext, Reason, Row, Screen, Stepper, Txt, useCopy } from '../ui';
-import { layers, radius, sheet, sizes, space } from '../theme';
+import { layers, radius, sheet, sizes, space, type as typeRole } from '../theme';
 import { useTextScale } from '../use-text-scale';
 import { themedStyles, useTheme } from '../theme-context';
 
@@ -429,9 +429,10 @@ function BookForm() {
       const result = await pickupLocation(request.signal);
       if (request.signal.aborted) return;
       setHere({ point: { ...result.point, accuracy: result.accuracy }, capturedAt: result.capturedAt }); rememberHere(accountId, result);
-      if (step === 'pin') { setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
+      if (step === 'pin') { pinPointRef.current = result.point; setPinCenter(result.point); setPinPoint(result.point); setPinLabel(null); setPinMoving(false); } // a place the customer still has to confirm; on a destination pin it says nothing about the pickup
       if (step === 'pin') setPinMoved(true);
-      if (step !== 'pin' || (!localityPin && pinFor === 'pickup')) { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
+      // In either pin picker a GPS fix is just a preview. Confirm applies it; Back must retain the previous route.
+      if (step !== 'pin') { pickupTouched.current = true; setPickupNote(''); adoptFix(result); }
       if (step === 'search') { setField('dropoff'); if (dropoffChosen) setStep('trip'); }
     } catch (e) {
       if (!request.signal.aborted) setLocationError(c[pickupErrorKey(e)]);
@@ -479,8 +480,10 @@ function BookForm() {
       return;
     }
     if (!place.point) { // a town or a saved landmark: confirm the spot on the map, keeping its words
+      const at = city(place.city);
       setLocalityPreview(false); setPinMoved(false);
-      setPinFor(which); setPinNote(place.note); setPinCenter(city(place.city)); setPinPoint(city(place.city)); setPinLabel(null); setPinMoving(false); setStep('pin');
+      pinPointRef.current = at;
+      setPinFor(which); setPinNote(place.note); setPinCenter(at); setPinPoint(at); setPinLabel(null); setPinMoving(false); setStep('pin');
       return;
     }
     if (which === 'pickup') {
@@ -504,6 +507,7 @@ function BookForm() {
     const start = shared ?? chosen ?? current ?? (which === 'dropoff' && pickupChosen ? previewFrom : city(which === 'pickup' ? pickupCity : dropoffCity));
     const at = { latitude: start.latitude, longitude: start.longitude };
     setLocalityPreview(!!locality); setPinMoved(false);
+    pinPointRef.current = at;
     setPinFor(which); setPinNote(''); setPinCenter(at); setPinPoint(at); setPinLabel(locality ?? null); setPinMoving(false); setLocationError(''); setStep('pin');
   };
   const pinServed = pinPoint ? servedCity(pinPoint) : null;
@@ -882,7 +886,8 @@ function BookForm() {
   }
 
   async function submit() {
-    if (!alive.current || submitBlocked || sending.current) return;
+    // The button belongs to this render's exact attempt. A queued press cannot overwrite a newer command or reopen a settled one.
+    if (!alive.current || submitBlocked || sending.current || settled.current || pending !== latest.current) return;
     const revision = apiSessionRevision();
     const current = () => alive.current && revision === apiSessionRevision();
     if (!pending && scopeIncomplete) { setError(freightPinsMissing ? c.err_freight_pins_required : c.freightScopeInvalid); return; }
@@ -1005,8 +1010,9 @@ function BookForm() {
   async function release(edit: boolean) {
     const revision = apiSessionRevision();
     const current = () => alive.current && revision === apiSessionRevision();
-    if (!current() || !pending || busy || sending.current || !releasable) return;
+    if (!current() || !pending || pending !== latest.current || settled.current || busy || sending.current || !releasable) return;
     haptic.tap();
+    sending.current = true; // Edit/Discard and Retry must not race writes to the same secure slot.
     try {
       await storage.set(savedKey, null, true);
       if (!current()) return;
@@ -1021,6 +1027,7 @@ function BookForm() {
         setError(c.err_invalid_city); setField(pickupAvailable ? 'dropoff' : 'pickup'); setStep('search');
       }
     } catch { if (current()) setError(c.bookingStorageError); }
+    finally { sending.current = false; }
   }
 
   const located = !!pickupPoint && pickupPoint === gpsPoint;
@@ -1059,9 +1066,15 @@ function BookForm() {
   // document viewport for map chrome so the short-landscape rail and action dock switch sides with the actual frame.
   const viewportWidth = Platform.OS === 'web' && typeof document !== 'undefined' ? document.documentElement.clientWidth : windowWidth;
   const viewportHeight = Platform.OS === 'web' && typeof document !== 'undefined' ? document.documentElement.clientHeight : windowHeight;
+  // In the short side layout, allow both compact 200%-text stop rows to be visible even
+  // when RN Web reports the normal scale. This is a max, not a taller default plate.
+  const routePlateMaxHeight = Platform.OS === 'web' && side
+    ? Math.min(Math.max(0, viewportHeight - safe.top - safe.bottom - 2 * space[2]),
+      Math.max(Math.round(viewportHeight * 0.3), 2 * Math.max(sizes.control, typeRole.title.line * maxScale) + 1))
+    : Math.round(windowHeight * 0.3);
   // One fixed panel holds the address, the postcode and the button; the strip of map controls stands on it (src/pin-layout.ts).
   const pinConfirm = pinFor === 'pickup' ? c.confirmPickupSpot : c.confirmDropoffSpot;
-  const pin = pinPanel({ scale: pinScale, width: viewportWidth, height: viewportHeight, bottom: safe.bottom,
+  const pin = pinPanel({ scale: pinScale, width: viewportWidth, height: viewportHeight, bottom: safe.bottom, horizontal: safe.left + safe.right,
     labels: [pinConfirm, ...(service === 'parcel' ? [fill(c.pinNeededUse, { p: money(99) })] : [])] });
   const shortLandscape = viewportHeight < 520 && viewportWidth > viewportHeight;
   const pinRail = Math.max(sizes.control, viewportHeight - pinTopHeight - pin.height - space[6]);
@@ -1233,16 +1246,18 @@ function BookForm() {
           ? [`${c.routeOnMap}: ${fill(c.routeFromTo, { from: pickupTitle, to: dropoffTitle })}`, eta].filter(Boolean).join(' · ') : c.routeOnMap}
         onMoving={() => {
           // A keyboard pan also sends moving, even when it does not send a drag gesture.
-          if (localityPin) { locationRequest.current?.abort(); setLocating(false); }
-          setPinMoved(true); setPinMoving(true); setPinLabel(null);
+          // The manual point wins over GPS for any pin, not just a locality preview.
+          locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false);
+          setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError('');
         }} onGesture={() => { locationRequest.current?.abort(); if (pinFor === 'pickup') pickupTouched.current = true; setLocating(false); setPinMoved(true); setPinMoving(true); setPinLabel(null); setLocationError(''); }}
         onCenter={point => { pinPointRef.current = point; setPinPoint(point); setPinMoving(false); }}
         onZoom={zoom => setPinZoom(Math.max(8, Math.min(19, zoom)))}
+        onLoading={() => { setMapReady(false); setMapFailed(false); setPinMoving(false); setCreditsOpen(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }}
         onReady={() => { setMapReady(true); setMapFailed(false); }} onFail={() => { setMapReady(false); setMapFailed(true); setPinMoving(false); setCreditsOpen(false); if (step === 'pin' && pinPointRef.current) setPinCenter(pinPointRef.current); }} />
     </View>
 
     {step === 'trip' && <SafeAreaView edges={side ? rtl ? ['top', 'right'] : ['top', 'left'] : ['top', 'left', 'right']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => setTopBar(Math.ceil(e.nativeEvent.layout.height))}>
-      <RoutePlate stacked={narrowRoute} maxHeight={Math.round(windowHeight * 0.3)} swapDisabled={locked} onSwap={swapStops}
+      <RoutePlate stacked={narrowRoute} maxHeight={routePlateMaxHeight} swapDisabled={locked} onSwap={swapStops}
         onBack={() => router.canGoBack() ? router.back() : router.replace('/')}
         from={{ label: service === 'ride' ? c.pickup_ride : c.pickup, place: pickupTitle || c.whereFrom, empty: !pickupTitle }} onFrom={locked ? undefined : () => edit_('pickup')}
         to={{ label: service === 'ride' ? c.dropoff_ride : c.dropoff, place: dropoffTitle || c.whereTo, empty: !dropoffTitle }} onTo={locked ? undefined : () => edit_('dropoff')} />
@@ -1268,6 +1283,8 @@ function BookForm() {
             <IconButton icon="add" label={c.pinZoomIn} disabled={!mapReady || pinZoom >= 19} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.min(19, Math.floor(z) + 1)); }} />
             <IconButton icon="remove" label={c.pinZoomOut} disabled={!mapReady || pinZoom <= 8} onPress={() => { if (pinPoint) setPinCenter(pinPoint); setPinZoom(z => Math.max(8, Math.ceil(z) - 1)); }} />
             <IconButton icon="layers-outline" tone={aerial ? 'forest' : 'card'} pressed={aerial} label={c.mapPhotoLabel} disabled={!mapReady} onPress={() => { if (!aerial && pinZoom < 15) { if (pinPoint) setPinCenter(pinPoint); setPinZoom(16); } toggleAerial(); }} />
+            {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
+            {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
           </ControlStrip>
         </ScrollView>
       </View>
@@ -1275,7 +1292,7 @@ function BookForm() {
         <RailContext.Provider value><View style={[styles.pinPanelRow, pin.inline && { flexDirection: row, alignItems: 'center', gap: space[4] }]}>
           <View style={pin.inline && { flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: row, alignItems: 'center', height: pin.address + (mapFailed ? pin.slot : 0) }}>
-              <ScrollView style={{ flex: 1, height: Math.round(pin.address) }} keyboardShouldPersistTaps="handled">
+              <ScrollView style={{ flex: 1, height: Math.round(pin.address + (mapFailed ? pin.slot : 0)) }} keyboardShouldPersistTaps="handled">
                 <View accessible accessibilityLiveRegion="polite" style={[styles.pinAddress, { minHeight: pin.address }]}
                   accessibilityLabel={aloud(mapFailed ? `${pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle}. ${c.pinUnavailable}` : locating ? c.locating : pinMoving || !mapReady ? c.pin_wait : !pinServed ? c.pinOutsideArea
                     : [pinFor === 'pickup' ? c.setPickupTitle : c.setDropoffTitle, pinNote || pinLabel?.name || city(pinServed)[language], pinLine, pinPoint && fill(c.pinCoordinatesSpoken, { lat: pinPoint.latitude.toFixed(5), lng: pinPoint.longitude.toFixed(5) })].filter(Boolean).join('. '))}>
@@ -1300,8 +1317,6 @@ function BookForm() {
               <View style={{ flex: 1, minWidth: 0 }}>
                 {!pinMoving && mapReady && !locating && !!pinServed && !!pinPoint && <PostcodeLine point={pinPoint} address={pinNote || pinLabel?.name || city(pinServed)[language]} tone="subtle" compact />}
               </View>
-              {!locating && !pinMoving && !!pinServed && !!pinPhone && <IconButton icon="call-outline" label={`${c.placeSuggestPhone}: ${pinPhone}`} onPress={() => openLink(`tel:${pinPhone}`)} />}
-              {!locating && !pinMoving && !!pinServed && !!pinWebsite && <IconButton icon="globe-outline" label={`${c.placeSuggestWebsite}: ${websiteHost(pinWebsite)}`} onPress={() => openLink(pinWebsite)} />}
             </View>}
           </View>
           <View style={[styles.pinConfirm, { height: pin.confirm }, pin.inline && { flex: 1 }]}>
@@ -1315,7 +1330,7 @@ function BookForm() {
       {!!locationError && !creditsOpen && <PinLocationNotice message={locationError} top={pinTopHeight} bottom={pin.height} onError={setLocationError} />}
     </>}
 
-    {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader
+    {step === 'trip' && <MapSheet open={sheetOpen} onOpenChange={resizeBookingSheet} onPeek={setSheetPeek} topClearance={topBar} scrollRef={scrollRef} scrollHeader synchronousClosedWeb
       header={sheetOpen ? null : bookingSummary}
       footer={<View testID="booking-action" style={{ flexShrink: 0 }}>
         {pending ? <Button title={c.retry} onPress={submit} loading={busy} disabled={submitBlocked} />
@@ -1332,7 +1347,7 @@ function BookForm() {
       </View>}>
       {sheetOpen && bookingSummary}
       {!pending && <View onLayout={e => { offsets.current.schedule = e.nativeEvent.layout.y; }}>
-        {scheduleOpen && <View style={styles.disclosure}>
+        {scheduleOpen && <View style={styles.schedule}>
           {wantsScope && !pending && <View style={{ gap: 8, marginBottom: 10 }}>
             <Txt variant="label">{c.freightWindowHours}</Txt>
             <Stepper label={c.freightWindowHours} value={loadingHours} min={1} max={8} onChange={setLoadingHours} disabled={locked} />

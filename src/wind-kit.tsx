@@ -7,7 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
 import { brandInk, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Art, type ArtName } from './art';
+import { Art, type ArtName, type ServiceArtName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
 import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
@@ -73,7 +73,7 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
 }
 
 /** What each line looks like, everywhere it is offered: Home, Welcome and the booking's own options. */
-export const lineArt: Record<Line, ArtName> = { ride: 'car', send: 'parcel', shop: 'bag' };
+export const lineArt = { ride: 'car', send: 'parcel', shop: 'bag' } as const satisfies Record<Line, ServiceArtName>;
 // The chosen object arrives in its own way: the car drives in, the parcel drops, the bag swings on its handles.
 const drive = (from: number) => ({ from: { transform: [{ translateX: from }] }, '70%': { transform: [{ translateX: -from / 9 }] }, to: { transform: [{ translateX: 0 }] } });
 const arrival = {
@@ -95,7 +95,7 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
   const large = useTextScale() > wrapAbove, flat = compact || large;
   // Browser text enlargement can leave fontScale at 1. Let flex layout measure each object and word together before
   // deciding how many equal tiles fit on the row.
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (flat || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
     {items.map(({ line, label }) => {
       const on = line === value;
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
@@ -104,8 +104,8 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
           { backgroundColor: on ? colors.sign : palette.card, borderColor: on ? colors.sign : palette.line }, focused === line && focusRing(colors.focus),
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
-          <Moving.View key={on ? 'on' : 'off'} style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
-            <Art name={lineArt[line]} size={flat ? 34 : 76} rtl={rtl} />
+          <Moving.View style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
+            <Art name={lineArt[line]} service={!flat} size={flat ? 34 : 76} rtl={rtl} />
           </Moving.View>
         </Moving.View>
         <Txt variant={flat ? 'label' : 'title'} center style={{ color: on ? colors.onSign : palette.ink }}>{label}</Txt>
@@ -270,13 +270,16 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
 export function Banner({ icon, text, action, onAction, tone = 'attention', role }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem'; role?: 'alert' }) {
   const { palette, stateLook } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
-  const scale = useTextScale(); // at large text the action goes under the words instead of squeezing them to letters
+  const { row, rtl } = useCopy();
+  const scale = useTextScale(); // at large text the action stacks on its own row so narrow 320dp screens never overflow
+  const stack = !!action && scale > 1.2;
   const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
-  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row, flexWrap: 'wrap' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
-    <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
-    <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, flexBasis: action && scale > 1.2 ? 140 * scale : 0, color: look.fg }}>{text}</Txt>
-    {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
+  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: stack ? 'column' : row, alignItems: stack ? 'stretch' : 'center' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
+    <View style={{ flexDirection: row, alignItems: 'center', gap: space[3], flex: stack ? undefined : 1, minWidth: 0 }}>
+      <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
+      <Txt variant="label" style={{ flex: 1, minWidth: 0, color: look.fg }}>{text}</Txt>
+    </View>
+    {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={[styles.bannerAction, stack && { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
   </View>;
 }
 
@@ -415,7 +418,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   // Equal thirds, or (large text) each tile as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
   service: { borderWidth: 2, borderRadius: radius.xl, alignItems: 'center' },
   serviceTall: { minHeight: 96, justifyContent: 'flex-end', paddingHorizontal: space[1], paddingBottom: space[1] },
-  serviceFlat: { minHeight: sizes.control, justifyContent: 'center', gap: space[1], paddingHorizontal: space[2], paddingVertical: space[1], borderRadius: radius.lg },
+  serviceFlat: { minHeight: sizes.control, minWidth: 96, justifyContent: 'center', gap: space[1], paddingHorizontal: space[1], paddingVertical: space[1], borderRadius: radius.lg },
   serviceEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
   serviceLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   serviceArt: { marginTop: -space[4] },

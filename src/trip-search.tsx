@@ -315,8 +315,8 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
             {serviceCities.map(item => {
               const distance = formatSearchDistance(distanceOrigin, item, c.km);
               return <Press key={item.id} accessibilityLabel={[item[language], distance].filter(Boolean).join(', ')} onPress={() => pick({ city: item.id, point: null, note: '' })}
-                containerStyle={styles.townCell} style={[styles.town, { flexDirection: row }]}>
-                <Txt variant="label" style={{ flex: 1 }}>{item[language]}</Txt>
+                containerStyle={[styles.townCell, !!distance && styles.townWithDistance]} style={[styles.town, { flexDirection: row }]}>
+                <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1 }}>{item[language]}</Txt>
                 {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
               </Press>;
             })}
@@ -368,6 +368,7 @@ const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   row: { alignItems: 'center', gap: space[3], minHeight: 60, paddingVertical: space[2], paddingHorizontal: space[3] },
   towns: { flexWrap: 'wrap', paddingVertical: space[1] },
   townCell: { flexGrow: 1, flexBasis: '50%', minWidth: 136 },
-  town: { minHeight: 48, alignItems: 'center', gap: space[2], paddingHorizontal: space[4] },
+  townWithDistance: { minWidth: 180 },
+  town: { minHeight: 48, alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
   wait: { paddingVertical: space[4], alignItems: 'center' },
 }));

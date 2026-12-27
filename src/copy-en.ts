@@ -284,6 +284,7 @@ export const en: Copy = {
   err_invalid_purpose: 'That request couldn’t be processed. Try again.',
   err_storage_unavailable: 'This device couldn’t save the request, so nothing was sent. Allow storage for this site, then try again.',
   err_session_save_failed: 'Your account request may have succeeded, but this device couldn’t save your sign-in. Allow storage, then try signing in.',
+  err_offline_scope_not_saved: 'Couldn’t clear the previous profile’s saved orders. Allow storage, then try again.',
   err_session_remove_failed: 'Couldn’t sign out safely; your session may still be saved on this device. Allow storage, then try again.',
   err_presence_device_in_use: 'Your account is connected on another device. Go offline there, or wait about a minute for it to end, then try here.',
   err_presence_protocol_unavailable: 'Going online isn’t available right now. Your jobs haven’t changed.',

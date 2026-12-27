@@ -15,7 +15,7 @@ export default function AdminTabs() {
   const waiting = (data?.pendingDrivers ?? 0) + (data?.pendingSubscriptions ?? 0) + (shop ? data?.pendingShops ?? 0 : 0) + (data?.pendingPlaceSuggestions ?? 0);
   // A phone shows five tabs (design system): the others sit under More. The desktop rail has room for every page.
   const onRail = wide ? undefined : null;
-  return <WideContext.Provider value={wide}><Tabs backBehavior="history" tabBar={props => wide ? <SideRail {...props} title={`${c.brand} · ${c.admin}`} /> : <TabBar {...props} />}
+  return <WideContext.Provider value={wide}><Tabs backBehavior="history" tabBar={props => wide ? <SideRail {...props} title={`${c.brand} · ${c.admin}`} /> : <TabBar {...props} wrapLabels />}
     screenOptions={{ headerShown: false, tabBarPosition: wide ? (rtl ? 'right' : 'left') : 'bottom' }}>
     <Tabs.Screen name="index" options={{ title: c.dashboardTab, tabBarIcon: tabIcon('stats-chart-outline') }} />
     <Tabs.Screen name="orders" options={{ title: c.allOrders, tabBarIcon: tabIcon('receipt-outline') }} />

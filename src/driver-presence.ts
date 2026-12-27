@@ -31,7 +31,8 @@ export function createPresenceController(io:PresenceIO) {
     io.error?.(code,reply.body?.reference);return code;
   };
   const id=()=>{const value=io.uuid();if(!uuid.test(value))throw new Error('invalid_device_id');return value.toLowerCase();};
-  const same=async(token:string,epoch:number)=>epoch===generation && await io.token()===token;
+  // A foreground stop can invalidate this generation while secure storage is still reading.
+  const same=async(token:string,epoch:number)=>epoch===generation && await io.token()===token && epoch===generation;
   const bound=async(record:PresenceRecord,token:string,epoch:number)=>await same(token,epoch) && record.scope===await io.scope(token) && await same(token,epoch);
   const saved=async(token:string,deviceId:string)=>{
     const scope=await io.scope(token),record=await io.read();
@@ -43,7 +44,7 @@ export function createPresenceController(io:PresenceIO) {
   const send=async(path:string,token:string,body?:Record<string,unknown>):Promise<Reply>=>{
     try {return await io.request(path,token,body);} catch {return {status:0};}
   };
-  const offline=async(record:PresenceRecord,token:string):Promise<boolean>=>{
+  const offline=async(record:PresenceRecord,token:string,epoch:number):Promise<boolean>=>{
     if(!record.sessionId)return false;
     const commandId=record.pending?.kind==='offline'?record.pending.commandId:id();
     const pending={...record,pending:{kind:'offline' as const,commandId}};
@@ -52,6 +53,7 @@ export function createPresenceController(io:PresenceIO) {
     const response=await send('/driver/presence/offline',token,{commandId,deviceId:record.deviceId,sessionId:record.sessionId});
     if(await io.token()!==token)return false;
     if(response.status===200 || (response.status===409&&response.body?.error==='presence_session_changed')) {await io.write(null);return true;}
+    if(epoch!==generation)return false;
     report(response);
     if(refused(response.status))invalidate('offline');
     return false;
@@ -92,7 +94,7 @@ export function createPresenceController(io:PresenceIO) {
         if(own && await same(token,epoch)) {active=record;io.state('stale');startTimer();return true;}
       }
       if(record?.sessionId) {
-        if(!await offline(record,token)) {if(epoch===generation)io.state('reconnecting');return false;}
+        if(!await offline(record,token,epoch)) {if(epoch===generation)io.state('reconnecting');return false;}
         record=null;
       } else if(record?.pending) {
         // An incomplete receipt without a session cannot safely authorize a new upload.
@@ -118,7 +120,7 @@ export function createPresenceController(io:PresenceIO) {
         const oldId=status.body.sessionId;
         if(typeof oldId!=='string'||!uuid.test(oldId))throw new Error('invalid_presence_response');
         const prior:PresenceRecord={version:1,scope:loaded.scope,deviceId,consentVersion:1,sessionId:oldId,heartbeatSeq:0,locationSeq:0};
-        if(!await offline(prior,token)) {if(epoch===generation)io.state('reconnecting');return false;}
+        if(!await offline(prior,token,epoch)) {if(epoch===generation)io.state('reconnecting');return false;}
       }
       if(!await same(token,epoch))return false;
       const commandId=id();pendingHere=commandId;
@@ -142,12 +144,13 @@ export function createPresenceController(io:PresenceIO) {
   });},15000);};
   const stopPresence=()=>{
     io.error?.(null);invalidate();
+    const epoch=generation;
     return serial(async()=>{
       const token=await io.token(),record=await io.read();
       if(!token){if(record)await io.write(null);return false;}if(!record)return false;
       if(record.scope!==await io.scope(token)){await io.write(null);return false;}
       if(!record.sessionId)return false; // uncertain online command: let its server lease expire
-      return offline(record,token);
+      return offline(record,token,epoch);
     });
   };
   const heartbeatPresence=()=>serial(async()=>{

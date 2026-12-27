@@ -1,6 +1,6 @@
 // The sheet over a full-screen map: a summary and its action stay on screen, drag up (or tap the grip) for everything else.
 // Height comes from what the summary needs, so large text and a pending-booking card grow it instead of clipping it.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from 'expo-router';
@@ -13,6 +13,36 @@ import { aloud } from './model';
 
 const GRIP = sheet.grip.area;
 const nativeDriver = Platform.OS !== 'web';
+
+// The web layout viewport can resize before RN Web publishes its dimensions. Store the primitive
+// snapshot synchronously so a closed, opt-in sheet cannot use the previous viewport's peek budget.
+const emptyClosedViewport = () => '';
+const noClosedViewportSubscription = () => () => {};
+function readClosedViewport() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return '';
+  const width = document.documentElement.clientWidth || window.innerWidth;
+  const height = document.documentElement.clientHeight || window.innerHeight;
+  if (!(width > 0 && height > 0)) return '';
+  const visual = window.visualViewport?.height;
+  const visible = visual && Number.isFinite(visual) && visual > 0 ? Math.min(height, visual) : height;
+  return `${width}:${height}:${Math.round(visible)}`;
+}
+function subscribeClosedViewport(notify: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const visual = window.visualViewport;
+  window.addEventListener('resize', notify);
+  visual?.addEventListener('resize', notify);
+  visual?.addEventListener('scroll', notify);
+  return () => {
+    window.removeEventListener('resize', notify);
+    visual?.removeEventListener('resize', notify);
+    visual?.removeEventListener('scroll', notify);
+  };
+}
+function parseClosedViewport(snapshot: string) {
+  const [width, height, visible] = snapshot.split(':').map(Number);
+  return width > 0 && height > 0 && visible > 0 ? { width, height, visible } : null;
+}
 /** A sideways phone has no height to spare: the sheet stands beside the map instead of over it. */
 export const SIDE_SHEET = sheet.side;
 export function useSideSheet() {
@@ -29,7 +59,7 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true, synchronousClosedWeb = false }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
@@ -49,15 +79,28 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   compactFooter?: boolean;
   /** False: a peek-only sheet (no body to open into): no grip, no drag, never a tall empty sheet. */
   expandable?: boolean;
+  /** Booking on web: clamp stale closed measurements and snap to the current viewport before paint. */
+  synchronousClosedWeb?: boolean;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, rtl } = useCopy();
   const still = useReducedMotion();
   const focused = useIsFocused();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const screen = useViewportHeight();
-  const side = useSideSheet();
+  const dimensions = useWindowDimensions();
+  const viewportHeight = useViewportHeight();
+  const defaultSide = useSideSheet();
+  const closedWeb = synchronousClosedWeb && Platform.OS === 'web' && !open && scrollHeader;
+  const closedSnapshot = useSyncExternalStore(
+    closedWeb ? subscribeClosedViewport : noClosedViewportSubscription,
+    closedWeb ? readClosedViewport : emptyClosedViewport,
+    emptyClosedViewport,
+  );
+  const live = closedWeb ? parseClosedViewport(closedSnapshot) : null;
+  const windowWidth = live?.width ?? dimensions.width, windowHeight = live?.height ?? dimensions.height;
+  const screen = live?.visible ?? viewportHeight;
+  // The layout viewport chooses portrait/side; the visual viewport only bounds available room (keyboard).
+  const side = live ? isSideSheetViewport(live.width, live.height) : defaultSide;
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0), [footerHeight, setFooterHeight] = useState(0);
   // The footer carries the bottom inset itself; a sheet without one must still clear the system navigation bar.
@@ -66,7 +109,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
   const footerPadding = compactFooter ? space[1] : space[3];
   // Unified MapSheet v2 detent & viewport solver (MAP.md §1 / COMPONENTS.md §4 / SYSTEM.md §7.5).
-  // Measured headerHeight already reflects scrollHeader's ScrollView clamp, so pass scrollHeader: false for live peek math.
+  // Normally measured headerHeight already reflects the header's ScrollView clamp. On an opt-in
+  // closed web sheet, resize may have arrived before a fresh layout measurement: re-clamp both amounts.
   const geometry = computeMapSheetLayout({
     viewportWidth: windowWidth,
     viewportHeight: screen,
@@ -82,7 +126,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     footerHeight,
     hasFooter: !!footer,
     isWeb: Platform.OS === 'web',
-    scrollHeader: false,
+    scrollHeader: closedWeb,
     side,
     rtl,
   });
@@ -98,8 +142,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
-  const latest = useRef({ travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl });
-  useEffect(() => { latest.current = { travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl }; });
+  const currentLayout = { travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl, closedWeb };
+  const latest = useRef(currentLayout);
+  useEffect(() => { latest.current = currentLayout; });
+  useLayoutEffect(() => { if (closedWeb) latest.current = currentLayout; });
   const at = useRef(0);
   const settle = (next: boolean, animate = !still) => {
     const to = next ? 0 : latest.current.travel;
@@ -110,9 +156,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const snapClosedFromLayout = () => {
     const cur = latest.current;
     if (cur.open || !(cur.headerHeight > 0 || (cur.hasFooter && cur.footerHeight > 0))) return;
+    const frame = cur.closedWeb ? parseClosedViewport(readClosedViewport()) : null;
     const nextTravel = computeMapSheetLayout({
-      viewportWidth: cur.windowWidth,
-      viewportHeight: cur.screen,
+      viewportWidth: frame?.width ?? cur.windowWidth,
+      viewportHeight: frame?.visible ?? cur.screen,
       roomHeight: cur.room,
       insetTop: cur.insetTop,
       insetBottom: cur.insetBottom,
@@ -125,8 +172,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       footerHeight: cur.footerHeight,
       hasFooter: cur.hasFooter,
       isWeb: Platform.OS === 'web',
-      scrollHeader: false,
-      side: cur.side,
+      scrollHeader: cur.closedWeb,
+      side: frame ? isSideSheetViewport(frame.width, frame.height) : cur.side,
       rtl: cur.rtl,
     }).travel;
     at.current = nextTravel;
@@ -140,6 +187,18 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const webBody = nativeDriver ? undefined : { inert: !open };
   // A sheet with a footer and an empty header (e.g. Home with no active orders) is still measured once its footer lays out.
   const measured = headerHeight > 0 || (!!footer && footerHeight > 0);
+  const lastClosed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!closedWeb) { lastClosed.current = null; return; }
+    const previous = lastClosed.current, next = `${closedSnapshot}:${travel}:${measured}`;
+    lastClosed.current = next;
+    // A resize or remeasure while already closed must not paint the previous translateY.
+    // A new open/close transition still takes the existing spring path below.
+    if (previous !== null && previous !== next && measured) {
+      at.current = travel;
+      y.setValue(travel);
+    }
+  }, [closedWeb, closedSnapshot, measured, travel, y]);
   useEffect(() => { if (measured) settleRef.current(open, false); }, [measured, travel, still]); // eslint-disable-line react-hooks/exhaustive-deps -- remeasure or motion preference changes snap to the current detent
   useEffect(() => { if (measured) settleRef.current(open); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of state animates
   // COMPONENTS.md §4: Back (Android) collapses an open sheet first, only while this route is focused.
@@ -198,8 +257,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
               <View style={styles.grip} />
             </Pressable>
           </View> : <View style={{ height: grip }} />}
-          {/* The drawn grip takes 28 of the layout, so the closed summary answers a tap as well: everything on it that is
-              not a control of its own opens the sheet, and controls inside keep their touch because they answer first. */}
+          {/* The closed summary also opens the sheet. Its controls answer first and keep their own actions. */}
           <View onStartShouldSetResponder={() => expandable && !open} onResponderRelease={() => onOpenChange(true)}
             onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
             {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
@@ -233,7 +291,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   scrolledHeaderDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.hair, marginBottom: space[2] },
   grab: { cursor: 'grab', touchAction: 'none' } as object,
-  gripArea: { height: sheet.grip.touch, marginBottom: GRIP - sheet.grip.touch, paddingTop: 10, alignItems: 'center' },
+  gripArea: { height: GRIP, minHeight: sheet.grip.touch, justifyContent: 'center', alignItems: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.field },
   footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], backgroundColor: palette.paper,
     borderTopWidth: 1, borderTopColor: palette.hair },

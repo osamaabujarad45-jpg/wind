@@ -51,6 +51,7 @@ type Session = {
   signingOut: boolean;
   offline: boolean;
   locationCleanupRequired: boolean;
+  recoveryGate: 'checking' | 'blocked' | null;
   offlineSummary: OfflineSummary | null;
   me: Me | null;
   publicEnabledServices: Service[] | null;
@@ -70,12 +71,16 @@ type Session = {
   setCaptainOnline: (online: boolean) => Promise<void>;
 };
 
+class OfflineScopeError extends ApiError {
+  constructor(readonly atRevision: number) { super('offline_scope_not_saved'); }
+}
 const Context = createContext<Session | null>(null);
 const phoneTest = phoneTestConfig(Constants.expoConfig?.extra?.phoneTest, API_URL);
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [recoveryGate, setRecoveryGate] = useState<'checking' | 'blocked' | null>(null);
   const accountLoaded = useRef(false);
   const accountReadAt = useRef(0); // when refresh() last brought the account and its configuration
   const firstAccountLoad = useRef(true);
@@ -166,7 +171,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const endLocally = useCallback(() => {
-    configureRecoveryActor(null); resetRuntime(); retryMapProviders(); setOfflineSummary(null);
+    configureRecoveryActor(null); resetRuntime(); retryMapProviders(); setOfflineSummary(null); setRecoveryGate(null);
     clientDiagnostics.clear();
     configureApi(null, () => {});
     appliedProfile.current = null;
@@ -265,24 +270,50 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (readSeq !== undefined && readSeq < appliedAccountSeq.current) return false;
     if (previous && previous.credential === credential && profile && profile.revision < previous.profile.revision) return false;
     if (profile && cleanupFloor.current != null && previous?.credential === credential && profile.revision < cleanupFloor.current) return false;
-    if (previous?.profile.mode === 'captain' && (profile?.mode !== 'captain' || previous.credential !== credential || cleanupFloor.current != null)) {
+    const outgoing = meRef.current;
+    if ((!outgoing && !accountLoaded.current) || (outgoing && (outgoing.user.id !== data.user.id || outgoing.user.role !== data.user.role
+      || outgoing.user.status !== data.user.status || outgoing.accountProfile?.mode !== profile?.mode))) {
+      // Once /me answers, mask any previously visible cold-offline summary as well as a live outgoing profile.
+      // An unreachable /me never gets here, so a legitimate offline row stays readable while Retry is offline.
+      setRecoveryGate('checking');
+    }
+    const leavingCaptain = previous?.profile.mode === 'captain' && (profile?.mode !== 'captain' || previous.credential !== credential || cleanupFloor.current != null);
+    if (leavingCaptain) {
       cleanupFloor.current = profile?.revision ?? previous.profile.revision;
       suspendPresence();
+    }
+    if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
+    // Fence old callbacks and secure the persisted scope first. A native stop can hang or fail; neither
+    // may leave the former captain's saved order available on a later cold launch. DriverWork concurrently
+    // drops its actor on the checking gate, so old tracking and foreground work cannot keep running here.
+    configureApiModeRevision(profile?.revision);
+    const recoveryReconciled = configureRecoveryActor(data.user, profile?.mode);
+    const scope = apiSessionRevision();
+    const current = () => scope === apiSessionRevision() && credential === apiSessionCredential() && credential !== revokedCredential.current
+      && endingCredential.current?.credential !== credential && (readSeq === undefined || readSeq >= appliedAccountSeq.current);
+    if (recoveryReconciled) {
+      try { await recoveryReconciled; }
+      catch {
+        if (!current()) return false;
+        accountLoaded.current = false; lastMe.current = null; meRef.current = null; setMe(null);
+        setOfflineSummary(null); setRecoveryGate('blocked');
+        if (leavingCaptain) void stopBackgroundLocation().catch(() => { if (current()) setLocationCleanupRequired(true); });
+        throw new OfflineScopeError(scope);
+      }
+      if (!current()) return false;
+    }
+    if (leavingCaptain) {
       try { await stopBackgroundLocation(); }
       catch {
-        if (credential === revokedCredential.current || endingCredential.current?.credential === credential || requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
-        setLocationCleanupRequired(true);
+        if (!current()) return false;
+        setRecoveryGate(null); setLocationCleanupRequired(true);
         throw new ApiError('profile_location_cleanup');
       }
-      if (credential === revokedCredential.current || endingCredential.current?.credential === credential || requestRevision !== apiSessionRevision() || credential !== apiSessionCredential()) return false;
-      if (readSeq !== undefined && readSeq < appliedAccountSeq.current) return false;
+      if (!current()) return false;
     }
     cleanupFloor.current = null;
     setLocationCleanupRequired(locationStopPending.current);
     appliedProfile.current = profile ? { credential, profile } : null;
-    if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
-    configureApiModeRevision(data.accountProfile?.revision);
-    configureRecoveryActor(data.user);
     if (signedInUser.current !== null && signedInUser.current !== data.user.id) clearHomeDestination();
     signedInUser.current = data.user.id;
     setShopCartUser(data.user.id);
@@ -297,6 +328,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       meRef.current = data;
       setMe(data);
     }
+    setRecoveryGate(null);
     return true;
   }, []);
 
@@ -365,7 +397,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       }).catch(() => {});
       accountLoaded.current = true;
     } catch (error) {
-      if (!phoneTest && revision !== apiSessionRevision()) return;
+      if (!phoneTest && revision !== apiSessionRevision() && !(error instanceof OfflineScopeError && error.atRevision === apiSessionRevision())) return;
       // A failed refresh under a working screen is a blip the screen's own polling rides out: only a launch that could
       // not reach the account has nothing to show. That screen keeps trying by itself, below.
       if (!accountLoaded.current && (phoneTest || errorCode(error) === 'network' || (error instanceof ApiError && (error.status ?? 0) >= 500))) setOffline(true);
@@ -464,7 +496,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       clearHomeDestination();
       appliedAccountSeq.current = ++accountReadSeq.current;
       setLocationCleanupRequired(false);
-      setMe(null); setOffline(false); setOfflineSummary(null);
+      setMe(null); setOffline(false); setOfflineSummary(null); setRecoveryGate(null);
       void stopBackgroundLocation().catch(() => {}); void stopPresence().catch(() => {});
       configureApi(event.newValue, expired);
       if (event.newValue) void refresh();
@@ -572,6 +604,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = useCallback(async ({ token, ...data }: Me & { token: string }) => {
     try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
+    // A confirmed replacement can wait on the old captain's native cleanup. Never expose that captain's
+    // state or let new cache writes inherit the old actor while the API already uses the new credential.
+    if (apiSessionCredential() && (apiSessionCredential() !== token || (signedInUser.current !== null && signedInUser.current !== data.user.id))) {
+      configureRecoveryActor(null);
+      lastMe.current = null; meRef.current = null; signedInUser.current = null; setMe(null);
+      setShopCartUser(null); clearHomeDestination();
+      accountLoaded.current = false; accountReadAt.current = 0;
+    }
     // Old recovery records remain encrypted under the old credential if sign-in replaces it.
     resetRuntime(); retryMapProviders(); setOfflineSummary(null);
     lastRuntimeJson.current = null;
@@ -636,9 +676,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const isReady = ready && !endingSession;
   const value = useMemo<Session>(() => ({
     // Sign-in requests use the API session revision. Wait until the old credential is detached before exposing Auth.
-    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, forget: ended, onboarded,
+    ready: isReady, signingOut: isSigningOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, forget: ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut,
-  }), [isReady, isSigningOut, offline, locationCleanupRequired, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, ended, onboarded,
+  }), [isReady, isSigningOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, publicEnabledServices, market, paymentMethods, language, refresh, refreshAccount, ended, onboarded,
     switchMode, setCaptainOnline, finishOnboarding, setLanguage, signIn, signOut]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

@@ -17,10 +17,18 @@ import { useTextScale } from './use-text-scale';
 import { mapReadyMs } from './runtime-config';
 import { layers, sheet, sizes, space } from './theme';
 import { pinPanel } from './pin-layout';
-import { ControlStrip } from './wind-kit';
+import { ControlStrip, Skeleton } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
 
 const ZOOM = { start: 16, min: 8, max: 19 };
+
+// RN Web can report the previous orientation while the document and map have already rotated.
+// The panel, its floating notice and the map must agree on the same viewport.
+function usePinViewport() {
+  const size = useWindowDimensions();
+  const viewport = Platform.OS === 'web' && typeof document !== 'undefined' ? document.documentElement : undefined;
+  return { height: viewport?.clientHeight || size.height, width: viewport?.clientWidth || size.width };
+}
 
 export default function PinSheet({ title, hint, unavailable, start, onClose, onConfirm, pointIssue, onLocate, autoLocate = false }: {
   title: string; hint?: string; unavailable?: string; start: Point; onClose: () => void; onConfirm: (point: Point) => void;
@@ -31,7 +39,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const styles = useStyles();
   const { c, language, rtl, row } = useCopy();
   const still = useReducedMotion();
-  const { height, width } = useWindowDimensions();
+  const { height, width } = usePinViewport();
   const fontScale = useTextScale();
   const safe = useSafeAreaInsets();
   const [point, setPoint] = useState<Point>({ latitude: start.latitude, longitude: start.longitude });
@@ -123,17 +131,22 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   }, [settled, spot]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = settled && answer?.key === spot ? answer.hit : null;
   const scale = Math.min(fontScale, 2);
-  const panel = pinPanel({ scale, width, height, bottom: safe?.bottom ?? 0, labels: [c.confirmPin] }), pinFloat = panel.height;
+  const panel = pinPanel({ scale, width, height, bottom: safe?.bottom ?? 0, horizontal: (safe?.left ?? 0) + (safe?.right ?? 0), labels: [c.confirmPin] }), pinFloat = panel.height;
   const dragging = positioning === 'gesture';
   const busy = locating || !!positioning || (!ready && !failed);
   const issue = settled && selected ? pointIssue?.(point) : undefined;
   const confirmable = settled && selected && !issue;
   const detail = label ? placeDetail(label, language) : '';
-  const short = height < 520;
-  const end = short || rtl ? { left: space[1] + (safe?.left ?? 0) } : { right: space[1] + (safe?.right ?? 0) };
+  // Match the booking picker and map.html so the credits always occupy the opposite edge.
+  const shortLandscape = height < 520 && width > height;
+  const end = shortLandscape || rtl ? { left: space[1] + (safe?.left ?? 0) } : { right: space[1] + (safe?.right ?? 0) };
   const railRoom = Math.max(sizes.control, height - topHeight - pinFloat - space[6]);
   const spoken = fill(c.pinCoordinatesSpoken, { lat: point.latitude.toFixed(5), lng: point.longitude.toFixed(5) });
   const zoomTo = (next: number) => setZoom(Math.max(ZOOM.min, Math.min(ZOOM.max, next)));
+  // Keyboard panning can move the map without dragstart. Both events are manual selection.
+  const movePin = () => {
+    dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
+  };
   return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={styles.frame} accessibilityViewIsModal>
       {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
@@ -144,9 +157,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
             if (target && Math.abs(target.latitude - next.latitude) + Math.abs(target.longitude - next.longitude) > 0.000001) return;
             cameraTarget.current = null; shown.current = next; setPositioning(false); setPoint(next);
             if (dragged.current) { setSelected(true); setLocationError(''); }
-          }} onGesture={() => {
-            dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
-          }} onLoading={() => { setReady(false); setFailed(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { setReady(false); setFailed(true); setCreditsOpen(false); }} />
+          }} onMoving={movePin} onGesture={movePin} onLoading={() => { cameraTarget.current = null; setPositioning(false); setReady(false); setFailed(false); setCreditsOpen(false); }} onReady={() => { setReady(true); setFailed(false); }} onFail={() => { cameraTarget.current = null; setPositioning(false); setReady(false); setFailed(true); setCreditsOpen(false); }} />
       </View>
       <SafeAreaView edges={['top', 'left', 'right']} pointerEvents="box-none" style={styles.top} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopHeight(prev => prev === h ? prev : h); }}>
         <ControlStrip across style={styles.plate}>
@@ -180,8 +191,8 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
                 accessibilityLabel={aloud(failed ? [title, unavailable ?? c.pinSheetUnavailable].filter(Boolean).join('. ') : busy ? [title, c.pin_wait].filter(Boolean).join('. ') : issue ? [title, issue, spoken].filter(Boolean).join('. ') : [title, label?.name, detail || hint || c.pinSheetHint, spoken].filter(Boolean).join('. '))}>
                 {failed ? <Txt variant="label">{unavailable ?? c.pinSheetUnavailable}</Txt>
                   : busy ? <>
-                    <View style={[styles.skeleton, { width: '62%', height: 16, alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
-                    <View style={[styles.skeleton, { width: '38%', height: 11, marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }]} />
+                    <Skeleton width="62%" height={16} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+                    <Skeleton width="38%" height={11} style={{ marginTop: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
                   </>
                   : issue ? <Txt variant="label" style={{ color: palette.error }}>{issue}</Txt>
                   : label?.name ? <>
@@ -212,7 +223,7 @@ export function PinLocationNotice({ message, top, bottom, onError }: {
   const { shadow } = useTheme();
   const { c } = useCopy();
   const safe = useSafeAreaInsets();
-  const { height, width } = useWindowDimensions();
+  const { height, width } = usePinViewport();
   const gap = height - top - bottom;
   const beside = gap < 200 && width - safe.left - safe.right >= 400;
   const maxHeight = Math.max(48, beside ? gap - 12 : gap / 2 - 52);
@@ -240,6 +251,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   noticeCard: { gap: 8, padding: 8 },
   controls: { position: 'absolute' },
   address: { justifyContent: 'center' },
-  skeleton: { borderRadius: 6, backgroundColor: palette.hair },
   hidden: { opacity: 0 },
 }));

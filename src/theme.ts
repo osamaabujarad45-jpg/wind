@@ -181,7 +181,7 @@ export const type = {
 
 /** Map sheet detents and chrome as src/map-sheet.tsx draws them (tests/design-tokens.test.mjs keeps them equal).
  *  `full` and `peekMax` are shares of the available window height (MAP.md §1 / COMPONENTS.md §4). */
-export const sheet = { full: 0.92, peekMax: 0.45, radius: 24, grip: { width: 40, height: 5, area: 28, touch: 48 /* the button's own height: it reaches down behind the first line of the header */ }, side: 340 } as const;
+export const sheet = { full: 0.92, peekMax: 0.45, radius: 24, grip: { width: 40, height: 5, area: 48, touch: 48 }, side: 340 } as const;
 
 /** Motion: a change of state is explained, never performed. Durations in ms; every use respects reduced motion. */
 export const motion = {

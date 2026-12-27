@@ -1,17 +1,16 @@
-// A 3D object given a place to stand: the tour's pages, first run, and the moment an order is done. Pictures only: the words beside
+// A Wind object given a place to stand: the tour's pages, first run, and the moment an order is done. Pictures only: the words beside
 // them say everything, so the whole scene is hidden from screen readers. With reduced motion it is a still picture.
 import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Art, type ArtName, type HeroName } from './art';
+import { Art, isServiceArt, type ArtName, type HeroName } from './art';
 import Moving, { cubicBezier, useReducedMotion } from './motion';
 import { useTheme } from './theme-context';
 import { brand, lines } from './theme';
 
-const hover = { from: { transform: [{ translateY: 0 }] }, '50%': { transform: [{ translateY: -5 }] }, to: { transform: [{ translateY: 0 }] } };
 const land = { from: { opacity: 0, transform: [{ translateY: -34 }, { scale: 0.8 }] }, '55%': { opacity: 1, transform: [{ translateY: 5 }, { scale: 1.04 }] }, to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] } };
-const breathing = cubicBezier(0.45, 0, 0.55, 1), landing = cubicBezier(0.22, 1, 0.36, 1);
+const landing = cubicBezier(0.22, 1, 0.36, 1);
 
-/** One object on a round ground, with an optional small companion at the reading end. It lands once, then breathes. */
+/** One entrance, with a still companion at the reading end. */
 export function ArtScene({ main, side, size, rtl }: { main: HeroName; side?: ArtName; size: number; rtl: boolean }) {
   const { palette } = useTheme();
   const reduced = useReducedMotion();
@@ -21,10 +20,9 @@ export function ArtScene({ main, side, size, rtl }: { main: HeroName; side?: Art
     <Moving.View key={main} style={reduced ? undefined : { animationName: land, animationDuration: '620ms', animationTimingFunction: landing }}>
       <Art hero name={main} size={big} rtl={rtl} />
     </Moving.View>
-    {side && <Moving.View key={side} style={[{ position: 'absolute', bottom: 0 }, rtl ? { left: 0 } : { right: 0 },
-      !reduced && { animationName: hover, animationDuration: '3600ms', animationIterationCount: 'infinite', animationTimingFunction: breathing }]}>
+    {side && <View style={[{ position: 'absolute', bottom: 0 }, rtl ? { left: 0 } : { right: 0 }]}>
       <Art name={side} size={small} rtl={rtl} />
-    </Moving.View>}
+    </View>}
   </View>;
 }
 
@@ -45,7 +43,9 @@ export function DoneArt({ name, size, rtl, fresh }: { name: ArtName; size: numbe
     {play && CHIPS.map((chip, i) => <Moving.View key={i} style={[styles.chip, { left: size / 2 - 4, top: size / 2 - 3, backgroundColor: chip.color, opacity: 0,
       animationName: paths[i],
       animationDuration: '900ms', animationDelay: `${240 + chip.wait}ms`, animationTimingFunction: landing }]} />)}
-    <Moving.View style={play ? { animationName: land, animationDuration: '560ms', animationTimingFunction: landing } : undefined}><Art name={name} size={size} rtl={rtl} /></Moving.View>
+    <Moving.View style={play ? { animationName: land, animationDuration: '560ms', animationTimingFunction: landing } : undefined}>
+      {isServiceArt(name) ? <Art service name={name} size={size} rtl={rtl} /> : <Art name={name} size={size} rtl={rtl} />}
+    </Moving.View>
   </View>;
 }
 

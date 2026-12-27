@@ -7,6 +7,7 @@ import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 const suites = [
   "shop-options-w7.test.mjs",
   "shop-editor-ordering.test.mjs",
+  "shop-admin-pending-reachability.test.mjs",
   "shop-consent-batch-w7.test.mjs",
   "restriction-geometry.test.mjs",
   "journey-contracts.test.mjs",
@@ -18,6 +19,7 @@ const suites = [
   "web-speed-budget.test.mjs",
   "web-preload.test.mjs",
   "confirmation-layout.test.mjs",
+  "remake-geometry.test.mjs",
   "parcel-acceptance.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
@@ -39,6 +41,7 @@ const suites = [
   "driver-multi-recipient.test.mjs",
   "recovery-storage.test.mjs",
   "offline-snapshot.test.mjs",
+  "offline-profile-cold-restore.test.mjs",
   "offline-view.test.mjs",
   "wire-contracts.test.mjs",
   "map-policy.test.mjs",
@@ -152,6 +155,7 @@ const suites = [
   "booking-auth.test.mjs",
   "booking-gps-gesture.test.mjs",
   "booking-submit-guards.test.mjs",
+  "booking-confirm-reentry.test.mjs",
   "booking-session-actions.test.mjs",
   "booking-retry-receipt.test.mjs",
   "parcel-priority.test.mjs",
@@ -164,6 +168,8 @@ const suites = [
   "booking-freight-fields.test.mjs",
   "booking-controls.test.mjs",
   "booking-map-sheet.test.mjs",
+  "map-sheet-closed-web.test.mjs",
+  "remake-route-compact.test.mjs",
   "home-tracking-slice2.test.mjs",
   "booking-map-feedback.test.mjs",
   "driver-scope.test.mjs",
@@ -269,6 +275,7 @@ const suites = [
   "ops-sqlite.mjs",
   "pilot50-logic-fixes.test.mjs",
   "merchant-universal-ux.test.mjs",
+  "merchant-offline-freshness.test.mjs",
   "ride-pricing.test.mjs",
   "shop-pricing.test.mjs",
   "pricing-areas.test.mjs",
@@ -314,6 +321,7 @@ const suites = [
   "place-search-merge.test.mjs",
   "postcode-line.test.mjs",
   "aerial.test.mjs",
+  "driver-presence-stop-race.test.mjs",
   "run-tests-observability.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or

@@ -71,7 +71,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './route-map': { PinMap: 'PinMap', usePinZoom: () => preferences.zoom !== false }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     // The full-screen pin names what is under it; the request is a boundary here (src/reverse-place.ts has its own test).
     './reverse-place': { reversePlace: () => new Promise(() => {}), reverseKey: (point, language) => `${point.latitude},${point.longitude},${language}` }, './map-aerial': { useAerialMode: () => ({ aerial: false, toggle() {}, fallback() {} }) }, './postcode-line': { PostcodeLine: 'PostcodeLine' }, './place-detail': { placeDetail: () => '' }, './model': { isolate: text => text, aloud },
-    './pin-layout': require('../src/pin-layout.ts'), './wind-kit': { ControlStrip: 'ControlStrip' },
+    './pin-layout': require('../src/pin-layout.ts'), './wind-kit': { ControlStrip: 'ControlStrip', Skeleton: 'Skeleton' },
     './customer-location': require('../src/customer-location.ts'),
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
@@ -88,7 +88,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
   };
   Object.assign(modules, preferences.modules);
   const context = { exports: {}, require: name => modules[name] ?? require(name), process: { env: {} }, AbortController, Error,
-    document: { createElement: element }, setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, delay }); return id; },
+    document: { createElement: element, documentElement: preferences.viewport }, setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, delay }); return id; },
     clearTimeout: id => timers.delete(id), requestAnimationFrame: fn => { const id = ++serial; frames.set(id, fn); return id; },
     cancelAnimationFrame: id => frames.delete(id), performance: { now: () => now } };
   if (deniedStorage) Object.defineProperty(context, 'localStorage', { get() { throw new Error('Storage denied'); } });
@@ -241,6 +241,63 @@ for (const rtl of [false, true]) for (const file of ['google-map.native.tsx', 'r
   assert.equal(find(h.tree, 'Button', 'Confirm pin').disabled, false, 'a failed retry keeps the visible saved or manual pin confirmable');
   h.unmount();
 }
+// The baseline provider's keyboard movement sends onMoving even when no gesture follows.
+for (const rtl of [false, true]) for (const scale of [1, 2]) {
+  const dimensions = { width: 320, height: 568 }, viewport = { clientWidth: 320, clientHeight: 568 };
+  const language = rtl ? 'ar' : 'en', c = copy[language];
+  const preferences = { rtl, window: dimensions, viewport, modules: { './use-text-scale': { useTextScale: () => scale },
+    './ui': { Button: 'Button', IconButton: 'IconButton', Txt: 'Txt', fill,
+      useCopy: () => ({ c, language, rtl, row: rtl ? 'row-reverse' : 'row' }) } } };
+  const h = harness('pin-sheet.tsx', false, preferences);
+  let resolveFix, signal, confirmed;
+  const manual = { latitude: 31.91, longitude: 35.21 };
+  h.render(h.exports.default, { start: first, autoLocate: true, onLocate: s => { signal = s; return new Promise(r => { resolveFix = r; }); }, onConfirm: point => { confirmed = point; } });
+  find(h.tree, 'PinMap').onReady(); h.render();
+  find(h.tree, 'PinMap').onMoving?.(); h.render();
+  assert.equal(signal.aborted, true, 'keyboard movement without dragstart cancels GPS');
+  assert.equal(find(h.tree, 'Button', c.confirmPin).disabled, true, 'moving pin cannot confirm before settle');
+  viewport.clientWidth = 568; viewport.clientHeight = 320; h.render();
+  assert.equal(find(h.tree, 'PinMap').height, 320, 'map follows the actual rotated viewport despite a stale RN window');
+  find(h.tree, 'PinMap').onChange(manual); h.render();
+  resolveFix(latest); await flush(); h.render();
+  assert.deepEqual(plain(find(h.tree, 'PinMap').center), manual);
+  find(h.tree, 'PinMap').onFail(); h.render();
+  assert.equal(find(h.tree, 'Button', c.confirmPin), undefined, 'failed map cannot confirm the manual point');
+  find(h.tree, 'PinMap').onLoading(); h.render();
+  assert.equal(find(h.tree, 'Button', c.confirmPin).disabled, true, 'Retry remains unready until the replacement is shown');
+  find(h.tree, 'PinMap').onReady(); h.render();
+  // Mid-drag map reload or failure must restore controls (not leave dragging=true / pointerEvents="none") and clear open credits.
+  find(h.tree, 'PinMap').onCredits(true); h.render();
+  find(h.tree, 'PinMap').onGesture(); h.render();
+  find(h.tree, 'PinMap').onLoading(); h.render();
+  assert.equal(find(h.tree, 'IconButton', c.useLocation)?.disabled, false, 'onLoading mid-drag clears dragging so controls stay reachable');
+  assert.equal(JSON.stringify(h.tree).includes('"pointerEvents":"none"'), false, 'onLoading mid-drag does not leave control rail inert');
+  find(h.tree, 'PinMap').onReady(); h.render();
+  find(h.tree, 'PinMap').onChange(manual); h.render();
+  find(h.tree, 'Button', c.confirmPin).onPress();
+  assert.deepEqual(plain(confirmed), manual, 'the new ready map confirms only the retained manual point');
+  h.unmount();
+  // A denied auto-fix never selects the fallback. Closing a pending retry aborts that request;
+  // a newly opened saved pin is a distinct instance, unaffected when the previous promise resolves.
+  const denied = harness('pin-sheet.tsx', false, preferences);
+  let attempts = 0, late, closingSignal;
+  denied.render(denied.exports.default, { start: first, autoLocate: true, onLocate: next => {
+    if (++attempts === 1) return Promise.reject(new Error('blocked'));
+    closingSignal = next; return new Promise(resolve => { late = resolve; });
+  }, onConfirm() { assert.fail('an unselected fallback must not confirm'); } });
+  find(denied.tree, 'PinMap').onReady(); await flush(); denied.render();
+  assert.equal(find(denied.tree, 'Button', c.confirmPin).disabled, true);
+  assert.ok(JSON.stringify(denied.tree).includes(c.locationPermissionBlocked), 'permission denial names the reason');
+  find(denied.tree, 'IconButton', c.useLocation).onPress(); denied.render();
+  denied.unmount(); assert.equal(closingSignal.aborted, true);
+  const reopened = harness('pin-sheet.tsx', false, preferences);
+  let reopenedPoint;
+  reopened.render(reopened.exports.default, { start: manual, onConfirm: point => { reopenedPoint = point; } });
+  late(latest); await flush(); find(reopened.tree, 'PinMap').onReady(); reopened.render();
+  find(reopened.tree, 'Button', c.confirmPin).onPress();
+  assert.deepEqual(plain(reopenedPoint), manual, 'reopened pin is not changed by the closed picker');
+  reopened.unmount();
+}
 console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close cancellation, failure/retry and saved-pin preservation passed');
 {
   const h = harness('pin-sheet.tsx'); let rejectOld, resolveNew, starts = 0;
@@ -276,6 +333,17 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
 { // Wave 1B review, finding 4: +/- only where the renderer takes a zoom; the address scrolls above Confirm; the pin's spot is spoken.
   const all = (node, type, out = []) => { if (!node || typeof node !== 'object') return out; if (node.type === type) out.push(node.props);
     for (const child of [node.props?.children].flat()) all(child, type, out); return out; };
+  for (const rtl of [false, true]) for (const [width, height, stale] of [[320, 480], [568, 320], [568, 320, true], [320, 480, true]]) {
+    const h = harness('pin-sheet.tsx', false, { rtl, window: stale ? { width: height, height: width } : { width, height },
+      viewport: stale ? { clientWidth: width, clientHeight: height } : undefined, modules: { './use-text-scale': { useTextScale: () => 2 } } });
+    h.render(h.exports.default, { start: first, onConfirm() {} });
+    assert.equal(find(h.tree, 'PinMap').height, height);
+    const strips = all(h.tree, 'View').map(v => Object.assign({}, ...[v.style].flat()))
+      .filter(s => s.position === 'absolute' && s.bottom > 0 && (s.left > 0 || s.right > 0));
+    assert.equal(strips.length, 1);
+    assert.ok(strips[0][rtl || width > height ? 'left' : 'right'] > 0, 'keep the tools opposite map credits');
+    h.unmount();
+  }
   for (const zoom of [true, false]) {
     const h = harness('pin-sheet.tsx', false, { zoom });
     h.render(h.exports.default, { start: first, onConfirm() {} });
@@ -415,6 +483,27 @@ for (const language of ['en', 'ar']) for (const label of ['home', 'work']) for (
   const notice = h.render(h.exports.PinLocationNotice, { message: 'Location blocked', top: 126, bottom: 94, onError() {} });
   assert.ok(notice.props.style.at(-1).left >= 568 / 2 + 24, 'landscape notice stays beside the pin');
   assert.ok(notice.props.children.props.style.maxHeight >= 48);
+  h.unmount();
+}
+// RN Web may still report the previous orientation when the DOM and map already rotated.
+// The location-denied notice must use the same viewport as the pin panel, in either direction.
+for (const language of ['en', 'ar']) for (const fontScale of [1, 2]) for (const [width, height, previousWidth, previousHeight] of [
+  [568, 320, 320, 568], [320, 568, 568, 320], [390, 844, 844, 390], [844, 390, 390, 844],
+]) {
+  const landscape = width > height;
+  const top = 82, bottom = landscape ? height - top - 50 : 188;
+  const h = harness('pin-sheet.tsx', false, {
+    platform: 'web', rtl: language === 'ar', window: { width: previousWidth, height: previousHeight, fontScale },
+    viewport: { clientWidth: width, clientHeight: height },
+  });
+  const message = copy[language].locationPermissionDenied;
+  const notice = h.render(h.exports.PinLocationNotice, { message, top, bottom, onError() {} });
+  const box = Object.assign({}, ...[notice.props.style].flat());
+  const scroll = notice.props.children;
+  if (landscape) assert.ok(box.left >= width / 2 + 24, 'denied-location notice clears the pin in the newly rotated landscape');
+  else assert.ok(box.left < width / 2 && top + 4 + scroll.props.style.maxHeight < (height + top - bottom) / 2,
+    'portrait notice returns above the pin instead of staying off-screen');
+  assert.equal(scroll.props.children[0].props.children.props.children, message, 'retain the actual localized recovery instruction');
   h.unmount();
 }
 {
@@ -722,14 +811,15 @@ for (const file of ['route-map.native.tsx', 'google-map.native.tsx']) {
   h.unmount();
 }
 
-for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 220 }, { top: 80, left: 340 }, { top: 80, right: 340 }, {}]) for (const fill of [false, true]) {
+const landscape = { top: 82, bottom: 188, left: 12, right: 24 };
+for (const kind of ['route', 'pin']) for (const insets of [landscape, { top: 80, bottom: 120 }, { top: 80, left: 340 }, { top: 80, right: 340 }, {}]) for (const fill of [false, true]) {
   const failures = require('../src/map-failures.ts');
   failures.retryMapProviders();
   const h = harness('map-provider-boundary.tsx', false, { modules: {
-    './ui': { useCopy: () => ({ c: { mapLoadFailed: 'Map could not load', retry: 'Retry' } }) },
+    './ui': { maxScale: 2, useCopy: () => ({ c: { mapLoadFailed: 'Map could not load', retry: 'Retry' } }) },
   } });
   const map = kind === 'route' ? { pickup: first, dropoff: latest, pickupTitle: 'A', dropoffTitle: 'B' }
-    : { center: first, onChange() {} };
+    : { center: first, onChange() {}, ...(fill && insets !== landscape && { onFail() {} }) };
   h.render(h.exports.MapProviderBoundary, { platform: 'web', [kind]: { ...map, height: 280, fill, insets }, google: 'Google', baseline: 'Baseline' });
   h.tree.props.onFail(); h.render(); h.tree.props.onFail(); h.render();
   const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
@@ -747,7 +837,8 @@ for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 22
   const overlay = h.tree.props.children.at(-1);
   const group = overlay.props.children;
   const [alert, button] = group.props.children;
-  assert.equal(alert.props.accessibilityRole, 'alert');
+  if (map.onFail) assert.equal(alert, false, 'PinSheet owns the announcement and recovery guidance');
+  else assert.equal(alert.props.accessibilityRole, 'alert');
   assert.equal(button.type, 'Pressable');
   const panel = flatten(group.props.style);
   assert.ok(panel.gap >= 8 && panel.backgroundColor, 'map failure and Retry share a spaced, opaque surface');
@@ -755,8 +846,20 @@ for (const kind of ['route', 'pin']) for (const insets of [{ top: 80, bottom: 22
   const look = flatten(retry.style);
   assert.ok(look.minHeight >= 48 && look.minWidth >= 48, 'provider Retry must carry a 48dp box');
   assert.equal(look.transform, undefined, 'the button must not move over the alert');
-  assert.deepEqual(plain(panel.transform), [{ translateX: ((insets.left ?? 0) - (insets.right ?? 0)) / 2 }, { translateY: ((insets.top ?? 0) - (insets.bottom ?? 0)) / 2 }],
-    'the alert and Retry must move together for route and pin maps');
+  assert.equal(overlay.type, 'ScrollView', 'the alert and Retry scroll together when the free space is short');
+  const slot = flatten(overlay.props.style);
+  assert.deepEqual(plain(slot), { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, ...insets });
+  assert.equal(panel.transform, undefined);
+  assert.equal(panel.maxWidth, '100%');
+  assert.equal(panel.flexShrink, 0, 'larger words must grow the scroll extent');
+  if (fill && insets === landscape) {
+    const height = 320 - slot.top - slot.bottom;
+    assert.equal(height, 50);
+    assert.equal(568 - slot.left - slot.right, 532);
+    assert.equal(alert.props.maxFontSizeMultiplier, 2);
+    assert.ok(flatten(alert.props.style).lineHeight * 2 + panel.gap + look.minHeight > height);
+    assert.equal(flatten(overlay.props.contentContainerStyle).flexGrow, 1);
+  }
   retry.onPress(); h.render(); assert.equal(h.tree.type, 'Google');
   h.unmount(); failures.retryMapProviders();
 }

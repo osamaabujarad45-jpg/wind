@@ -1,7 +1,7 @@
 // The baseline map (MapLibre + OpenFreeMap, public/map.html) as the screens use it. One SceneMap can change between a plain
 // map, a centre pin and a drawn trip without reloading, so a booking keeps one map from search to request.
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import type { MapPlaceTap } from './map-bridge';
 import { currentMapHost, type MapHost } from './map-host-state';
@@ -104,19 +104,20 @@ export function SceneMapView(props: SceneMapProps) {
   const loading = useRef(props.onLoading);
   useEffect(() => { loading.current = props.onLoading; });
   useEffect(() => { loading.current?.(); }, [run]);
+  // The pin panel names the failure and explains how to recover without a map.
+  const failure = mode === 'pin' && props.onFail ? undefined : c.mapLoadFailed;
+  const { top = 0, bottom = 0, left = 0, right = 0 } = insets ?? {};
   if (failed) return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
-    <View style={[StyleSheet.absoluteFill, styles.cover]} accessibilityLiveRegion="polite">
+    <ScrollView style={{ position: 'absolute', top, bottom, left, right }} contentContainerStyle={styles.slot}>
       <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button"
-        accessibilityLabel={aloud(c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry)}
-        style={[styles.retry, { transform: [
-          { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
-          { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },
-        ] }]}>
-        {!!c.mapLoadFailed && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{c.mapLoadFailed}</Text>}
+        accessibilityLiveRegion={failure ? 'polite' : 'none'}
+        accessibilityLabel={aloud(failure ? `${failure} — ${c.retry}` : c.retry)}
+        style={styles.retry}>
+        {!!failure && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{failure}</Text>}
         <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
       </Pressable>
-    </View>
+    </ScrollView>
   </View>;
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null, ...(props.driverVehicle && { vehicle: props.driverVehicle }) } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
@@ -162,7 +163,8 @@ export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, 
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   cover: { alignItems: 'center', justifyContent: 'center' },
-  retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: 12 },
+  slot: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  retry: { minWidth: 48, minHeight: 48, maxWidth: '100%', flexShrink: 0, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: 12 },
   failText: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' },
   retryText: { fontFamily: face.medium, fontSize: 15, lineHeight: 26, color: palette.ink, textAlign: 'center' },
 }));

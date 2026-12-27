@@ -16,6 +16,8 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
+import { assertRemakeFrame, assertRemakeTransition, measureRemakeFrame } from './lib/remake-geometry.mjs';
+
 const root = resolve(import.meta.dirname, '..');
 const apiPort = Number(process.env.QA_API_PORT ?? 4291);
 const webPort = Number(process.env.QA_WEB_PORT ?? 4292);
@@ -90,6 +92,12 @@ const web = createServer((req, res) => {
 await new Promise(r => web.listen(webPort, '127.0.0.1', r));
 
 const call = apiCaller(() => `${apiBase}/api`);
+async function waitForHomeMap(page) {
+  await page.waitForFunction(() => {
+    const host = document.querySelector('iframe[data-wind-map]')?.contentWindow;
+    return host?.windBaseTile && !host.windTileFailed && host.windMap?.areTilesLoaded();
+  });
+}
 async function modeCall(path, { who, token, body, revision, expect = 200 } = {}) {
   const authToken = token ?? who?.token;
   const rev = revision ?? who?.accountProfile?.revision ?? who?.user?.accountProfile?.revision ?? 0;
@@ -115,6 +123,7 @@ const admin = await call('/auth/login', { body: { identifier: adminAcc.user.phon
 
 const customer = await reg('0599200002', 'ليلى حداد');
 const customer2 = await reg('0599200003', 'نور سعيد');
+const newCustomer = await reg('0599200008', 'سما عمر');
 const driver1Acc = await reg('0599200004', 'أحمد يوسف', { registrationRole: 'driver', vehicle: 'car', plate: 'QA-4421' });
 const driver2Acc = await reg('0599200005', 'كريم علي', { registrationRole: 'driver', vehicle: 'car', plate: 'QA-8832' });
 const driver3Acc = await reg('0599200006', 'سامي حسن', { registrationRole: 'driver', vehicle: 'car', plate: 'QA-9910' });
@@ -206,10 +215,11 @@ const parcelAgain = (page, c, order, source, stage, sourceLandmark) => followPar
   parcel: { id: order.id, pickupLabel: `${c.pickup}: ${order.pickupNote}`, dropoffLabel: `${c.dropoff}: ${order.dropoffNote}` },
 });
 
-async function withSession(lang, token, { viewport = { width: 390, height: 844 }, theme = 'day', freshGuide = false, onboarded = true } = {}, fn) {
+async function withSession(lang, token, { viewport = { width: 390, height: 844 }, theme = 'day', freshGuide = false, onboarded = true, observeRequests = false } = {}, fn) {
   const ctx = await browser.newContext({
     viewport,
     deviceScaleFactor: 2,
+    ...(observeRequests && { serviceWorkers: 'block' }),
     locale: lang === 'ar' ? 'ar-PS' : 'en-GB',
     reducedMotion: 'reduce',
     permissions: ['geolocation'],
@@ -254,7 +264,14 @@ try {
       if (!box || box.y + box.height > 390) {
         behavioralFailures.push(`[${lang}] Welcome Start button below landscape fold: ${JSON.stringify(box)}`);
       }
-      allReports.push(await auditPage(page, '00-welcome-landscape', lang, { outDir, saveShot: true }));
+      allReports.push(await auditPage(page, '00-welcome-landscape', lang, { outDir, alwaysShot: true }));
+      await page.setViewportSize({ width: 568, height: 320 });
+      await applyFontScale200(page);
+      const language = page.getByRole('button', { name: c.languageSwitch, exact: true });
+      assert.ok(await language.evaluate(actionFullyReachable), 'Welcome language switch must clear the sheet at 200%');
+      allReports.push(await auditPage(page, '00-welcome-landscape-200pct', lang, { outDir, alwaysShot: true }));
+      await startBtn.scrollIntoViewIfNeeded();
+      assert.ok(await startBtn.evaluate(actionFullyReachable), 'Welcome Start must remain reachable at 200%');
     });
     // Reach each slide and its footer. A screenshot of the first slide cannot detect a broken transition.
     for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
@@ -317,7 +334,14 @@ try {
         await page.goto(webBase + '/auth');
         await button(c.signIn).waitFor();
         await page.evaluate(() => document.fonts.ready);
-        if (height >= 700) await page.waitForFunction(() => document.querySelector('[data-testid="auth-hills"] img')?.naturalWidth > 0);
+        const hills = page.getByTestId('auth-hills');
+        if (height >= 700) {
+          await hills.locator('img').evaluate(img => img.decode());
+          const crop = await hills.boundingBox();
+          assert.ok(crop && crop.height <= 0.2 * height && crop.width > crop.height, 'Keep the hills above the form in a shallow crop');
+          const submit = await button(c.signIn).boundingBox();
+          assert.ok(submit && submit.y + submit.height <= height, 'Sign in stays above the fold');
+        } else assert.equal(await hills.count(), 0);
         allReports.push(await auditPage(page, `auth-${width}`, lang, { outDir, alwaysShot: true }));
         assert.equal(await password.evaluate(input => input.type), 'password');
         assert.equal(await password.getAttribute('autocomplete'), 'current-password');
@@ -342,10 +366,31 @@ try {
       });
     }
 
+    // A new customer sees the large objects. Active orders and enlarged text keep the compact set.
+    await withSession(lang, newCustomer.token, {}, async page => {
+      await page.goto(webBase + '/');
+      const group = page.getByRole('radiogroup', { name: c.personalServices });
+      const tiles = group.getByRole('radio');
+      await tiles.nth(2).waitFor();
+      for (const label of [c.personalRide, c.personalSend, c.personalShop]) {
+        const tile = group.getByRole('radio', { name: label, exact: true });
+        await tile.click();
+        assert.equal(await tile.getAttribute('aria-checked'), 'true');
+        assert.equal(await group.getByRole('radio', { checked: true }).count(), 1);
+      }
+      const images = tiles.locator('img');
+      await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
+      assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.naturalWidth)), [256, 256, 256]);
+      await waitForHomeMap(page);
+      allReports.push(await auditPage(page, '01-new-home', lang, { outDir, minMapPct: 38, alwaysShot: true }));
+      await applyFontScale200(page);
+      allReports.push(await auditPage(page, '01-new-home-200pct', lang, { outDir, minMapPct: 28, alwaysShot: true }));
+    });
     // FLOW 1: Home peek (minMapPct >= 38%) + Expanded sheet (topBar & locate unobstructed!)
     await withSession(lang, customer.token, {}, async (page) => {
       await page.goto(webBase + '/', { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: c.whereTo, exact: false }).or(page.getByRole('button', { name: c.personalSendWhere, exact: false })).first().waitFor();
+      await waitForHomeMap(page);
       allReports.push(await auditPage(page, '01-home-peek', lang, { outDir, minMapPct: 38, alwaysShot: lang === 'ar', saveShot: true }));
       const expand = page.getByRole('button', { name: c.sheetExpand, exact: true });
       await expand.first().click();
@@ -401,6 +446,8 @@ try {
           allReports.push(await auditPage(page, '02f-pin-landscape', lang, { outDir, alwaysShot: true }));
           await applyFontScale200(page);
           allReports.push(await auditPage(page, '02g-pin-landscape-200pct', lang, { outDir, alwaysShot: true }));
+          const landscapeCredits = await toggle.boundingBox();
+          assert.ok(landscapeCredits && landscapeCredits.x >= 568 / 2, 'Short landscape pin credits stay opposite the left tool strip');
           await toggle.click();
           await map.locator('.maplibregl-ctrl-attrib-inner').waitFor();
           await tip.waitFor({ state: 'hidden' });
@@ -429,7 +476,7 @@ try {
     }
 
     // FLOW 3A: Searching Ride (WITH offers) -> Cancel -> Keep (verifies sheet collapses!) -> Cancel -> Confirm -> Cancelled -> Order Again (verifies map >= 32%!)
-    await withSession(lang, customer.token, {}, async (page) => {
+    await withSession(lang, customer.token, { observeRequests: true }, async (page) => {
       const freshRide = lang === 'ar' ? orderSearchingOffers : await makeOrder(customer, { service: 'ride', option: '1', pricing: 'smart', detail: '' });
       if (lang !== 'ar') {
         const offerBase = freshRide.recommendedPrice ?? freshRide.price;
@@ -463,6 +510,14 @@ try {
       await page.getByRole('button', { name: c.cancelRideFree, exact: true }).click();
       await page.waitForTimeout(900);
       allReports.push(await auditPage(page, '03c-order-after-cancelled-ride', lang, { outDir, saveShot: true }));
+      // Selecting, resizing and reopening a remake are read-only until the customer confirms.
+      const beforeRemake = () => db.prepare('SELECT id FROM orders WHERE customer_id = ? ORDER BY id').all(customer.user.id).map(row => row.id);
+      const originalOrderIds = beforeRemake();
+      let newOrderPosts = 0;
+      const countNewOrders = req => {
+        if (req.method() === 'POST' && /^\/api\/orders\/?$/.test(new URL(req.url()).pathname)) newOrderPosts++;
+      };
+      page.on('request', countNewOrders);
       // Order again -> remake the trip -> verify map is NOT crushed (minMapPct >= 34%)!
       await page.getByRole('button', { name: c.orderAgain, exact: true }).first().click();
       await page.waitForTimeout(1200);
@@ -472,14 +527,54 @@ try {
         name: new RegExp(c.rideRequestCash.split('{p}').join('.+')), disabled: false,
       });
       await request.waitFor();
-      for (const [width, height] of [[711, 1138], [375, 669], [320, 568], [568, 320]]) {
-        await page.setViewportSize({ width, height });
-        if (width === 320) await applyFontScale200(page);
-        for (const open of [false, true]) {
+      const routeLabels = {};
+      for (const [key, name] of [['back',c.back],['pickup',new RegExp('^'+c.pickup_ride+':')],['dropoff',new RegExp('^'+c.dropoff_ride+':')],['swap',c.swap]]) {
+        const button = page.getByRole('button', { name, exact: typeof name==='string' });
+        assert.equal(await button.count(),1,'Expected one route '+key+' control');
+        routeLabels[key]=await button.getAttribute('aria-label');
+        assert.ok(routeLabels[key],'Missing route control name');
+      }
+      // Hold the peek through the real large→short resize. Expanded cases follow; the
+      // first target-size paints must not be replaced by a later eventually-good sample.
+      const remakeCases = [[711,1138,false],[375,669,false],[375,669,true],[711,1138,true],
+        ...[[320,568],[390,844],[568,320]].flatMap(([w,h])=>[[w,h,false],[w,h,true]])];
+      for (const scale of [1, 2]) for (const [width, height, open] of remakeCases) {
+          let rotation,rotationFailure;
+          if(width===375 && !open) {
+            const grip=await page.getByRole('button',{name:c.sheetExpand,exact:true}).elementHandle();
+            const monitor=request.evaluate(measureRemakeFrame,{grip,open:false,routeLabels,transitionTo:{width,height}})
+              .then(value=>({value}),error=>({error}));
+            try {
+              await Promise.race([
+                page.waitForFunction(()=>window.__windQaResizeArmed===true),
+                monitor.then(({error})=>{throw error??Error('Resize monitor ended before target viewport');}),
+              ]);
+              await page.setViewportSize({width,height});
+              const measured=await monitor;
+              if(measured.error)throw measured.error;
+              rotation=measured.value;
+              assertRemakeTransition(rotation,{width:711,height:1138,open:false},{width,height,open:false});
+            } catch(error) {
+              rotationFailure=String(error.message);
+              await page.setViewportSize({width,height});
+              await monitor;
+            } finally {await grip?.dispose();}
+          } else await page.setViewportSize({ width, height });
+          if (scale === 2) await applyFontScale200(page);
           if (open) await page.getByRole('button', { name: c.sheetExpand, exact: true }).click();
-          if (width === 320 || width === 568) await applyFontScale200(page);
-          const stage = `03e-remake-${width}-${open ? 'expanded' : 'peek'}`;
-          allReports.push(await auditPage(page, stage, lang, { outDir, alwaysShot: true, expectMapOpen: open }));
+          if (scale === 2) await applyFontScale200(page);
+          const stage = `03e-remake-${width}-${scale === 2 ? '200pct-' : ''}${open ? 'expanded' : 'peek'}`;
+          const report = await auditPage(page, stage, lang, { outDir, alwaysShot: true, expectMapOpen: open });
+          const grip = await page.getByRole('button', { name: open ? c.sheetCollapse : c.sheetExpand, exact: true }).elementHandle();
+          try {
+            report.remakeFrame = await request.evaluate(measureRemakeFrame, { grip, open, routeLabels });
+            assertRemakeFrame(report.remakeFrame, { width, height, open });
+          } catch (error) {
+            report.findings.push({ kind: 'REMAKE_GEOMETRY', message: String(error.message) });
+          } finally { await grip?.dispose(); }
+          if(rotation)report.remakeResize=rotation;
+          if(rotationFailure)report.findings.push({kind:'REMAKE_RESIZE',message:rotationFailure});
+          allReports.push(report);
           const visible = await request.evaluate(actionFullyReachable);
           assert.ok(visible, `[${lang}] ${stage} must expose the full action without scrolling`);
           if (open) {
@@ -509,8 +604,19 @@ try {
             await request.click({ trial: true });
             await page.getByRole('button', { name: c.sheetCollapse, exact: true }).click();
           }
-        }
       }
+      const remakeUrl = new URL(page.url());
+      assert.equal(remakeUrl.origin, webBase);
+      assert.equal(remakeUrl.pathname.replace(/\/+$/, ''), '/book');
+      assert.deepEqual(remakeUrl.searchParams.getAll('again'), [String(freshRide.id)]);
+      assert.deepEqual(remakeUrl.searchParams.getAll('service'), ['ride']);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByTestId('booking-summary').waitFor();
+      await request.waitFor();
+      assert.equal(page.url(), remakeUrl.href, 'remake must stay on the same draft after reopen');
+      assert.equal(newOrderPosts, 0, 'opening, resizing, and reloading a remake must not submit an order');
+      assert.deepEqual(beforeRemake(), originalOrderIds, 'the original order set must be unchanged after reopen');
+      page.off('request', countNewOrders);
     });
 
     // FLOW 3B: Searching Parcel (NO offers) -> Cancel -> Confirm -> Order Again

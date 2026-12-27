@@ -14,7 +14,7 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { phoneApi } from '../phone/client';
 import { clock, codeInput, gateOf, secondsUntil, type Capabilities } from '../phone/flow';
 import { takeAuthNotice } from '../phone/notice';
-import { Appear, BoundedFooter, Button, Check, Choices, ErrorText, Field, fill, haptic, Loading, Press, Row, Screen, Txt, useCopy } from '../ui';
+import { Appear, BoundedFooter, Button, Check, Choices, ErrorText, Field, fill, haptic, Loading, Press, Row, Screen, touchTarget, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
 import { face, sizes, space } from '../theme';
 
@@ -282,7 +282,7 @@ export default function Auth() {
     <Button title={resetSent ? emailResetLink ? c.emailResendLink : c.emailResend : emailResetLink ? c.emailSendLink : c.resetSend}
       icon={resetSent ? undefined : 'mail-outline'} variant={resetSent ? 'ghost' : 'primary'} loading={sendingReset}
       disabled={busy || wait > 0} reason={waitReason ?? c.wait_busy} onPress={resetSent ? () => reset(true) : submit} />
-    <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
+    <Press accessibilityRole="link" accessibilityLabel={c.resetNoEmail} containerStyle={touchTarget} onPress={() => router.push({ pathname: '/help', params: { topic: 'password' } })}>
       <Txt variant="caption" style={{ color: palette.forest, fontFamily: face.semibold }}>{c.resetNoEmail}</Txt>
     </Press>
     {backLink}
@@ -321,9 +321,9 @@ export default function Auth() {
       autoComplete={mode === 'in' ? 'password' : 'new-password'} onSubmitEditing={submit} />
     {mode === 'up' && <Appear>
       <Check checked={consent} onChange={next => { setConsent(next); if (errorAt === 'consent') setError(''); }} error={at('consent')} label={c.consent} disabled={busy} />
-      <Row gap={16} style={{ ...(rtl ? { paddingRight: 32 } : { paddingLeft: 32 }), flexWrap: 'wrap', marginBottom: 8 }}>
-        <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => openLink(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.forest }}>{c.privacy}</Txt></Press>
-        <Press accessibilityRole="link" accessibilityLabel={c.terms} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.forest }}>{c.terms}</Txt></Press>
+      <Row gap={space[4]} style={{ ...(rtl ? { paddingRight: space[8] } : { paddingLeft: space[8] }), flexWrap: 'wrap', rowGap: space[2], marginBottom: space[2] }}>
+        <Press accessibilityRole="link" accessibilityLabel={c.privacy} containerStyle={touchTarget} onPress={() => openLink(privacyUrl(language))}><Txt variant="caption" style={{ color: palette.forest }}>{c.privacy}</Txt></Press>
+        <Press accessibilityRole="link" accessibilityLabel={c.terms} containerStyle={touchTarget} onPress={() => openLink(TERMS_URL)}><Txt variant="caption" style={{ color: palette.forest }}>{c.terms}</Txt></Press>
       </Row>
     </Appear>}
     {mode === 'in' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={emailReset || emailResetLink ? c.forgotPasswordEmail : c.forgotPassword} style={{ minHeight: sizes.touchMin, marginBottom: space[2], justifyContent: 'center' }}
@@ -340,7 +340,7 @@ export default function Auth() {
       <Button title={c.signUp} variant="outline" size="lg" disabled={busy} onPress={() => changeMode('up')} />
     </View>}
     {mode === 'up' && backLink}
-    {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={c.phone_recovery_open} style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => changeMode('phone')}>
+    {mode === 'in' && phoneGate === 'ready' && <Press accessibilityRole="link" disabled={busy} accessibilityLabel={c.phone_recovery_open} containerStyle={touchTarget} onPress={() => changeMode('phone')}>
       <Txt variant="caption" style={{ color: palette.forest, fontFamily: face.semibold }}>{c.phone_recovery_open}</Txt>
     </Press>}
     {mode === 'in' && !!phoneNote && <Txt variant="caption" center style={{ paddingVertical: space[2] }}>{phoneNote}</Txt>}

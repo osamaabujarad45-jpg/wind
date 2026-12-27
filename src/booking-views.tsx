@@ -20,8 +20,11 @@ export function RoutePlate({ from, to, onFrom, onTo, onBack, onSwap, swapDisable
   const styles = useStyles();
   const { c, row, rtl } = useCopy();
   const swap = <IconButton icon="swap-vertical" label={c.swap} disabled={swapDisabled} onPress={onSwap} />;
+  // A short map's two route rows already have a 48dp minimum and the full text line height.
+  // Reclaim their extra vertical padding at large text without squeezing the text or the action sheet.
+  const compactStops = maxHeight <= 220;
   const stop = (end: boolean, { label, place, empty }: typeof from, onPress?: () => void) => {
-    const body = <View style={[styles.stop, { flexDirection: row }, end && { borderTopWidth: 1, borderTopColor: palette.hair }]}>
+    const body = <View style={[styles.stop, compactStops && { paddingVertical: 0 }, { flexDirection: row }, end && { borderTopWidth: 1, borderTopColor: palette.hair }]}>
       <Txt variant="title" clamp={1} style={[{ flex: 1 }, empty && { color: palette.secondary }]}>{isolate(place)}</Txt>
     </View>;
     return onPress ? <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press>

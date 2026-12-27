@@ -202,7 +202,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const { file, stat, map } = selected;
   const extension = extname(file).toLowerCase();
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
-  const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
+  const useBrotli = compressible(contentType) && acceptsEncoding(req.headers['accept-encoding'], 'br');
   const { mtime: modified, mtimeMs } = stat;
   // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
   // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
@@ -259,6 +259,20 @@ export const webCspFor = (googleBrowserKey: boolean) => [
   "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 const webCsp = webCspFor(!!process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY);
 const compressible = (type: string) => /^(text\/|application\/(javascript|json|manifest\+json)|image\/svg\+xml|font\/ttf)/.test(type);
+// A client can name an encoding to refuse it. An explicit choice takes precedence over "*".
+function acceptsEncoding(header: string | undefined, encoding: 'br' | 'gzip') {
+  if (!header) return false;
+  let wildcard = false;
+  for (const entry of header.toLowerCase().split(',')) {
+    const [name, ...params] = entry.split(';').map(part => part.trim());
+    if (name !== encoding && name !== '*') continue;
+    const quality = params.length === 1 && /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params[0]);
+    const allowed = !params.length || (!!quality && Number(quality[1]) > 0);
+    if (name === encoding) return allowed;
+    wildcard = allowed;
+  }
+  return wildcard;
+}
 // The web build never changes while this process runs: compress each file once at maximum quality, off the event loop,
 // instead of per request (quality 11 on the 2.7 MB bundle took ~3.5 s of TTFB). ponytail: ~1 MB of memory for the whole build.
 const brotliCache = new Map<string, Promise<Buffer>>();
@@ -6873,10 +6887,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   if (draining) res.setHeader('Connection', 'close');
   const text = JSON.stringify(payload);
   // Fifty trips are about 55 KB of JSON and a captain's phone reads them every ten seconds: ten times less over mobile data.
-  const packed = text && text.length >= 1024 && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))
+  const packed = text && text.length >= 1024 && acceptsEncoding(req.headers['accept-encoding'], 'gzip')
     ? await gzipText(text).catch(() => undefined) : undefined;
   if (res.destroyed) return;
-  res.writeHead(status, { 'Content-Type': 'application/json', ...(packed && { 'Content-Encoding': 'gzip', 'Content-Length': packed.length, Vary: 'Accept-Encoding' }) })
+  res.writeHead(status, { 'Content-Type': 'application/json', Vary: 'Accept-Encoding', ...(packed && { 'Content-Encoding': 'gzip', 'Content-Length': packed.length }) })
     .end(packed ?? text);
 });
 const gzipText = promisify<string, Buffer>(gzip);

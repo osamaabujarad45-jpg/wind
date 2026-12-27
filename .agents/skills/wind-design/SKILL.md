@@ -71,7 +71,7 @@ Done when you can name the reason for every sentence left on screen, in Arabic a
 - **Shape means something.** Pill: the primary button and controls floating on the map. Underline tabs: switching a view. Rounded 12: fields and selectable values. A state is a dot or icon plus its word; a filled badge is reserved for live and problem.
 - **Icons stand alone.** A tinted tile behind an icon marks a service line (Ride, Send, Shop) and nothing else.
 - **Colour is information.** Service hues only on service glyphs; yellow only on the vehicle, the live state and the logo head, always with ink on it; amber waits on a person; solid red is a real problem.
-- **Spacing does the grouping** on the 4px scale: 8 within a group, 16 to 24 between groups. Touch targets are 44px with 8px between them.
+- **Spacing does the grouping** on the 4px scale: 8 within a group, 16 to 24 between groups. Touch targets are 48px with 8px between them (44px minimum on compact web map credits).
 - **A row names its field.** A settings or booking row's label is the thing it controls ("Pickup time"); its value slot holds the current choice — never the service or screen name.
 - **No dead ends.** The screen scrolls; the primary button stays reachable with the keyboard up and any sheet open; every empty list says the next step; every error page keeps a labelled way back. A screen with zero controls is a bug.
 - **Motion** explains a change of state; nothing animates on arrival just to be seen. Respect reduced motion.
@@ -84,7 +84,7 @@ Judge word order and truncation only from a render with the two strings in diffe
 
 ## 5. Type
 
-IBM Plex Sans Arabic for both scripts, using the roles in `src/ui.tsx` (`Txt variant=…`). One hero size per screen. Pick a weight with `fontFamily: face.*` (`src/theme.ts`), never `fontWeight`: a Text without a Readex family falls back to the system font, which in Arabic reads as a different product. Money and times use tabular figures. Nothing below 12, except the drawn route diagram (11px). A phone tab bar holds at most five tabs; further pages go under More.
+IBM Plex Sans Arabic for both scripts, using the roles in `src/ui.tsx` (`Txt variant=…`). One hero size per screen. Pick a weight with `fontFamily: face.*` (`src/theme.ts`), never `fontWeight`: a Text without an IBM Plex Sans Arabic family (`face.*`) falls back to the system font, which in Arabic reads as a different product. Money and times use tabular figures. Nothing below 13, except the drawn route diagram (11px). A phone tab bar holds at most five tabs; further pages go under More.
 
 **Line height is at least 1.7× the size.** The face draws the dots under a final ي half an em below the baseline; a tighter line cuts them off in any line-limited label, and "حسابي" reads "حسابى". This replaces the older design system's 1.4–1.55×. Set `lineHeight` with `fontSize` on any style used with `numberOfLines` (`tests/type-face.test.mjs`).
 

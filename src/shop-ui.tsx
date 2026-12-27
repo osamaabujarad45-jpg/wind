@@ -137,9 +137,9 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
     <View style={{ borderTopWidth: totalsOnly ? 0 : 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: totalsOnly ? 0 : 8, gap: 4 }}>
       <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
-      {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between' }}>
+      {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Txt variant="body">{c.shopDeliveryFeeLine}</Txt>
-        <Row gap={6}>
+        <Row gap={6} style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
           <Txt variant="caption" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], textDecorationLine: 'line-through', color: palette.secondary }}>{money(s.originalDeliveryFeeAgorot / 100)}</Txt>
           <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(s.deliveryFeeAgorot / 100)}</Txt>
         </Row>
@@ -533,7 +533,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
   return <Card>
     <Section title={c.adminShopActions} />
     <Txt variant="caption">{`${c.shopPickupCode}: ${s.pickupCode ?? '—'}`}</Txt>
-    <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
+    <Field disabled={!!busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
     {before && <>
       <Txt variant="label">{c.adminShopCancelWhy}</Txt>
       <Choices label={c.adminShopCancelWhy} value={cancelReason ?? ''} disabled={!!busy}
@@ -545,30 +545,30 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
           ...(cancelReason === 'handover_exception_unresolved'
             ? { action: 'cancel_handover_exception', exceptionAt: cancel?.exceptionAt } : { reason: cancelReason }), note: note.trim(),
         })} />
-      <Button title={c.adminShopResetPickup} variant="outline" size="sm" disabled={!noteOk} loading={busy === 'reset'}
+      <Button title={c.adminShopResetPickup} variant="outline" size="sm" disabled={!!busy || !noteOk} loading={busy === 'reset'}
         onPress={() => act('reset', `/admin/orders/${order.id}/shop/reset-pickup`, { reason: note.trim() })} />
       {/* DLV-13: past the shop's minutes, support removes the line at fault (DLV-06 re-runs) or cancels above. */}
       {s.handoverOverdue && <>
         <Txt variant="label">{c.adminShopHandoverOverdue}</Txt>
-        <Choices label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
-        <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!line || !noteOk} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'remove'}
+        <Choices disabled={!!busy} label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
+        <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!!busy || !line || !noteOk} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'remove'}
           onPress={() => act('remove', `/admin/orders/${order.id}/shop/lines/${line}/remove`, { exceptionAt: s.handoverExceptionAt, note: note.trim() })} />
       </>}
     </>}
     {after && <>
       <Txt variant="label">{s.fault ? fill(c.adminShopFaultIs, { f: c[`adminFault_${s.fault}`] }) : c.adminShopFault}</Txt>
       {!s.fault && <>
-        <Choices label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
-        <Button title={c.adminShopRecordFault} size="sm" disabled={!noteOk} loading={busy === 'fault'} onPress={() => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() })} />
+        <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
+        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} loading={busy === 'fault'} onPress={() => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() })} />
       </>}
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
-        <Choices label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
-        <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!noteOk || !line} loading={busy === 'unsellable'}
+        <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
+        <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!!busy || !noteOk || !line} loading={busy === 'unsellable'}
           onPress={() => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() })} />
       </>}
       {s.fault && s.fault !== 'none' && order.status === 'completed' && <>
-        <Field label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
-        <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!noteOk || !refundOk}
+        <Field disabled={!!busy} label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
+        <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!!busy || !noteOk || !refundOk}
           reason={!noteOk ? c.adminNoteNeeded : refund && !refundOk ? c.err_invalid_amount : undefined} loading={busy === 'refund'}
           onPress={() => act('refund', `/admin/orders/${order.id}/shop/refund`, { amountAgorot: refundMinor, reason: note.trim(), requestId: refundId })} />
       </>}

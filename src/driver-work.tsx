@@ -40,10 +40,10 @@ const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNu
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
-  const { me, ready, signingOut, locationCleanupRequired, language } = useSession();
+  const { me, ready, signingOut, locationCleanupRequired, recoveryGate, language } = useSession();
   const isCaptain = me?.user.role === 'driver' && (!me.accountProfile || me.accountProfile.mode === 'captain');
   // Signing out ends location first, before the server and push steps that can take seconds.
-  const actor = !signingOut && !locationCleanupRequired && isCaptain && me.user.status === 'active' ? me.user.id : null;
+  const actor = !signingOut && !locationCleanupRequired && !recoveryGate && isCaptain && me.user.status === 'active' ? me.user.id : null;
   const actorRef = useRef(actor);
   useLayoutEffect(() => { actorRef.current = actor; }, [actor]);
   const mounted = useRef(true);

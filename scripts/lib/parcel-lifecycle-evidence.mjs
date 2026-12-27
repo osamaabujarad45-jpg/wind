@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 
 const paths = {
   booking: '/api/orders',
@@ -20,8 +21,9 @@ const policies = {
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const ok = entry => entry.status >= 200 && entry.status < 300;
 
-// Browser-attempt counts come from interception, not successful responses or row counts. On a
-// committed retry the server can correctly return the same row, while the extra POST is still a UI regression.
+// api-client retries once after a connection reset, before the UI starts receipt recovery.
+// Count wire attempts even when the server correctly returns the same order.
+const dropped = policy => policy === 'lose-request' || policy === 'lose-reply';
 export function parcelLifecycleTrace(base) {
   const origin = new URL(base).origin;
   assert.ok(['http://localhost', 'http://127.0.0.1'].some(loopback => origin === loopback || origin.startsWith(loopback + ':')),
@@ -62,7 +64,11 @@ export function parcelLifecycleTrace(base) {
         assert.match(row.commandId ?? '', uuid, 'A new parcel must carry a real requestId');
         assert.equal(row.wire?.service, 'parcel', 'Unexpected service on the parcel fixture');
         const policy = policies[row.phase];
-        if (by(row.phase, kind).length !== 1 || !policy || policy === 'read-only') {
+        const attempts = by(row.phase, kind);
+        const retry = dropped(policy) && attempts.length === 2 && !by(row.phase, 'receipt').length
+          && attempts[0].disposition === (policy === 'lose-request' ? 'lost-before-server' : 'reply-lost')
+          && isDeepStrictEqual(row.wire, attempts[0].wire);
+        if (!policy || policy === 'read-only' || (attempts.length > 1 && !retry)) {
           row.disposition = 'unexpected-post';
           return await route.abort('blockedbyclient');
         }
@@ -102,14 +108,15 @@ export function parcelLifecycleTrace(base) {
   }
   function booking(name, disposition, orderId) {
     const attempts = by(name, 'booking');
-    assert.equal(attempts.length, 1, `${name}: expected exactly one browser POST`);
-    const [row] = attempts;
-    assert.equal(row.disposition, disposition, `${name}: wrong delivery disposition`);
-    if (orderId !== undefined) {
-      assert.ok(ok(row), `${name}: the server did not accept the order`);
-      assert.equal(row.orderId, orderId, `${name}: upstream order ID mismatch`);
+    assert.equal(attempts.length, dropped(policies[name]) ? 2 : 1, `${name}: unexpected browser POST count`);
+    for (const row of attempts) {
+      assert.equal(row.disposition, disposition, `${name}: wrong delivery disposition`);
+      if (orderId !== undefined) {
+        assert.ok(ok(row), `${name}: the server did not accept the order`);
+        assert.equal(row.orderId, orderId, `${name}: upstream order ID mismatch`);
+      }
     }
-    return row;
+    return attempts[0];
   }
   function receipt(name, cmd, orderId) {
     const reads = by(name, 'receipt');

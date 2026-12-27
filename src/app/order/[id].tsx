@@ -1589,11 +1589,11 @@ function PairBlock({ blocked, captain, busy, disabled, onChange }: { blocked: bo
 
 const starTarget = { flex: 1, minWidth: 48, height: 56, alignItems: 'center', justifyContent: 'center' } as const;
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
-  const { palette } = useTheme();
+  const { name, palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={starTarget}>
-    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? palette.clay : palette.field} />{/* drawn yellow: a rating, not an attention state; the empty ones keep a control's edge */}
+    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? (name === 'night' ? palette.clay : palette.warn) : palette.field} />{/* amber-gold by day (7.1:1 on white) and yellow by night (10.8:1 on dark card); empty keeps a control edge */}
   </Pressable>;
 }
 

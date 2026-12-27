@@ -39,9 +39,16 @@ function SupportThread() {
   const [failure, setFailure] = useState('');
   // Earlier pages, kept apart from the polled latest page; they belong to one conversation.
   const [older, setOlder] = useState<{ thread: number; messages: Message[]; more: boolean } | null>(null);
-  const requestId = useRef<string | null>(null);
+  // Keep the last attempted canonical body with its id, even if the draft is edited and restored.
+  const requestId = useRef<{ body: string; id: string } | null>(null);
+  const draftRef = useRef(draft);
+  const sending = useRef(false);
+  const sendSeq = useRef(0);
+  const mounted = useRef(true);
   const seeded = useRef(false);
   const seenStaffId = useRef(0);
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
     if (!data) return;
@@ -78,18 +85,23 @@ function SupportThread() {
   }
 
   async function send() {
-    const sent = draft;
+    const sent = draftRef.current;
     const body = sent.trim();
-    if (!body || busy) return;
+    if (!body || sending.current) return;
     const rev = apiSessionRevision();
+    const seq = ++sendSeq.current;
+    // Fence before the next render: two presses may observe the same old busy prop.
+    const attempt = requestId.current?.body === body ? requestId.current : { body, id: newRequestId() };
+    requestId.current = attempt;
+    sending.current = true;
     setBusy(true); setFailure('');
-    requestId.current ??= newRequestId();
     const withOrder = offerOrder && attach;
     try {
-      const reply = await api<Thread>('/support/messages', { body, requestId: requestId.current,
+      const reply = await api<Thread>('/support/messages', { body, requestId: attempt.id,
         ...(lostItem ? { orderId, topic: 'lost_item' } : withOrder ? { orderId } : {}) });
       if (rev !== apiSessionRevision()) return;
       setData(reply);
+      if (draftRef.current === sent) draftRef.current = '';
       setDraft(current => current === sent ? '' : current); // keep anything typed while it was sending
       requestId.current = null;
       haptic.success();
@@ -100,12 +112,16 @@ function SupportThread() {
       // The request id stays: if the first send was saved after all, the resend replays it instead of posting twice.
       if (withOrder && (e as { status?: number })?.status === 404) { setAttach(false); setFailure(c.supportOrderDropped); }
       else setFailure(err(e)); // the draft and its request id stay: Send again replays safely
-    } finally { if (rev === apiSessionRevision()) setBusy(false); }
+    } finally {
+      sending.current = false;
+      // Same-user profile switches bump apiSessionRevision() without remounting SupportThread: always clear busy for the latest send.
+      if (mounted.current && sendSeq.current === seq) setBusy(false);
+    }
   }
 
   const composer = <View style={{ gap: space[2] }}>
     {offerOrder && <Check checked={attach} onChange={setAttach} label={fill(c.supportAttachOrder, { order: code(orderId) })} />}
-    <Field label={c.supportMessage} value={draft} onChangeText={value => { setDraft(value); requestId.current = null; }} placeholder={c.supportPlaceholder} multiline maxLength={1000} />
+    <Field label={c.supportMessage} value={draft} onChangeText={value => { draftRef.current = value; setDraft(value); }} placeholder={c.supportPlaceholder} multiline maxLength={1000} />
     <Button title={c.supportSend} icon="send" onPress={send} loading={busy} disabled={!draft.trim()} />
     <ErrorText>{failure}</ErrorText>
   </View>;

@@ -253,7 +253,7 @@ function load(file, modules, extra = {}) {
   const sheet = read('../src/pin-sheet.tsx');
   assert.doesNotMatch(sheet, /mapHeight/, 'the map is not delayed until a layout pass');
   assert.match(sheet, /<PinMap fill height=\{height\}/);
-  assert.match(sheet, /const panel = pinPanel\(\{ scale, width, height, bottom: safe\?\.bottom \?\? 0, labels: \[c\.confirmPin\] \}\), pinFloat = panel\.height;/, 'the panel keeps one height, from the text size and the window only');
+  assert.match(sheet, /const panel = pinPanel\(\{ scale, width, height, bottom: safe\?\.bottom \?\? 0, horizontal: \(safe\?\.left \?\? 0\) \+ \(safe\?\.right \?\? 0\), labels: \[c\.confirmPin\] \}\), pinFloat = panel\.height;/, 'the panel keeps one height, from the text size, safe area and window only');
   assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat, left: safe\?\.left, right: safe\?\.right \}\}/, 'the pin sits at the centre of the free area');
   assert.match(sheet, /reversePlace\(point, language, request\.signal\)/, 'what is under the pin is named, abortably');
   assert.match(sheet, /return \(\) => \{ request\.abort\(\); clearTimeout\(timer\); \};/, 'a new drag or closing aborts the request');
@@ -496,7 +496,7 @@ function hostHarness() {
   const events = [];
   const classes = new Set(['maplibregl-compact-show']);
   const credits = { open: true, classList: { contains: name => classes.has(name), remove: name => classes.delete(name) } };
-  runInNewContext(segment('const reportCredits =', 'if (credits) {') + 'closeCredits();', { credits, send: event => events.push(event.open) });
+  runInNewContext(segment('const reportCredits =', 'let creditsWired = false;') + 'closeCredits();', { credits, send: event => events.push(event.open) });
   assert.equal(credits.open, false, 'native details and the visual state collapse together');
   assert.deepEqual(events, [false]);
   assert.match(wind, /const newScene = update\.scene !== undefined && update\.scene !== drawnScene;/);
@@ -579,7 +579,7 @@ function hostHarness() {
   const { pinPanel } = await import('../src/pin-layout.ts');
   for (const scale of [1, 1.3, 1.6, 2]) for (const [width, height] of [[320, 568], [360, 640], [390, 844], [844, 390], [768, 1024]]) {
     const p = pinPanel({ scale, width, height, bottom: 24, labels: ['Confirm this place'] });
-    assert.ok(p.confirm >= 52 && p.slot >= 44, 'Confirm and the postcode row keep a full touch height');
+    assert.ok(p.confirm >= 52 && p.slot >= 48, 'Confirm and the postcode row keep a full 48dp touch height');
     assert.ok(p.height >= p.confirm + 24, `Confirm fits in the panel (${width}x${height} at ${scale})`);
     assert.ok(p.height <= height * 0.62, `the map keeps the rest (${width}x${height} at ${scale}: ${p.height})`);
   }

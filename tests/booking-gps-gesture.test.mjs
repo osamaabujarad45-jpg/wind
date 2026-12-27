@@ -45,7 +45,7 @@ const gesture = source.match(/onGesture=\{(\(\) => \{[^\n]*\})\}/)?.[1];
 assert.ok(locate.includes('pickupLocation') && confirm.includes('applyPlace') && gesture, 'booking callbacks must be present');
 let resolveFix, signal, cameraWrites = 0, confirmed = 0, locating = false;
 const context = {
-  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
+  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
   pickupLocation: next => { signal = next; return new Promise(resolve => { resolveFix = resolve; }); },
   get locating() { return locating; }, mapReady: true, pinMoving: false, pinPoint: { latitude: 31.9, longitude: 35.2 }, pinServed: 'ramallah', pinNote: 'Manual',
   setLocating: value => { locating = value; }, setLocationError() {}, setPinMoved() {}, setPinMoving() {}, setPinLabel() {},
@@ -81,7 +81,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
   let reply, requestSignal, loading = false, adopted = 0;
   const steps = [], previousPickup = { latitude: 31.9, longitude: 35.2 }, previousDropoff = { latitude: 32.22, longitude: 35.26 };
   const pin = {
-    useEffectEvent: callback => callback, describeSeq: { current: 0 },
+    useEffectEvent: callback => callback, describeSeq: { current: 0 }, pinPointRef: { current: null },
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'search', pinFor: 'pickup',
     accountId: 1, localityPin: false, previewPoint: null,
     pickupErrorKey(error) { throw error; }, // this setup must not swallow a failed success path

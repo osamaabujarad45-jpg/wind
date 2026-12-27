@@ -637,7 +637,7 @@ export function shopDeliveryBreakdown(goodsAgorot: number, deliveryFeeShekels: n
   return { goods, delivery, serviceFee, collect, fee, earn, pct };
 }
 export function sharedRideSummary(
-  order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price'>,
+  order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'recommendedPrice'>,
   carrying: readonly Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'pickupCity' | 'customerName' | 'pickupArea' | 'pickupNote' | 'pickupKm'>[],
   vehicle: Vehicle | null | undefined,
   commissionRate: number,
@@ -647,12 +647,19 @@ export function sharedRideSummary(
   const totalSeats = vehicle === undefined ? 4 : seatsFor(vehicle);
   const bookedSeats = activeRiders.reduce((n, o) => n + seatsOf(o), 0) + incomingSeats;
   const freeSeatsAfter = Math.max(0, totalSeats - bookedSeats);
-  const perSeatPrice = Math.max(1, Math.round(order.price / Math.max(1, incomingSeats)));
+  // A multi-seat Plus fare is rounded as a total. Explain its average without re-rounding
+  // it to a whole shekel (e.g. ₪19 for two seats is ₪9.50/seat, not ₪10/seat).
+  const pricedSeats = Math.max(1, incomingSeats);
+  const perSeatPrice = order.price / pricedSeats;
   const totalFare = activeRiders.reduce((sum, o) => sum + o.price, 0) + order.price;
   const fee = commissionOn(totalFare, commissionRate);
   const earn = Math.round((totalFare - fee) * 100) / 100;
   const pct = totalFare > 0 ? Math.round((fee / totalFare) * 100) : Math.round(commissionRate * 100);
-  const seatOfferRange = offerRange(perSeatPrice, 1);
+  // The paid/quoted fare and the recommendation can differ after a captain releases:
+  // the server keeps the lower agreed fare but still uses the original recommendation
+  // for its offer band. Legacy orders without one keep the existing fare fallback.
+  const [offerMin, offerMax] = offerRange(order.recommendedPrice ?? order.price, pricedSeats);
+  const seatOfferRange = [offerMin / pricedSeats, offerMax / pricedSeats] as const;
   return { activeRiders, incomingSeats, totalSeats, bookedSeats, freeSeatsAfter, perSeatPrice, totalFare, fee, earn, pct, seatOfferRange };
 }
 /** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */

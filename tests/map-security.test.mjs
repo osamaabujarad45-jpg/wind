@@ -58,24 +58,62 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.match(page, /const canvasLabel = \(\) =>[\s\S]*?!pinning\(\)/, 'canvas label is mode-aware');
   const modeChange = page.slice(page.indexOf('function applyMode()'), page.indexOf("map.once('style.load'"));
   assert.match(modeChange, /drawnMode = state\.mode;[\s\S]*?canvasLabel\(\);\s*(?:applyThreeD\(false\);[^\n]*\s*)?if \(free\(\)\)/, 'both modes refresh the canvas label before their camera updates');
-  assert.match(page, /baseTileLoaded = window\.windBaseTile = true/, 'capture readiness requires a real basemap tile');
+  // The executable checks below, not a source-text assignment, establish tile readiness.
 }
 { // Execute the real readiness listeners: old success must not hide a failed camera generation.
   const start = page.indexOf('let mapLoaded ='), end = page.indexOf("map.once('load'", start);
   const handlers = {}, online = [], timers = [], refreshed = [];
-  const context = { window: {}, failed: false, timer: null, send() {}, document: { querySelector: () => null },
+  const box = { clientWidth: 320, clientHeight: 568 }, canvas = { ...box, width: 640, height: 1136 };
+  let allTiles = true;
+  const context = { window: {}, failed: false, webglLost: false, timer: null, send() {}, document: { querySelector: () => null },
     setTimeout: (fn, wait) => timers.push({ fn, wait }), clearTimeout() {}, addEventListener: (name, fn) => { if (name === 'online') online.push(fn); },
-    map: { on: (name, fn) => { handlers[name] = fn; }, areTilesLoaded: () => true, refreshTiles: (source, tiles) => refreshed.push([source, ...tiles.map(t => `${t.z}/${t.x}/${t.y}`)]) } };
+    map: { on: (name, fn) => { handlers[name] = fn; }, areTilesLoaded: () => allTiles, getContainer: () => box, getCanvas: () => canvas, triggerRepaint() {}, refreshTiles: (source, tiles) => refreshed.push([source, ...tiles.map(t => `${t.z}/${t.x}/${t.y}`)]) } };
   runInNewContext(page.slice(start, end), context);
   const id = y => ({ canonical: { z: 12, x: 2446, y } });
   const loaded = y => handlers.sourcedata({ source: { type: 'vector' }, coord: id(y), tile: { state: 'loaded' } });
   const lost = y => handlers.error({ error: new Error('network'), tile: { state: 'errored', tileID: id(y) } }); // MapLibre reports a failed tile here, never in sourcedata
+  handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'a blank initial renderer has not seen a base tile');
   loaded(1659);
+  assert.equal(context.window.windBaseTile, false, 'a loaded event has not painted a frame');
+  allTiles = false; handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'one loaded tile cannot cover a pending sibling');
+  allTiles = true; handlers.render();
+  assert.equal(context.window.windBaseTile, true, 'settled render keeps the original positive control');
+  box.clientWidth = 568; box.clientHeight = 320;
+  assert.equal(context.window.windBaseTile, false, 'CSS resized before the renderer observed it');
+  handlers.resize(); handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'old canvas cannot witness the new viewport');
+  Object.assign(canvas, box, { width: 1136, height: 640 }); handlers.render();
+  assert.equal(context.window.windBaseTile, true, 'cached current-area tiles need no new sourcedata or idle');
+  // The vendor applies each successive ease/gesture camera transform before emitting move.
+  // A cached pan/zoom can paint one frame and change camera again without a new tile request.
+  handlers.movestart();
+  handlers.move(); handlers.render();
+  assert.equal(context.window.windBaseTile, true, 'first cached camera step drew');
+  handlers.move();
+  assert.equal(context.window.windBaseTile, false, 'next cached camera step needs its own render');
+  handlers.render();
+  assert.equal(context.window.windBaseTile, true, 'second cached camera step drew');
+  handlers.move(); handlers.move();
+  assert.equal(context.window.windBaseTile, false, 'coalesced steps do not inherit prior camera readiness');
+  handlers.render();
+  assert.equal(context.window.windBaseTile, true, 'latest cached camera step drew');
+
+  handlers.sourcedataloading({ source: { type: 'vector' }, coord: id(1660) });
+  assert.equal(context.window.windBaseTile, false, 'a newly pending basemap request invalidates the witness');
+  loaded(1660); handlers.render();
   assert.equal(context.window.windBaseTile, true);
+  context.webglLost = true;
+  assert.equal(context.window.windBaseTile, false, 'context loss cannot reuse a previous draw');
+  context.webglLost = false;
   handlers.error({ error: new Error('style warning') });
   assert.equal(context.window.windTileFailed, false, 'an error without a tile is not a missing tile');
   lost(1658);
   assert.equal(context.window.windTileFailed, true, 'an error after an earlier success fails capture readiness');
+  handlers.move(); handlers.render();
+  assert.equal(context.window.windTileFailed, true, 'moving within an existing failed generation does not clear the error');
+  assert.equal(context.window.windBaseTile, false, 'a rendered camera step cannot hide an unresolved tile error');
   lost(1657);
   assert.deepEqual(timers.map(t => t.wait), [2000], 'one timer covers every tile that failed together');
   timers[0].fn();
@@ -103,6 +141,26 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   assert.equal(timers.at(-1).wait, 2000, 'a later failure starts from the short wait');
   handlers.resize();
   assert.equal(context.window.windTileFailed, false, 'resize also starts a new tile verdict');
+  handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'unretried lost tile keeps windBaseTile false');
+  context.failed = true;
+  timers.at(-1).fn();
+  assert.equal(refreshed.length, 3, 'failed map does not refresh tiles');
+  context.failed = false;
+  handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'failed retry does not drop lost tiles');
+  online[0]();
+  assert.deepEqual(refreshed[3], ['openmaptiles', '12/2446/1658'], 'lost tiles survive a skipped failed retry');
+  loaded(1658); handlers.render();
+  assert.equal(context.window.windBaseTile, true);
+  context.failed = true;
+  assert.equal(context.window.windBaseTile, false, 'readyTimeout failure cannot report windBaseTile true');
+  handlers.movestart(); handlers.render();
+  assert.equal(context.window.windBaseTile, false, 'a failed map cannot re-mark tileFrame ready on render');
+  context.failed = false;
+  handlers.error({ sourceId: 'custom-vec', error: new Error('network'), tile: { state: 'errored', tileID: id(1661) } });
+  online[0]();
+  assert.deepEqual(refreshed[4], ['custom-vec', '12/2446/1661'], 'retryTiles refreshes each errored vector source by its sourceId');
 }
 { // A driver update can cache the new DOM width using the old camera before the resize event.
   const start = page.indexOf("map.on('resize', () => {"), end = page.indexOf('map.resize();', start);

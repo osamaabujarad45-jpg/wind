@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
-import { api, errorCode } from './api';
+import { api, apiSessionRevision, errorCode } from './api';
 import { city, isolate, ltr, servedCity, type CityId, type Point } from './model';
 import { placeFormProblems, placePhoneDigits, visibleText, type PlaceField } from './place-rules';
 import PinSheet from './pin-sheet';
@@ -38,7 +38,19 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
   const placeCity = point ? servedCity(point) : null;
   const start = draft.point ?? { latitude: city(draft.city).latitude, longitude: city(draft.city).longitude };
   const [previewCenter, setPreviewCenter] = useState<Point>(start);
-  useEffect(() => { api<{ suggestions: typeof existing }>('/me/place-suggestions').then(result => setExisting(result.suggestions)).catch(() => undefined); }, []);
+  useEffect(() => {
+    let active = true;
+    const rev = apiSessionRevision();
+    api<{ suggestions: typeof existing }>('/me/place-suggestions').then(result => {
+      if (!active || rev !== apiSessionRevision()) return;
+      setExisting(current => {
+        // This initial list can resolve after a submission. Keep the newer receipt first and only fill older history.
+        const received = new Set(current.map(item => item.id));
+        return [...current, ...result.suggestions.filter(item => !received.has(item.id))];
+      });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   async function submit() {
     if (busy) return;

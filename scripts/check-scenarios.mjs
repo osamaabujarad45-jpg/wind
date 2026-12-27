@@ -509,7 +509,10 @@ async function fullScenario() {
   const inactivePlace = customerPage.getByLabel(legacyNote + ', ' + c.placeOutsideArea, { exact: true });
   await inactivePlace.waitFor();
   assert.equal(await button(customerPage, legacyNote + ', ' + c.placeOutsideArea).count(), 0, 'the unavailable stop is not offered as a button');
-  await button(customerPage, 'Tulkarm').waitFor();
+  // The town's accessible name includes its distance once a location is available.
+  const town = button(customerPage, /^Tulkarm(?:, \d+(?:\.\d)?\s+km)?$/);
+  await town.waitFor();
+  assert.ok(await town.isEnabled(), 'a supported town remains selectable');
   const removedPlace = customerPage.waitForResponse(response => response.url().endsWith('/api/me/places/' + legacyPlace.lastInsertRowid)
     && response.request().method() === 'DELETE');
   await button(customerPage, c.forgetPlace + ': ' + legacyNote).click();
@@ -546,9 +549,18 @@ async function fullScenario() {
     await until(() => subError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Subscription error is off-screen');
 
     await adminPage.goto(base + '/admin/cash');
-    await adminPage.getByText(/QA Cash Driver 18(?!\d)/).waitFor(); // the name is wrapped in direction marks
+    // FlatList mounts distant rows as the cashier scrolls past the summary.
+    const firstDriver = adminPage.getByText(/QA Cash Driver 1(?!\d)/);
+    await firstDriver.scrollIntoViewIfNeeded();
+    await firstDriver.hover();
+    const lastDriver = adminPage.getByText(/QA Cash Driver 18(?!\d)/);
+    await until(async () => {
+      if (await lastDriver.isVisible()) return true;
+      await adminPage.mouse.wheel(0, 600);
+      return false;
+    }, Boolean, 'Cash list never reached the last captain');
     await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).scrollIntoViewIfNeeded();
-    assert.ok((await adminPage.getByText(/QA Cash Driver 1(?!\d)/).boundingBox()).y < 0, 'Cash list must be scrolled down');
+    assert.ok((await firstDriver.boundingBox()).y < 0, 'Cash list must be scrolled down');
     await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).click();
@@ -813,12 +825,17 @@ async function fullScenario() {
   await advance(driverPage, rideId, 'assigned', 'at_pickup');
   await button(driverPage, c.advance_at_pickup_ride).click();
   await atStatus(rideId, 'in_transit');
+  // This ride has no destination pin. The road view keeps code entry behind End trip.
+  const endTrip = button(driverPage, priceLabel(c.tripCodeEndCollect));
+  await endTrip.click();
+  await field(driverPage, c.codeFromRider).waitFor();
+  assert.equal(state(rideId).status, 'in_transit', 'Opening the code field must not finish the ride');
   for (const label of [c.codeFromCustomer, c.codeFromRecipient])
     assert.equal(await field(driverPage, label).count(), 0, 'Passenger trip must not request a parcel code');
   const ride = await call(`/orders/${rideId}`, { token: customerToken });
   assert.match(ride.handoverCode, /^\d{4}$/, 'the rider receives a trip code to share after payment');
   await field(driverPage, c.codeFromRider).fill(ride.handoverCode);
-  await button(driverPage, priceLabel(c.tripCodeEndCollect)).click();
+  await endTrip.click();
   await atStatus(rideId, 'completed');
   pass('enabled ride service: boarding and trip completion with the rider trip code');
 
@@ -826,7 +843,7 @@ async function fullScenario() {
   await customerPage.goto(base + '/account');
   await customerPage.getByRole('button', { name: new RegExp(`^${c.plusTitle}`) }).click(); // the plan's details open from its row
   await button(customerPage, c.subscribe).click();
-  await customerPage.getByText(c.subPending, { exact: true }).waitFor();
+  await customerPage.getByText(`${c.pending}. ${c.subPending}`, { exact: true }).waitFor();
   await adminPage.goto(base + '/admin/subscriptions');
   await adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: `) }).click(); // the row's action names its person
   await until(() => call('/me', { token: customerToken }), me => me.plan === 'plus', 'Plan was not activated');
@@ -978,7 +995,7 @@ async function fullScenario() {
   const chosen = (await pinQuote).postDataJSON().pickupPoint;
   assert.ok(Math.abs(chosen.latitude - 31.9038) + Math.abs(chosen.longitude - 35.2034) > 0.0001,
     'Confirm immediately after dragging must save the moved pin, not the starting city centre');
-  const missingDropoff = button(customerPage, c.dropoffNote);
+  const missingDropoff = button(customerPage, c.need_dropoff);
   await missingDropoff.click();
   await bookingField(customerPage, c.dropoffNote).waitFor({ state: 'visible' });
   pass('map picker loads real tiles, pans and confirms an exact pickup');
@@ -1010,9 +1027,15 @@ async function fullScenario() {
   await login(recovery, '0599000701');
   await recovery.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await recovery.goto(base + '/book?from=ramallah&to=nablus');
-  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click({ trial: true });
+  const bookingRetry = button(recovery, `${c.mapLoadFailed} — ${c.retry}`);
+  await bookingRetry.waitFor();
+  await recovery.setViewportSize({ width: 600, height: 320 });
+  await doubleText(recovery);
+  await bookingRetry.click({ trial: true });
+  const retryBox = await bookingRetry.boundingBox();
+  assert.ok(retryBox && retryBox.width >= 48 && retryBox.height >= 48, 'Booking recovery keeps a full touch target at 200%');
   await recovery.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
-  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click();
+  await bookingRetry.click();
   await mapOf(recovery).locator('.maplibregl-marker').first().waitFor();
   pass('failed map library download shows fallback and recovers with Retry');
 
@@ -1214,7 +1237,7 @@ async function fullScenario() {
       const chips = [...document.querySelectorAll('.stop-label')].filter(el => el.getClientRects().length);
       const chip = chips.find(el => el.querySelector('b'));
       if (innerWidth === 516 && chips.length !== 1) return false;
-      if (!chip || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
+      if (!chip || getComputedStyle(chip).visibility !== 'visible' || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
       const badge = chip.querySelector('b');
       const box = chip.getBoundingClientRect();
       if (innerWidth === 516 && (box.width > 128 || badge.getBoundingClientRect().height > 42)) return false;
@@ -1421,7 +1444,7 @@ async function fullScenario() {
   await webBadTiles.getByText(c.pinUnavailable, { exact: true }).waitFor();
   assert.equal(await button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).count(), 0, 'A blank web map cannot confirm a pin');
   await webBadTiles.unroute(basemapTile);
-  await button(webBadTiles, `${c.mapLoadFailed} — ${c.retry}`).click();
+  await button(webBadTiles, c.retry).click();
   await until(() => button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).isEnabled(), Boolean, 'The web pin picker did not recover after tile service returned');
   pass('web pin picker refuses blank tiles and recovers after Retry');
 

@@ -1078,7 +1078,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const item = catalogue.get(l.itemId);
       // The old quantity has no meaning under a different selling unit or variant configuration. Let the customer add the new form deliberately.
       const parsedGroups = item ? parseVariantGroupsStrict(item.variant_groups) : { ok: true as const, groups: [] };
-      const variantChanged = !parsedGroups.ok || (parsedGroups.groups.length > 0 && (
+      const hadVariant = !!item && (
+        (l.nameAr.includes(' · ') && !String(item.name_ar).includes(' · '))
+        || (l.nameEn.includes(' · ') && !String(item.name_en).includes(' · '))
+        || l.nameAr.startsWith(`${item.name_ar} · `)
+        || l.nameEn.startsWith(`${item.name_en} · `)
+      );
+      const variantChanged = !parsedGroups.ok || hadVariant || (parsedGroups.groups.length > 0 && (
         parsedGroups.groups.some(g => g.required)
         || Number(item!.price_agorot) !== l.unitAgorot
         || l.nameAr.includes(' · ')

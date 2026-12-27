@@ -130,7 +130,7 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 {
   let label = pharmacy, movedTo = null;
   const ctx = {
-    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
     accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
     setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoved() {}, setPinMoving() {},
@@ -148,7 +148,7 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
 {
   let label = pharmacy, movedTo = null, step = 'search', moving = true, localityPreview = true;
   const ctx = {
-    locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, setLocating() {},
+    locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, setLocating() {},
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
     setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },
@@ -164,3 +164,145 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
   assert.equal(step, 'pin');
 }
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');
+
+import test from 'node:test';
+// Ordinary offline saved search must agree with the canonical model's identity spelling rules.
+{
+  const { placeMatchesQuery } = await import('../src/place-normalize.ts');
+  const ram = { latitude: 31.9038, longitude: 35.2034 };
+  const entries = [
+    { id: 401, label: 'other', city: 'ramallah', note: 'مكتبة نور', point: ram },
+    { id: 402, label: 'other', city: 'ramallah', note: 'مكتبة\u200f الهدى', point: ram },
+    { id: 403, label: 'other', city: 'ramallah', note: 'École Qaisārīa', point: ram },
+    { id: 404, label: 'other', city: 'ramallah', note: 'مؤسسة رؤيا', point: ram },
+    { id: 405, label: 'other', city: 'ramallah', note: 'Constructor Hall', point: ram },
+    { id: 406, label: 'other', city: 'gaza', note: 'مكتبة نور', point: { latitude: 31.5017, longitude: 34.4668 } },
+  ];
+  for (const [query, id] of [
+    ['مكتبة النور', 401], ['مكتبة الهدى', 402], ['ecole qaisaria', 403],
+    ['موسسه رويا', 404], ['constructor', 405],
+  ]) test(`offline saved recall preserves visible identity: ${query}`, () => {
+    const result = searchPlaces(query, entries, false);
+    assert.deepEqual(result.choices.map(hit => hit.key), [`saved:${id}`], `offline recall: ${query}`);
+    assert.deepEqual(result.choices[0].saved.point, ram, 'saved identity retains its exact original point');
+    assert.equal(result.offline, true);
+    assert.equal(result.feedback, null);
+  });
+  test('offline controls preserve empty/unserved and unrelated result behavior', () => {
+  assert.deepEqual(searchPlaces('مكتبة الصفا', entries, false), { choices: [], feedback: 'offline', offline: true });
+  assert.deepEqual(searchPlaces('مكتبة النور', [entries[5]], false), { choices: [], feedback: 'offline', offline: true });
+  assert.ok(placeMatchesQuery('ملعب قمر', 'ملعب القمر'), 'optional Arabic article is handled at a word boundary');
+  assert.ok(!placeMatchesQuery('مكتب الباص', 'مكتب القمر'), 'same category is not a match for a different name');
+  });
+}
+
+// Deterministic transpiled-component harness: real PlaceSuggestionForm code, mock React hooks and
+// network responses. This is not native/device or external-provider evidence.
+{
+  const [model, rules, { copy }] = await Promise.all([
+    import('../src/model.ts'), import('../src/place-rules.ts'), import('../src/copy.ts'),
+  ]);
+  const source = readFileSync(new URL('../src/place-suggestion.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const drain = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const old = { id: 101, nameAr: 'مكتبة سابقة', nameEn: 'Previous library', status: 'approved' };
+  const added = { id: 102, nameAr: 'مكتبة جديدة', nameEn: 'New library', status: 'pending' };
+  const point = { latitude: 31.9038, longitude: 35.2034 };
+  function fixture(language) {
+    const states = [], refs = [];
+    let stateCursor = 0, refCursor = 0, effectRan = false, effect;
+    const get = deferred(), post = deferred(), requests = [];
+    const element = (type, props) => ({ type, props });
+    const walk = (node, out = []) => {
+      if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
+      if (!node || typeof node !== 'object') return out;
+      out.push(node); walk(node.props?.children, out); return out;
+    };
+    const mocks = {
+      react: {
+        useState(initial) {
+          const n = stateCursor++;
+          if (!(n in states)) states[n] = typeof initial === 'function' ? initial() : initial;
+          return [states[n], next => { states[n] = typeof next === 'function' ? next(states[n]) : next; }];
+        },
+        useRef(initial) {
+          const n = refCursor++;
+          if (!(n in refs)) refs[n] = { current: initial };
+          return refs[n];
+        },
+        useEffect(fn) { if (!effectRan) { effectRan = true; effect = fn; } },
+      },
+      'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+      'react-native': { Keyboard: { dismiss() {} }, StyleSheet: { create: s => s }, View: 'View' },
+      './api': { apiSessionRevision: () => 1, api(path, payload) {
+        assert.equal(path, '/me/place-suggestions');
+        requests.push({ path, payload });
+        return payload === undefined ? get.promise : post.promise;
+      }, errorCode: () => '' },
+      './model': model, './place-rules': rules, './pin-sheet': { __esModule: true, default: 'PinSheet' },
+      './scene-map': { BaselinePin: 'BaselinePin' },
+      './ui': { Button: 'Button', Card: 'Card', Check: 'Check', ErrorText: 'ErrorText', Field: 'Field',
+        Header: 'Header', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c: copy[language], language, err: String }) },
+      './theme': { radius: {}, space: [] },
+      './theme-context': { themedStyles: fn => () => fn(), useTheme: () => ({ palette: {} }) },
+    };
+    const mod = { exports: {} };
+    runInNewContext(compiled, { module: mod, exports: mod.exports, require(id) {
+      assert.ok(id in mocks, `unexpected PlaceSuggestionForm require: ${id}`);
+      return mocks[id];
+    } });
+    const props = { draft: { city: 'ramallah', point, nameAr: added.nameAr, nameEn: added.nameEn } };
+    function render() {
+      stateCursor = refCursor = 0;
+      const tree = mod.exports.PlaceSuggestionForm(props);
+      if (effect) { const fn = effect; effect = undefined; fn(); }
+      return tree;
+    }
+    function submit() {
+      let tree = render();
+      const pin = walk(tree).find(n => n.type === 'BaselinePin');
+      pin.props.onGesture(); pin.props.onChange(point);
+      tree = render();
+      walk(tree).find(n => n.type === 'Check').props.onChange(true);
+      tree = render();
+      assert.equal(tree.props.footer.props.disabled, false);
+      tree.props.footer.props.onPress();
+      assert.equal(requests.filter(r => r.payload).length, 1);
+      assert.equal(requests.find(r => r.payload).payload.latitude, point.latitude);
+      assert.equal(requests.find(r => r.payload).payload.longitude, point.longitude);
+    }
+    const captions = () => walk(render()).filter(n => n.type === 'Txt' && n.props.variant === 'caption').map(n => String(n.props.children));
+    return { render, submit, captions, get, post };
+  }
+  const includes = (rows, item, language) => rows.some(s => s.includes(language === 'ar' ? item.nameAr : item.nameEn));
+  for (const language of ['en', 'ar']) test(`suggestion late initial list preserves newer receipt (${language})`, async () => {
+    const h = fixture(language);
+    h.render(); h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    assert.ok(includes(h.captions(), added, language), 'successful addition is visible before the initial list returns');
+    h.get.resolve({ suggestions: [old] }); await drain();
+    const rows = h.captions();
+    assert.ok(includes(rows, added, language), 'late initial response must not erase a successful newer submission');
+    assert.ok(includes(rows, old, language), 'late initial response still fills the existing history');
+    assert.ok(rows[0].includes(language === 'ar' ? added.nameAr : added.nameEn), 'new submission remains first');
+  });
+  // Normal ordering retains both records, and an overlapping initial list does not duplicate a newer receipt.
+  test('suggestion initial list first preserves history and new receipt', async () => {
+    const h = fixture('en'); h.render(); h.get.resolve({ suggestions: [old] }); await drain();
+    h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    assert.ok(includes(h.captions(), added, 'en') && includes(h.captions(), old, 'en'));
+  });
+  test('suggestion late same-id list does not replace newer receipt', async () => {
+    const h = fixture('ar'); h.render(); h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    h.get.resolve({ suggestions: [{ ...added, status: 'approved' }, old] }); await drain();
+    const rows = h.captions();
+    assert.equal(rows.filter(row => row.includes(added.nameAr)).length, 1);
+    assert.ok(rows[0].includes(copy.ar.placeSuggestPending), 'newer submission receipt wins over the stale same-id list row');
+  });
+}

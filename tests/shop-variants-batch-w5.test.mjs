@@ -777,6 +777,10 @@ try {
     body: { section: 'Grill', nameAr: 'فلافل', nameEn: 'Falafel', priceAgorot: 2000, byWeight: false, variantGroups: [] },
   });
   assert.equal(clearedEmpty.variantGroups, undefined);
+  // After the merchant clears all modifier groups, Buy Again must still flag the lost historical choice rather than silently dropping it.
+  const optAgainCleared = await call(`/orders/${optOrder.id}/shop/again`, { token: buyer.token, body: {} });
+  assert.equal(optAgainCleared.lines.length, 0);
+  assert.equal(optAgainCleared.changes[0].kind, 'unavailable');
 
   // 10. Merchant substitution into required-variant item: rejected without variants (400), priced accurately with valid variants.
   const buyer2 = await call('/auth/register', { body: { phone: '0599520004', name: 'Buyer2 W5', password: 'secret-w5-password' } });

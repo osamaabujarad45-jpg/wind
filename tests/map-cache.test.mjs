@@ -32,6 +32,11 @@ try {
   assert.equal(legacy.headers.get('cache-control'), 'no-cache');
   const compressed = await get(undefined, { 'Accept-Encoding': 'br' });
   assert.equal(compressed.headers.get('content-encoding'), 'br'); assert.equal(await compressed.text(), page);
+  const refused = await get(undefined, { 'Accept-Encoding': 'br;q=0, *;q=1' });
+  assert.equal(refused.headers.get('content-encoding'), null, 'the explicit refusal wins over the wildcard');
+  assert.equal(await refused.text(), page);
+  const preferred = await get(undefined, { 'Accept-Encoding': 'gzip, BR;Q=0.9' });
+  assert.equal(preferred.headers.get('content-encoding'), 'br'); assert.equal(await preferred.text(), page);
   const hero = readFileSync(new URL('../assets/welcome-hills.jpg', import.meta.url));
   for (const extension of ['jpg', 'jpeg']) {
     const asset = `welcome-hills.${extension}`;

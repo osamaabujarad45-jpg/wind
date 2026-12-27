@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { sheet, face, layers, motion as themeMotion, radius, sizes, space } from '../src/theme.ts';
+import { sheet, face, layers, motion as themeMotion, radius, sizes, space, type as typeRole } from '../src/theme.ts';
+import { maxScale } from '../src/text-scale.ts';
 import { dayKey, HEBRON, scheduleSlots } from '../src/booking.ts';
 import { copy, fill } from '../src/copy.ts';
 import { aloud, city, isolate, ltr } from '../src/model.ts';
@@ -136,6 +137,23 @@ const compiled = ts.transpileModule(pressSource, { compilerOptions: { target: ts
 const context = { exports: {}, aloud, useState: () => [false, () => {}], useTheme: () => ({ colors: { focus: '#1D5FA8' } }), keyboardFocus: false, focusRing: () => ({}), useReducedMotion: () => false, Pressable: 'Pressable', Animated: { View: 'Animated.View' }, motion: {},
   Platform: { OS: 'ios' }, require: id => { assert.equal(id, 'react/jsx-runtime'); return { jsx: (type, props) => ({ type, props }) }; } };
 runInNewContext(compiled, context);
+// Measure the style forwarded to the Pressable itself, even with only a small glyph or a short link inside.
+const touchTarget = runInNewContext('(' + literal(ui, 'export const touchTarget =') + ')', { sizes });
+for (const os of ['android', 'web', 'ios']) {
+  context.Platform.OS = os;
+  const control = context.exports.Press({ containerStyle: touchTarget, children: 'Terms' });
+  const box = Object.assign({}, ...control.props.style.flat());
+  atLeast(box.minHeight, os + ' press target height');
+  atLeast(box.minWidth, os + ' press target width');
+}
+const auth = read('../src/app/auth.tsx');
+for (const source of [auth, parts]) {
+  assert.match(source, /accessibilityRole="link" accessibilityLabel=\{c\.privacy\} containerStyle=\{touchTarget\} onPress=\{\(\) => openLink\(privacyUrl\(language\)\)\}/);
+}
+assert.match(auth, /accessibilityRole="link" accessibilityLabel=\{c\.terms\} containerStyle=\{touchTarget\} onPress=\{\(\) => openLink\(TERMS_URL\)\}/);
+const reveal = between(ui, '{canReveal && <Press', '</Press>');
+assert.match(reveal, /accessibilityLabel=\{visible \? c\.hidePassword : c\.showPassword\}/);
+assert.match(reveal, /containerStyle=\{touchTarget\}/);
 for (const active of [false, true]) {
   const control = context.exports.Press({ children: 'Request', accessibilityLabel: 'Request parcel', disabled: active, accessibilityState: { busy: active, checked: active } });
   assert.equal(control.type, 'Pressable'); assert.equal(control.props.accessibilityLabel, 'Request parcel');
@@ -156,7 +174,24 @@ assert.match(sideRail, /accessibilityState=\{\{ selected: focused \}\}/, 'the si
 
 // ---------- the route spine names each end in the reader's language ----------
 const routeLine = between(parts, 'export function RouteLine', 'export function EtaLine');
-assert.match(book, /<RoutePlate stacked=\{narrowRoute\} maxHeight=\{Math\.round\(windowHeight \* 0\.3\)\}/, 'long stops never expand over the booking form');
+// At 568×320 the old 30% limit is 96px. The actual two compact title rows at 200%
+// need 58px + 59px (including the hairline). The second tap target must not be clipped.
+{
+  const expression = book.match(/<RoutePlate stacked=\{narrowRoute\} maxHeight=\{([^}]+)\}/)?.[1];
+  assert.ok(expression, 'booking uses its bounded route plate');
+  const declaration = book.match(/const routePlateMaxHeight = [\s\S]*?;/)?.[0] ?? '';
+  const cap = (windowHeight, viewportHeight, side, os = 'web', safe = {top: 0, bottom: 0}) =>
+    runInNewContext(declaration + '\n' + expression, { windowHeight, viewportHeight, side, Platform: { OS: os }, safe, sizes, typeRole, maxScale, space });
+  const twoStops = 2 * Math.max(sizes.control, typeRole.title.line * maxScale) + 1;
+  assert.equal(cap(320, 320, true), twoStops, 'short web side plate can show two 200% title rows without scrolling');
+  assert.equal(cap(320, 320, true, 'web', {top: 20, bottom: 16}), twoStops);
+  assert.equal(cap(400, 400, true), 120, 'preserve greater existing room');
+  assert.equal(cap(140, 140, true, 'web', {top: 24, bottom: 24}), 76, 'tiny view keeps its existing internal scroll within available safe height');
+  assert.equal(cap(1138, 1138, false), 341, 'ordinary portrait height cap unchanged');
+  assert.equal(cap(669, 669, false), 201, 'short portrait height cap unchanged');
+  assert.equal(cap(320, 320, true, 'android'), 96, 'native layout is unchanged by the web-specific repair');
+}
+assert.match(book, /<RoutePlate stacked=\{narrowRoute\} maxHeight=\{routePlateMaxHeight\}/, 'long stops never expand over the booking form');
 assert.match(book, /from=\{\{ label: service === 'ride' \? c\.pickup_ride : c\.pickup, place: pickupTitle \|\| c\.whereFrom/, 'the plate names each end in the reader’s language');
 assert.match(routeLine, /numberOfLines=\{1\} clamp=\{compact && Platform\.OS !== 'web' \? 1 : undefined\}/);
 assert.match(routeLine, /compact \? <View accessible accessibilityLabel=\{aloud\(/, 'locked stops still speak their full name and role');

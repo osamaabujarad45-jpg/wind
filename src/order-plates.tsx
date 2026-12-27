@@ -37,10 +37,10 @@ export function FactRow({ icon, children, color, tone, strong }: { icon: IconNam
 
 /** A rating: one drawn star and the figure. The font has no star, so a typed one falls back to another face. */
 export function Stars({ value, variant = 'caption' }: { value: number; variant?: 'caption' | 'label' | 'title' }) {
-  const { palette } = useTheme();
+  const { name, palette } = useTheme();
   const { row } = useCopy();
   return <View accessible accessibilityLabel={aloud(`★ ${value}`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
-    <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={palette.clay} />
+    <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={name === 'night' ? palette.clay : palette.warn} />
     <Txt variant={variant} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{String(value)}</Txt>
   </View>;
 }

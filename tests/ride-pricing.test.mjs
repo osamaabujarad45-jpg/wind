@@ -1,6 +1,7 @@
 // Wind 4 Cash Pricing Group 4 (Rides): B-RideReview, D-JobsFix, D-SharedJob, R-ReceiptCash.
 import assert from 'node:assert/strict';
 import { copy } from '../src/copy.ts';
+import { formatMoney } from '../src/format-money.ts';
 import { defaultSettings, offerRange, sharedRideAllowed, sharedRideSummary, smartPrice } from '../src/model.ts';
 
 // 1. B-RideReview pricing math & Tulkarm <-> Nablus shared launch corridor (7 Dec 2026 handoff).
@@ -64,6 +65,44 @@ assert.equal(oneSeatPlus, 9);
 assert.equal(twoSeatsPlus, 19);
 assert.notEqual(oneSeatPlus * 2, twoSeatsPlus);
 assert.deepEqual(offerRange(twoSeatsPlus, 2), [16, 22], 'authoritative two-seat Plus total drives offer range without seat-division drift');
+
+// The captain's shared card must explain the exact booked/quoted total, not a whole-shekel re-rounded seat.
+// Plus is applied after multiplying seats; a legitimate 2-seat total of 19 is 9.50/seat, not 10/seat.
+// Offers explained per seat must use the same authoritative band as the server.
+const pooledPlus = sharedRideSummary(
+  { id: 104, service: 'ride', shared: true, option: '2', price: twoSeatsPlus },
+  [], 'car', defaultSettings.commission,
+);
+assert.equal(pooledPlus.totalFare, 19);
+assert.equal(pooledPlus.perSeatPrice, 9.5);
+assert.deepEqual(pooledPlus.seatOfferRange, [8, 11]);
+assert.equal(pooledPlus.fee, 2.85);
+assert.equal(pooledPlus.earn, 16.15);
+for (const language of ['en', 'ar']) assert.ok(formatMoney(pooledPlus.perSeatPrice, language, '₪').includes('9.50'));
+
+// Release can preserve a previously agreed lower fare while the original recommendation still owns the server offer band.
+// Both current payment and recommendation must stay distinct (server/main.ts uses recommendedPrice for its offer guard).
+const released = { id: 105, service: 'ride', shared: true, option: '3', price: 21, recommendedPrice: 26 };
+const releasedSummary = sharedRideSummary(released, [], 'car', defaultSettings.commission);
+assert.equal(releasedSummary.totalFare, 21);
+assert.equal(releasedSummary.perSeatPrice, 7);
+assert.deepEqual(releasedSummary.seatOfferRange, [7, 10]);
+assert.deepEqual(releasedSummary.seatOfferRange.map(n => n * 3), offerRange(released.recommendedPrice, 3));
+assert.deepEqual(sharedRideSummary({ ...released, recommendedPrice: null }, [], 'car', defaultSettings.commission).seatOfferRange, [6, 8]);
+assert.deepEqual(sharedRideSummary({ ...released, recommendedPrice: undefined }, [], 'car', defaultSettings.commission).seatOfferRange, [6, 8]);
+// Nullish fallback, not truthiness: the model's bounded zero input behavior is kept without inventing a different recommendation.
+assert.deepEqual(sharedRideSummary({ ...released, recommendedPrice: 0 }, [], 'car', defaultSettings.commission).seatOfferRange.map(n => n * 3), offerRange(0, 3));
+
+// Exercise the actual published shared-fare formula at 1–4 seats, normal corridor distances and Plus on/off.
+// The per-seat figure is an average (the presentation formatter may round it to a minor unit); the total is authoritative.
+for (const km of [5, 10, 21, 25, 40, 75]) for (const plus of [false, true]) for (let count = 1; count <= 4; count++) {
+  const option = String(count);
+  const price = smartPrice(defaultSettings, { ...base, km, minutes: km * 1.4, shared: true, option, plus });
+  const pooled = sharedRideSummary({ id: 200, service: 'ride', shared: true, option, price }, [], 'car', defaultSettings.commission);
+  assert.ok(Math.abs(pooled.perSeatPrice * count - price) < 1e-9, `average matches fare at ${km}km/${count} seats/Plus ${plus}`);
+  assert.deepEqual(pooled.seatOfferRange.map(value => value * count), offerRange(price, count), 'card explains the actual offer bounds');
+  assert.equal(pooled.totalFare, price, 'no booked amount changes');
+}
 
 // 3. Copy parity & D-JobsFix single-verb Offer a price / عرض سعر.
 assert.equal(copy.en.offerPrice, 'Offer a price');

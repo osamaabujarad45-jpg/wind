@@ -16,8 +16,8 @@ import { copy, errorText, fill } from './copy';
 import { formatMoney } from './format-money';
 import { activeMarket } from './market-pack';
 import { resolveMarketPaymentRails } from './payment-rails';
-import { ApiError, errorCode } from './api';
-import { profileDock, releaseDock } from './profile-dock-state';
+import { ApiError, apiSessionRevision, errorCode } from './api';
+import { dockRelease, profileDock, releaseDock } from './profile-dock-state';
 import { useSession } from './session';
 import { isolate, ltr, type OrderStatus, aloud } from './model';
 import { face, journeyState, motion as themeMotion, palettes, radius, sizes, space, type JourneyState, type StateLook } from './theme';
@@ -50,6 +50,8 @@ export const sheetShadow: ViewStyle = themeKits.day.sheetShadow;
 // A hitSlop only reaches over the control beside it, and the sibling on top takes the tap, so the box carries the target.
 // Read from the theme scale (A17): a list row is 56, a compact icon face 40 (drawn inside the 48 iconButton, which stays the touch area).
 export const size = { control: sizes.control, large: sizes.controlLg, small: sizes.controlSm, row: sizes.row, radius: radius.lg, gutter: space[4] };
+// On Press, containerStyle sizes the actual hit box. The animated content can be just a word or glyph.
+export const touchTarget = { minWidth: sizes.touchMin, minHeight: sizes.touchMin, maxWidth: '100%', justifyContent: 'center' } as const;
 // Icon sizes: one scale, so glyphs keep the same rhythm across screens (odd 15/17/19 were snapped to it).
 export const iconSize = { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 } as const;
 
@@ -705,8 +707,8 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
       {Platform.OS === 'android' && !focused && <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" disabled={disabled}
         onPress={() => { ref.current?.focus(); ref.current?.setSelection(value.length, value.length); }} />}
       {canReveal && <Press disabled={disabled} accessibilityLabel={visible ? c.hidePassword : c.showPassword}
-        onPress={() => setRevealed(current => !current)}
-        style={{ minWidth: sizes.touchMin, minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'center' }}>
+        onPress={() => setRevealed(current => !current)} containerStyle={touchTarget}
+        style={{ ...touchTarget, alignItems: 'center' }}>
         <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={iconSize.xl} color={palette.secondary} />
       </Press>}
     </View>
@@ -884,32 +886,38 @@ const webHold = Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none
 
 // Docked bar: a glyph over its word; the current tab is filled, cobalt and carries a bar on the bar's top edge.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
-export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+export function TabBar({ state, descriptors, navigation, wrapLabels }: BottomTabBarProps & { wrapLabels?: boolean }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, language, rtl, c } = useCopy();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const dockable = !!useSession().me?.accountProfile;
-  const accountTab = useRef<View>(null), taken = useRef(false), down = useRef(false);
+  const accountTab = useRef<View>(null), taken = useRef(false), down = useRef(false), dockMeasure = useRef(0);
   // The hold belongs to the account tab. The row around it takes the finger over from the press at its first move, so one touch
   // can go from the tab up to a profile; `touchAction` keeps the browser from reading the slide as a scroll.
   const slide = {
     onMoveShouldSetResponderCapture: () => profileDock.get().phase === 'held' && (taken.current = true),
     onResponderTerminationRequest: () => false,
-    onResponderMove: (event: GestureResponderEvent) => { if (event.nativeEvent.touches.length > 1) profileDock.cancel(); else profileDock.move(event.nativeEvent.pageY); },
-    onResponderRelease: () => { down.current = false; releaseDock(); }, onResponderTerminate: () => { down.current = false; profileDock.cancel(); },
+    onResponderMove: (event: GestureResponderEvent) => { if (event.nativeEvent.touches.length > 1) { ++dockMeasure.current; profileDock.cancel(); } else profileDock.move(event.nativeEvent.pageY); },
+    onResponderRelease: () => { down.current = false; releaseDock(); }, onResponderTerminate: () => { down.current = false; ++dockMeasure.current; profileDock.cancel(); },
   };
   const holdDock = (event: GestureResponderEvent) => {
-    const y = event.nativeEvent.pageY;
+    const y = event.nativeEvent.pageY, tab = accountTab.current, revision = apiSessionRevision(), measure = ++dockMeasure.current;
+    if (!tab || !dockRelease.current) return;
     haptic.success();
-    accountTab.current?.measureInWindow((_x, top) => { if (down.current && Number.isFinite(y)) profileDock.hold(top, y); else profileDock.open(top); });
+    tab.measureInWindow((_x, top) => {
+      // A late native measure must never open a closed session's dock or displace a newer gesture.
+      if (accountTab.current !== tab || revision !== apiSessionRevision() || measure !== dockMeasure.current || !dockRelease.current) return;
+      if (down.current && Number.isFinite(y)) profileDock.hold(top, y); else profileDock.open(top);
+    });
   };
   // expo-router gives `href: null` screens (and its internal routes) this style; the default bar hides them, so this one must too.
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
   // A page reached from More has no tab of its own on a phone: More stays marked as the place you are in.
   const current = state.routes[state.index];
   const marked = hidden(current.key) ? state.routes.find(route => route.name === 'more')?.key : current.key;
-  return <SafeAreaView edges={['bottom']} style={styles.bar}><View style={[styles.barRow, { flexDirection: row }]}>
+  // On the five-tab admin bar, wrap whole tabs at their natural widths, including a growing count.
+  return <SafeAreaView edges={['bottom']} style={styles.bar}><View style={[styles.barRow, { flexDirection: row }, wrapLabels && { flexWrap: 'wrap' }]}>
     {state.routes.map((route, index) => {
       const { options } = descriptors[route.key];
       if (hidden(route.key)) return null;
@@ -921,21 +929,21 @@ export function TabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         accessibilityActions={holds ? [{ name: 'longpress', label: c.profileSwitch }] : undefined}
         onAccessibilityAction={holds ? event => { if (event.nativeEvent.actionName === 'longpress') router.push('/profiles'); } : undefined}
         onFocus={() => setFocusedKey(isKeyboardFocus() ? route.key : null)} onBlur={() => setFocusedKey(cur => cur === route.key ? null : cur)}
-        onPressIn={() => { taken.current = false; down.current = true; if (!isKeyboardFocus()) setFocusedKey(null); }} delayLongPress={260}
+        onPressIn={() => { ++dockMeasure.current; taken.current = false; down.current = true; if (!isKeyboardFocus()) setFocusedKey(null); }} delayLongPress={260}
         onLongPress={holds ? holdDock : undefined} onPressOut={() => { if (taken.current) return; down.current = false; if (holds) releaseDock(); }}
         onPress={() => {
           const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
           if (!focused && !event.defaultPrevented) { haptic.tap(); navigation.navigate(route.name, route.params); }
-        }} style={[webNoOutline, styles.barItem, holds && webHold, focusedKey === route.key && focusRing(colors.focus)]}>
+        }} style={[webNoOutline, styles.barItem, wrapLabels ? (holds ? styles.barFitInner : styles.barFit) : { flex: 1 }, holds && webHold, focusedKey === route.key && focusRing(colors.focus)]}>
         {/* remount on focus: Fabric on Android drops borderRadius when only backgroundColor changes on a borderless view (A53, RN 0.86) */}
         {here && <View style={styles.barMark} />}
-        <View key={here ? 'on' : 'off'} style={styles.barPill}>
+        <View key={here ? 'on' : 'off'} style={wrapLabels ? [styles.barIcons, { flexDirection: row }] : styles.barPill}>
           {account ? <ProfileMark /> : options.tabBarIcon?.({ focused: here, color, size: 24 })}
-          {!!options.tabBarBadge && <View style={[styles.barBadge, rtl ? { left: 6 } : { right: 6 }]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
+          {!!options.tabBarBadge && <View style={[styles.barBadge, !wrapLabels && [styles.barOverlay, rtl ? { left: 6 } : { right: 6 }]]}><Text maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; the badge's minWidth grows with it */ style={styles.barBadgeText}>{options.tabBarBadge}</Text></View>}
         </View>
-        <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, which grows (minHeight) */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={2}>{label}</Text>
+        <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, uncapped on wrapping tabs */ style={[styles.barText, { color }, here && { fontFamily: face.semibold }]} numberOfLines={wrapLabels ? undefined : 2}>{tailRoom(label, inkFit)}</Text>
       </Pressable>;
-      return holds ? <View key={route.key} style={{ flex: 1 }} {...slide}>{tab}</View> : tab;
+      return holds ? <View key={route.key} style={wrapLabels ? styles.barFit : { flex: 1 }} {...slide}>{tab}</View> : tab;
     })}
   </View></SafeAreaView>;
 }
@@ -1087,14 +1095,18 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   railTitle: { fontSize: 18, lineHeight: 31, fontFamily: face.bold, color: palette.ink, flexShrink: 1 },
   railItem: { alignItems: 'center', gap: space[3], minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.sm },
   railText: { flex: 1, fontSize: 15, lineHeight: 26, fontFamily: face.medium },
-  railCount: { minWidth: 22, minHeight: 22, borderRadius: radius.sm, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
-  railCountText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold },
+  railCount: { minWidth: 22, minHeight: 22, borderRadius: radius.pill, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
+  railCountText: { color: palette.onFill, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
   bar: { backgroundColor: palette.card, borderTopWidth: 1, borderTopColor: palette.line, width: '100%' },
   barRow: { maxWidth: sizes.contentMax, width: '100%', alignSelf: 'center', paddingHorizontal: space[2], paddingBottom: space[1] },
-  barItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56, paddingTop: space[2], gap: 0 },
+  barItem: { alignItems: 'center', justifyContent: 'center', minHeight: sizes.row, paddingTop: space[2], gap: 0 },
+  barFit: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', paddingHorizontal: space[1] },
+  barFitInner: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   barMark: { position: 'absolute', top: 0, width: 40, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: palette.forest },
   barPill: { width: 54, height: 28, alignItems: 'center', justifyContent: 'center' },
+  barIcons: { minWidth: sizes.touchMin, minHeight: 28, alignItems: 'center', justifyContent: 'center', gap: space[1] },
   barText: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, textAlign: 'center' },
-  barBadge: { position: 'absolute', top: -2, minWidth: 18, minHeight: 18, borderRadius: 9, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
-  barBadgeText: { color: palette.onFill, fontSize: 12, fontFamily: face.semibold },
+  barOverlay: { position: 'absolute', top: -2 },
+  barBadge: { minWidth: 20, minHeight: 20, borderRadius: radius.pill, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
+  barBadgeText: { color: palette.onFill, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
 }));

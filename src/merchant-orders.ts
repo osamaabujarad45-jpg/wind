@@ -26,7 +26,7 @@ export const filterOrders = <T extends Pick<Order, 'status' | 'shop'>>(orders: r
 
 // ---- the offline copy: ids, the bucket, the line count, goods and (only while ready) the pickup code. No customer, address or note. ----
 export type MerchantRow = { id: number; bucket: Exclude<MerchantBucket, 'done'>; lines: number; goodsAgorot: number; pickupCode: string | null };
-export type MerchantSnapshot = { schemaVersion: 1; actorId: number; merchantId: number; savedAt: number; orders: MerchantRow[] };
+export type MerchantSnapshot = { schemaVersion: 1; actorId: number; merchantId: number; savedAt: number; expiresAt?: number; orders: MerchantRow[] };
 const active: MerchantRow['bucket'][] = ['new', 'preparing', 'ready'];
 export const MERCHANT_SNAPSHOT_ROWS = 8;
 
@@ -45,7 +45,9 @@ export function merchantSnapshot(actorId: number, merchantId: number, orders: re
 export function readMerchantSnapshot(input: unknown, now: number, maxAge: number, actorId: number, merchantId: number): MerchantSnapshot | null {
   const s = input as MerchantSnapshot | null;
   if (!s || s.schemaVersion !== 1 || s.actorId !== actorId || s.merchantId !== merchantId || !Number.isSafeInteger(s.savedAt)
-    || s.savedAt > now + 5_000 || now - s.savedAt >= maxAge || !Array.isArray(s.orders) || s.orders.length > MERCHANT_SNAPSHOT_ROWS) return null;
+    || s.savedAt > now + 5_000 || now - s.savedAt >= maxAge
+    || (s.expiresAt !== undefined && (!Number.isSafeInteger(s.expiresAt) || s.expiresAt <= s.savedAt || s.expiresAt - s.savedAt > 24 * 60 * 60_000 || s.expiresAt <= now))
+    || !Array.isArray(s.orders) || s.orders.length > MERCHANT_SNAPSHOT_ROWS) return null;
   const rows: MerchantRow[] = [];
   for (const row of s.orders) {
     if (!row || !Number.isSafeInteger(row.id) || row.id < 1 || !active.includes(row.bucket) || !Number.isSafeInteger(row.lines) || row.lines < 0
@@ -53,5 +55,5 @@ export function readMerchantSnapshot(input: unknown, now: number, maxAge: number
       || (row.pickupCode !== null && (typeof row.pickupCode !== 'string' || !/^\d{4}$/.test(row.pickupCode)))) return null;
     rows.push({ id: row.id, bucket: row.bucket, lines: row.lines, goodsAgorot: row.goodsAgorot, pickupCode: row.bucket === 'ready' ? row.pickupCode : null });
   }
-  return { schemaVersion: 1, actorId, merchantId, savedAt: s.savedAt, orders: rows };
+  return { schemaVersion: 1, actorId, merchantId, savedAt: s.savedAt, ...(s.expiresAt !== undefined && { expiresAt: s.expiresAt }), orders: rows };
 }

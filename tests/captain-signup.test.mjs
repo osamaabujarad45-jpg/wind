@@ -58,7 +58,7 @@ const keys = [
   'captainCarTitle', 'captainSmallTruck', 'captainMakeModel', 'captainMakeHint', 'captainColour', 'captainColourHint', 'captainYear',
   'captainSeatsLabel', 'captainSharedTitle', 'captainSharedSub', 'captainCarVisibleNote', 'captainNextPapers', 'captainCarIncomplete',
   'captainPapersTitle', 'captainPapersBody', 'captainPaperLicence', 'captainPaperLicenceSub',
-  'captainPaperRegistration', 'captainPaperRegistrationSub', 
+  'captainPaperRegistration', 'captainPaperRegistrationSub',
   'captainPaperInsurance', 'captainInsuranceNotNeeded', 'captainLater',
   'captainPaperAdd', 'captainPaperAdded', 'captainPaperRetake', 'captainPapersPrivacy',
   'captainAddMoreToContinue', 'captainSubmitForReview', 'captainReviewTitle', 'captainReviewBody', 'captainBackToProfiles',

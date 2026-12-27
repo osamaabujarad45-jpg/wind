@@ -347,6 +347,13 @@ test('answers are small enough for slow data, and a restart does not freeze the 
   });
   const plain = await raw(''), packed = await raw('Accept-Encoding: gzip\r\n');
   assert.ok(!/content-encoding/i.test(plain.toString('latin1')), 'a client that cannot unpack gets plain JSON');
+  for (const encoding of ['gzip;q=0', 'br, gzip; q=0.000, *;q=1', 'other-gzip']) {
+    const refused = await raw('Accept-Encoding: ' + encoding + '\r\n');
+    assert.doesNotMatch(refused.toString('latin1'), /Content-Encoding:/i, encoding);
+  }
+  assert.match(plain.toString('latin1'), /Vary: Accept-Encoding\r\n/i);
+  const mixed = await raw('Accept-Encoding: br, GZip; q=0.8\r\n');
+  assert.match(mixed.toString('latin1'), /Content-Encoding: gzip\r\n/i);
   assert.match(packed.toString('latin1'), /Content-Encoding: gzip\r\n/);
   assert.ok(packed.length < plain.length / 3, `${packed.length} of ${plain.length} bytes`);
   assert.ok(kit.server.keepAliveTimeout > 120_000, "longer than a reverse proxy's two idle minutes, or a write meets a closing connection");

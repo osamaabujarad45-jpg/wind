@@ -15,7 +15,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const noop = async () => {};
 class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
-function session({ marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {} }) {
+function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {} }) {
   const slots = [], timers = new Map(), values = new Map(), listeners = new Map(), calls = [];
   if (token) values.set('token', token);
   let cursor = 0, effects = [], revision = 0, modeRevision, credential = null, actor = null, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
@@ -80,7 +80,7 @@ function session({ marketId = 'ps', marketsPromise, methodsPromise, failKey, fai
       apiSessionSigningOut: () => false, setApiSessionSigningOut() {},
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; }, serverOffset: () => 0 },
     './api-signals': { subscribeModeChanged: () => () => {} },
-    './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; }, savedOfflineSummary: async () => summary },
+    './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; return next && reconcileRecovery?.(); }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },
     './chat-outbox': chatOutbox,
     './shop-cart': {
@@ -818,5 +818,34 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   assert.equal(h.cartScopes.at(-1), null, 'cross-tab StorageEvent sign-out resets shop cart scope');
   await h.render().signOut();
   assert.deepEqual(h.clearedCartUsers, [], 'cross-tab StorageEvent cleared signedInUser so Tab 2 does not clear Tab 1 cart');
+  h.close();
+}
+{
+  const captain = { ...account(1), user: { id: 1, role: 'driver', status: 'active' }, accountProfile: { mode: 'captain', revision: 1 } };
+  const next = { ...account(2), accountProfile: { mode: 'personal', revision: 1 } };
+  const h = session({ accounts: { 'saved-token': captain } });
+  h.render(); await settle(); assert.equal(h.render().me, captain);
+  const held = gate(); h.pauseTracking(held);
+  const replacing = h.render().signIn({ ...next, token: 'new-token' }); await held.entered;
+  assert.equal(h.credential(), 'new-token');
+  assert.equal(h.render().me, null, 'a new credential must not expose the outgoing captain while the native tracker stops');
+  assert.equal(h.cartScopes.at(-1), null, 'the previous cart actor is detached during cleanup');
+  held.resolve(); await replacing;
+  assert.equal(h.render().me.user.id, 2);
+  h.close();
+}
+
+{
+  const accounts = {}, cached = { actorId: 17, role: 'driver', savedAt: Date.now(), orders: [{ id: 31 }] };
+  const held = gate(), h = session({ accounts, summary: cached, failure: new ApiError('network'), reconcileRecovery: async () => { held.started(); await held.promise; } });
+  h.render(); await settle();
+  await h.render().refresh(); assert.equal(h.render().offlineSummary, cached); assert.equal(h.render().recoveryGate, null);
+  accounts['saved-token'] = { ...account(17), accountProfile: { mode: 'shop', revision: 2 } };
+  const retry = h.render().refresh(true); await held.entered;
+  assert.equal(h.render().me, null);
+  assert.equal(h.render().recoveryGate, 'checking', 'newly confirmed scope masks the already-visible former captain row while disk reconciles');
+  held.resolve(); await retry;
+  assert.equal(h.render().recoveryGate, null); assert.equal(h.render().offlineSummary, null);
+  assert.equal(h.render().me.accountProfile.mode, 'shop');
   h.close();
 }

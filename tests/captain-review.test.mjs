@@ -46,6 +46,45 @@ try {
   const refusal = decline(fixed.captainApproval, 'The plate does not match the car');
   const answers = await Promise.all([1, 2].map(() => call(`/admin/users/${applicant.id}/decline`, admin, refusal)));
   assert.deepEqual(answers, [{ ok: true }, { ok: true }], 'the same refusal twice is one refusal');
+  const changed = { expect: 409, error: 'user_changed' };
+  const refuse = (who, body, options) => call(`/admin/users/${who.id}/decline`, admin, body, options);
+  await refuse(applicant, { ...refusal, reason: 'Different reason for the same car' }, changed);
+  await refuse(applicant, { ...refusal, expectedRevision: refusal.expectedRevision - 1 }, changed);
+
+  // A lost answer still replays after a different applicant's decision. The app omits expectedState.
+  const other = await wind.register('0599350006', 'Synthetic Other Applicant');
+  const otherApplication = async plate => {
+    await call('/captain/application', other, { vehicle: 'car', plate });
+    const { applicationId, revision } = (await review(other.id)).captainApproval;
+    return { expectedApplicationId: applicationId, expectedRevision: revision, reason: 'Please check your registration' };
+  };
+  const previous = await otherApplication('4-4444-44');
+  await refuse(other, previous);
+  assert.deepEqual(await refuse(applicant, refusal), { ok: true });
+  await refuse(other, refusal, changed);
+  const events = () => db.all("SELECT id, detail FROM security_events WHERE action = 'CAPTAIN_APPLICATION_DECLINED' ORDER BY id");
+  const logged = await events();
+  assert.equal(logged.length, 2, 'one audit event per refusal');
+  for (const row of logged) assert.ok(!row.detail.includes(refusal.reason) && !row.detail.includes(previous.reason));
+
+  // Same revision and same reason, but a new application. The earlier decision cannot delete it or replay once it is decided.
+  const newer = await otherApplication('5-5555-55');
+  assert.equal(newer.expectedRevision, previous.expectedRevision);
+  assert.notEqual(newer.expectedApplicationId, previous.expectedApplicationId);
+  await refuse(other, previous, changed);
+  assert.equal((await review(other.id)).captainApproval.applicationId, newer.expectedApplicationId);
+  await refuse(other, newer);
+  await refuse(other, previous, changed);
+  assert.deepEqual(await refuse(other, newer), { ok: true });
+
+  // An older server recorded only the target and application. Its acknowledgement still belongs to the original reviewer.
+  const legacy = JSON.stringify({ targetId: applicant.id, applicationId: refusal.expectedApplicationId });
+  await db.run('UPDATE security_events SET detail = ?, actor_id = ? WHERE id = ?', legacy, other.id, logged[0].id);
+  await refuse(applicant, refusal, changed);
+  await db.run('UPDATE security_events SET actor_id = ? WHERE id = ?', admin.id, logged[0].id);
+  assert.deepEqual(await refuse(applicant, refusal), { ok: true });
+  assert.equal((await events()).length, 3);
+  assert.deepEqual((await call('/support/thread', other)).messages.map(m => m.body), [previous.reason, newer.reason]);
   const inbox = await call('/support/thread', applicant);
   assert.deepEqual(inbox.messages.map(m => [m.fromStaff, m.body]), [[false, 'How long does it take?'], [true, 'The plate does not match the car']]);
   assert.equal((await call('/admin/support', admin))[0].waiting, true, 'their own question still waits for an answer');
@@ -55,6 +94,7 @@ try {
 
   // 4. They apply again and are approved; riders and support then see the car the captain described.
   await apply('2-2222-22');
+  await refuse(applicant, refusal, changed);
   await call(`/admin/users/${applicant.id}/approve`, admin, decision((await review(applicant.id)).captainApproval));
   const captain = await wind.login(applicant.phone);
   captain.revision = (await call('/session/captain/availability', captain, { online: true, expectedRevision: captain.revision })).accountProfile.revision;

@@ -1,6 +1,6 @@
 // A captain's application from sending it to its decision: what the applicant wrote about the car, the admin's refusal with its
 // reason, and a new application after one. Approval stays in main.ts beside the other account writes.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { CaptainCar, Vehicle } from '../../src/model.ts';
 
@@ -106,21 +106,29 @@ export function registerCaptainReviewRoutes(route: Register, { db, fail, text, n
     const id = Number(params[0]);
     const reason = text(body.reason, 500);
     if (reason.length < 5) fail(400, 'reason_required');
+    const { expectedApplicationId: applicationId, expectedRevision: revision } = body;
+    if (typeof applicationId !== 'string' || !applicationId || !Number.isSafeInteger(revision) || revision < 0
+        || (body.expectedState !== undefined && body.expectedState !== 'under_review')) fail(409, 'user_changed');
+    // The audit outlives the account. Keep the words in support and bind the digest to this application.
+    const reasonHash = createHash('sha256').update(JSON.stringify([applicationId, reason])).digest('hex');
+    const detail = JSON.stringify({ targetId: id, applicationId, revision, reasonHash });
     return tx(async () => {
-      const profile = await db.one(`SELECT p.state, p.revision, p.application_id FROM captain_profiles p JOIN users u ON u.id = p.user_id
-        WHERE p.user_id = ? AND u.role = 'customer' AND u.status = 'active'`, id);
-      if (!profile) {
-        // The same decision sent again after a lost reply finds the application already gone.
-        const last = await db.one('SELECT actor_id, detail FROM security_events WHERE action = ? ORDER BY id DESC LIMIT 1', DECLINED);
-        const saved = last && Number(last.actor_id) === user.id ? JSON.parse(String(last.detail)) : null;
-        if (saved && saved.targetId === id && saved.applicationId === body.expectedApplicationId) return { ok: true };
+      const target = await db.one(`SELECT id FROM users WHERE id = ? AND role = 'customer' AND status = 'active'${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id);
+      if (!target) fail(409, 'user_changed');
+      const removed = await db.run(`DELETE FROM captain_profiles WHERE user_id = ? AND state = 'under_review'
+        AND application_id = ? AND revision = ?`, id, applicationId, revision);
+      if (!removed.changes) {
+        // A correction, approval or new application wins over a stale decision. Only replay the applicant's latest refusal.
+        if (await db.one('SELECT 1 FROM captain_profiles WHERE user_id = ?', id)) fail(409, 'user_changed');
+        const last = await db.one(`SELECT actor_id, action, detail FROM security_events
+          WHERE (action = ? AND detail LIKE ?) OR (action = ? AND actor_id = ?) ORDER BY id DESC LIMIT 1`,
+          DECLINED, `{"targetId":${id},%`, SUBMITTED, id);
+        // Earlier versions recorded only these two fields. Match that exact format, never a partial new record.
+        const legacy = JSON.stringify({ targetId: id, applicationId });
+        if (last?.action === DECLINED && Number(last.actor_id) === user.id && (last.detail === detail || last.detail === legacy)) return { ok: true };
         fail(409, 'user_changed');
       }
-      if (profile!.state !== 'under_review' || profile!.application_id !== body.expectedApplicationId || Number(profile!.revision) !== body.expectedRevision)
-        fail(409, 'user_changed');
-      await db.run('DELETE FROM captain_profiles WHERE user_id = ?', id); // the person can apply again at once
-      await db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, ?, ?, ?)', user.id, DECLINED,
-        JSON.stringify({ targetId: id, applicationId: profile!.application_id }), Date.now());
+      await db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, ?, ?, ?)', user.id, DECLINED, detail, Date.now());
       await writeToPerson(id, user.id, reason);
       return { ok: true };
     });

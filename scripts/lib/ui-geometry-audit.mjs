@@ -23,16 +23,17 @@ export async function checkInstallIcons(page) {
     if (!response.ok) throw new Error(`Install manifest returned ${response.status}`);
     const manifest = await response.json();
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
-    return Promise.all([...manifest.icons, { src: apple.href, sizes: apple.sizes.value }].map(async icon => {
+    return Promise.all([...manifest.icons, { src: apple.href, sizes: apple.sizes.value, purpose: 'apple' }].map(async icon => {
       const img = new Image();
       img.src = new URL(icon.src, response.url).href;
       await img.decode();
       const size = `${img.naturalWidth}x${img.naturalHeight}`;
       if (icon.sizes !== size) throw new Error(`Incorrect install icon size: ${icon.src} (${size})`);
-      return size;
+      return { url: img.src, kind: `${icon.purpose ?? 'any'} ${size}` };
     }));
   });
-  assert.deepEqual(icons.sort(), ['180x180', '192x192', '512x512']);
+  assert.deepEqual(icons.map(icon => icon.kind).sort(), ['any 192x192', 'any 512x512', 'apple 180x180', 'maskable 512x512']);
+  assert.equal(new Set(icons.map(icon => icon.url)).size, 4, 'Maskable artwork must have its own URL');
 }
 
 /**

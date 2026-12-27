@@ -26,23 +26,24 @@ export function MediaPhoto({ photo, style, label }: { photo: string; style?: Sty
     {...(Platform.OS === 'web' && { loading: 'lazy' })} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }, style]} />;
 }
 
-/** What it costs and takes to have a shop here: three figures in one line, the same three places on every shop. */
+/** Keep each shop fact together. At large text a long price can take its own line below the label. */
 export function ShopFacts({ shop }: { shop: Pick<Merchant, 'prepMinutes' | 'deliveryFeeAgorot' | 'minOrderAgorot'> }) {
   const { palette } = useTheme();
   const { c, money, row } = useCopy();
-  const stacked = useTextScale() > wrapAbove; // large text: one figure a line, its name beside it
+  const stacked = useTextScale() > wrapAbove;
   const facts = [
     { name: c.shopFactPrep, figure: fill(c.minutesShort, { m: shop.prepMinutes }), spoken: fill(c.shopPrepTime, { n: shop.prepMinutes }) },
     { name: c.shopFactDelivery, figure: money(shop.deliveryFeeAgorot / 100), spoken: fill(c.shopDeliveryFee, { r: money(shop.deliveryFeeAgorot / 100) }) },
     { name: c.shopFactMinimum, figure: money(shop.minOrderAgorot / 100), spoken: fill(c.shopMinimum, { r: money(shop.minOrderAgorot / 100) }) },
   ];
-  return <View style={{ flexDirection: stacked ? 'column' : row }}>
+  // Text zoom can leave the browser scale unchanged. Measure the words before deciding how many facts fit.
+  return <View style={stacked ? undefined : { flexDirection: row, flexWrap: 'wrap', rowGap: space[2] }}>
     {facts.map((fact, i) => <View key={fact.name} accessible accessibilityLabel={aloud(fact.spoken)}
-      style={stacked ? { flexDirection: row, justifyContent: 'space-between', gap: space[3] }
-        : [{ flex: 1, paddingHorizontal: space[3] }, i > 0 && (row === 'row' ? { borderLeftWidth: 1, borderLeftColor: palette.line } : { borderRightWidth: 1, borderRightColor: palette.line }),
+      style={stacked ? { flexDirection: row, flexWrap: 'wrap', alignItems: 'baseline', columnGap: space[3] }
+        : [{ flexGrow: 1, flexShrink: 0, flexBasis: 'auto', maxWidth: '100%', paddingHorizontal: space[3] }, i > 0 && (row === 'row' ? { borderLeftWidth: 1, borderLeftColor: palette.line } : { borderRightWidth: 1, borderRightColor: palette.line }),
           i === 0 && (row === 'row' ? { paddingLeft: 0 } : { paddingRight: 0 })]}>
-      <Txt variant="micro" style={stacked ? { flexShrink: 1 } : undefined}>{fact.name}</Txt>
-      <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{fact.figure}</Txt>
+      <Txt variant="micro">{fact.name}</Txt>
+      <Txt variant="title" style={[{ fontVariant: ['tabular-nums'] }, stacked && { flexGrow: 1, maxWidth: '100%', textAlign: row === 'row' ? 'right' : 'left' }]}>{fact.figure}</Txt>
     </View>)}
   </View>;
 }

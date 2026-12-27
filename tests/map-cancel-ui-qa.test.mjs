@@ -13,10 +13,23 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 
 // 1. MapSheet PEEK_MAX, Math.min headerLimit, and topClearance expanded cap
 {
+  const GRIP = 48; // COMPONENTS.md §4: the physical grip owns 48dp, not the old 28dp rail.
+  assert.equal(sheet.grip.area, GRIP);
+  assert.equal(sheet.grip.touch, GRIP);
   assert.equal(sheet.peekMax, 0.45, 'sheet.peekMax token matches MAP.md §1 (45%)');
 
   const hooks = [];
   let cursor = 0;
+  const layoutEffects = [], passiveEffects = [];
+  function schedule(queue, fn, deps) {
+    const slot = cursor++;
+    const previous = hooks[slot];
+    if (!previous || !deps || !previous.deps || deps.length !== previous.deps.length ||
+        deps.some((value, index) => !Object.is(value, previous.deps[index]))) {
+      queue.push(() => { previous?.cleanup?.(); hooks[slot] = { deps, cleanup: fn() }; });
+    }
+  }
+  const flush = queue => { while (queue.length) queue.shift()(); };
   const dims = { width: 390, height: 844 };
   const copy = { sheetCollapse: 'Collapse', sheetExpand: 'Expand' };
   const element = (type, props, key) => ({ type, key, props: { ...props, children: props?.children } });
@@ -25,7 +38,12 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
     react: {
       useState(init) { const i = cursor++; hooks[i] ??= { v: typeof init === 'function' ? init() : init }; return [hooks[i].v, n => { hooks[i].v = typeof n === 'function' ? n(hooks[i].v) : n; }]; },
       useRef(init) { const i = cursor++; hooks[i] ??= { current: init }; return hooks[i]; },
-      useEffect(fn, deps) { const i = cursor++; const prev = hooks[i]; if (!prev || !deps || deps.some((d, k) => !Object.is(d, prev.deps[k]))) { prev?.cleanup?.(); hooks[i] = { deps, cleanup: fn() }; } },
+      useEffect(fn, deps) { schedule(passiveEffects, fn, deps); },
+      useLayoutEffect(fn, deps) { schedule(layoutEffects, fn, deps); },
+      useSyncExternalStore(subscribe, getSnapshot) {
+        schedule(layoutEffects, () => subscribe(() => {}), [subscribe]);
+        return getSnapshot();
+      },
       useMemo: fn => fn(),
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
@@ -51,9 +69,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const { MapSheet } = mod.exports;
   const childrenOf = n => (Array.isArray(n?.props?.children) ? n.props.children : [n?.props?.children]).flat(Infinity).filter(x => x && typeof x === 'object');
   const find = (n, pred) => pred(n) ? n : childrenOf(n).reduce((acc, ch) => acc ?? find(ch, pred), null);
-  const render = props => { cursor = 0; return MapSheet(props); };
+  const render = props => { cursor = 0; const tree = MapSheet(props); flush(layoutEffects); flush(passiveEffects); return tree; };
 
-  // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 28 - 180 = 171px)
+  // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 48 - 180 = 151px)
   const props = { header: 'hdr', footer: 'ftr', children: 'body', open: false, scrollHeader: true, topClearance: 76, onOpenChange() {}, onPeek() {} };
   let tree = render(props);
   const room = find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end');
@@ -61,14 +79,14 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const headerWrap = childrenOf(childrenOf(sheetView)[0])[1];
   const footerWrap = childrenOf(room)[1];
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
   tree = render(props);
   const headerScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const closedMaxH = flatten(headerScroll.props.style).maxHeight;
-  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - 28 - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
-  assert.ok(28 + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
-  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - 28, 'footer container caps at the peek budget minus the grip');
+  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - GRIP - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
+  assert.ok(GRIP + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
+  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - GRIP, 'footer container caps at the peek budget minus the grip');
 
   // Extreme: 320x568 at 200% text with a tall footer (200px). The closed header must yield below any floor rather than
   // push the closed sheet past the 45% budget and crush the map strip (15 Dec review: strip fell to 16-27%).
@@ -80,10 +98,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const extremeScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const extremeMax = flatten(extremeScroll.props.style).maxHeight;
   assert.ok(extremeMax < 64, 'closed header yields below the old 64dp floor when the footer exceeds the budget');
-  assert.ok(28 + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
+  assert.ok(GRIP + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
 
   // Landscape side sheet (915x412, footer 160px): full-height side column keeps header readable instead of collapsing to 0-6px.
@@ -98,7 +116,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.equal(flatten(find(tree, n => n.type === 'Animated.View').props.style).right, 0, 'landscape LTR side-sheet stays pinned to right:0');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
-  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 171 } } });
+  headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 180 } } });
 
   // Expanded sheet with topClearance = 76 on 844px screen: expanded height must stay <= 844 - 76 = 768 (never overlapping topBar)
@@ -127,10 +145,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   emptyFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
   emptyTree = render({ ...props, header: null, open: false });
   const yAfterFooter = flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value;
-  assert.equal(yAfterFooter, (844 - 76) - (28 + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
+  assert.equal(yAfterFooter, (844 - 76) - (GRIP + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
   // Now async active orders arrive in header (148px): onLayout snaps y immediately before the next commit/paint.
   emptyHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
-  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (28 + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
+  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (GRIP + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
 
   // Same-pass sibling onLayouts (room -> header -> footer without an intermediate render) must keep both fresh heights.
   hooks.length = 0;
@@ -143,7 +161,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   passRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   passHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
   passFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
-  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (28 + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
+  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (GRIP + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
 
   // Peek-only sheet (expandable=false, e.g. PlaceSheet): shrinking header and footer must keep y === 0 both synchronously and after re-render.
   hooks.length = 0;

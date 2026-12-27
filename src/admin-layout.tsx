@@ -1,15 +1,16 @@
 import { Children, useContext, useState, type ReactNode } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, type LayoutChangeEvent, type LayoutRectangle, type StyleProp, type ViewStyle } from 'react-native';
 import { radius, sizes, space } from './theme';
 import { useTheme } from './theme-context';
+import { useTextScale } from './use-text-scale';
 import { focusRing, isKeyboardFocus, Press, Rail, Row, Txt, webNoOutline, WideContext } from './ui';
 import { aloud } from './model';
 
 /** Use desktop columns only when there is room for the text as well as the controls. */
 export function useAdminColumns() {
   const wide = useContext(WideContext);
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   return wide && fontScale <= 1.25;
 }
 

@@ -15,7 +15,7 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
 import {
-  Appear, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, Txt, useCopy, type IconName,
+  Appear, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, touchTarget, Txt, useCopy, type IconName,
 } from './ui';
 import { themeChoices, themedStyles, useTheme } from './theme-context';
 import { face, journeyState, lineOf, radius, sizes, space } from './theme';
@@ -604,13 +604,13 @@ export function HelpLinks({ help = true, privacy = true, support = true }: { hel
   const styles = useStyles();
   const { c, language, openLink } = useCopy();
   return <Row gap={16} style={{ justifyContent: 'center', flexWrap: 'wrap', marginTop: 6 }}>
-    {help && <Press accessibilityRole="link" accessibilityLabel={c.help} style={styles.helpLinkTarget} onPress={() => router.push('/help')}>
+    {help && <Press accessibilityRole="link" accessibilityLabel={c.help} containerStyle={touchTarget} onPress={() => router.push('/help')}>
       <Txt variant="caption" style={styles.link}>{c.help}</Txt>
     </Press>}
-    {support && SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} style={styles.helpLinkTarget} onPress={() => openLink(SUPPORT_URL!)}>
+    {support && SUPPORT_URL && <Press accessibilityRole="link" accessibilityLabel={c.support} containerStyle={touchTarget} onPress={() => openLink(SUPPORT_URL!)}>
       <Txt variant="caption" style={styles.link}>{c.support}</Txt>
     </Press>}
-    {privacy && <Press accessibilityRole="link" accessibilityLabel={c.privacy} style={styles.helpLinkTarget} onPress={() => openLink(privacyUrl(language))}>
+    {privacy && <Press accessibilityRole="link" accessibilityLabel={c.privacy} containerStyle={touchTarget} onPress={() => openLink(privacyUrl(language))}>
       <Txt variant="caption" style={styles.link}>{c.privacy}</Txt>
     </Press>}
   </Row>;
@@ -757,7 +757,6 @@ export function AccountScreen() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  helpLinkTarget: { minHeight: 44, justifyContent: 'center' },
   link: { color: palette.forest, fontFamily: face.semibold, textDecorationLine: 'underline', paddingVertical: 8 },
   stop: { alignItems: 'stretch', gap: 10, minHeight: 48 },
   rail: { width: 16, alignItems: 'center', paddingTop: 6 },

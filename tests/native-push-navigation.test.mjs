@@ -190,7 +190,7 @@ try {
   }
   const layout = readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8');
   assert.match(layout, /const rootKey = useRootNavigationState\(\)\?\.key/);
-  assert.match(layout, /const canOpenNotification = ready && !offline && !locationCleanupRequired && !mustUpdate && !!rootKey/);
+  assert.match(layout, /const canOpenNotification = ready && !offline && !locationCleanupRequired && !recoveryGate && !mustUpdate && !!rootKey/);
   assert.match(layout, /syncNativePushNavigation\(canOpenNotification, me\)/, 'the root flushes only when the signed-in navigator is ready');
   console.log('Native notification navigation waits for an authorized session and opens each valid tap once');
 } finally {

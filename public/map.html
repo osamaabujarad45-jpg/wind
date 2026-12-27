@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CKS9627T2ZKRBApAuIKQch/hbgjnptqakc1yrM59/ps='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-3cagjrEBOY0YWEctlA/m7j1FwSzbxl4yfZjvy+k24tw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -55,11 +55,19 @@
     background: #fff; color: #0D1730; border-radius: 12px; box-shadow: 0 3px 10px rgba(13,23,48,.16);
     font: 600 13px/1.7 system-ui, sans-serif; text-align: center;
   }
-  #map.placing-pin { --credits-gutters: 120px; }
-  #map.placing-pin .maplibregl-ctrl-attrib-inner { max-height: max(44px, calc((100% - var(--inset-top) - var(--inset-bottom)) / 2 - 58px)); }
+  /* The pin rises above the centre of the usable map. Keep the scrollable credits below its tip. */
+  #map.placing-pin { --credits-gutters: 144px; }
+  #map.placing-pin .maplibregl-ctrl-attrib-inner {
+    top: calc((100% + var(--inset-top) - var(--inset-bottom)) / 2 + 8px);
+    max-height: max(44px, calc((100% - var(--inset-top) - var(--inset-bottom)) / 2 - 16px));
+  }
+  /* Both pin pickers move the tool strip to the left on short landscape screens in either language. */
+  @media (max-height: 519px) and (orientation: landscape) {
+    #map.placing-pin.rail-right .maplibregl-ctrl-bottom-right { left: auto; right: var(--inset-right); }
+  }
   @media (max-height: 519px) and (min-width: 480px) {
     #map.placing-pin .maplibregl-ctrl-attrib-inner {
-      left: auto; right: calc(var(--inset-right) + 52px);
+      top: calc(var(--inset-top) + 12px); left: auto; right: calc(var(--inset-right) + 52px);
       width: calc((100% - var(--inset-left) - var(--inset-right)) / 2 - 80px);
       max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 52px));
     }
@@ -123,6 +131,7 @@ let config;
 try { config = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { send({ type: 'failed' }); throw new Error('bad config'); }
 if (!config || typeof config !== 'object') { send({ type: 'failed' }); throw new Error('bad config'); }
 document.documentElement.lang = config.language === 'ar' ? 'ar' : 'en';
+document.documentElement.dir = config.language === 'ar' ? 'rtl' : 'ltr';
 const defaultColors = { forest: '#143FC4', olive: '#17703F', clay: '#FFC72C', blue: '#0A5F9E' };
 const incomingColors = config.colors && typeof config.colors === 'object' && !Array.isArray(config.colors) ? config.colors : {};
 const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback]) => [key,
@@ -291,7 +300,7 @@ map.on('styleimagemissing', event => {
   map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) });
 });
 map.touchZoomRotate.disableRotation();
-const credits = mapEl.querySelector('.maplibregl-ctrl-attrib');
+let credits = mapEl.querySelector('.maplibregl-ctrl-attrib');
 const reportCredits = () => {
   const open = !!credits?.classList.contains('maplibregl-compact-show');
   if (credits && credits.open !== open) credits.open = open;
@@ -301,10 +310,18 @@ function closeCredits() {
   credits?.classList.remove('maplibregl-compact-show');
   reportCredits();
 }
-if (credits) {
+let creditsWired = false;
+const wireCredits = () => {
+  credits ??= mapEl.querySelector('.maplibregl-ctrl-attrib');
+  if (!credits || creditsWired) return;
+  credits.querySelector('.maplibregl-ctrl-attrib-inner')?.setAttribute('dir', 'ltr');
+  closeCredits();
   credits.querySelector('summary')?.addEventListener('click', event => event.preventDefault());
   new MutationObserver(reportCredits).observe(credits, { attributes: true, attributeFilter: ['class'] });
-}
+  creditsWired = true;
+};
+wireCredits();
+map.once('load', wireCredits);
 const canvasLabel = () => map.getCanvas().setAttribute('aria-label', !pinning() ? (config.language === 'ar' ? 'الخريطة' : 'Map')
   : config.language === 'ar' ? 'الخريطة. حرّكها أو اضغط على مكان لوضع الدبوس.' : 'Map. Move it or tap a place to position the pin.');
 canvasLabel();
@@ -313,13 +330,32 @@ window.windState = state;
 let webglLost = false;
 map.on('webglcontextlost', () => { webglLost = true; fail(); });
 let mapLoaded = false, baseTileLoaded = false, announcedReady = false;
+// Test-host signal: this view finished a render with its tile requests settled. A successful
+// but featureless vector tile is valid; this is not proof of pixels or physical presentation.
+let tileFrame = null;
 window.windTileFailed = false;
-const nextTiles = () => { window.windBaseTile = false; window.windTileFailed = false; newView = true; };
+Object.defineProperty(window, 'windBaseTile', { get() {
+  if (!tileFrame || failed || webglLost || window.windTileFailed) return false;
+  const container = map.getContainer(), canvas = map.getCanvas();
+  return container.clientWidth === tileFrame.width && container.clientHeight === tileFrame.height &&
+    canvas.width === tileFrame.backWidth && canvas.height === tileFrame.backHeight;
+} });
+const nextTiles = () => { tileFrame = null; window.windTileFailed = false; newView = true; };
 map.on('movestart', nextTiles);
+// Each intermediate cached camera pose needs a new draw. Unlike a new generation,
+// a further move must not clear an unresolved tile failure or restart its retry.
+map.on('move', () => { tileFrame = null; });
 map.on('resize', nextTiles);
+map.on('sourcedataloading', e => { if (e.source?.type === 'vector' && e.coord) tileFrame = null; });
+map.on('render', () => {
+  if (tileFrame || failed || !baseTileLoaded || webglLost || window.windTileFailed || lost.size || !map.areTilesLoaded()) return;
+  const c = map.getCanvas(), box = map.getContainer();
+  if (box.clientWidth > 0 && box.clientHeight > 0 && c.width > 0 && c.height > 0 &&
+      c.clientWidth === box.clientWidth && c.clientHeight === box.clientHeight)
+    tileFrame = { width: box.clientWidth, height: box.clientHeight, backWidth: c.width, backHeight: c.height };
+});
 map.on('idle', () => {
-  if (baseTileLoaded && map.areTilesLoaded()) window.windBaseTile = true;
-  if (lost.size && newView) retryTiles(); // asks for those still in view and forgets the rest
+  if (lost.size && newView) { retryTiles(); map.triggerRepaint(); } // refresh only in-view losses; witness the resulting draw
   else if (lost.size) window.windTileFailed = true;
   else if (!retryTimer) retryWait = 2000; // every tile drew
   newView = false;
@@ -327,19 +363,26 @@ map.on('idle', () => {
 // MapLibre never asks again for a tile that failed: on a weak connection its square stays blank. Ask until it draws.
 const lost = new Map();
 let retryTimer = 0, retryWait = 2000, newView = false;
-const tileKey = c => `${c.z}/${c.x}/${c.y}`;
+const tileKey = (s, c) => `${s || 'openmaptiles'}:${c.z}/${c.x}/${c.y}`;
 const retryTiles = () => {
   clearTimeout(retryTimer); retryTimer = 0;
-  const tiles = [...lost.values()];
+  if (!lost.size || failed) return;
+  const bySource = new Map();
+  for (const { sourceId, tile } of lost.values()) {
+    const list = bySource.get(sourceId) ?? [];
+    list.push(tile);
+    bySource.set(sourceId, list);
+  }
   lost.clear();
-  if (tiles.length && !failed) map.refreshTiles('openmaptiles', tiles);
+  for (const [sourceId, tiles] of bySource) map.refreshTiles(sourceId, tiles);
 };
 map.on('error', e => {
   if (e.sourceId === 'wind-aerial') { window.windAerialError?.(); return; }
   const c = e.tile?.tileID?.canonical;
   if (!c) return;
-  window.windTileFailed = true;
-  lost.set(tileKey(c), { z: c.z, x: c.x, y: c.y });
+  tileFrame = null; window.windTileFailed = true;
+  const sourceId = e.sourceId || 'openmaptiles';
+  lost.set(tileKey(sourceId, c), { sourceId, tile: { z: c.z, x: c.x, y: c.y } });
   if (!retryTimer) { retryTimer = setTimeout(retryTiles, retryWait); retryWait = Math.min(retryWait * 2, 30000); }
 });
 addEventListener('online', () => { retryWait = 2000; retryTiles(); });
@@ -354,8 +397,8 @@ map.on('sourcedata', e => {
   if (e.sourceId === 'wind-aerial') { if (e.tile?.state === 'loaded') window.windAerialLoaded?.(); return; }
   if (e.source?.type !== 'vector' || !e.coord) return;
   if (e.tile?.state === 'loaded') {
-    baseTileLoaded = window.windBaseTile = true;
-    lost.delete(tileKey(e.coord.canonical));
+    baseTileLoaded = true; tileFrame = null; // loading this tile is not painting every pending tile
+    lost.delete(tileKey(e.sourceId, e.coord.canonical));
     if (!lost.size) window.windTileFailed = false;
     announceReady();
   }
@@ -694,7 +737,6 @@ const placeStop = (existing, point, color, square) => {
 function drawStops() {
   startMarker = placeStop(startMarker, state.pickup, M.ring, false);
   endMarker = placeStop(endMarker, state.dropoff, M.ring, true);
-  layLabels();
   const guards = [state.pickup, state.dropoff].filter(validPoint), guardKey = guards.map(p => `${p.latitude},${p.longitude}`).join('|');
   if (guardKey !== drawnGuard) {
     drawnGuard = guardKey;
@@ -714,21 +756,54 @@ function drawStops() {
     el.replaceChildren(...(eta ? [Object.assign(document.createElement('b'), { textContent: eta, dir: 'auto' })] : []), ...(name ? [name] : []));
     if (eta && name) landmarkWidths.observe(name);
   }
+  layLabels();
 }
 // Names sit outside the road between the stops (north above, south below) and slide sideways to stay whole on the screen.
 function layLabels() {
   const other = state.driver && state.focus ? state.driver : null;
+  const rows = [];
   for (const [stop, point, far] of [[startMarker, state.pickup, other ?? state.dropoff], [endMarker, state.dropoff, other ?? state.pickup]]) {
     const el = stop?.getElement?.(), label = el?.querySelector?.('.stop-label');
     if (!label || !validPoint(point)) continue;
-    el.classList?.toggle('below', validPoint(far) && point.latitude < far.latitude);
-    if (typeof map.project !== 'function' || !label.style?.setProperty) continue;
-    const { x, y } = map.project([point.longitude, point.latitude]), half = (label.offsetWidth || 0) / 2;
-    // A name level with the page's own buttons starts beside them, never under them.
-    const railBottom = mapEl.clientHeight - state.insets.bottom - 12, railTop = railBottom - (rail?.offsetHeight || 0), under = el.classList?.contains('below');
-    const beside = railTop < railBottom && y + (under ? 46 : -14) > railTop && y + (under ? 14 : -76) < railBottom ? 60 : 0;
-    const low = (state.insets.left ?? 0) + 8 + half + (config.language === 'ar' ? beside : 0), high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half - (config.language === 'ar' ? 0 : beside);
-    label.style.setProperty('--nudge', `${x < -20 || x > mapEl.clientWidth + 20 || low > high ? 0 : Math.round(Math.max(low, Math.min(high, x)) - x)}px`);
+    if (label.hidden || typeof map.project !== 'function' || !label.style?.setProperty) continue;
+    const { x, y } = map.project([point.longitude, point.latitude]), half = label.offsetWidth / 2;
+    const height = label.offsetHeight, end = stop === endMarker;
+    // Offsets from the centre of the 22px marker to the label edge (see .stop-label).
+    const aboveTop = y - (end ? 44 : 16) - height, belowTop = y + (end ? 7 : 16);
+    const fits = top => top >= state.insets.top + 4 && top + height <= mapEl.clientHeight - state.insets.bottom - 4;
+    const options = [];
+    const prefersBelow = validPoint(far) && point.latitude < far.latitude;
+    for (const under of [prefersBelow, !prefersBelow]) {
+      const top = under ? belowTop : aboveTop;
+      if (!fits(top) || !half || !height) continue;
+      // A name level with the page's own buttons starts beside them, never under them.
+      const railBottom = mapEl.clientHeight - state.insets.bottom - 12, railTop = railBottom - (rail?.offsetHeight || 0);
+      const beside = railTop < railBottom && top + height > railTop && top < railBottom ? 60 : 0;
+      const low = (state.insets.left ?? 0) + 8 + half + (config.language === 'ar' ? beside : 0), high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half - (config.language === 'ar' ? 0 : beside);
+      // No usable slot beside the rail, or an off-strip marker: do not accept
+      // an unclamped label that would overlap controls or the native sheet.
+      if (low > high || x < (state.insets.left ?? 0) - 20 || x > mapEl.clientWidth - (state.insets.right ?? 0) + 20) continue;
+      const nudge = Math.max(low - x, Math.min(high - x, Math.round(Math.max(low, Math.min(high, x)) - x)));
+      options.push({ under, nudge, top, bottom: top + height, left: x + nudge - half, right: x + nudge + half });
+    }
+    rows.push({ stop, el, label, options, chosen: options[0] });
+  }
+  if (rows.length === 2 && rows.every(row => row.chosen)) {
+    // Nearby stops may require the same side, especially with large type. Try both sides
+    // of each before hiding a name; when only one fits, preserve the live ETA.
+    const [first, second] = state.eta && !(state.driver && state.focus === 'pickup') ? [rows[1], rows[0]] : rows;
+    const clear = (a, b) => a.right + 4 <= b.left || b.right + 4 <= a.left || a.bottom + 4 <= b.top || b.bottom + 4 <= a.top;
+    second.chosen = undefined;
+    for (const a of first.options) {
+      const b = second.options.find(b => clear(a, b));
+      if (b) { first.chosen = a; second.chosen = b; break; }
+    }
+  }
+  for (const { el, label, chosen } of rows) {
+    label.style.visibility = chosen ? '' : 'hidden';
+    if (!chosen) continue;
+    el.classList?.toggle('below', chosen.under);
+    label.style.setProperty('--nudge', `${chosen.nudge}px`);
   }
 }
 map.on('move', () => { if (state.mode === 'route') layLabels(); });

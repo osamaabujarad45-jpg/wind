@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -34,7 +34,7 @@ export default function RootLayout() {
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
     <ThemedStatusBar />
-    <CrashGuard><DriverWorkProvider><Routes /><ProfileDock /></DriverWorkProvider></CrashGuard>
+    <CrashGuard><DriverWorkProvider><Routes /></DriverWorkProvider></CrashGuard>
     <IntroOverlay />
   </ThemeProvider></SessionProvider>;
 }
@@ -85,14 +85,14 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
 
 function Routes() {
   const { palette } = useTheme();
-  const { ready, offline, locationCleanupRequired, offlineSummary, me, onboarded, refresh, language } = useSession();
+  const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, onboarded, refresh, language } = useSession();
   useEffect(() => {
     if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [language]);
   const { c, openLink } = useCopy();
   const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
   const rootKey = useRootNavigationState()?.key;
-  const canOpenNotification = ready && !offline && !locationCleanupRequired && !mustUpdate && !!rootKey;
+  const canOpenNotification = ready && !offline && !locationCleanupRequired && !recoveryGate && !mustUpdate && !!rootKey;
   useEffect(() => {
     syncNativePushNavigation(canOpenNotification, me);
     return () => syncNativePushNavigation(false, null);
@@ -107,22 +107,28 @@ function Routes() {
       </View>} />
   </View>;
   if (!ready) return null;
+  if (recoveryGate) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
+    <View accessibilityLiveRegion="polite">
+      <Empty icon={recoveryGate === 'blocked' ? 'alert-circle-outline' : 'sync-outline'} title={recoveryGate === 'blocked' ? c.err_offline_scope_not_saved : c.loadingState}
+        action={recoveryGate === 'blocked' ? <Button title={c.retry} onPress={refresh} /> : undefined} />
+    </View>
+  </ScrollView>;
   if (locationCleanupRequired) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
     <Empty icon="location-outline" title={c.profileLocationCleanup} action={<Button title={c.retry} onPress={refresh} />} />
   </View>;
-  const summary = !me || (offlineSummary && me.user.status === 'active' && me.user.id === offlineSummary.actorId && me.user.role === offlineSummary.role)
+  const summary = !me || (offlineSummary && me.user.status === 'active' && me.accountProfile?.mode !== 'shop' && me.user.id === offlineSummary.actorId && me.user.role === offlineSummary.role)
     ? offlineSummary : null;
-  if (offline) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
+  if (offline) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
     <Empty icon="cloud-offline-outline" title={c.offline} body={c.offlineDesc} action={<Button title={c.retry} onPress={refresh} />} />
     {!!summary?.orders.length && <OfflineOrders summary={summary} />}
-  </View>;
+  </ScrollView>;
   const role = me?.user.role;
   const profile = me?.accountProfile;
   // Each role only has its own screens; landing on another role's route redirects to the first allowed one.
   // FLOWS D7: Android shares one page under Home, Book and a live order. The Metro wrapper replacement lets empty map
   // space pass through; iOS and web keep their per-screen maps and opaque ground.
   const onMap = mapHostSupported() ? { contentStyle: { backgroundColor: 'transparent', pointerEvents: 'box-none' as const } } : undefined;
-  return <NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+  return <><NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
     <Stack.Protected guard={!me && !onboarded}>
       <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
     </Stack.Protected>
@@ -166,7 +172,11 @@ function Routes() {
     <Stack.Screen name="tour" options={{ animation: 'fade' }} />
     {/* A shared trip link opens for anyone, signed in or not. */}
     <Stack.Screen name="track/[token]" />
-  </Stack></MapHostProvider></NavigationThemed>;
+  </Stack></MapHostProvider></NavigationThemed>
+    {/* The dock is a modal, not part of any screen. Keep it inside the same gate as navigation,
+        and never carry one person's pending switch into another person's session. */}
+    {!signingOut && me?.user.status === 'active' && <ProfileDock key={me.user.id} />}
+  </>;
 }
 
 // The navigators paint their own ground (tab scenes, transitions) from the navigation theme: without it a Night screen showed

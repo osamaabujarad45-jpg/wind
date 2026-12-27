@@ -86,7 +86,8 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\btouch:\s*(\d+)/)?.[1]);
   assert.ok((sheet.includes('const GRIP = sheet.grip.area') ? gripArea : Number(sheet.match(/const GRIP = (\d+)/)?.[1])) >= 48, 'the grip has a real 48dp target');
   assert.match(sheet, /onStartShouldSetResponder=\{\(\) => expandable && !open\}/, 'and what the header covers of it opens the sheet as well');
-  assert.match(sheet, /gripArea: \{ height: sheet\.grip\.touch, marginBottom: GRIP - sheet\.grip\.touch/);
+  assert.match(sheet, /gripArea: \{ height: GRIP, minHeight: sheet\.grip\.touch/);
+  assert.doesNotMatch(sheet, /gripArea: \{[^}]*marginBottom/);
   assert.match(sheet, /accessibilityState=\{\{ expanded: open \}\} aria-expanded=\{open\} style=\{styles\.gripArea\}/);
   const admin = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.url), 'utf8');
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
