@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-27.
+Last updated 2026-12-28.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -34,12 +34,12 @@ This file is the durable coordination record for the Wind 4 to Wind 5 quality pa
 
 ## Current holds and evidence limits
 
-**HOLD.** [Five-wave evidence](../../tasks/evidence.md#wind-5-five-wave-checkpoint) and the `bb78db1e` active-journey / Night-surface / OPPO app-study update supersede the 00:56 UTC baseline below. Active branch HEAD is `bb78db1e` on `codex/wind5-quality-1226` (PR #382 draft, **HOLD**), independently reviewed **`APPROVED`** by Gemini Helium (`stbzu` Pro) and cloud-verified on Node `v24.12.0` (`256/256` real-user UI, `36/36` tile controls, `8/8` AR/EN active-journey replay on 1,249-pt corridor geometry, `16/16` glare-free Night shots, `4/4` web-font parity, `6/6` parcel lifecycle). Keep the settled-render signal separate from physical pixel coverage.
+**HOLD.** Active branch HEAD is `211a15e0` (`1.1.22`, `CLIENT_BUILD = 10122`, clean-lockfile `native-runtime.json` hash `c00c66fc322a0493d2056467b6c5bd94766a619a80a333650961834ef422bd8d`) on `codex/wind5-quality-1226` (PR #382 draft, **HOLD**; 4/4 CI checks passed on prior `3d1eb38f` `1.1.21`, not yet run on `211a15e0`). See the [28 December checkpoint](../../tasks/evidence.md#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026). Historical [Five-wave evidence](../../tasks/evidence.md#wind-5-five-wave-checkpoint) and `bb78db1e` (`1.1.21`) remain recorded for their revisions. Keep the settled-render signal separate from physical pixel coverage.
 
 - **Wind 5 -> Wind 6 progression & 10/10 scorecard:** Recorded in [tasks/plan.md](../../tasks/plan.md#wind-5-to-wind-6-roadmap-hands-on-app-study-1010-scorecard-and-big-picture-blueprint) and [tasks/todo.md](../../tasks/todo.md#wind-5-to-wind-6-non-stop-execution-queue--27-december-2026) (`W5-S1` complete on physical OPPO `CPH2127`; `W5-S2..S3` hands-on deep app study precedes final Wind 5 scoring; Wind 6 shared rides, store admin, personalization, fair ratings and maps v6 stay strictly gated until Wind 5 hits its goals and closes `RG-04`..`RG-09`).
-- **RG-04** Verify first visible frames on hardware, close reproduced `check-scenarios.mjs` map-download recovery & `check-customer-location.mjs` locator drift, and run the physical OPPO active-journey field trip.
+- **RG-04** Verify first visible frames on hardware, verify `V7`/`V8` on device, and run the physical OPPO active-journey field trip (Chromium `check-scenarios.mjs`, `check-customer-location.mjs`, `check-a11y.mjs` `272/272`, and `258/258` + `32/32` paints passed on prior `1.1.21` commits; rerun on final `1.1.22` candidate).
 - **RG-06A/B** Retain the storage-refusal and commit-boundary results. Finish the physical mid-write cut proof, PG 16/18 parity on final HEAD, and integrated backup/restore/rollback drills with dual independent reviews before sign-off.
-- **RG-07** The OPPO has `1.1.20` code `80` (`firstInstallTime` preserved). The public download is code `79`. Build signed `1.1.21` (`vc81+`) + 4 QA APKs on the owner-approved Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (returning it to stopped state afterward), verify manifest/signer/digest, and complete native `D01–D15` + `--native-audit` + TalkBack 200%.
+- **RG-07** The OPPO has `1.1.20` code `80` (`firstInstallTime` preserved). The public download is code `79`. Build signed `1.1.22` (`vc81+`) + 4 QA APKs from the committed candidate on the owner-approved Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (returning it to stopped state afterward), verify manifest/signer/digest, and complete native `D01–D15` + `--native-audit` + TalkBack 200%.
 - **RG-08A/B and RG-09** Resolve owner inputs (`P0 A`, `P0 F`, `P0 G`, staging target), prove real staging delivery and a controlled field trip + counted-drawer reconcile, and keep PR #382 on HOLD until separate required reviewer routes, CI, device, and deployment gates are satisfied.
 
 ## Accepted patch references

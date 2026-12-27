@@ -809,6 +809,8 @@ QA build of 1.1.19 against a test server, through a relay that cut chosen replie
 
 ## Wind 5 unified branch consolidation & remote verification · 27 December 2026
 
+> **Historical checkpoint (`1.1.21`).** Kept as recorded. The current candidate is `1.1.22`; see the [28 December checkpoint](#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026).
+
 - **Branch & lineage:** `codex/wind5-quality-1226`, merged cleanly with Wind 4 `origin/master` (`184880a3`, incl. PRs #379 and #380) at `afa7d658`, with **2,035** files (`2,020` tracked at `afa7d658` + `15` new product/art/test files in the consolidation commit, superseding the incomplete 1,223-file `8e8cd332` archive and restoring all 30 OSRM, locality, pricing, Bicep, backup/restore, and operational scripts natively via Git).
 - **Integrated scopes:**
   - Wind 4→5 consolidation: canonical Wind 5 ("the sign": `#F3F5FA` ground, `#0D1730` ink, `#143FC4` cobalt, `#FFC72C` yellow, IBM Plex Sans Arabic `WindSans`) + Wind 4's pre-rendered 3D service models in Wind 5 colors (`assets/art/service/{bag,car,parcel}.webp`, `scripts/art/services.sh`), 48dp grip, `auth-hills`, welcome landscape polish, `map-provider-boundary` inset `ScrollView`, and `map-accessibility` two-label solver.
@@ -842,6 +844,8 @@ QA build of 1.1.19 against a test server, through a relay that cut chosen replie
 
 ## Wind 5 five-wave checkpoint
 
+> **Historical checkpoint (`1.1.21`).** Kept as recorded. The current candidate is `1.1.22`; see the [28 December checkpoint](#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026).
+
 27 December 2026. **HOLD** on draft [PR #382](https://github.com/osamaabujarad45-jpg/wind/pull/382). Reconcile the release tree and rerun changed gates before promotion.
 
 ### Verified baseline for the five waves
@@ -857,6 +861,8 @@ The integrated 17-file patch on `0284c1fea3019493a429da0c8fe746f2758cc400` becam
 - **Review.** Independent Codex Hub GPT 6.3 Astra reviewers approved the UI, readiness, phone QA and combined patches after the readiness and phone findings were resolved. This covers the feature changes only. Separate reviewer routes remain required for restricted release gates.
 
 ### Active-journey, Night glare & hands-on OPPO app study update (`bb78db1e`) · 27 December 2026
+
+> **Historical checkpoint (`1.1.21`, `bb78db1e`).** Kept as recorded. The current candidate is `1.1.22`; see the [28 December checkpoint](#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026).
 
 - **Committed & pushed:** `bb78db1ed3f4bedc02bcaa7c6651f3212907ccb9` on `codex/wind5-quality-1226` (PR #382 remains **HOLD**). Exact reviewed diff SHA-256: `6CF24DA16E84B6D169D57EBED1946F474491DAA68198CF028C6E635F0193C2BC` (21 files).
 - **Changes verified:**
@@ -952,8 +958,24 @@ Base `2f45c50a`, code head `4592ba8e`. PR #382 remains **HOLD**.
 
 ### OPPO walk of the 1.1.21 test app, in progress · 27 December 2026
 
+> **Historical checkpoint (`1.1.21`).** Kept as recorded. The current candidate is `1.1.22`; see the [28 December checkpoint](#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026).
+
 Debug-signed customer test app from `bbcd32b2`, APK SHA-256 `04afadbf28fdd069ca0cfa7f7b3b8bc5b2cd818c7183042dd7602e31df4bf37d`, on the OPPO CPH2127 (Android 12, Arabic) against an isolated test server. The published 1.1.20 on the phone was not touched. This is not the release-signed app.
 
 - **Works:** update from 1.1.18 with the sign-in kept, home, map tiles, destination list, pin, price, booking a ride, the road line, the cancel step, roads, orders, account, and reopening an active ride after a forced stop.
 - **Found:** a one-pixel strip of map shows on both sides of the bottom sheet, and a town can read "0.0 km" away. Not fixed yet.
 - **Not tested yet:** captain and admin apps, a ride with both phones' roles, sending, shop, background location, lost connection, TalkBack, and 200% text on the phone (the OPPO refuses that setting over the cable).
+
+## Wind 5 navigation-bar & 1.1.22 baseline checkpoint · 28 December 2026
+
+Release remains **HOLD**. This checkpoint closes no release gate.
+
+- **Baseline.** Base commit `3d1eb38f` on `codex/wind5-quality-1226`. Draft PR #382 passes its four CI checks (`validate`, `verify`, `persistence`, `image`) on that commit, which still carries `1.1.21`. The `1.1.22` candidate was built and checked as a change on top of it, then committed as `211a15e0`. The CI result above does not cover it. It sets `CLIENT_BUILD = 10122` and the clean-lockfile native-runtime hash `c00c66fc322a0493d2056467b6c5bd94766a619a80a333650961834ef422bd8d`.
+- **Android navigation bar.** The native plugin `plugins/with-navigation-buttons.js` now owns the bar's colours (with `src/theme-context.tsx`, `app.config.js` and `app.json`). Day and Night match on the physical OPPO `CPH2127` (Android 12, verified per session). API 24–25 is covered by source and compile checks only.
+- **Other fixes.** The map strip beside the bottom sheet, the "0.0 km" search distance (now hidden under `0.05 km`) and the captain's Night decision sheet.
+- **APK on the phone.** Signed QA driver app `ps.wind.app.testdriver` `1.1.22`, version code 1, SHA-256 `866d5519c51710a344df5bc159fdae4c84c83700684c50c3f34ffdd30ca8a849`. This is not the release-signed `vc81+` build that `RG-07` needs.
+  - **Runtime hash differs.** The local build record lists native-runtime hash `a66a492f64173638b4d00044d0315d58d9e32d93c08490d9a81ed707bc583428` for this APK, not the committed `c00c66fc…`. Rebuild from the committed candidate before using it as `RG-07` evidence.
+  - **Signer needs a recheck.** That record gives `fac61745dc0903786fb6f899b8332667591033b9c`, which is 41 characters and so not a complete digest. Earlier QA builds record `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c`, with the same start and end. Read the signer from the APK again.
+- **Checks.** In the remote Docker sandbox `sbx_001m7sknp49sr4g8bytx182r0z2` (Node `v24.12.0`, dependencies matching the lockfile): `design-check`, `design-tokens`, `native-runtime` (`1.1.22`), app and server typechecks, `expo lint`, and the focused suites `theme-context`, `captain-night-slice3` (12/12), `trip-search-race`, `booking-map-sheet`, `map-sheet-closed-web`, `design-budget`, `design-rtl-motion` and `type-face` passed. The full unit suite and screen gate are not recorded for `1.1.22`.
+- **Review.** Navigation bar: **APPROVED** by Codex Hub `gpt-6.3-astra` (`high`, `priority`). OPPO polish: **APPROVED** by Codex Hub `gpt-6.3-astra` (`medium`, `priority`). Clean-lockfile `native-runtime.json` hash (`c00c66fc…`): **APPROVED** by Ember 1.1 (`max`).
+- **Open gates.** `RG-04`, `RG-06A/B`, `RG-07`, `RG-08A/B` and `RG-09`.
