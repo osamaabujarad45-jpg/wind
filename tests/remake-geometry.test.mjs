@@ -167,7 +167,7 @@ test('reading requires visible text and a sampled stop on order maps, only text 
   assert.deepEqual(kinds([{...whole,text:'\uf101'}],[stop]),['MISSING_TEXT']);
   assert.deepEqual(kinds([whole],[stop],{expectedText:'Offline'}),['MISSING_TEXT','MISSING_STOP_LABEL']);
   assert.deepEqual(kinds([whole],[{...stop,text:'Pickup\nMarket'}],{expectedText:'Pickup'}),[]);
-  assert.deepEqual(kinds([whole],[{...stop,text:'PICKUP  street'}],{expectedText:'Pickup street'}),[]);
+  assert.deepEqual(kinds([{...whole,text:'Pickup street'}],[{...stop,text:'PICKUP  street'}],{expectedText:'Pickup street'}),[]);
   // Another stop in view cannot stand in for the expected one, which is off screen or was never measured.
   assert.deepEqual(kinds([whole],[stop],{expectedText:'Pickup'}),['MISSING_STOP_LABEL']);
   assert.deepEqual(kinds([whole],[stop,{...stop,text:'Pickup',points:0}],{expectedText:'Pickup'}),['MISSING_STOP_LABEL']);
