@@ -13,6 +13,7 @@ import {
   type CaptainPaperNumbers,
   type CarStepInput,
 } from '../captain-signup';
+import { latinDigits } from '../model';
 import { CaptainCarStep, CaptainPapersStep, CaptainSignupSteps, PaperNumberModal } from '../captain-signup-views';
 import { useSession } from '../session';
 import { useOnce } from '../use-once';
@@ -66,7 +67,8 @@ export default function CaptainApply() {
       setError('');
       try {
         const documents = Object.fromEntries(Object.entries(papers).map(([key, label]) => [key, { kind: 'reference', label }]));
-        const yearNum = /^\d{4}$/.test(car.year.trim()) ? Number(car.year.trim()) : undefined;
+        const yearText = latinDigits(car.year).trim();
+        const yearNum = /^\d{4}$/.test(yearText) ? Number(yearText) : undefined;
         await api('/captain/application', {
           vehicle: car.vehicle,
           plate: car.vehicle === 'bicycle' ? '' : car.plate.trim(),

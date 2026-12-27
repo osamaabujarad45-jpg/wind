@@ -1,6 +1,7 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useTextScale } from '../../use-text-scale';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
@@ -47,7 +48,7 @@ export default function Home() {
   const styles = useStyles();
   const { me } = useSession();
   const { c, row, rtl, language, err, openLink } = useCopy();
-  const { height, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions(), fontScale = useTextScale();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));

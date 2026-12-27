@@ -1,11 +1,10 @@
 // Wind 4 cash pricing views for shop delivery (Group 5): P-CartPrice, D-ShopFee, and P-DriverLowered.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, isolate, SHOP_DELIVERY_MIN_FARE, shopDeliveryBreakdown, shopDeliveryFeeChips, type Order } from './model';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
-import { MoneyLine } from './wind-kit';
+import { MoneyLine, SafetyRow } from './wind-kit';
 
 /** P-CartPrice disclosure, said with the other cash terms under the total: captain may lower delivery down to ₪7 floor, never up without asking. */
 export function ShopCartLowerNote({ deliveryFeeAgorot }: { deliveryFeeAgorot: number }) {
@@ -38,9 +37,9 @@ export function CaptainShopFeePanel({ order, chosenFee, commissionRate, disabled
             const on = fee === chosenFee;
             return <Press key={fee} accessibilityRole="radio" accessibilityLabel={aloud(`${c.shopDeliveryFeeLine} ${money(fee)}`)}
               accessibilityState={{ checked: on }} disabled={disabled}
-              style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}
+              style={[styles.chip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}
               onPress={() => onChooseFee(fee)}>
-              <Txt variant="label" style={[styles.num, on && { color: palette.card }]}>{money(fee)}</Txt>
+              <Txt variant="label" style={[styles.num, on && { color: palette.onFill }]}>{money(fee)}</Txt>
             </Press>;
           })}
         </Row>
@@ -55,14 +54,7 @@ export function CaptainShopFeePanel({ order, chosenFee, commissionRate, disabled
       <MoneyLine label={fill(c.shopFeeCommission, { pct: breakdown.pct })} value={`− ${money(breakdown.fee)}`} />
       <MoneyLine label={c.youEarn} value={money(breakdown.earn)} tone="olive" />
     </View>
-    <View style={styles.warnBox}>
-      <Row gap={8} style={{ alignItems: 'flex-start' }}>
-        <Ionicons name="warning-outline" size={18} color={palette.warn} style={{ marginTop: 2 }} />
-        <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>
-          {fill(c.shopFeeGoodsWarn, { goods: money(breakdown.goods) })}
-        </Txt>
-      </Row>
-    </View>
+    <SafetyRow tone="warn" icon="warning-outline">{fill(c.shopFeeGoodsWarn, { goods: money(breakdown.goods) })}</SafetyRow>
   </View>;
 }
 
@@ -103,6 +95,5 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   num: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   breakdown: { backgroundColor: palette.muted, borderRadius: 12, padding: 12, gap: 4 },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: palette.line, marginVertical: 4 },
-  warnBox: { backgroundColor: palette.warnPale, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12 },
   loweredCard: { marginBottom: 16, gap: 8 },
 }));

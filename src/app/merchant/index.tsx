@@ -133,8 +133,10 @@ export default function MerchantHome() {
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
     {inbox.data && <LightFilter label={c.merchantInbox} value={filter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
-    {!inbox.data ? (freshSaved && freshSaved.orders.length ? <SavedOrders rows={freshSaved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} /> : <SkeletonList rows={4} />)
-      : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
+    {!inbox.data ? (freshSaved && freshSaved.orders.length ? <SavedOrders rows={freshSaved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} error={inbox.error} /> : <SkeletonList rows={4} />)
+      : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} action={filter !== 'all'
+        ? <Button title={c.seeAll} variant="soft" onPress={() => setFilter('all')} />
+        : <Button title={c.merchantCatalogue} variant="soft" onPress={() => router.push('/merchant/catalogue')} />} />
       : shown.some(order => !fresh.includes(order)) && <Plate style={{ marginTop: space[1] }}>{shown.filter(order => !fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} />)}</Plate>}
     {!shopProfile && <>
       <Plate style={{ marginTop: space[4], marginBottom: space[5] }}>
@@ -238,6 +240,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     });
   }
   const centre = city(town);
+  const outsideTown = fill(c.err_shop_pin_outside_town, { town: centre[language] });
   return <Screen>
     <Header title={c.merchantApplyTitle} back />
     <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>
@@ -253,9 +256,9 @@ function Apply({ onDone }: { onDone: () => void }) {
     <ErrorText>{error}</ErrorText>
     {/* After every field: it declares the licence and expiry, which must be on screen when it is pressed. */}
     <Button title={c.merchantApply} loading={busy} disabled={!!reason} reason={reason || undefined} onPress={apply} />
-    {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} onConfirm={p => {
+    {picking && <PinSheet title={c.merchantPinSet} start={point ?? centre} onClose={() => setPicking(false)} pointIssue={p => servedCity(p) === town ? undefined : outsideTown} onConfirm={p => {
       setPicking(false);
-      if (servedCity(p) !== town) { setError(fill(c.err_shop_pin_outside_town, { town: city(town)[language] })); return; }
+      if (servedCity(p) !== town) { setError(outsideTown); return; }
       setPoint(p); setError('');
     }} />}
   </Screen>;

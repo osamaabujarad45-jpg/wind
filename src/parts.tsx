@@ -381,9 +381,9 @@ function InviteRow() {
     {open && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
       <Txt variant="caption">{fill(c.inviteBody, { r })}</Txt>
       <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <View accessible accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)}>
+        <View>
           <Txt variant="micro">{c.inviteCodeLabel}</Txt>
-          <Txt variant="title" selectable style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
+          <Txt variant="title" selectable accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)} style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
         </View>
         {canShare && <Button title={c.inviteShare} size="sm" icon="share-social-outline" variant="soft" onPress={share} />}
       </Row>
@@ -391,8 +391,8 @@ function InviteRow() {
       {data.joined > 0 && <Txt variant="caption" style={{ marginTop: 8 }}>{fill(c.inviteStats, { joined: data.joined, earned: data.earned })}</Txt>}
       {data.credits.length > 0 && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{c.inviteCredits}</Txt>
-        {data.credits.map(cr => <View key={cr.code} accessible accessibilityLabel={aloud(fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) }))}>
-          <Txt selectable>{fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt></View>)}
+        {data.credits.map(cr => <Txt key={cr.code} selectable accessibilityLabel={aloud(fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) }))}>
+          {fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt>)}
       </View>}
     </View>}
   </View>;
@@ -547,8 +547,8 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
     {!!message && <View accessibilityLiveRegion="polite"><Txt center variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, paddingBottom: 10 }}>{message}</Txt></View>}
   </View>;
   return <Appear style={{ padding: 16 }}>
-    <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry autoComplete="password" />
-    <Field label={c.newPassword} value={next} onChangeText={setNext} placeholder={c.passwordHint} secureTextEntry autoComplete="new-password" />
+    <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry revealable autoComplete="password" />
+    <Field label={c.newPassword} value={next} onChangeText={setNext} placeholder={c.passwordHint} secureTextEntry revealable autoComplete="new-password" />
     <ErrorText>{error}</ErrorText>
     <Row gap={8} style={{ alignItems: 'flex-start' }}>{/* a disabled Save carries its reason below; Cancel stays level with Save */}
       <View style={{ flex: 1 }}><Button title={c.save} variant={inline ? 'outline' : 'primary'} onPress={() => { void save(); }}
@@ -568,11 +568,11 @@ export function needsVerifyEmailNudge(me: Me | null | undefined, allowAdd = fals
   return offerAdd || offerVerify;
 }
 
-/** Text with ratings in it: the app's font has no star, so "★" is drawn as an icon in the line. Readers hear the text as written. */
+/** Text with ratings in it: the app's font has no star, so "★" is drawn as an icon in the line. Readers hear each one out of 5. */
 export function StarText({ children, variant = 'caption', style, numberOfLines }: { children: string; variant?: 'title' | 'label' | 'caption' | 'micro'; style?: TextStyle; numberOfLines?: number }) {
   const { palette } = useTheme();
   const parts = children.split('★');
-  return <Txt variant={variant} style={style} numberOfLines={numberOfLines} accessibilityLabel={aloud(children)}>
+  return <Txt variant={variant} style={style} numberOfLines={numberOfLines} accessibilityLabel={aloud(children.replace(/★\s*([\d.]+)(?: \/ 5)?/g, '$1 / 5'))}>
     {parts.flatMap((part, i) => i === 0 ? [part] : [<Ionicons key={i} name="star" size={variant === 'title' ? iconSize.sm : iconSize.xs} color={style?.color ?? palette.ink} />, part])}
   </Txt>;
 }
@@ -685,13 +685,14 @@ export function AccountScreen() {
       {user.role === 'admin' && <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c[user.role]}</Txt>}
     </View>
   </Row>;
+  const reauth = c.deleteReauth; // shown over the password, spoken on the button that waits for it
   const customer = profile?.mode !== 'shop' && user.role === 'customer';
   const sign = [styles.idSign, { backgroundColor: colors.sign }, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
   return <Screen>
     <Header title={c.account} />
     <View style={[styles.idPlate, shadow]}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
-        onPress={openProfiles} style={sign}>
+        onPress={openProfiles} focusColor={colors.onSign} style={sign}>
         {identity}
         <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>
           <Txt variant="label" style={{ flex: 1, color: colors.onSign }}>{isolate(mode)}</Txt>
@@ -743,9 +744,9 @@ export function AccountScreen() {
     <ListGroup bare>
       {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
         : <View style={{ padding: 16, gap: 8 }}>
-          <Txt>{c.deleteReauth}</Txt>
-          <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} maxLength={100} />
-          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
+          <Txt>{reauth}</Txt>
+          <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry revealable autoComplete="password" disabled={busy} maxLength={100} />
+          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy} hint={reauth}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />
           {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(true); }, c.deleteAccount, c.no)} />}

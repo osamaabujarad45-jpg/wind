@@ -97,7 +97,7 @@ export default function Orders() {
     {searchable && <Field label={c.search} icon="search-outline" value={query} onChangeText={setQuery} inputRef={searchInput} />}
     {(presetsKey && presetState.key === presetsKey && query.trim() && !presets.includes(query.trim()) ? <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start' }}><Button title={c.save} variant="ghost" size="sm" icon="bookmark-outline" onPress={savePreset} /></View> : null)}
     {searchable && presets.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
-      {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line, borderRadius: radius.md, paddingHorizontal: space[1] }}>
+      {presets.map(p => <Row key={p} gap={0} style={{ alignItems: 'center', backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[1] }}>
         <Press accessibilityRole="button" accessibilityLabel={p} onPress={() => setQuery(p)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: space[2] }}><Txt variant="label">{isolate(p)}</Txt></Press>
         <Press accessibilityRole="button" accessibilityLabel={`${c.cancel}: ${p}`} onPress={() => dropPreset(p)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close-outline" size={16} color={palette.faint} /></Press>
       </Row>)}

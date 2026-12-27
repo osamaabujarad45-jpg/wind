@@ -16,6 +16,7 @@ import {
   validCarYear,
 } from '../src/captain-signup.ts';
 import { copy } from '../src/copy.ts';
+import { tariffNumber } from '../src/model.ts';
 
 // 1. Pure Q-CaptainCar & Q-CaptainPapers logic tests
 assert.deepEqual(CAPTAIN_VEHICLE_ORDER, ['car', 'van', 'truck'], 'Q-CaptainCar offers Car, Van, Small truck');
@@ -33,6 +34,10 @@ assert.equal(validCarYear('2016', 2026), true);
 assert.equal(validCarYear('1979', 2026), false);
 assert.equal(validCarYear('2028', 2026), false);
 assert.equal(validCarYear('20a6', 2026), false);
+assert.equal(validCarYear('٢٠٢٠', 2026), true, 'a year typed in Arabic digits is a year');
+assert.equal(validCarYear('٢٠٢٨', 2026), false);
+assert.equal(tariffNumber('١٢٫٥'), 12.5, 'a commission typed in Arabic digits is read as written');
+assert.equal(carStepReady({ vehicle: 'car', make: 'Hyundai', colour: 'Grey', year: '٢٠٢٠', plate: '9-4410-91', seats: 4, sharedRides: true }, 2026), true);
 
 assert.equal(carStepReady({ vehicle: 'car', make: 'Hyundai Accent', colour: 'Grey', year: '2016', plate: '9-4410-91', seats: 4, sharedRides: true }, 2026), true);
 assert.equal(carStepReady({ vehicle: 'car', make: '', colour: 'Grey', year: '2016', plate: '9-4410-91', seats: 4, sharedRides: true }, 2026), false);

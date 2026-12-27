@@ -1,9 +1,10 @@
 // Wind 4 Captain sign-up views (Group 7): Q-CaptainCar and Q-CaptainPapers.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { aloud, ltr, type Vehicle } from './model';
+import { aloud, latinDigits, ltr, type Vehicle } from './model';
+import { useReducedMotion } from './motion';
 import {
   CAPTAIN_PAPERS_AT_SIGNUP,
   CAPTAIN_VEHICLE_ORDER,
@@ -86,7 +87,7 @@ export function CaptainCarStep({ value, onChange, onNext, busy, error }: {
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Field label={c.captainYear} value={value.year}
-          onChangeText={year => onChange({ ...value, year: year.replace(/\D/g, '').slice(0, 4) })}
+          onChangeText={year => onChange({ ...value, year: latinDigits(year).replace(/\D/g, '').slice(0, 4) })}
           placeholder="2016" keyboardType="number-pad" maxLength={4} disabled={busy} />
       </View>
     </Row>
@@ -198,12 +199,20 @@ export function PaperNumberModal({ docKey, docTitle, onDone, onClose }: {
   const night = palettes.night;
   const [text, setText] = useState('');
   const ready = text.trim().length >= 3;
+  const still = useReducedMotion();
+  const open = !!docKey;
   const close = () => { setText(''); onClose(); };
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !open) return;
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { setText(''); onClose(); } };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose, open]);
   if (!docKey) return null;
-  return <Modal visible transparent animationType="fade" onRequestClose={close}>
-    <View style={[styles.camBackdrop, { backgroundColor: night.paper }]}>
+  return <Modal visible transparent animationType={still ? 'none' : 'fade'} onRequestClose={close}>
+    <View accessibilityViewIsModal aria-modal style={[styles.camBackdrop, { backgroundColor: night.paper }]}>
       <Row gap={space[3]} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={close}
+        <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={close} focusColor={night.focus}
           style={[styles.camClose, { backgroundColor: night.muted }]}>
           <Ionicons name="close" size={20} color={night.ink} />
         </Press>
@@ -230,7 +239,7 @@ export function PaperNumberModal({ docKey, docTitle, onDone, onClose }: {
           style={[styles.nightInput, { backgroundColor: night.card, borderColor: night.field, color: night.ink, textAlign: rtl ? 'right' : 'left' }]}
         />
         <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraConfirmRef)}
-          disabled={!ready}
+          disabled={!ready} focusColor={night.focus}
           onPress={() => { onDone(docKey, text.trim()); close(); }}
           style={[styles.nightPrimaryBtn, { backgroundColor: ready ? night.forest : night.muted }]}>
           <Txt variant="title" style={{ color: ready ? night.onFill : night.secondary }}>{c.docCameraConfirmRef}</Txt>

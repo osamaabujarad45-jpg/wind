@@ -1103,10 +1103,10 @@ function OrderDetail({ me }: { me: Me | null }) {
           onPress={() => openProblemSheet('no_show')} />}
         {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <Plate style={styles.lone}><OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
           {/* SHIP-17: at the pickup check a damaged parcel is a refusal with its own sub-reason, so `damaged` is not offered there */}
-          <FilterChips items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
+          <FilterChips label={atPickup ? c.pickupProblem : c.reportProblem} items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
             .map(key => ({ key, label: atPickup ? c[`pickup_${key}` as keyof typeof c] : c[`reason_${key}` as keyof typeof c] }))} value={problem.reason}
             onChange={reason => setProblem(p => ({ ...p, reason: reason as typeof p.reason, detail: undefined }))} />
-          {problem.reason === pickupRefusal && <FilterChips items={pickupRefusalDetails.map(key => ({ key, label: c[`refusal_${key}`] }))} value={problem.detail as PickupRefusalDetail}
+          {problem.reason === pickupRefusal && <FilterChips label={c.refusalPick} items={pickupRefusalDetails.map(key => ({ key, label: c[`refusal_${key}`] }))} value={problem.detail as PickupRefusalDetail}
             onChange={detail => setProblem(p => ({ ...p, detail: detail as PickupRefusalDetail }))} />}
           <Field label={c.problemNote} value={problem.note} maxLength={200} disabled={!!busy} onChangeText={note => setProblem(p => ({ ...p, note }))} />
           <Button title={atPickup ? c.pickupProblem : c.reportProblem} variant="outline" icon="alert-circle-outline" loading={busy === 'problem'}
@@ -1356,7 +1356,7 @@ function Safety({ order, viewerId, driver, onChange, open, onClose }: {
     </View> : <>
       {report && <Txt variant="caption" style={{ marginBottom: 10 }}>{`${c.safetyResolved}: ${report.resolution ?? ''}`}</Txt>}
       <Txt variant="title" style={{ marginBottom: 8 }}>{c.safetyReport}</Txt>
-      <FilterChips items={kinds.map(key => ({ key, label: c[`safety_${key}`] }))} value={kind} onChange={setKind} />
+      <FilterChips label={c.safetyReport} items={kinds.map(key => ({ key, label: c[`safety_${key}`] }))} value={kind} onChange={setKind} />
       <Field label={c.problemNote} value={note} maxLength={300} multiline disabled={busy} onChangeText={setNote} />
       <Button title={c.safetySend} icon="alert-circle-outline" variant="outline" loading={busy} disabled={busy} reason={c.wait_busy}
         onPress={() => {
@@ -1448,11 +1448,11 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
     {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
       <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
       <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
-        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.ink }]}>
-        <Txt variant="label" style={{ color: messagesOnly ? palette.card : palette.forest }}>{c.chatMessagesOnly}</Txt>
+        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.forest }]}>
+        <Txt variant="label" style={{ color: messagesOnly ? palette.onFill : palette.forest }}>{c.chatMessagesOnly}</Txt>
       </Press>
     </Row>}
-    {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
+    {error && !data ? <Loading failed onRetry={reload} error={error} /> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
         {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}
@@ -1550,9 +1550,10 @@ function Detail({ label, value, strong }: { label: string; value: string; strong
   const { palette } = useTheme();
   const styles = useStyles();
   const { rtl } = useCopy();
-  return <Row style={styles.detail} gap={12}>
-    <Txt variant="caption">{label}</Txt>
-    <Txt variant={strong ? 'title' : 'body'} numberOfLines={3} style={{ flex: 1, color: palette.ink, textAlign: rtl ? 'left' : 'right' }}>{value}</Txt>
+  const stack = useTextScale() > wrapAbove; // at large text the value takes its own line under the label
+  return <Row style={[styles.detail, stack && { flexDirection: 'column', alignItems: 'stretch' }]} gap={stack ? 2 : 12}>
+    <Txt variant="caption" style={{ flexShrink: 1 }}>{label}</Txt>
+    <Txt variant={strong ? 'title' : 'body'} numberOfLines={stack ? undefined : 3} style={stack ? { color: palette.ink } : { flex: 1, color: palette.ink, textAlign: rtl ? 'left' : 'right' }}>{value}</Txt>
   </Row>;
 }
 
@@ -1645,7 +1646,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
 }));
 
 function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: number; fareCents: number; review: NonNullable<Order['pickupPayReview']>; onDone: () => unknown }) {
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
   const [km, setKm] = useState(review.drivenKm?.toFixed(2) ?? '');
   const [reason, setReason] = useState('');
@@ -1654,6 +1655,8 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
   const [failure, setFailure] = useState('');
   const distance = km.trim() ? typedNumber(km) : NaN;
   const canGrant = Number.isFinite(distance) && distance >= 0 && distance <= 200;
+  const grantPay = canGrant ? money(pickupPayCents(fareCents, distance, review.rate) / 100) : '';
+  const reasonShort = reason.trim().length < 5, target = `${ltr(orderCode(orderId))}${rtl ? '\u061F' : '?'}`;
   async function decide(granted: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -1680,12 +1683,14 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
     </> : <>
       {drivenKm != null && <Txt variant="caption">{c.pickupPayDistanceBasis}</Txt>}
       <Field label={c.pickupPayKm} value={km} onChangeText={setKm} keyboardType="decimal-pad" disabled={busy} />
-      {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: money(pickupPayCents(fareCents, distance, review.rate) / 100) })}</Txt>}
+      {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: grantPay })}</Txt>}
       <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={busy} />
       <ErrorText>{failure}</ErrorText>
       <Row gap={8} style={{ flexWrap: 'wrap' }}>
-        <Button title={c.pickupPayGrant} size="sm" disabled={busy || !canGrant || reason.trim().length < 5} onPress={() => void decide(true)} />
-        <Button title={c.pickupPayDeny} size="sm" variant="outline" disabled={busy || reason.trim().length < 5} onPress={() => void decide(false)} />
+        <Button title={c.pickupPayGrant} size="sm" disabled={busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm}
+          onPress={() => confirm(`${c.pickupPayGrant}: ${grantPay} · ${target}`, () => void decide(true), c.pickupPayGrant, c.cancel, false)} />
+        <Button title={c.pickupPayDeny} size="sm" variant="outline" disabled={busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
+          onPress={() => confirm(`${c.pickupPayDeny}: ${target}`, () => void decide(false), c.pickupPayDeny, c.cancel)} />
       </Row>
     </>}
   </Card>;
@@ -1693,7 +1698,7 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
 
 // DRV-17: a second admin decides whether the captain is cleared and the trip pay can be posted.
 function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; review: NonNullable<Order['blockReview']>; me: number; now: number; onDone: () => unknown }) {
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<'' | 'yes' | 'no'>('');
@@ -1711,13 +1716,17 @@ function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; rev
     <Txt variant="caption">{review.cleared ? fill(c.blockReviewCleared, { pay, paid: money((review.paidCents ?? 0) / 100) }) : c.blockReviewNotCleared}</Txt>
   </Card>;
   const self = review.blockedBy === me, noteOk = note.trim().length >= 5;
+  const noteNeeded = noteOk ? undefined : c.adminNoteNeeded; // shown once, under the note both answers wait for
+  const target = `${ltr(orderCode(order.id))}${rtl ? '\u061F' : '?'}`;
   return <Card tone={review.dueAt < now ? 'warn' : undefined}>
     <Txt variant="title">{c.blockReview}</Txt>
     <Txt variant="caption">{fill(c.blockReviewDue, { pay, due: time(review.dueAt) })}</Txt>
     {self ? <Txt variant="caption">{c.blockReviewSecondAdmin}</Txt> : <>
-      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
-      <Button title={c.blockReviewClear} size="sm" disabled={!noteOk || !!busy} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'yes'} onPress={() => decide(true)} />
-      <Button title={c.blockReviewKeep} size="sm" variant="outline" disabled={!noteOk || !!busy} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'no'} onPress={() => decide(false)} />
+      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} hint={noteNeeded} />
+      <Button title={c.blockReviewClear} size="sm" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'yes'}
+        onPress={() => confirm(`${c.blockReviewClear}: ${pay} · ${target}`, () => void decide(true), c.blockReviewClear, c.cancel, false)} />
+      <Button title={c.blockReviewKeep} size="sm" variant="outline" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'no'}
+        onPress={() => confirm(`${c.blockReviewKeep}: ${target}`, () => void decide(false), c.blockReviewKeep, c.cancel)} />
     </>}
     <ErrorText>{error}</ErrorText>
   </Card>;

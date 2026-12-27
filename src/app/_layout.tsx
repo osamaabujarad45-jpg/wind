@@ -104,6 +104,7 @@ function Routes() {
       : <View style={{ gap: 10, alignSelf: 'stretch' }}>
         {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => openLink(UPDATE_URL!)} />}
         {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => openLink(SUPPORT_URL!)} />}
+        {!UPDATE_URL && !SUPPORT_URL && <Button title={c.retry} variant="outline" onPress={refresh} />}
       </View>} />
   </View>;
   if (!ready) return null;

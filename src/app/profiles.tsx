@@ -177,7 +177,7 @@ export default function Profiles() {
             else if (!busy) { setPassword(''); setSigningOut(false); }
           }} />
         {signingOut && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
-          <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} onSubmitEditing={endOtherSessions} />
+          <Field label={c.password} value={password} onChangeText={setPassword} secureTextEntry revealable autoComplete="password" disabled={busy} onSubmitEditing={endOtherSessions} />
           {submitSignOut}
           <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => { setPassword(''); setSigningOut(false); }} />
         </View>}

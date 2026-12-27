@@ -41,14 +41,14 @@ function walletScreen(language = 'en') {
   let state = { data: undefined, error: undefined, reload };
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { View: 'View' },
+    'react-native': { View: 'View' }, 'expo-router': { router: { navigate() {} } },
     '../api': { useApi: path => { assert.equal(path, '/me/wallet'); return state; } },
     '../format-money': { formatMoney },
     '../model': { aloud, ltr },
     '../parts': { useFormat: () => ({ date: ms => `DATE(${ms})` }) },
     '../theme': { space: [0, 4, 8, 12, 16, 20, 24, 32, 48], radius: {} }, '../theme-context': { useTheme: () => ({ colors: {}, palette: {}, shadow: {} }) },
     '../ui': {
-      Card: 'Card', Empty: 'Empty', Header: 'Header', Loading: 'Loading', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
+      Button: 'Button', Card: 'Card', Empty: 'Empty', Header: 'Header', Loading: 'Loading', Screen: 'Screen', Section: 'Section', Txt: 'Txt',
       useCopy: () => ({
         c: copy[language], language, rtl: language === 'ar',
         row: language === 'ar' ? 'row-reverse' : 'row', align: language === 'ar' ? 'right' : 'left',

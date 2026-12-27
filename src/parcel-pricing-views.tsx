@@ -137,6 +137,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   card: { gap: 8 },
   chipsRow: { flexWrap: 'wrap' },
   areaChip: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },
-  areaChipOn: { backgroundColor: palette.ink, borderColor: palette.ink },
-  areaChipOnText: { color: palette.card },
+  areaChipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
+  areaChipOnText: { color: palette.onFill },
 }));

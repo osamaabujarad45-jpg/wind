@@ -84,8 +84,8 @@ try {
   const issued = await myOffer(f, ride.id, who.driver);
   assert.ok(issued, JSON.stringify({ presence: await f.call('/driver/presence', { token: who.driver.token }),
     rounds: await f.db.all('SELECT state,close_reason FROM dispatch_rounds WHERE order_id=?', ride.id) }));
-  // Read the clock prefix from copy: the UI pass reworded it, and a stale literal only matched stale bundles.
-  await page.getByText(c.dispatchOfferClock.split('{n}')[0]).waitFor({ timeout: 14_000 });
+  // Read the clock's label from copy: the UI pass reworded it, and a stale literal only matched stale bundles.
+  await page.getByText(c.dispatchOfferSettings, { exact: true }).waitFor({ timeout: 14_000 });
   assert.equal(await page.getByRole('button', { name: c.offerPrice, exact: true }).count(), 0, 'leased rides cannot solicit a competing price');
   await page.getByRole('button', { name: /^(Accept at|Accept job)/ }).first().click();
   await page.waitForURL(new RegExp(`/order/${ride.id}$`));

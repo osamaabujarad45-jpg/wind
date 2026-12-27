@@ -1,9 +1,9 @@
 // Receipt for a finished order (requirement U7): what was moved, where, by whom, what it cost, and how it was handed over.
-import { useState } from 'react';
-import { Platform, Share, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../api';
-import { city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
+import { aloud, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -11,6 +11,7 @@ import { ReceiptCashHeader, ReceiptRatingCard, ReceiptTipNote } from '../../ride
 import { qtyLabel, reorderShop } from '../../shop-ui';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
+import { useTextScale } from '../../use-text-scale';
 import { Appear, Badge, Button, ErrorText, fill, haptic, Header, Loading, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -22,7 +23,7 @@ export default function Receipt() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { me } = useSession();
   const { c, language, money, err, rtl } = useCopy();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useTextScale();
   const stacked = fontScale >= 1.6;
   const { time } = useFormat();
   const { data: order, error, reload } = useApi<Order>(`/orders/${id}`);
@@ -31,6 +32,9 @@ export default function Receipt() {
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingError, setRatingError] = useState('');
   const rateOnce = useOnce();
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
 
   // Signed out, or the session was revoked (a 401): a Retry only loops. Offer Sign in instead.
   if (!order || !me) {
@@ -103,6 +107,14 @@ export default function Receipt() {
     finally { setBusy(false); }
   }
 
+  // The button itself says the receipt was copied, for two seconds.
+  function showCopied() {
+    setCopied(true);
+    AccessibilityInfo.announceForAccessibility(aloud(c.postcodeCopied));
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+  }
+
   async function share() {
     const text = [`${c.brand} · ${c.receipt}`, ...lines.map(([k, v]) => `${k}: ${v}`), `${c.total}: ${money(cash)}`].join('\n')
       .replace(/[\u200e\u200f\u2066-\u2069]/g, ''); // direction marks are for the screen, not the shared text
@@ -112,7 +124,7 @@ export default function Receipt() {
         try { await nav.share({ title: `${c.brand} · ${c.receipt}`, text }); return; }
         catch (e) { if ((e as { name?: string } | null)?.name === 'AbortError') return; /* dismissed; any other failure falls back to copy or print */ }
       }
-      try { if (nav?.clipboard?.writeText) { await nav.clipboard.writeText(text); haptic.success(); return; } } catch { /* fallback to print */ }
+      try { if (nav?.clipboard?.writeText) { await nav.clipboard.writeText(text); haptic.success(); showCopied(); return; } } catch { /* fallback to print */ }
       try { if (typeof window !== 'undefined' && typeof window.print === 'function') window.print(); } catch { /* unsupported */ }
       return;
     }
@@ -159,7 +171,7 @@ export default function Receipt() {
     {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" loading={busy} disabled={busy}
       onPress={() => next.again?.kind === 'shop' ? void orderShopAgain() : next.again && router.push(next.again.href)} />}
     <ErrorText>{actionError}</ErrorText>
-    <Button title={c.shareReceipt} icon="share-outline" variant="soft" onPress={share} />
+    <View accessibilityLiveRegion="polite"><Button title={copied ? c.postcodeCopied : c.shareReceipt} icon={copied ? 'checkmark' : 'share-outline'} variant="soft" onPress={share} /></View>
     {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}
     {next.report && <Button title={c.reportIssue} icon="flag-outline" variant="ghost" onPress={() => router.push(next.report!)} />}
   </Screen>;

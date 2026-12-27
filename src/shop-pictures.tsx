@@ -2,7 +2,7 @@
 // is one, drawn goods of its kind stand in for it, so no shop and no item is ever a blank row.
 import { useTextScale } from './use-text-scale';
 import { useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import { API_URL } from './api';
 import { Art, type ArtName } from './art';
 import { aloud, isolate, ltr, type Merchant, type MerchantItem } from './model';
@@ -115,11 +115,12 @@ export function KindRail({ kinds, value, onChange, label }: { kinds: readonly Sh
 export function KindGrid({ value, onChange, label }: { value: string; onChange: (kind: ShopKind) => void; label: string }) {
   const { colors, palette } = useTheme();
   const { language, row, rtl } = useCopy();
+  const large = useTextScale() > wrapAbove, wide = useWindowDimensions().width < 360 || large; // two a row, so a name is never cut
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)} style={[styles.grid, { flexDirection: row }]}>
     {shopKinds.map(kind => {
       const on = kind.key === value, title = language === 'ar' ? kind.nameAr : kind.nameEn;
-      return <Press key={kind.key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={title} onPress={() => onChange(kind)} containerStyle={styles.cell}
-        style={[styles.tile, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.line }]}>
+      return <Press key={kind.key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={title} onPress={() => onChange(kind)} containerStyle={[styles.cell, wide && { width: '50%' }]}
+        style={[styles.tile, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.field }]}>
         <Art name={kind.art} size={58} rtl={rtl} />
         <Txt variant={on ? 'label' : 'caption'} center numberOfLines={2} style={{ color: palette.ink }}>{isolate(title)}</Txt>
       </Press>;
@@ -130,7 +131,7 @@ function KindTile({ art, title, on, onPress }: { art: ArtName; title: string; on
   const { colors, palette } = useTheme();
   const { rtl } = useCopy();
   return <Pressable accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={aloud(title)} onPress={onPress}
-    style={({ pressed }) => [styles.kind, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.line }, pressed && { opacity: 0.7 }]}>
+    style={({ pressed }) => [styles.kind, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.field }, pressed && { opacity: 0.7 }]}>
     <Art name={art} size={44} rtl={rtl} />
     <Txt variant="micro" numberOfLines={2} style={{ textAlign: 'center', color: on ? colors.onActionSoft : palette.ink }}>{isolate(title)}</Txt>
   </Pressable>;

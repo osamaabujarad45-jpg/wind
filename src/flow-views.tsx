@@ -1,10 +1,11 @@
 // Wind 4 flow views (Group 6): D-Problem, D-NoShow, O-Cancel, and D-Call.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
+import { useReducedMotion } from './motion';
 import { palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
@@ -114,8 +115,8 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
               return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
                 accessibilityState={{ checked: on }} disabled={busy}
                 onPress={() => setCancelReason(key)}
-                style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
-                <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
+                style={[styles.chip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}>
+                <Txt variant="label" style={on ? { color: palette.onFill } : undefined}>{label}</Txt>
               </Press>;
             })}
           </View>
@@ -160,9 +161,7 @@ export function NoShowDecisionCard({ riderName, waitedSeconds, callsTried, messa
       <MoneyLine label={c.noShowMessagesSent} value={String(messagesSent)} />
       <MoneyLine label={fill(c.noShowPays, { name: party })} value={money(0)} strong divider />
     </View>
-    <View style={styles.noteBox}>
-      <Txt variant="caption" style={{ color: palette.ink }}>{fill(c.noShowCashRule, { name: party })}</Txt>
-    </View>
+    <SafetyRow tone="muted" icon="information-circle-outline">{fill(c.noShowCashRule, { name: party })}</SafetyRow>
     <Button title={fill(c.noShowLeave, { name: party })} loading={busy} disabled={busy} onPress={onLeave} />
     <Button title={c.noShowWaitMore} variant="outline" disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onWaitMore} />
   </Card>;
@@ -201,14 +200,12 @@ export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
         return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
           accessibilityState={{ checked: on }} disabled={busy}
           onPress={() => setReason(on ? null : key)}
-          style={[styles.chip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}>
-          <Txt variant="label" style={on ? { color: palette.card } : undefined}>{label}</Txt>
+          style={[styles.chip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}>
+          <Txt variant="label" style={on ? { color: palette.onFill } : undefined}>{label}</Txt>
         </Press>;
       })}
     </View>
-    {!!order.driverId && <View style={styles.noteBox}>
-      <Txt variant="caption" style={{ color: palette.ink }}>{c.cancelPolicyNote}</Txt>
-    </View>}
+    {!!order.driverId && <SafetyRow tone="muted" icon="information-circle-outline">{c.cancelPolicyNote}</SafetyRow>}
     <Button title={isRide ? c.keepMyRide : c.keepMyOrder} disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onKeep} />
     <Press accessibilityRole="button" accessibilityLabel={aloud(isRide ? c.cancelRideFree : c.cancelOrderFree)}
       accessibilityState={{ busy }}
@@ -235,9 +232,16 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
   const styles = useStyles();
   const night = palettes.night;
   const party = name ? isolate(name) : c.customer;
+  const still = useReducedMotion();
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !visible) return;
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose, visible]);
 
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-    <View style={[styles.callBackdrop, { backgroundColor: night.paper }]}>
+  return <Modal visible={visible} transparent animationType={still ? 'none' : 'fade'} onRequestClose={onClose}>
+    <View accessibilityViewIsModal aria-modal style={[styles.callBackdrop, { backgroundColor: night.paper }]}>
       <View style={styles.callInner}>
         <Avatar name={name || c.customer} size={84} />
         <Txt variant="h1" center style={{ color: night.ink, marginTop: 12 }}>{party}</Txt>
@@ -249,18 +253,18 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
         <View style={{ flex: 1 }} />
         <Row gap={16} style={{ justifyContent: 'center', alignItems: 'center' }}>
           <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.callNow} ${party}`)}
-            disabled={!phone} onPress={onDial}
+            disabled={!phone} onPress={onDial} focusColor={night.focus}
             style={[styles.callPrimaryBtn, { flexDirection: row, backgroundColor: night.forest }]}>
             <Ionicons name="call" size={24} color={night.onFill} />
             <Txt variant="title" style={{ color: night.onFill }}>{c.callNow}</Txt>
           </Press>
-          <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={onClose}
+          <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={onClose} focusColor={night.focus}
             style={[styles.callCloseBtn, { backgroundColor: night.error }]}>
             <Ionicons name="close" size={24} color={night.onFill} />
           </Press>
         </Row>
         {onMessage && <Press accessibilityRole="button" accessibilityLabel={aloud(c.callNoAnswerMsg)}
-          onPress={onMessage} style={styles.callMsgBtn}>
+          onPress={onMessage} focusColor={night.focus} style={styles.callMsgBtn}>
           <Txt variant="title" style={{ color: night.ink }}>{c.callNoAnswerMsg}</Txt>
         </Press>}
       </View>
@@ -280,7 +284,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   dot: { width: space[2], height: space[2], borderRadius: space[1] },
   heroClock: { fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   summaryBox: { backgroundColor: palette.muted, borderRadius: radius.md, paddingHorizontal: space[4], paddingVertical: space[3] },
-  noteBox: { backgroundColor: palette.muted, borderRadius: radius.md, paddingHorizontal: space[4], paddingVertical: space[3] },
   chipsWrap: { flexWrap: 'wrap', gap: space[2] },
   chip: { minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   dangerTextBtn: { minHeight: sizes.control, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[3] },

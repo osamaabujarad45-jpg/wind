@@ -15,7 +15,7 @@ export function ProfileRow({ icon, label, name, value, current, expanded, disabl
   const detail = [name, value].filter(Boolean).join(listSep(language));
   const ink = current ? colors.onSign : palette.ink, soft = current ? colors.onSignSoft : palette.secondary;
   const tileBg = current ? (themeName === 'night' ? colors.onSignSoft : colors.onSign) : palette.muted;
-  return <Press accessibilityLabel={aloud(detail ? `${label}: ${detail}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} disabled={disabled} onPress={onPress}
+  return <Press accessibilityLabel={aloud(detail ? `${label}: ${detail}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} disabled={disabled} onPress={onPress} focusColor={current ? colors.onSign : undefined}
     containerStyle={{ marginBottom: space[3] }} style={[styles.plate, current ? { backgroundColor: colors.sign, minHeight: 104 } : shadow, disabled && !current && { opacity: 0.6 }]}>
     <Row gap={space[4]}>
       <View style={[styles.tile, { backgroundColor: tileBg }]}><Ionicons name={icon} size={24} color={current ? colors.signDeep : palette.ink} /></View>
