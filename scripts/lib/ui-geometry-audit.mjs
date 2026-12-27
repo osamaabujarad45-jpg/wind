@@ -54,7 +54,8 @@ export async function applyFontScale200(page) {
 }
 
 const visibleLine = ({ seen }) => seen.bottom - seen.top > 2 && seen.right - seen.left > 2;
-const sampledLabel = ({ text, points }) => points > 0 && text.trim().length > 0;
+const plain = text => text.replace(/\s+/g, ' ').trim().toLowerCase(); // as Playwright's hasText compares
+const sampledLabel = ({ text, points }, expected = '') => points > 0 && plain(text).length > 0 && plain(text).includes(plain(expected));
 
 /** A partially visible line loses at most 4 CSS pixels on either axis. Ignore lines scrolled out of view. */
 export function readingFindings({ lines, labels }, { expectStopLabel = true, expectedText } = {}) {
@@ -63,7 +64,7 @@ export function readingFindings({ lines, labels }, { expectStopLabel = true, exp
   const measured = visible.some(({ text }) => expectedText ? text.includes(expectedText) : /[\p{L}\p{N}]/u.test(text));
   return [
     ...(!measured ? [{ kind: 'MISSING_TEXT', expectedText }] : []),
-    ...(expectStopLabel && !labels.some(sampledLabel) ? [{ kind: 'MISSING_STOP_LABEL' }] : []),
+    ...(expectStopLabel && !labels.some(label => sampledLabel(label, expectedText)) ? [{ kind: 'MISSING_STOP_LABEL', expectedText }] : []),
     ...visible.flatMap(({ text, line, seen, covered, omittedHeight = 0 }) => {
       const cutXPx = Math.round((seen.left - line.left) + (line.right - seen.right));
       const cutYPx = Math.round(Math.max(omittedHeight, (seen.top - line.top) + (line.bottom - seen.bottom)));

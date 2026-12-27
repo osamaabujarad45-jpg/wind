@@ -263,6 +263,7 @@ async function withSession(lang, token, { viewport = { width: 390, height: 844 }
   }
 }
 
+let finished = false;
 try {
   for (const lang of ['ar', 'en']) {
     const c = copy[lang];
@@ -801,6 +802,7 @@ try {
     reports: allReports,
   };
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(summary, null, 2));
+  finished = true;
   console.log('REAL_USER_QA_SUMMARY:', JSON.stringify({
     totalStages: summary.totalStages,
     stagesWithFindings: summary.stagesWithFindings,
@@ -826,6 +828,11 @@ try {
   assert.equal(summary.behavioralFailuresCount, 0, `Real-user UI audit found ${summary.behavioralFailuresCount} behavioral failures`);
   assert.equal(summary.runtimeErrorsCount, 0, `Real-user UI audit found ${summary.runtimeErrorsCount} runtime errors`);
   console.log(`PASS real-user UI QA gate: ${summary.totalStages} stages verified with 0 overlaps, 0 obstructions, 0 crushed maps, 0 errors`);
+} catch (error) {
+  // A run that stops early keeps what it measured. A finished report is written above and stays as it is.
+  if (!finished) writeFileSync(join(outDir, 'report.json'), JSON.stringify({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
+    remakeResize: remakeResizeSummary(allReports.filter(r => r.remakePaints).map(r => r.remakePaints), 2 * 2), behavioralFailures, runtimeErrors, reports: allReports }, null, 2));
+  throw error;
 } finally {
   await browser.close().catch(() => {});
   await new Promise(r => web.close(r));
