@@ -904,7 +904,7 @@ Base `65dd6702`, code head `b71fe3d4`. PR #382 remains **HOLD**. Checks ran on N
 - **Results.** The unit suite passed 321 of 322 files. `audit-gate` cannot run in the sandbox copy, because its `node_modules` is a link, so CI decides it. Lint, app and server typechecks and the design check pass. The D-1 offer cases also pass on PostgreSQL 18. No browser gate ran for this slice: it changes no screen.
 - **Review.** Cash report and D-1: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon. D-2: **APPROVED** by Neon.
 - **CI.** All checks on `65dd6702` passed, including `audit-gate`.
-- **Still open in W5-R1.** The new 711 px cut-text check can pass without measuring any label, so it is not merged and its result does not count. GPT 6.3 Astra is correcting it.
+- **W5-R1 at that time.** The new 711 px cut-text check could pass without measuring any label, so it was held back. It is corrected in the next slice but one.
 
 ### Wave 3 slice: honest road reports and arrival minutes · 27 December 2026
 
@@ -914,4 +914,15 @@ Base `304d9266` (all CI checks passed), code head `b360f732`. PR #382 remains **
 - **Arrival minutes.** `GET /api/route` could return minutes with no ETA when a cached route expired within the same request, and apps read those as current. It now routes again once, and answers `route_unavailable` rather than bare minutes. A first version sent `minutes: null`; it was dropped because the published apps would show "0-2 min".
 - **Results.** The unit suite gives the same result as the slice above: every file passes except `audit-gate`, which CI decides. Lint, app and server typechecks and the design check pass. The Roads screen passes the accessibility gate in both languages, Day and Night, with and without reports, and both screenshots were read.
 - **Review.** Gemini 4 Neon asked for changes, which were made. A second Neon review on another account returned **APPROVED**.
-- **Open.** A checkpoint is linked to a road when it lists either end town, so one closure near Ramallah marks every Ramallah road closed. This is older than Wind 5. GPT 6.3 Astra is fixing it.
+- **Open then, fixed in the next slice.** A checkpoint was linked to a road when it listed either end town, so one closure near Ramallah marked every Ramallah road closed. This is older than Wind 5.
+
+### Wave 3 slice: cut text, closures on their own road, and the cash ceiling · 27 December 2026
+
+Base `0f043e9f` (all CI checks passed), code head `ef8822b2`. PR #382 remains **HOLD**.
+
+- **Map paint and cut text (W5-R1, Claude Duet, GPT 6.3 Astra and the lead).** Each of the 32 resize paints is reported, with every failure in it. The 711 px check now fails when it measures no label, and finds text lost between edges, in nested text and under a partial cover. The earlier 258/258 included two captain stages whose text check could pass without measuring anything. This one does not: **258 of 258** stages, **32 of 32** paints, 0 errors at `3ba86844`. The later commits change no screen.
+- **Closures on their own road (GPT 6.3 Astra and the lead).** A checkpoint now affects a road when it lists both end towns, or when its pin lies within 200 m of the usual road between them. The usual roads load in the background one at a time and refresh after six hours. A reader never waits for the router.
+- **Limit.** Six of the 11 pilot checkpoints list one road end or none, so they depend on that line. Until it loads, or if the router's usual road goes another way, their closure does not appear on the town-to-town board. The road then reads "No recent reports", never "Open", and the checkpoint list still shows the closure. Listing both towns on a checkpoint removes the dependency. Which roads the live router picks was not checked.
+- **Offers above the cash ceiling (DOT-6, Dot).** When an operator lowers the ceiling, a captain's offer above it is hidden and no longer keeps the search quiet; accepting it was already refused. Raising the ceiling shows the same offer again. The offer cases pass on SQLite and PostgreSQL 18.
+- **Results.** The unit suite passed 321 of 322 files at `ef8822b2`; `audit-gate` cannot run in the sandbox copy, so CI decides it. A first run found that the ceiling took a full order page to 26 SQL statements against a limit of 25. The ceiling is now read with the offers, and the limit is unchanged. Lint, app and server typechecks and the design check pass.
+- **Review.** Cut text and closures: **APPROVED** by Gemini 4 Neon, closures after three requested changes. Cash ceiling: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon on two routes, including the last change. Two of Astra's first findings were disputed; a second Astra review agreed they were not faults.
