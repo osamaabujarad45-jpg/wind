@@ -113,6 +113,20 @@ try {
   assert.equal(order.offers[0].trips, 0);
   assert.equal((await call(`/orders/${order.id}`, { token: sami.token })).offers, undefined); // offers are the customer's
 
+  // A lowered cash ceiling hides only the now-unacceptable price on both customer reads.
+  const originalOffers = (await call(`/orders/${order.id}`, { token: customer.token })).offers;
+  const setCeiling = value => call('/admin/settings', { token: admin.token, body: { orderCashCeiling: value } });
+  try {
+    await setCeiling(rec.price - 2);
+    const inLimit = originalOffers.filter(o => o.driverId === rami.user.id);
+    assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers, inLimit);
+    assert.deepEqual((await call('/orders', { token: customer.token })).find(o => o.id === order.id).offers, inLimit);
+    const rejected = await call(`/orders/${order.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: {}, expect: 409 });
+    assert.equal(rejected.error, 'over_cash_ceiling');
+    assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).status, 'searching');
+  } finally { await setCeiling(s.orderCashCeiling); }
+  assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers, originalOffers, 'same live offer and revision restored');
+
   // ---- an expired offer disappears and cannot be accepted ----
   db.prepare('UPDATE order_offers SET created_at = created_at - 11 * 60000 WHERE driver_id = ?').run(sami.user.id);
   assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers.map(o => o.name), ['Rami']);

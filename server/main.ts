@@ -351,10 +351,14 @@ async function settings(): Promise<Settings> {
 function settingsResponse({ pickupPayPerKm, shopHandoverMinutes, ...settings }: Settings, payroll: boolean) {
   return payroll ? { settings: { ...settings, shopHandoverMinutes }, pickupPayPerKm } : { settings };
 }
+/** ADM-12: goods COD rides on the fare; use the same integer-agora comparison for guards and visible offers. */
+function cashCeilingExceeded(tariff: Pick<Settings, 'orderCashCeiling'>, price: number, goodsMinor: number) {
+  return overCashCeiling(tariff, price + goodsMinor / 100);
+}
 /** ADM-12 (D-1): refuses a price above the per-order cash ceiling. Every path that sets what a customer pays at the door calls it. */
 async function guardCashCeiling(price: number, orderId?: number) {
-  const cod = orderId == null ? 0 : await codGoodsMinor(persistence, orderId) / 100; // a booked order's goods COD rides on the fare
-  if (overCashCeiling((await settings()), price + cod)) fail(409, 'over_cash_ceiling');
+  const cod = orderId == null ? 0 : await codGoodsMinor(persistence, orderId);
+  if (cashCeilingExceeded(await settings(), price, cod)) fail(409, 'over_cash_ceiling');
 }
 /** ADM-12 for a fare going back to the pool (release, courier block): the recommendation, but never so high that fare plus goods COD passes the ceiling.
  * A ceiling lowered below the open goods COD leaves no room: the fare stays as booked (it was within the ceiling at booking), so a release or a courier block is never refused. */
@@ -852,7 +856,11 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
     ) ranked WHERE offer_rank <= 20 ORDER BY order_id, offer_rank`, ...ids, now - OFFER_TTL, ...rideVehicles,
     ...(measured ? [seats, JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : [])));
   }
-  const drivers = [...new Set(candidates.map(row => Number(row.driver_id)))];
+  if (!candidates.length) return offers;
+  const [tariff, goods] = await Promise.all([settings(), codGoodsMinorBatch(persistence, [...new Set(candidates.map(row => Number(row.order_id)))])]);
+  // A lowered ceiling hides the offer without withdrawing it; raising it restores the same live revision.
+  const affordable = candidates.filter(f => !cashCeilingExceeded(tariff, Number(f.price), goods.get(Number(f.order_id)) ?? 0));
+  const drivers = [...new Set(affordable.map(row => Number(row.driver_id)))];
   const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
@@ -864,7 +872,7 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
       eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
     }
   }
-  for (const f of candidates) {
+  for (const f of affordable) {
     const order = byId.get(Number(f.order_id))!, driver = eligible.get(Number(f.driver_id));
     if (!driver || (accountModes && order.customer_id === f.driver_id) || !servesFor(f.vehicle).includes(order.service)
       || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)) continue;
