@@ -675,7 +675,7 @@ export function AccountScreen() {
   const identity = <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
     <View>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.idTile, { backgroundColor: name === 'night' ? colors.onSignSoft : colors.onSign }]}>
-        <Txt variant="h1" center clamp={1} style={{ color: colors.signDeep }}>{Array.from(user.name.trim())[0] || '•'}</Txt>
+        <Txt variant="h1" center style={{ color: colors.signDeep }}>{Array.from(user.name.trim())[0] || '•'}</Txt>
       </View>
       {updates > 0 && <ProfileDot />}
     </View>
@@ -765,7 +765,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   figure: { fontVariant: ['tabular-nums'] },
   idPlate: { backgroundColor: palette.card, borderRadius: radius.xl, marginBottom: space[4] },
   idSign: { borderRadius: radius.xl, padding: space[4], gap: space[3] },
-  idTile: { width: 56, height: 56, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  idTile: { minWidth: 56, minHeight: 56, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   idMode: { minHeight: sizes.touchMin, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space[2] },
   idFacts: { flexWrap: 'wrap', paddingVertical: space[2] },
   factRow: { minHeight: sizes.row, paddingHorizontal: space[4], paddingVertical: space[2] },

@@ -23,6 +23,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Job:** pick the place. **Hero:** the focused field. **Primary:** none (a row is the action).
 - **Layout:** white top block: back, route fields (ring = pickup "Current location", square = destination, focused, clear button) · results as `PlaceRow`s: name, one detail line from `placeDetail()` (category · hours · town), distance at the end · "Set on map" row · "Saved" section · "Suggest a missing place" row at the end.
 - **States:** empty query → saved then recent · typing → results (debounced) · coordinates, map link or Plus Code typed → one row "Set this point on the map" (existing GEO-03) · no result → "Set on map" first, then "Suggest a missing place" · location denied → the pickup field says "Choose pickup" instead of "Current location".
+- **Keyboard (web):** an empty pickup keeps its locate button while it has focus, so Tab reaches it before the destination.
 - **Inventory:** the floating outline "Suggest a place" button over the list (`book.tsx` `missingPlaceOverlay`) → the last row of the list · tinted circles behind every row icon → plain icons.
 - **Locality preview:** A gated locality preview shows the official governorate and reviewed label; pricing still uses the served city.
 

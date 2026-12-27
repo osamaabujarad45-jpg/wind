@@ -9,11 +9,11 @@ const require = createRequire(import.meta.url);
 const model = require('../src/model.ts');
 const copy = require('../src/copy.ts');
 const { wrapAbove } = require('../src/text-scale.ts');
-let language = 'en';
+let language = 'en', textScale = 1;
 const modules = {
   react: {}, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
   'react-native': { ScrollView: 'ScrollView', View: 'View', StyleSheet: { create: x => x } },
-  './art': {}, './model': model, './text-scale': { wrapAbove }, './use-text-scale': {},
+  './art': {}, './model': model, './text-scale': { wrapAbove }, './use-text-scale': { useTextScale: () => textScale },
   './ui': { IconButton: 'IconButton', Press: 'Press', RailContext: { Provider: 'Rail' }, Txt: 'Txt',
     useCopy: () => ({ c: copy.copy[language], rtl: language === 'ar', row: language === 'ar' ? 'row-reverse' : 'row' }) },
   './wind-kit': {}, ...themeModules('./'),
@@ -53,5 +53,14 @@ for (language of ['en', 'ar']) {
     back.props.onPress(); swap.props.onPress();
     assert.deepEqual(fired, ['pickup', 'dropoff', 'back', 'swap']);
   }
+}
+// Enlarged text keeps a place's words on a second line, except on the short map, where the plate must stay low.
+for (const [scale, maxHeight, lines] of [[1, 253, 1], [2, 253, 2], [2, 200, 1]]) {
+  textScale = scale;
+  const end = { label: 'Pickup', place: 'Al-Zahra shop, Rukab Street', empty: false };
+  const page = ctx.exports.RoutePlate({ from: end, to: end, maxHeight, onFrom() {}, onTo() {}, onBack() {}, onSwap() {} });
+  const names = walk(page).filter(n => n.type === 'Txt' && n.props.variant === 'title');
+  assert.ok(names.length >= 2);
+  for (const name of names) assert.equal(name.props.clamp, lines, `scale ${scale}, ${maxHeight} dp: ${lines} line(s)`);
 }
 console.log('Remake route plate: preserve 48dp stop controls, wording, four actions and scroll bounds in 10 locales/viewport cases');

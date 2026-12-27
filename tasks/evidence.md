@@ -883,3 +883,13 @@ Base `d5840ea6`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the rem
 - **Open.** `check-a11y.mjs` runs again on Wind 5 colours and is **not passing**. It reports focus rings on text fields (the ring is on the field frame, which the check does not read), focus order on the three booking forms, and clipped text on Order Again and the account initial. Triage and fixes are the next slice.
 - **Review.** Gemini 4 Neon on two accounts asked for changes twice; every finding was fixed. A third Neon review returned **APPROVED** on the app diff, and two short Neon reviews **APPROVED** the later test timing edits.
 - **Environment.** The sandbox disk had under 1 GB free, so the server refused photo uploads by design. The accessibility gate now keeps its temporary files on `/tmp`.
+
+### Wave 3 slice: accessibility, Arabic marks and the red CI · 27 December 2026
+
+Base `1f71325a`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the remote Docker sandbox.
+
+- **App.** The empty pickup keeps its locate button while the field has focus on the web, so Tab no longer skips it. Place names on the route plate and the account initial are not cut at large text. The map label font has its Arabic vowel-mark positions back (`mark`, `mkmk`); Wave 2 had dropped them and marks were drawn in the wrong place. A 3,000-word pixel comparison shows no difference from the full font. Unused MapLibre style rules pay for the extra bytes.
+- **Accessibility gate.** It now names the control in each finding, reads the focus ring on a text field's frame only when the ring is visible and differs from the field at rest, and waits for the layout to settle after enlarging text.
+- **CI.** `6df08be5` was pushed without a run of the whole suite, and two tests that described the old merchant screen failed. Both are updated. The whole suite now runs before each push.
+- **Results.** `check-a11y.mjs` **272 of 272** views with 0 findings (16 misses before). `test:real-user-ui` **256/256** with 0 findings. `test:scenarios` **39** passes, exit 0. Customer location gate, lint, app and server typechecks and the design check pass. Labelled cold Arabic route: **329,818 B** of 330,000 B; browse session: 312,538 B. The unit suite passed 317 of 320 files in the sandbox copy; `rea-harness` and `azure-infra` passed after filling gaps in that copy, and `audit-gate` cannot run there because its `node_modules` is a link, so CI decides it.
+- **Review.** Gemini 4 Neon asked for one change, which was made. A second Neon review on another account returned **APPROVED**.
