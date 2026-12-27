@@ -98,8 +98,8 @@ export async function measureReading(page, { routeLabels } = {}) {
       const covered = new Set();
       try {
         if (passive) el.style.setProperty('pointer-events', 'auto', 'important');
-        for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, (seen.top + seen.bottom) / 2);
+        for (const down of [0.2, 0.5, 0.8]) for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, seen.top + (seen.bottom - seen.top) * down);
           if (hit && !hit.contains(el) && !el.contains(hit)) covered.add(name(hit));
         }
       } finally {
@@ -119,23 +119,26 @@ export async function measureReading(page, { routeLabels } = {}) {
       const style = getComputedStyle(el);
       if (style.visibility !== 'visible') continue;
       const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      // The lowest edge nobody can scroll past, and the part of it set by a line clamp.
+      let hard = Infinity, clamp = Infinity, scrolls = false;
       for (let p = el; p; p = p.parentElement) {
         const s = getComputedStyle(p), r = p.getBoundingClientRect();
         if (s.display === 'none' || parseFloat(s.opacity) < 0.05) continue nodes;
         if (s.display === 'inline') continue; // overflow does not clip a non-replaced inline
         const left = r.left + p.clientLeft, top = r.top + p.clientTop;
+        scrolls ||= /^(auto|scroll)$/.test(s.overflowY);
+        if (!scrolls && clamped(s)) clamp = Math.min(clamp, top + p.clientHeight);
+        if (!scrolls && (clamped(s) || clips(s.overflowY))) hard = Math.min(hard, top + p.clientHeight);
         if (clips(s.overflowY) || clamped(s)) { clip.top = Math.max(clip.top, top); clip.bottom = Math.min(clip.bottom, top + p.clientHeight); }
         if (clips(s.overflowX)) { clip.left = Math.max(clip.left, left); clip.right = Math.min(clip.right, left + p.clientWidth); }
       }
       const range = document.createRange();
       range.selectNodeContents(node);
-      // A clamp can omit a whole line, leaving no partially visible rect. Count the text
-      // box's hidden height once, never the scroll extent of the enclosing sheet.
+      // A box can end between two lines, leaving no partly visible rect. Count those lost lines once, on the
+      // first line of the same text that shows. Text that is all below a closed panel is not on the screen.
       const rects = [...range.getClientRects()];
-      const ownBottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight;
-      const lostLine = /^(hidden|clip)$/.test(style.overflowY) && rects.some(r => r.top >= ownBottom);
-      let omittedHeight = !el.firstElementChild && (clamped(style) || lostLine)
-        ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+      const lost = rects.filter(r => r.width >= 3 && r.height >= 3 && hard - r.top <= 2);
+      let omittedHeight = lost.reduce((sum, r) => sum + r.height, 0);
       const ellipsis = routeStop(el, style, text);
       for (const r of rects) {
         if (r.width < 3 || r.height < 3) continue;
@@ -150,6 +153,10 @@ export async function measureReading(page, { routeLabels } = {}) {
         const covered = covering(el, seen, style.pointerEvents === 'none');
         lines.push({ text, line, seen, covered, omittedHeight });
         omittedHeight = 0;
+      }
+      // A clamp cuts one text made of several parts: a part that is lost whole still counts while the clamp shows.
+      if (omittedHeight && lost.length === rects.length && clamp === clip.bottom && clip.bottom - clip.top > 2 && clip.right - clip.left > 2) {
+        lines.push({ text, line: box(lost[0]), seen: clip, covered: [], omittedHeight });
       }
     }
     for (const frame of document.querySelectorAll('iframe[data-wind-map]')) {

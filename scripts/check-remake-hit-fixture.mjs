@@ -6,11 +6,13 @@ import {measureRemakeFrame,assertRemakeFrame,assertRemakeTransition} from './lib
 import {measureReading,readingFindings} from './lib/ui-geometry-audit.mjs';
 
 async function checkReading(page) {
+  await page.setViewportSize({width:711,height:1800}); // every example on screen at once
   await page.setContent(`<style>
     body{margin:0;font:20px/32px sans-serif}
     iframe{display:block;width:100%;height:64px;border:0}
     .short{width:85px;white-space:nowrap;overflow:hidden}
     .dots{text-overflow:ellipsis}
+    .between{width:130px;overflow:hidden;margin-bottom:80px}
     .low{height:14px;overflow:hidden;margin-bottom:20px}
     .clamp{width:130px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;margin-bottom:80px}
     #base{position:relative;height:75px}
@@ -27,6 +29,12 @@ async function checkReading(page) {
       <div class="short dots">Turn on location</div>
       <div class="low">Short box</div>
       <div class="clamp">First line and another line</div>
+      <div class="between" style="height:32px">Even edge drops the second line</div>
+      <div class="between" style="height:34px">Sliver edge drops the second line</div>
+      <div class="between" style="height:32px"><div>Inner box drops the second line</div></div>
+      <div class="clamp">Nested start <span>nested tail on a later line</span></div>
+      <div style="height:40px;overflow:hidden"><div style="height:60px"></div><div>Below a closed panel</div></div>
+      <div style="width:130px;height:32px;overflow-y:auto"><div>Scrolled list keeps its next line</div></div>
       <div id="base"><div style="background:white"></div><div id="passive">
         <div>Whole passive text</div><div class="low">Cut passive text</div>
       </div></div>
@@ -45,7 +53,8 @@ async function checkReading(page) {
   assert.equal(sample.labels.length,1);
   assert.ok(sample.lines.some(l=>l.text==='Whole passive text'));
   assert.deepEqual(issues.map(f=>f.text),['Customer pays cash','يدفع الزبون نقداً عند الاستلام','Turn on location',
-    'Short box','First line and another line','Cut passive text']);
+    'Short box','First line and another line','Even edge drops the second line','Sliver edge drops the second line',
+    'Inner box drops the second line','nested tail on a later line','Cut passive text']);
   assert.ok(issues.slice(0,3).every(f=>f.cutXPx>4));
   assert.ok(issues[0].seen.right<issues[0].line.right && issues[1].seen.left>issues[1].line.left);
   assert.ok(issues.slice(3).every(f=>f.cutYPx>4));
@@ -55,12 +64,16 @@ async function checkReading(page) {
   await page.locator('#base').evaluate(el=>el.insertAdjacentHTML('beforeend','<div id="cover" data-testid="cover" style="background:black"></div>'));
   assert.deepEqual(readingFindings(await read()).find(f=>f.text==='Whole passive text').coveredBy,['cover']);
   await page.locator('#cover').evaluate(el=>el.remove());
+  // A footer over the lower part of a line hides it too, though the middle of the line is clear.
+  await page.locator('#base').evaluate(el=>el.insertAdjacentHTML('beforeend','<div id="cover" data-testid="half" style="top:19px;background:black"></div>'));
+  assert.deepEqual(readingFindings(await read()).find(f=>f.text==='Whole passive text').coveredBy,['half']);
+  await page.locator('#cover').evaluate(el=>el.remove());
   // Ellipsis styling alone never grants a stop exception on a captain screen.
   assert.ok(readingFindings(await measureReading(page)).some(f=>f.text==='Long market street' && f.cutXPx>4));
   // An ancestor slicing the route plate is still a failure, even with a valid single-line stop.
   await page.locator('#pickup').evaluate(el=>Object.assign(el.style,{width:'56px',overflow:'hidden'}));
   assert.ok(readingFindings(await read()).some(f=>f.text==='Long market street' && f.cutXPx===29));
-  await page.addStyleTag({content:'.short,.low,.clamp,[role=button]{width:auto!important;height:auto;overflow:visible!important;-webkit-line-clamp:unset}'});
+  await page.addStyleTag({content:'.short,.low,.clamp,.between,[role=button]{width:auto!important;height:auto!important;overflow:visible!important;-webkit-line-clamp:unset}'});
   assert.deepEqual(readingFindings(await read()),[]);
 }
 

@@ -190,7 +190,7 @@ async function readCaption({height=20,scrollHeight=height,clamp='none',pointerEv
     getBoundingClientRect:()=>({...caption,bottom:40+height}),contains:other=>other===el};
   const nodes=[{parentElement:el,textContent:'Pickup'}];
   const document={createTreeWalker:()=>({nextNode:()=>nodes.shift()}),querySelectorAll:()=>[],
-    createRange:()=>({selectNodeContents(){},getClientRects:()=>[{...caption,width:100,height:20}]}),elementFromPoint:()=>el};
+    createRange:()=>({selectNodeContents(){},getClientRects:()=>Array.from({length:Math.max(1,scrollHeight/20)},(_,i)=>({...caption,top:40+20*i,bottom:60+20*i,width:100,height:20}))}),elementFromPoint:()=>el};
   const page={evaluate:(fn,arg)=>runInNewContext('('+fn+')(arg)',{
     arg,document,NodeFilter:{SHOW_TEXT:4},innerWidth:375,innerHeight:669,getComputedStyle:()=>style,
   })};
@@ -199,6 +199,8 @@ async function readCaption({height=20,scrollHeight=height,clamp='none',pointerEv
 test('a short text box and a clamp hiding an entire line fail, a fitting box and clamp pass',async()=>{
   assert.equal((await readCaption({height:12}))[0].cutYPx,8);
   assert.equal((await readCaption({clamp:'1',scrollHeight:40}))[0].cutYPx,20);
+  assert.equal((await readCaption({scrollHeight:40}))[0].cutYPx,20);
+  assert.equal((await readCaption({height:22,scrollHeight:40}))[0].cutYPx,20);
   assert.equal((await readCaption()).length,0);
   assert.equal((await readCaption({clamp:'1'})).length,0);
 });
