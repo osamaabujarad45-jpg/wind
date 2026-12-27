@@ -936,3 +936,15 @@ Base `ded5d44a`, code head `c356a312`. PR #382 remains **HOLD**.
 - **Results.** The unit suite passed 321 of 322 files at `62229d0f`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The commits after that change only the screen check, its helper and their test, which pass on their own. The ride wait cases pass on SQLite and PostgreSQL 18, and fail when the fix is removed. Lint, app and server typechecks and the design check pass. The full screen gate passes at `3a56f1e9` with the stricter label check: **258 of 258** stages, **32 of 32** paints, 0 errors.
 - **Review.** No-show: **APPROVED** by Gemini 4 Neon after one test correction, and separately by Dot. Screen check: **APPROVED** by Gemini 4 Neon.
 - **Not proved.** Nothing in this slice ran on a phone. The partial report has not been tried with a run that really stops early.
+
+### Wave 3 slice: the captain's cash limit in offers, and the kept delivery fee · 27 December 2026
+
+Base `2f45c50a`, code head `4592ba8e`. PR #382 remains **HOLD**.
+
+- **Offers over the captain's cash limit (DOT-8, Dot).** A customer no longer sees an offer that would take its captain over the cash limit; accepting it was already refused. The offer list and the accept check use one shared calculation, and the order page needs no extra SQL statement.
+- **Limit, older than this slice.** The list considers the 20 cheapest offers on an order. If all 20 belong to captains over their limit, a 21st valid offer stays hidden.
+- **Kept delivery fee (DOT-8, Dot).** When a captain releases a shop order or is blocked, the order keeps the delivery fee the customer confirmed, even if the price ceiling was lowered since. Rides and parcels are unchanged.
+- **Screen check report (found by Dot).** A run that failed while starting left the last passing report in place. Each run now replaces it at once, with a run id, start time and revision. With a real passing report in place, a forced browser start failure exited 1 and left only the unfinished report.
+- **Results.** The unit suite passed 322 of 323 files at `4592ba8e`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The offer cases pass on SQLite and PostgreSQL 18. Lint, app and server typechecks and the design check pass. The full screen gate was not repeated, because no screen changed.
+- **Review.** Cash limit and delivery fee: **APPROVED** by Ember 1.1 and Gemini 4 Neon on two routes. Screen check report: **APPROVED** by Ember 1.1.
+- **Not proved.** Nothing in this slice ran on a phone.

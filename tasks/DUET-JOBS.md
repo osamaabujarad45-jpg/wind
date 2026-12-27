@@ -56,6 +56,6 @@ U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes 
 | D-2 | `duet/D-2` | Merged, with my corrections in `b71fe3d4` |
 | D-3 | `duet/D-3` | Not used: the lead's version also found a defect in the shift report |
 | G-1 | `duet/G-1` (#391) | Merged |
-| RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | GPT 6.3 Astra is finishing the open points on its own branch |
+| RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | Finished on `lead/storage-drills`; Dot is reviewing its safety |
 | W5-R1 | `duet/W5-R1` | Merged, with a stricter cut-text check |
 | U-1 | `duet/U-1` | Design received, in review |
