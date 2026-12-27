@@ -158,7 +158,7 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     crowd.push({ id });
     if (i < 54) await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, ?, ?, ?)', id, first.id, template.recommendedPrice, Date.now(), randomUUID());
   }
-  // One batched read of settings and goods per page, not one for every order or offer.
+  // The ceiling comes with the offers and goods in one batched read, never one for every order or offer.
   const reads = { settings: 0, cod: 0 }, all = persistence.all;
   persistence.all = async function (sql, ...params) {
     if (sql === 'SELECT key, value FROM settings') reads.settings++;
@@ -169,7 +169,7 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     const listed = new Map((await call('/orders?status=searching', customer)).map(order => [order.id, order]));
     for (const order of crowd.slice(0, -1)) assert.equal(listed.get(order.id).offers.length, 1, 'all 55 valid answers in the same GET');
     assert.deepEqual(listed.get(crowd.at(-1).id).offers, []);
-    assert.equal(reads.settings, 1, 'a many-order GET reads the ceiling once');
+    assert.equal(reads.settings, 0, 'a many-order GET spends no statement on the ceiling');
     assert.equal(reads.cod, persistence.backend === 'postgres' ? 1 : 0, 'goods reads are batched and skipped for SQLite');
   } finally { persistence.all = all; }
   await sweepOpenSearches();

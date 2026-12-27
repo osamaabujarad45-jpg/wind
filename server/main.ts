@@ -843,6 +843,7 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
     if (seats && !rideVehicles.length) continue;
     candidates.push(...await all(`SELECT * FROM (
       SELECT f.order_id, f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle,
+        (SELECT value FROM settings WHERE key = 'orderCashCeiling') AS cash_ceiling,
         ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
       FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
@@ -857,7 +858,9 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
     ...(measured ? [seats, JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : [])));
   }
   if (!candidates.length) return offers;
-  const [tariff, goods] = await Promise.all([settings(), codGoodsMinorBatch(persistence, [...new Set(candidates.map(row => Number(row.order_id)))])]);
+  const goods = await codGoodsMinorBatch(persistence, [...new Set(candidates.map(row => Number(row.order_id)))]);
+  // Read with the offers above, so a full page costs no extra statement. No row means the default, as in settings().
+  const tariff = { orderCashCeiling: Number(candidates[0]!.cash_ceiling ?? defaultSettings.orderCashCeiling) };
   // A lowered ceiling hides the offer without withdrawing it; raising it restores the same live revision.
   // Filtering after the top twenty loses nothing: they are the cheapest, and one ceiling applies to the whole order.
   const affordable = candidates.filter(f => !cashCeilingExceeded(tariff, Number(f.price), goods.get(Number(f.order_id)) ?? 0));
