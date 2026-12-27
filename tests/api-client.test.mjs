@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteServerDate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
+import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteClientUpdateRequired, noteServerDate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
 
 const originalFetch = globalThis.fetch, originalTimer = globalThis.setTimeout;
 let finish, oldExpired = 0, currentExpired = 0;
@@ -121,6 +121,11 @@ try {
   // Forced upgrade: every request names its build; a 426 refusal flips the app-wide update screen once.
   let notified = 0;
   const unsubscribe = subscribeClientUpdate(() => notified++);
+  noteClientUpdateRequired('other_error');
+  noteClientUpdateRequired({ error: 'nope' });
+  noteClientUpdateRequired(new ApiError('other_error', 426));
+  assert.equal(clientUpdateRequired(), false, 'unrelated error codes never flip forced-upgrade state');
+  assert.equal(notified, 0);
   globalThis.fetch = (_url, init) => {
     assert.equal(init.headers['X-Wind-Client'], String(CLIENT_BUILD));
     return new Response(JSON.stringify({ error: 'client_update_required' }), { status: 426 });
@@ -128,6 +133,8 @@ try {
   assert.equal(clientUpdateRequired(), false);
   await assert.rejects(request('https://test.invalid/api/me'), e => e.status === 426 && e.message === 'client_update_required');
   await assert.rejects(request('https://test.invalid/api/orders'), /client_update_required/);
+  noteClientUpdateRequired('client_update_required');
+  noteClientUpdateRequired();
   assert.equal(clientUpdateRequired(), true);
   assert.equal(notified, 1);
   unsubscribe();

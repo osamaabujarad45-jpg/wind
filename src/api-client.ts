@@ -39,6 +39,18 @@ let updateRequired = false;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
+export function noteClientUpdateRequired(error: unknown = 'client_update_required') {
+  const code = typeof error === 'string'
+    ? error
+    : error instanceof ApiError
+      ? error.message
+      : error && typeof error === 'object' && 'error' in error
+        ? (error as { error?: unknown }).error
+        : undefined;
+  if (code !== 'client_update_required' || updateRequired) return;
+  updateRequired = true;
+  for (const listener of [...updateListeners]) listener();
+}
 
 let token: string | null = null;
 let ownerDeviceToken: string | null = null;
@@ -186,10 +198,7 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
-    if (res.status === 426 && data?.error === 'client_update_required' && !updateRequired) {
-      updateRequired = true;
-      for (const listener of updateListeners) listener();
-    }
+    if (res.status === 426 && data?.error === 'client_update_required') noteClientUpdateRequired(data.error);
     // The reply belongs to a session that is gone. Its status is kept (servedStatus) for a caller that must settle its own
     // device state, as a cash command refused for good (Sol R16-M1); nothing else reads it.
     if (requestToken !== token || requestRevision !== sessionRevision)

@@ -227,6 +227,38 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     cartMod.setShopCartUser(null);
     releaseRead?.();
     assert.equal(await pendingStored, null, 'storedCart returns current scope (null) after mid-read sign-out');
+
+    // CL-06: storedCart() must not revert a concurrent setQuantity/setPolicy edit made during await storage.get(...).
+    let releaseStaleStored;
+    const staleCartJson = JSON.stringify(legacyCart);
+    const liveStore = new Map([[cartMod.shopCartKey(606), staleCartJson]]);
+    let delayNextGet = false;
+    globalThis.__pilotCartStore = {
+      get: key => {
+        if (key === cartMod.shopCartKey(606) && delayNextGet) {
+          delayNextGet = false;
+          return new Promise(r => { releaseStaleStored = () => r(staleCartJson); });
+        }
+        return liveStore.get(key) ?? null;
+      },
+      set: (key, value) => { if (value === null) liveStore.delete(key); else liveStore.set(key, value); },
+      delete: key => liveStore.delete(key),
+      has: key => liveStore.has(key),
+    };
+    cartMod.setShopCartUser(606);
+    await cartMod.currentCart(606);
+    delayNextGet = true;
+    const readingStored = cartMod.storedCart(false, 606);
+    await new Promise(r => setImmediate(r));
+    cartMod.setPolicy(11, 'remove');
+    cartMod.setQuantity(shopA, item1, 3000);
+    releaseStaleStored?.();
+    const afterStored = await readingStored;
+    assert.ok(releaseStaleStored, 'storedCart waited on storage.get');
+    assert.equal(afterStored?.lines[0].qtyMilli, 3000, 'storedCart returns live mutated quantity');
+    assert.equal(afterStored?.lines[0].policy, 'remove', 'storedCart returns live mutated policy');
+    assert.equal(cartMod.useCart(606)?.lines[0].qtyMilli, 3000, 'in-memory cart quantity is not reverted');
+    assert.equal(cartMod.useCart(606)?.lines[0].policy, 'remove', 'in-memory cart policy is not reverted');
   } finally {
     hooks.deregister();
     delete globalThis.__pilotCartStore;

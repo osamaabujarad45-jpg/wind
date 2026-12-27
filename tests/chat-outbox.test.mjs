@@ -59,6 +59,57 @@ const run = async (post, { durable = true, start = [] } = {}) => {
 { const { outcome } = await run(async () => [], { start: many });
   assert.equal(outcome.state, 'full'); }
 
+// CL-06: sendText with latest() never overwrites concurrent updates or resurrects delivered entries.
+{
+  const other = queue([], order, 'Other', 1, 1).entry;
+  const loaded = queue([], order, 'Loaded', 2, 2).entry;
+  let live = [other];
+  const saves = [];
+  const sent = await sendText({
+    list: live, orderId: order, body: 'New', now: 10, afterId: 5,
+    latest: () => live,
+    save: async l => { live = l; saves.push(l.map(u => u.body)); return true; },
+    post: async () => {
+      // Simulate 5s poll removing 'Other' and store.load() surfacing 'Loaded' while POST is in flight.
+      live = live.filter(u => u.requestId !== other.requestId).concat(loaded);
+      return ['reply'];
+    },
+  });
+  assert.equal(sent.state, 'sent');
+  assert.deepEqual(sent.list.map(u => u.body), ['Loaded'], 'sent removes only its own id from live list');
+  assert.deepEqual(saves.at(-1), ['Loaded']);
+}
+{
+  const other = queue([], order, 'Other', 1, 1).entry;
+  let live = [other];
+  const refused = await sendText({
+    list: live, orderId: order, body: 'Rejected', now: 10, afterId: 5,
+    latest: () => live,
+    save: async l => { live = l; return true; },
+    post: async () => {
+      live = live.filter(u => u.requestId !== other.requestId);
+      throw Object.assign(new Error('conflict'), { status: 409 });
+    },
+  });
+  assert.equal(refused.state, 'refused');
+  assert.deepEqual(refused.list, [], 'refused does not resurrect concurrently delivered entry');
+}
+{
+  const other = queue([], order, 'Other', 1, 1).entry;
+  let live = [other];
+  const unsent = await sendText({
+    list: live, orderId: order, body: 'Flaky', now: 10, afterId: 5,
+    latest: () => live,
+    save: async l => { live = l; return true; },
+    post: async () => {
+      live = live.filter(u => u.requestId !== other.requestId);
+      throw Object.assign(new Error('timeout'), { status: 503 });
+    },
+  });
+  assert.equal(unsent.state, 'unsent');
+  assert.deepEqual(unsent.list.map(u => u.body), ['Flaky'], 'unsent preserves live list without resurrecting delivered entry');
+}
+
 // The store never writes over a record it could not read, and writes in order.
 { const writes = [];
   const broken = outboxStore({ read: async () => { throw new Error('locked'); }, write: async v => { writes.push(v); } }, () => 0);

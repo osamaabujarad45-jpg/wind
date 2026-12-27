@@ -5,8 +5,9 @@ import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import Constants from 'expo-constants';
 import { API_URL } from './api';
-import { apiModeRevision } from './api-client.ts';
+import { apiModeRevision, CLIENT_BUILD, noteClientUpdateRequired } from './api-client.ts';
 import { noteServerDate } from './api-clock.ts';
+import { noteModeChanged } from './api-signals.ts';
 import { deliverDriverFix, type ActiveGps, type TrackingContext, type TrackingReceipt } from './location-delivery';
 import { acquireActiveGps } from './active-gps-session';
 import { driverLocationDiagnostics } from './driver-location-diagnostics';
@@ -27,15 +28,25 @@ const accessible = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
 // write (and every delete) refreshes or drops the entry, so the delivery path still reads what it just wrote
 // and authority changes take effect immediately. The auth token is never cached — logout must win at once.
 const readCache = new Map<string, { at: number; value: string | null }>();
+const cacheVersion = new Map<string, number>();
 const READ_TTL_MS = 2_000;
 async function read<T>(key: string): Promise<T | null> {
   const cached = readCache.get(key);
   const value = cached && Date.now() - cached.at < READ_TTL_MS
     ? cached.value
-    : await SecureStore.getItemAsync(key).then(found => { readCache.set(key, { at: Date.now(), value: found }); return found; });
+    : await (() => {
+        const version = cacheVersion.get(key) ?? 0;
+        return SecureStore.getItemAsync(key).then(found => {
+          if ((cacheVersion.get(key) ?? 0) === version) readCache.set(key, { at: Date.now(), value: found });
+          return found;
+        });
+      })();
   try { return value ? JSON.parse(value) as T : null; } catch { return null; }
 }
-function invalidateRead(key: string) { readCache.delete(key); }
+function invalidateRead(key: string) {
+  cacheVersion.set(key, (cacheVersion.get(key) ?? 0) + 1);
+  readCache.delete(key);
+}
 let queue = Promise.resolve();
 // A restored native registration is not authority for this JavaScript launch.
 let trackingEnabled = false;
@@ -87,18 +98,37 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
             return id;
           },
           readCandidate: () => read(CANDIDATE),
-          writeCandidate: value => value ? SecureStore.setItemAsync(CANDIDATE, JSON.stringify(value), accessible) : SecureStore.deleteItemAsync(CANDIDATE),
+          writeCandidate: async value => {
+            try {
+              if (value) await SecureStore.setItemAsync(CANDIDATE, JSON.stringify(value), accessible);
+              else await SecureStore.deleteItemAsync(CANDIDATE);
+            } finally { invalidateRead(CANDIDATE); }
+          },
           request: async (key, body) => {
             const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15_000);
             try {
               const response = await fetch(`${API_URL}/api/location/session`, { method: 'POST', signal: controller.signal,
-                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-              if (!response.ok) { if (response.status === 409) await SecureStore.deleteItemAsync(CANDIDATE); throw new Error(`Active GPS session ${response.status}`); }
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Wind-Client': String(CLIENT_BUILD),
+                  ...(modeRevision !== undefined && { 'X-Wind-Mode-Revision': String(modeRevision) }) }, body: JSON.stringify(body) });
+              if (!response.ok) {
+                const payload = await response.json().catch(() => null) as { error?: unknown } | null;
+                if (response.status === 426 && payload?.error === 'client_update_required') noteClientUpdateRequired(payload.error);
+                if (response.status === 409 && payload?.error === 'mode_changed') noteModeChanged();
+                if (response.status === 409) {
+                  try { await SecureStore.deleteItemAsync(CANDIDATE); } finally { invalidateRead(CANDIDATE); }
+                }
+                throw new Error(`Active GPS session ${response.status}`);
+              }
               return await response.json();
             } finally { clearTimeout(timer); }
           },
         });
-      } catch (error) { await SecureStore.deleteItemAsync(CONTEXT); throw error; }
+      } catch (error) {
+        if (generation === authorityGeneration) {
+          try { await SecureStore.deleteItemAsync(CONTEXT); } finally { invalidateRead(CONTEXT); }
+        }
+        throw error;
+      }
       if (!activeGps || !stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
       const saved = await read<{ sessionId: string; seq: number }>(SEQUENCE);
       if (!stillValid() || await SecureStore.getItemAsync('token') !== token) return false;
@@ -112,8 +142,15 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     }
     const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
-    await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); invalidateRead(CONTEXT);
     if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return false;
+    try { await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); }
+    finally { invalidateRead(CONTEXT); }
+    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) {
+      if (generation === authorityGeneration) {
+        try { await SecureStore.deleteItemAsync(CONTEXT); } finally { invalidateRead(CONTEXT); }
+      }
+      return false;
+    }
     // The standard binary has no background capability. Its foreground watcher uses this same
     // authority envelope and delivery path, without requesting or registering a background task.
     if (!backgroundLocationEnabled()) { trackingEnabled = true; return true; }
@@ -134,7 +171,13 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
         },
       });
       return true;
-    } catch (error) { trackingEnabled = false; await SecureStore.deleteItemAsync(CONTEXT); throw error; }
+    } catch (error) {
+      if (generation === authorityGeneration) {
+        trackingEnabled = false;
+        try { await SecureStore.deleteItemAsync(CONTEXT); } finally { invalidateRead(CONTEXT); }
+      }
+      throw error;
+    }
   });
 }
 export async function backgroundLocationState(): Promise<'off' | 'starting' | 'sharing'> {
@@ -188,10 +231,12 @@ const deliveryIO = {
       const timer = setTimeout(() => controller.abort(), 15_000);
       try {
         const response = await fetch(`${API_URL}/api/location`, { method: 'POST', signal: controller.signal,
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Wind-Client': String(CLIENT_BUILD),
             ...(modeRevision !== undefined && { 'X-Wind-Mode-Revision': String(modeRevision) }) }, body: JSON.stringify(body) });
         noteServerDate(response.headers.get('date'), Date.now(), Date.now() - sentAt); // a clock corrected while Wind is in the background
-        const receipt = await response.json().catch(() => null) as { accepted?: boolean; reason?: string } | null;
+        const receipt = await response.json().catch(() => null) as { accepted?: boolean; reason?: string; error?: unknown } | null;
+        if (response.status === 426 && receipt?.error === 'client_update_required') noteClientUpdateRequired(receipt.error);
+        if (response.status === 409 && receipt?.error === 'mode_changed') noteModeChanged();
         return { status: response.ok && !receipt ? 502 : response.status, accepted: receipt?.accepted, reason: receipt?.reason };
       } finally { clearTimeout(timer); }
     },

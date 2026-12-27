@@ -171,14 +171,15 @@ export async function storedCart(required = false, userId?: number | null): Prom
   if (!key) return null;
   await load(); await writes;
   if (version !== scopeVersion) return cart;
+  const seq = mutationSeq;
   let stored: Cart | null = null;
   const raw = await storage.get(key, required).catch(error => {
     if (required) throw error;
     return null;
   });
   try { stored = readCart(JSON.parse(raw ?? 'null')); } catch { /* damaged: treat as empty */ }
-  if (version === scopeVersion && JSON.stringify(stored) !== JSON.stringify(cart)) { cart = stored; emit(); }
-  return version === scopeVersion ? stored : cart;
+  if (version === scopeVersion && seq === mutationSeq && JSON.stringify(stored) !== JSON.stringify(cart)) { cart = stored; emit(); }
+  return version === scopeVersion && seq === mutationSeq ? stored : cart;
 }
 export const cartLineKey = (itemId: number, selectionKey = '') => `${itemId}::${selectionKey}`;
 
