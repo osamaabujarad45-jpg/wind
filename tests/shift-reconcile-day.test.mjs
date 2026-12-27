@@ -130,13 +130,13 @@ async function shopTrip(admin, driver, customer, shop) {
 // nothing. Read the earlier window *after* the reversal so retroactive netting fails.
 async function checkCorrections(admin, driver, credit) {
   const receipts = [];
-  const window = (from, to, drawer, opening, closing) => {
+  const window = (from, to, drawer, opening, closing, manual = 0, payout = drawer === 0 ? 0 : -drawer) => {
     const report = reconcileShift(process.env.DB_PATH, from, to, drawer);
     const t = report.totals;
     assert.equal(report.expectedDrawerDeltaCents, drawer, `drawer for [${from}, ${to})`);
     assert.deepEqual([report.ok, report.drawerVarianceCents, t.ledgerUnexplainedAgorot], [true, 0, 0]);
     assert.deepEqual([t.openingOwedCents, t.closingOwedCents, t.shiftManualAdjCents, t.shiftPayoutsCents],
-      [opening, closing, 0, drawer === 0 ? 0 : -drawer]);
+      [opening, closing, manual, payout]);
   };
   for (const [intent, amount] of [['payout', 113], ['charge', 53]]) {
     mock.timers.tick(1);
@@ -150,8 +150,11 @@ async function checkCorrections(admin, driver, credit) {
     receipts.push([intent === 'payout' ? 'payout' : 'adjustment', amount, 'confirmed'], ['adjustment', -amount, 'confirmed']);
     window(from, split + 1, 0, -credit, -credit);
     if (intent === 'payout') {
-      window(from, split, -amount, -credit, amount - credit);
-      window(split, split + 1, amount, amount - credit, -credit);
+      window(from, split, -amount, -credit, amount - credit, 0, amount);
+      window(split, split + 1, amount, amount - credit, -credit, 0, -amount);
+    } else {
+      window(from, split, 0, -credit, amount - credit, amount, 0);
+      window(split, split + 1, 0, amount - credit, -credit, -amount, 0);
     }
   }
   mock.timers.tick(1);
