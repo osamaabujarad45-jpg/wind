@@ -29,7 +29,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
   const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
   const stubs = {
     react: {
-      useEffect, useLayoutEffect: useEffect,
+      useEffect, useLayoutEffect: useEffect, useSyncExternalStore: (_, read) => read(),
       useRef(initial) {
         const index = cursor++;
         if (!(index in slots)) slots[index] = { current: initial };
@@ -53,6 +53,7 @@ function harness(feed, order = feed[0], send = async () => { throw new Error('Re
     'local-alert': { useNewIds() {}, localAlert() {} },
     'merchant-settings': { useMerchantStatement: () => ({}), merchantStatus: () => '' },
     'merchant-offline': { cacheMerchantOrders: async () => {}, savedMerchantOrders: async () => null },
+    'api-client': { apiSessionRevision: () => 1, apiSessionSigningOut: () => false, subscribeApiSessionRevision: () => () => {} },
     parts: { useFormat: () => ({}) },
     api: { api: send, apiSessionRevision: () => 1, useApi: path => ({ reload: async () => { reads++; }, setData() {}, data: path === '/merchant' ? { merchant: { name: 'Shop', status: 'active', ...merchant } }
       : path === '/merchant/catalogue' ? { items: items ?? [] }

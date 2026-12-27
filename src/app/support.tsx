@@ -17,7 +17,36 @@ import { SkeletonList } from '../wind-kit';
 
 type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number };
 type Thread = { thread: { id: number; status: 'open' | 'closed'; orderId: number | null } | null; messages: Message[]; more: boolean };
+type MessageWindow = Pick<Thread, 'messages' | 'more'>;
 const code = (id: number) => ltr(orderCode(id));
+
+// The endpoint orders by id; the most recent copy of a message wins when pages overlap.
+function mergeMessages(...pages: Message[][]): Message[] {
+  const byId = new Map<number, Message>();
+  for (const page of pages) for (const message of page) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+// IDs are global, not contiguous within a conversation. Windows are connected only by an
+// observed overlap or by the server's immediate predecessor page for a requested cursor.
+// Keep each unresolved window's earlier cursor, even after the oldest window is complete.
+function mergeWindows(windows: MessageWindow[], page: MessageWindow, before?: number): MessageWindow[] {
+  if (!page.messages.length) {
+    return before === undefined ? windows : windows.map(w => w.messages[0]?.id === before ? { ...w, more: page.more } : w);
+  }
+  const ids = new Set(page.messages.map(m => m.id));
+  const linked: MessageWindow[] = [], rest: MessageWindow[] = [];
+  for (const w of windows) {
+    (w.messages.some(m => m.id === before || ids.has(m.id)) ? linked : rest).push(w);
+  }
+  const parts = [page, ...linked];
+  const first = Math.min(...parts.map(w => w.messages[0]!.id));
+  const more = parts.filter(w => w.messages[0]!.id === first).every(w => w.more);
+  // A new poll can refresh a known message. An earlier reply must not overwrite a newer copy.
+  const ordered = before === undefined ? [...linked, page] : parts;
+  const messages = mergeMessages(...ordered.map(w => w.messages));
+  return [...rest, { messages, more }].sort((a, b) => a.messages[0]!.id - b.messages[0]!.id);
+}
 
 export default function SupportScreen() {
   const { me } = useSession();
@@ -37,8 +66,9 @@ function SupportThread() {
   const [attach, setAttach] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  // Earlier pages, kept apart from the polled latest page; they belong to one conversation.
-  const [older, setOlder] = useState<{ thread: number; messages: Message[]; more: boolean } | null>(null);
+  const [pagingFailure, setPagingFailure] = useState<{ thread: number; rev: number; message: string } | null>(null);
+  // Once history is requested, retain the observed windows and their independent earlier cursors.
+  const [older, setOlder] = useState<{ thread: number; windows: MessageWindow[] } | null>(null);
   // Keep the last attempted canonical body with its id, even if the draft is edited and restored.
   const requestId = useRef<{ body: string; id: string } | null>(null);
   const draftRef = useRef(draft);
@@ -71,28 +101,46 @@ function SupportThread() {
   const offerOrder = !lostItem && orderId != null && linked !== orderId;
   const earlier = older && older.thread === thread?.id ? older : null;
   const latest = data?.messages ?? [];
-  const shown = earlier ? [...earlier.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
-  const more = earlier ? earlier.more : !!data?.more;
+  const latestWindow = { messages: latest, more: !!data?.more };
+  const windows = earlier ? mergeWindows(earlier.windows, latestWindow) : latest.length ? [latestWindow] : [];
+  const shown = windows.flatMap(w => w.messages);
+  // Fill the newest unverified gap first, one page per explicit Earlier request.
+  const cursor = [...windows].reverse().find(w => w.more)?.messages[0]?.id;
+  const more = cursor !== undefined;
   const loadingEarlier = useRef<{ thread: number; rev: number } | null>(null);
-  const [pagingThread, setPagingThread] = useState<number | null>(null);
+  const [pagingThread, setPagingThread] = useState<{ thread: number; rev: number } | null>(null);
   const activeThread = useRef(thread?.id);
   useEffect(() => { activeThread.current = thread?.id; }, [thread?.id]);
+  // Each poll joins the retained windows as it arrives; a long reconnect may leave a gap before the latest one.
+  const [mergedPoll, setMergedPoll] = useState(data);
+  if (data !== mergedPoll) {
+    setMergedPoll(data);
+    setOlder(current => !current || !data?.thread || current.thread !== data.thread.id ? null
+      : { ...current, windows: mergeWindows(current.windows, data) });
+  }
 
   async function loadEarlier() {
-    if (!thread || !shown.length || !more || activeThread.current !== thread.id) return;
+    if (!thread || cursor === undefined || activeThread.current !== thread.id) return;
     const rev = apiSessionRevision();
     if (loadingEarlier.current?.thread === thread.id && loadingEarlier.current.rev === rev) return;
     const request = { thread: thread.id, rev };
     loadingEarlier.current = request;
-    setPagingThread(thread.id);
+    // Start retaining the visible window before the request, not after its potentially delayed reply.
+    setOlder(current => current?.thread === thread.id
+      ? { ...current, windows: mergeWindows(current.windows, latestWindow) }
+      : { thread: thread.id, windows });
+    setPagingThread(request);
     const current = () => mounted.current && loadingEarlier.current === request &&
       activeThread.current === thread.id && rev === apiSessionRevision();
     try {
-      const page = await api<Thread>(`/support/thread?before=${shown[0]!.id}`);
+      const page = await api<Thread>(`/support/thread?before=${cursor}`);
       if (!current() || page.thread?.id !== thread.id) return;
-      setOlder({ thread: thread.id, messages: [...page.messages, ...(earlier?.messages ?? [])], more: page.more });
+      setOlder(previous => ({
+        thread: thread.id, windows: mergeWindows(previous?.thread === thread.id ? previous.windows : windows, page, cursor),
+      }));
+      setPagingFailure(null);
     } catch (e) {
-      if (current()) setFailure(err(e));
+      if (current()) setPagingFailure({ thread: thread.id, rev, message: err(e) });
     } finally {
       if (mounted.current && loadingEarlier.current === request) {
         loadingEarlier.current = null;
@@ -149,7 +197,8 @@ function SupportThread() {
     <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
     {captionOrder != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(captionOrder) })}</Txt>}
     {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={3} />) : <Card>
-      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={pagingThread === thread?.id} onPress={loadEarlier} />}
+      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={!!pagingThread && pagingThread.thread === thread?.id && pagingThread.rev === apiSessionRevision()} onPress={loadEarlier} />}
+      <ErrorText>{pagingFailure && pagingFailure.thread === thread?.id && pagingFailure.rev === apiSessionRevision() ? pagingFailure.message : undefined}</ErrorText>
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: space[2] }}>
         {shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
           alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}>

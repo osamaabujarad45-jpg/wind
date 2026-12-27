@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { AccessibilityInfo, FlatList, View } from 'react-native';
 import { api, useApi } from '../api';
-import type { CorridorReliability } from '../corridor-reliability';
+import { isCorridorUnknown, type CorridorReliability } from '../corridor-reliability';
 import { cities, city, isServiceCity, isolate, ltr, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
@@ -84,15 +84,16 @@ export default function Roads() {
       </Row>}
       <Plate>{visibleCorridors.map(item => {
         const routeLabel = fill(c.routeFromTo, { from: city(item.from)[language], to: city(item.to)[language] });
-        const stateLabel = c[`road_${item.state}`];
-        const delayLabel = item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
+        const unknown = isCorridorUnknown(item);
+        const stateLabel = unknown ? c.roadUnknown : c[`road_${item.state}`];
+        const delayLabel = !unknown && item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
         return <View key={item.key} accessible accessibilityLabel={aloud([routeLabel, stateLabel, delayLabel].filter(Boolean).join(' · '))}
           style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[2] }}>
           <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
             <Txt variant="label" style={{ flex: 1, minWidth: 140 }}>{routeLabel}</Txt>
             <Row gap={space[2]} style={{ alignItems: 'center' }}>
               {!!delayLabel && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'], color: tones[roadTone[item.state]].fg }}>{delayLabel}</Txt>}
-              <Badge label={stateLabel} tone={tones[roadTone[item.state]]} />
+              <Badge label={stateLabel} tone={unknown ? tones.muted : tones[roadTone[item.state]]} />
             </Row>
           </Row>
         </View>;

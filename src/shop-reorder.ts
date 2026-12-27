@@ -8,7 +8,7 @@ type ShopAgain = {
   basketTermsVersion?: number;
   lines: { itemId: number; qtyMilli: number; policy: ShopPolicy; byWeight?: boolean }[];
   items?: MerchantItem[];
-  changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null; /** still sold, with choices to make again */ chooseAr?: string; chooseEn?: string }[];
+  changes: { itemId: number; nameAr: string; nameEn: string; kind: string; toAgorot: number | null; /** still sold, with choices to make again */ chooseAr?: string; chooseEn?: string; chooseFresh?: true }[];
 };
 
 /** One line per changed item for the cart's "what changed" note, or null when nothing changed. */
@@ -24,7 +24,10 @@ export async function fetchReorder(orderId: number, post: <T>(path: string, body
   const { merchant } = again;
   if (!merchant || !Number.isSafeInteger(merchant.id) || merchant.id < 1) throw new Error('invalid_response');
   const chooseFresh = { kind: 'choose_fresh' as const, merchantId: merchant.id };
-  if (again.basketTermsVersion !== SHOP_BASKET_TERMS_VERSION || !Array.isArray(again.items) || !Array.isArray(again.lines)) return chooseFresh;
+  if (again.basketTermsVersion !== SHOP_BASKET_TERMS_VERSION || !Array.isArray(again.items) || !Array.isArray(again.lines) || !Array.isArray(again.changes)) return chooseFresh;
+  // A changed selling form with no named group must be chosen in the current shop, even in a mixed basket.
+  // Do not replace the user's cart with an incomplete reconstruction.
+  if (again.changes.some(change => change.chooseFresh === true)) return chooseFresh;
   const items = new Map(again.items.map(item => [item.id, item]));
   const lines: Cart['lines'] = [];
   for (const line of again.lines) {

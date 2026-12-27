@@ -42,6 +42,21 @@ const mapFaces = [...mapCss.matchAll(/@font-face\s*\{([^{}]+)\}/g)].map(([, decl
 assert.equal(mapFaces.length, 1, 'a labelled route downloads one face: two went over the cold map budget');
 assert.ok(statSync(join(root, 'public/vendor/wind-sans-v1/WindSans-SemiBold.woff2')).size <= 22_500, // Plex draws the same places in 4.5 KB more than Readex did
   'the label face stays a place-name subset (see .scratch/map-label-type)');
+// Without a GPOS table (mark, mkmk) the browser draws a kasra above its letter, so بِيرزيت reads with the wrong vowel.
+const woff2Tables = bytes => {
+  const known = 'cmap head hhea hmtx maxp name OS/2 post cvt fpgm glyf loca prep CFF VORG EBDT EBLC gasp hdmx kern LTSH PCLT VDMX vhea vmtx BASE GDEF GPOS GSUB'.split(' ');
+  const tables = []; let at = 48;
+  const length = () => { while (bytes[at++] & 0x80); };
+  for (let i = bytes.readUInt16BE(12); i > 0; i--) {
+    const flags = bytes[at++], index = flags & 63, tag = index === 63 ? bytes.toString('ascii', at, at += 4) : known[index] ?? index;
+    length();
+    if (['glyf', 'loca'].includes(tag) ? flags >> 6 !== 3 : flags >> 6 !== 0) length();
+    tables.push(tag);
+  }
+  return tables;
+};
+const labelTables = woff2Tables(readFileSync(join(root, 'public/vendor/wind-sans-v1/WindSans-SemiBold.woff2')));
+for (const table of ['cmap', 'glyf', 'GSUB', 'GPOS']) assert.ok(labelTables.includes(table), `the map label face keeps ${table}`);
 for (const [weight, file] of [[stopFont[1], 'WindSans-SemiBold']]) {
   const declarations = mapFaces.find(rule => rule.includes(`font-weight: ${weight};`)) ?? '';
   assert.match(declarations, /font-family:\s*"Wind Sans";/);

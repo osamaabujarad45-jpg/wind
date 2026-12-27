@@ -201,6 +201,16 @@ try {
   assert.throws(() => reconcileShift(copyPath, shiftStart, shiftEnd), /Only one of/);
   copy.exec('DROP TABLE shop_orders');
   assert.deepEqual(reconcileShift(copyPath, shiftStart, shiftEnd).totals, cleanReport.totals);
+  // Only an entry that undoes the payout exactly is drawer cash: an event that names another amount, or nothing readable, moves none.
+  const book = copy.prepare("INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, source, request_id) VALUES (?, 'adjustment', ?, 'Office', 'confirmed', ?, ?, ?, ?)");
+  const enter = (cents, source) => Number(book.run(driver.user.id, cents, driver.user.id, shiftStart + 1, source, randomUUID()).lastInsertRowid);
+  const link = detail => copy.prepare("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CASH_REVERSED', ?, ?)").run(driver.user.id, detail, shiftStart + 1);
+  const payout = enter(300, 'payout'), other = enter(-200, null), undo = enter(-300, null);
+  const drawerBooks = () => { const { totals } = reconcileShift(copyPath, shiftStart, shiftEnd); return [totals.shiftPayoutsCents, totals.shiftManualAdjCents]; };
+  link('not json'); link(JSON.stringify({ entryId: payout, reversalId: other }));
+  assert.deepEqual(drawerBooks(), [300, -500]);
+  link(JSON.stringify({ entryId: payout, reversalId: undo, reason: 'Never handed over' }));
+  assert.deepEqual(drawerBooks(), [0, -200]);
   copy.prepare('UPDATE orders SET completed_at = NULL WHERE id = ?').run(orderId);
   const undated = reconcileShift(copyPath, shiftStart, shiftEnd);
   copy.close();

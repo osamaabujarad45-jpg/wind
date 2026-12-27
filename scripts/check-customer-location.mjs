@@ -126,7 +126,7 @@ try {
   await page.waitForTimeout(300);
   await page.evaluate(() => { window.locationReview.mode = 'failure'; });
   await page.getByPlaceholder(/./).first().click();
-  await page.getByRole('button', { name: c.useLocation, exact: true }).click();
+  await page.getByRole('button', { name: c.useLocation, exact: true }).first().click(); // in the field; the row below does the same
   await page.getByText(c.locationManual, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.locationReview.active.size), 0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, 0);

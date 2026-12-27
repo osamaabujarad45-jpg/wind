@@ -3,15 +3,17 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Keep the pinned distribution and its complete licence alongside this derivative.
-// Wind mounts the attribution button, custom markers and gestures, not the optional
-// SVG toolbar and logo controls. All their other styles (and every attribution
-// image, forced-colour rule and gesture selector) stay verbatim.
+// Wind mounts the attribution button, custom markers and gestures only. Drop the rules that can
+// match nothing but MapLibre's popup, toolbar, top corners, scale, logo, user dot, page full screen and cooperative-gesture
+// screen. Every other selector and rule (each attribution image, forced-colour rule and gesture) stays verbatim.
+const UNUSED = /\.maplibregl-(?:popup|cooperative|user-location|spin|pseudo-fullscreen|ctrl-(?:top|group|scale|logo|compass|fullscreen|geolocate|globe|shrink|terrain|zoom-in|zoom-out|icon))/;
 function trimMapArt(css) {
-  return css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, selector) => {
-    if (selector !== 'a.maplibregl-ctrl-logo' &&
-      !/^\.maplibregl-ctrl button\.maplibregl-ctrl-(?:compass|fullscreen|geolocate|globe|shrink|terrain|zoom-in|zoom-out)\b\S* \.maplibregl-ctrl-icon$/.test(selector)) return rule;
-    return rule.replace(/url\("data:image\/svg\+xml;[^"]+"\)/g, 'none');
-  });
+  return css.replace(/@keyframes maplibregl-(?:user-location-dot-pulse|spin)\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '')
+    .replace(/([^{}]+)\{([^{}]*)\}/g, (rule, selector, body) => {
+      const used = selector.split(',').filter(part => !UNUSED.test(part));
+      return used.length ? `${used.join(',')}{${body}}` : '';
+    })
+    .replace(/@media[^{}]+\{\s*\}/g, '');
 }
 
 export function mapStyle(version) {
