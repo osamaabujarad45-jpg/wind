@@ -830,8 +830,9 @@ try {
   console.log(`PASS real-user UI QA gate: ${summary.totalStages} stages verified with 0 overlaps, 0 obstructions, 0 crushed maps, 0 errors`);
 } catch (error) {
   // A run that stops early keeps what it measured. A finished report is written above and stays as it is.
-  if (!finished) writeFileSync(join(outDir, 'report.json'), JSON.stringify({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
+  try { if (!finished) writeFileSync(join(outDir, 'report.json'), JSON.stringify({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
     remakeResize: remakeResizeSummary(allReports.filter(r => r.remakePaints).map(r => r.remakePaints), 2 * 2), behavioralFailures, runtimeErrors, reports: allReports }, null, 2));
+  } catch (unsaved) { console.error('Partial report not saved:', unsaved.message); } // a full disk must not hide the real failure
   throw error;
 } finally {
   await browser.close().catch(() => {});
