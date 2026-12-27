@@ -10,6 +10,7 @@ import { databaseUnavailable } from './http/database-errors.ts';
 import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
+import { registerTrips, waitingSeatSql } from './domain/trips.ts';
 import { versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
 import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
@@ -446,6 +447,10 @@ const servesFor = (vehicle: unknown): Service[] => vehicleServices[vehicle as Ve
 const activeLoad = async (driverId: number, reader = persistence) => (await reader.all(`SELECT service, shared, option FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, driverId))
   .map(r => ({ service: r.service as Service, shared: !!Number(r.shared ?? 0), option: r.option == null ? null : String(r.option) }));
 
+/** What canTake counts: the active work, and the seats of this captain's published trip that is about to leave (W6-02). Kept apart from
+ *  activeLoad, whose length also decides whether an old position is forgotten. */
+const seatLoad = async (driverId: number, reader = persistence) => [...await activeLoad(driverId, reader), ...(await trips.nearLoads([driverId])).get(driverId) ?? []];
+
 const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.phone driver_phone, d.vehicle driver_vehicle, d.plate driver_plate,
   l.lat loc_lat, l.lng loc_lng, l.updated_at loc_at, l.heading loc_heading, l.accuracy loc_accuracy, od.status dispute_status, od.reason dispute_reason, od.resolution dispute_resolution,
   (SELECT p.code FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_code, (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) dispute_credit_amount,
@@ -622,6 +627,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
   const canChangeDest = (personal || assigned) && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const trip = sharedTrips && r.service === 'ride' && r.shared && r.scheduled_for != null && (owner || assigned) ? await trips.orderTrip(r.id) : null;
   const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(reader, r) : null;
@@ -636,7 +642,10 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     contact: partyPhones ? r.contact : null, // drivers see phones only after accepting, and only inside the contact window
     pickupContact: partyPhones ? r.pickup_contact ?? r.contact : null,
     recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
-    price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
+    price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, // a shop never sees the captain's commission
+    // A seat waiting for its trip's captain reads as a ride booked ahead: published apps call a `requested` order a shop order and offer no cancel.
+    status: r.service === 'ride' && r.status === 'requested' ? 'searching' : r.status,
+    ...(trip && { trip }),
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
     ...(pickupChange && { pendingPickup: pickupChange }),
@@ -853,7 +862,8 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     ...(measured ? [seats, JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : [])));
   }
   const drivers = [...new Set(candidates.map(row => Number(row.driver_id)))];
-  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
+  const eligible = new Map<number, { load: Awaited<ReturnType<typeof seatLoad>>; stats: DriverStats }>();
+  const near = await trips.nearLoads(drivers, now);
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
@@ -861,7 +871,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     for (const id of ids) {
       if (accountModes && !await captainOnline(reader, id, now)) continue;
       if (lapsed.has(id)) continue;
-      eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
+      eligible.set(id, { load: [...await activeLoad(id, reader), ...near.get(id) ?? []], stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
     }
   }
   for (const f of candidates) {
@@ -1569,7 +1579,7 @@ async function me(user: User, payroll = false, sessionHash?: string, confirmSess
   return { user, subscription: user.accountMode === 'shop' ? null : await latestSubscription(user.id, user.role),
     plan: user.accountMode === 'shop' ? null : await activePlan(user.id, user.role), ...settingsResponse(await settings(), payroll && user.role === 'admin'), rideOfferSeconds,
     ...(profiles && shadow && { profilePreview: profiles }), ...(accountProfile && { accountProfile }),
-    capabilities: { enabledServices, pooling: enabledServices.includes('ride'), ...(await presenceOffered() ? {} : { driverPresence: false }),
+    capabilities: { enabledServices, pooling: enabledServices.includes('ride'), ...(sharedTrips && { sharedTrips: true }), ...(await presenceOffered() ? {} : { driverPresence: false }),
       ...(accountModes && { accountProfiles: true }),
       ...(!subscriptionsEnabled ? { subscriptions: false } : {}),
       ...(await intake.isPaused() ? { intakePaused: true } : {}),
@@ -2270,6 +2280,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     (await cashSettled(user.id));
     if ((await one(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, user.id, user.id)))
       fail(409, 'active_orders');
+    if (await trips.hasRiders(user.id)) fail(409, 'active_orders');
     // A shop cannot answer orders or settle money once its owner is gone, so open orders and unpaid goods are finished first.
     const ownedShop = await shopTables(persistence)
       ? await one(`SELECT id FROM merchants WHERE owner_user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id) : null;
@@ -3037,7 +3048,8 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
     const loads = new Map<number, { service: Service; shared: boolean; option: string | null }[]>();
     for (const o of await all(`SELECT driver_id, service, shared, option FROM orders WHERE status IN (${activeSql}) AND driver_id IN (${candidates.map(() => '?').join(',')})`, ...candidates.map(d => d.id)))
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
-    drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
+    const near = await trips.nearLoads(candidates.map(d => Number(d.id)));
+    drivers = candidates.filter(d => canTake([...loads.get(Number(d.id)) ?? [], ...near.get(Number(d.id)) ?? []], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
   if (drivers.length) {
     const eligible = await Promise.all(drivers.map(async driver =>
@@ -3118,6 +3130,13 @@ registerOpenSearchRoutes(route, openSearch);
 export async function sweepOpenSearches(now = Date.now()) {
   if (draining) return 0;
   const changed = await persistence.atomic({ purpose: 'open_search_reminders' }, () => remindOpenSearches(openSearch, now));
+  if (changed) await flushPush();
+  return changed;
+}
+/** Shared seats on published trips (W6-02). The sweep runs with the feature off too: that is how a switched-off trip gives its riders back. */
+export async function sweepTrips(now = Date.now()) {
+  if (draining) return 0;
+  const changed = await persistence.atomic({ purpose: 'shared_trips' }, () => trips.sweep(now));
   if (changed) await flushPush();
   return changed;
 }
@@ -3359,7 +3378,7 @@ async function guardScheduledCap(customerId: number) {
 
 async function guardOpenRide(customerId: number, service: Service) {
   if (service === 'ride' && await one(`SELECT id FROM orders WHERE customer_id=? AND service='ride'
-    AND (status IN (${activeSql}) OR (status='searching' AND scheduled_for IS NULL)) LIMIT 1`, customerId))
+    AND (status IN (${activeSql}) OR (status='searching' AND scheduled_for IS NULL)) AND NOT ${waitingSeatSql} LIMIT 1`, customerId))
     fail(409, 'ride_already_active');
 }
 
@@ -3371,7 +3390,7 @@ async function guardRideAssignment(orderId: number) {
   const ride = await one("SELECT customer_id FROM orders WHERE id=? AND service='ride'", orderId);
   if (!ride) return;
   await lockCustomerDemand(Number(ride.customer_id));
-  if (await one(`SELECT 1 FROM orders WHERE customer_id=? AND id<>? AND service='ride' AND status IN (${activeSql}) LIMIT 1`, ride.customer_id, orderId))
+  if (await one(`SELECT 1 FROM orders WHERE customer_id=? AND id<>? AND service='ride' AND status IN (${activeSql}) AND NOT ${waitingSeatSql} LIMIT 1`, ride.customer_id, orderId))
     fail(409, 'rider_ride_active');
 }
 
@@ -3884,10 +3903,11 @@ async function cancelBeforePickup(id: number, reviewReason: PickupReview['reason
   const row = (await one(`SELECT * FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
   // Concurrent retry after another device already cancelled: idempotent under the lock, no duplicate audit or push.
   if (row.status === 'cancelled') return false;
-  if (!cancellable.includes(row.status)) fail(409, 'cannot_cancel');
+  const waitingSeat = row.service === 'ride' && row.status === 'requested'; // W6-02: a trip seat whose captain has not confirmed
+  if (!waitingSeat && !cancellable.includes(row.status)) fail(409, 'cannot_cancel');
   // On PostgreSQL the active GPS trigger can delete the validated fix when the order leaves the active set.
-  if (row.status !== 'searching') await pickupPay(row, actorId, reviewReason);
-  if (!(await run("UPDATE orders SET status = 'cancelled', commission = NULL, updated_at = ? WHERE id = ? AND status IN ('searching', 'assigned', 'at_pickup')", Date.now(), id)).changes) fail(409, 'cannot_cancel');
+  if (row.status !== 'searching' && !waitingSeat) await pickupPay(row, actorId, reviewReason);
+  if (!(await run("UPDATE orders SET status = 'cancelled', commission = NULL, updated_at = ? WHERE id = ? AND (status IN ('searching', 'assigned', 'at_pickup') OR (service = 'ride' AND status = 'requested'))", Date.now(), id)).changes) fail(409, 'cannot_cancel');
   await dispatch.cancelForOrder(id);
   return true;
 }
@@ -4539,7 +4559,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       if (!enabledServices.includes(offered.service)) fail(409, 'service_unavailable');
       if (!servesFor(user.vehicle).includes(offered.service)) fail(409, 'wrong_vehicle');
       const carryingOffer = (await activeLoad(user.id));
-      if (!canTake(carryingOffer, offered.service, offered, user.vehicle)) fail(409, 'vehicle_busy');
+      if (!canTake(await seatLoad(user.id), offered.service, offered, user.vehicle)) fail(409, 'vehicle_busy');
       const offeredRate = await driverRate(user.id);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
@@ -4577,7 +4597,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
   const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
-  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
+  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad: seatLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
     documentRefusal: id => eligibility.documentRefusal(id) },
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
@@ -4620,7 +4640,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   const recommended = order.recommendedPrice ?? fail(409, 'fixed_price'); // Souq and older apps: accept at the shown price
   if (!enabledServices.includes(order.service) || !servesFor(user.vehicle).includes(order.service)
     || (order.service === 'ride' && !order.shared && !canTake([], order.service, order, user.vehicle))) fail(409, 'wrong_vehicle');
-  if (!canTake((await activeLoad(user.id)), order.service, order, user.vehicle)) fail(409, 'vehicle_busy');
+  if (!canTake((await seatLoad(user.id)), order.service, order, user.vehicle)) fail(409, 'vehicle_busy');
   const seats = order.service === 'ride' && order.shared ? seatsOf(order) : 1;
   const [min, max] = offerRange(recommended, seats);
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
@@ -4663,7 +4683,7 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
       || await eligibility.documentRefusal(Number(f.id))) fail(409, 'offer_expired');
     // Offers outlive a driver's next job while they can still pool (RIDE-13): one that no longer fits the vehicle has lapsed.
     const offerCarrying = await activeLoad(Number(f.id));
-    if (!canTake(offerCarrying, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
+    if (!canTake(await seatLoad(Number(f.id)), order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
     await guardRideAssignment(order.id);
     await guardCashCeiling(Number(f.price), order.id); // lowered since the driver offered, or a goods COD added since
     const rate = await driverRate(f.id);
@@ -5465,7 +5485,7 @@ registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limi
     const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
     if (!driver || driver.role !== 'driver' || driver.status !== 'active' || (accountModes && !await captainOnline(persistence, driverId))) return false;
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
-    return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
+    return canTake(await seatLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
 registerPlaceIndexRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-suggest', id), all,
   withdrawals: () => activePlaceWithdrawals({ all }) });
@@ -5582,7 +5602,7 @@ async function cashExposureCents(driverId: number) {
   // One statement, so PostgreSQL reads owed and in-hand from one snapshot: a job finishing between two reads cannot vanish from both.
   const shopReady = await shopTables(persistence);
   const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
-  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
+  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold), await trips.reserveCents(driverId)) : 0;
 }
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */
@@ -5689,7 +5709,17 @@ export const remindSupport = async (now = Date.now()) => {
 registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: emailTransaction, writeToPerson: supportInbox.writeToPerson,
   needReviewer: async user => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
-registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
+// W6-02: nothing answers and nothing is written while the switch is off.
+const sharedTrips = process.env.WIND_SHARED_TRIPS === '1' && enabledServices.includes('ride');
+const trips = registerTrips(route, { db: persistence, enabled: sharedTrips, fail, uuid, need, needActive, limit, identityKey, text, normalizePhone,
+  payloadHash, bookedPoint, apartPins, riderConsent, roadMinutes: async (a, b) => { try { return (await roadRoute(a, b)).minutes; } catch { return crowKm(a, b) * 1.4 / 50 * 60; } },
+  getOrder, settings, driverStats, driverRate, guardCashCeiling, guardCashCap, guardScheduledCap, lockRider: lockCustomerDemand, intakePaused: () => intake.isPaused(),
+  approvalRequired: production && selfService, documentRefusal: (id, at) => eligibility.documentRefusal(id, at),
+  measured: async id => persistence.backend === 'postgres' && await measuredCapability(persistence) && !!await one('SELECT 1 FROM driver_eligibility WHERE driver_id = ?', id),
+  captainOnline: async id => !accountModes || await captainOnline(persistence, id), safetyFree,
+  ensureAssignment: (o, d) => rideLifecycle.ensureAssignment(o, d, 'legacy'), clearAssignment: id => rideLifecycle.clearAssignment(id), restoredFare,
+  reoffer: (id, customer, driver) => reofferReleased('ride', id, customer, driver), queuePush, wakeOrderLive });
+registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad: seatLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
   permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
   pairOpen: driverId => pairOpenSql(persistence, String(Number(driverId)), 'orders.customer_id'),
@@ -6095,6 +6125,7 @@ const editUser: Handler = async ({ user, params, body }) => {
     if (Object.keys(locked).some(key => (locked[key] ?? null) !== (target[key] ?? null))) fail(409, 'user_changed');
     if (identityOrRoleChange &&
       (await one(`SELECT id FROM orders WHERE (driver_id = ? AND status IN (${activeSql})) OR (customer_id = ? AND status IN ('requested','searching',${activeSql}))`, target.id, target.id))) fail(409, 'active_orders');
+    if (identityOrRoleChange && await trips.hasRiders(target.id)) fail(409, 'active_orders');
     if (!accountModes && roleChanged && target.role === 'driver') (await cashSettled(target.id));
     // A blocked customer loses the handover code, so a courier on the way could never finish. Support cancels or waits first.
     if ((target.role === 'customer' || accountModes) && status === 'blocked' && target.status !== 'blocked'
@@ -6708,6 +6739,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
             && await paymentsAvailable(persistence)) await payments.settlementGate(orderId, 'cash');
         } else await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
       }
+      if (req.method === 'POST' && target && url.pathname.endsWith('/ride/no-show')) await trips.guardNoShow(Number(target[1])); // W6-02 rule 25
       const driverWork = /^\/api\/jobs\/(\d+)\/(accept|offer)$/.exec(url.pathname);
       const customerOffer = /^\/api\/orders\/(\d+)\/offers\/(\d+)\/accept$/.exec(url.pathname);
       const submittingQuote = req.method === 'POST' && driverWork?.[2] === 'offer';
@@ -6771,7 +6803,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     };
     const journeyHistory = req.method === 'GET' && url.pathname === '/api/orders' && url.searchParams.get('journeyProtocol') === '1';
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
-      && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
+      && /^\/api\/(?:orders|jobs|trips|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
       && url.pathname !== '/api/orders' && !/^\/api\/orders\/[^/]+\/payments(?:\/|$)/.test(url.pathname);
     if (profileWrite) {
       let refusal: HttpError | undefined;
@@ -7132,6 +7164,7 @@ if (import.meta.main) {
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
     scheduleMaintenance(async () => { (await sweepOpenSearches()); }, 60_000); // requests nobody has taken (RIDE-05)
+    scheduleMaintenance(async () => { (await sweepTrips()); }, 60_000); // published trips: confirm, give back, end
     scheduleMaintenance(async () => { (await sweepSilentCaptains()); }, 60_000); // a captain's closed app stops the customer's map (F11)
     scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
     scheduleMaintenance(async () => { await remindSupport(); }, 10 * 60_000);
