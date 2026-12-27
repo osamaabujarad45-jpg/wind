@@ -53,17 +53,23 @@ export async function applyFontScale200(page) {
   await page.waitForTimeout(350);
 }
 
-/**
- * Lines of text and map labels a person cannot read whole. A line counts when part of it shows and
- * more than 4px of its height is cut off, or when something unrelated sits on it; a line scrolled
- * fully out of view does not. A map label counts as soon as anything outside the map covers it.
- */
-export function readingFindings({ lines, labels }) {
+const visibleLine = ({ seen }) => seen.bottom - seen.top > 2 && seen.right - seen.left > 2;
+const sampledLabel = ({ text, points }) => points > 0 && text.trim().length > 0;
+
+/** A partially visible line loses at most 4 CSS pixels on either axis. Ignore lines scrolled out of view. */
+export function readingFindings({ lines, labels }, { expectStopLabel = true, expectedText } = {}) {
+  const visible = lines.filter(visibleLine);
+  // Private-use icon glyphs, or an unrelated row that happened to render first, cannot stand in for the caption.
+  const measured = visible.some(({ text }) => expectedText ? text.includes(expectedText) : /[\p{L}\p{N}]/u.test(text));
   return [
-    ...lines.flatMap(({ text, line, seen, covered }) => {
-      const cut = Math.round((line.bottom - line.top) - Math.max(0, seen.bottom - seen.top));
-      return seen.bottom - seen.top > 2 && seen.right - seen.left > 2 && (cut > 4 || covered.length)
-        ? [{ kind: 'CUT_TEXT', text, line, cutPx: cut > 4 ? cut : 0, coveredBy: covered }] : [];
+    ...(!measured ? [{ kind: 'MISSING_TEXT', expectedText }] : []),
+    ...(expectStopLabel && !labels.some(sampledLabel) ? [{ kind: 'MISSING_STOP_LABEL' }] : []),
+    ...visible.flatMap(({ text, line, seen, covered, omittedHeight = 0 }) => {
+      const cutXPx = Math.round((seen.left - line.left) + (line.right - seen.right));
+      const cutYPx = Math.round(Math.max(omittedHeight, (seen.top - line.top) + (line.bottom - seen.bottom)));
+      const cut = Math.max(cutXPx, cutYPx);
+      return cut > 4 || covered.length
+        ? [{ kind: 'CUT_TEXT', text, line, seen, cutXPx, cutYPx, cutPx: cut > 4 ? cut : 0, coveredBy: covered }] : [];
     }),
     ...labels.flatMap(({ text, rect, points, covered }) => covered.length
       ? [{ kind: 'MAP_LABEL_COVERED', text, rect, coveredPoints: `${covered.length}/${points}`, coveredBy: [...new Set(covered)] }] : []),
@@ -71,58 +77,102 @@ export function readingFindings({ lines, labels }) {
 }
 
 /** Read every visible line and stop label of the settled page. Boxes are CSS pixels of the outer page. */
-export async function measureReading(page) {
-  return page.evaluate(() => {
+export async function measureReading(page, { routeLabels } = {}) {
+  return page.evaluate(routeLabels => {
     const box = r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
     const name = el => (el?.getAttribute?.('data-testid') || el?.getAttribute?.('aria-label') || el?.textContent || el?.tagName || 'nothing').trim().slice(0, 60);
+    const clips = value => /^(hidden|scroll|auto|clip)$/.test(value);
+    const clamped = style => parseInt(style.webkitLineClamp, 10) > 0;
+    // SCREENS.md P-Review: only the two named, editable, single-line stops may elide the
+    // trailing edge. The captain's screens grant no exception, even when RN sets ellipsis.
+    const routeStop = (el, style, text) => {
+      if (!routeLabels || style.textOverflow !== 'ellipsis' || style.whiteSpace !== 'nowrap' || !clips(style.overflowX)) return false;
+      const label = el.closest('[role="button"],button')?.getAttribute('aria-label');
+      return label && (label === routeLabels.pickup || label === routeLabels.dropoff)
+        && label.endsWith(': ' + text.replace(/[\u2066-\u2069]/g, ''));
+    };
+    const covering = (el, seen, passive) => {
+      // Hit-testing a passive caption normally returns whatever is *behind* it. Make only
+      // that caption hit-testable for the synchronous probes, preserving the stacking order.
+      const original = el.getAttribute('style');
+      const covered = new Set();
+      try {
+        if (passive) el.style.setProperty('pointer-events', 'auto', 'important');
+        for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, (seen.top + seen.bottom) / 2);
+          if (hit && !hit.contains(el) && !el.contains(hit)) covered.add(name(hit));
+        }
+      } finally {
+        if (passive) {
+          if (original === null) el.removeAttribute('style');
+          else el.setAttribute('style', original);
+        }
+      }
+      return [...covered];
+    };
     const lines = [], labels = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes: for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const el = node.parentElement;
-      if (!node.textContent.trim() || !el || el.closest('iframe, script, style, svg, [aria-hidden="true"], [inert]')) continue;
+      const text = node.textContent.trim();
+      if (!text || !el || el.closest('iframe, script, style, svg, [aria-hidden="true"], [inert]')) continue;
       const style = getComputedStyle(el);
-      if (style.visibility === 'hidden' || style.display === 'none' || style.pointerEvents === 'none' || parseFloat(style.opacity) < 0.05) continue;
+      if (style.visibility !== 'visible') continue;
       const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
       for (let p = el; p; p = p.parentElement) {
         const s = getComputedStyle(p), r = p.getBoundingClientRect();
-        // The text's own box may be a little shorter than its glyph box; only an outer box cuts it.
-        if (p !== el && /(hidden|scroll|auto|clip)/.test(s.overflowY)) { clip.top = Math.max(clip.top, r.top); clip.bottom = Math.min(clip.bottom, r.bottom); }
-        if (/(hidden|scroll|auto|clip)/.test(s.overflowX)) { clip.left = Math.max(clip.left, r.left); clip.right = Math.min(clip.right, r.right); }
+        if (s.display === 'none' || parseFloat(s.opacity) < 0.05) continue nodes;
+        if (s.display === 'inline') continue; // overflow does not clip a non-replaced inline
+        const left = r.left + p.clientLeft, top = r.top + p.clientTop;
+        if (clips(s.overflowY) || clamped(s)) { clip.top = Math.max(clip.top, top); clip.bottom = Math.min(clip.bottom, top + p.clientHeight); }
+        if (clips(s.overflowX)) { clip.left = Math.max(clip.left, left); clip.right = Math.min(clip.right, left + p.clientWidth); }
       }
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const line of range.getClientRects()) {
-        if (line.width < 3 || line.height < 3) continue;
-        const seen = { left: Math.max(line.left, clip.left), top: Math.max(line.top, clip.top), right: Math.min(line.right, clip.right), bottom: Math.min(line.bottom, clip.bottom) };
-        const covered = [];
-        if (seen.right - seen.left > 2 && seen.bottom - seen.top > 2) for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, (seen.top + seen.bottom) / 2);
-          if (hit && !hit.contains(el) && !el.contains(hit)) covered.push(name(hit));
+      // A clamp can omit a whole line, leaving no partially visible rect. Count the text
+      // box's hidden height once, never the scroll extent of the enclosing sheet.
+      const rects = [...range.getClientRects()];
+      const ownBottom = el.getBoundingClientRect().top + el.clientTop + el.clientHeight;
+      const lostLine = /^(hidden|clip)$/.test(style.overflowY) && rects.some(r => r.top >= ownBottom);
+      let omittedHeight = !el.firstElementChild && (clamped(style) || lostLine)
+        ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+      const ellipsis = routeStop(el, style, text);
+      for (const r of rects) {
+        if (r.width < 3 || r.height < 3) continue;
+        const line = box(r);
+        if (ellipsis) {
+          const left = el.getBoundingClientRect().left + el.clientLeft;
+          if (style.direction === 'rtl') line.left = Math.max(line.left, left);
+          else line.right = Math.min(line.right, left + el.clientWidth);
         }
-        lines.push({ text: node.textContent.trim().slice(0, 60), line: box(line), seen, covered: [...new Set(covered)] });
+        const seen = { left: Math.max(line.left, clip.left), top: Math.max(line.top, clip.top), right: Math.min(line.right, clip.right), bottom: Math.min(line.bottom, clip.bottom) };
+        if (seen.right - seen.left <= 2 || seen.bottom - seen.top <= 2) continue;
+        const covered = covering(el, seen, style.pointerEvents === 'none');
+        lines.push({ text, line, seen, covered, omittedHeight });
+        omittedHeight = 0;
       }
     }
     for (const frame of document.querySelectorAll('iframe[data-wind-map]')) {
-      if (frame.closest('[aria-hidden="true"], [inert]')) continue;
+      if (frame.closest('[aria-hidden="true"], [inert]') || !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
       const at = frame.getBoundingClientRect();
       for (const el of frame.contentDocument?.querySelectorAll('.stop-label') ?? []) {
-        const style = frame.contentWindow.getComputedStyle(el), r = el.getBoundingClientRect();
-        if (el.hidden || style.display === 'none' || style.visibility === 'hidden' || r.width < 2 || r.height < 2) continue;
+        const r = el.getBoundingClientRect();
+        if (el.hidden || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.width < 2 || r.height < 2) continue;
         const rect = { left: at.left + r.left, top: at.top + r.top, right: at.left + r.right, bottom: at.top + r.bottom };
         const covered = [];
         let points = 0;
         for (const across of [0.1, 0.5, 0.9]) for (const down of [0.2, 0.8]) {
           const x = rect.left + r.width * across, y = rect.top + r.height * down;
-          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue; // outside the screen is not covered
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || x < at.left || y < at.top || x >= at.right || y >= at.bottom) continue;
           points++;
           const hit = document.elementFromPoint(x, y);
           if (hit !== frame) covered.push(name(hit));
         }
-        labels.push({ text: el.textContent.trim(), rect, points, covered });
+        if (points && el.innerText.trim()) labels.push({ text: el.innerText.trim(), rect, points, covered });
       }
     }
     return { lines, labels };
-  });
+  }, routeLabels);
 }
 
 /**
@@ -132,7 +182,7 @@ export async function measureReading(page) {
  * - OVERLAP_TEXT_CONTROL: visible text node overlaps an unrelated interactive control
  * - MAP_CHROME_OVERLAP: MapLibre iframe chrome (#tilt, #recenter, .stop-label) overlaps an outer control
  * - CLIPPED_X: visible control clips outside horizontal viewport (excluding intentional horizontal scrollers)
- * - CUT_TEXT, MAP_LABEL_COVERED: only with checkReading, see readingFindings
+ * - MISSING_TEXT, MISSING_STOP_LABEL, CUT_TEXT, MAP_LABEL_COVERED: only with checkReading
  * - MAP_CRUSHED: full-screen map peek screen leaves less than minMapPct% unobstructed map height
  */
 export async function auditPage(page, stage, lang, {
@@ -400,7 +450,11 @@ export async function auditPage(page, stage, lang, {
   }
 
   // 8. Opt-in: whole lines and uncovered stop labels (V7, the 711px captain screens)
-  if (checkReading) report.findings.push(...readingFindings(await measureReading(page)));
+  if (checkReading) {
+    const sample = await measureReading(page, checkReading);
+    report.reading = { lines: sample.lines.length, labels: sample.labels.length };
+    report.findings.push(...readingFindings(sample, checkReading));
+  }
 
   const key = `${lang}-${stage}`.replace(/[^a-z0-9_-]/gi, '_');
   if (outDir && (alwaysShot || (saveShot && report.findings.length > 0))) {
@@ -408,6 +462,7 @@ export async function auditPage(page, stage, lang, {
   }
   return {
     stage, lang,
+    ...(checkReading && { reading: report.reading }),
     controlCount: report.controlCount,
     disabledControls: report.disabledControls,
     findings: report.findings,

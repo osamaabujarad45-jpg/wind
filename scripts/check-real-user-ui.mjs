@@ -704,18 +704,26 @@ try {
 
     // Keep the portrait tablet separate from the phone flows so their sheet state cannot leak.
     const tablet = { width: 711, height: 1138 };
-    for (const [who, path, stage, minMapPct, theme] of [
+    for (const [who, path, stage, minMapPct, theme, checkReading] of [
       [customer2, '/order/' + orderInTransit.id, '06d-order-in-transit-711', 45, 'day'],
-      // V7: the captain's stopped notice beside "Turn on location", and the order sheet over the stop labels.
-      [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night'],
-      [driver1, '/order/' + orderAssigned.id, '07e-driver-order-night-711', 35, 'night'],
+      // DriverMap browses without route markers. The assigned order must show its active pickup.
+      [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night', { expectedText: c.captainLaunchOfflineNotice, expectStopLabel: false }],
+      [driver1, '/order/' + orderAssigned.id, '07e-driver-order-night-711', 35, 'night', { expectedText: orderAssigned.pickupNote, expectStopLabel: true }],
     ]) {
       await withSession(lang, who.token, { viewport: tablet, theme }, async page => {
         await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().waitFor();
-        await page.waitForTimeout(900);
+        if (checkReading) {
+          await page.getByText(checkReading.expectedText).first().waitFor();
+          if (checkReading.expectStopLabel) {
+            await page.frameLocator('iframe[data-wind-map]').locator('.stop-label:visible')
+              .filter({ hasText: checkReading.expectedText }).first().waitFor();
+          }
+        } else {
+          await page.waitForTimeout(900); // unchanged customer 06d flow
+        }
         assert.equal(new URL(page.url()).pathname.replace(/\/$/, ''), path, stage + ' redirected');
-        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true, checkReading: who === driver1 }));
+        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true, checkReading }));
       });
     }
 

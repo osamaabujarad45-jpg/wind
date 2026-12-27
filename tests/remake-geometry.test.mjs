@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {assertRemakeFrame,assertRemakeTransition,measureRemakeFrame,remakeFrameReport,remakeResizeSummary,remakeTransitionReport} from '../scripts/lib/remake-geometry.mjs';
-import {readingFindings} from '../scripts/lib/ui-geometry-audit.mjs';
+import {measureReading,readingFindings} from '../scripts/lib/ui-geometry-audit.mjs';
 
 const narrow = {width:375,height:669,open:false};
 const sample = (width=375,height=669,changes={}) => {
@@ -155,4 +156,55 @@ test('a cut caption and a covered stop label are found; whole, scrolled-away and
   const found=readingFindings({lines:[{...whole,text:'cut',seen:{...line,bottom:610}},{...whole,text:'under',covered:['Turn on location']}],
     labels:[{text:'stop',rect:line,points:6,covered:['Show details','Show details']}]});
   assert.deepEqual(found.map(f=>[f.kind,f.text,f.cutPx??f.coveredPoints,f.coveredBy]),[['CUT_TEXT','cut',10,[]],['CUT_TEXT','under',0,['Turn on location']],['MAP_LABEL_COVERED','stop','2/6',['Show details']]]);
+});
+
+const caption = {left:20,top:40,right:120,bottom:60};
+const whole = {text:'Pickup',line:caption,seen:caption,covered:[]};
+const stop = {text:'Market',rect:caption,points:6,covered:[]};
+test('reading requires visible text and a sampled stop on order maps, only text on the Jobs browse map',()=>{
+  const kinds=(lines,labels,options)=>readingFindings({lines,labels},options).map(f=>f.kind);
+  assert.deepEqual(kinds([],[]),['MISSING_TEXT','MISSING_STOP_LABEL']);
+  assert.deepEqual(kinds([{...whole,text:'\uf101'}],[stop]),['MISSING_TEXT']);
+  assert.deepEqual(kinds([whole],[stop],{expectedText:'Offline'}),['MISSING_TEXT']);
+  assert.deepEqual(kinds([whole],[stop],{expectedText:'Pickup'}),[]);
+  assert.deepEqual(kinds([{...whole,seen:{...caption,bottom:40}}],[stop]),['MISSING_TEXT']);
+  assert.deepEqual(kinds([whole],[{...stop,points:0},{...stop,text:' '}]),['MISSING_STOP_LABEL']);
+  assert.deepEqual(kinds([whole],[],{expectStopLabel:false}),[]);
+  assert.deepEqual(kinds([],[],{expectStopLabel:false}),['MISSING_TEXT']);
+  assert.deepEqual(kinds([whole],[stop]),[]);
+});
+
+test('horizontal losses count from either edge including RTL, with the same four-pixel tolerance',()=>{
+  const check=(text,seen)=>readingFindings({lines:[{...whole,text,seen:{...caption,...seen}}],labels:[stop]});
+  assert.equal(check('Pickup',{right:108})[0].cutXPx,12);
+  assert.equal(check('الاستلام',{left:31})[0].cutXPx,11);
+  assert.deepEqual(check('Pickup',{right:116}),[]);
+  assert.deepEqual(check('الاستلام',{left:24}),[]);
+});
+
+// Run the actual page callback against one line. Chromium exercises the CSS layout in check-remake-hit-fixture.
+async function readCaption({height=20,scrollHeight=height,clamp='none',pointerEvents='auto'}={}) {
+  const style={display:'block',visibility:'visible',pointerEvents,opacity:'1',overflowY:'hidden',overflowX:'hidden',webkitLineClamp:clamp};
+  const el={style:{setProperty(){},removeProperty(){}},getAttribute:()=>null,removeAttribute(){},closest:()=>null,
+    clientLeft:0,clientTop:0,clientWidth:100,clientHeight:height,scrollHeight,scrollWidth:100,
+    getBoundingClientRect:()=>({...caption,bottom:40+height}),contains:other=>other===el};
+  const nodes=[{parentElement:el,textContent:'Pickup'}];
+  const document={createTreeWalker:()=>({nextNode:()=>nodes.shift()}),querySelectorAll:()=>[],
+    createRange:()=>({selectNodeContents(){},getClientRects:()=>[{...caption,width:100,height:20}]}),elementFromPoint:()=>el};
+  const page={evaluate:(fn,arg)=>runInNewContext('('+fn+')(arg)',{
+    arg,document,NodeFilter:{SHOW_TEXT:4},innerWidth:375,innerHeight:669,getComputedStyle:()=>style,
+  })};
+  return readingFindings(await measureReading(page),{expectStopLabel:false});
+}
+test('a short text box and a clamp hiding an entire line fail, a fitting box and clamp pass',async()=>{
+  assert.equal((await readCaption({height:12}))[0].cutYPx,8);
+  assert.equal((await readCaption({clamp:'1',scrollHeight:40}))[0].cutYPx,20);
+  assert.equal((await readCaption()).length,0);
+  assert.equal((await readCaption({clamp:'1'})).length,0);
+});
+test('pointer-events none text is measured both cut and whole',async()=>{
+  const [cut]=await readCaption({height:10,pointerEvents:'none'});
+  assert.equal(cut.kind,'CUT_TEXT');
+  assert.equal(cut.cutYPx,10);
+  assert.equal((await readCaption({pointerEvents:'none'})).length,0);
 });
