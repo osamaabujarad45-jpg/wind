@@ -1,8 +1,8 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, on top of `43bf9a08`.
+Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `6df08be5`.
 
-You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else is working on them. Read the scope notes below first. After those, take the queue from the top.
+You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else is working on them. Read the scope notes below first. The queue is empty for now: I add jobs when your first result arrives.
 
 ## Working rules
 
@@ -17,8 +17,11 @@ You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else
 
 | Owner | Files |
 | --- | --- |
-| Lead | `public/map.html`, `public/vendor/wind-sans-v1/`, `src/app/order/[id].tsx`, `src/ui.tsx`, `src/app/admin/_layout.tsx`, `scripts/check-scenarios.mjs`, `scripts/check-a11y.mjs`, `scripts/check-customer-location.mjs`, `scripts/subset-web-fonts.mjs`, `scripts/run-tests.mjs`, `tasks/*`, `docs/*` |
-| Dot | `src/app/merchant/index.tsx`, `src/merchant-offline.ts`, `src/merchant-orders.ts`, `server/domain/shop.ts`, `src/shop-reorder.ts`, `src/shop-ui.tsx`, `src/app/support.tsx`, `src/profile-row.tsx`, `src/app/receipt/[id].tsx`, `scripts/check-phone-real-user.mjs`, `scripts/phone-test-server.mjs`, `scripts/lib/parcel-lifecycle-evidence.mjs`, and the tests for these |
+| Lead | `public/map.html`, `public/vendor/`, `src/parts.tsx`, `src/booking-views.tsx`, `src/trip-search.tsx`, `scripts/check-a11y.mjs`, `scripts/map-style.mjs`, `scripts/subset-web-fonts.mjs`, `scripts/run-tests.mjs`, `tasks/*`, `docs/*` |
+| GPT 6.3 Astra (lead's workers) | D-1, D-2 and D-3 below: `server/domain/open-search.ts`, the offer rule in `server/main.ts`, `tests/open-search.test.mjs`, `tests/installed-clients.test.mjs`, `tests/fixtures/installed-clients/`, `tests/shift-reconcile-day.test.mjs` |
+| Dot | new `tests/eta-freshness-roles.test.mjs`, `tests/admin-access-matrix.test.mjs`, `docs/requirements/drafts/W6-SHARED-SEATS.md` |
+
+Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, so those files are free again. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
 
 ### How to send work back
 
@@ -57,7 +60,7 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 ### W5-R1: only the part that is not already in hand
 
-- **Leave out** the `check-scenarios.mjs` map recovery and `check-customer-location.mjs` alignment. I have finished them and am testing them now; they will be in my next push.
+- **Leave out** the `check-scenarios.mjs` map recovery and `check-customer-location.mjs` alignment. They are finished and in `157825ae`.
 - **Do not edit `public/map.html`.** Send a finding with a small failing case instead.
 - **Goal:** for all 32 resize cases, report every sampled frame on its own: tiles ready, area covered, controls reachable. One failure must not hide another in the same frame.
 - **Also** check V7 (711 px wide, Night, captain's jobs and order sheet) for clipped captions and covered map labels.
@@ -68,7 +71,7 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 ### D-1: an expired offer must not silence a search
 
-- **Status:** ready, highest priority after RG-06A.
+- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
 - **Problem, confirmed in code:** `remindOpenSearches` in `server/domain/open-search.ts` skips an order when any offer row exists. The customer only sees offers younger than `OFFER_TTL_MS` from captains who can still take the job. When every offer has expired, the customer sees none, captains are not rung again, and the customer is never told that nobody answered.
 - **Goal:** only an offer the customer could accept now holds back the second ring and the notice. Use the same rule the customer's offer list uses, taken from one shared place, so the two cannot drift apart. Watch the exact expiry moment and a captain who has since become busy, been suspended or released the order.
 - **Files:** `server/domain/open-search.ts`, the smallest needed part of `server/main.ts` (the offer rule near `OFFER_TTL`), `tests/open-search.test.mjs`.
@@ -76,7 +79,7 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 ### D-2: old app versions keep working (P0 C)
 
-- **Status:** ready.
+- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
 - **Goal:** requests as the published app versions send them still get one saved result from today's server, including a resend after a lost reply, a server restart in between, and a different signed-in account.
 - **Start from** the published clients' request shapes in git history: 1.1.19 and 1.1.20. Cover booking, accept, arrival, pickup, handover, cash record and cancel.
 - **Files:** new `tests/installed-clients.test.mjs` and `tests/fixtures/installed-clients/`. Invented data only.
@@ -84,7 +87,7 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 ### D-3: one shift, zero unexplained agorot (P0 E, the part that needs no real cash)
 
-- **Status:** ready after D-1.
+- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
 - **Goal:** a generated day of mixed ride, parcel and shop orders, with returns, disputes, corrections, missing pieces and changed prices, reconciles to zero in the shift report, the captain's screen figures and the admin cash figures.
 - **Files:** new `tests/shift-reconcile-day.test.mjs`. If a figure is wrong, send the smallest failing case. Do not change money code; that needs two reviewers.
 - **Checks:** at least 200 orders from a fixed seed, integer agorot throughout, the same totals from every source.
