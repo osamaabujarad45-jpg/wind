@@ -1384,7 +1384,8 @@ registerTreasuryRoutes(route, {
 registerPairBlockRoutes<User>(route, { db: persistence, fail, limit, getOrder });
 const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), radius: () => CHECKPOINT_RADIUS, fail, clientIp: clientAddress, limit,
   // The usual road, whatever is closed today: a closure must not move the line it is measured against.
-  usualRoad: async (from, to) => (await roadRoute(city(from), city(to), null, { closed: [], slow: [] })).line });
+  // `osrmUrl` is declared further down, so the setting is read here.
+  usualRoad: !process.env.OSRM_URL?.trim() ? undefined : async (from, to) => (await roadRoute(city(from), city(to), null, { closed: [], slow: [] })).line });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({

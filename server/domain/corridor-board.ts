@@ -49,10 +49,10 @@ export function usualRoads(find: NonNullable<CorridorBoardDeps['usualRoad']>, ch
         loaded = true;
       } catch (error) {
         missing = true;
-        if ((error as { status?: number }).status !== 404) break; // the router, not this road
+        if ((error as { status?: number } | null)?.status !== 404) break; // the router, not this road
       }
     }
-    nextAt = now() + (missing ? ROADS_RETRY_MS : ROADS_KEEP_MS);
+    nextAt = missing ? now() + ROADS_RETRY_MS : Math.min(...loadedAt.values()) + ROADS_KEEP_MS; // the oldest line is due first
     if (loaded) changed();
   };
   const refresh = () => {

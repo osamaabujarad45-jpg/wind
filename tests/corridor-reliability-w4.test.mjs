@@ -8,7 +8,7 @@ import {
   isCorridorUnknown,
   WEST_BANK_CORRIDORS,
 } from '../src/corridor-reliability.ts';
-import { usualRoads } from '../server/domain/corridor-board.ts';
+import { registerCorridorBoardRoutes, usualRoads } from '../server/domain/corridor-board.ts';
 import { apiCaller } from './support/api.mjs';
 
 // 1. Corridor reliability aggregation: open, slow, delayed (>=2 slow), and closed states + confidence.
@@ -24,6 +24,15 @@ assert.equal(ramNab.state, 'slow'); // only the checkpoint naming both ends is s
 assert.equal(ramNab.delayMinutes, 15);
 assert.equal(ramNab.confidence, 'medium'); // Huwwara names one end and no longer affects this corridor
 assert.equal(ramNab.lastConfirmedAt, now - 30_000);
+
+// Two slow checkpoints on the same road make it delayed: one names both ends, the other lies on the road.
+const delayed = buildCorridorBoard([
+  { id: 1, name: 'Huwwara', cities: ['nablus'], point: { latitude: 32.178, longitude: 35.2735 }, status: 'slow', reportedAt: now - 60_000, agreeing: 3 },
+  { id: 2, name: 'Zaatra', cities: ['nablus', 'ramallah'], status: 'slow', reportedAt: now - 30_000, agreeing: 2 },
+], [['ramallah', 'nablus']], new Map([['ramallah:nablus', [[35.2, 31.9], [35.2735, 32.178], [35.2544, 32.2211]]]]))[0];
+assert.equal(delayed.state, 'delayed');
+assert.equal(delayed.delayMinutes, 30);
+assert.equal(delayed.confidence, 'high');
 
 const bthHeb = board.find(c => c.key === 'bethlehem:hebron');
 assert.equal(bthHeb.state, 'closed');
@@ -89,6 +98,44 @@ assert.equal(beside.state, 'closed', 'a closure that names both ends counts even
   assert.equal(asked, 1, 'only the missing road is asked again');
   down = true; clock += 6 * 3_600_000; await roads.refresh();
   assert.equal(roads.lines.size, WEST_BANK_CORRIDORS.length - 1, 'an outage keeps the lines it had');
+}
+
+// A road that answered late does not postpone the six-hour refresh of the others.
+{
+  let clock = 0, late = true, asked = [];
+  const roads = usualRoads(async (from, to) => {
+    asked.push(`${from}:${to}`);
+    if (late && asked.length === WEST_BANK_CORRIDORS.length) throw null; // whatever a router call throws is only a miss
+    return [[35, 31], [35, 32]];
+  }, () => {}, () => clock);
+  await roads.refresh();
+  assert.equal(roads.lines.size, WEST_BANK_CORRIDORS.length - 1);
+  late = false; clock = 5 * 3_600_000; asked = [];
+  await roads.refresh();
+  assert.equal(asked.length, 1);
+  clock = 6 * 3_600_000; asked = [];
+  await roads.refresh();
+  assert.equal(asked.length, WEST_BANK_CORRIDORS.length - 1, 'the roads loaded first are six hours old');
+  clock = 11 * 3_600_000; asked = [];
+  await roads.refresh();
+  assert.equal(asked.length, 1, 'and the late one follows on its own time');
+}
+
+// A reader never waits for the router, and sees the closure as soon as the roads are in.
+{
+  let handler, answer;
+  const board = registerCorridorBoardRoutes((_method, _path, handle) => { handler = handle; }, {
+    readRoads: async () => [{ ...qalandiya, cities: ['ramallah', 'bireh'] }],
+    usualRoad: () => new Promise(resolve => { answer = () => resolve(geometry.get('ramallah:jerusalem')); }),
+    radius: () => 200, fail: (status, code) => { throw new Error(`${status} ${code}`); }, clientIp: () => 'test', limit: async () => {},
+  });
+  const read = async () => (await handler({ query: new URLSearchParams('from=ramallah&to=jerusalem'), req: {} })).corridors[0];
+  assert.equal(isCorridorUnknown(await read()), true, 'answers while the router is still working, and claims nothing');
+  let done = false;
+  const loading = board.loadRoads().then(() => { done = true; });
+  while (!done) { answer(); await new Promise(resolve => setImmediate(resolve)); }
+  await loading;
+  assert.equal((await read()).state, 'closed', 'the kept answer is dropped once the roads are in');
 }
 
 const noReport = buildCorridorBoard([], [['ramallah', 'nablus']])[0];
