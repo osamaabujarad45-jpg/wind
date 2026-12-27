@@ -22,6 +22,22 @@ try {
   const view = (order, who) => call(`/orders/${order.id}`, who);
   const events = async (order, action) => (await persistence.all('SELECT detail FROM security_events WHERE order_id = ? AND action = ?', order.id, action)).length;
 
+  const money = async (o, who = buyer) => {
+    const r = await view(o, who);
+    const row = await persistence.one(`SELECT o.price, o.status, o.driver_id, o.commission, s.delivery_fee_agorot
+      FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?`, o.id);
+    return { price: Number(row.price), status: row.status, driverId: row.driver_id, commission: row.commission, fee: Number(row.delivery_fee_agorot),
+      publicPrice: r.price, goods: r.shop.goodsAgorot, service: r.shop.serviceFeeAgorot, cash: r.shop.cashAgorot, publicFee: r.shop.deliveryFeeAgorot,
+      originalFee: r.shop.originalDeliveryFeeAgorot };
+  };
+  const sameMoney = (after, before) => {
+    assert.deepEqual([after.price, after.publicPrice, after.fee, after.publicFee, after.goods, after.service, after.cash, after.originalFee],
+      [before.fee / 100, before.fee / 100, before.fee, before.fee, before.goods, before.service, before.cash, before.originalFee],
+      'requeue preserves accepted shop snapshot and repairs its order price mirror');
+  };
+  const ceiling = value => call('/admin/settings', admin, { orderCashCeiling: value });
+  const previousCeiling = (await call('/me', buyer)).settings.orderCashCeiling;
+
   // ---- a new item whose reply was lost, corrected before it is saved again: one item, at the price the shop means ----
   const draft = { section: 'Food', nameAr: 'Hummus', nameEn: 'Hummus', priceAgorot: 9000, requestId: randomUUID() };
   const lost = await call('/merchant/items', shop.owner, draft);
@@ -70,12 +86,28 @@ try {
   for (let i = 0; i < 5; i++) await collect(captains[0], at, { code: wrong }, { expect: 400, error: 'wrong_code' });
   await collect(captains[0], at, { code }, { expect: 409, error: 'proof_locked' });
   assert.equal(await flagged(), true, 'support sees the locked code');
-  await call(`/orders/${order.id}/release`, captains[0], {});
+  const bookedMoney = await money(order);
+  await ceiling(5); // Below the agreed ₪10 delivery fee, and even the voluntary discount floor of ₪7.
+  try {
+    await call(`/orders/${order.id}/release`, captains[0], {});
+    const returned = await money(order);
+    sameMoney(returned, bookedMoney);
+    assert.deepEqual([returned.status, returned.driverId, returned.commission], ['searching', null, null]);
+  } finally { await ceiling(previousCeiling); }
+  await call(`/orders/${order.id}/release`, captains[0], {}); // Lost reply, after the operator changes the setting again.
+  sameMoney(await money(order), bookedMoney);
+  assert.equal(Number((await persistence.one('SELECT COUNT(*) n FROM order_releases WHERE order_id = ?', order.id)).n), 1);
   assert.equal(await flagged(), false);
   await call(`/jobs/${order.id}/accept`, captains[1], {});
   at = await arrive(captains[1]);
   for (let i = 0; i < 4; i++) await collect(captains[1], at, { code: wrong }, { expect: 400, error: 'wrong_code' });
   assert.equal((await collect(captains[1], at, { code })).status, 'in_transit', 'the second captain had five tries of their own');
+  const carriedMoney = await money(order);
+  await ceiling(5);
+  try {
+    await call(`/orders/${order.id}/release`, captains[1], {}, { expect: 409, error: 'cannot_release' });
+    assert.deepEqual(await money(order), carriedMoney, 'an order already in custody cannot release or reprice');
+  } finally { await ceiling(previousCeiling); }
 
   // ---- a shop without a minimum: taking the last item off ends the order instead of sending an empty bag ----
   const small = await place([[open.items[0], 1000, 'remove']], open);
@@ -123,5 +155,39 @@ try {
   const mixed = await again(await withChoice([{ itemId: bread.id, qtyMilli: 1000, policy: 'remove' }]));
   assert.equal(mixed.cart.lines.length, 1);
   assert.equal(reorderChanges(mixed.again, 'en', 'not available now', String, group => `Choose ${group}`), 'Pizza · Large: Choose Size');
+  // Requeue from a block has the same fee contract, including exact fractional fees and a previously discounted fee.
+  const fractional = await wind.shop(admin, '0599690130', { minOrderAgorot: 0, deliveryFeeAgorot: 1250, serviceFeeAgorot: 200 });
+  for (const scenario of [
+    { suffix: '11', at: fractional, cap: 5 },
+    { suffix: '12', at: fractional, cap: 12.5 },
+    { suffix: '13', at: shop, cap: 5, discount: 8, staleMirror: 4 },
+  ]) {
+    const rider = await wind.register('05996902' + scenario.suffix, 'Synthetic Requeue Buyer');
+    const captain = await wind.captain(admin, '05996903' + scenario.suffix);
+    const booked = await call('/orders', rider, { service: 'shop', merchantId: scenario.at.id, dropoffCity: 'tulkarm', dropoffPoint: wind.shopDoor,
+      dropoffNote: 'Second floor', contact: rider.phone, requestId: randomUUID(), lines: [{ itemId: scenario.at.items[0].id, qtyMilli: 4000, policy: 'remove' }] });
+    await does(booked, 'accept', { prepMinutes: 5 }, scenario.at);
+    await shopSweep();
+    await call(`/jobs/${booked.id}/accept`, captain, scenario.discount === undefined ? {} : { deliveryFee: scenario.discount });
+    const acceptedMoney = await money(booked, rider);
+    assert.equal(acceptedMoney.fee, scenario.discount === undefined ? 1250 : 800);
+    if (scenario.discount !== undefined) assert.equal(acceptedMoney.originalFee, 1000);
+    if (scenario.staleMirror !== undefined) {
+      // An older release may have written only orders.price. The customer-confirmed shop fee never changed.
+      await persistence.run('UPDATE orders SET price = ? WHERE id = ?', scenario.staleMirror, booked.id);
+      assert.equal((await money(booked, rider)).price, scenario.staleMirror);
+    }
+    const block = () => call(`/admin/users/${captain.id}`, admin, { status: 'blocked', recovery: 'return' }, { method: 'PATCH' });
+    await ceiling(scenario.cap);
+    try {
+      await block();
+      const returned = await money(booked, rider);
+      sameMoney(returned, acceptedMoney);
+      assert.deepEqual([returned.status, returned.driverId, returned.commission], ['searching', null, null]);
+    } finally { await ceiling(previousCeiling); }
+    await block(); // Idempotent retry after the ceiling is restored.
+    sameMoney(await money(booked, rider), acceptedMoney);
+    assert.equal(await events(booked, 'COURIER_BLOCKED'), 1);
+  }
   console.log('shop recovery: lost replies, a silent shop, a fresh start for the next captain, empty bags, simultaneous answers and order again');
 } finally { await wind.close(); }

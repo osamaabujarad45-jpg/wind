@@ -360,11 +360,19 @@ async function guardCashCeiling(price: number, orderId?: number) {
   const cod = orderId == null ? 0 : await codGoodsMinor(persistence, orderId);
   if (cashCeilingExceeded(await settings(), price, cod)) fail(409, 'over_cash_ceiling');
 }
-/** ADM-12 for a fare going back to the pool (release, courier block): the recommendation, but never so high that fare plus goods COD passes the ceiling.
- * A ceiling lowered below the open goods COD leaves no room: the fare stays as booked (it was within the ceiling at booking), so a release or a courier block is never refused. */
-async function restoredFare(orderId: number, recommended: number, current: number) {
+/** ADM-12 for a fare going back to the pool (release, courier block). A confirmed shop order carries its
+ * accepted delivery fee, including any captain discount, in integer agorot. A later setting change must
+ * not reprice that order, and a replacement captain sees the same fee. Repair a stale orders.price mirror
+ * from the shop snapshot in the existing order transaction, never by changing the accepted goods or fees.
+ * For ride/parcel, lower back to the recommendation within the remaining ceiling, never above the agreed fare.
+ * A ceiling lowered below open goods COD leaves no room: keep the booked fare rather than refuse the release. */
+async function restoredFare(orderId: number, service: Service, recommended: number, current: number) {
+  if (service === 'shop') {
+    const shop = await one('SELECT delivery_fee_agorot FROM shop_orders WHERE order_id = ?', orderId);
+    return shop ? Number(shop.delivery_fee_agorot) / 100 : current;
+  }
   const room = Math.floor((await settings()).orderCashCeiling - await codGoodsMinor(persistence, orderId) / 100);
-  return room < 1 ? current : Math.min(recommended, room);
+  return room < 1 ? current : Math.min(current, recommended, room);
 }
 
 // scrypt is admitted through a bounded worker pool (domain/passwords.ts); saturation is retryable, not a wrong password.
@@ -4788,7 +4796,7 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
     (await safetyFree(current.id));
     const now = Date.now();
     // Never raise the customer's agreed fare after release without a new yes (7 Dec 2026); lowering back to the recommendation is allowed.
-    const restoredPrice = Math.min(current.price, await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price));
+    const restoredPrice = await restoredFare(current.id, current.service, current.recommendedPrice ?? current.price, current.price);
     const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
     (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
       job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
@@ -6227,7 +6235,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       if (privateAdminEnabled() && !o.requeued && !o.supportHolds
           && (o.service !== 'ride' || persistence.backend === 'postgres')) fail(409, 'handover_before_block');
       if (o.requeued) { // not collected yet: back to the pool, never above the customer's agreed fare (7 Dec 2026)
-        const backPrice = Math.min(Number(o.price), await restoredFare(Number(o.id), (o.recommended_price ?? o.price) as number, o.price as number)); // ADM-12, as a release
+        const backPrice = await restoredFare(Number(o.id), o.service as Service, Number(o.recommended_price ?? o.price), Number(o.price)); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
