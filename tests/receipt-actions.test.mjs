@@ -71,6 +71,11 @@ function supportHarness(language) {
       apiSessionRevision: () => sessionRev,
       useApi: () => ({ data, error: undefined, reload() {}, setData(next) { data = next; } }),
       api(path, body) {
+        if (path.startsWith('/support/thread?before=')) {
+          const deferred = Promise.withResolvers();
+          calls.push({ path, deferred, reply: { thread: data.thread, messages: [], more: false } });
+          return deferred.promise;
+        }
         assert.equal(path, '/support/messages');
         const old = durable.get(body.requestId);
         if (old) assert.equal(old.body, body.body, 'same durable request identity cannot change its body');
@@ -104,14 +109,36 @@ function supportHarness(language) {
     cursor = 0;
     const tree = exports.default().type();
     for (const effect of effects.splice(0)) effect();
-    return { field: find(tree, 'Field', () => true), send: find(tree, 'Button', p => p.title === c.supportSend) };
+    return { field: find(tree, 'Field', () => true), send: find(tree, 'Button', p => p.title === c.supportSend),
+      earlier: find(tree, 'Button', p => p.title === c.supportEarlier) };
   }
   const type = text => render().field.onChangeText(text);
   return { type, render, calls, durable,
+    thread(id) { data = { thread: { id, status: 'open' }, messages: [{ id: 51, mine: true, body: 'Latest', createdAt: 100 }], more: true }; },
     bumpRevision() { sessionRev += 1; },
     accept(index) { const call = calls[index]; call.deferred.resolve(call.reply); },
     lose(index) { calls[index].deferred.reject(new Error('Losing a successful reply')); } };
 }
+test('support history fences double taps, ignores stale replies and releases the current page', async () => {
+  const m = supportHarness('ar');
+  m.thread(1);
+  const press = m.render().earlier.onPress;
+  const first = press();
+  await press();
+  assert.equal(m.calls.length, 1);
+  assert.equal(m.calls[0].path, '/support/thread?before=51');
+  assert.equal(m.render().earlier.loading, true);
+  m.thread(2);
+  const second = m.render().earlier.onPress();
+  m.accept(0); await first;
+  assert.equal(m.render().earlier.loading, true);
+  m.bumpRevision();
+  m.accept(1); await second;
+  assert.equal(m.render().earlier.loading, false);
+  const retry = m.render().earlier.onPress();
+  m.accept(2); await retry;
+  assert.equal(m.render().earlier, undefined);
+});
 for (const language of ['en', 'ar']) {
   test(`${language}: editing then restoring the same text during a lost support reply does not create another durable message`, async () => {
     const m = supportHarness(language), text = language === 'ar' ? 'رسالة عن التوصيل' : 'Question about the delivery';

@@ -4,9 +4,9 @@
 // Searching w/ Offers, Cancel -> Keep -> Cancel -> Confirm -> Order Again, Driver ProblemSheet) in AR & EN with
 // zero-overlap, zero-obstruction, and visible-map-height assertions.
 // Mode B (--native-audit): inspects the foreground Android native window via `adb shell uiautomator dump` + `screencap`,
-// checking clickable View bounds for overlaps, undersized touch targets (<44dp), and off-screen clipping.
+// checking clickable View bounds for overlaps, undersized touch targets (<48dp), and off-screen clipping.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
@@ -14,6 +14,7 @@ import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { adb as runAdb, auditTouchTargets, foregroundTestRole, phone, snapshot, verifyCandidate } from './check-phone-tests.mjs';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 import { auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
@@ -22,92 +23,44 @@ const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, '.expo/phone-real-user');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
 
-function resolveAdb() {
-  if (process.env.ADB_PATH && existsSync(process.env.ADB_PATH)) return process.env.ADB_PATH;
-  const winDefault = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe') : '';
-  if (winDefault && existsSync(winDefault)) return winDefault;
-  return 'adb';
-}
-const adbBin = resolveAdb();
-let serial;
-const adb = (args, opts = {}) => execFileSync(adbBin, ['-s', serial, ...args], { encoding: 'utf8', ...opts });
-
-function ensureDeviceConnected() {
-  const devices = execFileSync(adbBin, ['devices'], { encoding: 'utf8' }).split(/\r?\n/)
-    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
-    .map(line => line.split('\t')[0]);
-  serial = process.env.ANDROID_SERIAL || (devices.length === 1 ? devices[0] : undefined);
-  assert.ok(serial && devices.includes(serial), 'Connect and authorize one physical Android device or select it with ANDROID_SERIAL.');
-  assert.notEqual(adb(['shell', 'getprop', 'ro.kernel.qemu']).trim(), '1', 'Physical devices only');
-  return adb(['shell', 'getprop', 'ro.product.model']).trim();
-}
+const adb = args => runAdb(...args).toString();
 
 // ---------- Mode B: Native Android UIAutomator Bounds-Overlap & Touch-Target Auditor ----------
-function runNativeAudit() {
-  const model = ensureDeviceConnected();
-  const densityText = adb(['shell', 'wm', 'density']).trim();
-  const sizeText = adb(['shell', 'wm', 'size']).trim();
-  const density = Number(/(\d+)/.exec(densityText)?.[1] ?? 450);
-  const [, sw, sh] = /(\d+)x(\d+)/.exec(sizeText) ?? [null, '1080', '2400'];
-  const screenW = Number(sw), screenH = Number(sh);
-  const minTouchPx = Math.round(44 * (density / 160));
-  const focus = adb(['shell', 'dumpsys', 'window']).split('\n').find(l => l.includes('mCurrentFocus'))?.trim() ?? '';
-
-  adb(['shell', 'uiautomator', 'dump', '/sdcard/wind-qa-ui.xml']);
-  const xml = adb(['shell', 'cat', '/sdcard/wind-qa-ui.xml']);
-  adb(['shell', 'rm', '-f', '/sdcard/wind-qa-ui.xml']);
-  const png = execFileSync(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p']);
-  const shotPath = join(outDir, 'shots', `native-${Date.now()}.png`);
-  writeFileSync(shotPath, png);
-
-  const nodes = [];
-  const nodeRe = /<node\b([^>]+)\/?>/g;
-  let m;
-  while ((m = nodeRe.exec(xml))) {
-    const attrs = Object.fromEntries([...m[1].matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]));
-    const b = /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(attrs.bounds || '');
-    if (!b) continue;
-    const rect = { left: +b[1], top: +b[2], right: +b[3], bottom: +b[4] };
-    rect.width = rect.right - rect.left;
-    rect.height = rect.bottom - rect.top;
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    const clickable = attrs.clickable === 'true';
-    const enabled = attrs.enabled !== 'false';
-    const label = (attrs['content-desc'] || attrs.text || attrs['resource-id'] || '').trim();
-    if (clickable) nodes.push({ label, class: attrs.class || '', enabled, rect });
-  }
-
-  const overlaps = [];
-  const undersized = [];
-  const clipped = [];
-  const disabled = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const a = nodes[i];
-    if (!a.enabled) disabled.push(a);
-    if (a.rect.width < minTouchPx - 4 || a.rect.height < minTouchPx - 4) undersized.push(a);
-    if (a.rect.left < 0 || a.rect.right > screenW || a.rect.top < 0 || a.rect.bottom > screenH) clipped.push(a);
-    for (let j = i + 1; j < nodes.length; j++) {
-      const b = nodes[j];
-      const aContainsB = a.rect.left <= b.rect.left && a.rect.top <= b.rect.top && a.rect.right >= b.rect.right && a.rect.bottom >= b.rect.bottom;
-      const bContainsA = b.rect.left <= a.rect.left && b.rect.top <= a.rect.top && b.rect.right >= a.rect.right && b.rect.bottom >= a.rect.bottom;
-      if (aContainsB || bContainsA) continue;
-      const ox = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
-      const oy = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
-      if (ox > 12 && oy > 12) overlaps.push({ a, b, ox, oy });
+async function runNativeAudit() {
+  const latest = join(outDir, 'native-report.json');
+  writeFileSync(latest, JSON.stringify({ status: 'incomplete' }));
+  const { model } = phone();
+  const role = foregroundTestRole(runAdb);
+  const artifact = verifyCandidate([role])[role];
+  const densityText = adb(['shell', 'wm', 'density']);
+  const density = Number((/Override density: (\d+)/.exec(densityText) ?? /Physical density: (\d+)/.exec(densityText))?.[1]);
+  const directory = join(outDir, 'shots');
+  const name = `native-${role}-${Date.now()}`;
+  let width, height;
+  const ui = await snapshot(name, role, { directory, run: (...args) => {
+    const bytes = runAdb(...args);
+    // The captured frame has the actual orientation and display override.
+    if (args[0] === 'exec-out' && args[1] === 'screencap') {
+      assert.ok(bytes.length > 32 && bytes.toString('hex', 0, 8) === '89504e470d0a1a0a' &&
+        bytes.toString('ascii', 12, 16) === 'IHDR' && bytes.toString('ascii', bytes.length - 8, bytes.length - 4) === 'IEND',
+      'Incomplete native screenshot');
+      width = bytes.readUInt32BE(16);
+      height = bytes.readUInt32BE(20);
     }
-  }
-
-  const report = { model, serial, focus, screen: { width: screenW, height: screenH, density, minTouchPx }, shotPath, clickableCount: nodes.length, overlaps, undersized, clipped, disabled };
-  writeFileSync(join(outDir, 'native-report.json'), JSON.stringify(report, null, 2));
-  console.log('NATIVE_ANDROID_AUDIT:', JSON.stringify({ model, focus, clickableCount: nodes.length, overlaps: overlaps.length, undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath }));
-  if (overlaps.length) {
-    for (const o of overlaps) console.error('NATIVE_OVERLAP:', JSON.stringify(o));
-    process.exit(1);
-  }
+    return bytes;
+  } });
+  const report = { model, role, artifact, shotPath: join(directory, name + '.png'), ...auditTouchTargets(ui, role, { width, height, density }) };
+  const { clickableCount, overlaps, undersized, clipped, disabled } = report;
+  report.status = overlaps.length + undersized.length + clipped.length === 0 ? 'passed' : 'failed';
+  writeFileSync(join(directory, name + '.json'), JSON.stringify(report, null, 2));
+  writeFileSync(latest, JSON.stringify(report, null, 2));
+  console.log('NATIVE_ANDROID_AUDIT:', JSON.stringify({ model, role, clickableCount, overlaps: overlaps.length,
+    undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath: report.shotPath }));
+  assert.equal(overlaps.length + undersized.length + clipped.length, 0, 'Native target geometry failed');
 }
 
 if (process.argv.includes('--native-audit')) {
-  runNativeAudit();
+  await runNativeAudit();
   process.exit(0);
 }
 
@@ -274,14 +227,14 @@ if (process.argv.includes('--serve-fixtures')) {
   process.exit(0);
 }
 
-const model = ensureDeviceConnected();
+const { model } = phone();
 const host = process.env.PHONE_QA_SSH;
 const workspace = process.env.PHONE_QA_WORKSPACE;
 assert.ok(host && /^[\w@.-]+$/.test(host) && !host.startsWith('-') && /^wind-[\w-]+$/.test(workspace), 'Set PHONE_QA_SSH and PHONE_QA_WORKSPACE to a synced cloud checkout');
 assert.ok(Number.isInteger(apiPort) && apiPort > 1024 && apiPort < 65536);
 const tunnel = spawn('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
   '-L', `127.0.0.1:${apiPort}:127.0.0.1:${apiPort}`, host,
-  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
+  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH NODE_OPTIONS=--max-old-space-size=3072 CI=1 EXPO_NO_TELEMETRY=1 PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} timeout -k 15s 900s taskset -c 0-1 /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
   { stdio: ['pipe', 'pipe', 'inherit'] });
 let reversed = false, forwarded = false;
 
@@ -318,15 +271,16 @@ try {
     page = await ctx.newPage();
   } catch {
     // Older Android Chrome (e.g. Chrome 101 on Android 9 Tab S4) rejects Playwright's Target.createTarget;
-    // reuse an isolated about:blank tab or open one via CDP /json/new without touching user tabs.
-    page = ctx.pages().find(p => p.url() === 'about:blank');
-    if (!page) {
-      await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' }).catch(() => fetch(`${cdp}/json/new?about:blank`));
-      await browser.close();
-      browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
-      page = browser.contexts()[0].pages().find(p => p.url() === 'about:blank');
-    }
-    assert.ok(page, 'Could not open or attach to an isolated about:blank tab in Android Chrome');
+    // Give our own new tab a unique marker. Even a blank pre-existing tab belongs to the user.
+    const marker = `about:blank#wind-${randomUUID()}`;
+    const endpoint = `${cdp}/json/new?${encodeURIComponent(marker)}`;
+    let opened = await fetch(endpoint, { method: 'PUT' });
+    if (opened.status === 405) opened = await fetch(endpoint);
+    assert.ok(opened.ok, 'Could not create an isolated Chrome tab');
+    await browser.close();
+    browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
+    page = browser.contexts()[0].pages().find(p => p.url() === marker);
+    assert.ok(page, 'Could not attach to the new isolated Chrome tab');
   }
   page.setDefaultTimeout(20_000);
   await page.bringToFront();
@@ -511,10 +465,10 @@ try {
   await page.close().catch(() => {});
 
   const totalFindings = reports.reduce((s, r) => s + r.findings.length, 0);
-  const summary = { model, serial, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
+  const summary = { model, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
   writeFileSync(join(outDir, 'phone-report.json'), JSON.stringify(summary, null, 2));
   console.log('PHONE_REAL_USER_QA:', JSON.stringify({
-    model, serial,
+    model,
     totalStages: summary.totalStages,
     totalFindings,
     behavioralFailuresCount: behavioralFailures.length,

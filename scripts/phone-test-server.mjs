@@ -1,7 +1,7 @@
 // Persistent, isolated USB sandbox. No production data or authentication bypass routes.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { restorePhoneTestIdentity } from './phone-test-state.mjs';
@@ -14,16 +14,19 @@ process.env.DB_PATH = join(dir, 'sandbox.db');
 if (existsSync(join(dir, 'web', 'index.html'))) process.env.WEB_ROOT = join(dir, 'web');
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_DRIVER_PRESENCE = 'off'; // the phone tests the same driver flow production has on SQLite
-// Synthetic testing covers all services; production remains parcel-only.
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
+// Match the three lines on the release candidate in this isolated sandbox.
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride,shop';
 process.env.WIND_CONTACT_VERIFICATION_REQUIRED = 'false';
 // Public demonstration routing is sufficient for low-volume synthetic QA, never a production fallback.
 process.env.OSRM_URL ??= 'https://router.project-osrm.org';
 for (const key of ['WIND_EMAIL_FROM', 'CLOUDFLARE_EMAIL_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'SOUQ_PARTNER_KEY',
   'WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA', 'DATABASE_URL']) delete process.env[key];
 const { db, server, promote, shutdown } = await import('../server/main.ts');
-await new Promise(resolve => server.listen(4191, '127.0.0.1', resolve));
-const apiUrl = 'http://127.0.0.1:4191';
+// The restart fixture uses its own ephemeral port, even with a live phone tunnel.
+const port = Number(process.env.WIND_PHONE_SERVER_PORT ?? 4191);
+assert.ok(Number.isInteger(port) && port >= 0 && port <= 65535);
+await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+const apiUrl = `http://127.0.0.1:${server.address().port}`;
 async function call(path, token, body) {
   const res = await fetch(`${apiUrl}/api${path}`, {
     method: body === undefined ? 'GET' : 'POST',
@@ -36,6 +39,7 @@ async function call(path, token, body) {
 }
 const provisionPath = join(dir, 'provision.json');
 const provision = existsSync(provisionPath) ? JSON.parse(readFileSync(provisionPath, 'utf8')) : { apiUrl, roles: {} };
+provision.apiUrl = apiUrl;
 const labels = { customer: ['0599000101', 'عميل تجريبي'], driver: ['0599000102', 'سائق تجريبي'], admin: ['0599000109', 'إدارة تجريبية'] };
 for (const [role, [identifier, name]] of Object.entries(labels)) {
   const saved = provision.roles[role];
@@ -105,7 +109,11 @@ if (!switching && !db.prepare('SELECT id FROM orders LIMIT 1').get()) {
 // Test-only USB proof: never log paths, tokens, bodies or identities. The ordinary
 // app asks for recovery capabilities. Scripted cold starts create a role-bound session.
 const activity = { run: randomUUID(), customer: 0, driver: 0, admin: 0, ordinary: 0 };
-const saveActivity = () => writeFileSync(join(dir, 'request-evidence.json'), JSON.stringify(activity), { mode: 0o600 });
+const saveActivity = () => {
+  const target = join(dir, 'request-evidence.json');
+  writeFileSync(target + '.tmp', JSON.stringify(activity), { mode: 0o600 });
+  renameSync(target + '.tmp', target);
+};
 const latest = db.prepare('SELECT COALESCE(MAX(created_at), 0) AS login FROM sessions WHERE user_id = ?');
 const lastLogin = role => latest.get(provision.roles[role].userId).login;
 saveActivity();

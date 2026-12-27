@@ -272,14 +272,16 @@ export function Banner({ icon, text, action, onAction, tone = 'attention', role 
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const scale = useTextScale(); // at large text the action stacks on its own row so narrow 320dp screens never overflow
-  const stack = !!action && scale > 1.2;
+  const hasAction = !!(action && onAction);
+  const stack = hasAction && scale > 1.2;
   const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
   return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: stack ? 'column' : row, alignItems: stack ? 'stretch' : 'center' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
     <View style={{ flexDirection: row, alignItems: 'center', gap: space[3], flex: stack ? undefined : 1, minWidth: 0 }}>
       <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
       <Txt variant="label" style={{ flex: 1, minWidth: 0, color: look.fg }}>{text}</Txt>
     </View>
-    {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={[styles.bannerAction, stack && { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
+    {hasAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}
+      containerStyle={stack && { alignSelf: rtl ? 'flex-start' : 'flex-end' }}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
   </View>;
 }
 

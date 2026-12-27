@@ -168,6 +168,6 @@ assert.ok(ui.includes('{!!right && <View style={styles.headerRight}>{right}</Vie
 assert.ok(ui.includes("headerRight: { flexShrink: 1, maxWidth: '55%' }"), 'the right slot shrinks and never takes more than 55%');
 assert.match(read('../src/app/order/[id].tsx'), /<Header title=\{orderCode\(order\.id\)\}.* back right=\{helpButton\} \/>/, 'the order status badge sits under the header, not beside the order number');
 assert.ok(read('../src/app/merchant/catalogue.tsx').includes("Platform.OS === 'web' && { activeThumbColor: palette.card }"), 'the web switch keeps the brand thumb');
-assert.match(read('../src/wind-kit.tsx'), /const stack = !!action && scale > 1\.2;[\s\S]*?flexDirection: stack \? 'column' : row[\s\S]*?flex: 1, minWidth: 0, color: look\.fg/, 'a banner keeps its words whole and stacks its action under them at large text without overflowing 320dp');
+assert.match(read('../src/wind-kit.tsx'), /const hasAction = !!\(action && onAction\);\s+const stack = hasAction && scale > 1\.2;[\s\S]*?flexDirection: stack \? 'column' : row[\s\S]*?flex: 1, minWidth: 0, color: look\.fg[\s\S]*?containerStyle=\{stack && \{ alignSelf:/, 'a banner stacks only a usable action and positions its hit target at large text without overflowing 320dp');
 
 console.log('large-text ok');

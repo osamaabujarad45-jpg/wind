@@ -251,7 +251,10 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     <KeyboardAvoidingView pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: layers.sheet }]} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
     <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center' }} onLayout={e => { const h = Math.floor(e.nativeEvent.layout.height); if (h === latest.current.room) return; latest.current.room = h; snapClosedFromLayout(); setRoom(h); }}>
       <Animated.View style={[styles.sheet, sideStyle, { height: expanded, transform: [{ translateY: y }] }]}>
-        <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea]}>
+        {/* On resize the summary can grow before its new height reaches the detent.
+            Keep the visible portion above the pinned action until the measurement catches up. */}
+        <View {...(expandable && !scrollHeader && pan.panHandlers)} style={[styles.handleArea, (scrollHeader || !expandable) && styles.scrollableHandleArea,
+          closedWeb && measured && { maxHeight: grip + geometry.clampedHeaderHeight, overflow: 'hidden' }]}>
           {expandable ? <View {...(scrollHeader && pan.panHandlers)} style={styles.grab}>
             <Pressable onPress={() => onOpenChange(!open)} accessibilityRole="button" accessibilityLabel={aloud(open ? c.sheetCollapse : c.sheetExpand)} accessibilityState={{ expanded: open }} aria-expanded={open} style={styles.gripArea}>
               <View style={styles.grip} />

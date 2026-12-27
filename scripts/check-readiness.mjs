@@ -91,6 +91,27 @@ try {
   const driver = await call('/auth/login', { body: { identifier: '0599000813', password } });
   const adminPage = await pageFor(admin.token), customerPage = await pageFor(customer.token), driverPage = await pageFor(driver.token);
 
+  stage = 'enabled services';
+  const { user, capabilities } = await call('/me', { token: customer.token });
+  assert.deepEqual([...capabilities.enabledServices].sort(), [...new Set(readinessServices)].sort());
+  await customerPage.goto(base + '/');
+  // Home offers Send during startup. Its identity chip and enabled lines use the
+  // same session, so do not check exclusions until this customer's name is visible.
+  await customerPage.getByText(visibleText(user.name.trim().split(/\s+/)[0])).waitFor();
+  const lines = customerPage.getByRole('radiogroup', { name: c.personalServices });
+  for (const [service, label] of [['parcel', c.personalSend], ['ride', c.personalRide], ['shop', c.personalShop]]) {
+    const tile = lines.getByRole('radio', { name: label, exact: true });
+    if (readinessServices.includes(service)) await tile.waitFor();
+    else assert.equal(await tile.count(), 0, `${label} should be unavailable`);
+  }
+  if (readinessServices.includes('shop')) {
+    await lines.getByRole('radio', { name: c.personalShop, exact: true }).click();
+    await button(customerPage, c.personalShopNoAddress).click();
+    await customerPage.waitForURL(base + '/shop');
+    await customerPage.getByText(c.shopNone, { exact: true }).waitFor();
+  }
+  pass(`home service selection and visibility for ${process.env.WIND_ENABLED_SERVICES}`);
+
   stage = 'profile';
   await customerPage.goto(base + '/profile');
   await field(customerPage, c.name).fill('Readiness Edited');

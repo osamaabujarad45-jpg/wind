@@ -21,6 +21,11 @@ runInNewContext(`${segment('const hasStopLabel =', 'insetCss();')} globalThis.fi
 assert.equal(context.fit().left, 388, 'Arabic landscape framing reserves the left sheet');
 assert.equal(context.fit().right, 48);
 assert.equal(context.fit().top, 144, 'the chip can clear the top edge without covering the stop');
+mapEl.clientHeight = 384;
+assert.equal(context.fit().top, 120, 'a short route keeps its top chip, inset and 16px minimum margin');
+assert.equal(context.fit().bottom, 140, 'the bottom marker clears the sheet even at the minimum margin');
+mapEl.clientHeight = 760;
+assert.equal(context.fit().top, 144, 'normal route margins return with space');
 assert.equal(context.free().left, 340, 'pin camera and the visible pin reserve the same side');
 context.insetCss();
 assert.equal(styles.get('--inset-left'), '340px');

@@ -185,6 +185,26 @@ console.log('Map fragment security: real parser/SVG/CSS reject color injection a
   resize();
   assert.deepEqual(fits, [760, 360], 'resizing after a manual pan leaves the camera under user control');
 }
+{ // Exercise the iframe listener before a delayed ResizeObserver callback.
+  const start = page.indexOf("window.addEventListener('resize', () => {");
+  const end = page.indexOf('  applyMode();', start);
+  let resize;
+  const calls = [], mapEl = { clientWidth: 375, clientHeight: 669 };
+  const canvas = { clientWidth: 711, clientHeight: 1138 };
+  const context = { mapEl, failed: false, moved: false, webglLost: false, free: () => false, state: {},
+    window: { addEventListener: (_, cb) => { resize = cb; } },
+    map: { getCanvas: () => canvas, resize() { calls.push('resize'); Object.assign(canvas, mapEl); },
+      redraw() { calls.push('redraw'); } } };
+  runInNewContext(page.slice(start, end), context);
+  resize(); resize();
+  assert.deepEqual(calls, ['resize', 'redraw'], 'one new-size draw, no redundant draws');
+  mapEl.clientWidth = 320;
+  for (const key of ['failed', 'moved', 'webglLost']) {
+    context[key] = true; resize(); context[key] = false;
+  }
+  assert.equal(calls.length, 2, 'manual camera and renderer failures stay untouched');
+  assert.equal(context.window.windBaseTile, undefined, 'the resize path cannot grant itself readiness');
+}
 { // Blank maps and unquoted forms are failed captures, never release evidence.
   const screens = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');
   assert.match(screens, /async function mapsReady\(page, where\)/, 'captures wait for map frames');

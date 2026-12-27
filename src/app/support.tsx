@@ -73,15 +73,32 @@ function SupportThread() {
   const latest = data?.messages ?? [];
   const shown = earlier ? [...earlier.messages.filter(m => !latest.some(l => l.id === m.id)), ...latest] : latest;
   const more = earlier ? earlier.more : !!data?.more;
+  const loadingEarlier = useRef<{ thread: number; rev: number } | null>(null);
+  const [pagingThread, setPagingThread] = useState<number | null>(null);
+  const activeThread = useRef(thread?.id);
+  useEffect(() => { activeThread.current = thread?.id; }, [thread?.id]);
 
   async function loadEarlier() {
-    if (!thread || !shown.length) return;
+    if (!thread || !shown.length || !more || activeThread.current !== thread.id) return;
     const rev = apiSessionRevision();
+    if (loadingEarlier.current?.thread === thread.id && loadingEarlier.current.rev === rev) return;
+    const request = { thread: thread.id, rev };
+    loadingEarlier.current = request;
+    setPagingThread(thread.id);
+    const current = () => mounted.current && loadingEarlier.current === request &&
+      activeThread.current === thread.id && rev === apiSessionRevision();
     try {
       const page = await api<Thread>(`/support/thread?before=${shown[0]!.id}`);
-      if (rev !== apiSessionRevision()) return;
+      if (!current() || page.thread?.id !== thread.id) return;
       setOlder({ thread: thread.id, messages: [...page.messages, ...(earlier?.messages ?? [])], more: page.more });
-    } catch (e) { if (rev === apiSessionRevision()) setFailure(err(e)); }
+    } catch (e) {
+      if (current()) setFailure(err(e));
+    } finally {
+      if (mounted.current && loadingEarlier.current === request) {
+        loadingEarlier.current = null;
+        setPagingThread(null);
+      }
+    }
   }
 
   async function send() {
@@ -132,7 +149,7 @@ function SupportThread() {
     <Txt style={{ marginBottom: space[3] }}>{c.supportIntro}</Txt>
     {captionOrder != null && <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.supportAboutOrder, { order: code(captionOrder) })}</Txt>}
     {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={3} />) : <Card>
-      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" onPress={loadEarlier} />}
+      {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={pagingThread === thread?.id} onPress={loadEarlier} />}
       {shown.length === 0 ? <Txt variant="caption">{c.supportEmpty}</Txt> : <View style={{ gap: space[2] }}>
         {shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
           alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}>

@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-3cagjrEBOY0YWEctlA/m7j1FwSzbxl4yfZjvy+k24tw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qysS/cQe5lXLiGMxRi/jnhUVJykdc3pRGVpxq27HcEU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
 
@@ -263,8 +263,15 @@ const sizeStopLabels = () => {
   mapEl.style.setProperty('--stop-chip-width', `${Math.max(0, Math.min(230, stripWidth() - 24))}px`);
   mapEl.classList.toggle('narrow-route', stripWidth() < 220);
 };
-const fitPadding = () => { const side = sidePadding(hasStopLabel()), above = labelTop();
-  return { top: state.insets.top + padding + above, bottom: state.insets.bottom + padding + (above ? 24 : 0), left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) }; };
+const fitPadding = () => {
+  const side = sidePadding(hasStopLabel()), above = labelTop(), below = above ? 24 : 0;
+  // Reserve the chips and sheet first. On short maps spend the optional margin
+  // on the route itself (two 80px stop areas), keeping at least 16px of breathing room.
+  const room = mapEl.clientHeight - state.insets.top - state.insets.bottom - above - below;
+  const vertical = above && room > 0 ? Math.min(padding, Math.max(16, (room - 160) / 2)) : padding;
+  return { top: state.insets.top + vertical + above, bottom: state.insets.bottom + vertical + below,
+    left: side + (state.insets.left ?? 0), right: side + (state.insets.right ?? 0) };
+};
 const freePadding = () => ({ top: state.insets.top, bottom: state.insets.bottom, left: state.insets.left ?? 0, right: state.insets.right ?? 0 });
 const insetCss = () => {
   sizeStopLabels();
@@ -482,7 +489,9 @@ const fade = () => {
   if (!ready || free()) return;
   if (map.getLayer('accuracy')) map.setPaintProperty('accuracy', 'circle-opacity', state.stale ? 0.05 : 0.12);
   const approach = map.getSource('approach');
-  if (approach) {
+  // draw() clears a removed approach. Re-sending empty GeoJSON on every
+  // inset change invalidates cached tiles while the new viewport is painting.
+  if (approach && state.approach) {
     const line = state.approach && shown ? [[shown.longitude, shown.latitude], ...state.approach] : state.approach;
     const safe = validLine(line);
     approach.setData(state.stale || !safe ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: safe } });
@@ -901,6 +910,16 @@ map.once('style.load', () => {
     } else refit(0);
   });
   map.resize();
+  // The host can paint the new viewport before the iframe's ResizeObserver.
+  // Refit with the new canvas dimensions and draw cached tiles in this turn.
+  // Only the render listener above can acknowledge a settled frame.
+  window.addEventListener('resize', () => {
+    if (failed || webglLost || free() || state.driver || moved || !mapEl.clientWidth || !mapEl.clientHeight) return;
+    const canvas = map.getCanvas();
+    if (canvas.clientWidth === mapEl.clientWidth && canvas.clientHeight === mapEl.clientHeight) return;
+    map.resize();
+    map.redraw();
+  });
   applyMode();
   if (pinning()) { const p = map.getCenter(); send({ type: 'center', latitude: p.lat, longitude: p.lng }); }
   draw(); drawUser(); fade();
@@ -975,7 +994,13 @@ function draw(paddingChanged = false) {
   }
   drawStops();
   drawDriver();
-  if (!state.driver && !moved && (paddingChanged || frameChanged())) refit(still() ? 0 : 800);
+  if (!state.driver && !moved && (paddingChanged || frameChanged())) {
+    const instant = still();
+    refit(instant ? 0 : 800);
+    // A sheet measurement can change the camera again after the viewport resize.
+    // Paint that final, non-animated pose now, subject to the same tile checks.
+    if (paddingChanged && instant && !failed && !webglLost && !window.windBaseTile) map.redraw();
+  }
 }
 function frameChanged() {
   const inputs = [state.pickup, state.dropoff, state.driver, state.focus, state.road, state.approach];

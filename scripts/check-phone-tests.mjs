@@ -12,16 +12,72 @@ if (process.platform === 'win32') {
 }
 
 const output = resolve('.expo/phone-qa/device');
-// The attached phone: WIND_PHONE_SERIAL overrides it, so the script does not rot with the device.
-const device = process.env.WIND_PHONE_SERIAL?.trim() || 'R5CTB0FJP9Z';
-export const adb = (...args) => execFileSync('adb', ['-s', device, ...args], { timeout: 30_000, maxBuffer: 24 * 1024 * 1024 });
+const adbCommand = process.env.ADB_PATH || 'adb';
+const invokeAdb = (...args) => execFileSync(adbCommand, args, { timeout: 30_000, maxBuffer: 24 * 1024 * 1024 });
+export function selectPhone(run = invokeAdb, env = process.env) {
+  const devices = run('devices').toString().split(/\r?\n/)
+    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
+    .map(line => line.split('\t')[0]);
+  const serial = env.WIND_PHONE_SERIAL?.trim() || env.ANDROID_SERIAL?.trim() || (devices.length === 1 ? devices[0] : undefined);
+  assert.ok(serial && devices.includes(serial), 'Select the connected physical OPPO with WIND_PHONE_SERIAL or ANDROID_SERIAL');
+  const prop = name => run('-s', serial, 'shell', 'getprop', name).toString().trim();
+  assert.notEqual(prop('ro.kernel.qemu'), '1', 'Physical phone required');
+  const model = prop('ro.product.model');
+  assert.equal(model, 'CPH2127', 'Physical OPPO CPH2127 required');
+  return { serial, model };
+}
+let selectedPhone;
+export const phone = () => selectedPhone ??= selectPhone();
+export const adb = (...args) => invokeAdb('-s', phone().serial, ...args);
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const decode = text => text.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export function nodes(xml) {
-  return [...xml.matchAll(/<node\s+([^>]+)>/g)].map(match =>
-    Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decode(value)])));
+  const result = [], parents = [];
+  for (const [tag, attrs] of xml.matchAll(/<node\s+([^>]+)>|<\/node>/g)) {
+    if (!attrs) { parents.pop(); continue; }
+    const node = Object.fromEntries([...attrs.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, decode(value)]));
+    node.parentIndex = parents.at(-1);
+    result.push(node);
+    if (!tag.endsWith('/>')) parents.push(result.length - 1);
+  }
+  return result;
 }
 const packages = Object.fromEntries(['customer', 'driver', 'admin', 'ordinary'].map(role => [role, 'ps.wind.app.test' + role]));
+export function foregroundTestRole(run) {
+  const pkg = focusedPackage(run);
+  const role = Object.keys(packages).find(key => packages[key] === pkg);
+  assert.ok(role, 'Bring the isolated Wind QA app to the foreground before auditing');
+  return role;
+}
+
+export function auditTouchTargets(ui, role, { width, height, density }) {
+  assert.ok(Object.hasOwn(packages, role) && ui.length && ui.every(node => node.package === packages[role]),
+    'Expected a hierarchy from only the selected Wind QA app');
+  assert.ok([width, height, density].every(value => Number.isSafeInteger(value) && value > 0),
+    'Missing physical display metrics');
+  const minTouchPx = Math.ceil(48 * density / 160);
+  const targets = ui.flatMap((node, index) => {
+    if (node.clickable !== 'true') return [];
+    const bounds = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(node.bounds);
+    assert.ok(bounds, 'Clickable control has invalid bounds');
+    const [, left, top, right, bottom] = bounds.map(Number);
+    return [{ index, left, top, right, bottom, disabled: node.enabled === 'false' }];
+  });
+  assert.ok(targets.length, 'No clickable controls in QA capture');
+  const overlaps = [], undersized = [], clipped = [], disabled = [];
+  for (const [i, a] of targets.entries()) {
+    if (a.disabled) disabled.push(a);
+    if (a.right - a.left < minTouchPx || a.bottom - a.top < minTouchPx) undersized.push(a);
+    if (a.left < 0 || a.top < 0 || a.right > width || a.bottom > height) clipped.push(a);
+    for (const b of targets.slice(i + 1)) {
+      if (ui[a.index].parentIndex !== ui[b.index].parentIndex) continue;
+      const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (x > 6 && y > 6) overlaps.push({ a, b, x, y });
+    }
+  }
+  return { screen: { width, height, density, minTouchPx }, clickableCount: targets.length, overlaps, undersized, clipped, disabled };
+}
 const signerDigestPattern = /^[0-9a-f]{64}$/i;
 const normalizeSignerDigest = value => typeof value === 'string' ? value.replaceAll(':', '').trim().toLowerCase() : value;
 const expectedSignerFromEnvironment = () => normalizeSignerDigest(process.env.WIND_EXPECTED_QA_SIGNER_SHA256);
@@ -196,18 +252,31 @@ export function verifyInstalled(entries, role, revision, run = adb, inspect = in
   assert.equal(normalizeSignerDigest(installed.signerSha256), trustedSignerSha256, 'Installed APK signer is not the trusted QA signer for ' + role);
   return { revision, sha256: digest, runId: entry.runId, variant: entry.variant, versionCode: entry.versionCode, versionName: entry.versionName, signerSha256: entrySignerSha256 };
 }
-const sandboxActivity = () => JSON.parse(readFileSync(resolve('.expo/phone-qa/request-evidence.json'), 'utf8'));
+export function sandboxActivity({ env = process.env, run = execFileSync } = {}) {
+  const { PHONE_QA_SSH: host, PHONE_QA_WORKSPACE: workspace } = env;
+  const evidence = '.expo/phone-qa/request-evidence.json';
+  if (host === undefined && workspace === undefined) return JSON.parse(readFileSync(resolve(evidence), 'utf8'));
+  assert.ok(host && /^[\w@.-]+$/.test(host) && !host.startsWith('-') && /^wind-[\w-]+$/.test(workspace),
+    'Set PHONE_QA_SSH and PHONE_QA_WORKSPACE to the active phone sandbox');
+  // Read on each observation. A cached copy cannot establish a fresh login on this run.
+  return JSON.parse(run('ssh', ['-T', '-o', 'BatchMode=yes', host, `cat /home/agent/workspace/${workspace}/${evidence}`],
+    { encoding: 'utf8', timeout: 10_000, maxBuffer: 4096 }));
+}
 function verifyActivity(before, role) {
   const after = sandboxActivity();
   assert.ok(after.run === before.run && after[role] > before[role],
     'BLOCKED: no fresh successful Android request to the same local test backend');
 }
-async function preflight(roles) {
+export function verifyCandidate(roles) {
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const manifest = process.env.WIND_PHONE_MANIFEST || resolve('.expo/phone-qa/apks/artifacts.json');
   const entries = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
   const verified = Object.fromEntries(roles.map(role => [role, verifyInstalled(entries, role, revision)]));
   assert.equal(new Set(Object.values(verified).map(info => info.runId)).size, 1, 'Mixed APK build runs');
+  return verified;
+}
+async function preflight(roles) {
+  const verified = verifyCandidate(roles);
   const { run } = sandboxActivity();
   const ready = await fetch('http://127.0.0.1:4191/api/ready', { redirect: 'error', signal: AbortSignal.timeout(5000) });
   assert.ok(ready.ok && run && ready.headers.get('X-Wind-QA-Run') === run, 'Start phone:server in this checkout before smoke');

@@ -53,13 +53,15 @@ npm run test:phone-real-user
 - Always open the captured PNG screenshots and inspect Arabic text, RTL alignment, dots/diacritics, and map framing before signing off.
 
 ### B. Native Android Window Hierarchy Audit (`--native-audit`)
+Set `WIND_PHONE_SERIAL` or `ANDROID_SERIAL` to the current physical OPPO. Use `WIND_PHONE_MANIFEST` for the candidate build and `WIND_EXPECTED_QA_SIGNER_SHA256` for the independently verified QA certificate. The audit checks the installed package, revision, version, digest and signer before capturing an isolated QA role. The remote request counters for `phone:check` use the same `PHONE_QA_SSH` and `PHONE_QA_WORKSPACE` as the Chrome controller, with a loopback tunnel from local 4191 to the selected remote QA server port.
+
 ```bash
 node scripts/check-phone-real-user.mjs --native-audit
 ```
 - Captures `adb shell uiautomator dump` and `screencap` of the currently visible native Android screen on the physical OPPO `CPH2127` (e.g. an isolated test build like `ps.wind.app.testcustomer`).
 - Parses every clickable/enabled/disabled Android View node's `[left,top][right,bottom]` bounds and reports:
   - Overlapping sibling clickable bounds (`> 6px` both axes)
-  - Undersized touch targets (`< 44dp` scaled by device density)
+  - Undersized touch targets (either dimension below 48dp at the active display density)
   - Off-screen clipped interactive nodes
   - Disabled buttons inventory for manual review
 

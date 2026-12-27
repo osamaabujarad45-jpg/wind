@@ -999,12 +999,13 @@ export const profileTabIcon = tabIcon('person-outline');
 function ProfileMark() {
   const { me } = useSession();
   const { palette } = useTheme();
+  const text = useTextVariants();
   const profile = me?.accountProfile;
   const mode = profile?.mode ?? 'personal';
   const initial = Array.from(me?.user.name?.trim() ?? '')[0] || '•';
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={{ width: 26, height: 26, borderRadius: 8, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
-    {mode === 'personal' && <Text allowFontScaling={false} style={{ color: palette.onFill, fontFamily: face.bold, fontSize: 15 }}>{initial}</Text>}
+    style={{ minWidth: 26, minHeight: 26, paddingHorizontal: space[1], borderRadius: 8, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
+    {mode === 'personal' && <Text allowFontScaling={false} style={[text.label, { color: palette.onFill, fontFamily: face.bold }]}>{initial}</Text>}
     {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.onFill} />}
     {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.onFill} />}
   </View>;
@@ -1103,10 +1104,10 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   barFit: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', paddingHorizontal: space[1] },
   barFitInner: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   barMark: { position: 'absolute', top: 0, width: 40, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: palette.forest },
-  barPill: { width: 54, height: 28, alignItems: 'center', justifyContent: 'center' },
+  barPill: { width: 54, minHeight: 28, alignItems: 'center', justifyContent: 'center' },
   barIcons: { minWidth: sizes.touchMin, minHeight: 28, alignItems: 'center', justifyContent: 'center', gap: space[1] },
   barText: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, textAlign: 'center' },
   barOverlay: { position: 'absolute', top: -2 },
-  barBadge: { minWidth: 20, minHeight: 20, borderRadius: radius.pill, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
+  barBadge: { minWidth: 23, minHeight: 23, borderRadius: radius.pill, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
   barBadgeText: { color: palette.onFill, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },
 }));

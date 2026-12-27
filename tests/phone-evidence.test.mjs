@@ -4,10 +4,55 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
-import { captureRun, displayFocus, dumpFailure, ordinarySignIn, roleIdentityShown, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
+import { auditTouchTargets, captureRun, displayFocus, dumpFailure, foregroundTestRole, nodes, ordinarySignIn, roleIdentityShown, sandboxActivity, selectPhone, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'wind-phone-evidence-'));
 const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
+{
+  const device = (model, qemu = '0') => (...args) => {
+    if (args[0] === 'devices') return 'List of devices attached\r\na\tdevice\r\nb\tdevice\r\nemulator-5554\tdevice\r\n';
+    assert.deepEqual(args.slice(0, 4), ['-s', 'b', 'shell', 'getprop']);
+    return args.at(-1) === 'ro.kernel.qemu' ? qemu : model;
+  };
+  assert.throws(() => selectPhone(device('CPH2127'), {}), /Select/);
+  assert.throws(() => selectPhone(device('CPH2127'), { ANDROID_SERIAL: 'emulator-5554' }), /Select/);
+  assert.throws(() => selectPhone(device('CPH2127', '1'), { ANDROID_SERIAL: 'b' }), /Physical/);
+  assert.throws(() => selectPhone(device('other'), { WIND_PHONE_SERIAL: 'b' }), /CPH2127/);
+  assert.equal(selectPhone(device('CPH2127'), { ANDROID_SERIAL: 'b' }).serial, 'b');
+  assert.equal(selectPhone(device('CPH2127'), { WIND_PHONE_SERIAL: 'b', ANDROID_SERIAL: 'a' }).serial, 'b');
+  const focus = name => () => `Display: mDisplayId=0\n mCurrentFocus=Window{1 u0 ${name}/.MainActivity}`;
+  assert.equal(foregroundTestRole(focus(pkg)), 'customer');
+  assert.throws(() => foregroundTestRole(focus('ps.wind.app')), /isolated Wind/);
+  const bounds = (value, app = pkg) => ({ package: app, clickable: 'true', bounds: value });
+  const audit = (...ui) => auditTouchTargets(ui, 'customer', { width: 720, height: 1600, density: 320 });
+  const control = bounds('[0,0][96,96]');
+  const clean = audit(control, bounds('[96,0][192,96]'));
+  assert.equal(clean.overlaps.length + clean.undersized.length + clean.clipped.length, 0);
+  assert.equal(audit(control, bounds('[90,0][186,96]')).overlaps.length, 0);
+  assert.equal(audit(control, bounds('[89,0][185,96]')).overlaps.length, 1);
+  assert.equal(audit(control, control).overlaps.length, 1);
+  const attrs = `package="${pkg}" clickable="true" bounds="[0,0][96,96]"`;
+  assert.equal(audit(...nodes(`<node ${attrs}><node ${attrs}/></node>`)).overlaps.length, 0);
+  assert.equal(audit(...nodes(`<node ${attrs}><node ${attrs}/><node ${attrs}></node></node>`)).overlaps.length, 1);
+  assert.equal(audit(bounds('[-1,0][95,96]')).clipped.length, 1);
+  assert.equal(audit(bounds('[0,0][96,95]')).undersized.length, 1);
+  assert.equal(audit(bounds('[0,0][0,0]')).undersized.length, 1);
+  assert.throws(() => audit(), /hierarchy/);
+  assert.throws(() => audit(control, bounds(control.bounds, other)), /hierarchy/);
+  assert.throws(() => audit(bounds('bad')), /invalid bounds/);
+  assert.throws(() => audit({ ...control, clickable: 'false' }), /No clickable/);
+  const env = { PHONE_QA_SSH: 'sbx@sbx_cloud', PHONE_QA_WORKSPACE: 'wind-one' };
+  let count = 0;
+  const run = (command, args) => {
+    assert.equal(command, 'ssh');
+    assert.equal(args.at(-1), 'cat /home/agent/workspace/wind-one/.expo/phone-qa/request-evidence.json');
+    return JSON.stringify({ run: 'one', customer: ++count });
+  };
+  assert.equal(sandboxActivity({ env, run }).customer, 1);
+  assert.equal(sandboxActivity({ env, run }).customer, 2);
+  assert.throws(() => sandboxActivity({ env: { ...env, PHONE_QA_WORKSPACE: 'wind-../wrong' }, run }), /active phone sandbox/);
+  assert.throws(() => sandboxActivity({ env: { PHONE_QA_WORKSPACE: 'wind-one' }, run }), /active phone sandbox/);
+}
 try {
   for (const scenario of ['exit137', 'missing', 'other', 'recover']) {
     const dumps = new Set(), removed = new Set();

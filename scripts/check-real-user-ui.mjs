@@ -685,6 +685,21 @@ try {
       allReports.push(await auditPage(page, '07c-driver-problem-sheet', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', saveShot: true }));
     });
 
+    // Keep the portrait tablet separate from the phone flows so their sheet state cannot leak.
+    const tablet = { width: 711, height: 1138 };
+    for (const [who, path, stage, minMapPct, theme] of [
+      [customer2, '/order/' + orderInTransit.id, '06d-order-in-transit-711', 45, 'day'],
+      [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night'],
+    ]) {
+      await withSession(lang, who.token, { viewport: tablet, theme }, async page => {
+        await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().waitFor();
+        await page.waitForTimeout(900);
+        assert.equal(new URL(page.url()).pathname.replace(/\/$/, ''), path, stage + ' redirected');
+        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true }));
+      });
+    }
+
     // FLOW 5: Additional role screens. Reject redirects before crediting the intended route.
     const extraRoutes = [
       ['08-orders', '/orders', customer.token],
