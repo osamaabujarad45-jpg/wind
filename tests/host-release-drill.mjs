@@ -1,0 +1,244 @@
+// RG-06B drill: provision.sh, backup.sh, restore.sh and install-release.sh as they are, on a throwaway Ubuntu host with real systemd,
+// Caddy and a 700 MB /data disk, and a stand-in for Azure's token and blob addresses on a network with no way out. It backs up,
+// restores, installs a newer build, goes back to the older one, and meets damage, a wrong digest, a full disk, a stopped installer
+// and a power loss. tests/israel-scripts.test.mjs covers more failure paths with stubs; this shows the parts working together.
+// Needs Docker and root on Linux, and two packages from infra/vm-israel/build-release.sh (any public-looking WIND_API_HOST; nothing calls it), so it is not part of `npm test`.
+//   sudo node --disable-warning=ExperimentalWarning tests/host-release-drill.mjs --old=<old.tar.gz> --new=<new.tar.gz> [--keep]
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startApiProcess } from './support/api-process.mjs';
+import { assertOneOutcomeEach, journey, onFile, seedPeople } from './support/durable-journey.mjs';
+
+const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
+const packages = { old: option('old'), new: option('new') };
+assert.ok(packages.old && packages.new, 'Name both packages: --old=<tar.gz> --new=<tar.gz>');
+assert.ok(process.platform === 'linux' && process.getuid() === 0, 'Run it as root on Linux');
+const id = `wind-host-${process.pid}`, host = id, azure = `${id}-azure`, network = `${id}-net`, image = 'wind-host-drill';
+const work = mkdtempSync(join(tmpdir(), 'wind-host-')), share = join(work, 'share'), blobs = join(work, 'blobs');
+const account = 'windhostdrill', infra = new URL('../infra/vm-israel/', import.meta.url).pathname;
+const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 64e6, ...options });
+const docker = (...args) => run('docker', args).trim();
+/** Runs a script on the host as root; answers { code, out } and never throws. */
+const attempt = script => { const r = spawnSync('docker', ['exec', '-i', host, 'bash', '-c', script], { encoding: 'utf8', timeout: 240_000 }); return { code: r.status, out: `${r.stdout}${r.stderr}` }; };
+const on = script => { const { code, out } = attempt(script); assert.equal(code, 0, `${script.slice(0, 200)}\n${out.slice(-3000)}`); return out.trim(); };
+const wait = async (what, check, seconds = 60) => { for (let i = 0; i < seconds * 4; i++) { if (check()) return; await new Promise(done => setTimeout(done, 250)); } throw new Error(`timed out: ${what}\n${attempt('systemctl --no-pager status wind-api caddy; cat /etc/wind-ingress-hold; journalctl -u wind-api -n 30 --no-pager').out}`); };
+const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const pass = text => console.log(`PASS ${text}`);
+
+// Every row of every business table, not only counts: columns both releases have, in order.
+const report = `
+const { DatabaseSync } = require('node:sqlite'), { createHash } = require('node:crypto');
+const db = new DatabaseSync(process.env.DB, { readOnly: true });
+const out = { integrity: db.prepare('PRAGMA integrity_check').get().integrity_check, foreignKeys: db.prepare('PRAGMA foreign_key_check').all().length, rows: {}, digest: {} };
+for (const table of ['users', 'orders', 'order_commands', 'order_actions', 'cash_entries', 'merchants', 'merchant_media']) {
+  const rows = db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all();
+  out.rows[table] = rows.length;
+  const known = JSON.parse(process.env.COLUMNS || '{}')[table];
+  (out.columns ??= {})[table] = rows.length ? Object.keys(rows[0]).sort() : [];
+  out.digest[table] = createHash('sha256').update(JSON.stringify(rows.map(row => (known ?? out.columns[table]).map(key => row[key])))).digest('hex').slice(0, 16);
+}
+const sum = sql => Number(db.prepare(sql).get().n ?? 0);
+out.money = { collected: sum('SELECT SUM(collected_cents) n FROM orders'), prices: sum('SELECT SUM(price) n FROM orders'), commission: sum('SELECT SUM(commission) n FROM orders'),
+  handedOver: sum("SELECT SUM(amount_cents) n FROM cash_entries WHERE status = 'confirmed'"), entries: sum('SELECT SUM(amount_cents) n FROM cash_entries') };
+db.close(); console.log(JSON.stringify(out));`;
+let columns;
+const read = (path = '/data/wind.db') => {
+  const value = JSON.parse(on(`sudo -u wind env DB='${path}' COLUMNS='${JSON.stringify(columns ?? {})}' /opt/node/bin/node --disable-warning=ExperimentalWarning /share/report.cjs`));
+  assert.equal(value.integrity, 'ok'); assert.equal(value.foreignKeys, 0);
+  columns ??= value.columns;
+  return { rows: value.rows, money: value.money, digest: value.digest };
+};
+const live = () => ({ release: on('readlink /opt/windapi'), pid: on('systemctl show -p MainPID --value wind-api'), inode: on('stat -c %i /data/wind.db'), data: read() });
+const open = () => attempt('systemctl is-active -q caddy && [ ! -e /etc/wind-ingress-hold ] && curl -fsS -m 3 http://127.0.0.1:4000/api/ready').code === 0;
+const install = (name, sum = digest(packages[name])) => attempt(`bash /share/install-release.sh /share/${name}.tar.gz ${sum}`);
+const uploaded = prefix => readdirSync(blobs).filter(name => name.startsWith(prefix)).sort();
+const backup = () => attempt('systemctl start wind-backup.service');
+
+const merchantColumns = Object.entries({ owner_user_id: 'owner', name: 'Synthetic shop', category: 'grocery', city: 'tulkarm', lat: 32.3, lng: 35, status: 'active', min_order_agorot: 0, delivery_fee_agorot: 700,
+  service_fee_agorot: 0, commission_bps: 1000, prep_minutes: 20, licence_no: 'DRILL', licence_expires_at: 4e12, created_at: 1, updated_at: 1 });
+/** A lived-in database: two finished and paid parcels for each of seven captains, a third at a different step for each, and a shop with two photos. */
+async function history() {
+  const path = join(share, 'wind.db');
+  const api = await startApiProcess({ DB_PATH: path }), { admin, pairs } = await onFile(path, database => seedPeople(database, 7));
+  const journeys = pairs.map(pair => journey({ base: () => api.base, admin, ...pair }));
+  for (const [i, one] of journeys.entries()) for (let n = 0; n < 14 + i; n++) assert.equal((await one.send()).status, 200);
+  await onFile(path, async database => {
+    await assertOneOutcomeEach(database, journeys);
+    const now = Date.now(), owner = pairs[0].customer.id;
+    mkdirSync(join(share, 'media'));
+    const merchant = (await database.run(`INSERT INTO merchants (${merchantColumns.map(([name]) => name).join(',')}) VALUES (${merchantColumns.map(() => '?').join(',')})`, ...merchantColumns.map(([, value]) => value === 'owner' ? owner : value))).lastInsertRowid;
+    for (let i = 0; i < 2; i++) {
+      const bytes = randomBytes(40_000), name = createHash('sha256').update(bytes).digest('hex');
+      writeFileSync(join(share, 'media', `${name}.jpg`), bytes);
+      await database.run('INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES (?, ?, ?, ?, ?)', merchant, name, 'jpg', bytes.length, now);
+    }
+  });
+  await api.stop();
+}
+
+try {
+  mkdirSync(share); mkdirSync(blobs);
+  // --- the host ---
+  writeFileSync(join(work, 'Dockerfile'), `FROM ubuntu:24.04
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates iproute2 psmisc gnupg xz-utils unattended-upgrades apt-transport-https debian-keyring debian-archive-keyring caddy openssl
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+`);
+  if (!docker('images', '-q', image)) run('docker', ['build', '--network', 'host', ...['HTTP_PROXY', 'HTTPS_PROXY'].flatMap(name => process.env[name] ? ['--build-arg', `${name}=${process.env[name]}`] : []), '-q', '-t', image, work]);
+  for (const name of ['old', 'new']) copyFileSync(packages[name], join(share, `${name}.tar.gz`));
+  for (const name of ['install-release.sh', 'provision.sh', 'Caddyfile']) copyFileSync(join(infra, name), join(share, name));
+  writeFileSync(join(share, 'report.cjs'), report);
+  // A private authority for the stand-in, so backup.sh's own https checks stay on.
+  const ssl = (...args) => run('openssl', args, { cwd: work });
+  ssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=Wind drill authority', '-keyout', 'ca.key', '-out', 'ca.pem');
+  ssl('req', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${account}.blob.core.windows.net`, '-keyout', 'blob.key', '-out', 'blob.csr');
+  writeFileSync(join(work, 'san'), `subjectAltName=DNS:${account}.blob.core.windows.net`);
+  ssl('x509', '-req', '-in', 'blob.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '2', '-extfile', 'san', '-out', 'blob.pem');
+  copyFileSync(join(work, 'ca.pem'), join(share, 'drill-ca.crt'));
+  writeFileSync(join(work, 'azure.mjs'), `
+    import http from 'node:http'; import https from 'node:https'; import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+    http.createServer((req, res) => { const ok = req.headers.metadata === 'true' && req.url.startsWith('/metadata/identity/oauth2/token'); res.writeHead(ok ? 200 : 400).end(JSON.stringify({ access_token: 'drill' })); }).listen(80);
+    https.createServer({ key: readFileSync('/work/blob.key'), cert: readFileSync('/work/blob.pem') }, async (req, res) => {
+      const parts = []; for await (const part of req) parts.push(part);
+      const name = /^\\/wind-backups\\/(wind-[A-Za-z0-9-]+[.](?:db|tar))$/.exec(req.url)?.[1], bytes = Buffer.concat(parts);
+      if (existsSync('/work/refuse') || req.method !== 'PUT' || !name || req.headers.authorization !== 'Bearer drill' || existsSync('/work/blobs/' + name) || bytes.length !== Number(req.headers['content-length'])) return res.writeHead(409).end();
+      writeFileSync('/work/blobs/' + name, bytes); res.writeHead(201).end(); }).listen(443);`);
+  run('docker', ['network', 'create', '--internal', '--subnet', '169.254.169.0/24', network]);
+  const node = process.execPath;
+  docker('run', '-d', '--name', azure, '--network', network, '--ip', '169.254.169.254', '-v', `${work}:/work`, '-v', `${node}:/usr/local/bin/node:ro`, image, 'node', '/work/azure.mjs');
+  docker('run', '-d', '--name', host, '--privileged', '--cgroupns=private', '--network', network, '--add-host', `${account}.blob.core.windows.net:169.254.169.254`,
+    '--tmpfs', '/run', '-v', `${share}:/share`, '-v', `${join(node, '../..')}:/node:ro`, image);
+  await wait('systemd', () => ['running', 'degraded'].includes(attempt('systemctl is-system-running').out.trim()));
+  // provision.sh as it is, apart from its downloads: this network has no way out. Packages and Caddy are already in the image.
+  on(`cp /share/drill-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates >/dev/null 2>&1
+    truncate -s 700M /disk.img && mkfs.ext4 -q -m 0 /disk.img && mkdir -p /data && printf '/disk.img /data ext4 loop 0 0\\n' >> /etc/fstab && mount /data && rmdir /data/lost+found
+    cp -a /node /opt/node && chown -R root:root /opt/node
+    sed -E 's/^( *)(apt-get (update|install).*)$/\\1true/; s/^install_node$/true/' /share/provision.sh > /share/provision-offline.sh
+    printf '#!/bin/sh\\nexit 1\\n' > /usr/local/bin/docker && chmod +x /usr/local/bin/docker
+    bash /share/provision-offline.sh wind-drill.example.com ${account}`);
+  await history();
+  on(`install -o wind -g wind -m 600 /share/wind.db /data/wind.db && cp -r /share/media /data/media && chown -R wind:wind /data/media`);
+
+  const first = install('old');
+  assert.equal(first.code, 0, first.out.slice(-3000));
+  await wait('the older release', open);
+  const start = live();
+  assert.ok(start.data.money.handedOver > 0 && start.data.rows.orders >= 14, JSON.stringify(start.data));
+  pass(`installed the older release on ${start.data.rows.orders} orders, ${start.data.rows.cash_entries} cash entries and 2 photos: ${JSON.stringify(start.data.money)}`);
+
+  // --- backup ---
+  const saved = backup();
+  assert.equal(saved.code, 0, on('journalctl -u wind-backup -n 30 --no-pager'));
+  const [database] = uploaded('wind-2'), [photos] = uploaded('wind-media-');
+  assert.ok(database && photos, 'the backup did not reach the off-host store');
+  assert.equal(digest(join(blobs, database)), on('sha256sum /data/backups/wind-$(date +%F).db').split(' ')[0], 'the uploaded database differs from the checked snapshot');
+  copyFileSync(join(blobs, database), join(share, 'good.db'));
+  on('install -d -m 755 /srv/restore && install -m 644 /share/good.db /srv/restore/good.db');
+  assert.deepEqual(read('/srv/restore/good.db'), start.data);
+  const names = run('tar', ['-tf', join(blobs, photos)]).trim().split('\n').sort();
+  assert.deepEqual(names, readdirSync(join(share, 'media')).sort());
+  for (const name of names) assert.equal(createHash('sha256').update(run('tar', ['-xOf', join(blobs, photos), name], { encoding: 'buffer' })).digest('hex'), name.slice(0, 64));
+  pass(`backup reached the off-host store with the same digest, rows and money; both photos match their names`);
+
+  // --- refusals that must leave the working copy alone ---
+  const untouched = (what, before) => { assert.deepEqual(live(), before, `${what} changed the working copy`); assert.ok(open(), `${what} left the service closed`); };
+  const before = live();
+  let answer = install('new', '0'.repeat(64));
+  assert.notEqual(answer.code, 0); untouched('a wrong digest', before);
+  on(`head -c 100000 /srv/restore/good.db > /srv/restore/short.db; printf 'not a database' > /srv/restore/text.db; chmod 644 /srv/restore/*.db`);
+  for (const file of ['short.db', 'text.db', 'absent.db']) { answer = attempt(`bash /opt/windapi/restore.sh /srv/restore/${file} --open`); assert.notEqual(answer.code, 0, `${file}: ${answer.out}`); untouched(file, before); }
+  // Damage in the middle of a page the checks can see: the header of a table's b-tree page.
+  on(`/opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+    const { DatabaseSync } = require('node:sqlite'), fs = require('node:fs'); const db = new DatabaseSync('/srv/restore/good.db', { readOnly: true });
+    const page = db.prepare(\\"SELECT rootpage FROM sqlite_schema WHERE name = 'cash_entries'\\").get().rootpage, size = db.prepare('PRAGMA page_size').get().page_size; db.close();
+    fs.copyFileSync('/srv/restore/good.db', '/srv/restore/flipped.db'); const fd = fs.openSync('/srv/restore/flipped.db', 'r+'); fs.writeSync(fd, Buffer.alloc(64, 7), 0, 64, (page - 1) * size); fs.closeSync(fd);"`);
+  answer = attempt('bash /opt/windapi/restore.sh /srv/restore/flipped.db --open');
+  assert.notEqual(answer.code, 0, answer.out); untouched('a damaged backup', before);
+  pass('a wrong package digest and a truncated, foreign, missing or damaged backup are refused; release, process, database file and rows unchanged');
+
+  writeFileSync(join(work, 'refuse'), '');
+  const marker = on('stat -c %Y.%i /data/backups/last-ok');
+  await new Promise(done => setTimeout(done, 1_100));
+  assert.notEqual(backup().code, 0); assert.equal(on('stat -c %Y.%i /data/backups/last-ok'), marker, 'a failed upload counted as a backup');
+  rmSync(join(work, 'refuse'));
+  const good = on('sha256sum /data/backups/wind-$(date +%F).db');
+  on('fallocate -l $(( $(df --output=avail -B1 /data | tail -1) - 8192 )) /data/ballast');
+  assert.notEqual(backup().code, 0, 'a backup claimed to fit on a full disk');
+  assert.equal(on('sha256sum /data/backups/wind-$(date +%F).db'), good, "the day's good copy was replaced");
+  assert.equal(on('stat -c %Y.%i /data/backups/last-ok'), marker);
+  untouched('a backup on a full disk', before);
+  answer = attempt('bash /opt/windapi/restore.sh /srv/restore/good.db --open'); assert.notEqual(answer.code, 0); untouched('a restore on a full disk', before);
+  answer = install('new'); assert.notEqual(answer.code, 0, answer.out);
+  await wait('the older release after a refused install', open);
+  assert.equal(on('readlink /opt/windapi'), before.release); assert.equal(on('stat -c %i /data/wind.db'), before.inode); assert.deepEqual(read(), before.data);
+  on('rm /data/ballast');
+  assert.equal(backup().code, 0);
+  pass('no room on the disk: backup, restore and install each stop, the last good backup and the working copy stay, and a backup succeeds once there is room');
+
+  // --- restore ---
+  on(`systemctl stop wind-api && sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
+    const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync('/data/wind.db');
+    db.exec('PRAGMA foreign_keys = OFF; DELETE FROM order_actions; UPDATE orders SET price = price + 1');" && systemctl start wind-api`);
+  await wait('the API on the spoiled data', open);
+  assert.notDeepEqual(live().data.money, start.data.money);
+  answer = attempt(`printf '%s\\n' '{"schemaVersion":2,"userId":999999,"createdAt":1,"reason":"self","deletedAt":1}' | sudo -u wind tee /data/deletions.jsonl >/dev/null; bash /opt/windapi/restore.sh /srv/restore/good.db --open`);
+  assert.equal(answer.code, 0, answer.out);
+  await wait('the restored service', open);
+  assert.deepEqual(read(), start.data, 'the restored data differs from the backup');
+  assert.equal(Number(on(`sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning -e "console.log(new (require('node:sqlite').DatabaseSync)('/data/wind.db', { readOnly: true }).prepare('SELECT COUNT(*) n FROM sessions').get().n)"`)), 0, 'sessions came back with the backup');
+  pass('restore brought back every row and agora of the backup after the live data was spoiled, signed everyone out and reopened');
+
+  // --- newer build and back ---
+  const older = on('readlink /opt/windapi');
+  answer = install('new'); assert.equal(answer.code, 0, answer.out.slice(-3000)); await wait('the newer release', open);
+  const newer = on('readlink /opt/windapi'); assert.notEqual(newer, older); assert.deepEqual(read(), start.data, 'the newer release changed the data');
+  assert.equal(backup().code, 0, 'the newer release cannot back up');
+  await new Promise(done => setTimeout(done, 1_100)); // releases are named by the second
+  answer = install('old'); assert.equal(answer.code, 0, answer.out.slice(-3000)); await wait('the older release again', open);
+  assert.deepEqual(read(), start.data, 'going back changed the data');
+  assert.equal(on(`cd ${older} && find . -type f | sort | xargs -d '\\n' sha256sum | sha256sum`), on("cd $(readlink /opt/windapi) && find . -type f | sort | xargs -d '\\n' sha256sum | sha256sum"), 'the older release is not the same build');
+  pass('installed the newer build and went back to the older one: same rows and money each time, the older tree identical');
+
+  // --- interrupted installs ---
+  const steady = live();
+  /** Starts the newer install and sends `signal` to it at the moment `when` first holds on the host. */
+  const interrupt = async (when, signal) => {
+    on(`rm -f /share/int.log; systemd-run -q --unit=drill-install --collect bash -c 'exec bash /share/install-release.sh /share/new.tar.gz ${digest(packages.new)} > /share/int.log 2>&1'`);
+    on(`for i in $(seq 1 6000); do if ${when}; then systemctl kill --kill-whom=main -s ${signal} drill-install; exit; fi; sleep 0.01; done; cat /share/int.log; exit 1`);
+    await wait('the interrupted installer to end', () => attempt('systemctl is-active -q drill-install').code !== 0, 120);
+  };
+  await interrupt('[ -n "$(find /tmp -maxdepth 1 -type d -user wind)" ]', 'TERM');
+  untouched('a stop during the dry run', steady);
+  await interrupt('[ -e /etc/wind-ingress-hold ]', 'TERM');
+  await wait('the older release after a stop at the freeze', open);
+  assert.equal(on('readlink /opt/windapi'), steady.release); assert.deepEqual(read(), steady.data);
+  await interrupt(`[ "$(readlink /opt/windapi)" != "${steady.release}" ]`, 'TERM');
+  await wait('the older release after a stop at the switch', open);
+  assert.equal(on('readlink /opt/windapi'), steady.release); assert.deepEqual(read(), steady.data);
+  pass('an installer stopped in the dry run, at the freeze and at the switch puts the older release and its data back by itself');
+
+  await interrupt(`[ "$(readlink /opt/windapi)" != "${steady.release}" ]`, 'KILL');
+  docker('kill', '-s', 'KILL', host); docker('start', host);
+  await wait('systemd after the power loss', () => ['running', 'degraded'].includes(attempt('systemctl is-system-running').out.trim()));
+  assert.notEqual(attempt('systemctl is-active -q caddy').code, 0, 'Caddy opened a half-finished install after the reboot');
+  const hold = on('cat /etc/wind-ingress-hold'), checkpoint = /checkpoint: (\S+)/.exec(hold)?.[1], previous = /previous release: (\S+)/.exec(hold)?.[1];
+  assert.equal(previous, steady.release); assert.deepEqual(read(checkpoint), steady.data, 'the checkpoint named in the hold');
+  // The runbook's way out (docs/operations/deploy.md, Power loss during install): previous release, its checkpoint, then the hold.
+  on(`systemctl stop wind-api wind-backup.timer wind-backup.service; ln -sfn ${previous} /opt/windapi.next && mv -T /opt/windapi.next /opt/windapi; bash ${previous}/restore.sh ${checkpoint}`);
+  assert.notEqual(attempt('systemctl is-active -q caddy').code, 0, 'restore without --open opened the service');
+  assert.deepEqual(read(), steady.data);
+  on('rm /etc/wind-ingress-hold && systemctl start wind-backup.timer caddy');
+  await wait('the service after the runbook', open);
+  pass('killed installer, then power loss: the host comes back closed, names the previous release and a good checkpoint, and the runbook restores both');
+  console.log(`packages: old ${digest(packages.old)}, new ${digest(packages.new)}`);
+} finally {
+  if (!process.argv.includes('--keep')) {
+    for (const name of [host, azure]) spawnSync('docker', ['rm', '-f', '-v', name]);
+    spawnSync('docker', ['network', 'rm', network]);
+    rmSync(work, { recursive: true, force: true });
+  } else console.log(`kept: ${host}, ${work}`);
+}
