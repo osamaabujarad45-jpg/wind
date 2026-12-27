@@ -675,13 +675,13 @@ for (const { language, theme } of variants) {
       if (screen.id === 'merchant-account') {
         await page.reload();
         await audit.activate(page, page.getByRole('button', { name: `${words.profiles},` }));
-        await audit.activate(page, page.getByRole('button', { name: words.profilePersonal, exact: true }));
+        await audit.activate(page, page.getByRole('button', { name: new RegExp(`^${words.profilePersonal}: `) }));
         await page.locator('[aria-live=polite]').filter({ hasText: words.profilePersonal }).first().waitFor({ timeout: 5000 });
         const confirm = page.getByRole('button', { name: words.profileSwitch, exact: true });
         await confirm.waitFor({ timeout: 5000 });
         await audit.activate(page, page.getByRole('button', { name: words.cancel, exact: true }));
         await confirm.waitFor({ state: 'hidden', timeout: 5000 });
-        await audit.activate(page, page.getByRole('button', { name: words.profilePersonal, exact: true }));
+        await audit.activate(page, page.getByRole('button', { name: new RegExp(`^${words.profilePersonal}: `) }));
         await audit.activate(page, confirm);
         await page.waitForURL(url => url.pathname === '/', { timeout: 6000 });
       }
@@ -1298,7 +1298,7 @@ for (const { language, theme } of variants) {
     },
     run: async page => {
       if (audit) await audit.activate(page, page.getByRole('button', { name: `${t.profiles},` }));
-      await page.getByRole('button', { name: `${t.profilePersonal}: ${t.profileInUse}`, exact: true }).waitFor();
+      await page.getByRole('button', { name: new RegExp(`^${t.profilePersonal}: .+[,،] ${t.profileInUse}$`) }).waitFor();
       const captain = page.getByRole('button', { name: `${t.profileCaptain}: ${t.profileState_under_review}`, exact: true });
       assert.equal(await captain.getAttribute('aria-expanded'), 'false');
       if (audit) await audit.activate(page, captain);

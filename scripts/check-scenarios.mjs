@@ -75,10 +75,12 @@ async function jobAccept(page, id) {
   await decision.waitFor();
   return button(page, acceptJobLabel(c));
 }
+// A driver standing still uploads every 15 s (locationCadence): two rounds and some slack.
+const NEXT_FIX = 40_000;
 const field = (page, name) => page.getByLabel(name, { exact: true });
 const bookingField = (page, name) => page.getByRole('textbox', { name, exact: true });
-async function until(read, predicate, message) {
-  const end = Date.now() + 20_000;
+async function until(read, predicate, message, timeout = 20_000) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     const value = await read();
     if (predicate(value)) return value;
@@ -202,15 +204,18 @@ async function atStatus(id, status) { return until(() => state(id), o => o?.stat
 function parcelRequest(page, words, scheduled = false) {
   return page.getByTestId('booking-action').getByRole('button', { name: new RegExp(`^${escapeRegExp(scheduled ? words.scheduleRequest : words.request)}`) });
 }
-async function fillBooking(page, { service = 'parcel', scheduled = false, words = c, detail } = {}) {
-  await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
-  await button(page, words.sheetExpand).click();
-  await bookingField(page, service === 'ride' ? words.pickupNote_ride : words.pickupNote).fill('QA pickup: shop entrance');
-  if (service !== 'ride') await bookingField(page, words.dropoffNote).fill('QA dropoff: office reception');
+// `here`: complete the form already on screen (a copied one) instead of opening a new one.
+async function fillBooking(page, { service = 'parcel', scheduled = false, words = c, detail, here = false, buyer = { note: 'QA dropoff: office reception', phone: '0599000707', name: 'QA Recipient' } } = {}) {
+  if (!here) {
+    await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
+    await button(page, words.sheetExpand).click();
+  }
+  if (!here) await bookingField(page, service === 'ride' ? words.pickupNote_ride : words.pickupNote).fill('QA pickup: shop entrance');
+  if (service !== 'ride') await bookingField(page, words.dropoffNote).fill(buyer.note);
   await bookingField(page, words[`${service}Detail`]).fill(detail ?? (service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance'));
   if (service !== 'ride') {
-    await bookingField(page, words.recipientPhone).fill('0599000707');
-    await bookingField(page, words.recipientName).fill('QA Recipient');
+    await bookingField(page, words.recipientPhone).fill(buyer.phone);
+    await bookingField(page, words.recipientName).fill(buyer.name);
   }
   if (scheduled) {
     // The compact booking row is named after its service. Keep the time-title fallback
@@ -626,16 +631,20 @@ async function fullScenario() {
   // the location unit suites, so the browser scenario pins only the not-discarded guarantee.
   await driverPage.route('**/api/location', async route => {
     const response = await route.fetch();
+    // The next point is 122 m away: 8 s after the first fix is a street pace, sooner is a jump the server rejects.
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 8_000 - route.request().postDataJSON().age)));
     const before = await driverPage.evaluate(() => window.scenarioFixCount);
     await driverPage.context().setGeolocation({ latitude: 31.9045, longitude: 35.2044, accuracy: 15 });
     await driverPage.waitForFunction(n => (window.scenarioFixCount ?? 0) > n, before);
     await route.fulfill({ response });
   }, { times: 1 });
+  // The emulated browser keeps stamping a fix with the time it was set, and the app rightly drops one older than 30 s.
+  await driverPage.context().setGeolocation({ latitude: 31.9038, longitude: 35.2034, accuracy: 15 });
   await driverPage.goto(base + '/driver');
   await (await jobAccept(driverPage, id)).click();
   await driverPage.waitForURL(new RegExp(`/order/${id}$`));
   await atStatus(id, 'assigned');
-  await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload');
+  await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload', NEXT_FIX);
   await customerPage.getByText(c.assigned, { exact: true }).waitFor();
   await mapOf(customerPage).locator('.maplibregl-marker').nth(2).waitFor();
   // The live marker follows the driver: a new fix moves the car on the customer's map, with no user gesture.
@@ -647,7 +656,7 @@ async function fullScenario() {
   await driverPage.context().setGeolocation({ latitude: 31.9049, longitude: 35.2047, accuracy: 15 });
   await driverPage.waitForFunction(n => (window.scenarioFixCount ?? 0) > n, fixesBefore);
   await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9049,
-    'The server did not accept the next driver fix');
+    'The server did not accept the next driver fix', NEXT_FIX);
   await until(markerSpot, ([x, y]) => Math.hypot(x - beforeMove[0], y - beforeMove[1]) > 0.5,
     'The live marker did not follow the driver to its new position');
   // The camera rides with the car, framing it with the next stop, so it never drifts out of the map.
@@ -756,7 +765,23 @@ async function fullScenario() {
   // The pickup stays; search asks for the next destination, and nothing of the old recipient comes along.
   await customerPage.getByPlaceholder('QA pickup: shop entrance').waitFor();
   await customerPage.getByPlaceholder(c.whereTo).waitFor();
-  const cancelId = await booking(customerPage);
+  await button(customerPage, /^Nablus(,|$)/).click();
+  await button(customerPage, c.sheetExpand).click();
+  // Read the copied form itself before typing: only the pickup came along, and the goods are confirmed afresh.
+  assert.equal(await bookingField(customerPage, c.pickupNote).inputValue(), 'QA pickup: shop entrance');
+  // A picked town names the new drop-off; nothing of the old buyer's spot may follow it.
+  assert.equal(await bookingField(customerPage, c.dropoffNote).inputValue(), 'Nablus');
+  for (const name of [c.parcelDetail, c.recipientPhone, c.recipientName])
+    assert.equal(await bookingField(customerPage, name).inputValue(), '', `Send another must leave "${name}" blank`);
+  assert.equal(await customerPage.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).isChecked(), false, 'Send another asks for the goods confirmation again');
+  const firstOrder = state(id), ordersBefore = orderIds(customerId);
+  const cancelId = await booking(customerPage, { here: true, detail: 'Second buyer: a book', buyer: { note: 'QA second dropoff: side door', phone: '0599000799', name: 'QA Second Buyer' } });
+  assert.deepEqual(orderIds(customerId), [...ordersBefore, cancelId], 'Send another creates exactly one new order');
+  assert.deepEqual(state(id), firstOrder, 'Send another leaves the first order unchanged');
+  const second = state(cancelId);
+  assert.equal(second.pickup_note, 'QA pickup: shop entrance');
+  assert.equal(second.dropoff_note, 'QA second dropoff: side door');
+  assert.equal(second.recipient_name, 'QA Second Buyer');
   await cancelFree(customerPage, c);
   await atStatus(cancelId, 'cancelled');
   pass('send another retains pickup only; customer cancellation reaches terminal state');
@@ -1024,8 +1049,9 @@ async function fullScenario() {
 
   stage = 'map download recovery';
   const recovery = await newPage();
+  // Attach the abort on the context before login so sw.js intercepts it and cannot cache maplibre-gl.mjs first.
+  await recovery.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(recovery, '0599000701');
-  await recovery.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await recovery.goto(base + '/book?from=ramallah&to=nablus');
   const bookingRetry = button(recovery, `${c.mapLoadFailed} — ${c.retry}`);
   await bookingRetry.waitFor();
@@ -1034,7 +1060,7 @@ async function fullScenario() {
   await bookingRetry.click({ trial: true });
   const retryBox = await bookingRetry.boundingBox();
   assert.ok(retryBox && retryBox.width >= 48 && retryBox.height >= 48, 'Booking recovery keeps a full touch target at 200%');
-  await recovery.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
+  await recovery.context().unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
   await bookingRetry.click();
   await mapOf(recovery).locator('.maplibregl-marker').first().waitFor();
   pass('failed map library download shows fallback and recovers with Retry');
@@ -1043,8 +1069,8 @@ async function fullScenario() {
   stage = 'map download recovery under the order sheet';
   const coveredId = await booking(customerPage);
   const short = await newPage('en', { width: 320, height: 620 }); // narrow, so the shortened screen below stays portrait
+  await short.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(short, '0599000701');
-  await short.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await short.goto(`${base}/order/${coveredId}`);
   await short.getByText(c.findingTitle, { exact: true }).waitFor();
   // The top card names the service under the order number, also on a short window, unless Accept says it.
@@ -1076,13 +1102,13 @@ async function fullScenario() {
   const reached = await until(retryNow, state => state.scrolled > before.scrolled && state.clear, 'The wheel did not scroll the whole Retry clear of the order sheet');
   assert.ok(reached.width >= 48 && reached.height >= 48, `The full-screen Retry keeps a 48px target: ${JSON.stringify(reached)}`);
   await short.screenshot({ path: join(output, 'order-retry-large-text.png') });
-  await short.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
+  await short.context().unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
   await columnRetry.click();
   await mapOf(short).locator('.maplibregl-marker').first().waitFor();
   // At a split-screen height the captain's money and Accept lead an open sheet; closed, it leaves the map room for Retry.
   const captain = await newPage('en', { width: 320, height: 350 });
+  await captain.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(captain, '0599000708');
-  await captain.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await captain.goto(`${base}/order/${coveredId}`);
   await button(captain, c.sheetCollapse).waitFor();
   await button(captain, c.accept).click({ trial: true });
@@ -1240,7 +1266,7 @@ async function fullScenario() {
       if (!chip || getComputedStyle(chip).visibility !== 'visible' || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
       const badge = chip.querySelector('b');
       const box = chip.getBoundingClientRect();
-      if (innerWidth === 516 && (box.width > 128 || badge.getBoundingClientRect().height > 42)) return false;
+      if (innerWidth === 516 && (box.width > 152 || badge.getBoundingClientRect().height > 2 * parseFloat(getComputedStyle(badge).lineHeight) + 1)) return false; // two lines at most
       const range = document.createRange();
       range.selectNodeContents(badge);
       if (![...range.getClientRects()].every(r => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)) return false;
@@ -1277,7 +1303,7 @@ async function fullScenario() {
         assert.equal(freeZoom, 7);
         await passengerMap.evaluate(({ pickup, dropoff }) => window.wind({
           mode: 'route', pickup, dropoff, focus: null, eta: null,
-        }), { pickup: stop, dropoff: jerichoCar });
+        }), { pickup: { latitude: 31.5017, longitude: 34.4668 }, dropoff: jerichoCar });
         await passengerMap.waitForFunction(({ left, right }) => {
           const markers = [...document.querySelectorAll('.maplibregl-marker')];
           return !window.windMap.isMoving() && window.windMap.getZoom() < 7 && markers.length === 2
@@ -1343,7 +1369,7 @@ async function fullScenario() {
         await budgetPage.waitForFunction(({ pickup, dropoff }) => {
           const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
           return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
-            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Readex Pro' && font.status === 'loaded');
+            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Wind Sans' && font.status === 'loaded');
         }, update.labels, { timeout: 20_000 });
         // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
         // arrive). A first Arabic route pays for it, so it is counted here, once.
@@ -1408,7 +1434,7 @@ async function fullScenario() {
     { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
   const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
   const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
-  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['WindSans-SemiBold.woff2'], 'a labelled route loads one label face');
   assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
   assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
   assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
@@ -1455,6 +1481,25 @@ async function fullScenario() {
     await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).waitFor();
     assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `Admin overflow at ${width}`);
   }
+  // A short desktop window: every page stays reachable in the side rail, by wheel and by keyboard.
+  await adminPage.setViewportSize({ width: 1100, height: 400 });
+  await adminPage.goto(base + '/admin');
+  const lastTab = adminPage.getByRole('tab', { name: c.placeSuggestTitle, exact: true });
+  const inWindow = () => lastTab.evaluate(tab => { const box = tab.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && tab.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); });
+  await adminPage.getByRole('tab', { name: c.supportTab, exact: true }).waitFor(); // it joins the rail once the stats arrive
+  await lastTab.waitFor();
+  assert.equal(await inWindow(), false, 'the short window must start with the last page below the fold');
+  await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).hover();
+  await adminPage.mouse.wheel(0, 1000);
+  await until(inWindow, Boolean, 'The admin rail does not scroll to its last page');
+  await adminPage.mouse.wheel(0, -1000);
+  await until(inWindow, shown => !shown, 'The admin rail does not scroll back');
+  await lastTab.focus();
+  await until(inWindow, Boolean, 'Keyboard focus does not reveal the last admin page');
+  await adminPage.keyboard.press('Enter');
+  await adminPage.waitForURL(url => url.pathname === '/admin/places');
+  pass('short desktop window scrolls the admin rail to every page');
   await driverPage.goto(base + '/driver/earnings');
   await driverPage.getByText(c.cashSettlement, { exact: true }).waitFor();
   await customerPage.goto(base + '/account');
@@ -1550,7 +1595,8 @@ async function fullScenario() {
   await pricePage.unroute(bookingPath);
 
   const orderPath = apiRoute(`/api/orders/${scheduledId}`);
-  let orderFixture = { ...scheduledSnapshot, scheduledFor: Date.now() - 60_000, dispatch: null };
+  // The order dates from early in the run; without a fresh time a slow run shows the unanswered search instead (searchUnanswered).
+  let orderFixture = { ...scheduledSnapshot, updatedAt: Date.now(), scheduledFor: Date.now() - 60_000, dispatch: null };
   await pricePage.route(orderPath, route => route.fulfill({ json: orderFixture }));
   await pricePage.goto(`${base}/order/${scheduledId}`);
   await pricePage.getByText(c.scheduledMissed, { exact: true }).waitFor();

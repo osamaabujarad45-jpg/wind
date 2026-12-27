@@ -261,6 +261,7 @@ const suites = [
   "shop-catalogue-reconciliation.test.mjs",
   "backup.test.mjs",
   "deploy-script.test.mjs",
+  "installed-clients.test.mjs",
   "israel-scripts.test.mjs",
   "dispatch-ranking.test.mjs",
   "dispatch-sqlite.mjs",
@@ -303,6 +304,7 @@ const suites = [
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",
   "ops-intake-reconcile-p0e.test.mjs",
+  "shift-reconcile-day.test.mjs",
   "ux-hardening-p1dh.test.mjs",
   "map-place-hygiene-p1.test.mjs",
   "zero-pii-telemetry.test.mjs",
@@ -322,7 +324,9 @@ const suites = [
   "postcode-line.test.mjs",
   "aerial.test.mjs",
   "driver-presence-stop-race.test.mjs",
-  "run-tests-observability.test.mjs"
+  "run-tests-observability.test.mjs",
+  "shop-reorder-choice.test.mjs",
+  "profile-receipt-interaction.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

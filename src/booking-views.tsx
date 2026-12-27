@@ -23,9 +23,10 @@ export function RoutePlate({ from, to, onFrom, onTo, onBack, onSwap, swapDisable
   // A short map's two route rows already have a 48dp minimum and the full text line height.
   // Reclaim their extra vertical padding at large text without squeezing the text or the action sheet.
   const compactStops = maxHeight <= 220;
+  const lines = useTextScale() > wrapAbove && !compactStops ? 2 : 1; // a place name keeps its words at large text; the plate scrolls
   const stop = (end: boolean, { label, place, empty }: typeof from, onPress?: () => void) => {
     const body = <View style={[styles.stop, compactStops && { paddingVertical: 0 }, { flexDirection: row }, end && { borderTopWidth: 1, borderTopColor: palette.hair }]}>
-      <Txt variant="title" clamp={1} style={[{ flex: 1 }, empty && { color: palette.secondary }]}>{isolate(place)}</Txt>
+      <Txt variant="title" clamp={lines} style={[{ flex: 1 }, empty && { color: palette.secondary }]}>{isolate(place)}</Txt>
     </View>;
     return onPress ? <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press>
       : <View accessible accessibilityLabel={aloud(`${label}: ${place}`)}>{body}</View>;

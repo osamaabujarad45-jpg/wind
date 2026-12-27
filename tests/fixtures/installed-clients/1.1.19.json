@@ -1,0 +1,394 @@
+{
+ "version": "1.1.19",
+ "commit": "fc82b183",
+ "client": "10119",
+ "requests": {
+  "ride": {
+   "price": {
+    "method": "POST",
+    "path": "/price?journeyProtocol=1",
+    "body": {
+     "service": "ride",
+     "option": "1",
+     "loadingHelp": false,
+     "pickupCity": "tulkarm",
+     "dropoffCity": "nablus",
+     "pickupPoint": {
+      "latitude": 32.31,
+      "longitude": 35.03
+     },
+     "dropoffPoint": {
+      "latitude": 32.2211,
+      "longitude": 35.2544
+     }
+    }
+   },
+   "book": {
+    "method": "POST",
+    "path": "/orders?journeyProtocol=1",
+    "body": {
+     "service": "ride",
+     "pickupCity": "tulkarm",
+     "dropoffCity": "nablus",
+     "pickupPoint": {
+      "latitude": 32.31,
+      "longitude": 35.03
+     },
+     "dropoffPoint": {
+      "latitude": 32.2211,
+      "longitude": 35.2544
+     },
+     "pickupNote": "West door",
+     "dropoffNote": "East door",
+     "contact": "$phone",
+     "detail": "",
+     "option": "1",
+     "loadingHelp": false,
+     "shared": false,
+     "pricing": "smart",
+     "quoteId": "$quoteId",
+     "requestId": "$requestId",
+     "commandExpiresAt": "$deadline"
+    }
+   },
+   "bookSmart": {
+    "method": "POST",
+    "path": "/orders?journeyProtocol=1",
+    "body": {
+     "service": "ride",
+     "pickupCity": "tulkarm",
+     "dropoffCity": "nablus",
+     "pickupPoint": {
+      "latitude": 32.31,
+      "longitude": 35.03
+     },
+     "dropoffPoint": {
+      "latitude": 32.2211,
+      "longitude": 35.2544
+     },
+     "pickupNote": "West door",
+     "dropoffNote": "East door",
+     "contact": "$phone",
+     "detail": "",
+     "option": "1",
+     "loadingHelp": false,
+     "shared": false,
+     "quotedPrice": "$price",
+     "pricing": "smart",
+     "requestId": "$requestId",
+     "commandExpiresAt": "$deadline"
+    }
+   },
+   "accept": {
+    "method": "POST",
+    "path": "/jobs/$orderId/accept?journeyProtocol=1",
+    "body": {}
+   },
+   "location": {
+    "method": "POST",
+    "path": "/location",
+    "body": {
+     "latitude": 32.31,
+     "longitude": 35.03,
+     "age": 0,
+     "accuracy": 8
+    }
+   },
+   "arrive": {
+    "method": "POST",
+    "path": "/orders/$orderId/arrive?journeyProtocol=1",
+    "body": {}
+   },
+   "atPickup": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "assigned",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "pickup": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "at_pickup",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "finish": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "code": "$code",
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "in_transit",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   }
+  },
+  "parcel": {
+   "book": {
+    "method": "POST",
+    "path": "/orders?journeyProtocol=1",
+    "body": {
+     "service": "parcel",
+     "pickupCity": "tulkarm",
+     "dropoffCity": "nablus",
+     "pickupPoint": {
+      "latitude": 32.31,
+      "longitude": 35.03
+     },
+     "dropoffPoint": {
+      "latitude": 32.2211,
+      "longitude": 35.2544
+     },
+     "pickupNote": "West door",
+     "dropoffNote": "East door",
+     "contact": "$phone",
+     "detail": "Small box",
+     "option": "small",
+     "loadingHelp": false,
+     "shared": false,
+     "quotedPrice": "$price",
+     "cashPayer": "recipient",
+     "pieceCount": 1,
+     "recipientName": "Synthetic Recipient",
+     "recipientPhone": "$phone",
+     "requestId": "$requestId",
+     "commandExpiresAt": "$deadline"
+    }
+   },
+   "accept": {
+    "method": "POST",
+    "path": "/jobs/$orderId/accept?journeyProtocol=1",
+    "body": {
+     "position": {
+      "latitude": 32.31,
+      "longitude": 35.03,
+      "accuracy": 8,
+      "at": "$now"
+     }
+    }
+   },
+   "arrive": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "assigned",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "pickup": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "code": "$code",
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "at_pickup",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "finish": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "code": "$code",
+     "collectedCents": "$cents",
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "in_transit",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   }
+  },
+  "shop": {
+   "book": {
+    "method": "POST",
+    "path": "/orders?journeyProtocol=1",
+    "body": {
+     "requestId": "$requestId",
+     "expectedGoodsAgorot": {
+      "schemaVersion": 1,
+      "totalAgorot": "$goods"
+     },
+     "expectedDeliveryFeeAgorot": "$deliveryFee",
+     "expectedServiceFeeAgorot": "$serviceFee",
+     "agreeLimit": 0.1,
+     "dropoffCity": "tulkarm",
+     "dropoffPoint": {
+      "latitude": 32.315,
+      "longitude": 35.025
+     },
+     "dropoffNote": "East door",
+     "contact": "$phone",
+     "service": "shop",
+     "merchantId": "$merchantId",
+     "commandExpiresAt": "$deadline",
+     "lines": [
+      {
+       "itemId": "$itemId",
+       "qtyMilli": 2000,
+       "policy": "remove",
+       "expectedUnitAgorot": "$unit",
+       "expectedByWeight": false
+      }
+     ]
+    }
+   },
+   "accept": {
+    "method": "POST",
+    "path": "/jobs/$orderId/accept?journeyProtocol=1",
+    "body": {}
+   },
+   "arrive": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "assigned",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "pickup": {
+    "method": "POST",
+    "path": "/orders/$orderId/shop/handover?journeyProtocol=1",
+    "body": {
+     "code": "$code",
+     "check": {
+      "result": "ok"
+     },
+     "expectedReadySnapshotId": "$snapshotId",
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "at_pickup",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   },
+   "finish": {
+    "method": "POST",
+    "path": "/orders/$orderId/advance?journeyProtocol=1",
+    "body": {
+     "code": "$code",
+     "collectedCents": "$cents",
+     "seals": [
+      {
+       "no": 1,
+       "intact": true
+      }
+     ],
+     "requestId": "$requestId",
+     "recoveryProtocol": 1,
+     "expectedStatus": "in_transit",
+     "expectedAssignedAt": "$assignedAt",
+     "attemptCreatedAt": "$now",
+     "attemptExpiresAt": "$attemptExpiresAt",
+     "expectedProofVersion": "$proofVersion",
+     "expectedVersion": "$version",
+     "expectedAssignmentEpoch": "$epoch"
+    }
+   }
+  },
+  "cancel": {
+   "method": "POST",
+   "path": "/orders/$orderId/cancel?journeyProtocol=1",
+   "body": {
+    "reason": "plans"
+   }
+  },
+  "cancelPlain": {
+   "method": "POST",
+   "path": "/orders/$orderId/cancel?journeyProtocol=1",
+   "body": {}
+  },
+  "handover": {
+   "method": "POST",
+   "path": "/admin/cash/remittance",
+   "body": {
+    "driverId": "$captainId",
+    "amountCents": "$cents",
+    "requestId": "$requestId",
+    "note": "Synthetic handover"
+   }
+  },
+  "confirm": {
+   "method": "POST",
+   "path": "/driver/cash/$entryId/confirm",
+   "body": {
+    "decision": "confirm"
+   }
+  },
+  "order": {
+   "method": "GET",
+   "path": "/orders/$orderId?recoveryProtocol=1&capacityProtocol=1&journeyProtocol=1"
+  },
+  "bookingReceipt": {
+   "method": "GET",
+   "path": "/orders/commands/$requestId?journeyProtocol=1"
+  },
+  "stepReceipt": {
+   "method": "GET",
+   "path": "/orders/$orderId/actions/$requestId?journeyProtocol=1"
+  },
+  "cashReceipt": {
+   "method": "GET",
+   "path": "/admin/cash/commands/$requestId"
+  },
+  "runtime": {
+   "method": "GET",
+   "path": "/runtime/configuration"
+  },
+  "me": {
+   "method": "GET",
+   "path": "/me"
+  }
+ }
+}

@@ -1,12 +1,14 @@
-// RG-06A on PostgreSQL: the server is killed, or the power of its ext4 disk is cut, while eight parcels move at once and the
+// RG-06A on PostgreSQL: the server is killed, or the unsynced writes of its ext4 disk are dropped (ext4 shutdown), while eight parcels move at once and the
 // API stays up. Same journeys, checks and limits as tests/power-cut-drill.mjs; the tables live on a disposable loop-mounted disk
-// in a throwaway container. Needs Linux, root, Docker and a C compiler, so it is not part of `npm test`.
+// in a throwaway container. A physical power cut stays open. How and when to run it: docs/operations/storage-drills.md.
+// Needs Linux, root, Docker and a C compiler, so it is not part of `npm test`.
 //   sudo node --disable-warning=ExperimentalWarning tests/postgres-cut-drill.mjs --image=postgis/postgis:18-3.6 --major=18 [--rounds=12] [--port=55492]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Persistence } from '../server/db/persistence.ts';
 import { initializePostgres } from '../server/db/postgres-schema.ts';
 import { startApiProcess } from './support/api-process.mjs';
@@ -15,6 +17,7 @@ import { assertOneOutcomeEach, journey, saved, seedPeople } from './support/dura
 const option = (name, fallback) => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const image = option('image'), major = option('major'), rounds = Number(option('rounds', 12)), port = Number(option('port', 55492));
 assert.ok(image && /^\d+$/.test(major ?? ''), 'Name the server image and its major version: --image=postgis/postgis:18-3.6 --major=18');
+assert.ok(Number.isSafeInteger(rounds) && rounds >= 2, '--rounds takes a whole number from 2: one dropped-writes round and one killed server');
 assert.ok(process.platform === 'linux' && process.getuid() === 0, 'This drill mounts disk images: run it as root on Linux');
 const work = mkdtempSync(join(tmpdir(), 'wind-pgcut-')), root = join(work, 'disk'), file = join(work, 'disk.img'), cut = join(work, 'cut'), name = `wind-pgcut-${process.pid}`;
 const sh = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -30,7 +33,7 @@ async function answering() {
   throw new Error(`PostgreSQL did not come back: ${sh('sh', '-c', `docker logs --tail 25 ${name} 2>&1; ls -la ${root}/pg`)}`);
 }
 try {
-  sh('cc', '-O1', '-DCUT_TOOL', '-o', cut, new URL('./support/storage-cut.c', import.meta.url).pathname);
+  sh('cc', '-O1', '-DCUT_TOOL', '-o', cut, fileURLToPath(new URL('./support/storage-cut.c', import.meta.url)));
   mkdirSync(root); sh('truncate', '-s', '1500M', file); sh('mkfs.ext4', '-q', '-m', '0', file); sh('mount', '-o', 'loop', file, root); mkdirSync(join(root, 'pg'));
   sh('docker', 'run', '-d', '--name', name, '-e', 'POSTGRES_USER=fastship_test', '-e', 'POSTGRES_DB=fastship_test', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'PGDATA=/cut/pg/data',
     '-v', `${root}:/cut`, '-p', `127.0.0.1:${port}:5432`, image, '-c', 'checkpoint_timeout=30s', '-c', 'max_wal_size=32MB');
@@ -70,7 +73,7 @@ try {
     await assertOneOutcomeEach(database, journeys);
     await database.close();
   }
-  console.log(`PASS PostgreSQL ${version}: ${Math.ceil(rounds / 2)} power cuts and ${Math.floor(rounds / 2)} killed servers over ${journeys.reduce((n, one) => n + one.acknowledged.length, 0)} acknowledged writes, none lost or doubled; ${unseen} had committed unseen, ${refused} were refused; the API reconnected by itself each time`);
+  console.log(`PASS PostgreSQL ${version}: unsynced writes dropped (ext4 shutdown) ${Math.ceil(rounds / 2)} times and ${Math.floor(rounds / 2)} killed servers over ${journeys.reduce((n, one) => n + one.acknowledged.length, 0)} acknowledged writes, none lost or doubled; ${unseen} had committed unseen, ${refused} were refused; the API reconnected by itself each time`);
 } finally {
   await api?.stop().catch(() => {});
   await database?.close().catch(() => {});

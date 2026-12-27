@@ -962,7 +962,8 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
       <Logo size={32} decorative />
       <Text maxFontSizeMultiplier={maxScale} accessibilityRole="header" style={styles.railTitle}>{title}</Text>
     </View>
-    <View accessibilityRole="tablist" style={{ gap: 2 }}>
+    {/* A short window scrolls the pages under the brand; the padding keeps the focus ring inside the clip. */}
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[1] }}><View accessibilityRole="tablist" style={{ gap: 2 }}>
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key];
         if (hidden(route.key)) return null;
@@ -983,7 +984,7 @@ export function SideRail({ state, descriptors, navigation, title }: BottomTabBar
           {!!options.tabBarBadge && <View style={styles.railCount}><Text maxFontSizeMultiplier={maxScale} style={styles.railCountText}>{options.tabBarBadge}</Text></View>}
         </Pressable>;
       })}
-    </View>
+    </View></ScrollView>
   </SafeAreaView>;
 }
 
@@ -1091,8 +1092,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   listValue: { fontFamily: face.regular, fontSize: 14, lineHeight: 24, color: palette.secondary, fontVariant: ['tabular-nums'] },
   empty: { alignItems: 'center', gap: space[2], paddingVertical: space[8], paddingHorizontal: space[3] },
   emptyIcon: { width: 72, height: 72, borderRadius: radius.xl, backgroundColor: palette.muted, justifyContent: 'center', alignItems: 'center', marginBottom: space[1] },
-  rail: { width: sizes.adminRail, backgroundColor: palette.card, paddingHorizontal: space[3], paddingVertical: space[4] },
-  railBrand: { alignItems: 'center', gap: space[3], paddingHorizontal: space[2], paddingBottom: space[5] },
+  rail: { width: sizes.adminRail, backgroundColor: palette.card, paddingHorizontal: space[2], paddingVertical: space[4] },
+  railBrand: { alignItems: 'center', gap: space[3], paddingHorizontal: space[3], paddingBottom: space[5] },
   railTitle: { fontSize: 18, lineHeight: 31, fontFamily: face.bold, color: palette.ink, flexShrink: 1 },
   railItem: { alignItems: 'center', gap: space[3], minHeight: sizes.touchMin, paddingHorizontal: space[3], borderRadius: radius.sm },
   railText: { flex: 1, fontSize: 15, lineHeight: 26, fontFamily: face.medium },
@@ -1106,7 +1107,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   barMark: { position: 'absolute', top: 0, width: 40, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: palette.forest },
   barPill: { width: 54, minHeight: 28, alignItems: 'center', justifyContent: 'center' },
   barIcons: { minWidth: sizes.touchMin, minHeight: 28, alignItems: 'center', justifyContent: 'center', gap: space[1] },
-  barText: { fontSize: 13, lineHeight: 23, fontFamily: face.medium, textAlign: 'center' },
+  barText: { fontSize: 13, lineHeight: 23, fontFamily: face.regular, textAlign: 'center' },
   barOverlay: { position: 'absolute', top: -2 },
   barBadge: { minWidth: 23, minHeight: 23, borderRadius: radius.pill, backgroundColor: palette.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[1] },
   barBadgeText: { color: palette.onFill, fontSize: 13, lineHeight: 23, fontFamily: face.semibold },

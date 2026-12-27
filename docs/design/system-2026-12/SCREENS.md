@@ -23,6 +23,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Job:** pick the place. **Hero:** the focused field. **Primary:** none (a row is the action).
 - **Layout:** white top block: back, route fields (ring = pickup "Current location", square = destination, focused, clear button) · results as `PlaceRow`s: name, one detail line from `placeDetail()` (category · hours · town), distance at the end · "Set on map" row · "Saved" section · "Suggest a missing place" row at the end.
 - **States:** empty query → saved then recent · typing → results (debounced) · coordinates, map link or Plus Code typed → one row "Set this point on the map" (existing GEO-03) · no result → "Set on map" first, then "Suggest a missing place" · location denied → the pickup field says "Choose pickup" instead of "Current location".
+- **Keyboard (web):** an empty pickup keeps its locate button while it has focus, so Tab reaches it before the destination.
 - **Inventory:** the floating outline "Suggest a place" button over the list (`book.tsx` `missingPlaceOverlay`) → the last row of the list · tinted circles behind every row icon → plain icons.
 - **Locality preview:** A gated locality preview shows the official governorate and reviewed label; pricing still uses the served city.
 
@@ -53,7 +54,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### P-Searching · Finding a driver — `src/app/order/[id].tsx`
 - **Job:** wait, or pick a captain's offer. **Hero:** the state line and, when there are offers, "2 captains offered a price". **Primary:** none until an offer exists; each offer has Accept (first is primary, others secondary).
 - **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34."
-- In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable.
+- In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable. Under 440 dp of visible height, the heading is `caption` in semibold ink beside a bare 16 dp hourglass (no rings) and Cancel is the 48 dp `sm` button, so state, wait and Cancel fit at 200% text.
 - **States:** no offers → "Asking drivers near you" `h1` + `JourneyRail` step 0 · offers expire → row disappears with a toast · search window passed → P-TripExceptions (No driver).
 - **Inventory:** the centred car tile in rings in the sheet → rings on the map at the pickup · "Help with this order" outline button → Help chip in the top bar.
 
@@ -140,7 +141,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Modal sheet: one row per profile with live state (Personal · 1 order on the way ✓; Captain · Offline; Shop · Open · 3 new orders with count). Add a profile rows only for profiles you don't have. Caption: "Switching keeps your drafts. You can't switch during a job." (FLOWS §2.3 rules).
 
 ### P-Roads · Roads — `src/app/roads.tsx`
-- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints (closed red, slow amber, open green), with Near me / city chips and operator placement.
+- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints (closed red, slow amber, open green; a road without a fresh report from every checkpoint reads "No recent reports" in the muted tone), with Near me / city chips and operator placement.
 
 ### P-Help · Help — `src/app/help.tsx`, `support.tsx`
 - Context first: the current order row, then Emergency (danger, SOS), then the topics for that order, then "Anything else" topics. Footer "Message support" with the hours caption.

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { router } from 'expo-router';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
 import { serverNow } from '../../api-clock';
-import { cacheMerchantOrders, savedMerchantOrders } from '../../merchant-offline';
+import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../../api-client';
+import { cacheMerchantOrders, merchantSnapshotRemainingMs, savedMerchantOrders, watchSavedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
 import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
@@ -27,7 +28,9 @@ import { SkeletonList } from '../../wind-kit';
 export default function MerchantHome() {
   const { palette } = useTheme();
   const { c, err, language } = useCopy();
-  const { me } = useSession();
+  const { me, signingOut } = useSession();
+  const sessionRev = useSyncExternalStore(subscribeApiSessionRevision, apiSessionRevision, apiSessionRevision);
+  const apiSigningOut = useSyncExternalStore(subscribeApiSessionRevision, apiSessionSigningOut, apiSessionSigningOut);
   const shopProfile = me?.accountProfile?.mode === 'shop';
   const mine = useApi<{ merchant: Merchant | null }>('/merchant');
   const merchant = mine.data?.merchant;
@@ -37,19 +40,30 @@ export default function MerchantHome() {
   const statement = useMerchantStatement(working && !shopProfile);
   const orders = inbox.data?.orders;
   const [filter, setFilter] = useState<MerchantFilter>('all');
-  const [saved, setSaved] = useState<MerchantSnapshot | null>(null);
+  const [saved, setSaved] = useState<{ snapshot: MerchantSnapshot; sessionRev: number } | null>(null);
   const actorId = me?.user?.id, merchantId = merchant?.id;
   // The shop's own orders are kept encrypted for this session, so a lost connection mid-preparation still shows the counter.
   useEffect(() => {
     if (actorId !== undefined && merchantId !== undefined && orders) void cacheMerchantOrders(actorId, merchantId, orders);
   }, [actorId, merchantId, orders]);
   const offline = !!inbox.error && !orders;
+  const canReadSaved = offline && !signingOut && !apiSigningOut;
   useEffect(() => {
-    if (!offline || actorId === undefined || merchantId === undefined) return;
+    if (!canReadSaved || actorId === undefined || merchantId === undefined) return;
     let current = true;
-    void savedMerchantOrders(actorId, merchantId).then(snapshot => { if (current) setSaved(snapshot); }).catch(() => undefined);
-    return () => { current = false; };
-  }, [offline, actorId, merchantId]);
+    void savedMerchantOrders(actorId, merchantId).then(snapshot => {
+      if (current && snapshot && sessionRev === apiSessionRevision() && !apiSessionSigningOut()) setSaved({ snapshot, sessionRev });
+    }).catch(() => undefined);
+    return () => { current = false; setSaved(null); }; // the next offline spell reads its own copy
+  }, [canReadSaved, actorId, merchantId, sessionRev]);
+  const scopedSaved = canReadSaved && saved?.sessionRev === sessionRev &&
+    saved.snapshot.actorId === actorId && saved.snapshot.merchantId === merchantId ? saved : null;
+  useEffect(() => {
+    if (!scopedSaved) return;
+    return watchSavedMerchantOrders(scopedSaved.snapshot, () => setSaved(current => current === scopedSaved ? null : current),
+      check => AppState.addEventListener('change', check));
+  }, [scopedSaved]);
+  const freshSaved = scopedSaved && merchantSnapshotRemainingMs(scopedSaved.snapshot) > 0 ? scopedSaved.snapshot : null;
   const [now, setNow] = useState(serverNow);
   useLayoutEffect(() => {
     const deadlines = orders?.map(order => {
@@ -119,7 +133,7 @@ export default function MerchantHome() {
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
     {inbox.data && <LightFilter label={c.merchantInbox} value={filter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
-    {!inbox.data ? (offline && saved && actorId !== undefined && merchantId !== undefined && saved.actorId === actorId && saved.merchantId === merchantId && saved.orders.length ? <SavedOrders rows={saved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} /> : <SkeletonList rows={4} />)
+    {!inbox.data ? (freshSaved && freshSaved.orders.length ? <SavedOrders rows={freshSaved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} /> : <SkeletonList rows={4} />)
       : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
       : shown.some(order => !fresh.includes(order)) && <Plate style={{ marginTop: space[1] }}>{shown.filter(order => !fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} />)}</Plate>}
     {!shopProfile && <>

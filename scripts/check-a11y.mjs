@@ -39,7 +39,7 @@ function inspect({ language, theme, large, intro, route, fallbacks, keep, needs 
   const describe = e => (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 32);
   if (root.scrollWidth > innerWidth + 1) errors.push('horizontal page scroll');
   if (!large) {
-    if (getComputedStyle(root).backgroundColor !== (theme === 'night' ? 'rgb(18, 16, 13)' : 'rgb(245, 239, 229)')) errors.push('wrong theme');
+    if (getComputedStyle(root).backgroundColor !== (theme === 'night' ? 'rgb(10, 16, 34)' : 'rgb(243, 245, 250)')) errors.push('wrong theme');
     if (!document.querySelector('[aria-live=polite]')) errors.push('missing announcement region');
     if (root.lang !== language || root.dir !== (language === 'ar' ? 'rtl' : 'ltr')) errors.push(`lang/dir ${root.lang}/${root.dir}`);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) errors.push('motion preference');
@@ -97,22 +97,40 @@ export async function check(page, screen, language, theme) {
   const errors = await page.evaluate(inspect, { language, theme, large: false, intro: screen.holdSession, route: screen.lands ?? screen.route, fallbacks: [copy[language].offline, copy[language].err_network, copy[language].updateRequired, copy[language].updateRequiredWeb], needs: screen.needs });
   const count = await page.evaluate(() => window.auditOrder.length);
   const seen = new Set();
+  // A text field shows focus as a visible 2px edge on its frame (Field, `inputFocused`), up to two boxes above the input.
+  // It counts only when it differs from the same frame at rest, so a transparent or constant edge is not a ring.
+  await page.evaluate(() => {
+    window.auditFrames = e => !e.matches('input:not([type=checkbox]):not([type=radio]),textarea') ? [] : [e.parentElement, e.parentElement?.parentElement].filter(Boolean).map(box => {
+      const { borderTopWidth: width, borderTopStyle: style, borderTopColor: color } = getComputedStyle(box);
+      const alpha = Number(/rgba\((?:[^,]+,){3}\s*([\d.]+)\)/.exec(color)?.[1] ?? 1);
+      return { look: `${width} ${style} ${color}`, seen: parseFloat(width) >= 2 && !['none', 'hidden'].includes(style) && alpha > 0.5 };
+    });
+    window.auditRest = new Map();
+    window.auditRestFrames = () => { for (const e of window.auditOrder) if (e !== document.activeElement && e.isConnected) window.auditRest.set(e, window.auditFrames(e)); };
+    window.auditRestFrames();
+  });
   let wraps = 0, previous = -1;
   for (let i = 0; i < count * 2 + 4 && seen.size < count; i++) {
     await page.keyboard.press('Tab');
-    const { index, ring } = await page.evaluate(() => {
+    const { index, ring, name } = await page.evaluate(() => {
       const el = document.activeElement;
-      const outlined = e => parseFloat(getComputedStyle(e).outlineWidth) > 0;
-      return { index: window.auditOrder.indexOf(el), ring: [el, ...el.children].some(outlined) };
+      const outlined = e => getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) > 0;
+      const framed = e => window.auditFrames(e).some((now, i) => now.seen && now.look !== window.auditRest.get(e)?.[i]?.look);
+      return { index: window.auditOrder.indexOf(el), ring: framed(el) || [el, ...el.children].some(outlined),
+        name: (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 40) };
     });
+    await page.evaluate(() => window.auditRestFrames());
     if (index < 0) continue;
     if (index <= previous) wraps++;
-    if (seen.has(index) || wraps > 1) { errors.push('focus order'); break; }
-    if (!ring) errors.push(`focus ring #${index}`);
+    if (seen.has(index) || wraps > 1) { errors.push(`focus order at ${name}`); break; }
+    if (!ring) errors.push(`focus ring ${name}`);
     previous = index;
     seen.add(index);
   }
-  if (seen.size !== count) errors.push(`Tab reached ${seen.size}/${count}`);
+  if (seen.size !== count) {
+    const missed = await page.evaluate(got => window.auditOrder.filter((_, i) => !got.includes(i)).map(e => (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 40)), [...seen]);
+    errors.push(`Tab reached ${seen.size}/${count}, missed ${missed.join(', ')}`);
+  }
   // RN Web uses px. Snapshot metrics before writing, so nested Text doesn't compound its parent's scale.
   await page.evaluate(() => {
     const sizes = [...document.querySelectorAll('div,span,p,label,h1,h2,h3,input,textarea')].filter(e => e.matches('input,textarea') || [...e.childNodes].some(n => n.nodeType === 3)).map(e => {
@@ -124,7 +142,13 @@ export async function check(page, screen, language, theme) {
       if (height) e.style.lineHeight = `${height * 2}px`;
     }
   });
-  await page.waitForTimeout(400); // the app measures the larger text and lays out again
+  // The app measures the larger text and lays out again: judge the page once two looks 400 ms apart agree (a busy machine is slow).
+  for (let i = 0, last; i < 10; i++) {
+    await page.waitForTimeout(400);
+    const now = await page.evaluate(() => [...document.querySelectorAll('body *')].reduce((sum, e) => sum + e.scrollHeight + e.clientHeight, 0));
+    if (now === last) break;
+    last = now;
+  }
   errors.push(...await page.evaluate(inspect, { language, large: true, keep: copy[language][screen.keep] }));
   checked.add(key);
   failures += errors.length;

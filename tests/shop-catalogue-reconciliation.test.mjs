@@ -102,6 +102,9 @@ test('history never converts original units; real changed price and stock losses
   const id = await f.checkout(quoted([cartLine(a, 2000), cartLine(b, 1000, 'ask_first'), cartLine(c, 250)]).body);
   const before = f.one('SELECT body FROM shop_snapshots WHERE order_id=?', id).body;
   await f.update(a, { byWeight: true }); await f.update(b, { priceAgorot: 700 }); await f.toggle(c, false);
+  // Still sold in another unit: the customer chooses again in the shop. Off the shelf: the rest of the cart is rebuilt.
+  assert.deepEqual(await fromHistory(f, id), { kind: 'choose_fresh', merchantId });
+  await f.toggle(a, false);
   const { again, cart } = await fromHistory(f, id);
   assert.deepEqual(cart.lines.map(l => [l.itemId, l.qtyMilli, l.unitAgorot, l.policy]), [[b.id, 1000, 700, 'ask_first']]);
   assert.deepEqual(again.changes.map(i => [i.itemId, i.kind, i.fromAgorot, i.toAgorot]), [

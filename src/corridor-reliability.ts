@@ -27,6 +27,10 @@ export type CorridorReliability = {
   affectedCheckpoints: string[];
 };
 
+/** Baseline confidence means that an apparently open corridor has no complete fresh report. */
+export const isCorridorUnknown = (corridor: Pick<CorridorReliability, 'state' | 'confidence'>): boolean =>
+  corridor.state === 'open' && corridor.confidence === 'baseline';
+
 /** Primary West Bank intercity operational corridors tracked on the reliability board. */
 export const WEST_BANK_CORRIDORS: readonly (readonly [CityId, CityId])[] = [
   ['ramallah', 'nablus'],
@@ -57,8 +61,10 @@ export function buildCorridorBoard(
     let maxAgreeing = 0;
     let lastConfirmedAt: number | null = null;
     const affectedCheckpoints: string[] = [];
+    let hasUnreportedCheckpoint = false;
 
     for (const cp of matching) {
+      if (cp.reportedAt == null || cp.status == null) hasUnreportedCheckpoint = true;
       if (cp.reportedAt != null && (lastConfirmedAt == null || cp.reportedAt > lastConfirmedAt)) {
         lastConfirmedAt = cp.reportedAt;
       }
@@ -81,7 +87,10 @@ export function buildCorridorBoard(
           : 'open';
 
     const delayMinutes = closedCheckpoints * CLOSED_MINUTES + slowCheckpoints * SLOW_MINUTES;
-    const confidence: CorridorConfidence = maxAgreeing >= 3 ? 'high' : maxAgreeing >= 1 ? 'medium' : 'baseline';
+    // Keep state='open' for old clients, while baseline marks no fresh report, including mixed open/unreported checkpoints.
+    const confidence: CorridorConfidence = state === 'open' && hasUnreportedCheckpoint || maxAgreeing < 1
+      ? 'baseline'
+      : maxAgreeing >= 3 ? 'high' : 'medium';
 
     return {
       key: `${from}:${to}`,

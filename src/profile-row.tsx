@@ -1,7 +1,7 @@
 // One profile of the account on the switcher (/profiles): the one in use is on the sign, the others are plates to move to.
 import { View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { aloud, isolate } from './model';
+import { aloud, isolate, listSep } from './model';
 import { radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { iconSize, Press, Row, Txt, useCopy, type IconName } from './ui';
@@ -11,10 +11,11 @@ export function ProfileRow({ icon, label, name, value, current, expanded, disabl
 }) {
   const { colors, name: themeName, palette, shadow } = useTheme();
   const styles = useStyles();
-  const { rtl } = useCopy();
+  const { language, rtl } = useCopy();
+  const detail = [name, value].filter(Boolean).join(listSep(language));
   const ink = current ? colors.onSign : palette.ink, soft = current ? colors.onSignSoft : palette.secondary;
   const tileBg = current ? (themeName === 'night' ? colors.onSignSoft : colors.onSign) : palette.muted;
-  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} disabled={disabled} onPress={onPress}
+  return <Press accessibilityLabel={aloud(detail ? `${label}: ${detail}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} disabled={disabled} onPress={onPress}
     containerStyle={{ marginBottom: space[3] }} style={[styles.plate, current ? { backgroundColor: colors.sign, minHeight: 104 } : shadow, disabled && !current && { opacity: 0.6 }]}>
     <Row gap={space[4]}>
       <View style={[styles.tile, { backgroundColor: tileBg }]}><Ionicons name={icon} size={24} color={current ? colors.signDeep : palette.ink} /></View>
