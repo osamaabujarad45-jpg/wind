@@ -820,7 +820,7 @@ async function driverStatsBatch(ids: number[]) {
 // Eligibility depends on the booked seat count (one to four), so there are
 // at most five query shapes including freight/parcels. Apply the original
 // per-order top twenty *before* the active-load and profile checks.
-async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
+async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, Offer[]>> {
   const offers = new Map<number, Offer[]>();
   if (!orders.length) return offers;
   const groups = new Map<number, number[]>();
@@ -832,7 +832,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     groups.set(seats, ids);
   }
   const hasMeasured = orders.some(row => row.service === 'ride') && await measuredCapability(persistence);
-  const now = Date.now(), candidates: Row[] = [];
+  const candidates: Row[] = [];
   for (const [seats, ids] of groups) {
     const measured = seats > 0 && hasMeasured;
     const rideVehicles = seats ? rideVehiclesFor(String(seats)) : [];
@@ -3111,7 +3111,7 @@ async function releaseJobAlerts(now: number) {
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
 }
-const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(),
+const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
   ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id)),
   notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
 registerOpenSearchRoutes(route, openSearch);
