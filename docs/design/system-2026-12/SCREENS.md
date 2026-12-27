@@ -141,7 +141,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Modal sheet: one row per profile with live state (Personal · 1 order on the way ✓; Captain · Offline; Shop · Open · 3 new orders with count). Add a profile rows only for profiles you don't have. Caption: "Switching keeps your drafts. You can't switch during a job." (FLOWS §2.3 rules).
 
 ### P-Roads · Roads — `src/app/roads.tsx`
-- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints (closed red, slow amber, open green; no fresh corridor report reads "Unknown" in muted tone), with Near me / city chips and operator placement.
+- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints (closed red, slow amber, open green; a road without a fresh report from every checkpoint reads "No recent reports" in the muted tone), with Near me / city chips and operator placement.
 
 ### P-Help · Help — `src/app/help.tsx`, `support.tsx`
 - Context first: the current order row, then Emergency (danger, SOS), then the topics for that order, then "Anything else" topics. Footer "Message support" with the hours caption.
