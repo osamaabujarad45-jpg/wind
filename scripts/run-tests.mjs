@@ -322,7 +322,9 @@ const suites = [
   "postcode-line.test.mjs",
   "aerial.test.mjs",
   "driver-presence-stop-race.test.mjs",
-  "run-tests-observability.test.mjs"
+  "run-tests-observability.test.mjs",
+  "shop-reorder-choice.test.mjs",
+  "profile-receipt-interaction.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

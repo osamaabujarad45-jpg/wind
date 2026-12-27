@@ -215,3 +215,34 @@ test('an export pointed at another API fails closed without forwarding any crede
   assert.doesNotMatch(JSON.stringify(f.trace.report()), /qa-not-in-report/);
   assert.throws(() => parcelLifecycleTrace('https://example.test'), /loopback HTTP origin/);
 });
+
+// A benign mock route for an unintended cancellation while a worker reopens a parcel.
+// No HTTP server or device is required by this regression fixture.
+for (const phase of ['committed-reopen', 'uncommitted-reopen', 'order-again-draft']) {
+  test(`reopening cannot cancel a parcel (${phase})`, async () => {
+    const trace = parcelLifecycleTrace('http://127.0.0.1:4194');
+    trace.begin(phase);
+    let forwarded = 0, blocked = false;
+    await trace.handle({
+      request: () => ({ method: () => 'POST', url: () => 'http://127.0.0.1:4194/api/orders/1/cancel' }),
+      fetch: async () => { forwarded++; return { status: () => 200 }; },
+      fulfill: async () => {}, abort: async () => { blocked = true; },
+    });
+    assert.equal(forwarded, 0, 'an ordinary reopen must not forward a cancellation');
+    assert.equal(blocked, true);
+    assert.throws(() => trace.verifyCommitted(1, wire()), /unexpected cancellation/);
+  });
+}
+
+test('reopening cancellation guard preserves the explicitly selected cancellation stage', async () => {
+  const trace = parcelLifecycleTrace('http://127.0.0.1:4194');
+  trace.begin('cancel');
+  let forwarded = 0, fulfilled = false;
+  await trace.handle({
+    request: () => ({ method: () => 'POST', url: () => 'http://127.0.0.1:4194/api/orders/1/cancel' }),
+    fetch: async () => { forwarded++; return { status: () => 200 }; },
+    fulfill: async () => { fulfilled = true; }, abort: async () => assert.fail('explicit cancellation should not be blocked'),
+  });
+  assert.equal(forwarded, 1); assert.equal(fulfilled, true);
+  assert.equal(trace.report().traffic[0].disposition, 'forwarded');
+});

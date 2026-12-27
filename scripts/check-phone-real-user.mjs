@@ -18,6 +18,7 @@ import { adb as runAdb, auditTouchTargets, foregroundTestRole, phone, snapshot, 
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 import { auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
+import { candidateRevision, recordWebExport, verifyWebExport, verifyFixtureStart, collectFixtureProof, finishPhoneReceipt, writePhoneReceipt } from './phone-test-server.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, '.expo/phone-real-user');
@@ -71,6 +72,8 @@ const base = `http://localhost:${apiPort}`;
 const webDir = resolve(process.env.PHONE_QA_WEB_DIR || join(root, '.expo/real-user-qa-web'));
 
 async function serveFixtures() {
+const revision = candidateRevision(root, process.env.PHONE_QA_EXPECTED_REVISION);
+const fixtureRunId = randomUUID();
 if (!process.env.PHONE_QA_REUSE || !existsSync(join(webDir, 'index.html'))) {
   console.log('Building web export for physical Android real-user QA...');
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
@@ -80,7 +83,10 @@ if (!process.env.PHONE_QA_REUSE || !existsSync(join(webDir, 'index.html'))) {
   });
   writeFileSync(join(outDir, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
+  candidateRevision(root, revision);
+  recordWebExport(webDir, revision, base);
 }
+verifyWebExport(webDir, revision, base);
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-phone-qa-')), 'phone-qa.sqlite');
 process.env.WEB_ROOT = webDir;
@@ -212,14 +218,25 @@ for (const lang of ['ar', 'en']) {
   rides[lang] = { id: ride.id, token: rider.token };
 }
 // Only the private SSH pipe carries fixture credentials. Keep CDP on the USB host.
+candidateRevision(root, revision);
 console.log('WIND_FIXTURES ' + JSON.stringify({
+  fixtureRunId, webEvidence: verifyWebExport(webDir, revision, base),
   rides, driver: driver1.token, parcel: activeParcel.id,
   baker: baker.token, admin: admin.token, bakeryId: bakery.id, shopOrderId: orderShop.id,
 }));
 process.stdin.resume();
 await new Promise(resolve => process.stdin.once('end', resolve));
-await new Promise(r => proxy.close(r));
+await new Promise((resolve, reject) => {
+  proxy.close(error => error ? reject(error) : resolve());
+  proxy.closeAllConnections(); // a held live poll must not keep the fixture server open
+});
 await shutdown();
+candidateRevision(root, revision);
+const finalWebProof = { fixtureRunId, webEvidence: verifyWebExport(webDir, revision, base) };
+// --serve-fixtures exits immediately after this function; flush the final
+// proof to its existing private pipe before allowing the successful exit.
+await new Promise((resolve, reject) => process.stdout.write('WIND_FIXTURES_DONE ' + JSON.stringify(finalWebProof) + '\n',
+  error => error ? reject(error) : resolve()));
 }
 
 if (process.argv.includes('--serve-fixtures')) {
@@ -227,27 +244,52 @@ if (process.argv.includes('--serve-fixtures')) {
   process.exit(0);
 }
 
-const { model } = phone();
+const latest = join(outDir, 'phone-report.json');
+const runId = randomUUID();
+writePhoneReceipt(latest, { status: 'incomplete', passed: false, runId });
+// A caller must match this invocation and its successful exit to the final receipt.
+console.log('PHONE_REAL_USER_QA_START:', JSON.stringify({ runId }));
+const revision = candidateRevision(root);
 const host = process.env.PHONE_QA_SSH;
 const workspace = process.env.PHONE_QA_WORKSPACE;
 assert.ok(host && /^[\w@.-]+$/.test(host) && !host.startsWith('-') && /^wind-[\w-]+$/.test(workspace), 'Set PHONE_QA_SSH and PHONE_QA_WORKSPACE to a synced cloud checkout');
 assert.ok(Number.isInteger(apiPort) && apiPort > 1024 && apiPort < 65536);
 const tunnel = spawn('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
   '-L', `127.0.0.1:${apiPort}:127.0.0.1:${apiPort}`, host,
-  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH NODE_OPTIONS=--max-old-space-size=3072 CI=1 EXPO_NO_TELEMETRY=1 PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} timeout -k 15s 900s taskset -c 0-1 /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
+  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH NODE_OPTIONS=--max-old-space-size=3072 CI=1 EXPO_NO_TELEMETRY=1 PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} PHONE_QA_EXPECTED_REVISION=${revision} timeout -k 15s 900s taskset -c 0-1 /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
   { stdio: ['pipe', 'pipe', 'inherit'] });
 let reversed = false, forwarded = false;
+const fixtureProof = collectFixtureProof(createInterface({ input: tunnel.stdout }));
+let stdinFailed = false;
+tunnel.stdin.on('error', () => { stdinFailed = true; });
+const fixtureExit = new Promise(resolve => {
+  tunnel.once('error', () => resolve({ code: null, signal: null, failed: true }));
+  tunnel.once('close', (code, signal) => resolve({ code, signal, failed: false }));
+});
+const fixtureCompletion = async () => {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.all([fixtureExit, fixtureProof.finished]).then(([exit, proof]) => ({ exit: { ...exit, failed: exit.failed || stdinFailed }, proof })),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out closing the owned fixture process')), 30_000); }),
+    ]);
+  } catch (error) {
+    try { tunnel.kill(); } catch { /* only our owned child */ }
+    throw error;
+  } finally { clearTimeout(timer); }
+};
 
-let browser, page;
+let browser, page, initial, summary, primaryFailure;
 const reports = [];
 const runtimeErrors = [];
 const behavioralFailures = [];
 try {
-  let seed;
-  for await (const line of createInterface({ input: tunnel.stdout })) {
-    if (line.startsWith('WIND_FIXTURES ')) { seed = JSON.parse(line.slice(14)); break; }
-  }
+  const seed = await fixtureProof.ready;
   assert.ok(seed, 'Cloud fixture server failed to start');
+  initial = verifyFixtureStart(seed, revision, base);
+  candidateRevision(root, revision);
+  writePhoneReceipt(latest, { status: 'incomplete', passed: false, runId, ...initial });
+  const { model } = phone();
   adb(['reverse', '--no-rebind', `tcp:${apiPort}`, `tcp:${apiPort}`]);
   reversed = true;
   adb(['forward', '--no-rebind', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
@@ -465,9 +507,38 @@ try {
   await page.close().catch(() => {});
 
   const totalFindings = reports.reduce((s, r) => s + r.findings.length, 0);
-  const summary = { model, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
-  writeFileSync(join(outDir, 'phone-report.json'), JSON.stringify(summary, null, 2));
+  const passed = totalFindings === 0 && behavioralFailures.length === 0 && runtimeErrors.length === 0;
+  summary = { status: passed ? 'passed' : 'failed', passed, model, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
+} catch (error) {
+  primaryFailure = error;
+  throw error;
+} finally {
+  if (page && !page.isClosed()) {
+    console.error(runtimeErrors.slice(-4));
+    await page.screenshot({ path: join(outDir, 'failure.png') }).catch(() => {});
+    await page.close().catch(() => {});
+  }
+  if (browser) await browser.close().catch(() => {});
+  try {
+    summary = await finishPhoneReceipt(latest, {
+      runId, summary, initial,
+      cleanup: [
+        () => tunnel.stdin.end(),
+        () => { if (reversed) adb(['reverse', '--remove', `tcp:${apiPort}`]); },
+        () => { if (forwarded) adb(['forward', '--remove', `tcp:${cdpPort}`]); },
+      ],
+      completion: fixtureCompletion,
+      checkRevision: () => candidateRevision(root, revision),
+    });
+  } catch (error) {
+    if (!primaryFailure) throw error;
+    console.error('Owned fixture cleanup or final proof did not complete');
+  }
+}
+if (summary) {
+  const { model, totalFindings } = summary;
   console.log('PHONE_REAL_USER_QA:', JSON.stringify({
+    runId: summary.runId, fixtureRunId: summary.fixtureRunId, revision: summary.revision, sha256: summary.sha256,
     model,
     totalStages: summary.totalStages,
     totalFindings,
@@ -482,14 +553,4 @@ try {
   assert.equal(behavioralFailures.length, 0, `${model} QA found ${behavioralFailures.length} behavioral defects`);
   assert.equal(runtimeErrors.length, 0, `${model} QA found ${runtimeErrors.length} runtime errors`);
   console.log(`PASS real-user QA: ${reports.length} stages verified on physical device ${model}`);
-} finally {
-  if (page && !page.isClosed()) {
-    console.error(runtimeErrors.slice(-4));
-    await page.screenshot({ path: join(outDir, 'failure.png') }).catch(() => {});
-    await page.close().catch(() => {});
-  }
-  if (browser) await browser.close().catch(() => {});
-  tunnel.stdin.end();
-  if (reversed) adb(['reverse', '--remove', `tcp:${apiPort}`]);
-  if (forwarded) adb(['forward', '--remove', `tcp:${cdpPort}`]);
 }
