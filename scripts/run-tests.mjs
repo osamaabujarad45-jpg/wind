@@ -303,6 +303,7 @@ const suites = [
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",
   "ops-intake-reconcile-p0e.test.mjs",
+  "shift-reconcile-day.test.mjs",
   "ux-hardening-p1dh.test.mjs",
   "map-place-hygiene-p1.test.mjs",
   "zero-pii-telemetry.test.mjs",
