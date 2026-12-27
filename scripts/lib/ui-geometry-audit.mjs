@@ -54,12 +54,85 @@ export async function applyFontScale200(page) {
 }
 
 /**
+ * Lines of text and map labels a person cannot read whole. A line counts when part of it shows and
+ * more than 4px of its height is cut off, or when something unrelated sits on it; a line scrolled
+ * fully out of view does not. A map label counts as soon as anything outside the map covers it.
+ */
+export function readingFindings({ lines, labels }) {
+  return [
+    ...lines.flatMap(({ text, line, seen, covered }) => {
+      const cut = Math.round((line.bottom - line.top) - Math.max(0, seen.bottom - seen.top));
+      return seen.bottom - seen.top > 2 && seen.right - seen.left > 2 && (cut > 4 || covered.length)
+        ? [{ kind: 'CUT_TEXT', text, line, cutPx: cut > 4 ? cut : 0, coveredBy: covered }] : [];
+    }),
+    ...labels.flatMap(({ text, rect, points, covered }) => covered.length
+      ? [{ kind: 'MAP_LABEL_COVERED', text, rect, coveredPoints: `${covered.length}/${points}`, coveredBy: [...new Set(covered)] }] : []),
+  ];
+}
+
+/** Read every visible line and stop label of the settled page. Boxes are CSS pixels of the outer page. */
+export async function measureReading(page) {
+  return page.evaluate(() => {
+    const box = r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    const name = el => (el?.getAttribute?.('data-testid') || el?.getAttribute?.('aria-label') || el?.textContent || el?.tagName || 'nothing').trim().slice(0, 60);
+    const lines = [], labels = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!node.textContent.trim() || !el || el.closest('iframe, script, style, svg, [aria-hidden="true"], [inert]')) continue;
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none' || style.pointerEvents === 'none' || parseFloat(style.opacity) < 0.05) continue;
+      const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      for (let p = el; p; p = p.parentElement) {
+        const s = getComputedStyle(p), r = p.getBoundingClientRect();
+        // The text's own box may be a little shorter than its glyph box; only an outer box cuts it.
+        if (p !== el && /(hidden|scroll|auto|clip)/.test(s.overflowY)) { clip.top = Math.max(clip.top, r.top); clip.bottom = Math.min(clip.bottom, r.bottom); }
+        if (/(hidden|scroll|auto|clip)/.test(s.overflowX)) { clip.left = Math.max(clip.left, r.left); clip.right = Math.min(clip.right, r.right); }
+      }
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const line of range.getClientRects()) {
+        if (line.width < 3 || line.height < 3) continue;
+        const seen = { left: Math.max(line.left, clip.left), top: Math.max(line.top, clip.top), right: Math.min(line.right, clip.right), bottom: Math.min(line.bottom, clip.bottom) };
+        const covered = [];
+        if (seen.right - seen.left > 2 && seen.bottom - seen.top > 2) for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, (seen.top + seen.bottom) / 2);
+          if (hit && !hit.contains(el) && !el.contains(hit)) covered.push(name(hit));
+        }
+        lines.push({ text: node.textContent.trim().slice(0, 60), line: box(line), seen, covered: [...new Set(covered)] });
+      }
+    }
+    for (const frame of document.querySelectorAll('iframe[data-wind-map]')) {
+      if (frame.closest('[aria-hidden="true"], [inert]')) continue;
+      const at = frame.getBoundingClientRect();
+      for (const el of frame.contentDocument?.querySelectorAll('.stop-label') ?? []) {
+        const style = frame.contentWindow.getComputedStyle(el), r = el.getBoundingClientRect();
+        if (el.hidden || style.display === 'none' || style.visibility === 'hidden' || r.width < 2 || r.height < 2) continue;
+        const rect = { left: at.left + r.left, top: at.top + r.top, right: at.left + r.right, bottom: at.top + r.bottom };
+        const covered = [];
+        let points = 0;
+        for (const across of [0.1, 0.5, 0.9]) for (const down of [0.2, 0.8]) {
+          const x = rect.left + r.width * across, y = rect.top + r.height * down;
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue; // outside the screen is not covered
+          points++;
+          const hit = document.elementFromPoint(x, y);
+          if (hit !== frame) covered.push(name(hit));
+        }
+        labels.push({ text: el.textContent.trim(), rect, points, covered });
+      }
+    }
+    return { lines, labels };
+  });
+}
+
+/**
  * Audit the currently rendered page for real-user visual and interactive defects:
  * - OVERLAP_INTERACTIVE: two visible sibling interactive controls overlap (>6px both axes)
  * - OBSTRUCTED_CONTROL: center of a visible enabled control is hit-blocked by an unrelated element
  * - OVERLAP_TEXT_CONTROL: visible text node overlaps an unrelated interactive control
  * - MAP_CHROME_OVERLAP: MapLibre iframe chrome (#tilt, #recenter, .stop-label) overlaps an outer control
  * - CLIPPED_X: visible control clips outside horizontal viewport (excluding intentional horizontal scrollers)
+ * - CUT_TEXT, MAP_LABEL_COVERED: only with checkReading, see readingFindings
  * - MAP_CRUSHED: full-screen map peek screen leaves less than minMapPct% unobstructed map height
  */
 export async function auditPage(page, stage, lang, {
@@ -69,6 +142,7 @@ export async function auditPage(page, stage, lang, {
   minMapPct = null,
   expectMapOpen = false,
   checkMapChrome = true,
+  checkReading = false,
   settleMs = 350,
 } = {}) {
   if (settleMs > 0) await page.waitForTimeout(settleMs);
@@ -324,6 +398,9 @@ export async function auditPage(page, stage, lang, {
       });
     }
   }
+
+  // 8. Opt-in: whole lines and uncovered stop labels (V7, the 711px captain screens)
+  if (checkReading) report.findings.push(...readingFindings(await measureReading(page)));
 
   const key = `${lang}-${stage}`.replace(/[^a-z0-9_-]/gi, '_');
   if (outDir && (alwaysShot || (saveShot && report.findings.length > 0))) {

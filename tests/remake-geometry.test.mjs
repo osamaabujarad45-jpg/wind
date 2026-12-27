@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {assertRemakeFrame,assertRemakeTransition} from '../scripts/lib/remake-geometry.mjs';
+import {assertRemakeFrame,assertRemakeTransition,measureRemakeFrame,remakeFrameReport,remakeResizeSummary,remakeTransitionReport} from '../scripts/lib/remake-geometry.mjs';
+import {readingFindings} from '../scripts/lib/ui-geometry-audit.mjs';
 
 const narrow = {width:375,height:669,open:false};
 const sample = (width=375,height=669,changes={}) => {
@@ -58,4 +59,100 @@ test('sheet grip keeps its distinct 48px rendered minimum without changing the 4
   assert.doesNotThrow(()=>assertRemakeFrame(gripHeight(48),narrow));
   assert.throws(()=>assertRemakeFrame(gripHeight(47.49),narrow),/hit-obstructed grip/);
   assert.throws(()=>assertRemakeFrame(gripHeight(44),narrow),/hit-obstructed grip/);
+});
+
+const three=good=>({...good,baseTileReady:false,visibleMapPx:200,visibleMapPct:100*200/669,longestMapStripPx:200,
+  targets:good.targets.map(t=>['swap','grip'].includes(t.key)?{...t,hits:[false,true,true,true,true]}:t)});
+test('one failure never hides another in the same frame',()=>{
+  assert.throws(()=>assertRemakeFrame(three(sample()),narrow),error=>/base tile/.test(error.message)
+    && /map 29\.90% < 34%/.test(error.message) && /hit-obstructed swap/.test(error.message) && /hit-obstructed grip/.test(error.message));
+  const report=remakeFrameReport(three(sample()),narrow);
+  assert.deepEqual([report.pass,report.tilesReady,report.areaCovered,report.controlsReachable],[false,false,false,false]);
+  assert.deepEqual(report.failures.map(f=>f.group),['tiles','area','controls','controls']);
+});
+test('each answer is its own: a missing tile leaves the area and the controls answered',()=>{
+  const good=sample();
+  for(const [changes,answers] of [
+    [{baseTileReady:false},[false,true,true]],
+    [{visibleMapPx:200,visibleMapPct:100*200/669,longestMapStripPx:200},[true,false,true]],
+    [{targets:good.targets.map(t=>t.key==='action'?{...t,enabled:false}:t)},[true,true,false]],
+  ]){
+    const r=remakeFrameReport({...good,...changes},narrow);
+    assert.deepEqual([r.tilesReady,r.areaCovered,r.controlsReachable],answers);
+    assert.equal(r.pass,false);
+  }
+  const fine=remakeFrameReport(good,narrow);
+  assert.deepEqual([fine.pass,fine.failures],[true,[]]);
+  const stale=remakeFrameReport(sample(711,1138),narrow); // answers of another size cannot pass
+  assert.equal(stale.pass,false);
+});
+test('a resize names every bad paint, and a paint that never came is not a pass',()=>{
+  const before=sample(711,1138),good=sample(),from={width:711,height:1138,open:false};
+  const frames=[three(good),good,{...good,baseTileReady:false},good,good,{error:'lost'},good,good];
+  assert.throws(()=>assertRemakeTransition({before,frames},from,narrow),error=>['paint 1: ','base tile','swap','paint 3: ','paint 6: lost'].every(x=>error.message.includes(x)));
+  const {paints}=remakeTransitionReport({before,frames},from,narrow);
+  assert.deepEqual(paints.filter(p=>!p.pass).map(p=>p.paint),[1,3,6]);
+  assert.deepEqual([paints[2].tilesReady,paints[2].areaCovered,paints[2].controlsReachable],[false,true,true]);
+  assert.deepEqual([paints[5].tilesReady,paints[5].areaCovered,paints[5].controlsReachable],[false,false,false]);
+  const short=remakeTransitionReport({before,frames:frames.slice(0,3)},from,narrow), none=remakeTransitionReport(undefined,from,narrow);
+  assert.equal(short.paints.length,8);
+  assert.equal(none.before.pass,false);
+  assert.deepEqual(remakeResizeSummary([{paints},short,none],4),
+    {expected:32,seen:11,passed:6,tilesReady:6,areaCovered:8,controlsReachable:8});
+});
+
+// The browser half, on a stand-in page: boxes and hit tests are given, nothing is laid out.
+function fakePage({canvas=true,tile=true,failed=false,sheet=true,maps=1,twice=[],cover=()=>null}={}){
+  const all=[],node=(name,left,top,right,bottom,parent,attrs={})=>{
+    const el={name,parentElement:parent??null,isConnected:true,disabled:false,style:attrs.style??{},
+      getBoundingClientRect:()=>({left,top,right,bottom,width:right-left,height:bottom-top}),getClientRects:()=>[1],
+      getAttribute:key=>attrs[key]??null,contains:other=>{for(let n=other;n;n=n.parentElement)if(n===el)return true;return false;},
+      closest:q=>{for(let n=el;n;n=n.parentElement)if(q==='[data-testid="booking-action"]'&&n.name==='footer')return n;return null;},
+      querySelector:()=>all.find(n=>n.name==='summary'&&el.contains(n))??null,
+      hit:(x,y)=>x>=left&&x<right&&y>=top&&y<bottom};
+    all.push(el);return el;
+  };
+  const body=node('body',0,0,375,669), frames=Array.from({length:maps},()=>Object.assign(node('map',0,0,375,669,body),{
+    contentWindow:{innerWidth:375,innerHeight:669,windBaseTile:tile,windTileFailed:failed},
+    contentDocument:{querySelector:()=>canvas?{getBoundingClientRect:()=>({left:0,top:0,right:375,bottom:669})}:null}}));
+  const plate=node('plate',8,8,367,108,body), buttons=[];
+  for(const [key,...at] of [['back',8,8,52,52],['swap',8,56,52,100],['pickup',56,8,218,52],['dropoff',56,56,218,100]])
+    for(let i=0;i<(twice.includes(key)?2:1);i++)buttons.push(node(key,...at,plate,{'aria-label':key}));
+  const panel=node('sheet',0,449,375,669,body,{style:{position:sheet?'absolute':'static'}}), grip=node('grip',0,449,375,497,panel,{'aria-expanded':'false'});
+  node('summary',0,497,375,600,panel);
+  const footer=node('footer',8,613,367,661,body), action=node('action',8,613,367,661,footer);
+  globalThis.window={visualViewport:{offsetLeft:0,offsetTop:0,width:375,height:669}};
+  Object.assign(globalThis,{innerWidth:375,innerHeight:669,getComputedStyle:el=>({position:'static',visibility:'visible',display:'block',...el.style}),
+    document:{querySelectorAll:q=>q.startsWith('iframe')?frames:buttons,elementFromPoint:(x,y)=>cover(x,y,node)??all.findLast(n=>n.hit(x,y))}});
+  return measureRemakeFrame(action,{grip,open:false,routeLabels:{back:'back',pickup:'pickup',dropoff:'dropoff',swap:'swap'}});
+}
+test('the page sampler keeps measuring after the first thing it cannot find',()=>{
+  const saved=['window','innerWidth','innerHeight','getComputedStyle','document'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]);
+  try{
+    const good=fakePage();
+    assert.doesNotThrow(()=>assertRemakeFrame(good,narrow));
+    assert.equal(good.canvasPct,100);
+    const messages=changes=>remakeFrameReport(fakePage(changes),narrow);
+    // No sheet, a failed tile and a doubled button: three different faults, all of them named.
+    const worst=messages({sheet:false,tile:false,failed:true,twice:['pickup']});
+    assert.deepEqual(worst.failures.map(f=>f.message),['missing booking sheet','missing/duplicate route control pickup',
+      'map has not reported a loaded base tile (a tile failed)','missing or duplicate hit target pickup']);
+    assert.deepEqual([worst.tilesReady,worst.areaCovered,worst.controlsReachable],[false,false,false]);
+    const noMap=messages({maps:0});
+    assert.deepEqual([noMap.tilesReady,noMap.areaCovered,noMap.controlsReachable],[false,false,true]);
+    assert.deepEqual(noMap.failures.map(f=>f.message),['expected one full-screen map, found 0','uncovered map not measured']);
+    assert.equal(messages({canvas:false}).failures.some(f=>f.message==='missing rendered map canvas'),true);
+    const cover={name:'cover',parentElement:null};
+    const hidden=messages({tile:false,cover:(x,y)=>y>=150&&y<400?cover:x<56&&y<56?cover:null});
+    assert.deepEqual(hidden.failures.map(f=>f.message),['map has not reported a loaded base tile','map 14.80% < 34%','clipped or hit-obstructed back']);
+  }finally{for(const [k,d] of saved)if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}
+});
+
+test('a cut caption and a covered stop label are found; whole, scrolled-away and off-screen ones are not',()=>{
+  const line={left:20,top:600,right:300,bottom:620}, whole={text:'whole',line,seen:line,covered:[]};
+  assert.deepEqual(readingFindings({lines:[whole,{...whole,seen:{...line,bottom:617}},{...whole,seen:{...line,bottom:600}}],
+    labels:[{text:'stop',rect:line,points:6,covered:[]},{text:'off screen',rect:line,points:0,covered:[]}]}),[]);
+  const found=readingFindings({lines:[{...whole,text:'cut',seen:{...line,bottom:610}},{...whole,text:'under',covered:['Turn on location']}],
+    labels:[{text:'stop',rect:line,points:6,covered:['Show details','Show details']}]});
+  assert.deepEqual(found.map(f=>[f.kind,f.text,f.cutPx??f.coveredPoints,f.coveredBy]),[['CUT_TEXT','cut',10,[]],['CUT_TEXT','under',0,['Turn on location']],['MAP_LABEL_COVERED','stop','2/6',['Show details']]]);
 });
