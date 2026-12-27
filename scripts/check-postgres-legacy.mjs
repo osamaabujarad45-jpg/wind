@@ -3,20 +3,42 @@
 import ts from 'typescript';
 import pg from 'pg';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..'), output = join(root, '.expo/pg-legacy');
-mkdirSync(output, { recursive: true });
+const startedAt = new Date().toISOString();
+const runId = `${startedAt.replace(/[:.]/g, '-')}-${process.pid}-${randomBytes(3).toString('hex')}`;
+const runDir = join(output, 'runs', runId);
+mkdirSync(runDir, { recursive: true });
+// Clear stale top-level logs and evidence up front so an early refusal can never leave an older green run looking current.
+for (const entry of readdirSync(output)) {
+  if (entry === 'results.json' || entry.endsWith('.log')) rmSync(join(output, entry), { force: true });
+}
+const writeEvidence = payload => {
+  const body = `${JSON.stringify({ runId, startedAt, finishedAt: new Date().toISOString(), runDir, ...payload }, null, 2)}\n`;
+  writeFileSync(join(runDir, 'results.json'), body);
+  writeFileSync(join(output, 'results.json'), body);
+};
+const isLoopbackIp = value => value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
+const isPrivateOrLoopbackIp = value => {
+  if (!value) return false;
+  if (isLoopbackIp(value)) return true;
+  const ip = value.startsWith('::ffff:') ? value.slice(7) : value;
+  const parts = ip.split('.').map(Number);
+  if (parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    return parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168);
+  }
+  return /^(?:fc|fd)[0-9a-f]{2}:/i.test(ip);
+};
 // Cash, offers, customer ratings, email and the frozen API corpus have explicit pg-* counterparts.
 const suites = ['chat', 'pickup', 'safety', 'places', 'recipient', 'driver-scope',
   'driver-destination', 'promo', 'courier-block', 'exceptions', 'share', 'schedule',
   'roads', 'route', 'booking-auth', 'driver-signup-alert', 'push-server', 'credit', 'referral', 'parcels', 'map', 'change-destination'];
 const filter = process.argv.find(value => value.startsWith('--filter='))?.slice('--filter='.length);
 const selected = suites.filter(name => !filter || name === filter);
-if (!selected.length) throw new Error('No PostgreSQL legacy suite matches the filter');
 const fixtureUrl = pathToFileURL(join(root, 'tests/support/pg-test-server.mjs')).href;
 const adaptations = new Map();
 function transform(name) {
@@ -146,35 +168,55 @@ function transform(name) {
   writeFileSync(target, generated);
   return target;
 }
-// A run is evidence for the version of the server that answered it, never for the one somebody meant to start.
-// --require-major=16 refuses any other server before a suite runs.
+// A run is evidence for the version and real destination of the server that answered it, never for the one somebody meant to start.
+// --require-major=16 refuses any other server before a suite runs, and any early refusal writes a refused evidence record for this run.
 const required = process.argv.find(value => value.startsWith('--require-major='))?.slice('--require-major='.length);
-if (required !== undefined && !/^\d+$/.test(required)) throw new Error('--require-major takes a PostgreSQL major version, for example 16');
-let serverVersion = null;
-if (!process.argv.includes('--generate-only')) {
-  const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test', url = new URL(connectionString);
-  // The same guard as tests/support/pg-test-server.mjs, before anything connects.
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== '/fastship_test') throw new Error('Legacy parity requires the dedicated loopback fastship_test database');
-  const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
-  await probe.connect();
-  try { serverVersion = (await probe.query('SHOW server_version')).rows[0].server_version; } finally { await probe.end(); }
-  if (required !== undefined && serverVersion.split('.')[0] !== required) throw new Error(`This server is PostgreSQL ${serverVersion}, not ${required}`);
-  console.log(`PostgreSQL server ${serverVersion}`);
-}
+let serverVersion = null, destination = null;
 const results = [];
-for (const name of selected) {
-  try {
-    const generated = transform(name);
-    if (process.argv.includes('--generate-only')) { results.push({ suite: name, status: 'generated-only' }); continue; }
-    const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', generated],
-      { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 90_000 });
-    writeFileSync(join(output, `${name}.log`), `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
-    const passed = result.status === 0 && !result.error;
-    results.push({ suite: name, status: passed ? 'passed' : 'failed', exitCode: result.status, error: result.error?.message,
-      fixtureAdaptations: adaptations.get(name) });
-    console.log(`${passed ? 'PASS' : 'FAIL'} PostgreSQL ${serverVersion} legacy ${name}; ${result.stdout?.trim().split('\n').at(-1) ?? result.error?.message ?? ''}`);
-    if (!passed) console.error(result.stderr?.slice(-3000));
-  } catch (error) { results.push({ suite: name, status: 'unsupported', error: error.message }); console.error(error.message); }
+try {
+  if (!selected.length) throw new Error('No PostgreSQL legacy suite matches the filter');
+  if (required !== undefined && !/^\d+$/.test(required)) throw new Error('--require-major takes a PostgreSQL major version, for example 16');
+  if (!process.argv.includes('--generate-only')) {
+    const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test', url = new URL(connectionString);
+    // The same guard as tests/support/pg-test-server.mjs before connecting, plus refusing URL query overrides.
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== '/fastship_test'
+      || ['host', 'hostaddr', 'dbname', 'service'].some(key => url.searchParams.has(key)))
+      throw new Error('Legacy parity requires the dedicated loopback fastship_test database');
+    const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
+    await probe.connect();
+    try {
+      const peerAddress = probe.connection?.stream?.remoteAddress ?? null;
+      const peerPort = probe.connection?.stream?.remotePort ?? null;
+      const info = (await probe.query("SELECT current_setting('server_version') AS version, current_database() AS database, host(inet_server_addr()) AS server_addr, inet_server_port() AS server_port")).rows[0];
+      serverVersion = info.version;
+      destination = { peerAddress, peerPort, serverAddress: info.server_addr, serverPort: info.server_port == null ? null : Number(info.server_port), database: info.database };
+      if (!isLoopbackIp(peerAddress)) throw new Error(`Connected TCP peer ${peerAddress ?? 'unknown'} is not loopback`);
+      if (info.database !== 'fastship_test') throw new Error(`Connected database is ${info.database}, not fastship_test`);
+      if (!isPrivateOrLoopbackIp(info.server_addr)) throw new Error(`Server address ${info.server_addr ?? 'unknown'} is not a local or private container address`);
+    } finally { await probe.end(); }
+    if (required !== undefined && serverVersion.split('.')[0] !== required) throw new Error(`This server is PostgreSQL ${serverVersion}, not ${required}`);
+    console.log(`PostgreSQL server ${serverVersion} (${destination.database} via ${destination.peerAddress}:${destination.peerPort}, server ${destination.serverAddress}:${destination.serverPort}) [run ${runId}]`);
+  }
+  for (const name of selected) {
+    try {
+      const generated = transform(name);
+      if (process.argv.includes('--generate-only')) { results.push({ suite: name, status: 'generated-only' }); continue; }
+      const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', generated],
+        { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 90_000 });
+      const logPath = join(runDir, `${name}.log`);
+      writeFileSync(logPath, `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+      const passed = result.status === 0 && !result.error;
+      results.push({ suite: name, status: passed ? 'passed' : 'failed', exitCode: result.status, error: result.error?.message,
+        logPath, fixtureAdaptations: adaptations.get(name) });
+      console.log(`${passed ? 'PASS' : 'FAIL'} PostgreSQL ${serverVersion} legacy ${name}; ${result.stdout?.trim().split('\n').at(-1) ?? result.error?.message ?? ''}`);
+      if (!passed) console.error(result.stderr?.slice(-3000));
+    } catch (error) { results.push({ suite: name, status: 'unsupported', error: error.message }); console.error(error.message); }
+  }
+  const failed = results.some(result => ['failed', 'unsupported'].includes(result.status));
+  writeEvidence({ status: failed ? 'failed' : 'passed', requiredMajor: required ?? null, destination, serverVersion, results });
+  if (failed) process.exitCode = 1;
+} catch (error) {
+  writeEvidence({ status: 'refused', error: error.message, requiredMajor: required ?? null, destination, serverVersion, results });
+  console.error(`REFUSED [run ${runId}]: ${error.message}`);
+  process.exitCode = 1;
 }
-writeFileSync(join(output, 'results.json'), `${JSON.stringify({ generatedAt: new Date().toISOString(), serverVersion, results }, null, 2)}\n`);
-if (results.some(result => ['failed', 'unsupported'].includes(result.status))) process.exitCode = 1;
