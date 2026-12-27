@@ -926,3 +926,13 @@ Base `0f043e9f` (all CI checks passed), code head `ef8822b2`. PR #382 remains **
 - **Offers above the cash ceiling (DOT-6, Dot).** When an operator lowers the ceiling, a captain's offer above it is hidden and no longer keeps the search quiet; accepting it was already refused. Raising the ceiling shows the same offer again. The offer cases pass on SQLite and PostgreSQL 18.
 - **Results.** The unit suite passed 321 of 322 files at `ef8822b2`; `audit-gate` cannot run in the sandbox copy, so CI decides it. A first run found that the ceiling took a full order page to 26 SQL statements against a limit of 25. The ceiling is now read with the offers, and the limit is unchanged. Lint, app and server typechecks and the design check pass.
 - **Review.** Cut text and closures: **APPROVED** by Gemini 4 Neon, closures after three requested changes. Cash ceiling: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon on two routes, including the last change. Two of Astra's first findings were disputed; a second Astra review agreed they were not faults.
+
+### Wave 3 slice: no early no-show, and the expected stop label · 27 December 2026
+
+Base `ded5d44a`, code head `c356a312`. PR #382 remains **HOLD**.
+
+- **No-show (G-1, Claude Duet).** The five free minutes, and the rider's one two-minute extension, now start at the later of the captain's arrival and the booked time. Before, a captain who came early could report a no-show before the rider was due. The published apps count down to the server's time, so they need no update. The captain's card says "free waiting" instead of "5 free minutes", because an early captain waits longer.
+- **Expected stop label (found by Dot).** The 711 px check accepted any stop label in view. It now needs the one it is looking for. A screen run that stops early keeps its partial report.
+- **Results.** The unit suite passed 321 of 322 files at `62229d0f`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The commits after that change only the screen check, its helper and their test, which pass on their own. The ride wait cases pass on SQLite and PostgreSQL 18, and fail when the fix is removed. Lint, app and server typechecks and the design check pass. The full screen gate passes at `3a56f1e9` with the stricter label check: **258 of 258** stages, **32 of 32** paints, 0 errors.
+- **Review.** No-show: **APPROVED** by Gemini 4 Neon after one test correction, and separately by Dot. Screen check: **APPROVED** by Gemini 4 Neon.
+- **Not proved.** Nothing in this slice ran on a phone. The partial report has not been tried with a run that really stops early.

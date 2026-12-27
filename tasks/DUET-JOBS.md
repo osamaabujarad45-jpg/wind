@@ -1,8 +1,8 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `ef8822b2`.
+Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `c356a312`.
 
-**Next: U-2.** D-1, D-2 and W5-R1 are merged into the branch, and G-1 is in review. Thank you.
+**Next: U-2.** D-1, D-2, W5-R1 and G-1 are merged into the branch. Thank you.
 
 ## Working rules
 
@@ -55,7 +55,7 @@ U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes 
 | D-1 | `duet/D-1` | Merged |
 | D-2 | `duet/D-2` | Merged, with my corrections in `b71fe3d4` |
 | D-3 | `duet/D-3` | Not used: the lead's version also found a defect in the shift report |
-| G-1 | `duet/G-1` (#391) | In review |
+| G-1 | `duet/G-1` (#391) | Merged |
 | RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | GPT 6.3 Astra is finishing the open points on its own branch |
 | W5-R1 | `duet/W5-R1` | Merged, with a stricter cut-text check |
 | U-1 | `duet/U-1` | Design received, in review |
