@@ -44,6 +44,14 @@ const mixed = buildCorridorBoard([
 assert.equal(mixed.state, 'open', 'mixed corridor keeps the compatible wire state');
 assert.equal(isCorridorUnknown(mixed), true, 'one unreported checkpoint prevents an open claim');
 
+const confirmed = buildCorridorBoard([
+  { id: 6, name: 'Confirmed closed', cities: ['nablus', 'ramallah'], status: 'closed', reportedAt: now, agreeing: 4 },
+  { id: 7, name: 'No report', cities: ['nablus', 'ramallah'], status: null, reportedAt: null, agreeing: 0 },
+], [['ramallah', 'nablus']])[0];
+assert.equal(confirmed.state, 'closed');
+assert.equal(confirmed.confidence, 'high', 'a silent checkpoint takes nothing from a confirmed closure');
+assert.equal(isCorridorUnknown(confirmed), false);
+
 // 2. Live SQLite API test: public 200, filter by from/to, invalid city 400, live admin checkpoint + driver report reflected.
 const dir = mkdtempSync(join(tmpdir(), 'wind-corridor-'));
 process.env.DB_PATH = join(dir, 'corridor.db');

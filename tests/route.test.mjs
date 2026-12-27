@@ -353,6 +353,7 @@ try {
         const earlier = calls, answer = await call(edge, { token: customer.token });
         assert.ok(answer.eta, `minutes without an ETA, asked ${before} ms before the cached route expires`);
         assert.ok(answer.eta.validity.expiresAt > answer.eta.serverTime);
+        assert.ok(answer.eta.serverTime >= expiresAt - before && answer.eta.serverTime <= clock, 'the ETA carries the time of the answer');
         if (calls === earlier) reused++;
         expiresAt = answer.eta.validity.expiresAt;
       }

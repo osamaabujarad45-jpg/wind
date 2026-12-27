@@ -5447,14 +5447,18 @@ route('GET', '/api/route', async ({ user, query }) => {
   const heading = query.get('heading') == null ? null : Number(query.get('heading'));
   if (heading != null && !(heading >= 0 && heading < 360)) fail(400, 'invalid_heading');
   const find = () => roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
-  let found = await find();
-  // It can expire between the cache check and this answer. Apps read minutes without an ETA as current, so route again.
-  const now = Date.now();
-  if (now >= found.calculatedAt + ROUTE_VALIDITY_MS) found = await find();
+  // One clock reading decides whether the route is still valid and dates its ETA.
+  const clock = (route: RoadRoute) => Math.max(Date.now(), route.calculatedAt);
+  let found = await find(), now = clock(found);
+  // It can expire between the cache check and this answer, so route again once. Apps read minutes without an ETA as
+  // current: never send them.
+  if (now >= found.calculatedAt + ROUTE_VALIDITY_MS) { found = await find(); now = clock(found); }
   const { calculatedAt, steps, seconds: _seconds, ...line } = found;
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
-  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS, Math.max(now, calculatedAt)) } : result;
+  if (query.get('journeyProtocol') !== '1') return result;
+  const eta = etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS, now);
+  return { ...result, eta: eta ?? fail(503, 'route_unavailable') };
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).

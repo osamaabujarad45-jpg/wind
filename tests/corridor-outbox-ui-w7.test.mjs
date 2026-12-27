@@ -38,6 +38,14 @@ assert.equal(isCorridorUnknown(unknownOpen), true);
 assert.deepEqual(selectVisibleCorridors([unknownOpen, knownOpen], 'all', true).visible.map(c => c.key), ['ramallah:nablus', 'bethlehem:hebron'],
   'a known open corridor sorts before an unknown corridor');
 
+const row = (key, state, confidence) => ({ ...knownOpen, key, state, confidence });
+const mixedRows = [...['a', 'b', 'c'].map(key => row(key, 'open', 'baseline')), row('d', 'open', 'high'),
+  ...['e', 'f', 'g', 'h', 'i'].map(key => row(key, 'slow', 'baseline'))];
+assert.deepEqual(selectVisibleCorridors(mixedRows, 'all', false).visible.map(c => c.key), ['e', 'f', 'g', 'h', 'i'],
+  'the short list keeps every disrupted road, whatever its confidence');
+assert.deepEqual(selectVisibleCorridors(mixedRows.slice(0, 5), 'all', false).visible.map(c => c.key), ['e', 'd', 'a', 'b'],
+  'then known open roads, then roads without a report');
+
 // 2. Intake draft snapshot prevents a background poll flip from silently turning Pause into Resume.
 const pauseDraft = openIntakeDraft(false);
 assert.deepEqual(pauseDraft, { action: 'pause', expectedPaused: false });

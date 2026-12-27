@@ -88,7 +88,7 @@ export function buildCorridorBoard(
 
     const delayMinutes = closedCheckpoints * CLOSED_MINUTES + slowCheckpoints * SLOW_MINUTES;
     // Keep state='open' for old clients, while baseline marks no fresh report, including mixed open/unreported checkpoints.
-    const confidence: CorridorConfidence = hasUnreportedCheckpoint || maxAgreeing < 1
+    const confidence: CorridorConfidence = state === 'open' && hasUnreportedCheckpoint || maxAgreeing < 1
       ? 'baseline'
       : maxAgreeing >= 3 ? 'high' : 'medium';
 
