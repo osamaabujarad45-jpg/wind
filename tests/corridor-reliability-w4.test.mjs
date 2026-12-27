@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildCorridorBoard,
+  isCorridorUnknown,
   WEST_BANK_CORRIDORS,
 } from '../src/corridor-reliability.ts';
 import { apiCaller } from './support/api.mjs';
@@ -31,6 +32,17 @@ assert.equal(bthHeb.closedCheckpoints, 1);
 const ramJer = board.find(c => c.key === 'ramallah:jericho');
 assert.equal(ramJer.state, 'slow'); // Zaatra lists ramallah
 assert.equal(ramJer.delayMinutes, 15);
+
+const noReport = buildCorridorBoard([], [['ramallah', 'nablus']])[0];
+assert.equal(noReport.state, 'open', 'wire state stays compatible with old clients');
+assert.equal(noReport.confidence, 'baseline');
+assert.equal(isCorridorUnknown(noReport), true, 'no fresh report is unknown, never open');
+const mixed = buildCorridorBoard([
+  { id: 4, name: 'Reported open', cities: ['ramallah'], status: 'open', reportedAt: now, agreeing: 1 },
+  { id: 5, name: 'No report', cities: ['nablus'], status: null, reportedAt: null, agreeing: 0 },
+], [['ramallah', 'nablus']])[0];
+assert.equal(mixed.state, 'open', 'mixed corridor keeps the compatible wire state');
+assert.equal(isCorridorUnknown(mixed), true, 'one unreported checkpoint prevents an open claim');
 
 // 2. Live SQLite API test: public 200, filter by from/to, invalid city 400, live admin checkpoint + driver report reflected.
 const dir = mkdtempSync(join(tmpdir(), 'wind-corridor-'));
