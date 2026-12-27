@@ -1,6 +1,6 @@
 # Wind 5 Dot coordination memory
 
-Last updated 2026-12-27 00:56 UTC.
+Last updated 2026-12-27.
 
 This file is the durable coordination record for the Wind 4 to Wind 5 quality pass. Update it after every Dot check-in, patch decision, verification run, or change in release status. Keep private logs, screenshots, archives, credentials, and real-user data out of this file.
 
@@ -34,12 +34,13 @@ This file is the durable coordination record for the Wind 4 to Wind 5 quality pa
 
 ## Current holds and evidence limits
 
-- **Release status remains `HOLD`.** The unified branch is code-complete and cloud-verified on Node `v24.12.0` + PostgreSQL `18.6`, but the remaining closure gates below are not waived:
-  - **RG-04 (strict resize tile readiness):** `248/252` stages pass in `check-real-user-ui.mjs`; the sole 4 findings (`REMAKE_RESIZE`, down from `12/32` red) are paint #1 of `711×1138 → 375×669` (`03e-remake-375-peek` and `03e-remake-375-200pct-peek`, AR & EN: `map has not reported a loaded base tile`). Geometry, touch, and hit probes are green across all 252 stages. Do not sticky-set `windBaseTile`, waive the gate, or lower thresholds.
-  - **RG-06A/B (PostgreSQL 16 parity, physical-cut durable refusal, load/audit, backup/restore/rollback):** PostgreSQL `18.6` persistence passed in full, but PostgreSQL `16` legacy parity (`check-postgres-legacy.mjs`), physical storage-refusal proof, load/soak (`scripts/check-load.mjs`), `npm run check:audit` (separate from `dependency-security` `8/8`), and the disposable backup/restore/rollback deployment dry run remain not run / open on this unified head.
-  - **RG-07 (physical OPPO `CPH2127` native acceptance):** requires a candidate-bound signed `1.1.21` APK manifest, verified signer/SHA-256, and D01–D15 walk on the physical OPPO `CPH2127` (never an emulator).
-  - **RG-08A/B & RG-09 (staging provider, controlled parcel field walk, production rollout):** require owner-approved staging provider/alert credentials, a controlled parcel journey, and final runbook rollout (`docs/operations/deploy.md`).
-- **Low-priority visual follow-up (non-blocking):** under web CSS 200% zoom, `ProfileMark` (`26×26` square in `src/ui.tsx`) slightly clips its single Arabic letter because RN `allowFontScaling={false}` does not suppress browser CSS root zoom. Also 4 tiny non-blocking polish items from `stbzu`'s Scope 2 recheck (`Banner` `Press` `containerStyle`, `!!(action && onAction)`, `barBadge minWidth: 23`, and `support`/`shop` follow-ups from `ge120`) are documented for a future small slice without delaying consolidation.
+**HOLD.** [Five-wave evidence](../../tasks/evidence.md#wind-5-five-wave-checkpoint) and the `bb78db1e` active-journey / Night-surface / OPPO app-study update supersede the 00:56 UTC baseline below. Active branch HEAD is `bb78db1e` on `codex/wind5-quality-1226` (PR #382 draft, **HOLD**), independently reviewed **`APPROVED`** by Gemini Helium (`stbzu` Pro) and cloud-verified on Node `v24.12.0` (`256/256` real-user UI, `36/36` tile controls, `8/8` AR/EN active-journey replay on 1,249-pt corridor geometry, `16/16` glare-free Night shots, `4/4` web-font parity, `6/6` parcel lifecycle). Keep the settled-render signal separate from physical pixel coverage.
+
+- **Wind 5 -> Wind 6 progression & 10/10 scorecard:** Recorded in [tasks/plan.md](../../tasks/plan.md#wind-5-to-wind-6-roadmap-hands-on-app-study-1010-scorecard-and-big-picture-blueprint) and [tasks/todo.md](../../tasks/todo.md#wind-5-to-wind-6-non-stop-execution-queue--27-december-2026) (`W5-S1` complete on physical OPPO `CPH2127`; `W5-S2..S3` hands-on deep app study precedes final Wind 5 scoring; Wind 6 shared rides, store admin, personalization, fair ratings and maps v6 stay strictly gated until Wind 5 hits its goals and closes `RG-04`..`RG-09`).
+- **RG-04** Verify first visible frames on hardware, close reproduced `check-scenarios.mjs` map-download recovery & `check-customer-location.mjs` locator drift, and run the physical OPPO active-journey field trip.
+- **RG-06A/B** Retain the storage-refusal and commit-boundary results. Finish the physical mid-write cut proof, PG 16/18 parity on final HEAD, and integrated backup/restore/rollback drills with dual independent reviews before sign-off.
+- **RG-07** The OPPO has `1.1.20` code `80` (`firstInstallTime` preserved). The public download is code `79`. Build signed `1.1.21` (`vc81+`) + 4 QA APKs on the owner-approved Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (returning it to stopped state afterward), verify manifest/signer/digest, and complete native `D01–D15` + `--native-audit` + TalkBack 200%.
+- **RG-08A/B and RG-09** Resolve owner inputs (`P0 A`, `P0 F`, `P0 G`, staging target), prove real staging delivery and a controlled field trip + counted-drawer reconcile, and keep PR #382 on HOLD until separate required reviewer routes, CI, device, and deployment gates are satisfied.
 
 ## Accepted patch references
 
@@ -52,7 +53,7 @@ These are references only. Reapply only from the exact private issue comment and
 - Lane 5 browser/scenario gate patch: patch SHA-256 `08fceb116063949363d20b203770029ec68a11d1a7c35db2a2f53a233f5c6299`.
 - Recovered geometry product patches are recorded separately in issue #18. Do not apply duplicate earlier versions.
 
-## Latest release-gate checkpoint 2026-12-27 00:56 UTC
+## Historical release-gate checkpoint 2026-12-27 00:56 UTC
 
 - **Unified branch consolidated and cloud-verified on Node `v24.12.0`.** Merged `origin/master` (`184880a3`, Wind 4 + PRs #379/#380) cleanly into `codex/wind5-quality-1226` (`afa7d658`), then integrated all verified Wind 5 changes, Wind 4's 3D service models in Wind 5 colors, 8 rescued files from `C:/w/wind-1225-integration` (captain decline replay/FOR UPDATE/reasonHash, RFC `acceptsEncoding` + `Vary`, parcel lifecycle single transport retry, `tests/captain-signup.test.mjs` whitespace fix, and regression tests), Dot's accepted stack, all 5 SHA-256-verified Second-Dot Lanes A–E plus the server Shop Buy Again cleared-modifier fix, Wind 4→5 anti-slop UI/a11y/map fixes, and conflict-free design docs (**2,035** files total: `2,020` tracked at `afa7d658` + `15` new product/art/test files; zero missing OSRM/corpus/Bicep/deploy scripts).
 - **Runtime & matrix proven.** On `sbx_001m7sknp49sr4g8bytx182r0z2` (`dnfo0d`) using prepared Node `v24.12.0` (`/home/agent/node24/bin/node`) and `postgis/postgis:18-3.6` (`PGPORT=55473`), the unified branch passed: `design-check`, `design-tokens`, `design-budget`, `design-theme`, `type-face`, `design-rtl-motion`, `native-runtime` (`1.1.21`), `dependencies`, `dependency-security` (`8/8`), `expo lint`, app+server `typecheck`, **`318/318`** registered test suites (after clearing leftover `.expo` for `runtime-dependencies`), `check-contracts` (`4/4`), PostgreSQL `18.6` `check-persistence` (60+ suites), Docker Expo web export (`1,175` modules), `check-remake-hit-fixture`, `check-current-area-tile-paint` (`36/36`), and `check-real-user-ui --no-build` (**`248/252`**, `0` overlaps/obstructions/crushed maps/behavioral/5xx errors, with only 4 `REMAKE_RESIZE` paint-1 `windBaseTile` frames on `711×1138 → 375×669`).

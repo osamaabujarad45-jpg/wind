@@ -17,22 +17,22 @@ This queue extends the unfinished app-completion checklist below. Follow [tasks/
 - [x] **RG-03B** Reconcile generated representations (`design-tokens.test.mjs`, `native-runtime.test.mjs` `1.1.21`, `map-security.test.mjs` LF CSP hash, and `check-contracts.mjs` 4/4 all PASS on Node `v24.12.0`)
   - [x] Normalize generated representations only after canonical-generator and semantic checks.
   - [x] Run affected design-token, SQLite quote and contract gates.
-- [ ] **RG-04** Clear strict tile readiness (`check-current-area-tile-paint.mjs` 36/36 PASS; `check-real-user-ui.mjs --no-build` 248/252 PASS with 0 geometry/overlap/obstruction/behavioral/5xx findings; **4 paint-1 `REMAKE_RESIZE` `windBaseTile` frames on `711×1138 → 375×669` remain open**)
+- [ ] **RG-04** Confirm full visible-area tile coverage. The 256-stage browser check passes, including all four earlier paint failures. See [current evidence](evidence.md#wind-5-five-wave-checkpoint).
   - [x] Run delayed, empty, cached, failed and full-area fixtures (`36/36` PASS).
-  - [ ] Pass all 32 transient cases with full exposed-area coverage or open a reproduced defect task (4/32 paint-1 frames still red on `03e-remake-375-peek` and `03e-remake-375-200pct-peek`, AR & EN).
-- [x] **RG-05A** Run the complete registered cloud matrix (`318/318` PASS on Node `v24.12.0` + PG `18.6` `PGPORT=55473`; lint, app/server typecheck, design checks, contracts, PG 18.6 persistence, Docker web export, and `dependency-security` `8/8` recorded separately; PG 16 parity, `check-load.mjs`, and `npm run check:audit` explicitly recorded as not run on this head — deferred to RG-06A/B)
+  - [ ] Verify exposed pixels across all 32 transient cases, including real display frames and provider responses.
+- [x] **RG-05A** Run the registered cloud matrix (318/318 on the c488e835 source tree).
   - [x] Execute all 318 entries on Node 24.12.0 in one clean remote workspace.
-  - [x] Record lint, app/server typechecks, design, contracts, persistence, exports, load and audit separately (PASS: lint, app/server typechecks, design, contracts, PG 18.6 persistence, Docker web export, `dependency-security` `8/8`; not run on this head / deferred to RG-06A/B: PG 16 parity, `check-load.mjs`, `npm run check:audit`).
-- [x] **RG-05B** Classify and recheck matrix failures (classified leftover `.expo` symlink contention on `runtime-dependencies.test.mjs` -> clean rerun PASS; isolated `RG-04` 4 paint-1 frames; all code fixes reviewed and approved by Gemini Helium `ge120` & `stbzu`)
+  - [x] Record lint, app/server typechecks, design, contracts, persistence, export, load and audit results separately.
+- [x] **RG-05B** Classify and recheck matrix failures, including the prepared dependency links and repeated independent API boots.
   - [x] Give every failed entry a reproducible command, owner, evidence path and next action.
   - [x] Re-run one bounded failure domain after its required review.
-- [ ] **RG-06A** Close persistence and durable-cut gates (PG `18.6` `check-persistence.mjs` 60+ suites PASS; PG `16` legacy parity, physical storage-refusal proof, `check-load.mjs`, and `npm run check:audit` remain open)
+- [ ] **RG-06A** Finish physical-cut proof and review. PostgreSQL 18.6 persistence, 16.4 legacy parity, load, soak and audit ran on the c488e835 sources.
   - [ ] Verify durable-write refusal, restart and abrupt-cut recovery (and PostgreSQL 16 parity on the unified branch).
 - [ ] **RG-06B** Close backup, restore and rollback operations
   - [ ] Verify backup, restore, rollback and deployment-script checks on disposable infrastructure.
 - [ ] **RG-07** Prove the exact physical OPPO artifact
   - [ ] Match signed `1.1.21` APK manifest, revision, signer, role and digest to the candidate.
-  - [ ] Run supported D01–D15 parcel cases on physical OPPO CPH2127.
+  - [ ] Run native D01–D15 on the OPPO across Ride, Send and Shop, including [active journey focus](plan.md#active-journey-focus).
 - [ ] **RG-08A** Verify provider identity and approved staging delivery
   - [ ] Record provider identity, approved channel delivery and outage behavior on staging.
   - [ ] Keep production inspection read-only unless separately authorized.
@@ -46,11 +46,38 @@ This queue extends the unfinished app-completion checklist below. Follow [tasks/
 ### Checkpoints
 
 - [x] **Checkpoint A** RG-01 and RG-02 establish candidate and runtime truth.
-- [ ] **Checkpoint B** RG-03A, RG-03B and RG-04 clear inputs and tile readiness (RG-03A/B done; RG-04 open on 4 paint-1 frames).
+- [ ] **Checkpoint B** RG-03A, RG-03B and RG-04 clear inputs and tile readiness (RG-03A/B done; RG-04 still needs full exposed-area proof).
 - [x] **Checkpoint C** RG-05A and RG-05B close cloud-matrix evidence and failure classifications.
 - [ ] **Checkpoint D** RG-06A and RG-06B close persistence, backup and rollback evidence.
 - [ ] **Checkpoint E** RG-07, RG-08A and RG-08B close physical and provider evidence.
 - [ ] **Checkpoint F** RG-09 records the final truthful release decision.
+
+### Wind 5 to Wind 6 non-stop execution queue · 27 December 2026
+
+Follow [tasks/plan.md](plan.md#wind-5-to-wind-6-roadmap-hands-on-app-study-1010-scorecard-and-big-picture-blueprint). Any agent resuming this branch picks the lowest unchecked eligible item below without re-planning.
+
+#### Phase W5-A — Hands-on OPPO `CPH2127` real-app study (before Wind 5 final scoring)
+- [x] **W5-S1** Verify connected physical OPPO `CPH2127` (`720x1600`, `320dpi`, `ps.wind.app` `1.1.20` vc80 intact) and install study apps cleanly via Play Store (`com.waze`, `com.comuto`, `com.ubercab`, `com.ubercab.driver`, `com.careem.acma`, `sinet.startup.inDriver`, `com.wolt.android`, `com.talabat` alongside installed `com.google.android.apps.maps` and `ps.baydar.app`) without touching Chrome or production data.
+- [ ] **W5-S2** Complete remaining deep inside-app captures under untracked `.scratch/oppo-app-study/` (captured so far: Google Maps route preview + live turn-by-turn nav + PiP, Waze vehicle/quick-chips/hazard-button/GPS-loss, Talabat country/categories/out-of-area/far-GPS-guard/store-list/storefront/Group-Order/menu-grid, BlaBlaCar country/auth-gate; remaining: deep signed-in carpool seat-stepper & publish flows, inDrive competing offers & city-to-city, Uber/Careem active trip & cancel/rating, HAAT local grocery/substitution, >=2 Merchant Admin apps; Apple Maps flagged separately as physical iPhone required).
+- [ ] **W5-S3** Finalize Competitor Pattern Ledger (`ADOPT` / `ADAPT` / `DEFER` / `REJECT` per 11 Dec rule) and land any passing `W5` UI updates through canonical design docs first (`SYSTEM.md` / `MAP.md` / `SCREENS.md`).
+
+#### Phase W5-B — Close open Wind 5 release gates & hit 10/10 scorecard targets
+- [ ] **W5-R1 (`RG-04`)** Close physical exposed-area pixel coverage across all 32 transient cases + hardware frames (`bb78db1e` passed `256/256` Chromium stages, `36/36` tile fixture, `8/8` AR/EN active-journey replay, `16/16` Night shots); verify `V7` (711 dp Tab S4) and `V8` (installed web-app standalone insets); resolve `check-scenarios.mjs` map-download recovery & `check-customer-location.mjs` alignment.
+- [ ] **W5-R2 (`RG-06A`)** Run physical mid-write I/O cut proof, PG 16.4 legacy parity + PG 18.6 persistence, load/soak, and `npm run check:audit` disposition on final candidate HEAD in `dnfo0d` (Node `v24.12.0`).
+- [ ] **W5-R3 (`RG-06B`)** Execute integrated disposable `backup.sh` -> `restore.sh` -> `install-release.sh` rollback drill with verified digests.
+- [ ] **W5-R4 (`RG-07`)** Start existing Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (owner-approved), build & verify signed `1.1.21` `vc81+` + 4 isolated QA role APKs, return Android worker to stopped state, and run physical OPPO `CPH2127` native `D01–D15` (Ride/Send/Shop), `--native-audit`, active-journey field trip, lost-reply accept, merchant walk, 200% Arabic TalkBack, and `vc80 -> vc81+` upgrade.
+- [ ] **W5-R5 (`RG-08A/B`)** Resolve owner inputs (`P0 A` C73 3-line vs parcel-only, `P0 F` `WIND_ALERT_USER_ID` + backup responder, `P0 G` SMS provider identity, staging target), run staging provider/outage proof, controlled field journey, and `P0 E` counted-drawer shift reconciliation (`0` agorot).
+- [ ] **W5-R6 (`RG-09` + Wind 5 Final Scorecard)** Update all 10 scorecard dimensions with executed pointers (zero guesses, zero open HOLD gates), obtain required independent `APPROVED` verdicts (dual routes on auth/money/persistence/deploy), merge PR #382 after green CI, and deploy per `docs/operations/deploy.md`.
+
+#### Phase W6 — Big-picture Wind 6 build *(strictly gated on W5-R6 pass)*
+- [ ] **W6-01** Wind 6 SRS addendum + canonical design-system spec PR (`SYSTEM.md` / `MAP.md` / `SCREENS.md`, zero new top-level tabs, `text-budget.json` <= Wind 5 baseline).
+- [ ] **W6-02** Shared Rides & Scheduled Intercity Seat Marketplace DB + domain (`corridors`, `corridor_stops`, `scheduled_trips`, `recurring_trip_rules`, `seat_holds`, `seat_bookings`, `trip_route_events`; `FOR UPDATE` last-seat lock, 100-contender PG 18 race, driver-cancel recovery, no-show grace, checkpoint detour, per-booking integer-agorot cash split, mutual `pair_blocks`).
+- [ ] **W6-03** Shared Rides & Intercity UI inside existing `roads.tsx`, `book.tsx`, `order/[id].tsx`, `driver/index.tsx`, `driver/trips.tsx` using `src/wind-kit.tsx`.
+- [ ] **W6-04** Store Admin, Merchant Growth Suite & Customer Group Order (`shop_item_variants`, `shop_inventory_holds`, `shop_rush_controls`, `shop_promos`, `merchant_staff`, `merchant_settlement_periods`, `DLV-06` consent & `MER-02` pause safety).
+- [ ] **W6-05** User Settings, Saved Corridors, Quick Chips, Safety Contacts & Trusted Captains (`account.tsx`, `places.tsx`, `profile.tsx`).
+- [ ] **W6-06** Structured Ratings, Automatic Checkpoint-Delay Fairness Exclusion & Driver Demand/Return-Leg Workflow (`receipt/[id].tsx`, `driver/earnings.tsx`).
+- [ ] **W6-07** High-Craft Maps v6 (heading-up toggle, 1-tap corridor crowd-signals, secondary "ثم" turn chip, smooth road-snapped gliding, Android PiP mini-nav, offline corridor resilience, physical iPhone Apple Maps study when available).
+- [ ] **W6-08** Full Wind 6 cloud matrix + PG 18/16 + 100-contender seat/stock/cash load tests + signed OPPO `CPH2127` field acceptance + dual reviews + rollout.
 
 ## Active queue · Wind v5.1 · 20 December 2026
 
