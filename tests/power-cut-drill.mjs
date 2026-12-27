@@ -1,7 +1,8 @@
-// RG-06A drill on the real API and a real ext4 disk image: refused writes, killed processes and cut power, at every write and
+// RG-06A drill on the real API and a real ext4 disk image: refused writes, killed processes and dropped unsynced writes, at every write and
 // every sync of booking, accepting, driving, delivering for cash and handing the cash over (SQLite, as in production).
 // A cut here is ext4's shutdown ioctl without a log flush (what xfstests uses): whatever was not synced never reaches the
-// image. It is not a physical cut: a disk that lies about its own cache is outside what this can show.
+// image. It is not a physical power cut, which stays open: a disk that lies about its own cache is outside what this can show.
+// How and when to run it: docs/operations/storage-drills.md.
 //
 // Needs Linux, root (loop mounts) and a C compiler, so it is not part of `npm test`; it fails, never skips, without them.
 //   sudo node --disable-warning=ExperimentalWarning tests/power-cut-drill.mjs [--part=refuse|full|kill|power|load|control] [--jobs=4]
@@ -10,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
 import { assertOneOutcomeEach, journey, onFile, saved, seedPeople, steps } from './support/durable-journey.mjs';
@@ -18,13 +20,14 @@ const option = name => process.argv.find(value => value.startsWith(`--${name}=`)
 const only = option('part'), jobs = Number(option('jobs') ?? 4);
 const parts = ['refuse', 'full', 'kill', 'power', 'load', 'control'];
 assert.ok(!only || parts.includes(only), `--part is one of ${parts.join(', ')}`);
+assert.ok(Number.isSafeInteger(jobs) && jobs > 0, '--jobs takes a whole number from 1');
 assert.ok(process.platform === 'linux' && process.getuid() === 0, 'This drill mounts disk images: run it as root on Linux');
 
-const work = mkdtempSync(join(tmpdir(), 'wind-cut-')), library = join(work, 'cut.so');
+const work = mkdtempSync(join(tmpdir(), 'wind-cut-')), library = join(work, 'cut.so'), tool = join(work, 'cut'), source = fileURLToPath(new URL('./support/storage-cut.c', import.meta.url));
 const sh = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-sh('cc', '-O1', '-shared', '-fPIC', '-o', library, new URL('./support/storage-cut.c', import.meta.url).pathname);
+sh('cc', '-O1', '-shared', '-fPIC', '-o', library, source); sh('cc', '-O1', '-DCUT_TOOL', '-o', tool, source);
 const copyImage = (from, to) => copyFileSync(from, to, constants.COPYFILE_FICLONE);
-let disks = 0;
+let disks = 0, turns = 0;
 
 /** One disposable disk with the API on it. */
 function disk(image) {
@@ -37,7 +40,7 @@ function disk(image) {
     unmount() { if (it.mounted) sh('umount', root); it.mounted = false; },
     async start() { it.api = await startApiProcess({ DB_PATH: it.db, LD_PRELOAD: library, WIND_CUT_ROOT: root, WIND_CUT_ARM: arm, WIND_CUT_REPORT: log }); },
     base: () => it.api.base,
-    arm(n, action) { rmSync(log, { force: true }); writeFileSync(arm, `${n} ${action}`); },
+    arm(n, action) { rmSync(log, { force: true }); writeFileSync(arm, `${n} ${action} ${++turns}`); },
     disarm() { rmSync(arm, { force: true }); },
     hits: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => { const [index, kind, name] = line.split(' '); return { index: Number(index), kind, name }; }) : [],
     async stop() { await it.api?.stop(); it.api = undefined; },
@@ -123,14 +126,17 @@ async function sweep(kind) {
     const mine = results.filter(result => result.step === step);
     assert.ok(mine.some(result => result.survived) && mine.some(result => !result.survived), `${step} never crossed its commit`);
   }
-  console.log(`PASS ${kind === 'power' ? 'cut power' : 'killed process'}: ${results.length} stops, one at each disk operation of ${shots.map(shot => `${shot.step} (${shot.operations.length})`).join(', ')}; `
+  console.log(`PASS ${kind === 'power' ? 'unsynced writes dropped (ext4 shutdown)' : 'killed process'}: ${results.length} stops, one at each disk operation of ${shots.map(shot => `${shot.step} (${shot.operations.length})`).join(', ')}; `
     + `${results.filter(r => r.survived).length} had committed unseen, ${results.filter(r => !r.survived).length} had not; no acknowledged write lost, every resend gave one outcome [${tally(results.map(r => `${r.hit.kind} ${r.hit.name}`))}]`);
 }
+
+/** Whether everything written to the write-ahead log had been synced when the answer was given: the last write there came before a good sync. */
+const synced = log => log.findLastIndex(entry => entry.kind === 'synced' && entry.name === 'wind.db-wal') > log.findLastIndex(entry => entry.kind === 'write' && entry.name === 'wind.db-wal');
 
 /** Storage that refuses while the API stays up: each step meets a refusal at each of its disk operations, then is resent. */
 async function refuse() {
   const it = disk(), refused = [];
-  let checkpoints = 0;
+  let checkpoints = 0, laterSyncs = 0;
   it.mount(); await it.start();
   const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 4)), journeys = pairs.map(pair => journey({ base: it.base, admin, ...pair }));
   try {
@@ -141,29 +147,47 @@ async function refuse() {
         const one = journeys[turn++ % journeys.length];
         while (one.next !== step) assert.equal((await one.send()).status, 200);
         it.arm(n, action);
-        const answer = await one.send(), hits = it.hits();
+        const answer = await one.send(), log = it.hits(), hits = log.filter(hit => action !== 'synceio' || hit.kind === 'sync');
         landed = hits.length > 0;
-        if (!landed) { assert.equal(answer.status, 200, `${step} ${action} ${n}: ${JSON.stringify(answer.value)}`); it.disarm(); break; } // the step makes fewer operations than n
-        if (hits.every(hit => hit.name === 'wind.db')) { // a checkpoint after the commit: the write is already synced in the WAL
+        if (!landed) { assert.equal(answer.status, 200, `${step} ${action} ${n}: ${JSON.stringify(answer.value)}`); it.disarm(); break; } // the step makes fewer operations (or syncs) than n
+        // A checkpoint after the commit: the write is already synced in the WAL, so failing there loses nothing.
+        if (action === 'synceio' ? synced(log) : hits.every(hit => hit.name === 'wind.db')) {
           assert.equal(answer.status, 200, `${step} ${action} ${n}: ${JSON.stringify(answer.value)}`);
           assert.ok(await onFile(it.db, database => saved(database, one.acknowledged.at(-1))), `${step} was acknowledged but not saved`);
           it.disarm(); checkpoints++; continue;
         }
         assert.ok(answer.status >= 500, `${step} was answered ${answer.status} although ${action} hit ${hits[0].kind} ${hits[0].name}`);
         const again = await one.send(); // still refusing: the same answer, never a success read back from memory
-        if (action !== 'synceio' || n === 1) assert.ok(again.status >= 500, `${step} ${action} ${n}: resent while refusing, answered ${again.status}`);
+        assert.ok(again.status >= 500, `${step} ${action} ${n}: resent while refusing, answered ${again.status}`);
         it.disarm();
-        if (again.status !== 200) assert.equal((await one.send()).status, 200, `${step} ${action} ${n}: not accepted after the storage recovered`);
+        assert.equal((await one.send()).status, 200, `${step} ${action} ${n}: not accepted after the storage recovered`);
         refused.push(`${action} ${answer.status}`);
-        if (action === 'synceio' && n > 1) landed = false; // from the second sync on nothing new is reached
       }
+    }
+    // An ordinary step syncs once before its answer. The first write after a finished checkpoint starts the log again and syncs its new
+    // header first, so there the second sync is still before the commit; inside a checkpoint it is after. Go on until both have failed.
+    for (let i = 0, wanted = checkpoints + 1; !laterSyncs || checkpoints < wanted; i++) {
+      assert.ok(i < 5_000, `5,000 writes met ${laterSyncs} second syncs before a commit and ${checkpoints} checkpoints`);
+      const one = journeys[i % journeys.length];
+      it.arm(2, 'synceio');
+      const answer = await one.send(), log = it.hits(), failed = log.some(hit => hit.kind === 'sync');
+      if (failed && !synced(log)) { // never a success while a sync before the commit fails, at the first try or the next
+        assert.ok(answer.status >= 500 && (await one.send()).status >= 500, `${answer.step} was answered ${answer.status} with its write unsynced`);
+        it.disarm();
+        assert.equal((await one.send()).status, 200, `${answer.step}: not accepted after the storage recovered`);
+        laterSyncs++;
+        continue;
+      }
+      it.disarm();
+      assert.equal(answer.status, 200, `${answer.step}: ${JSON.stringify(answer.value)}`);
+      if (failed) { checkpoints++; assert.equal((await one.send()).status, 200); } // the storage is well again: this write's checkpoint finishes
     }
     for (const one of journeys) while (one.next !== 'book') assert.equal((await one.send()).status, 200);
     await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     await assertShiftMatchesApp(apiCaller(it.base), admin.token, it.db);
     await it.stop(); await it.start();
     await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
-    console.log(`PASS refused writes: ${refused.length} refusals (${tally(refused)}), none acknowledged, no restart needed, each resend accepted once; ${checkpoints} faults fell on a checkpoint after the commit and lost nothing`);
+    console.log(`PASS refused writes: ${refused.length} refusals (${tally(refused)}), none acknowledged, no restart needed, each resend accepted once; ${laterSyncs} more at a second sync before the commit; ${checkpoints} faults fell on a checkpoint after the commit and lost nothing`);
   } finally { await it.close(); }
 }
 
@@ -240,16 +264,27 @@ async function load() {
   await pool(Array.from({ length: Math.min(jobs, 4) }), async () => runs.push(await underLoad(12)));
   const cuts = runs.flatMap(run => run.cuts);
   assert.ok(cuts.some(cut => cut.endsWith('wind.db')), 'no cut fell inside a checkpoint');
-  console.log(`PASS cut power under load: ${cuts.length} cuts over ${runs.reduce((n, run) => n + run.writes, 0)} acknowledged writes, none lost or doubled; ${runs.reduce((n, run) => n + run.unseen, 0)} had committed unseen; shift report and captain balances agree [${tally(cuts)}]`);
+  console.log(`PASS unsynced writes dropped (ext4 shutdown) under load: ${cuts.length} times over ${runs.reduce((n, run) => n + run.writes, 0)} acknowledged writes, none lost or doubled; ${runs.reduce((n, run) => n + run.unseen, 0)} had committed unseen; shift report and captain balances agree [${tally(cuts)}]`);
+}
+/** The shutdown must refuse every folder that is not a disposable disk of its own. `--check` only asks, so a broken guard harms nothing here. */
+function guard() {
+  const it = disk();
+  it.mount(); mkdirSync(join(it.root, 'inside'));
+  const answer = path => { try { sh(tool, '--check', path); return 0; } catch (error) { return error.status; } };
+  assert.equal(answer(it.root), 0, 'the disposable disk itself is allowed');
+  for (const path of ['/', tmpdir(), work, join(it.root, 'inside'), '/dev/shm', join(work, 'missing')]) assert.equal(answer(path), 3, `${path} must be refused`);
+  it.unmount(); assert.equal(answer(it.root), 3, 'an unmounted folder must be refused'); rmSync(it.file);
+  console.log('PASS guard: the ext4 shutdown is refused for the machine\'s own folders, a folder inside the disk and an unmounted one');
 }
 /** The drill must be able to fail: with syncs that lie, acknowledged writes disappear. */
 async function control() {
   const lost = await underLoad(1, 'nosync');
   assert.ok(lost > 0, 'syncs were disabled and nothing was lost: this drill proves nothing');
-  console.log(`PASS negative control: with syncs that lie, the same cut lost ${lost} acknowledged writes`);
+  console.log(`PASS negative control: with syncs that lie, the same ext4 shutdown lost ${lost} acknowledged writes`);
 }
 
 try {
+  guard();
   const run = { refuse, full, kill: () => sweep('kill'), power: () => sweep('power'), load, control };
   for (const part of parts) if (!only || only === part) await run[part]();
 } finally {

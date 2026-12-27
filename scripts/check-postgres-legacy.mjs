@@ -152,7 +152,10 @@ const required = process.argv.find(value => value.startsWith('--require-major=')
 if (required !== undefined && !/^\d+$/.test(required)) throw new Error('--require-major takes a PostgreSQL major version, for example 16');
 let serverVersion = null;
 if (!process.argv.includes('--generate-only')) {
-  const probe = new pg.Client({ connectionString: process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test', connectionTimeoutMillis: 10_000 });
+  const connectionString = process.env.WIND_TEST_DATABASE_URL ?? 'postgresql://fastship_test@127.0.0.1:55473/fastship_test', url = new URL(connectionString);
+  // The same guard as tests/support/pg-test-server.mjs, before anything connects.
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== '/fastship_test') throw new Error('Legacy parity requires the dedicated loopback fastship_test database');
+  const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
   await probe.connect();
   try { serverVersion = (await probe.query('SHOW server_version')).rows[0].server_version; } finally { await probe.end(); }
   if (required !== undefined && serverVersion.split('.')[0] !== required) throw new Error(`This server is PostgreSQL ${serverVersion}, not ${required}`);
