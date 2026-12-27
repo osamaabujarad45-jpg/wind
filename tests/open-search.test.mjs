@@ -2,7 +2,7 @@
 // D-1: only an offer the customer could still accept holds that back. `--postgres` runs the offer cases there instead.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { OFFER_TTL_MS } from '../src/model.ts';
+import { OFFER_TTL_MS, commissionOn, defaultSettings } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 import { productionServer } from './support/production.mjs';
 import { SEARCH_QUIET_MS as clientQuiet, searchUnanswered } from '../src/ride-flow.ts';
@@ -129,6 +129,30 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     await sweepOpenSearches();
     assert.deepEqual(await state(taken), silent, `${service}: an assigned order is not searching`);
     await finish(taken);
+  }
+  // Two captains offered on a parcel. Take another shareable parcel at the same cap: the first now has too much held cash,
+  // even though the vehicle has room. Both customer reads and the search reminder agree with the acceptance guard.
+  const capped = await waiting('parcel', [first, second]), held = await book('parcel');
+  const originalOffers = await detailOffers(capped), cap = Math.max(commissionOn(capped.recommendedPrice, defaultSettings.commission), commissionOn(held.price, defaultSettings.commission));
+  const setCap = value => persistence.run("INSERT INTO settings(key,value) VALUES('driverCashCap',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", value);
+  const originalCap = await persistence.one("SELECT value FROM settings WHERE key='driverCashCap'");
+  try {
+    await setCap(cap);
+    assert.equal(originalOffers.length, 2);
+    assert.deepEqual(await offerList(capped), originalOffers);
+    await call(`/jobs/${held.id}/accept`, first, {});
+    assert.deepEqual(await offerList(capped), originalOffers.filter(o => o.driverId === second.id));
+    assert.deepEqual(await detailOffers(capped), originalOffers.filter(o => o.driverId === second.id));
+    assert.equal((await call(`/orders/${capped.id}/offers/${first.id}/accept`, customer, {}, { expect: 409, error: 'offer_expired' })).error, 'offer_expired');
+    await sweepOpenSearches();
+    assert.deepEqual(await state(capped), silent, 'the other captain still has an acceptable offer');
+    await finish(held);
+    assert.deepEqual(await detailOffers(capped), originalOffers, 'the exposure clears, keeping the original revisions');
+    await setCap(commissionOn(capped.recommendedPrice, defaultSettings.commission) - 0.01);
+    assert.deepEqual(await detailOffers(capped), []);
+    await answered(capped, 'no captain can accept without exceeding the cash cap');
+  } finally {
+    if (originalCap) await setCap(originalCap.value); else await persistence.run("DELETE FROM settings WHERE key='driverCashCap'");
   }
   if (persistence.backend === 'postgres') {
     const codOrder = await waiting('parcel', [first]);

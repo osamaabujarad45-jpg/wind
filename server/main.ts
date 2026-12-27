@@ -844,6 +844,10 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
     candidates.push(...await all(`SELECT * FROM (
       SELECT f.order_id, f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle,
         (SELECT value FROM settings WHERE key = 'orderCashCeiling') AS cash_ceiling,
+        (SELECT value FROM settings WHERE key = 'driverCashCap') AS driver_cash_cap,
+        (SELECT value FROM settings WHERE key = 'commission') AS standard_rate,
+        (SELECT value FROM settings WHERE key = 'proCommission') AS pro_rate,
+        ${persistence.backend === 'postgres' ? "to_regclass('shop_orders') IS NOT NULL" : "EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shop_orders')"} AS shop_ready,
         ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
       FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
@@ -865,21 +869,30 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
   // Filtering after the top twenty loses nothing: they are the cheapest, and one ceiling applies to the whole order.
   const affordable = candidates.filter(f => !cashCeilingExceeded(tariff, Number(f.price), goods.get(Number(f.order_id)) ?? 0));
   const drivers = [...new Set(affordable.map(row => Number(row.driver_id)))];
-  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
+  const cashCap = Number(candidates[0]!.driver_cash_cap ?? (enabledServices.includes('shop') ? 1000 : defaultSettings.driverCashCap));
+  const standardRate = Number(candidates[0]!.standard_rate ?? defaultSettings.commission), proRate = Number(candidates[0]!.pro_rate ?? defaultSettings.proCommission);
+  const shopReady = Boolean(candidates[0]!.shop_ready), rateAt = Date.now();
+  const orderIds = [...new Set(affordable.map(row => Number(row.order_id)))];
+  const holds = new Map<number, number>();
+  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats; exposure: number; rate: number }>();
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
-    const [stats, lapsed] = await Promise.all([driverStatsBatch(ids), eligibility.expiredDriverIds(ids, now)]);
+    // Fold cash, effective plan, rating and order holds into the former driver-stats read, not a new query per offer.
+    const [cash, lapsed] = await Promise.all([offerCashData(ids, start === 0 ? orderIds : [], shopReady, rateAt), eligibility.expiredDriverIds(ids, now)]);
+    for (const [id, hold] of cash.holds) holds.set(id, hold);
     for (const id of ids) {
-      if (accountModes && !await captainOnline(reader, id, now)) continue;
+      const snapshot = cash.drivers.get(id);
+      if (!snapshot || (accountModes && !await captainOnline(reader, id, now))) continue;
       if (lapsed.has(id)) continue;
-      eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
+      eligible.set(id, { load: await activeLoad(id, reader), stats: snapshot.stats, exposure: snapshot.exposure, rate: snapshot.pro ? proRate : standardRate });
     }
   }
   for (const f of affordable) {
     const order = byId.get(Number(f.order_id))!, driver = eligible.get(Number(f.driver_id));
     if (!driver || (accountModes && order.customer_id === f.driver_id) || !servesFor(f.vehicle).includes(order.service)
-      || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)) continue;
+      || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)
+      || driverCashCapExceeded(cashCap, driver.exposure, Number(f.price), driver.rate, holds.get(Number(order.id)) ?? 0)) continue;
     const list = offers.get(order.id) ?? [];
     list.push({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at,
       revision: f.revision as string, ...driver.stats });
@@ -5602,18 +5615,41 @@ const inHandCashColumns = (shopReady: boolean) =>
   `COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
     ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
       WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold`;
+const cashExposureFrom = (row: Row) => sumMinor(cashOwed(row.commission, row.discounts, row.adjustments, row.remitted), Number(row.shop_due), Number(row.active), Number(row.shop_hold));
 async function cashExposureCents(driverId: number) {
   // One statement, so PostgreSQL reads owed and in-hand from one snapshot: a job finishing between two reads cannot vanish from both.
   const shopReady = await shopTables(persistence);
   const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
-  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
+  return r ? cashExposureFrom(r) : 0;
 }
+/** One read per driver batch: the same settled/active columns used by the accept guard, plus ratings and plan. */
+async function offerCashData(ids: number[], orderIds: number[], shopReady: boolean, rateAt: number) {
+  const includeHolds = shopReady && orderIds.length > 0;
+  const rows = await all(`WITH chosen AS (SELECT id FROM users WHERE id IN (${placeholders(ids)})),
+    ratings AS (SELECT driver_id, AVG(rating) rating, AVG(price_rating) price_rating,
+      COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
+      WHERE driver_id IN (SELECT id FROM chosen) GROUP BY driver_id)
+    SELECT u.id driver_id, NULL AS order_id, r.rating, r.price_rating, COALESCE(r.trips, 0) trips,
+      ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
+      EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.ends_at > ? AND s.plan = 'pro' ${accountModes ? '' : "AND u.role = 'driver'"}) AS pro,
+      0 AS next_hold FROM users u JOIN chosen c ON c.id = u.id LEFT JOIN ratings r ON r.driver_id = u.id
+      ${includeHolds ? `UNION ALL SELECT NULL, order_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, goods_cap_agorot + service_fee_agorot
+        FROM shop_orders WHERE order_id IN (${placeholders(orderIds)})` : ''}` , ...ids, rateAt, ...(includeHolds ? orderIds : []));
+  const drivers = new Map<number, { stats: DriverStats; exposure: number; pro: boolean }>(), holds = new Map<number, number>();
+  const tenth = (value: unknown) => value == null ? null : Math.round(Number(value) * 10) / 10;
+  for (const row of rows) if (row.order_id != null) holds.set(Number(row.order_id), Number(row.next_hold));
+    else drivers.set(Number(row.driver_id), { exposure: cashExposureFrom(row), pro: Boolean(row.pro),
+      stats: { rating: tenth(row.rating), priceRating: tenth(row.price_rating), trips: Number(row.trips) } });
+  return { drivers, holds };
+}
+const driverCashCapExceeded = (cap: number, exposure: number, price: number, rate: number, hold: number) =>
+  exposure + Math.round(commissionOn(price, rate) * 100) + hold > Math.round(cap * 100);
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */
 async function guardCashCap(driverId: number, price: number, rate: number, code = 'cash_cap_exceeded', orderId?: number) {
-  const cap = Math.round((await settings()).driverCashCap * 100);
+  const cap = (await settings()).driverCashCap;
   const hold = orderId === undefined ? 0 : await shop.holdCents(orderId); // a shop job adds its door cash (CON-05)
-  if ((await cashExposureCents(driverId)) + Math.round(commissionOn(price, rate) * 100) + hold > cap) fail(409, code);
+  if (driverCashCapExceeded(cap, await cashExposureCents(driverId), price, rate, hold)) fail(409, code);
 }
 function currentPickupReview(order: Row, review: Row) {
   return order.driver_id != null && review.driverId === order.driver_id && review.assignmentEpoch === order.assignment_epoch;

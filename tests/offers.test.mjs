@@ -127,6 +127,37 @@ try {
   } finally { await setCeiling(s.orderCashCeiling); }
   assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers, originalOffers, 'same live offer and revision restored');
 
+  // Captain cap includes the current rate and the current cash exposure, including only confirmed handovers.
+  const setCap = driverCashCap => call('/admin/settings', { token: admin.token, body: { driverCashCap } });
+  const ramiCap = commissionOn(rec.price - 2, s.commission);
+  const ramiOffer = originalOffers.filter(o => o.driverId === rami.user.id);
+  const proOffer = originalOffers.filter(o => o.driverId === sami.user.id);
+  const visible = async () => (await call(`/orders/${order.id}`, { token: customer.token })).offers;
+  try {
+    await setCap(ramiCap);
+    assert.deepEqual(await visible(), ramiOffer, 'the exact captain cap is allowed; the larger commission is refused');
+    assert.deepEqual((await call('/orders', { token: customer.token })).find(o => o.id === order.id).offers, ramiOffer);
+    assert.equal((await call(`/orders/${order.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: {}, expect: 409 })).error, 'offer_expired');
+    await call('/admin/cash/adjustment', { token: admin.token, body: { driverId: rami.user.id, amountCents: 1, intent: 'charge', reason: 'Synthetic courier cash charge' } });
+    assert.deepEqual(await visible(), [], 'one agora of new cash exposure hides the formerly affordable offer');
+    assert.equal((await call(`/orders/${order.id}/offers/${rami.user.id}/accept`, { token: customer.token, body: {}, expect: 409 })).error, 'offer_expired');
+    const remittance = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: rami.user.id, amountCents: 1, note: 'Synthetic handover' } });
+    assert.deepEqual(await visible(), [], 'a pending handover cannot lower exposure yet');
+    await call(`/driver/cash/${remittance.id}/confirm`, { token: rami.token, body: { decision: 'confirm' } });
+    assert.deepEqual(await visible(), ramiOffer, 'confirming the handover restores the same offer');
+    const at = Date.now();
+    const sub = db.prepare("INSERT INTO subscriptions(user_id,plan,status,price,activated_at,ends_at,created_at) VALUES(?,'pro','active',1,?,?,?)")
+      .run(sami.user.id, at, at + 60000, at).lastInsertRowid;
+    try {
+      await setCap(commissionOn(rec.price + 3, s.proCommission));
+      assert.deepEqual(await visible(), proOffer, 'current Pro rate can keep a quote within the cap');
+      db.prepare('UPDATE subscriptions SET ends_at = ? WHERE id = ?').run(at - 1, sub);
+      assert.deepEqual(await visible(), [], 'expired Pro uses the ordinary rate');
+      assert.equal((await call(`/orders/${order.id}/offers/${sami.user.id}/accept`, { token: customer.token, body: {}, expect: 409 })).error, 'offer_expired');
+    } finally { db.prepare('UPDATE subscriptions SET ends_at = ? WHERE id = ?').run(at - 1, sub); }
+  } finally { await setCap(s.driverCashCap); }
+  assert.deepEqual(await visible(), originalOffers, 'raising the cap restores both live quote revisions');
+
   // ---- an expired offer disappears and cannot be accepted ----
   db.prepare('UPDATE order_offers SET created_at = created_at - 11 * 60000 WHERE driver_id = ?').run(sami.user.id);
   assert.deepEqual((await call(`/orders/${order.id}`, { token: customer.token })).offers.map(o => o.name), ['Rami']);
