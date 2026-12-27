@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportDigest, forgetExport, recordExport, savedExportMatches, startRunReport } from '../scripts/lib/run-report.mjs';
+import { exportSources, forgetExport, savedExportMatches, startRunReport } from '../scripts/lib/run-report.mjs';
+import { recordWebExport } from '../scripts/phone-test-server.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-run-report-'));
 const read = () => JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
@@ -31,24 +32,37 @@ try {
   }
   assert.equal(source.split('report.json\'').length, 1, 'every write goes through the run report');
 
-  // A saved web export is reused only for the same app files and the same API address.
-  const app = join(dir, 'app'), web = join(dir, 'web');
+  // A saved web export is reused only for the same app files, build settings and API address, with its own files intact.
+  const app = join(dir, 'app'), web = join(dir, 'web'), screen = join(app, 'src/app/index.tsx');
   mkdirSync(join(app, 'src/app'), { recursive: true });
   mkdirSync(web);
-  writeFileSync(join(app, 'src/app/index.tsx'), 'one');
-  writeFileSync(join(web, 'index.html'), '');
-  const api = 'http://127.0.0.1:1', digest = exportDigest(app, api);
-  assert.equal(savedExportMatches(web, digest), false, 'an export without a receipt is not trusted');
-  recordExport(web, digest);
-  assert.equal(savedExportMatches(web, exportDigest(app, api)), true);
-  assert.equal(savedExportMatches(web, exportDigest(app, 'http://127.0.0.1:2')), false, 'another API address');
-  writeFileSync(join(app, 'tests.txt'), 'not part of the app');
-  assert.equal(savedExportMatches(web, exportDigest(app, api)), true);
-  writeFileSync(join(app, 'src/app/index.tsx'), 'two');
-  assert.equal(savedExportMatches(web, exportDigest(app, api)), false, 'a changed screen needs a new export');
-  writeFileSync(join(app, 'src/app/index.tsx'), 'one');
+  writeFileSync(screen, 'one');
+  writeFileSync(join(web, 'index.html'), 'page');
+  const api = 'http://127.0.0.1:1', env = { EXPO_PUBLIC_MAP: 'a', HOME: '/one' };
+  const reusable = (settings = env, base = api) => savedExportMatches(web, exportSources(app, settings), base);
+  assert.equal(reusable(), false, 'an export without a receipt is not trusted');
+  recordWebExport(web, exportSources(app, env), api);
+  assert.equal(reusable(), true);
+  assert.equal(reusable({ ...env, HOME: '/two' }), true, 'settings the build does not read are ignored');
+  assert.equal(reusable({ EXPO_PUBLIC_MAP: 'b' }), false, 'another build setting');
+  assert.equal(reusable(env, 'http://127.0.0.1:2'), false, 'another API address');
+  writeFileSync(join(app, 'notes.txt'), 'not part of the app');
+  writeFileSync(join(app, '.env.example'), 'EXPO_PUBLIC_MAP=');
+  assert.equal(reusable(), true);
+  writeFileSync(join(app, '.env.local'), 'EXPO_PUBLIC_MAP=c');
+  assert.equal(reusable(), false, 'a local .env file changes the build');
+  rmSync(join(app, '.env.local'));
+  writeFileSync(screen, 'two');
+  assert.equal(reusable(), false, 'a changed screen needs a new export');
+  writeFileSync(screen, 'one');
+  writeFileSync(join(web, 'index.html'), 'another build');
+  assert.equal(reusable(), false, 'the saved files were replaced');
+  writeFileSync(join(web, 'index.html'), 'page');
+  recordWebExport(web, 'c'.repeat(40), api);
+  assert.equal(reusable(), false, "the phone check's receipt names a commit, not these files");
+  recordWebExport(web, exportSources(app, env), api);
   forgetExport(web);
-  assert.equal(savedExportMatches(web, digest), false, 'an export that is being rebuilt is not trusted');
+  assert.equal(reusable(), false, 'an export that is being rebuilt is not trusted');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

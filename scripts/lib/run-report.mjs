@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { verifyWebExport } from '../phone-test-server.mjs';
 
 export const startRunReport = (outDir, root, details = {}) => {
   const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
@@ -15,22 +16,26 @@ export const startRunReport = (outDir, root, details = {}) => {
   return { run, save };
 };
 
-// Everything the web export is built from. A saved export is reused only when all of it is unchanged.
-const exportInputs = ['src', 'public', 'assets', 'modules', 'vendor', 'index.js', 'index.web.js', 'app.json', 'app.config.js',
-  'metro.config.js', 'tsconfig.json', 'package.json', 'package-lock.json'];
-export const exportDigest = (root, apiUrl) => {
-  const hash = createHash('sha256').update(apiUrl);
+// Everything the web export is built from: files, local .env files and the build settings in the environment.
+// A saved export is reused only when all of it is unchanged.
+const exportInputs = ['src', 'public', 'assets', 'modules', 'vendor', 'plugins', 'scripts/retired-api-hosts.json', 'index.js',
+  'index.web.js', 'app.json', 'app.config.js', 'metro.config.js', 'tsconfig.json', 'package.json', 'package-lock.json'];
+const buildSetting = /^(?:EXPO_|GOOGLE_|WIND_(?:APP_FLAVOR|LOCAL_TEST|OWNER_APP|RELEASE|TEST_)|NODE_ENV$|EAS_BUILD$)/;
+export const exportSources = (root, env = process.env) => {
+  const hash = createHash('sha256');
   const add = path => {
     const full = join(root, path);
     if (!existsSync(full)) return;
     if (statSync(full).isDirectory()) for (const name of readdirSync(full).sort()) add(`${path}/${name}`);
     else hash.update(`\0${path}\0`).update(readFileSync(full));
   };
-  exportInputs.forEach(add);
+  [...exportInputs, ...readdirSync(root).filter(name => /^\.env(?!\.example$)/.test(name)).sort()].forEach(add);
+  for (const name of Object.keys(env).filter(key => buildSetting.test(key)).sort()) hash.update(`\0${name}=${env[name]}`);
   return hash.digest('hex');
 };
-const receipt = webDir => join(webDir, '.export-digest');
-export const savedExportMatches = (webDir, digest) => existsSync(join(webDir, 'index.html'))
-  && existsSync(receipt(webDir)) && readFileSync(receipt(webDir), 'utf8') === digest;
-export const forgetExport = webDir => rmSync(receipt(webDir), { force: true });
-export const recordExport = (webDir, digest) => writeFileSync(receipt(webDir), digest);
+// The receipt is the phone check's own (beside the folder, with a digest of the built files), so the two checks
+// can share a folder and neither accepts the other's build.
+export const savedExportMatches = (webDir, sources, base) => {
+  try { verifyWebExport(webDir, sources, base); return true; } catch { return false; }
+};
+export const forgetExport = webDir => rmSync(webDir + '.receipt.json', { force: true });

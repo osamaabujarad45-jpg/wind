@@ -16,7 +16,8 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
-import { exportDigest, forgetExport, recordExport, savedExportMatches, startRunReport } from './lib/run-report.mjs';
+import { exportSources, forgetExport, savedExportMatches, startRunReport } from './lib/run-report.mjs';
+import { recordWebExport } from './phone-test-server.mjs';
 import { measureRemakeFrame, remakeFrameReport, remakeResizeSummary, remakeTransitionReport } from './lib/remake-geometry.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -27,7 +28,7 @@ const webBase = `http://127.0.0.1:${webPort}`;
 const webDir = join(root, '.expo/real-user-qa-web');
 const outDir = join(root, '.expo/real-user-qa');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
-const runReport = startRunReport(outDir, root, { exportDigest: exportDigest(root, apiBase) });
+const runReport = startRunReport(outDir, root);
 
 // Hermetic local SQLite database — never touches production or caller databases.
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-real-user-qa-')), 'qa.sqlite');
@@ -44,17 +45,19 @@ delete process.env.WIND_POSTGRES_TEST_SCHEMA;
 delete process.env.DATABASE_URL;
 delete process.env.NODE_ENV;
 
-if (!process.argv.includes('--no-build') || !savedExportMatches(webDir, runReport.run.exportDigest)) {
+const buildEnv = { ...process.env, EXPO_PUBLIC_API_URL: apiBase, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1' };
+const sources = runReport.run.exportSources = exportSources(root, buildEnv);
+if (!process.argv.includes('--no-build') || !savedExportMatches(webDir, sources, apiBase)) {
   console.log('Building web export for real-user QA...');
   forgetExport(webDir);
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, EXPO_PUBLIC_API_URL: apiBase, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1' },
+    env: buildEnv,
   });
   writeFileSync(join(outDir, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
-  recordExport(webDir, runReport.run.exportDigest);
+  recordWebExport(webDir, sources, apiBase);
 }
 
 // Keep the real Ramallah–Nablus geometry in the visual gate. A two-point mock
