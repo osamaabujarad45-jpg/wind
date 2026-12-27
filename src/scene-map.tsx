@@ -22,7 +22,7 @@ export type SceneMapProps = {
   center?: Point | null; zoom?: number;
   pickup?: Point | null; dropoff?: Point | null;
   driver?: RouteMapProps['driver']; driverVehicle?: RouteMapProps['driverVehicle']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
-  focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean;
+  focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean; journey?: boolean;
   night?: boolean; // design system v2: the Night map; follows the app theme when absent
   user?: UserDot | null; insets?: SceneMapInsets; labels?: { pickup?: string; dropoff?: string } | null; eta?: string | null;
   cars?: Point[] | null; // RIDE-14: unnamed nearby cars on a plain map (browse or pin)
@@ -129,7 +129,8 @@ export function SceneMapView(props: SceneMapProps) {
     padding: margin };
   const update = { mode, ...(pinKind && { pinKind }), ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
     // Cleared fields cross as cleared: the next screen on a shared page never keeps the last one's focus or insets.
-    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
+    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, journey: !!props.journey,
+    user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
     // Always send the collection so a later empty response removes markers from the page.
     cars: mapCars(cars),
     theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, aerial: !!props.aerial, creditsHidden: !!props.inert, ...(props.scene !== undefined && { scene: props.scene }) };
@@ -149,7 +150,7 @@ export function BaselineRoute(props: RouteMapProps) {
   const { c } = useCopy();
   const { pickup, dropoff, driver } = props;
   return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} driverVehicle={props.driverVehicle} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
-    stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
+    stale={props.stale} follow={props.follow} journey={props.journey} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
     shared={props.shared} tilt={props.tilt} tiltHidden={props.tiltHidden}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
     fallback={<RoutePreview {...props} insets={props.fallbackInsets ?? props.insets} />} />;

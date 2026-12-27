@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
@@ -53,12 +53,24 @@ if (!process.argv.includes('--no-build') || !existsSync(join(webDir, 'index.html
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
 }
 
-// Local OSRM stub for deterministic route previews and ETA lines.
+// Keep the real Ramallah–Nablus geometry in the visual gate. A two-point mock
+// would paint a cross-country shortcut and report the wrong distance.
+const roads = JSON.parse(readFileSync(join(root, 'scripts', 'screens-routes.json'), 'utf8'));
+const corridor = '35.2034,31.9038;35.2544,32.2211';
+assert.ok(roads[corridor]?.coordinates.length > 200 && roads[corridor].distance > 50_000);
 const osrm = createServer((req, res) => {
   const raw = decodeURIComponent(new URL(req.url, apiBase).pathname.split('/').pop() ?? '');
   const points = raw.split(';').map(pair => pair.split(',').map(Number)).filter(pair => pair.length === 2 && pair.every(Number.isFinite));
   res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify({ code: 'Ok', routes: [{ distance: 18_500, duration: 1200, geometry: { type: 'LineString', coordinates: points } }] }));
+  const key = points.map(([lng, lat]) => `${lng.toFixed(4)},${lat.toFixed(4)}`).join(';');
+  const road = roads[key];
+  const stationary = points.length === 2 && points[0].every((v, i) => v === points[1][i]);
+  if (!road && !stationary) {
+    res.end(JSON.stringify({ code: 'NoRoute', routes: [] }));
+    return;
+  }
+  const { distance, duration, coordinates } = road ?? { distance: 0, duration: 0, coordinates: points };
+  res.end(JSON.stringify({ code: 'Ok', routes: [{ distance, duration, geometry: { type: 'LineString', coordinates } }] }));
 });
 await new Promise(r => osrm.listen(0, '127.0.0.1', r));
 process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;

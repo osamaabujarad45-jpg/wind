@@ -60,7 +60,7 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
 
   // T08.2/T14: a Google approach bills once as a shown preview per stop, then only for a significant movement
   // while foregrounded; the URL is built from the last billed fix, so a stationary poll, a background timer or
-  // a refocus never even changes it. The free OSRM approach keeps its ~110 m grid and refresh-on-focus, and also moves only
+  // a refocus never even changes it. The free OSRM approach keeps refresh-on-focus, and also moves only
   // on a significant movement: a new URL per fix would spend the route budget (120 per 10 minutes) on a fast road and lose the ETA.
   const stopKey = order && target ? approachKey(order, target, renderer ?? 'unavailable') : '';
   // A status change at the same stop, assigned to at_pickup say, is not a new route to buy.
@@ -86,9 +86,9 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   reanchor(billed, setBilled, billKey, false, renderer !== 'google' || foreground);
   reanchor(steered, setSteered, stopKey, withSteps);
   const approachUrl = !renderer || !driver || !target ? null
-    // The driver's turns need a line from where they are, not from a 110 m grid cell, which can be the next street.
+    // Keep both ends of the trip on the same street. The anchor above, not coordinate rounding, limits requests.
     : withSteps ? steered.fix && `${roadPath(steered.fix, target, 5, steered.fix.heading)}&steps=1&lang=${stepsLanguage}`
-    : steered.fix && roadPath(steered.fix, target, 3, steered.fix.heading);
+    : steered.fix && roadPath(steered.fix, target, 5, steered.fix.heading);
   const approach = useApi<RoadRoute>(approachUrl, 25_000);
   // On a Google map a paid line overlays that free route. It is never polled or reloaded: when its ETA lapses or the call
   // fails, the free route carries the line and minutes, so a waiting driver costs nothing and never loses them.
@@ -116,17 +116,30 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   // The server keeps a free calculation for 30 s and its ETA expires with it, but the poll runs every 25 s, so a
   // stationary driver's cache hit would leave the ETA hidden until the next poll. Refetch once when the shown
   // calculation lapses; a billable Google approach only ever refetches after significant movement.
-  const lapsed = fixFresh && candidate?.eta && deadlineSeconds(candidate.eta.validity.expiresAt, candidate.eta, now) <= 0
+  const lapsed = fixFresh && candidate?.eta && deadlineSeconds(candidate.eta.validity.expiresAt, candidate.eta, now, monotonic) <= 0
     ? candidate.eta.validity.issuedAt : undefined;
   const reloadApproach = approach.reload;
-  useEffect(() => { if (lapsed !== undefined) void reloadApproach(); }, [lapsed, reloadApproach]);
+  useEffect(() => {
+    if (lapsed === undefined) return;
+    void reloadApproach();
+    // Conservative round-trip accounting can ask just before the server's cache expires;
+    // retry on a short bounded cadence while the same expired snapshot stays shown.
+    let retries = 0;
+    const timer = setInterval(() => {
+      if (++retries > 3) { clearInterval(timer); return; }
+      void reloadApproach();
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [lapsed, reloadApproach]);
   // Closed checkpoints the shown routes steer around, or still cross (SPEC-checkpoint-routing.md). The policy reads the free
   // route: a paid answer carries none, so a notice must not vanish for the seconds a paid line is valid.
   const shown = [route, driver ? free : undefined];
   const through = [...new Set(shown.flatMap(r => r?.through ?? []))];
   const avoids = [...new Set(shown.flatMap(r => r?.avoids ?? []))].filter(n => !through.includes(n));
   const closed = shown.flatMap(r => r?.closed ?? []).filter((p, i, all) => all.findIndex(q => q.latitude === p.latitude && q.longitude === p.longitude) === i);
-  return { steps: withSteps ? free?.steps : undefined, navLine: withSteps ? free?.line : undefined, road: route?.line ?? null, approach: eta?.line && driver ? fromDriver(eta.line, driver) : null, eta: eta ? eta.eta ? [Math.ceil(eta.eta.minSeconds / 60), Math.ceil(eta.eta.maxSeconds / 60)] as [number,number] : etaRange(eta.minutes) : null, km: eta?.km ?? null, avoids, through, closed };
+  // Test the actual fix against the road before trimming past vertices.
+  const onRoute = !!(driver && eta?.line && nearLine(driver, eta.line, 40));
+  return { onRoute, steps: withSteps ? free?.steps : undefined, navLine: withSteps ? free?.line : undefined, road: route?.line ?? null, approach: eta?.line && driver ? fromDriver(eta.line, driver) : null, eta: eta ? eta.eta ? [Math.ceil(eta.eta.minSeconds / 60), Math.ceil(eta.eta.maxSeconds / 60)] as [number,number] : etaRange(eta.minutes) : null, km: eta?.km ?? null, avoids, through, closed };
 }
 
 /** One line per outcome under a route map: the route goes around closed checkpoints, or cannot. */

@@ -32,6 +32,8 @@ export type RouteMapProps = {
   fallbackInsets?: MapInsets;
   /** The camera stays on the car at street level (the driver) instead of framing the car with the next stop. */
   follow?: boolean;
+  /** Baseline live trip with a fresh, on-route fix. Manual exploration temporarily restores context. */
+  journey?: boolean;
   /** The customer's own position, as a blue dot. */
   user?: UserDot | null;
   /** Minutes on the next stop's label, and names over the stops. */

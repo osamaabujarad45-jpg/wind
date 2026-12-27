@@ -243,7 +243,7 @@ try {
   assert.deepEqual([far.frame(4_000).now.latitude, far.frame(4_000).now.longitude], [32.2, 35.2], 'a km-scale jump (new driver) snaps, never glides across the city');
   const still = glider(A); still.fix(A, 1_000, true); still.fix({ ...C, heading: 0 }, 4_000, true);
   assert.deepEqual(still.frame(4_000), { now: { ...C, rotation: 0 }, done: true }, 'reduced motion lands at once');
-  // Approach line starts under the car: snapped within 40 m so GPS drift stays on the street, raw beyond 40 m on wrong turns, points behind dropped.
+  // Only the marker can leave the road. The remaining line stays on provider geometry.
   const way = [[35.2, 32], [35.21, 32], [35.22, 32], [35.23, 32]];
   assert.deepEqual(onRoad({ latitude: 32.00018, longitude: 35.215 }, way), { latitude: 32, longitude: 35.215 }, '~20 m north snaps onto the straight street');
   assert.deepEqual(onRoad({ latitude: 32.0005, longitude: 35.215 }, way), { latitude: 32.0005, longitude: 35.215 }, '~55 m off-route wrong turn keeps the raw fix');
@@ -251,8 +251,8 @@ try {
   assert.deepEqual(onRoad({ latitude: 32.001, longitude: 35.2 }, [[35.2, 32]]), { latitude: 32.001, longitude: 35.2 }, 'single-point line beyond 40 m keeps raw');
   assert.deepEqual(onRoad({ latitude: 32.00018, longitude: 35.215 }, null), { latitude: 32.00018, longitude: 35.215 });
   assert.deepEqual(fromDriver(way, { latitude: 32.0001, longitude: 35.215 }), [[35.215, 32], [35.22, 32], [35.23, 32]]);
-  assert.deepEqual(fromDriver(way, { latitude: 32.0005, longitude: 35.215 }), [[35.215, 32.0005], [35.22, 32], [35.23, 32]], 'wrong turn keeps raw start');
-  assert.deepEqual(fromDriver(way, { latitude: 32, longitude: 35.199 }), [[35.199, 32], ...way], 'before the start: nothing dropped');
+  assert.deepEqual(fromDriver(way, { latitude: 32.0005, longitude: 35.215 }), [[35.215, 32], [35.22, 32], [35.23, 32]], 'a wrong turn never draws a cross-country connector');
+  assert.deepEqual(fromDriver(way, { latitude: 32, longitude: 35.199 }), way, 'before the start the whole verified road remains');
   for (const end of [{ latitude: 32, longitude: 35.23 }, { latitude: 32.0001, longitude: 35.2301 }])
     assert.ok(fromDriver(way, end).length >= 2, 'at or past the destination the approach stays a two-point LineString');
   // Approach ETA: fresh wins; the kept one only for the same stop; a failed refresh shows none, even with cached data.

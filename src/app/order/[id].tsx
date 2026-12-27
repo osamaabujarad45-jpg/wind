@@ -66,8 +66,9 @@ function openMaps(point: Point | null, place: string, landmark: string, region: 
   const attempt = (url: string) => Linking.openURL(url).then(() => true, () => false);
   if (point) {
     const at = `${point.latitude},${point.longitude}`;
-    if (Platform.OS === 'android') return attempt(`google.navigation:q=${at}`).then(ok => ok || attempt(`geo:${at}?q=${at}`));
-    return attempt(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: `https://www.google.com/maps/dir/?api=1&destination=${at}` }));
+    const directions = `https://www.google.com/maps/dir/?api=1&destination=${at}&travelmode=driving&dir_action=navigate`;
+    if (Platform.OS === 'android') return attempt(`google.navigation:q=${at}`).then(ok => ok || attempt(`geo:${at}?q=${at}`)).then(ok => ok || attempt(directions));
+    return attempt(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: directions }));
   }
   const q = encodeURIComponent(`${landmark}, ${place}, ${region}`);
   return attempt(Platform.select({ ios: `maps:0,0?q=${q}`, android: `geo:0,0?q=${q}`, default: `https://www.google.com/maps/search/?api=1&query=${q}` }));
@@ -199,7 +200,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
-  const { road, approach, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
+  const { road, approach, onRoute, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
   useEffect(() => { if (pushed.driverChanged || pushed.orderChangeSeq > 0) void reload(); }, [pushed.driverChanged, pushed.orderChangeSeq, reload]);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
@@ -582,6 +583,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor ? order.scheduledFor : 0;
 
   const nextStop = ['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff';
+  const journey = (mine || isCustomer) && onRoute && !!location && !location.stale && !location.reconnecting
+    && !order.safetyHold && !order.sharedRun && !goodsTaken && !order.driverTrackingEnded
+    && ['assigned', 'in_transit', 'returning'].includes(order.status);
   const maneuver = navigating && !goodsWithSupport && navSteps && navLine && order.driverLocation && !location?.stale ? nextManeuver(navSteps, order.driverLocation, navLine, order.driverLocation.heading) : null;
   const codeAtDoor = live && ['in_transit', 'on_hold', 'returning'].includes(order.status);
   const showBoarding = isCustomer && !!boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status);
@@ -1151,6 +1155,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
+      journey={journey}
       driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.

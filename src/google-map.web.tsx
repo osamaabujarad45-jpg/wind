@@ -100,7 +100,7 @@ export default function RouteMap(props: RouteMapProps) {
   const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
   const points = routeFramePoints({ pickup, dropoff, driver, focus: props.focus, road: props.road, approach: props.approach });
   const pointsKey = JSON.stringify(points);
-  const roadKey = JSON.stringify([props.road, props.approach, props.stale]);
+  const roadKey = JSON.stringify([props.road, props.approach, props.stale, !!driver]);
   const closedKey = (props.closed ?? []).map(p => `${p.latitude},${p.longitude}`).join('|');
   const driverKey = driver ? `${driver.latitude},${driver.longitude},${driver.heading},${driver.accuracy},${props.focus}` : '';
   const recordSize = (width: number, heightValue: number) => {
@@ -259,9 +259,7 @@ export default function RouteMap(props: RouteMapProps) {
     const s = state.current;
     if (!s.maps) return;
     s.road.setPath((props.road ?? []).map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
-    const shown = s.shown;
-    s.approach.setPath(!driver || props.stale || !props.approach ? [] : [[shown?.longitude ?? null, shown?.latitude ?? null], ...props.approach]
-      .filter((p): p is [number, number] => p[0] != null).map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
+    s.approach.setPath(!driver || props.stale || !props.approach ? [] : props.approach.map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
   }
 
   function drawClosed() {
@@ -306,8 +304,6 @@ export default function RouteMap(props: RouteMapProps) {
       s.halo.setCenter({ lat, lng });
       s.halo.setRadius(driver.accuracy ?? 0);
       s.halo.set('fillOpacity', props.stale ? 0.05 : 0.12);
-      if (props.stale) s.approach.setPath([]); // no road left to follow behind a stale fix
-      else latest.current.drawLines(); // keep the approach starting under the drawn car
       if (k < 1) s.frame = requestAnimationFrame(step);
       else s.frame = undefined;
     };

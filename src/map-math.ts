@@ -219,8 +219,8 @@ export function onRoad(p: Point, line?: readonly LngLatTuple[] | null, metres = 
   return best <= metres ? { latitude, longitude } : { latitude: p.latitude, longitude: p.longitude };
 }
 
-/** The road line from the driver's point on: snapped within `snapMetres` and vertices behind dropped, so the line starts under the car. */
-export function fromDriver(line: readonly LngLatTuple[], p: Point, snapMetres = 40): [number, number][] {
+/** Trim behind the closest point on the road. A distant GPS fix is a marker, never a road vertex. */
+export function fromDriver(line: readonly LngLatTuple[], p: Point): [number, number][] {
   if (line.length < 2) return line.map(([longitude, latitude]): [number, number] => [longitude, latitude]);
   const kx = 111_320 * Math.cos(rad(p.latitude)), ky = 110_540;
   let best = Infinity, next = 1, startLng = p.longitude, startLat = p.latitude;
@@ -235,17 +235,8 @@ export function fromDriver(line: readonly LngLatTuple[], p: Point, snapMetres = 
       startLat = line[i - 1][1] + t * (line[i][1] - line[i - 1][1]);
     } // before a segment's start: keep that vertex, it is ahead
   }
-  const head: [number, number] = best <= snapMetres ? [startLng, startLat] : [p.longitude, p.latitude];
-  let rest = line.slice(next);
-  // Prevent acute fold-back hairpins when an off-road fix projects near a past vertex (`head -> rest[0] -> rest[1]`).
-  if (next > 0 && best > snapMetres && rest.length >= 2) {
-    const v1x = (rest[0][0] - head[0]) * kx, v1y = (rest[0][1] - head[1]) * ky;
-    const v2x = (rest[1][0] - rest[0][0]) * kx, v2y = (rest[1][1] - rest[0][1]) * ky;
-    const len1 = Math.hypot(v1x, v1y), len2 = Math.hypot(v2x, v2y);
-    if (len1 > 0 && len1 <= 150 && len2 > 0 && (v1x * v2x + v1y * v2y) / (len1 * len2) < -0.5) {
-      rest = rest.slice(1);
-    }
-  }
+  const head: [number, number] = [startLng, startLat];
+  const rest = line.slice(next);
   // Drop the duplicate only while two points remain: at the last vertex the line must still be a LineString.
   return rest.length > 1 && rest[0][0] === head[0] && rest[0][1] === head[1]
     ? rest.map(([longitude, latitude]): [number, number] => [longitude, latitude])

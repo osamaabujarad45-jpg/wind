@@ -358,7 +358,8 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(sets, 1, 'the same cars are not sent to the GPU again');
   ctx.state.cars = []; ctx.draw();
   assert.equal(sets, 2, 'an empty answer clears them');
-  assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  assert.match(segment('function updateJourney(', 'const framePoints ='), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /updateJourney\(wantsJourney\(\)\)/);
   assert.match(segment('function drawUser()', 'function drawDriver()'), /if \(userKey === drawnUser\) return;/);
 }
 // 8. Wave 1B review fixes. Finding 1: a screen owns the shared page only while focused; anything pushed over it takes it away.

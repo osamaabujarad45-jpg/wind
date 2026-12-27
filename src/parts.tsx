@@ -633,7 +633,7 @@ function ThemeRow({ captain }: { captain: boolean }) {
 }
 
 export function AccountScreen() {
-  const { colors, shadow } = useTheme();
+  const { colors, name, shadow } = useTheme();
   const styles = useStyles();
   const { me, signOut, forget, language, setLanguage } = useSession();
   const { c, err, openLink, rtl } = useCopy();
@@ -674,7 +674,7 @@ export function AccountScreen() {
   // Who is signed in, on the sign: name, number, and with several profiles which one is in use and the way to the others.
   const identity = <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
     <View>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.idTile, { backgroundColor: colors.onSign }]}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.idTile, { backgroundColor: name === 'night' ? colors.onSignSoft : colors.onSign }]}>
         <Txt variant="h1" center clamp={1} style={{ color: colors.signDeep }}>{Array.from(user.name.trim())[0] || '•'}</Txt>
       </View>
       {updates > 0 && <ProfileDot />}

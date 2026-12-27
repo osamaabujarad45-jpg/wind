@@ -127,7 +127,7 @@ function AppleRouteMap(props: RouteMapProps) {
 export function Car({ driver, title, approach, still, stale }: { driver: NonNullable<RouteMapProps['driver']>; title?: string; approach: RouteMapProps['approach']; still: boolean; stale: boolean }) {
   const [glide] = useState(() => glider({ latitude: driver.latitude, longitude: driver.longitude, rotation: driver.heading ?? 0 }));
   const [pose, setPose] = useState(() => glide.frame(0).now);
-  const [lineAt, setLineAt] = useState(pose); // the approach line's first point: the marker, redrawn ~10x/s like web/Android
+  const [haloAt, setHaloAt] = useState(pose); // Only the accuracy circle follows the animated marker.
   const [heading, setHeading] = useState<number | null>(driver.heading ?? null);
   const previous = useRef({ latitude: driver.latitude, longitude: driver.longitude });
   useEffect(() => {
@@ -141,17 +141,17 @@ export function Car({ driver, title, approach, still, stale }: { driver: NonNull
     const step = () => {
       const t = Date.now(), { now, done } = glide.frame(t);
       setPose(now);
-      if (done || t - drawn >= 100) { drawn = t; setLineAt(now); }
+      if (done || t - drawn >= 100) { drawn = t; setHaloAt(now); }
       if (!done) frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [driver.latitude, driver.longitude, driver.heading, still]); // eslint-disable-line react-hooks/exhaustive-deps
-  const line = useMemo(() => approach && !stale && [lineAt, ...approach.map(([longitude, latitude]) => ({ latitude, longitude }))], [approach, lineAt, stale]);
+  const line = useMemo(() => approach && !stale && approach.map(([longitude, latitude]) => ({ latitude, longitude })), [approach, stale]);
   return <>
     {line && <Polyline coordinates={line} strokeColor={onMap.blue} strokeWidth={5} />}
     {/* The halo belongs to the drawn car, not to the raw fix, and fades with it when the signal is lost. */}
-    {!!driver.accuracy && <Circle center={lineAt} radius={driver.accuracy}
+    {!!driver.accuracy && <Circle center={haloAt} radius={driver.accuracy}
       fillColor={`${onMap.blue}${stale ? '0D' : '1F'}`} strokeColor={`${onMap.blue}${stale ? '26' : '4D'}`} strokeWidth={1} />}
     <Marker coordinate={pose} title={title} flat rotation={pose.rotation} anchor={{ x: 0.5, y: 0.5 }} opacity={stale ? 0.45 : 1}>
       <Ionicons name={heading != null ? 'navigate-circle' : 'ellipse'} size={34} color={onMap.blue} />

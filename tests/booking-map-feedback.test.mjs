@@ -40,6 +40,51 @@ state.insets = { top: 0, bottom: 0, left: 0, right: 340 };
 assert.equal(context.fit().right, 388);
 assert.equal(context.free().right, 340);
 assert.equal(context.follow()[0], -170);
+{
+  const visibility = { poi_cafe: 'visible', poi_shops: 'none', airport_label: 'visible', 'highway-name': 'visible' };
+  const paints = [];
+  const live = {
+    state: { journey: true, follow: true, focus: 'dropoff', driver: { latitude: 32, longitude: 35 },
+      approach: [[35, 32], [35, 32], [35, 32.002]], insets: { top: 80, bottom: 240 } },
+    mapEl: { clientWidth: 390, clientHeight: 844, classList: { toggle() {} } },
+    map: {
+      getStyle: () => ({ layers: Object.keys(visibility).map(id => ({ id, type: 'symbol' })) }),
+      getLayer: id => id in visibility, getLayoutProperty: id => visibility[id],
+      setLayoutProperty: (id, key, value) => { visibility[id] = value; },
+      setPaintProperty: (...args) => paints.push(args),
+    },
+    rad: deg => deg * Math.PI / 180, free: () => false, moved: false,
+    validPoint: Boolean, validLine: a => a?.length >= 2,
+  };
+  runInNewContext(`${segment('const followOffset =', 'const framePoints =')}
+    globalThis.redraw = () => { updateJourney(wantsJourney()); return followOffset(); };`, live);
+  const north = live.redraw();
+  assert.ok(north[1] > -20 && north[1] < 0, 'northbound car sits below the clear centre');
+  assert.equal(visibility.poi_cafe, 'none');
+  assert.equal(visibility.airport_label, 'none', 'airport place names also leave the focused layer');
+  assert.equal(visibility['highway-name'], 'visible');
+  assert.equal(paints[0][2], 0, 'only the active road remains');
+  live.state.approach = [[35, 32], [35, 32.0003], [35.002, 32.0003]];
+  const bend = live.redraw();
+  assert.ok(bend[0] < 0 && bend[1] < north[1] && bend[1] > -80, 'looks along both segments of a right bend');
+  live.state.approach = [[35, 32], [35.00001, 32]];
+  assert.ok(Math.abs(live.redraw()[0]) < 1, 'lead vanishes at the stop');
+  assert.equal(paints.length, 2, 'moving does not repaint route opacity');
+  live.moved = true; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible');
+  assert.equal(visibility.airport_label, 'visible', 'manual exploration restores airport place names');
+  assert.equal(visibility.poi_shops, 'none', 'restores the actual style');
+  assert.equal(paints.at(-1)[2], 0.35);
+  live.moved = false; live.state.insets.left = 340; live.mapEl.clientWidth = 711;
+  live.state.approach = [[35, 32], [34.999, 32]];
+  assert.ok(live.redraw()[0] > 170, 'recenter considers left-side sheet and westward road');
+  live.state.stale = true; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible');
+  live.state.stale = false; live.state.follow = false; live.redraw();
+  assert.equal(visibility.poi_cafe, 'none', 'rider has a clean overview');
+  live.state.journey = false; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible', 'next scene has full context');
+}
 state.labels = null;
 assert.equal(context.fit().left, 40, 'unlabelled maps only reserve their base padding');
 state.eta = '10 min';

@@ -8,25 +8,14 @@ import { city, foldPlace } from '../src/model.ts';
 import { rerankLocalHits } from '../src/place-search.ts';
 import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
 
-// 1. fromDriver() hairpin guard: drops acute fold-back vertex when an off-road fix projects behind the next leg,
-// while preserving standard off-road wrong-turn, before-start, and at-destination behavior.
+// 1. Keep the entire approach on road geometry even while the GPS marker is off route.
 {
-  // Route heads east along 32.0000 from 35.20 -> 35.21 -> 35.22; driver is 80m north of 35.2102 (slightly past vertex 1,
-  // off-road >40m, projecting back onto vertex 1 with acute fold-back if vertex 1 is kept).
   const route = [[35.20, 32.0], [35.205, 32.0], [35.21, 32.0]];
-  // Off-road fix slightly east of middle vertex [35.205, 32.0] and 80m north -> vector to [35.205, 32.0] points SW while next leg goes E.
-  const line = fromDriver([[35.20, 32.0], [35.205, 32.0], [35.21, 32.0]], { latitude: 32.0005, longitude: 35.2055 });
-  assert.ok(line.length >= 2);
-  // Explicit hairpin case: route has a bend where next vertex is behind the off-road fix relative to the following vertex.
+  assert.deepEqual(fromDriver(route, { latitude: 32.0005, longitude: 35.2055 }), [[35.2055, 32], [35.21, 32]]);
   const bend = [[35.20, 32.0], [35.2005, 32.0004], [35.21, 32.0004]];
-  const noHairpin = fromDriver(bend, { latitude: 32.0009, longitude: 35.2012 });
-  // Head is raw fix [35.2012, 32.0009]; going back to [35.2005, 32.0004] then east to [35.21, 32.0004] is an acute fold-back (< -0.5 cos).
-  assert.deepEqual(noHairpin[0], [35.2012, 32.0009]);
-  assert.deepEqual(noHairpin[1], [35.21, 32.0004], 'acute fold-back hairpin vertex is dropped');
-
-  // Preserve before-start (next === 0): nothing dropped.
-  const beforeStart = fromDriver(route, { latitude: 32.0, longitude: 35.199 });
-  assert.deepEqual(beforeStart, [[35.199, 32.0], ...route]);
+  assert.deepEqual(fromDriver(bend, { latitude: 32.0009, longitude: 35.2012 }),
+    [[35.2012, 32.0004], [35.21, 32.0004]], 'trim past the bend without adding a hairpin');
+  assert.deepEqual(fromDriver(route, { latitude: 32.0, longitude: 35.199 }), route);
 }
 
 // 2. Privacy-preserving local proximity rerank (Hebron GPS user gets Hebron Manara #1 even when near=null on wire).

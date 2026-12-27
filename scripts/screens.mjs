@@ -18,6 +18,8 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const { colors } = JSON.parse(readFileSync(join(root, 'design', 'tokens.json'), 'utf8'));
+const rgb = hex => `rgb(${hex.slice(1).match(/../g).map(pair => parseInt(pair, 16)).join(', ')})`;
 const args = process.argv.slice(2);
 const audit = args.includes('--a11y') ? await import('./check-a11y.mjs') : null;
 const variants = ['ar', 'en'].flatMap(language => (audit ? ['day', 'night'] : ['day']).map(theme => ({ language, theme })));
@@ -752,11 +754,20 @@ for (const { language, theme } of variants) {
       console.log(`Shop checkout passed a browser restart in ${language}`);
     }
     if (screen.theme === 'night') {
-      // A Night shot is evidence only if the app drew Night: the Night ground (palettes.night.paper #12100D) is painted and the Day
-      // paper (#F5EFE5) and Day card (#FFFFFF) are nowhere on the page.
-      const grounds = new Set(await page.evaluate(() => [...document.querySelectorAll('div')].map(el => getComputedStyle(el).backgroundColor)));
-      assert.ok(grounds.has('rgb(18, 16, 13)'), `${screen.id} ${language}: no Night ground on a Night shot`);
-      for (const day of ['rgb(245, 239, 229)', 'rgb(255, 255, 255)']) assert.ok(!grounds.has(day), `${screen.id} ${language}: a Day surface (${day}) on a Night shot`);
+      // Compare actual surfaces with the current generated Wind palette.
+      // Tiny (<32px) white glyphs (StopMark, JourneyRail line) use colors.night.onSign (#FFFFFF) on cobalt SignPanels, not a Day surface.
+      const { all, surfaces } = await page.evaluate(() => {
+        const all = new Set(), surfaces = new Set();
+        for (const el of document.querySelectorAll('div')) {
+          const bg = getComputedStyle(el).backgroundColor;
+          all.add(bg);
+          if (el.clientWidth >= 32 && el.clientHeight >= 32) surfaces.add(bg);
+        }
+        return { all: [...all], surfaces: [...surfaces] };
+      });
+      assert.ok(all.includes(rgb(colors.night.ground)), `${screen.id} ${language}: no Night ground on a Night shot`);
+      assert.ok(!all.includes(rgb(colors.day.ground)), `${screen.id} ${language}: a Day ground (${rgb(colors.day.ground)}) on a Night shot`);
+      assert.ok(!surfaces.includes(rgb(colors.day.surface)), `${screen.id} ${language}: a Day surface (${rgb(colors.day.surface)}) on a Night shot`);
     }
     if (screen.id === 'admin-dashboard') {
       const bar = await page.getByRole('button', { name: new RegExp(`: ${copy[language].commissionRevenue} `) }).last().boundingBox();
@@ -975,13 +986,17 @@ if (!audit && (!only || only.some(id => id.startsWith('driver-')))) {
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).waitFor();
   await unavailableJobAccepts(page, copy.ar);
   await page.getByRole('button', { name: copy.ar.activeOrder, exact: true }).click();
-  await page.getByRole('textbox', { name: copy.ar.codeFromCustomer, exact: true }).fill(testOrder.handoverCode);
   // A cash-on-delivery parcel names the amount it collected, while a prepaid parcel uses the generic handover label.
-  // Both actions submit the same verified code and must stay anchored to the driver order footer.
+  // While still on the road, the sheet stays closed behind that single button, which opens the door steps first.
   const actionWords = [copy.ar.advance_in_transit, copy.ar.collectGotCash.split('{p}')[0].trim()]
     .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const handoverAction = page.getByRole('button', { name: new RegExp(`^(?:${actionWords})(?:\\s|$)`) });
+  const handoverCodeField = page.getByRole('textbox', { name: copy.ar.codeFromCustomer, exact: true });
+  await handoverAction.first().waitFor();
   assert.equal(await handoverAction.count(), 1, 'driver handover action is present exactly once');
+  if (!await handoverCodeField.isVisible()) await handoverAction.click();
+  await handoverCodeField.fill(testOrder.handoverCode);
+  assert.equal(await handoverAction.count(), 1, 'driver handover action stays present once after opening door steps');
   await handoverAction.click();
   await page.waitForFunction(() => window.trackingCheck.active.size === 0, null, { timeout: 3000 });
   assert.equal(db.prepare('SELECT status FROM orders WHERE id = ?').get(testOrder.id).status, 'completed');
