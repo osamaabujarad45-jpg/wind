@@ -83,16 +83,14 @@ ord AS (
 -- where the payout was, as the ledger does; the reversal of a typed charge stays a manual adjustment.
 payout_reversals AS (
   SELECT reversal.id
-  FROM cash_entries reversal
-  JOIN security_events event ON event.action = 'CASH_REVERSED'
-    AND json_valid(event.detail)
-    AND CAST(json_extract(event.detail, '$.reversalId') AS INTEGER) = reversal.id
-  JOIN cash_entries original ON original.id = CAST(json_extract(event.detail, '$.entryId') AS INTEGER)
+  FROM security_events event
+  JOIN cash_entries reversal ON reversal.id = CASE WHEN json_valid(event.detail) THEN json_extract(event.detail, '$.reversalId') END
+  JOIN cash_entries original ON original.id = CASE WHEN json_valid(event.detail) THEN json_extract(event.detail, '$.entryId') END
     AND original.driver_id = reversal.driver_id
     AND original.kind = 'adjustment'
     AND original.source = 'payout'
     AND original.amount_cents = -reversal.amount_cents -- it undoes this payout exactly
-  WHERE reversal.kind = 'adjustment' AND reversal.source IS NULL
+  WHERE event.action = 'CASH_REVERSED' AND reversal.kind = 'adjustment' AND reversal.source IS NULL AND reversal.order_id IS NULL
 ),
 cash_moves AS (
   SELECT driver_id, kind, amount_cents, status, created_at, decided_at,
