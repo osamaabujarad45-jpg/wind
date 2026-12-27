@@ -8,6 +8,7 @@ import {
   isCorridorUnknown,
   WEST_BANK_CORRIDORS,
 } from '../src/corridor-reliability.ts';
+import { usualRoads } from '../server/domain/corridor-board.ts';
 import { apiCaller } from './support/api.mjs';
 
 // 1. Corridor reliability aggregation: open, slow, delayed (>=2 slow), and closed states + confidence.
@@ -53,6 +54,42 @@ const offRoad = buildCorridorBoard([{ ...qalandiya, point: { latitude: 31.95, lo
 assert.equal(offRoad.state, 'open');
 const noPoint = buildCorridorBoard([{ ...qalandiya, point: null }], [['ramallah', 'jerusalem']], geometry)[0];
 assert.equal(noPoint.state, 'closed');
+
+// As the pilot stores it: Qalandia names Ramallah and Al-Bireh only, so the road decides.
+const pilot = buildCorridorBoard([{ ...qalandiya, cities: ['ramallah', 'bireh'] }], [['ramallah', 'nablus'], ['ramallah', 'jerusalem']], geometry);
+assert.deepEqual(pilot.map(c => c.state), ['open', 'closed']);
+assert.equal(isCorridorUnknown(pilot[0]), true, 'Nablus is untouched by a closure on the Jerusalem road');
+const beside = buildCorridorBoard([{ ...qalandiya, point: { latitude: 31.95, longitude: 35.3 } }], [['ramallah', 'jerusalem']], geometry)[0];
+assert.equal(beside.state, 'closed', 'a closure that names both ends counts even when its pin is off the usual road');
+
+// The usual roads load one at a time, survive an outage and never repeat work.
+{
+  let clock = 0, asked = 0, busy = 0, most = 0, down = true, changes = 0;
+  const find = async (from, to) => {
+    asked++; most = Math.max(most, ++busy);
+    await new Promise(resolve => setImmediate(resolve));
+    busy--;
+    if (down) throw Object.assign(new Error('down'), { status: 503 });
+    if (from === 'nablus' && to === 'tubas') throw Object.assign(new Error('no road'), { status: 404 });
+    return [[35, 31], [35, 32]];
+  };
+  const roads = usualRoads(find, () => { changes++; }, () => clock);
+  await Promise.all(Array.from({ length: 50 }, () => roads.refresh()));
+  assert.equal(asked, 1, 'a router that is down gets one call, however many people ask');
+  clock = 59_999; await roads.refresh();
+  assert.equal(asked, 1, 'and none again within the minute');
+  assert.equal(changes, 0);
+  down = false; clock = 60_000; asked = 0;
+  await Promise.all(Array.from({ length: 50 }, () => roads.refresh()));
+  assert.equal(asked, WEST_BANK_CORRIDORS.length, 'one call per road once it is back');
+  assert.equal(most, 1, 'never two at a time');
+  assert.equal(roads.lines.size, WEST_BANK_CORRIDORS.length - 1, 'one road without an answer does not stop the others');
+  assert.equal(changes, 1);
+  clock = 120_000; asked = 0; await roads.refresh();
+  assert.equal(asked, 1, 'only the missing road is asked again');
+  down = true; clock += 6 * 3_600_000; await roads.refresh();
+  assert.equal(roads.lines.size, WEST_BANK_CORRIDORS.length - 1, 'an outage keeps the lines it had');
+}
 
 const noReport = buildCorridorBoard([], [['ramallah', 'nablus']])[0];
 assert.equal(noReport.state, 'open', 'wire state stays compatible with old clients');

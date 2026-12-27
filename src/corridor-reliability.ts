@@ -60,12 +60,11 @@ export function buildCorridorBoard(
   checkpointRadius = 200,
 ): CorridorReliability[] {
   return corridors.map(([from, to]) => {
-    const line = roadGeometry?.get(`${from}:${to}`) ?? roadGeometry?.get(`${to}:${from}`);
-    // A positioned checkpoint counts only when it is on this corridor's usual road. Until that
-    // geometry exists, an unpositioned checkpoint is safe evidence only when it names both ends.
-    const matching = checkpoints.filter(cp => line && cp.point
-      ? nearLine(cp.point, line, checkpointRadius)
-      : (!line || !cp.point) && cp.cities.includes(from) && cp.cities.includes(to));
+    const line = roadGeometry?.get(`${from}:${to}`);
+    // A checkpoint is on this road when its pin is, or when the operator named both ends. The pin may sit beside another
+    // way between the two towns, and a real closure is never dropped for that. Naming one end alone proves nothing.
+    const matching = checkpoints.filter(cp => cp.cities.includes(from) && cp.cities.includes(to)
+      || !!line && !!cp.point && nearLine(cp.point, line, checkpointRadius));
     let slowCheckpoints = 0;
     let closedCheckpoints = 0;
     let maxAgreeing = 0;
