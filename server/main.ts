@@ -78,6 +78,7 @@ import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
 import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
+import { WEST_BANK_CORRIDORS, type CorridorRoadGeometry } from '../src/corridor-reliability.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -1382,7 +1383,7 @@ registerTreasuryRoutes(route, {
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
 registerPairBlockRoutes<User>(route, { db: persistence, fail, limit, getOrder });
-const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
+const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), roadGeometry: corridorRoadGeometry, fail, clientIp: clientAddress, limit });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -5438,6 +5439,40 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
   }
   return found.promise;
 }
+// Corridor reliability uses the fastest usual road, independent of current checkpoint closures.
+// It is refreshed in the background so a public board request never waits for a 13-route sweep.
+const CORRIDOR_ROUTE_REFRESH_MS = 6 * 60 * 60_000;
+const CORRIDOR_ROUTE_RETRY_MS = 5_000;
+const EMPTY_CHECKPOINTS: CheckpointState = { closed: [], slow: [] };
+const corridorLines = new Map<string, readonly [number, number][]>();
+let corridorLinesGeneration = 0;
+let corridorLinesNextRefresh = 0;
+let corridorLinesInFlight: Promise<void> | null = null;
+
+export function corridorRoadGeometry(): { lines: CorridorRoadGeometry; generation: number; radius: number } {
+  const now = Date.now();
+  if (osrmUrl && !corridorLinesInFlight && now >= corridorLinesNextRefresh) {
+    corridorLinesNextRefresh = now + CORRIDOR_ROUTE_RETRY_MS;
+    corridorLinesInFlight = Promise.all(WEST_BANK_CORRIDORS.map(async ([from, to]) => {
+      try {
+        const usual = await roadRoute(city(from), city(to), null, EMPTY_CHECKPOINTS);
+        return { key: `${from}:${to}`, line: usual.line };
+      } catch {
+        return null;
+      }
+    })).then(routes => {
+      let successes = 0;
+      for (const result of routes) if (result) {
+        corridorLines.set(result.key, result.line);
+        successes++;
+      }
+      corridorLinesGeneration += successes > 0 ? 1 : 0;
+      corridorLinesNextRefresh = Date.now() + (successes === WEST_BANK_CORRIDORS.length ? CORRIDOR_ROUTE_REFRESH_MS : CORRIDOR_ROUTE_RETRY_MS);
+    }).finally(() => { corridorLinesInFlight = null; });
+  }
+  return { lines: corridorLines, generation: corridorLinesGeneration, radius: CHECKPOINT_RADIUS };
+}
+
 const queryPoint = (value: string | null) => {
   const [lat, lng] = (value ?? '').split(',').map(Number);
   return pointOf({ latitude: lat, longitude: lng })!;

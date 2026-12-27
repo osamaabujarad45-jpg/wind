@@ -19,9 +19,9 @@ const board = buildCorridorBoard([
 ]);
 assert.equal(board.length, WEST_BANK_CORRIDORS.length);
 const ramNab = board.find(c => c.key === 'ramallah:nablus');
-assert.equal(ramNab.state, 'delayed'); // 2 slow checkpoints
-assert.equal(ramNab.delayMinutes, 30); // 2 * 15 min
-assert.equal(ramNab.confidence, 'high'); // max agreeing = 3
+assert.equal(ramNab.state, 'slow'); // only the checkpoint naming both ends is safe without geometry
+assert.equal(ramNab.delayMinutes, 15);
+assert.equal(ramNab.confidence, 'medium'); // Huwwara names one end and no longer affects this corridor
 assert.equal(ramNab.lastConfirmedAt, now - 30_000);
 
 const bthHeb = board.find(c => c.key === 'bethlehem:hebron');
@@ -30,16 +30,37 @@ assert.equal(bthHeb.delayMinutes, 30);
 assert.equal(bthHeb.closedCheckpoints, 1);
 
 const ramJer = board.find(c => c.key === 'ramallah:jericho');
-assert.equal(ramJer.state, 'slow'); // Zaatra lists ramallah
-assert.equal(ramJer.delayMinutes, 15);
+assert.equal(ramJer.state, 'open'); // a one-town checkpoint is not evidence for an unrelated corridor
+assert.equal(isCorridorUnknown(ramJer), true);
+
+// Positioned reports use the usual road geometry. A town-only gate can affect several roads at a
+// shared town centre, while a gate beside a different road cannot affect the corridor.
+const geometry = new Map([
+  ['ramallah:nablus', [[35.2, 31.9], [35.25, 32.2]]],
+  ['ramallah:jerusalem', [[35.2, 31.9], [35.2275, 31.8623]]],
+  ['ramallah:tulkarm', [[35.2, 31.9], [35.12, 32.31]]],
+]);
+const qalandiya = { id: 10, name: 'Qalandiya', cities: ['ramallah', 'jerusalem'], point: { latitude: 31.8623, longitude: 35.2275 }, status: 'closed', reportedAt: now, agreeing: 3 };
+const positioned = buildCorridorBoard([qalandiya], [['ramallah', 'nablus'], ['ramallah', 'jerusalem']], geometry);
+assert.equal(positioned[0].state, 'open');
+assert.equal(positioned[0].confidence, 'baseline');
+assert.equal(positioned[1].state, 'closed');
+assert.deepEqual(positioned[1].affectedCheckpoints, ['Qalandiya']);
+const townCentre = buildCorridorBoard([{ ...qalandiya, name: 'Ramallah centre', cities: ['ramallah'], point: { latitude: 31.9, longitude: 35.2 } }],
+  [['ramallah', 'nablus'], ['ramallah', 'tulkarm']], geometry);
+assert.deepEqual(townCentre.map(c => c.state), ['closed', 'closed']);
+const offRoad = buildCorridorBoard([{ ...qalandiya, point: { latitude: 31.95, longitude: 35.3 }, cities: ['ramallah'] }], [['ramallah', 'nablus']], geometry)[0];
+assert.equal(offRoad.state, 'open');
+const noPoint = buildCorridorBoard([{ ...qalandiya, point: null }], [['ramallah', 'jerusalem']], geometry)[0];
+assert.equal(noPoint.state, 'closed');
 
 const noReport = buildCorridorBoard([], [['ramallah', 'nablus']])[0];
 assert.equal(noReport.state, 'open', 'wire state stays compatible with old clients');
 assert.equal(noReport.confidence, 'baseline');
 assert.equal(isCorridorUnknown(noReport), true, 'no fresh report is unknown, never open');
 const mixed = buildCorridorBoard([
-  { id: 4, name: 'Reported open', cities: ['ramallah'], status: 'open', reportedAt: now, agreeing: 1 },
-  { id: 5, name: 'No report', cities: ['nablus'], status: null, reportedAt: null, agreeing: 0 },
+  { id: 4, name: 'Reported open', cities: ['ramallah', 'nablus'], status: 'open', reportedAt: now, agreeing: 1 },
+  { id: 5, name: 'No report', cities: ['ramallah', 'nablus'], status: null, reportedAt: null, agreeing: 0 },
 ], [['ramallah', 'nablus']])[0];
 assert.equal(mixed.state, 'open', 'mixed corridor keeps the compatible wire state');
 assert.equal(isCorridorUnknown(mixed), true, 'one unreported checkpoint prevents an open claim');

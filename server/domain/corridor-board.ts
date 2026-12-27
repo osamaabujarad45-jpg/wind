@@ -3,7 +3,7 @@
 // Protected by singleflight 15s TTL snapshot caching (invalidated on road writes) + per-IP rate limit.
 import type { IncomingMessage } from 'node:http';
 import { isServiceCity, type CityId } from '../../src/model.ts';
-import { buildCorridorBoard, type CorridorReliability, type CorridorRoadCheckpoint } from '../../src/corridor-reliability.ts';
+import { buildCorridorBoard, type CorridorReliability, type CorridorRoadCheckpoint, type CorridorRoadGeometry } from '../../src/corridor-reliability.ts';
 
 type Fail = (status: number, code: string) => never;
 type Context = { query: URLSearchParams; req: IncomingMessage };
@@ -15,6 +15,7 @@ const PUBLIC_RATE_WINDOW_MS = 60_000;
 
 export type CorridorBoardDeps = {
   readRoads: () => Promise<CorridorRoadCheckpoint[]>;
+  roadGeometry?: () => { lines: CorridorRoadGeometry; generation: number; radius?: number };
   fail: Fail;
   clientIp: (req: IncomingMessage) => string;
   limit: (key: string, max: number, windowMs: number) => Promise<unknown>;
@@ -28,7 +29,7 @@ export type CorridorBoardHandle = {
 
 export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoardDeps): CorridorBoardHandle {
   const { readRoads, fail, clientIp, limit, freshWindowMinutes = 120, cacheMs = DEFAULT_CACHE_MS } = deps;
-  let cached: { generatedAt: number; corridors: CorridorReliability[] } | null = null;
+  let cached: { generatedAt: number; corridors: CorridorReliability[]; roadGeneration: number } | null = null;
   let inFlight: Promise<{ generatedAt: number; corridors: CorridorReliability[] }> | null = null;
   let generation = 0;
 
@@ -39,12 +40,13 @@ export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoard
 
   const readBoard = async () => {
     const now = Date.now();
-    if (cached && now - cached.generatedAt < cacheMs) return cached;
+    const geometry = deps.roadGeometry?.() ?? { lines: new Map(), generation: 0, radius: undefined };
+    if (cached && now - cached.generatedAt < cacheMs && cached.roadGeneration === geometry.generation) return cached;
     if (!inFlight) {
       const startGen = generation;
       inFlight = (async () => {
         const checkpoints = await readRoads();
-        const snapshot = { generatedAt: Date.now(), corridors: buildCorridorBoard(checkpoints) };
+        const snapshot = { generatedAt: Date.now(), corridors: buildCorridorBoard(checkpoints, undefined, geometry.lines, geometry.radius), roadGeneration: geometry.generation };
         if (generation === startGen) cached = snapshot;
         return snapshot;
       })().finally(() => { inFlight = null; });

@@ -11,10 +11,10 @@ import { selectVisibleCorridors } from '../src/roads-utils.ts';
 
 // 1. Corridor selection ranks closed > delayed > slow > open and honors city filters + expansion.
 const board = buildCorridorBoard([
-  { id: 1, name: 'Qalandiya', cities: ['ramallah', 'jerusalem'], status: 'closed', reportedAt: 1000, agreeing: 3 },
+  { id: 1, name: 'Qalandiya', cities: ['ramallah', 'jerusalem'], point: { latitude: 31.8623, longitude: 35.2275 }, status: 'closed', reportedAt: 1000, agreeing: 3 },
   { id: 2, name: 'Huwwara', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
   { id: 3, name: 'Zaatra', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
-]);
+], undefined, new Map([['ramallah:jerusalem', [[35.2, 31.9], [35.2275, 31.8623]]]]));
 
 const allCompact = selectVisibleCorridors(board, 'all', false);
 assert.ok(allCompact.visible.length >= 4, 'shows disrupted corridors in compact view');
