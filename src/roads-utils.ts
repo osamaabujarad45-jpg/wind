@@ -1,5 +1,5 @@
 // Pure helpers for sorting and filtering crowd-reported checkpoints without mutating cached API arrays.
-import type { CorridorReliability } from './corridor-reliability.ts';
+import { isCorridorUnknown, type CorridorReliability } from './corridor-reliability.ts';
 import { cities, type CityId, type Road } from './model.ts';
 
 const statusRank = (status: Road['status']): number =>
@@ -7,6 +7,9 @@ const statusRank = (status: Road['status']): number =>
 
 const corridorRank = (state: CorridorReliability['state']): number =>
   state === 'closed' ? 0 : state === 'delayed' ? 1 : state === 'slow' ? 2 : 3;
+
+const corridorUrgency = (corridor: CorridorReliability): number =>
+  isCorridorUnknown(corridor) ? 4 : corridorRank(corridor.state);
 
 /** Sort checkpoints by urgency (closed -> slow -> open -> unknown), then freshest report, then id. */
 export function sortRoadsByUrgency(roads: readonly Road[]): Road[] {
@@ -39,12 +42,12 @@ export function selectVisibleCorridors(
     ? [...corridors]
     : corridors.filter(item => item.from === cityId || item.to === cityId);
   const ranked = filtered.sort((a, b) =>
-    corridorRank(a.state) - corridorRank(b.state)
+    corridorUrgency(a) - corridorUrgency(b)
     || b.delayMinutes - a.delayMinutes
     || a.key.localeCompare(b.key)
   );
   if (expanded || cityId !== 'all') return { visible: ranked, hasMore: false };
-  const disrupted = ranked.filter(item => item.state !== 'open');
+  const disrupted = ranked.filter(item => !isCorridorUnknown(item) && item.state !== 'open');
   const limit = disrupted.length > 0 ? Math.max(4, disrupted.length) : 4;
   return { visible: ranked.slice(0, limit), hasMore: ranked.length > limit };
 }

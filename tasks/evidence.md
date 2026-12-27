@@ -883,3 +883,35 @@ Base `d5840ea6`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the rem
 - **Open.** `check-a11y.mjs` runs again on Wind 5 colours and is **not passing**. It reports focus rings on text fields (the ring is on the field frame, which the check does not read), focus order on the three booking forms, and clipped text on Order Again and the account initial. Triage and fixes are the next slice.
 - **Review.** Gemini 4 Neon on two accounts asked for changes twice; every finding was fixed. A third Neon review returned **APPROVED** on the app diff, and two short Neon reviews **APPROVED** the later test timing edits.
 - **Environment.** The sandbox disk had under 1 GB free, so the server refused photo uploads by design. The accessibility gate now keeps its temporary files on `/tmp`.
+
+### Wave 3 slice: accessibility, Arabic marks and the red CI · 27 December 2026
+
+Base `1f71325a`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the remote Docker sandbox.
+
+- **App.** The empty pickup keeps its locate button while the field has focus on the web, so Tab no longer skips it. Place names on the route plate and the account initial are not cut at large text. The map label font has its Arabic vowel-mark positions back (`mark`, `mkmk`); Wave 2 had dropped them and marks were drawn in the wrong place. A 3,000-word pixel comparison shows no difference from the full font. Unused MapLibre style rules pay for the extra bytes.
+- **Accessibility gate.** It now names the control in each finding, reads the focus ring on a text field's frame only when the ring is visible and differs from the field at rest, and waits for the layout to settle after enlarging text.
+- **CI.** `6df08be5` was pushed without a run of the whole suite, and two tests that described the old merchant screen failed. Both are updated. The whole suite now runs before each push.
+- **Results.** `check-a11y.mjs` **272 of 272** views with 0 findings (16 misses before). `test:real-user-ui` **256/256** with 0 findings. `test:scenarios` **39** passes, exit 0. Customer location gate, lint, app and server typechecks and the design check pass. Labelled cold Arabic route: **329,818 B** of 330,000 B; browse session: 312,538 B. The unit suite passed 317 of 320 files in the sandbox copy; `rea-harness` and `azure-infra` passed after filling gaps in that copy, and `audit-gate` cannot run there because its `node_modules` is a link, so CI decides it.
+- **Review.** Gemini 4 Neon asked for one change, which was made. A second Neon review on another account returned **APPROVED**.
+
+### Wave 3 slice: cash report, expired offers and installed apps · 27 December 2026
+
+Base `65dd6702`, code head `b71fe3d4`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the remote Docker sandbox.
+
+- **Shift cash report.** `scripts/shift-reconcile.mjs` counts a reversed cash payout once and reports a reversal only when driver, amount and event match. A seeded 216-order day covers it (`tests/shift-reconcile-day.test.mjs`).
+- **Expired offer (D-1, Claude Duet).** An offer that has expired no longer keeps a search quiet for other captains (`server/domain/open-search.ts`).
+- **Installed apps (D-2, Claude Duet).** `tests/installed-clients.test.mjs` replays 24 actions each from the published 1.1.19 and 1.1.20 sources against today's server. The fixtures regenerate byte for byte from the release commits.
+- **Results.** The unit suite passed 321 of 322 files. `audit-gate` cannot run in the sandbox copy, because its `node_modules` is a link, so CI decides it. Lint, app and server typechecks and the design check pass. The D-1 offer cases also pass on PostgreSQL 18. No browser gate ran for this slice: it changes no screen.
+- **Review.** Cash report and D-1: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon. D-2: **APPROVED** by Neon.
+- **CI.** All checks on `65dd6702` passed, including `audit-gate`.
+- **Still open in W5-R1.** The new 711 px cut-text check can pass without measuring any label, so it is not merged and its result does not count. GPT 6.3 Astra is correcting it.
+
+### Wave 3 slice: honest road reports and arrival minutes · 27 December 2026
+
+Base `304d9266` (all CI checks passed), code head `b360f732`. PR #382 remains **HOLD**.
+
+- **Road status.** A road between towns with no fresh report from every checkpoint on it reads "No recent reports", not "Open". A silent checkpoint takes nothing from a confirmed closure. The response keeps its shape for 1.1.19 and 1.1.20. Written by GPT 6.3 Astra.
+- **Arrival minutes.** `GET /api/route` could return minutes with no ETA when a cached route expired within the same request, and apps read those as current. It now routes again once, and answers `route_unavailable` rather than bare minutes. A first version sent `minutes: null`; it was dropped because the published apps would show "0-2 min".
+- **Results.** The unit suite gives the same result as the slice above: every file passes except `audit-gate`, which CI decides. Lint, app and server typechecks and the design check pass. The Roads screen passes the accessibility gate in both languages, Day and Night, with and without reports, and both screenshots were read.
+- **Review.** Gemini 4 Neon asked for changes, which were made. A second Neon review on another account returned **APPROVED**.
+- **Open.** A checkpoint is linked to a road when it lists either end town, so one closure near Ramallah marks every Ramallah road closed. This is older than Wind 5. GPT 6.3 Astra is fixing it.

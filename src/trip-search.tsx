@@ -252,8 +252,9 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
       onChangeText={text => { latestSharedLookup.current = null; setWider(null); setQuery(q => ({ ...q, [which]: placeInputValue(text) })); }} returnKeyType="search" autoCorrect={false}
       style={[styles.input, { textAlign: align, writingDirection: rtl ? 'rtl' : 'ltr' }, field === which && styles.inputOn, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]} />
     {!!query[which] && <IconButton icon="close" label={`${c.close}: ${which === 'pickup' ? c.pickup : c.dropoff}`} onPress={() => clearField(which)} />}
-    {/* An empty pickup takes the phone's position in one tap, also while the destination is being typed. */}
-    {which === 'pickup' && field !== 'pickup' && !value && !query.pickup && <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={onLocate} />}
+    {/* An empty pickup takes the phone's position in one tap, also while the destination is being typed. On the web it stays while the
+        pickup has focus: removed there, Tab went on to the destination and never reached it. */}
+    {which === 'pickup' && (field !== 'pickup' || Platform.OS === 'web') && !value && !query.pickup && <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={onLocate} />}
   </View>;
   const choice = (label: string, icon: React.ReactNode, onPress: () => void, second = false, disabled = false) => <Press accessibilityLabel={label} onPress={onPress} disabled={disabled}
     containerStyle={styles.choiceCell} style={[styles.choice, { flexDirection: row }, second && (rtl ? styles.splitRight : styles.splitLeft)]}>

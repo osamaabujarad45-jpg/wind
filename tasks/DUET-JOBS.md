@@ -1,8 +1,8 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `6df08be5`.
+Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `b71fe3d4`.
 
-You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else is working on them. Read the scope notes below first. The queue is empty for now: I add jobs when your first result arrives.
+**Next: G-1, then the fixes on #384 and #385, then U-2.** D-1 and D-2 are merged into the branch. Thank you.
 
 ## Working rules
 
@@ -17,9 +17,8 @@ You have RG-06A, RG-06B and W5-R1. Go ahead with them in that order; nobody else
 
 | Owner | Files |
 | --- | --- |
-| Lead | `public/map.html`, `public/vendor/`, `src/parts.tsx`, `src/booking-views.tsx`, `src/trip-search.tsx`, `scripts/check-a11y.mjs`, `scripts/map-style.mjs`, `scripts/subset-web-fonts.mjs`, `scripts/run-tests.mjs`, `tasks/*`, `docs/*` |
-| GPT 6.3 Astra (lead's workers) | D-1, D-2 and D-3 below: `server/domain/open-search.ts`, the offer rule in `server/main.ts`, `tests/open-search.test.mjs`, `tests/installed-clients.test.mjs`, `tests/fixtures/installed-clients/`, `tests/shift-reconcile-day.test.mjs` |
-| Dot | new `tests/eta-freshness-roles.test.mjs`, `tests/admin-access-matrix.test.mjs`, `docs/requirements/drafts/W6-SHARED-SEATS.md` |
+| Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*` |
+| GPT 6.3 Astra (lead's workers) | `scripts/lib/ui-geometry-audit.mjs`, `scripts/check-real-user-ui.mjs`, `scripts/check-remake-hit-fixture.mjs`, `tests/remake-geometry.test.mjs`, `src/corridor-reliability.ts`, `src/app/roads.tsx`, `src/roads-utils.ts`, `src/road.tsx`, `src/map-math.ts`, `server/domain/corridor-board.ts`, the `/api/route` handler in `server/main.ts` |
 
 Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, so those files are free again. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
 
@@ -42,56 +41,21 @@ In the pull request, state:
 
 If a job turns out to be already done or wrong, the evidence for that is a complete result.
 
-## Scope notes for the three jobs you have
-
-### RG-06A: refused writes and sudden cuts
-
-- **Goal:** a write that did not reach the disk is never reported to the user as an order, an acceptance or a cash record. After a sudden stop, each action has one outcome.
-- **The live database is SQLite.** Test it first: full disk, read-only disk, failed sync, and a kill before, during and after commit. Then resend the same request after a restart.
-- **Then PostgreSQL**, with 18 and 16 reported separately. `scripts/check-postgres-legacy.mjs` does not check that its server is version 16. Add that check before calling a run "PostgreSQL 16".
-- **Say what kind of cut it was.** Killing the process is not a power cut. If you can use a block device that drops unsynced writes, do so and name it. If not, leave the real power cut marked open.
-- **Files:** new tests under `tests/`, `scripts/check-postgres-legacy.mjs`. Report a product defect with a failing test before changing server code; those fixes need two reviewers.
-
-### RG-06B: backup, restore and rollback
-
-- **Goal:** one disposable run of `backup.sh`, `restore.sh`, then `install-release.sh` to a newer build and back to the older one, with matching digests and the same row counts and money totals before and after.
-- **Also prove refusal:** a damaged backup, a wrong digest, too little disk space and an interrupted install each stop without touching the working copy.
-- **Files:** `infra/vm-israel/*.sh` and new or existing tests for them. Never contact the live host.
-
-### W5-R1: only the part that is not already in hand
-
-- **Leave out** the `check-scenarios.mjs` map recovery and `check-customer-location.mjs` alignment. They are finished and in `157825ae`.
-- **Do not edit `public/map.html`.** Send a finding with a small failing case instead.
-- **Goal:** for all 32 resize cases, report every sampled frame on its own: tiles ready, area covered, controls reachable. One failure must not hide another in the same frame.
-- **Also** check V7 (711 px wide, Night, captain's jobs and order sheet) for clipped captions and covered map labels.
-- **Files:** `scripts/lib/remake-geometry.mjs`, `scripts/check-real-user-ui.mjs`, `scripts/lib/ui-geometry-audit.mjs`, `tests/remake-geometry.test.mjs`.
-- **Leave open:** real phone frames and V8 (the installed web app). Those need the devices.
-
 ## Queue
 
-### D-1: an expired offer must not silence a search
+1. **G-1** The no-show wait must start at the later of the captain's arrival and the booked time. Today a captain who arrives early can report a no-show before the rider was due. Files: `server/domain/ride-lifecycle.ts` and its tests. Show the test failing first. Goes into Wind 5.
+2. **RG-06A, RG-06B** Fix the review findings on #384 and #385. Neither drill runs in the shared sandbox until its safety findings are fixed.
+3. **U-2** The server part of shared seats, switched off by default (W6-02), from your design in #390. A new migration, a new module under `server/domain/`, its registration and new tests. An independent challenge of the design is running; read its findings on #390 first.
 
-- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
-- **Problem, confirmed in code:** `remindOpenSearches` in `server/domain/open-search.ts` skips an order when any offer row exists. The customer only sees offers younger than `OFFER_TTL_MS` from captains who can still take the job. When every offer has expired, the customer sees none, captains are not rung again, and the customer is never told that nobody answered.
-- **Goal:** only an offer the customer could accept now holds back the second ring and the notice. Use the same rule the customer's offer list uses, taken from one shared place, so the two cannot drift apart. Watch the exact expiry moment and a captain who has since become busy, been suspended or released the order.
-- **Files:** `server/domain/open-search.ts`, the smallest needed part of `server/main.ts` (the offer rule near `OFFER_TTL`), `tests/open-search.test.mjs`.
-- **Checks:** ride and parcel; expired, fresh and mixed offers; exact boundary; already notified; scheduled; assigned. A second pass repeats nothing. SQLite and PostgreSQL 18. Lint and both typechecks.
-
-### D-2: old app versions keep working (P0 C)
-
-- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
-- **Goal:** requests as the published app versions send them still get one saved result from today's server, including a resend after a lost reply, a server restart in between, and a different signed-in account.
-- **Start from** the published clients' request shapes in git history: 1.1.19 and 1.1.20. Cover booking, accept, arrival, pickup, handover, cash record and cancel.
-- **Files:** new `tests/installed-clients.test.mjs` and `tests/fixtures/installed-clients/`. Invented data only.
-- **Checks:** each action leaves exactly one row or event; an unknown newer field does not break an old client; the new test passes three times in a row.
-
-### D-3: one shift, zero unexplained agorot (P0 E, the part that needs no real cash)
-
-- **Status:** taken by GPT 6.3 Astra on 27 December. Please leave it.
-- **Goal:** a generated day of mixed ride, parcel and shop orders, with returns, disputes, corrections, missing pieces and changed prices, reconciles to zero in the shift report, the captain's screen figures and the admin cash figures.
-- **Files:** new `tests/shift-reconcile-day.test.mjs`. If a figure is wrong, send the smallest failing case. Do not change money code; that needs two reviewers.
-- **Checks:** at least 200 orders from a fixed seed, integer agorot throughout, the same totals from every source.
+U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes its release gate.
 
 ## Done
 
-Nothing yet.
+| Job | Branch | State |
+| --- | --- | --- |
+| D-1 | `duet/D-1` | Merged |
+| D-2 | `duet/D-2` | Merged, with my corrections in `b71fe3d4` |
+| D-3 | `duet/D-3` | Not used: the lead's version also found a defect in the shift report |
+| RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | Changes requested on the pull requests |
+| W5-R1 | `duet/W5-R1` | Paint report approved. GPT 6.3 Astra is correcting the cut-text check |
+| U-1 | `duet/U-1` | Design received, in review |
