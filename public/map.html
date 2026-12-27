@@ -5,23 +5,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-OQRAT35o3Oh5f6bM6IvCawaFKY/xtskWZGpVz4fvhoc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aVn0F8SlW7exIcLTgt0kr2KSPbopA1DrTpTyNzzjvkQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-7a16c793fbc7.css">
-
+<link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-shared.mjs">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl-worker.mjs">
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preload" href="/vendor/mapbox-gl-rtl-text.js" as="fetch" crossorigin>
 <style>
-  /* Subset for labelled routes only. */
   @font-face { font-family: "Wind Sans"; font-weight: 600; font-display: swap; src: url("/vendor/wind-sans-v1/WindSans-SemiBold.woff2") format("woff2"); }
   :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
   html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E6EAF1; touch-action: none; overscroll-behavior: contain; user-select: none; }
   #map canvas { cursor: grab; }
   #map canvas:active { cursor: grabbing; }
-  /* Align the pin with the camera padding. */
   #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 52px; height: 52px;
     margin: -50px 0 0 -26px; pointer-events: none; transform-origin: 50% 50px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
   #pin[hidden], #pin-base[hidden] { display: none; }
@@ -32,7 +29,6 @@
   #pin-base:has(+ #pin.lift) { transform: scale(.7); opacity: .55; box-shadow: 0 0 3px rgba(0,0,0,.4); }
   html.pin-snap #pin { transition: transform .16s ease-out; }
   html.pin-snap #pin-base { transition-property: transform, opacity; }
-  /* The page's own controls share one rail, above the sheet and opposite the credits. */
   #rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px); display: flex; flex-direction: column; border-radius: 14px; background: #fff;
     box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 3px 10px rgba(13,23,48,.16); }
   #recenter { width: 48px; height: 48px; border-radius: 14px; border: 0; background: transparent; display: none; align-items: center; justify-content: center; padding: 0; }
@@ -43,7 +39,6 @@
   #map.rail-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
   #map.placing-pin .maplibregl-ctrl-bottom-right { top: calc(var(--inset-top) + 8px); bottom: auto; }
   .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
-  /* Undo MapLibre's transform so credits clear native controls. */
   #map .maplibregl-ctrl-attrib.maplibregl-compact { transform: none; margin: 0; padding: 0; width: 44px; height: 44px; background: transparent; }
   #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 16px;
     background-color: rgba(255,255,255,.86); background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
@@ -55,13 +50,11 @@
     background: #fff; color: #0D1730; border-radius: 12px; box-shadow: 0 3px 10px rgba(13,23,48,.16);
     font: 600 13px/1.7 system-ui, sans-serif; text-align: center;
   }
-  /* The pin rises above the centre of the usable map. Keep the scrollable credits below its tip. */
   #map.placing-pin { --credits-gutters: 144px; }
   #map.placing-pin .maplibregl-ctrl-attrib-inner {
     top: calc((100% + var(--inset-top) - var(--inset-bottom)) / 2 + 8px);
     max-height: max(44px, calc((100% - var(--inset-top) - var(--inset-bottom)) / 2 - 16px));
   }
-  /* Both pin pickers move the tool strip to the left on short landscape screens in either language. */
   @media (max-height: 519px) and (orientation: landscape) {
     #map.placing-pin.rail-right .maplibregl-ctrl-bottom-right { left: auto; right: var(--inset-right); }
   }
@@ -73,15 +66,12 @@
     }
   }
   #map .maplibregl-ctrl-attrib-inner a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; color: inherit; text-decoration: underline; }
-  /* Keep credits opposite Road status. */
   #map.driver-controls-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
   #map.driver-controls-right .maplibregl-ctrl-bottom-right .maplibregl-ctrl { float: left; margin: 0; }
   #map.credits-hidden .maplibregl-ctrl-attrib { display: none; }
   .night #map .maplibregl-ctrl-attrib-inner { background: #141C33; color: #EEF2FC; }
-  .stop { position: relative; }
   .stop-label { position: absolute; bottom: 27px; left: 50%; transform: translateX(calc(-50% + var(--nudge, 0px))); box-sizing: border-box; max-width: var(--stop-chip-width, 220px); display: flex; align-items: center; gap: 8px; white-space: nowrap;
     background: #fff; color: #0D1730; font: 600 13px/1.7 "Wind Sans", system-ui, sans-serif; padding: 4px 10px; border-radius: 10px; box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 2px 8px rgba(13,23,48,.18); pointer-events: none; }
-  /* The southern stop carries its name underneath, so neither name lies on the road between them. */
   .stop.below .stop-label { bottom: auto; top: 27px; }
   .stop.end .stop-label { bottom: 55px; }
   .stop.end.below .stop-label { bottom: auto; top: 18px; }
@@ -151,7 +141,6 @@ if (config.still) document.documentElement.classList.add('still');
 const FOLLOW_ZOOM = 15;
 const validPoint = p => !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
 const validLine = line => Array.isArray(line) && line.length >= 2 && line.every(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) ? line : null;
-
 // Same helpers as src/map-math.ts (tests/map.test.mjs checks this copy against them).
 const rad = d => d * Math.PI / 180;
 const MERCATOR_LATITUDE_LIMIT = 85.05112878;
@@ -170,7 +159,6 @@ function overviewFrame(previous, key, driver, stop) {
   const dy = origin.latitude - stop.latitude;
   const x = (driver.longitude - stop.longitude) * scale;
   const y = driver.latitude - stop.latitude;
-  // Both renderers fitted these bounds, including the minimum width of a north-south route.
   const [[west, south], [east, north]] = fitBounds([origin, stop]);
   const inside = driver.longitude >= west && driver.longitude <= east && driver.latitude >= south && driver.latitude <= north;
   const muchCloser = Math.hypot(dx, dy) > 0.001 && Math.hypot(x, y) < Math.hypot(dx, dy) / 2;
@@ -232,7 +220,6 @@ function onRoad(p, line, metres = 40) {
   return best <= metres ? { latitude, longitude } : { latitude: p.latitude, longitude: p.longitude };
 }
 // End of helpers.
-
 let failed = false;
 const fail = () => { if (!failed) { failed = true; send({ type: 'failed' }); } };
 const readyTimeout = Number.isSafeInteger(config.readyMs) && config.readyMs >= 5000 && config.readyMs <= 30000 ? config.readyMs : 20000;
@@ -241,7 +228,6 @@ let ml;
 try { ml = await import('/vendor/maplibre-6.12.0/maplibre-gl.mjs'); }
 catch { clearTimeout(timer); fail(); await new Promise(() => {}); }
 ml.setRTLTextPlugin('/vendor/mapbox-gl-rtl-text.js', true).catch(() => undefined);
-
 const state = { mode: config.mode ?? 'route', pinKind: config.pinKind === 'pickup' ? 'pickup' : 'dropoff', pickup: config.pickup ?? null, dropoff: config.dropoff ?? null, center: config.center ?? null,
   driver: config.driver ?? null, road: null, approach: null, closed: [], focus: undefined, user: config.user ?? null,
   insets: { top: 0, bottom: 0, ...config.insets }, labels: null, eta: null, tilt: !!config.tilt, tiltHidden: !!config.tiltHidden, aerial: !!config.aerial };
@@ -265,8 +251,6 @@ const sizeStopLabels = () => {
 };
 const fitPadding = () => {
   const side = sidePadding(hasStopLabel()), above = labelTop(), below = above ? 24 : 0;
-  // Reserve the chips and sheet first. On short maps spend the optional margin
-  // on the route itself (two 80px stop areas), keeping at least 16px of breathing room.
   const room = mapEl.clientHeight - state.insets.top - state.insets.bottom - above - below;
   const vertical = above && room > 0 ? Math.min(padding, Math.max(16, (room - 160) / 2)) : padding;
   return { top: state.insets.top + vertical + above, bottom: state.insets.bottom + vertical + below,
@@ -300,7 +284,6 @@ const map = new ml.Map({
   pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   fadeDuration: 150,
 });
-// No colour fade: the provider's light style would show for a moment under the dark app before restyle's colours arrive.
 map.setStyle(STYLE_URL, { transformStyle: (_, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
 map.on('styleimagemissing', event => {
   if (map.hasImage(event.id)) return;
@@ -337,8 +320,6 @@ window.windState = state;
 let webglLost = false;
 map.on('webglcontextlost', () => { webglLost = true; fail(); });
 let mapLoaded = false, baseTileLoaded = false, announcedReady = false;
-// Test-host signal: this view finished a render with its tile requests settled. A successful
-// but featureless vector tile is valid; this is not proof of pixels or physical presentation.
 let tileFrame = null;
 window.windTileFailed = false;
 Object.defineProperty(window, 'windBaseTile', { get() {
@@ -349,8 +330,6 @@ Object.defineProperty(window, 'windBaseTile', { get() {
 } });
 const nextTiles = () => { tileFrame = null; window.windTileFailed = false; newView = true; };
 map.on('movestart', nextTiles);
-// Each intermediate cached camera pose needs a new draw. Unlike a new generation,
-// a further move must not clear an unresolved tile failure or restart its retry.
 map.on('move', () => { tileFrame = null; });
 map.on('resize', nextTiles);
 map.on('sourcedataloading', e => { if (e.source?.type === 'vector' && e.coord) tileFrame = null; });
@@ -367,7 +346,6 @@ map.on('idle', () => {
   else if (!retryTimer) retryWait = 2000; // every tile drew
   newView = false;
 });
-// MapLibre never asks again for a tile that failed: on a weak connection its square stays blank. Ask until it draws.
 const lost = new Map();
 let retryTimer = 0, retryWait = 2000, newView = false;
 const tileKey = (s, c) => `${s || 'openmaptiles'}:${c.z}/${c.x}/${c.y}`;
@@ -431,7 +409,6 @@ map.on('moveend', () => {
 });
 const afterPress = () => requestAnimationFrame(() => { if (padLater && !held()) { padLater = false; settlePad(); } });
 for (const type of ['touchend', 'touchcancel', 'mouseup', 'pointerup', 'pointercancel']) document.addEventListener(type, afterPress, true);
-
 const pinEl = document.getElementById('pin'), pinBase = document.getElementById('pin-base');
 let ready = false, moved = false, pinDragged = false, marker, arrow, shown, frame, at, turned, haloAt = 0, userMarker, drawnMode = '', drawnScene;
 window.wind = update => {
@@ -489,14 +466,11 @@ const fade = () => {
   if (!ready || free()) return;
   if (map.getLayer('accuracy')) map.setPaintProperty('accuracy', 'circle-opacity', state.stale ? 0.05 : 0.12);
   const approach = map.getSource('approach');
-  // draw() clears a removed approach. Re-sending empty GeoJSON on every
-  // inset change invalidates cached tiles while the new viewport is painting.
   if (approach && state.approach) {
     const safe = validLine(state.approach);
     approach.setData(state.stale || !safe ? empty : { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: safe } });
   }
 };
-
 function stopMarker(color, square) {
   const el = document.createElement('div');
   el.className = square ? 'stop end' : 'stop';
@@ -512,8 +486,6 @@ function noEntry() {
   el.style.cssText = 'width:22px;height:22px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))';
   return el;
 }
-// Rendered vehicles (scripts/art): 36 headings in a 6 x 6 sheet, frame k = k x 10 degrees clockwise from the top of the map. The map
-// never turns, so a frame is a heading. Until the sheet is here, or if it never comes, the drawn marker turns instead.
 const SHEETS = { car: 'car', van: 'van', truck: 'truck', motorcycle: 'scooter' };
 const headingFrame = degrees => ((Math.round(degrees / 10) % 36) + 36) % 36;
 function faceDriver(el, degrees) {
@@ -560,7 +532,6 @@ function drawPin() {
     : `<svg viewBox="0 0 26 26" aria-hidden="true"><path fill="${M.ring}" stroke="${M.markFill}" stroke-width="1.3" d="M13 1.2c-5 0-9 3.9-9 8.7 0 6.3 9 15 9 15s9-8.7 9-15c0-4.8-4-8.7-9-8.7z"/><circle cx="13" cy="9.9" r="3.4" fill="${M.markFill}"/></svg>`;
 }
 drawPin();
-
 const stylePaint = new Map(), hiddenAtNight = new Map();
 const OWN_LAYERS = new Set(['road', 'road-casing', 'approach', 'approach-casing', 'accuracy', 'user-accuracy', 'cars', 'stop-guard', 'wind-aerial']);
 let buildingLayers = [], labelsDone = false;
@@ -581,7 +552,6 @@ function restyle() {
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', labelField(config.language));
     if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
-    // Municipal lines, park outlines and road-number shields are noise on a map read in a glance.
     if (type === 'fill-extrusion' || id.includes('shield') || id === 'boundary_3' || id === 'park_outline' || id === 'natural_earth') { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
     if (type === 'background') paint(id, 'background-color', M.land);
     else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
@@ -660,7 +630,6 @@ function drawTilt() {
   tilt.setAttribute('aria-pressed', String(threeD));
 }
 tilt.onclick = () => { threeD = !threeD; applyThreeD(); };
-
 let aerialActive = false, aerialBroken = false, aerialLoaded = false, aerialErrors = 0;
 const aerialSaved = new Map();
 function styleAerialOverlays() {
@@ -727,7 +696,6 @@ window.windAerialError = () => {
   }
 };
 window.windApplyAerial = applyAerial;
-
 let startMarker, endMarker;
 const landmarkWidths = new ResizeObserver(entries => {
   for (const { target, contentRect } of entries) target.classList.toggle('too-short', contentRect.width < 40 && target.scrollWidth > target.clientWidth);
@@ -766,7 +734,6 @@ function drawStops() {
   }
   layLabels();
 }
-// Names sit outside the road between the stops (north above, south below) and slide sideways to stay whole on the screen.
 function layLabels() {
   const other = state.driver && state.focus ? state.driver : null;
   const rows = [];
@@ -776,7 +743,6 @@ function layLabels() {
     if (label.hidden || typeof map.project !== 'function' || !label.style?.setProperty) continue;
     const { x, y } = map.project([point.longitude, point.latitude]), half = label.offsetWidth / 2;
     const height = label.offsetHeight, end = stop === endMarker;
-    // Offsets from the centre of the 22px marker to the label edge (see .stop-label).
     const aboveTop = y - (end ? 44 : 16) - height, belowTop = y + (end ? 7 : 16);
     const fits = top => top >= state.insets.top + 4 && top + height <= mapEl.clientHeight - state.insets.bottom - 4;
     const options = [];
@@ -784,12 +750,9 @@ function layLabels() {
     for (const under of [prefersBelow, !prefersBelow]) {
       const top = under ? belowTop : aboveTop;
       if (!fits(top) || !half || !height) continue;
-      // A name level with the page's own buttons starts beside them, never under them.
       const railBottom = mapEl.clientHeight - state.insets.bottom - 12, railTop = railBottom - (rail?.offsetHeight || 0);
       const beside = railTop < railBottom && top + height > railTop && top < railBottom ? 60 : 0;
       const low = (state.insets.left ?? 0) + 8 + half + (config.language === 'ar' ? beside : 0), high = mapEl.clientWidth - (state.insets.right ?? 0) - 8 - half - (config.language === 'ar' ? 0 : beside);
-      // No usable slot beside the rail, or an off-strip marker: do not accept
-      // an unclamped label that would overlap controls or the native sheet.
       if (low > high || x < (state.insets.left ?? 0) - 20 || x > mapEl.clientWidth - (state.insets.right ?? 0) + 20) continue;
       const nudge = Math.max(low - x, Math.min(high - x, Math.round(Math.max(low, Math.min(high, x)) - x)));
       options.push({ under, nudge, top, bottom: top + height, left: x + nudge - half, right: x + nudge + half });
@@ -797,8 +760,6 @@ function layLabels() {
     rows.push({ stop, el, label, options, chosen: options[0] });
   }
   if (rows.length === 2 && rows.every(row => row.chosen)) {
-    // Nearby stops may require the same side, especially with large type. Try both sides
-    // of each before hiding a name; when only one fits, preserve the live ETA.
     const [first, second] = state.eta && !(state.driver && state.focus === 'pickup') ? [rows[1], rows[0]] : rows;
     const clear = (a, b) => a.right + 4 <= b.left || b.right + 4 <= a.left || a.bottom + 4 <= b.top || b.bottom + 4 <= a.top;
     second.chosen = undefined;
@@ -843,7 +804,6 @@ function applyMode() {
   }
   if (typeof window !== 'undefined') window.windApplyAerial?.();
 }
-
 map.once('style.load', () => {
   ready = true;
   send({ type: 'drawing' });
@@ -914,9 +874,6 @@ map.once('style.load', () => {
     } else refit(0);
   });
   map.resize();
-  // The host can paint the new viewport before the iframe's ResizeObserver.
-  // Refit with the new canvas dimensions and draw cached tiles in this turn.
-  // Only the render listener above can acknowledge a settled frame.
   window.addEventListener('resize', () => {
     if (failed || webglLost || free() || state.driver || moved || !mapEl.clientWidth || !mapEl.clientHeight) return;
     const canvas = map.getCanvas();
@@ -928,7 +885,6 @@ map.once('style.load', () => {
   if (pinning()) { const p = map.getCenter(); send({ type: 'center', latitude: p.lat, longitude: p.lng }); }
   draw(); drawUser(); fade();
 });
-
 const HEBREW = /[֐-׿]/;
 const placeName = p => p && [config.language === 'ar' ? p['name:ar'] : p['name:en'], p['name:en'], p['name:ar'], p['name:latin'], p.name]
   .find(n => typeof n === 'string' && n.trim() && !HEBREW.test(n));
@@ -954,8 +910,6 @@ const followOffset = () => {
   const { left = 0, right = 0, top, bottom } = state.insets;
   const x = (left - right) / 2, y = (top - bottom) / 2;
   if (!state.journey || !journeyFocus || !state.follow) return [x, y - 40];
-  // The line has already been trimmed to the live fix. Walk a short distance
-  // along it rather than chasing a noisy compass or aiming through a bend.
   const line = state.approach, [lng, lat] = line[0];
   const kx = 111320 * Math.cos(rad(lat)), ky = 110540;
   let east = 0, north = 0, remaining = 80;
@@ -967,8 +921,6 @@ const followOffset = () => {
     east += dx * fraction; north += dy * fraction;
     remaining -= length;
   }
-  // Keep the car inside the uncovered part of the map even in landscape.
-  // The lead shrinks naturally at the stop. MapLibre's y axis points south.
   const lead = Math.max(0, Math.min(76, (mapEl.clientWidth - left - right) * 0.18, (mapEl.clientHeight - top - bottom) * 0.18));
   return [x - east * lead / 80, y + north * lead / 80];
 };
@@ -994,8 +946,6 @@ function updateJourney(active) {
       hiddenPois.clear();
     }
   }
-  // Keep the current leg, street names, checkpoint warnings and both pins.
-  // Restore the whole route while exploring or waiting for a fresh fix.
   const roadOpacity = active ? 0 : state.driver ? 0.35 : 1;
   if (roadOpacity !== drawnRoadOpacity) {
     drawnRoadOpacity = roadOpacity;
@@ -1044,8 +994,6 @@ function draw(paddingChanged = false) {
   if (!state.driver && !moved && (paddingChanged || frameChanged())) {
     const instant = still();
     refit(instant ? 0 : 800);
-    // A sheet measurement can change the camera again after the viewport resize.
-    // Paint that final, non-animated pose now, subject to the same tile checks.
     if (paddingChanged && instant && !failed && !webglLost && !window.windBaseTile) map.redraw();
   }
 }

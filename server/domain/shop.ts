@@ -1072,17 +1072,17 @@ export function registerShop(route: Register, deps: ShopDeps) {
     // What the customer last asked for, their own edits before the shop accepted included, not what the shop later changed.
     const placed = JSON.parse((await db.one("SELECT body FROM shop_snapshots WHERE order_id = ? AND reason IN ('placement','edit') ORDER BY id DESC LIMIT 1", r.id))!.body).lines as ShopLine[];
     const catalogue = await catalogueFor(Number(m!.id), placed.flatMap(l => l.itemId == null ? [] : [l.itemId]));
-    const items: MerchantItem[] = [], lines: (LineInput & { byWeight: boolean })[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null; chooseAr?: string; chooseEn?: string }[] = [];
+    const items: MerchantItem[] = [], lines: (LineInput & { byWeight: boolean })[] = [], changes: { itemId: number; nameAr: string; nameEn: string; kind: 'price' | 'unavailable'; fromAgorot: number; toAgorot: number | null; chooseAr?: string; chooseEn?: string; chooseFresh?: true }[] = [];
     for (const l of placed) {
       if (l.itemId == null) continue;
       const item = catalogue.get(l.itemId);
       // The old quantity has no meaning under a different selling unit or variant configuration. Let the customer add the new form deliberately.
       const parsedGroups = item ? parseVariantGroupsStrict(item.variant_groups) : { ok: true as const, groups: [] };
+      // Historical snapshots carry the display label, not modifier lineage. A literal separator also belongs
+      // to ordinary item names: preserve an exact label, but never guess a plain unit after an ambiguous rename.
       const hadVariant = !!item && (
-        (l.nameAr.includes(' · ') && !String(item.name_ar).includes(' · '))
-        || (l.nameEn.includes(' · ') && !String(item.name_en).includes(' · '))
-        || l.nameAr.startsWith(`${item.name_ar} · `)
-        || l.nameEn.startsWith(`${item.name_en} · `)
+        (l.nameAr !== String(item.name_ar) && l.nameAr.includes(' · '))
+        || (l.nameEn !== String(item.name_en) && l.nameEn.includes(' · '))
       );
       const variantChanged = !parsedGroups.ok || hadVariant || (parsedGroups.groups.length > 0 && (
         parsedGroups.groups.some(g => g.required)
@@ -1091,9 +1091,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
         || l.nameEn.includes(' · ')
       ));
       if (!item || !item.available || !!item.by_weight !== l.byWeight || variantChanged) {
-        changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null,
-          // Still sold, only with choices to make again: current apps say so instead of "not available now".
-          ...(item?.available && !!item.by_weight === l.byWeight && parsedGroups.ok && parsedGroups.groups[0] && { chooseAr: parsedGroups.groups[0].nameAr, chooseEn: parsedGroups.groups[0].nameEn }) });
+        // A live item with changed choices or selling unit needs deliberate selection of its current form.
+        // Preserve the group label for existing clients; when no matching group exists, use the item label.
+        const choice = item && item.available && parsedGroups.ok
+          ? (!!item.by_weight === l.byWeight && parsedGroups.groups[0]
+            ? { chooseAr: parsedGroups.groups[0].nameAr, chooseEn: parsedGroups.groups[0].nameEn }
+            : { chooseFresh: true as const, chooseAr: item.name_ar, chooseEn: item.name_en })
+          : {};
+        changes.push({ itemId: l.itemId, nameAr: l.nameAr, nameEn: l.nameEn, kind: 'unavailable', fromAgorot: l.unitAgorot, toAgorot: null, ...choice });
         continue;
       }
       if (Number(item.price_agorot) !== l.unitAgorot) changes.push({ itemId: l.itemId, nameAr: item.name_ar, nameEn: item.name_en, kind: 'price', fromAgorot: l.unitAgorot, toAgorot: Number(item.price_agorot) });

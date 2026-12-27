@@ -254,3 +254,123 @@ try {
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }
+
+// This source-order check does not invoke the real-user runner or any device/host.
+const realUser = readFileSync(new URL('../scripts/check-phone-real-user.mjs', import.meta.url), 'utf8');
+const localRun = realUser.slice(realUser.indexOf("if (process.argv.includes('--serve-fixtures'))"));
+const ordered = (...needles) => { let at = -1; for (const needle of needles) { const next = localRun.indexOf(needle, at + 1); assert.ok(next > at, `Missing or misordered preflight: ${needle}`); at = next; } };
+ordered("writePhoneReceipt(latest, { status: 'incomplete'", 'candidateRevision(root)', 'const tunnel = spawn(', 'verifyFixtureStart(seed', 'phone()', "adb(['reverse'");
+assert.match(realUser, /verifyWebExport\(webDir, revision, base\)/, 'reused exports must be verified, not assumed current');
+assert.match(realUser, /recordWebExport\(webDir, revision, base\)/, 'fresh export must produce a revision/digest receipt');
+const remoteEnd = realUser.slice(realUser.indexOf('process.stdin.resume();'), realUser.indexOf("if (process.argv.includes('--serve-fixtures'))"));
+let endAt = -1;
+for (const needle of ['await shutdown()', 'candidateRevision(root, revision)', 'verifyWebExport(webDir, revision, base)', 'WIND_FIXTURES_DONE']) {
+  const next = remoteEnd.indexOf(needle, endAt + 1);
+  assert.ok(next > endAt, 'Missing or misordered final fixture evidence: ' + needle);
+  endAt = next;
+}
+assert.match(localRun, /PHONE_REAL_USER_QA_START/);
+assert.match(localRun, /finishPhoneReceipt\(latest, \{/);
+
+const { candidateRevision, recordWebExport, verifyWebExport, verifyWebEvidence, verifyFixtureStart, collectFixtureProof, finishPhoneReceipt, writePhoneReceipt } = await import('../scripts/phone-test-server.mjs');
+const proofDir = mkdtempSync(join(tmpdir(), 'wind-web-proof-'));
+try {
+  const revision = 'a'.repeat(40), base = 'http://localhost:4194';
+  const readGit = (_cmd, args) => args[0] === 'rev-parse' ? `${revision}\n` : '';
+  assert.equal(candidateRevision(proofDir, revision, readGit), revision);
+  assert.throws(() => candidateRevision(proofDir, 'b'.repeat(40), readGit), /revision/);
+  assert.throws(() => candidateRevision(proofDir, revision, (_cmd, args) => args[0] === 'rev-parse' ? revision : ' M src/file.ts\n'), /clean/);
+  const { mkdirSync } = await import('node:fs');
+  const web = join(proofDir, 'web'); mkdirSync(web); mkdirSync(join(web, 'assets'));
+  writeFileSync(join(web, 'index.html'), '<title>fictional export</title>');
+  writeFileSync(join(web, 'assets', 'script.js'), 'const fictional = 1;');
+  assert.throws(() => verifyWebExport(web, revision, base), /receipt/);
+  const saved = recordWebExport(web, revision, base);
+  assert.match(saved.sha256, /^[a-f0-9]{64}$/); assert.deepEqual(verifyWebExport(web, revision, base), saved);
+  assert.deepEqual(verifyWebEvidence(saved, revision, base), saved);
+  assert.throws(() => verifyWebExport(web, 'b'.repeat(40), base), /revision/);
+  assert.throws(() => verifyWebExport(web, revision, 'http://localhost:4195'), /base/);
+  writeFileSync(join(web, 'assets', 'script.js'), 'const fictional = 2;');
+  assert.throws(() => verifyWebExport(web, revision, base), /digest/);
+  writeFileSync(join(web, 'assets', 'script.js'), 'const fictional = 1;');
+  assert.deepEqual(verifyWebExport(web, revision, base), saved);
+  const latest = join(proofDir, 'result.json');
+  writePhoneReceipt(latest, { status: 'passed', revision });
+  writePhoneReceipt(latest, { status: 'incomplete', passed: false });
+  assert.deepEqual(JSON.parse(readFileSync(latest, 'utf8')), { status: 'incomplete', passed: false });
+  console.log('Phone web proof: revision, complete export bytes, reuse and incomplete receipt checks passed.');
+  // Ordinary invocation lifecycle, entirely local and mocked. Same run/revision,
+  // final real export recheck and required owned cleanup before a completed receipt.
+  const runId = '11111111-1111-4111-8111-111111111111';
+  const fixtureRunId = '22222222-2222-4222-8222-222222222222';
+  const start = { fixtureRunId, webEvidence: saved };
+  const initial = verifyFixtureStart(start, revision, base);
+  async function* frames(...values) { for (const line of values) yield line; }
+  const proof = collectFixtureProof(frames('ordinary diagnostic', 'WIND_FIXTURES ' + JSON.stringify(start),
+    'ordinary diagnostic', 'WIND_FIXTURES_DONE ' + JSON.stringify(start)));
+  assert.deepEqual(await proof.ready, start);
+  const complete = { exit: { code: 0, signal: null, failed: false }, proof: await proof.finished };
+  assert.deepEqual(complete.proof, { ok: true, final: start });
+  const missing = collectFixtureProof(frames('WIND_FIXTURES ' + JSON.stringify(start)));
+  assert.deepEqual(await missing.ready, start);
+  assert.deepEqual(await missing.finished, { ok: false, final: null });
+  const noStart = collectFixtureProof(frames('ordinary startup ended'));
+  assert.equal(await noStart.ready, null);
+  assert.equal((await noStart.finished).ok, false);
+
+  const incomplete = { status: 'incomplete', passed: false, runId };
+  const summary = { status: 'passed', passed: true, totalStages: 1 };
+  const current = () => JSON.parse(readFileSync(latest, 'utf8'));
+  const reset = () => writePhoneReceipt(latest, incomplete);
+  const assertIncomplete = () => assert.deepEqual(current(), incomplete);
+  let steps = [];
+  const config = (overrides = {}) => ({
+    runId, summary, initial,
+    cleanup: [() => { assertIncomplete(); steps.push('cleanup-a'); }, async () => { assertIncomplete(); steps.push('cleanup-b'); }],
+    completion: async () => { assertIncomplete(); steps.push('fixture-complete'); return complete; },
+    checkRevision: () => { assertIncomplete(); steps.push('revision'); },
+    ...overrides,
+  });
+  reset();
+  const finished = await finishPhoneReceipt(latest, config());
+  assert.deepEqual(steps, ['cleanup-a', 'cleanup-b', 'fixture-complete', 'revision']);
+  assert.deepEqual(current(), finished);
+  assert.deepEqual(finished, { ...summary, ...initial, runId });
+
+  reset(); steps = [];
+  await assert.rejects(finishPhoneReceipt(latest, config({ cleanup: [
+    () => { steps.push('failed-cleanup'); throw new Error('ordinary cleanup failed'); },
+    () => { assertIncomplete(); steps.push('remaining-cleanup'); },
+  ] })), /ordinary cleanup failed/);
+  assert.deepEqual(steps, ['failed-cleanup', 'remaining-cleanup', 'fixture-complete']);
+  assertIncomplete();
+
+  reset();
+  await assert.rejects(finishPhoneReceipt(latest, config({ completion: async () => ({ ...complete, exit: { code: 1, signal: null } }) })), /exit cleanly/);
+  assertIncomplete();
+  await assert.rejects(finishPhoneReceipt(latest, config({ completion: async () => ({ ...complete, proof: { ok: false, final: null } }) })), /final fixture proof/);
+  assertIncomplete();
+
+  // A legitimate new export made during a run is not the initial artifact.
+  writeFileSync(join(web, 'assets', 'script.js'), 'const fictional = 3;');
+  recordWebExport(web, revision, base);
+  const changed = { fixtureRunId, webEvidence: verifyWebExport(web, revision, base) };
+  assert.notEqual(changed.webEvidence.sha256, saved.sha256);
+  await assert.rejects(finishPhoneReceipt(latest, config({ completion: async () => ({ ...complete, proof: { ok: true, final: changed } }) })), /digest changed/);
+  assertIncomplete();
+  writeFileSync(join(web, 'assets', 'script.js'), 'const fictional = 1;');
+  assert.deepEqual(recordWebExport(web, revision, base), saved);
+
+  // An ordinary restart produces a new fixture run; it cannot complete the old one.
+  const restarted = { fixtureRunId: '33333333-3333-4333-8333-333333333333', webEvidence: saved };
+  await assert.rejects(finishPhoneReceipt(latest, config({ completion: async () => ({ ...complete, proof: { ok: true, final: restarted } }) })), /run changed/);
+  assertIncomplete();
+  await assert.rejects(finishPhoneReceipt(latest, config({ checkRevision: () => { throw new Error('candidate revision changed'); } })), /revision changed/);
+  assertIncomplete();
+  assert.equal(await finishPhoneReceipt(latest, config({ summary: null, initial: null })), null);
+  assertIncomplete();
+  const failedSummary = { status: 'failed', passed: false, totalStages: 1 };
+  assert.deepEqual(await finishPhoneReceipt(latest, config({ summary: failedSummary })), { ...failedSummary, ...initial, runId });
+  console.log('Phone final proof: matching invocation, final digest and revision, required cleanup, clean fixture exit, missing/restarted/failed setup and failed checks passed.');
+
+} finally { rmSync(proofDir, { recursive: true, force: true }); }

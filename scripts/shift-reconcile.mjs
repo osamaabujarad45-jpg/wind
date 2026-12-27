@@ -79,6 +79,24 @@ ord AS (
   WHERE o.driver_id IS NOT NULL AND o.status IN ('completed','returned')
   GROUP BY o.driver_id
 ),
+-- The office takes back a payout with an entry that has no source of its own (cash-ops.ts). It is still drawer cash, so it is booked
+-- where the payout was, as the ledger does; the reversal of a typed charge stays a manual adjustment.
+payout_reversals AS (
+  SELECT reversal.id
+  FROM security_events event
+  JOIN cash_entries reversal ON reversal.id = CASE WHEN json_valid(event.detail) THEN json_extract(event.detail, '$.reversalId') END
+  JOIN cash_entries original ON original.id = CASE WHEN json_valid(event.detail) THEN json_extract(event.detail, '$.entryId') END
+    AND original.driver_id = reversal.driver_id
+    AND original.kind = 'adjustment'
+    AND original.source = 'payout'
+    AND original.amount_cents = -reversal.amount_cents -- it undoes this payout exactly
+  WHERE event.action = 'CASH_REVERSED' AND reversal.kind = 'adjustment' AND reversal.source IS NULL AND reversal.order_id IS NULL
+),
+cash_moves AS (
+  SELECT driver_id, kind, amount_cents, status, created_at, decided_at,
+    CASE WHEN source IS NULL AND id IN (SELECT id FROM payout_reversals) THEN 'payout' ELSE source END AS source
+  FROM cash_entries
+),
 cash AS (
   SELECT
     driver_id,
@@ -92,7 +110,7 @@ cash AS (
     COALESCE(SUM(CASE WHEN kind='remittance' AND status='disputed' AND COALESCE(decided_at, created_at) >= :T0 AND COALESCE(decided_at, created_at) < :T1 THEN amount_cents ELSE 0 END), 0) AS shift_rem_disputed,
     COALESCE(SUM(CASE WHEN kind='adjustment' AND created_at < :T1 THEN amount_cents ELSE 0 END), 0) AS close_adj,
     COALESCE(SUM(CASE WHEN kind='remittance' AND status='confirmed' AND COALESCE(decided_at, created_at) < :T1 THEN amount_cents ELSE 0 END), 0) AS close_rem
-  FROM cash_entries
+  FROM cash_moves
   GROUP BY driver_id
 ),
 open_sender_cash AS (

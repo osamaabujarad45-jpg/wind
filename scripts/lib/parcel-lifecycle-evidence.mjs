@@ -77,7 +77,13 @@ export function parcelLifecycleTrace(base) {
           return await route.abort('connectionreset');
         }
       }
-      if (cancel) row.orderId = Number(cancel[1]);
+      if (cancel) {
+        row.orderId = Number(cancel[1]);
+        if (row.phase !== 'cancel') {
+          row.disposition = 'unexpected-cancel';
+          return await route.abort('blockedbyclient');
+        }
+      }
       if (receipt) {
         row.commandId = decodeURIComponent(receipt[1]);
         if (row.phase === 'committed-submit') {
@@ -132,6 +138,7 @@ export function parcelLifecycleTrace(base) {
   function healthy() {
     assert.equal(outside.length, 0, 'Parcel fixture attempted to use a non-loopback API');
     assert.ok(!entries.some(row => row.disposition === 'route-error'), 'A parcel fixture route failed');
+    assert.ok(!entries.some(row => row.disposition === 'unexpected-cancel'), 'Parcel fixture attempted an unexpected cancellation');
   }
   function verifyCommitted(orderId, storedWire) {
     healthy();

@@ -108,7 +108,10 @@ export default function Receipt() {
       .replace(/[\u200e\u200f\u2066-\u2069]/g, ''); // direction marks are for the screen, not the shared text
     if (Platform.OS === 'web') {
       const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { share?: (d: { title?: string; text: string }) => Promise<void> } : undefined;
-      try { if (nav?.share) { await nav.share({ title: `${c.brand} · ${c.receipt}`, text }); return; } } catch { /* dismissed or unsupported */ }
+      if (typeof nav?.share === 'function') {
+        try { await nav.share({ title: `${c.brand} · ${c.receipt}`, text }); return; }
+        catch (e) { if ((e as { name?: string } | null)?.name === 'AbortError') return; /* dismissed; any other failure falls back to copy or print */ }
+      }
       try { if (nav?.clipboard?.writeText) { await nav.clipboard.writeText(text); haptic.success(); return; } } catch { /* fallback to print */ }
       try { if (typeof window !== 'undefined' && typeof window.print === 'function') window.print(); } catch { /* unsupported */ }
       return;

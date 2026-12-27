@@ -50,10 +50,10 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
+  Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy, useViewportHeight,
 } from '../../ui';
 import { DoneArt } from '../../art-scene';
-import { layers, motion, radius, sheet, space } from '../../theme';
+import { face, layers, motion, radius, sheet, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -196,7 +196,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
-  const { height: windowHeight, width } = useWindowDimensions();
+  const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
@@ -664,6 +664,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
   const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
+  const tightSearch = compactSearch && viewportHeight < 440;
   // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
   const unanswered = finding && (order.dispatch ? order.dispatch.state === 'exhausted' : searchUnanswered(order, now));
   const waitLabel = isCustomer && searchMinutes >= 1 && !unanswered && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
@@ -1184,7 +1185,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
-      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
+      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
@@ -1201,10 +1202,10 @@ function OrderDetail({ me }: { me: Me | null }) {
       <Txt variant="h2" numberOfLines={2} style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(booked) })}</Txt>
     </Row>}
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
-    {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek ? 4 : 8, paddingBottom: offersAtPeek ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
+    {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek || tightSearch ? 4 : 8, paddingBottom: offersAtPeek || tightSearch ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
-        {isCustomer && <Radar color={palette.forest} size={offersAtPeek || compactSearch ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
-        <Txt variant={compactSearch ? 'label' : 'h2'} header style={{ flex: 1 }}>{c.findingTitle}</Txt>
+        {tightSearch ? <Ionicons name="hourglass-outline" size={iconSize.sm} color={palette.forest} /> : isCustomer && <Radar color={palette.forest} size={offersAtPeek || compactSearch ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
+        <Txt variant={tightSearch ? 'caption' : compactSearch ? 'label' : 'h2'} header style={tightSearch ? { flex: 1, color: palette.ink, fontFamily: face.semibold } : { flex: 1 }}>{c.findingTitle}</Txt>
         {!compactSearch && waitLabel}
       </Row>
       {/* Keep a growing minute count from wrapping the title below the closed sheet's edge. */}
@@ -1283,7 +1284,7 @@ function OrderDetail({ me }: { me: Me | null }) {
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
       </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' && !reassignedHigherOffer ? <BoundedFooter>
-        <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
+        <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} size={tightSearch ? 'sm' : 'md'} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
           onPress={openCancelSheet} />
       </BoundedFooter> : undefined}>
       {body}

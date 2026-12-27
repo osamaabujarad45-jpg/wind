@@ -215,7 +215,7 @@ assert.ok(JSON.stringify(many).length < 1000, 'small enough for the encrypted st
 const merchant = source('src/app/merchant/index.tsx');
 assert.match(merchant, /cacheMerchantOrders\(actorId, merchantId, orders\)/);
 assert.match(merchant, /savedMerchantOrders\(actorId, merchantId\)/);
-assert.match(merchant, /saved\.actorId === actorId && saved\.merchantId === merchantId/, 'offline snapshot never renders across an actor or merchant identity switch');
+assert.match(merchant, /saved\?\.sessionRev === sessionRev &&\s+saved\.snapshot\.actorId === actorId && saved\.snapshot\.merchantId === merchantId/, 'offline snapshot never renders across an actor or merchant identity switch');
 assert.match(merchant, /me\?\.user\?\.id/, 'optional user chain handles partial session state');
 assert.match(merchant, /<LightFilter[\s\S]*?merchantFilters\.map/);
 assert.match(merchant, /filterOrders\(ordered, filter\)/);
