@@ -893,3 +893,15 @@ Base `1f71325a`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the rem
 - **CI.** `6df08be5` was pushed without a run of the whole suite, and two tests that described the old merchant screen failed. Both are updated. The whole suite now runs before each push.
 - **Results.** `check-a11y.mjs` **272 of 272** views with 0 findings (16 misses before). `test:real-user-ui` **256/256** with 0 findings. `test:scenarios` **39** passes, exit 0. Customer location gate, lint, app and server typechecks and the design check pass. Labelled cold Arabic route: **329,818 B** of 330,000 B; browse session: 312,538 B. The unit suite passed 317 of 320 files in the sandbox copy; `rea-harness` and `azure-infra` passed after filling gaps in that copy, and `audit-gate` cannot run there because its `node_modules` is a link, so CI decides it.
 - **Review.** Gemini 4 Neon asked for one change, which was made. A second Neon review on another account returned **APPROVED**.
+
+### Wave 3 slice: cash report, expired offers and installed apps · 27 December 2026
+
+Base `65dd6702`, code head `b71fe3d4`. PR #382 remains **HOLD**. Checks ran on Node 24.12.0 in the remote Docker sandbox.
+
+- **Shift cash report.** `scripts/shift-reconcile.mjs` counts a reversed cash payout once and reports a reversal only when driver, amount and event match. A seeded 216-order day covers it (`tests/shift-reconcile-day.test.mjs`).
+- **Expired offer (D-1, Claude Duet).** An offer that has expired no longer keeps a search quiet for other captains (`server/domain/open-search.ts`).
+- **Installed apps (D-2, Claude Duet).** `tests/installed-clients.test.mjs` replays 24 actions each from the published 1.1.19 and 1.1.20 sources against today's server. The fixtures regenerate byte for byte from the release commits.
+- **Results.** The unit suite passed 321 of 322 files. `audit-gate` cannot run in the sandbox copy, because its `node_modules` is a link, so CI decides it. Lint, app and server typechecks and the design check pass. The D-1 offer cases also pass on PostgreSQL 18. No browser gate ran for this slice: it changes no screen.
+- **Review.** Cash report and D-1: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon. D-2: **APPROVED** by Neon.
+- **CI.** All checks on `65dd6702` passed, including `audit-gate`.
+- **Still open in W5-R1.** The new 711 px cut-text check can pass without measuring any label, so it is not merged and its result does not count. GPT 6.3 Astra is correcting it.
