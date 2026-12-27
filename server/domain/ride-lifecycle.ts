@@ -18,11 +18,13 @@ export const RIDE_ARRIVAL_RADIUS_METERS = 300;
 export const RIDE_ARRIVAL_FIX_MAX_AGE_MS = 120_000;
 /** A fix vaguer than this cannot show that the captain is at the pickup (the pickup-pay evidence uses the same limit). */
 export const RIDE_ARRIVAL_FIX_MAX_ACCURACY_METERS = 200;
-/** Operational grace after a valid arrival; no waiting fee is attached (WP11). */
+/** Operational grace after a valid arrival, or after the booked time if that is later; no waiting fee is attached (WP11). */
 export const RIDE_GRACE_MS = 5 * 60_000;
 /** RIDE-06/A11Y-08: the rider can ask once, during the grace, for 2 more minutes. */
 export const RIDE_GRACE_EXTENSION_MS = 2 * 60_000;
-const graceEnd = (row: Row) => Number(row.arrived_at) + RIDE_GRACE_MS + (row.grace_extended_at == null ? 0 : RIDE_GRACE_EXTENSION_MS);
+/** A ride booked ahead is not late before its time: a captain who comes early waits from the booked time. */
+const graceEnd = (row: Row, order: Row) => Math.max(Number(row.arrived_at), Number(order.scheduled_for ?? 0))
+  + RIDE_GRACE_MS + (row.grace_extended_at == null ? 0 : RIDE_GRACE_EXTENSION_MS);
 
 export const boardingEnabled = (env: NodeJS.ProcessEnv = process.env) =>
   eligibilityDefaults.futureBoardingChallengeActivated || (env.NODE_ENV === 'test' && env.WIND_BOARDING_TEST_ONLY === '1');
@@ -179,7 +181,7 @@ export class RideLifecycle {
       && viewer.role === 'customer' && viewer.id === Number(order.customer_id)
       && ['assigned', 'at_pickup'].includes(String(order.status));
     const extensible = await this.graceExtensionAvailable();
-    return { arrivedAt, graceUntil: arrivedAt == null ? null : graceEnd(row),
+    return { arrivedAt, graceUntil: arrivedAt == null ? null : graceEnd(row, order),
       ...(extensible ? { graceExtended: row.grace_extended_at != null } : {}),
       arrivalSource: row.arrival_source ?? null, boardingRequired: !!Number(row.boarding_required),
       boardingLocked: failures >= eligibilityDefaults.newBoardingChallengeAttempts,
@@ -290,7 +292,7 @@ export class RideLifecycle {
     if (Number(ride.assignment_epoch) !== Number(order.assignment_epoch) || Number(ride.driver_id) !== user.id || ride.arrived_at == null)
       this.fail(409, 'arrival_required');
     const now = Date.now();
-    if (now < graceEnd(ride)) this.fail(409, 'ride_grace_active');
+    if (now < graceEnd(ride, order)) this.fail(409, 'ride_grace_active');
     await this.db.run("UPDATE orders SET status='cancelled', commission=NULL, updated_at=? WHERE id=?", now, orderId);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_NO_SHOW',?,?)",
       user.id, orderId, JSON.stringify({ reason: body.reason, assignmentEpoch: body.expectedAssignmentEpoch }), now);
@@ -314,7 +316,7 @@ export class RideLifecycle {
     if (ride.grace_extended_at != null) return { ok: true, orderId, ride: await this.summary(orderId, viewer, order) };
     if (!['assigned', 'at_pickup'].includes(String(order.status)) || order.driver_id == null) this.fail(409, 'ride_grace_not_running');
     const now = Date.now();
-    if (now >= graceEnd(ride)) this.fail(409, 'ride_grace_not_running');
+    if (now >= graceEnd(ride, order)) this.fail(409, 'ride_grace_not_running');
     await this.db.run('UPDATE ride_lifecycle SET grace_extended_at=?,updated_at=? WHERE order_id=? AND grace_extended_at IS NULL', now, now, orderId);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_GRACE_EXTENDED',?,?)",
       user.id, orderId, JSON.stringify({ extensionMs: RIDE_GRACE_EXTENSION_MS, assignmentEpoch: Number(order.assignment_epoch) }), now);
