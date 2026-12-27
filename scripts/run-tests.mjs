@@ -20,6 +20,7 @@ const suites = [
   "web-preload.test.mjs",
   "confirmation-layout.test.mjs",
   "remake-geometry.test.mjs",
+  "run-report.test.mjs",
   "parcel-acceptance.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",

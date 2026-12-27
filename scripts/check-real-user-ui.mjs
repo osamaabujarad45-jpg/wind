@@ -16,6 +16,7 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
+import { startRunReport } from './lib/run-report.mjs';
 import { measureRemakeFrame, remakeFrameReport, remakeResizeSummary, remakeTransitionReport } from './lib/remake-geometry.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -26,6 +27,7 @@ const webBase = `http://127.0.0.1:${webPort}`;
 const webDir = join(root, '.expo/real-user-qa-web');
 const outDir = join(root, '.expo/real-user-qa');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
+const runReport = startRunReport(outDir, root);
 
 // Hermetic local SQLite database — never touches production or caller databases.
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-real-user-qa-')), 'qa.sqlite');
@@ -801,7 +803,7 @@ try {
     runtimeErrors,
     reports: allReports,
   };
-  writeFileSync(join(outDir, 'report.json'), JSON.stringify(summary, null, 2));
+  runReport.save(summary);
   finished = true;
   console.log('REAL_USER_QA_SUMMARY:', JSON.stringify({
     totalStages: summary.totalStages,
@@ -830,8 +832,8 @@ try {
   console.log(`PASS real-user UI QA gate: ${summary.totalStages} stages verified with 0 overlaps, 0 obstructions, 0 crushed maps, 0 errors`);
 } catch (error) {
   // A run that stops early keeps what it measured. A finished report is written above and stays as it is.
-  try { if (!finished) writeFileSync(join(outDir, 'report.json'), JSON.stringify({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
-    remakeResize: remakeResizeSummary(allReports.filter(r => r.remakePaints).map(r => r.remakePaints), 2 * 2), behavioralFailures, runtimeErrors, reports: allReports }, null, 2));
+  try { if (!finished) runReport.save({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
+    remakeResize: remakeResizeSummary(allReports.filter(r => r.remakePaints).map(r => r.remakePaints), 2 * 2), behavioralFailures, runtimeErrors, reports: allReports });
   } catch (unsaved) { console.error('Partial report not saved:', unsaved.message); } // a full disk must not hide the real failure
   throw error;
 } finally {
