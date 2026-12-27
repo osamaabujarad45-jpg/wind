@@ -88,7 +88,7 @@ CREATE INDEX seat_holds_trip ON seat_holds(trip_id, expires_at);
 
 - **PostgreSQL also needs** `orders_requested_check` widened. Today it allows `requested` only for a shop order. New rule: `status <> 'requested' OR (driver_id IS NULL AND (service = 'shop' OR (service = 'ride' AND shared = 1)))`.
 - **Not taken from the blueprint in `tasks/plan.md`:** `corridors` and `corridor_stops` (the existing `SHARED_RIDE_CORRIDORS` pair list is enough for one meeting point), `seats_held` and `seats_booked` (K4), `version` (the row lock and K7 cover it), `recurring_trip_rules`, `co_rider_pref`, `checkpoint_delay_windows` (belongs to W6-06).
-- **Server migration tool:** `trips` and `trip_bookings` are ordinary tables that a SQLite to PostgreSQL move carries. `seat_holds` lasts minutes. Carrying it along is harmless, so no exception is needed.
+- **Server migration tool:** `trips` and `trip_bookings` are ordinary tables that a SQLite to PostgreSQL move carries. All three tables cross in a database import, so `server/migrate.ts` names them as optional in an older snapshot and brings trips in before their seats and holds.
 
 ### What the order row holds
 
@@ -223,7 +223,7 @@ All routes exist only while the feature is on. Errors are codes, as elsewhere.
 | --- | --- | --- |
 | `GET /api/trips?from&to&seats&after&before` | Signed in | Up to 50 trips that can be booked and have the seats, soonest first. The times are optional, two days apart at most |
 | `GET /api/trips/:id` | Signed in | One trip. Its captain also gets its bookings |
-| `GET /api/driver/trips` | Captain | Own live trips |
+| `GET /api/trips/mine` | Captain | Own live trips |
 | `POST /api/trips` | Captain | `requestId`, towns, points, notes, times, seats, `seatPriceAgorot` |
 | `POST /api/trips/:id/hold` | Rider | `seats` → `expiresAt` |
 | `POST /api/trips/:id/book` | Rider | `requestId`, `seats`, `seatPriceAgorot`, `departFrom`, `contact`, optional `pickupContact` and `riderConsent` → the order |
@@ -239,7 +239,7 @@ All routes exist only while the feature is on. Errors are codes, as elsewhere.
 - Publishing is found again by `(captain_id, request_id)`.
 - Every other command states the wanted result (seats, time or state). Sent twice, it finds that result and answers the same.
 
-**Errors new to the app:** `seats_unavailable` (exists on the server, no app text yet), `trip_changed`, `trip_closed` (also the answer for a pair block, so it never says who asked), `trip_overlap`, `own_trip`, `too_many_trips`, `too_early_to_confirm`, `cannot_add_seats`, `trips_unavailable`. The `_unavailable` ending already reads "not available in this stage" in published apps, so W6-03 must give `seats_unavailable` its own words.
+**Errors new to the app:** `trip_changed`, `trip_closed` (also the answer for a pair block, so it never says who asked), `trip_overlap`, `own_trip`, `too_many_trips`, `too_early_to_confirm`, `cannot_add_seats`, `measured_vehicle`. Published apps show their general "Something went wrong" text for a code they do not know. `seats_unavailable` already has its own words in both languages.
 
 ## 9. Timers
 
@@ -401,4 +401,4 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 - **Legal permission** to sell seats in private cars (G-RIDE). Software can't answer it.
 - **How many captains will publish.** With few trips the list is often empty, so the screen must fall back to today's shared ride at once.
 - **The 60, 20 and 3 minutes** are judgement, not measurement. They are three constants in one place.
-- **PostgreSQL's measured captains** (`WP05`, off in production) check a measured certificate per order. U-2 refuses to publish for them, with `trips_unavailable`.
+- **PostgreSQL's measured captains** (`WP05`, off in production) check a measured certificate per order. U-2 refuses to publish for them, with `measured_vehicle`.
