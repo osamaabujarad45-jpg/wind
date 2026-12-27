@@ -905,3 +905,13 @@ Base `65dd6702`, code head `b71fe3d4`. PR #382 remains **HOLD**. Checks ran on N
 - **Review.** Cash report and D-1: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon. D-2: **APPROVED** by Neon.
 - **CI.** All checks on `65dd6702` passed, including `audit-gate`.
 - **Still open in W5-R1.** The new 711 px cut-text check can pass without measuring any label, so it is not merged and its result does not count. GPT 6.3 Astra is correcting it.
+
+### Wave 3 slice: honest road reports and arrival minutes · 27 December 2026
+
+Base `304d9266` (all CI checks passed), code head `b360f732`. PR #382 remains **HOLD**.
+
+- **Road status.** A road between towns with no fresh report from every checkpoint on it reads "No recent reports", not "Open". A silent checkpoint takes nothing from a confirmed closure. The response keeps its shape for 1.1.19 and 1.1.20. Written by GPT 6.3 Astra.
+- **Arrival minutes.** `GET /api/route` could return minutes with no ETA when a cached route expired within the same request, and apps read those as current. It now routes again once, and answers `route_unavailable` rather than bare minutes. A first version sent `minutes: null`; it was dropped because the published apps would show "0-2 min".
+- **Results.** The unit suite gives the same result as the slice above: every file passes except `audit-gate`, which CI decides. Lint, app and server typechecks and the design check pass. The Roads screen passes the accessibility gate in both languages, Day and Night, with and without reports, and both screenshots were read.
+- **Review.** Gemini 4 Neon asked for changes, which were made. A second Neon review on another account returned **APPROVED**.
+- **Open.** A checkpoint is linked to a road when it lists either end town, so one closure near Ramallah marks every Ramallah road closed. This is older than Wind 5. GPT 6.3 Astra is fixing it.
