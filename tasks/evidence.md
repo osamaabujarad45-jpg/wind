@@ -948,3 +948,12 @@ Base `2f45c50a`, code head `4592ba8e`. PR #382 remains **HOLD**.
 - **Results.** The unit suite passed 322 of 323 files at `4592ba8e`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The offer cases pass on SQLite and PostgreSQL 18. Lint, app and server typechecks and the design check pass. The full screen gate was not repeated, because no screen changed.
 - **Review.** Cash limit and delivery fee: **APPROVED** by Ember 1.1 and Gemini 4 Neon on two routes. Screen check report: **APPROVED** by Ember 1.1.
 - **Not proved.** Nothing in this slice ran on a phone.
+- **Web build behind a screen result (found by Dot).** `--no-build` could reuse an older web build. The check now reuses one only when the app's files, build settings, API address and the built files all match the build's receipt; otherwise it rebuilds. At `b4fbb6d6` the full screen gate refused a build without a receipt, rebuilt it and passed: **258 of 258** stages, **32 of 32** paints, 0 errors. A second start on the same files reused that build. **APPROVED** by Ember 1.1 after three requested changes. The unit suite passed 322 of 323 files at that commit (`audit-gate` is decided by CI).
+
+### OPPO walk of the 1.1.21 test app, in progress · 27 December 2026
+
+Debug-signed customer test app from `bbcd32b2`, APK SHA-256 `04afadbf28fdd069ca0cfa7f7b3b8bc5b2cd818c7183042dd7602e31df4bf37d`, on the OPPO CPH2127 (Android 12, Arabic) against an isolated test server. The published 1.1.20 on the phone was not touched. This is not the release-signed app.
+
+- **Works:** update from 1.1.18 with the sign-in kept, home, map tiles, destination list, pin, price, booking a ride, the road line, the cancel step, roads, orders, account, and reopening an active ride after a forced stop.
+- **Found:** a one-pixel strip of map shows on both sides of the bottom sheet, and a town can read "0.0 km" away. Not fixed yet.
+- **Not tested yet:** captain and admin apps, a ride with both phones' roles, sending, shop, background location, lost connection, TalkBack, and 200% text on the phone (the OPPO refuses that setting over the cable).

@@ -1,6 +1,6 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `c356a312`.
+Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `bbcd32b2`.
 
 **Next: U-2.** D-1, D-2, W5-R1 and G-1 are merged into the branch. Thank you.
 
@@ -18,8 +18,7 @@ Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `c356a312`.
 | Owner | Files |
 | --- | --- |
 | Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*` |
-| GPT 6.3 Astra (lead's workers) | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Use 69 or later for U-2 |
-| Dot | `offersFor` and the captain cash cap in `server/main.ts`, `tests/offers.test.mjs`, `tests/open-search.test.mjs` |
+| Lead's workers | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Use 69 or later for U-2 |
 
 Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, so those files are free again. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
 
@@ -46,6 +45,13 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 1. **U-2** The server part of shared seats, switched off by default (W6-02), from your design in #390 with every review point there. Use PostgreSQL migration 69. The frozen lists you named may grow (`server/domain/runtime-readiness.ts`, `server/migrate.ts`, `docs/implementation/contracts/`, and the tests that name the newest migration or expect a row in every table); no existing entry or assertion changes.
 
+   **State of `duet/U-2` at `1022ca59`:** reviewed against the 14 points in #390. It still follows the first design, so it stays off and unmerged. Work from the current branch in this order:
+   1. **Missing:** a trip's bookings checked as one stable set under the agreed lock order, with bounded retry (C1); a read-only check that no seat booking is waiting before an older server may run (C7); the expected end of current work before new work is accepted (A1); an edit that carries the seats and time it was based on, so a late one cannot overwrite a newer one (A2).
+   2. **Partly done:** C2 to C6, C8, and A3 to A6. For C4, a single rider's release needs the same schedule rule as a whole-trip withdrawal. For C6, reserve commission on the remaining seats and keep the saved rate of accepted orders.
+   3. **Settle and test:** after a withdrawal and a new captain, the newly agreed fare counts. The earlier trip's price stays history.
+
+   Push part 1 on its own first. Each point needs a test that fails without it.
+
 U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes its release gate.
 
 ## Done
@@ -56,6 +62,6 @@ U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes 
 | D-2 | `duet/D-2` | Merged, with my corrections in `b71fe3d4` |
 | D-3 | `duet/D-3` | Not used: the lead's version also found a defect in the shift report |
 | G-1 | `duet/G-1` (#391) | Merged |
-| RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | Finished on `lead/storage-drills`; Dot is reviewing its safety |
+| RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | On `lead/storage-drills`; safety and evidence fixes in progress after Dot's review |
 | W5-R1 | `duet/W5-R1` | Merged, with a stricter cut-text check |
 | U-1 | `duet/U-1` | Design received, in review |
