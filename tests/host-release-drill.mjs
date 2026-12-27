@@ -2,20 +2,21 @@
 // Caddy and a 700 MB /data disk, and a stand-in for Azure's token and blob addresses on a private internal Docker network (with
 // 169.254.169.254 redirected only inside the drill's own container). It backs up, restores, installs a newer build, goes back to
 // the older one, and meets damage, a wrong digest, a full disk, a stopped installer and an abrupt restart (container kill).
-// tests/israel-scripts.test.mjs covers more failure paths with stubs; this shows the parts working together.
+// Because systemd + loop /data need a privileged container, run ONLY on a dedicated disposable Linux Docker host—never on a
+// production or untrusted shared host. tests/israel-scripts.test.mjs covers more failure paths with stubs.
 //
-// Needs: Linux with root, Docker, `openssl`, `tar`, `ldd`, a standalone Node 24 binary (no non-base shared libraries), network
-// access on the first build (to pull ubuntu:24.04 and apt packages; later runs reuse the cached image), and two different release
-// packages from infra/vm-israel/build-release.sh (any public-looking WIND_API_HOST; nothing calls it). Not part of `npm test`.
+// Needs: dedicated disposable Linux host with root, Docker, `openssl`, `tar`, `ldd`, a standalone Node 24 binary (no non-base
+// shared libraries), network access on the first build (to pull ubuntu:24.04 and apt packages; later runs reuse the cached image),
+// and two different release packages from infra/vm-israel/build-release.sh. Not part of `npm test`.
 //   sudo node --disable-warning=ExperimentalWarning tests/host-release-drill.mjs --old=<old.tar.gz> --new=<new.tar.gz> [--keep]
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startApiProcess } from './support/api-process.mjs';
+import { createDrillOwner } from './support/drill-owner.mjs';
 import { assertOneOutcomeEach, journey, onFile, seedPeople } from './support/durable-journey.mjs';
 
 const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -58,8 +59,9 @@ function assertSelfContainedNode(binary) {
 }
 assertSelfContainedNode(nodeBin);
 
-const id = `wind-drill-host-${process.pid}-${randomBytes(3).toString('hex')}`;
-const host = id, azure = `${id}-azure`, network = `${id}-net`;
+const owner = createDrillOwner({ kind: 'host-release' });
+const removeSignals = owner.installSignalHandlers({ discoverDocker: true });
+const hostName = owner.runId, azureName = `${owner.runId}-azure`, networkName = `${owner.runId}-net`;
 const dockerfile = `FROM ubuntu:24.04
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates iproute2 iptables psmisc gnupg xz-utils unattended-upgrades apt-transport-https debian-keyring debian-archive-keyring caddy openssl
 STOPSIGNAL SIGRTMIN+3
@@ -69,10 +71,6 @@ const image = `wind-host-drill:${createHash('sha256').update(dockerfile).digest(
 const account = 'windhostdrill', infra = fileURLToPath(new URL('../infra/vm-israel/', import.meta.url));
 const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 64e6, ...options });
 const docker = (...args) => run('docker', args).trim();
-/** Runs a script on the host as root; answers { code, out } and never throws. */
-const attempt = script => { const r = spawnSync('docker', ['exec', '-i', host, 'bash', '-c', script], { encoding: 'utf8', timeout: 240_000 }); return { code: r.status, out: `${r.stdout}${r.stderr}` }; };
-const on = script => { const { code, out } = attempt(script); assert.equal(code, 0, `${script.slice(0, 200)}\n${out.slice(-3000)}`); return out.trim(); };
-const wait = async (what, check, seconds = 60) => { for (let i = 0; i < seconds * 4; i++) { if (check()) return; await new Promise(done => setTimeout(done, 250)); } throw new Error(`timed out: ${what}\n${attempt('systemctl --no-pager status wind-api caddy wind-drill-imds; cat /etc/wind-ingress-hold; journalctl -u wind-api -n 30 --no-pager').out}`); };
 const pass = text => console.log(`PASS ${text}`);
 const isPrivateIpv4 = ip => {
   const parts = ip.split('.').map(Number);
@@ -80,40 +78,34 @@ const isPrivateIpv4 = ip => {
     && (parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168));
 };
 
-let work, share, blobs, api, cleaned = false, createdNetwork = false;
-const createdContainers = [];
-function cleanup(fromSignal = false) {
-  if (cleaned) return;
-  cleaned = true;
-  if (api?.child && api.child.exitCode === null && api.child.signalCode === null) {
-    try { api.child.kill('SIGKILL'); } catch { /* already gone */ }
-  }
-  if (!fromSignal && keep) {
-    console.log(`kept: ${createdContainers.join(', ') || host}${createdNetwork ? ` (network ${network})` : ''}, ${work}`);
-    return;
-  }
-  for (const name of [...createdContainers].reverse()) spawnSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' });
-  if (createdNetwork) spawnSync('docker', ['network', 'rm', network], { stdio: 'ignore' });
-  if (work) rmSync(work, { recursive: true, force: true });
-}
-for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
-  process.on(signal, () => {
-    cleanup(true);
-    process.exit(exitCode);
-  });
-}
+let work, share, blobs, hostContainer, azureContainer, networkRecord;
+/** Runs a script on the host as root; answers { code, out } and never throws. */
+const attempt = script => {
+  owner.verifyContainer(hostContainer);
+  const r = spawnSync('docker', ['exec', '-i', hostContainer.id, 'bash', '-c', script], { encoding: 'utf8', timeout: 240_000 });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+};
+const on = script => { const { code, out } = attempt(script); assert.equal(code, 0, `${script.slice(0, 200)}\n${out.slice(-3000)}`); return out.trim(); };
+const wait = async (what, check, seconds = 60) => { for (let i = 0; i < seconds * 4; i++) { if (check()) return; await new Promise(done => setTimeout(done, 250)); } throw new Error(`timed out: ${what}\n${attempt('systemctl --no-pager status wind-api caddy wind-drill-imds; cat /etc/wind-ingress-hold; journalctl -u wind-api -n 30 --no-pager').out}`); };
 
-// Every row of every business table, not only counts: columns both releases have, in order.
+// Full 64-hex SHA-256 digests of every core SQLite business and money table present in both releases (common columns in order).
+// PostgreSQL double-entry ledger_* tables do not exist in SQLite and are verified in tests/postgres-cut-drill.mjs.
+const comparedTables = [
+  'users', 'orders', 'order_commands', 'order_actions', 'order_disputes',
+  'cash_entries', 'quotes', 'merchants', 'merchant_media', 'shop_orders', 'shop_ledger', 'security_events',
+];
 const report = `
 const { DatabaseSync } = require('node:sqlite'), { createHash } = require('node:crypto');
 const db = new DatabaseSync(process.env.DB, { readOnly: true });
-const out = { integrity: db.prepare('PRAGMA integrity_check').get().integrity_check, foreignKeys: db.prepare('PRAGMA foreign_key_check').all().length, rows: {}, digest: {} };
-for (const table of ['users', 'orders', 'order_commands', 'order_actions', 'cash_entries', 'merchants', 'merchant_media']) {
+const existing = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name));
+const tables = ${JSON.stringify(comparedTables)}.filter(name => existing.has(name));
+const out = { integrity: db.prepare('PRAGMA integrity_check').get().integrity_check, foreignKeys: db.prepare('PRAGMA foreign_key_check').all().length, tables, rows: {}, digest: {} };
+for (const table of tables) {
   const rows = db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all();
   out.rows[table] = rows.length;
   const known = JSON.parse(process.env.COLUMNS || '{}')[table];
   (out.columns ??= {})[table] = rows.length ? Object.keys(rows[0]).sort() : [];
-  out.digest[table] = createHash('sha256').update(JSON.stringify(rows.map(row => (known ?? out.columns[table]).map(key => row[key])))).digest('hex').slice(0, 16);
+  out.digest[table] = createHash('sha256').update(JSON.stringify(rows.map(row => (known ?? out.columns[table]).map(key => row[key])))).digest('hex');
 }
 const sum = sql => Number(db.prepare(sql).get().n ?? 0);
 out.money = { collected: sum('SELECT SUM(collected_cents) n FROM orders'), prices: sum('SELECT SUM(price) n FROM orders'), commission: sum('SELECT SUM(commission) n FROM orders'),
@@ -124,7 +116,7 @@ const read = (path = '/data/wind.db') => {
   const value = JSON.parse(on(`sudo -u wind env DB='${path}' COLUMNS='${JSON.stringify(columns ?? {})}' /opt/node/bin/node --disable-warning=ExperimentalWarning /share/report.cjs`));
   assert.equal(value.integrity, 'ok'); assert.equal(value.foreignKeys, 0);
   columns ??= value.columns;
-  return { rows: value.rows, money: value.money, digest: value.digest };
+  return { tables: value.tables, rows: value.rows, money: value.money, digest: value.digest };
 };
 const live = () => ({ release: on('readlink /opt/windapi'), pid: on('systemctl show -p MainPID --value wind-api'), inode: on('stat -c %i /data/wind.db'), data: read() });
 const open = () => attempt('systemctl is-active -q caddy && [ ! -e /etc/wind-ingress-hold ] && curl -fsS -m 3 http://127.0.0.1:4000/api/ready').code === 0;
@@ -137,16 +129,16 @@ const merchantColumns = Object.entries({ owner_user_id: 'owner', name: 'Syntheti
 /** A lived-in database: two finished and paid parcels for each of seven captains, a third at a different step for each, and a shop with two photos. */
 async function history() {
   const path = join(share, 'wind.db');
-  api = await startApiProcess({ DB_PATH: path });
+  const api = owner.trackApi(await startApiProcess({ DB_PATH: path }));
   try {
     const { admin, pairs } = await onFile(path, database => seedPeople(database, 7));
     const journeys = pairs.map(pair => journey({ base: () => api.base, admin, ...pair }));
     for (const [i, one] of journeys.entries()) for (let n = 0; n < 14 + i; n++) assert.equal((await one.send()).status, 200);
     await onFile(path, async database => {
       await assertOneOutcomeEach(database, journeys);
-      const now = Date.now(), owner = pairs[0].customer.id;
+      const now = Date.now(), ownerUser = pairs[0].customer.id;
       mkdirSync(join(share, 'media'));
-      const merchant = (await database.run(`INSERT INTO merchants (${merchantColumns.map(([name]) => name).join(',')}) VALUES (${merchantColumns.map(() => '?').join(',')})`, ...merchantColumns.map(([, value]) => value === 'owner' ? owner : value))).lastInsertRowid;
+      const merchant = (await database.run(`INSERT INTO merchants (${merchantColumns.map(([name]) => name).join(',')}) VALUES (${merchantColumns.map(() => '?').join(',')})`, ...merchantColumns.map(([, value]) => value === 'owner' ? ownerUser : value))).lastInsertRowid;
       for (let i = 0; i < 2; i++) {
         const bytes = randomBytes(40_000), name = createHash('sha256').update(bytes).digest('hex');
         writeFileSync(join(share, 'media', `${name}.jpg`), bytes);
@@ -154,13 +146,13 @@ async function history() {
       }
     });
   } finally {
-    await api.stop().catch(() => {});
-    api = undefined;
+    try { await api.stop(); } finally { owner.untrackApi(api); }
   }
 }
 
+let runError = null;
 try {
-  work = mkdtempSync(join(tmpdir(), 'wind-host-'));
+  work = owner.createWorkDir('wind-host-');
   share = join(work, 'share');
   blobs = join(work, 'blobs');
   mkdirSync(share); mkdirSync(blobs);
@@ -186,13 +178,11 @@ try {
       if (existsSync('/work/refuse') || req.method !== 'PUT' || !name || req.headers.authorization !== 'Bearer drill' || existsSync('/work/blobs/' + name) || bytes.length !== Number(req.headers['content-length'])) return res.writeHead(409).end();
       writeFileSync('/work/blobs/' + name, bytes); res.writeHead(201).end(); }).listen(443);`);
   // Private internal Docker network (never 169.254.169.0/24 on the host bridge). Redirect 169.254.169.254 only inside `host`.
-  createdNetwork = true;
-  run('docker', ['network', 'create', '--internal', network]);
-  createdContainers.push(azure);
-  docker('run', '-d', '--name', azure, '--network', network, '-v', `${work}:/work`, '-v', `${nodeBin}:/usr/local/bin/node:ro`, image, 'node', '/work/azure.mjs');
-  const azureIp = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', azure);
-  assert.ok(isPrivateIpv4(azureIp), `expected a private RFC1918 subnet for ${network}, got ${azureIp}`);
-  assert.equal(docker('inspect', '-f', '{{.State.Running}}', azure), 'true', 'azure stand-in failed to start');
+  networkRecord = owner.createNetwork(networkName, ['--internal']);
+  azureContainer = owner.createContainer(azureName, ['--network', networkRecord.id, '-v', `${work}:/work`, '-v', `${nodeBin}:/usr/local/bin/node:ro`, image, 'node', '/work/azure.mjs']);
+  const azureIp = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', azureContainer.id);
+  assert.ok(isPrivateIpv4(azureIp), `expected a private RFC1918 subnet for ${networkName}, got ${azureIp}`);
+  assert.equal(docker('inspect', '-f', '{{.State.Running}}', azureContainer.id), 'true', 'azure stand-in failed to start');
   writeFileSync(join(share, 'wind-drill-imds.sh'), `#!/bin/bash
 set -euo pipefail
 target=${azureIp}
@@ -217,12 +207,12 @@ ExecStart=/usr/local/sbin/wind-drill-imds.sh
 [Install]
 WantedBy=multi-user.target
 `);
-  createdContainers.push(host);
-  docker('run', '-d', '--name', host, '--privileged', '--cgroupns=private', '--network', network,
+  hostContainer = owner.createContainer(hostName, [
+    '--privileged', '--cgroupns=private', '--network', networkRecord.id,
     '--add-host', `${account}.blob.core.windows.net:${azureIp}`,
-    '--tmpfs', '/run', '-v', `${share}:/share`, '-v', `${nodeBin}:/usr/local/lib/wind-drill-node:ro`, image);
+    '--tmpfs', '/run', '-v', `${share}:/share`, '-v', `${nodeBin}:/usr/local/lib/wind-drill-node:ro`, image,
+  ]);
   await wait('systemd', () => ['running', 'degraded'].includes(attempt('systemctl is-system-running').out.trim()));
-  // provision.sh as it is, apart from its downloads: this network has no way out. Packages and Caddy are already in the image.
   on(`cp /share/drill-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates >/dev/null 2>&1
     install -m 755 -o root -g root /share/wind-drill-imds.sh /usr/local/sbin/wind-drill-imds.sh
     install -m 644 -o root -g root /share/wind-drill-imds.service /etc/systemd/system/wind-drill-imds.service
@@ -241,7 +231,7 @@ WantedBy=multi-user.target
   await wait('the older release', open);
   const start = live();
   assert.ok(start.data.money.handedOver > 0 && start.data.rows.orders >= 14, JSON.stringify(start.data));
-  pass(`installed the older release on ${start.data.rows.orders} orders, ${start.data.rows.cash_entries} cash entries and 2 photos: ${JSON.stringify(start.data.money)}`);
+  pass(`installed the older release on ${start.data.rows.orders} orders, ${start.data.rows.cash_entries} cash entries and 2 photos (full SHA-256 digests over ${start.data.tables.length} SQLite tables: ${start.data.tables.join(', ')}): ${JSON.stringify(start.data.money)}`);
 
   // --- backup ---
   const saved = backup();
@@ -255,7 +245,7 @@ WantedBy=multi-user.target
   const names = run('tar', ['-tf', join(blobs, photos)]).trim().split('\n').sort();
   assert.deepEqual(names, readdirSync(join(share, 'media')).sort());
   for (const name of names) assert.equal(createHash('sha256').update(run('tar', ['-xOf', join(blobs, photos), name], { encoding: 'buffer' })).digest('hex'), name.slice(0, 64));
-  pass(`backup reached the off-host store with the same digest, rows and money; both photos match their names`);
+  pass('backup reached the off-host store with identical full SHA-256 table digests, rows and money; both photos match their names');
 
   // --- refusals that must leave the working copy alone ---
   const untouched = (what, before) => { assert.deepEqual(live(), before, `${what} changed the working copy`); assert.ok(open(), `${what} left the service closed`); };
@@ -264,14 +254,13 @@ WantedBy=multi-user.target
   assert.notEqual(answer.code, 0); untouched('a wrong digest', before);
   on(`head -c 100000 /srv/restore/good.db > /srv/restore/short.db; printf 'not a database' > /srv/restore/text.db; chmod 644 /srv/restore/*.db`);
   for (const file of ['short.db', 'text.db', 'absent.db']) { answer = attempt(`bash /opt/windapi/restore.sh /srv/restore/${file} --open`); assert.notEqual(answer.code, 0, `${file}: ${answer.out}`); untouched(file, before); }
-  // Damage in the middle of a page the checks can see: the header of a table's b-tree page.
   on(`/opt/node/bin/node --disable-warning=ExperimentalWarning -e "
     const { DatabaseSync } = require('node:sqlite'), fs = require('node:fs'); const db = new DatabaseSync('/srv/restore/good.db', { readOnly: true });
     const page = db.prepare(\\"SELECT rootpage FROM sqlite_schema WHERE name = 'cash_entries'\\").get().rootpage, size = db.prepare('PRAGMA page_size').get().page_size; db.close();
     fs.copyFileSync('/srv/restore/good.db', '/srv/restore/flipped.db'); const fd = fs.openSync('/srv/restore/flipped.db', 'r+'); fs.writeSync(fd, Buffer.alloc(64, 7), 0, 64, (page - 1) * size); fs.closeSync(fd);"`);
   answer = attempt('bash /opt/windapi/restore.sh /srv/restore/flipped.db --open');
   assert.notEqual(answer.code, 0, answer.out); untouched('a damaged backup', before);
-  pass('a wrong package digest and a truncated, foreign, missing or damaged backup are refused; release, process, database file and rows unchanged');
+  pass('a wrong package digest and a truncated, foreign, missing or damaged backup are refused; release, process, database file and compared tables unchanged');
 
   writeFileSync(join(work, 'refuse'), '');
   const marker = on('stat -c %Y.%i /data/backups/last-ok');
@@ -303,7 +292,7 @@ WantedBy=multi-user.target
   await wait('the restored service', open);
   assert.deepEqual(read(), start.data, 'the restored data differs from the backup');
   assert.equal(Number(on(`sudo -u wind /opt/node/bin/node --disable-warning=ExperimentalWarning -e "console.log(new (require('node:sqlite').DatabaseSync)('/data/wind.db', { readOnly: true }).prepare('SELECT COUNT(*) n FROM sessions').get().n)"`)), 0, 'sessions came back with the backup');
-  pass('restore brought back every row and agora of the backup after the live data was spoiled, signed everyone out and reopened');
+  pass('restore brought back every compared SQLite table and agora of the backup after the live data was spoiled, signed everyone out and reopened');
 
   // --- newer build and back ---
   const older = on('readlink /opt/windapi');
@@ -314,11 +303,10 @@ WantedBy=multi-user.target
   answer = install('old'); assert.equal(answer.code, 0, answer.out.slice(-3000)); await wait('the older release again', open);
   assert.deepEqual(read(), start.data, 'going back changed the data');
   assert.equal(on(`cd ${older} && find . -type f | sort | xargs -d '\\n' sha256sum | sha256sum`), on("cd $(readlink /opt/windapi) && find . -type f | sort | xargs -d '\\n' sha256sum | sha256sum"), 'the older release is not the same build');
-  pass('installed the newer build and went back to the older one: same rows and money each time, the older tree identical');
+  pass('installed the newer build and went back to the older one: same full table digests and money each time, the older tree identical');
 
   // --- interrupted installs ---
   const steady = live();
-  /** Starts the newer install and sends `signal` to it at the moment `when` first holds on the host. */
   const interrupt = async (when, signal) => {
     on(`rm -f /share/int.log; systemd-run -q --unit=drill-install --collect bash -c 'exec bash /share/install-release.sh /share/new.tar.gz ${digests.new} > /share/int.log 2>&1'`);
     on(`for i in $(seq 1 6000); do if ${when}; then systemctl kill --kill-whom=main -s ${signal} drill-install; exit; fi; sleep 0.01; done; cat /share/int.log; exit 1`);
@@ -335,7 +323,9 @@ WantedBy=multi-user.target
   pass('an installer stopped in the dry run, at the freeze and at the switch puts the older release and its data back by itself');
 
   await interrupt(`[ "$(readlink /opt/windapi)" != "${steady.release}" ]`, 'KILL');
-  docker('kill', '-s', 'KILL', host); docker('start', host);
+  owner.killContainer(hostContainer, { signal: 'KILL', expectSignalExit: true });
+  owner.verifyContainer(hostContainer);
+  docker('start', hostContainer.id);
   await wait('systemd after the abrupt restart', () => ['running', 'degraded'].includes(attempt('systemctl is-system-running').out.trim()));
   assert.notEqual(attempt('systemctl is-active -q caddy').code, 0, 'Caddy opened a half-finished install after the abrupt restart');
   const hold = on('cat /etc/wind-ingress-hold'), checkpoint = /checkpoint: (\S+)/.exec(hold)?.[1], previous = /previous release: (\S+)/.exec(hold)?.[1];
@@ -347,9 +337,18 @@ WantedBy=multi-user.target
   assert.deepEqual(read(), steady.data);
   on('rm /etc/wind-ingress-hold && systemctl start wind-backup.timer caddy');
   await wait('the service after the runbook', open);
-  pass('killed installer, then abrupt restart (container kill): the host comes back closed, names the previous release and a good checkpoint, and the runbook restores both');
-  console.log(`packages: old ${digests.old}, new ${digests.new}`);
+  pass(`killed installer, then abrupt restart (SIGKILL verified): the host comes back closed, names the previous release and a good checkpoint, and the runbook restores both [run ${owner.runId}]`);
+  console.log(`packages: old ${digests.old}, new ${digests.new}, image ${image}`);
+} catch (error) {
+  runError = error;
+  throw error;
 } finally {
-  await api?.stop().catch(() => {});
-  cleanup(false);
+  removeSignals();
+  try {
+    const res = await owner.teardown({ keep, discoverDocker: true });
+    if (res.kept) console.log(`kept: ${owner.containers.map(c => c.id).join(', ')} (network ${networkRecord?.id ?? 'none'}), ${work}`);
+  } catch (teardownError) {
+    if (!runError) throw teardownError;
+    console.error(teardownError.message);
+  }
 }
