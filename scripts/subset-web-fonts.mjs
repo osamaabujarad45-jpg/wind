@@ -23,6 +23,9 @@ export function usedIcons() {
 const TEXT = 'U+0000-00FF,U+0131,U+0152-0153,U+02C6,U+02DA,U+02DC,U+0300-0304,U+0308,U+030C,U+0600-06FF,U+200B-200F,U+2010-2015,U+2018-201E,U+2020-2022,U+2026,U+202A-202E,U+2030,U+2032-2033,U+2039-203A,U+2044,U+2060,U+2066-2069,U+20AA,U+20AC,U+2116,U+2122,U+2190-2193,U+2196-2199,U+2212,U+2248,U+2260,U+2264-2265,U+FFFD';
 const MAP_LABELS = 'U+0020-007E,U+00A0,U+00B7,U+060C,U+061B,U+061F,U+0621-063A,U+0640-0655,U+0660-0669,U+0671,U+067E,U+0686,U+06A4,U+06AF,U+06CC,U+200C-200F,U+2013-2014,U+2018-2019,U+2026,U+2066-2069,U+20AA';
 const SHAPING = 'ccmp,init,medi,fina,isol,liga,rlig,calt,mark,mkmk,kern,locl,tnum,frac,ordn';
+// The cold map budget (330,000 B, check-scenarios.mjs) has room for every label character or for kerning and mark tables, not
+// both. Without a mark table the browser's own shaper places vowel marks.
+const MAP_SHAPING = 'ccmp,init,medi,fina,isol,rlig,calt,locl';
 const RENAME = `
 import sys
 from fontTools.ttLib import TTFont
@@ -39,8 +42,8 @@ function subset(source, dest, unicode, features = '*', extra = []) {
     '--layout-features=' + features, '--unicodes=' + unicode, '--output-file=' + dest, ...extra], { stdio: 'inherit' });
   if (result.status !== 0) throw new Error('Failed to subset ' + source);
 }
-function textFace(weight, dest, unicode) {
-  subset(`assets/fonts/IBMPlexSansArabic-${weight}.ttf`, dest, unicode, SHAPING, ['--no-hinting', '--name-IDs=0,13,14']);
+function textFace(weight, dest, unicode, features = SHAPING) {
+  subset(`assets/fonts/IBMPlexSansArabic-${weight}.ttf`, dest, unicode, features, ['--no-hinting', '--name-IDs=0,13,14']);
   const renamed = spawnSync('python3', ['-c', RENAME, dest, weight], { stdio: 'inherit' });
   if (renamed.status !== 0) throw new Error('Failed to name ' + dest);
 }
@@ -51,5 +54,5 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
   subset(join(icons, 'Fonts/Ionicons.ttf'), 'assets/fonts/IoniconsSubset.woff2',
     Object.values(glyphs).map(n => n.toString(16)).join(','));
   for (const weight of ['Regular', 'Medium', 'SemiBold', 'Bold']) textFace(weight, `public/fonts/WindSans-${weight}.woff2`, TEXT);
-  textFace('SemiBold', 'public/vendor/wind-sans-v1/WindSans-SemiBold.woff2', MAP_LABELS);
+  textFace('SemiBold', 'public/vendor/wind-sans-v1/WindSans-SemiBold.woff2', MAP_LABELS, MAP_SHAPING);
 }

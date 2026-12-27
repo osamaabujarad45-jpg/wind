@@ -55,7 +55,7 @@ try {
   const pickupRow = () => page.getByRole('button', { name: new RegExp(`^${c.pickup}: `) });
 
   // With consent already given, opening the screen makes where you stand the pickup, without being asked.
-  await page.goto(base + '/book');
+  await page.goto(base + '/book?service=parcel');
   await page.getByPlaceholder(c.pickupHere).waitFor();
   assert.equal(await page.evaluate(() => window.locationReview.active.size), 0, 'collection stops at the first usable fix');
   await page.screenshot({ path: '.expo/location-review/gps-pickup.png' });
@@ -64,7 +64,7 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, 0);
   await page.getByPlaceholder(c.whereTo).fill('Nablus');
   await page.getByRole('button', { name: /^Nablus/ }).first().click();
-  const detailButton = page.getByRole('button', { name: c.parcelDetail, exact: true });
+  const detailButton = page.getByRole('button', { name: c.need_detail, exact: true });
   await detailButton.waitFor();
   await page.screenshot({ path: '.expo/location-review/trip.png' });
 

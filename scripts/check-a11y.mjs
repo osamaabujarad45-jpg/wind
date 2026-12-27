@@ -39,7 +39,7 @@ function inspect({ language, theme, large, intro, route, fallbacks, keep, needs 
   const describe = e => (e.getAttribute('aria-label') || e.textContent || e.tagName).trim().slice(0, 32);
   if (root.scrollWidth > innerWidth + 1) errors.push('horizontal page scroll');
   if (!large) {
-    if (getComputedStyle(root).backgroundColor !== (theme === 'night' ? 'rgb(18, 16, 13)' : 'rgb(245, 239, 229)')) errors.push('wrong theme');
+    if (getComputedStyle(root).backgroundColor !== (theme === 'night' ? 'rgb(10, 16, 34)' : 'rgb(243, 245, 250)')) errors.push('wrong theme');
     if (!document.querySelector('[aria-live=polite]')) errors.push('missing announcement region');
     if (root.lang !== language || root.dir !== (language === 'ar' ? 'rtl' : 'ltr')) errors.push(`lang/dir ${root.lang}/${root.dir}`);
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) errors.push('motion preference');
