@@ -584,7 +584,7 @@ export const en: Copy = {
   problemCantFind: "I can't find {name}",
   problemCantFindSub: 'Message in Wind or call',
   problemNotHere: "{name} isn't here",
-  problemNotHereLocked: 'Opens when the 5 free minutes end · {t} left',
+  problemNotHereLocked: 'Opens when free waiting ends · {t} left',
   problemNotHereReady: 'Free waiting is over · you can leave now',
   problemRoadClosed: 'The road is closed',
   problemRoadClosedSub: 'Report it; we find another way or tell {name}',

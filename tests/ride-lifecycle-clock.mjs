@@ -138,7 +138,7 @@ export async function checkRideClock({ db, call, base, secondBase = base, custom
 
   // 7: a ride booked ahead. The wait starts at the later of the arrival and the booked time; the one extension adds 2 minutes to that.
   // Fixture times are set by SQL, in minutes from now. `margin` keeps a request on its side of the boundary while it travels.
-  const minute = 60_000, margin = 5_000, G = RIDE_GRACE_MS, X = RIDE_GRACE_EXTENSION_MS;
+  const minute = 60_000, margin = 30_000, G = RIDE_GRACE_MS, X = RIDE_GRACE_EXTENSION_MS;
   for (const [name, booked, arrived] of [
     ['early, long before', now => now + 20 * minute, now => now - 10 * minute],
     ['early, booked time just past', now => now - G + margin, now => now - 30 * minute],
@@ -148,13 +148,14 @@ export async function checkRideClock({ db, call, base, secondBase = base, custom
   ]) {
     const ride = (await assigned()).id, current = Number((await state(ride)).assignment_epoch);
     await fix(driver); await post(ride, 'arrive', driver, { expectedAssignmentEpoch: current });
-    const set = async (shift = 0) => { // `shift` moves both times further into the past
-      const now = Date.now(), at = booked(now), here = arrived(now) - shift;
-      await run('UPDATE orders SET scheduled_for=? WHERE id=?', at === null ? null : at - shift, ride);
-      await run('UPDATE ride_lifecycle SET arrived_at=? WHERE order_id=?', here, ride);
-      return Math.max(here, at === null ? 0 : at - shift);
+    const from = Date.now(), first = { at: booked(from), here: arrived(from) }, wait = Math.max(first.here, first.at ?? 0);
+    const set = async start => { // moves both times together, so that the wait starts at `start`
+      const moved = start - wait;
+      await run('UPDATE orders SET scheduled_for=? WHERE id=?', first.at === null ? null : first.at + moved, ride);
+      await run('UPDATE ride_lifecycle SET arrived_at=? WHERE order_id=?', first.here + moved, ride);
+      return start;
     };
-    let start = await set();
+    let start = await set(wait);
     for (const who of [customer, driver]) { // both screens count down to the moment the server uses
       const seen = await call('/orders/' + ride + '?journeyProtocol=1', { token: who.token });
       assert.equal(seen.ride.graceUntil, start + G, name); assert.equal(seen.journey.waiting.waitingEndsAt, start + G, name);
@@ -163,14 +164,13 @@ export async function checkRideClock({ db, call, base, secondBase = base, custom
     assert.equal((await post(ride, 'ride/no-show', driver, miss(current), 409)).error, 'ride_grace_active', name);
     const more = await post(ride, 'ride/grace-extension', customer, extension(current));
     assert.equal(more.ride.graceUntil, start + G + X, name); assert.equal(more.ride.graceExtended, true, name);
-    const left = start + G + X - Date.now();
-    start = await set(left - margin); // five seconds before the extended wait ends
+    start = await set(Date.now() + margin - G - X); // just before the extended wait ends
     assert.equal((await read(ride)).graceUntil, start + G + X, name);
     assert.equal((await post(ride, 'ride/no-show', driver, miss(current), 409)).error, 'ride_grace_active', name);
     await run('UPDATE ride_lifecycle SET grace_extended_at=NULL WHERE order_id=?', ride);
     assert.equal((await post(ride, 'ride/grace-extension', customer, extension(current), 409)).error, 'ride_grace_not_running', `${name}: over without the extension`);
     await run('UPDATE ride_lifecycle SET grace_extended_at=? WHERE order_id=?', Date.now(), ride);
-    await set(left + 1_000);
+    await set(Date.now() - 1_000 - G - X); // just after it
     await post(ride, 'ride/no-show', driver, miss(current));
     assert.equal((await state(ride)).status, 'cancelled', name);
   }
