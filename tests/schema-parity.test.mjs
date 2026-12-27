@@ -10,6 +10,8 @@ const indexNames = db => new Set(db.prepare("SELECT name FROM sqlite_master WHER
 
 try {
   const { initializeSqlite } = await import('../server/db/sqlite-schema.ts');
+  const { Persistence } = await import('../server/db/persistence.ts');
+  const { staffActor } = await import('../server/domain/ops.ts');
   const db = new DatabaseSync(path);
   initializeSqlite(db);
   const freshIndexes = indexNames(db);
@@ -47,6 +49,26 @@ try {
   assert.throws(() => upgraded.prepare("UPDATE cash_entries SET status = 'confirmed', decided_at = ? WHERE id = ?").run(Date.now(), driverDecision.id),
     /append-only/, 'a decided entry stays final');
   assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 3, 'upgraded schema remains readable by the previous release');
+  // PostgreSQL refuses these through its composite foreign key; SQLite through triggers.
+  const addUser = upgraded.prepare("INSERT INTO users(id,phone,name,password,role,status,created_at) VALUES(?,?,'Person','x',?,?,1)");
+  addUser.run(2, '0599000002', 'customer', 'active'); addUser.run(3, '0599000003', 'admin', 'blocked');
+  for (const [hash, user] of [['one', 1], ['two', 2]]) upgraded.prepare('INSERT INTO sessions(token_hash,user_id,created_at) VALUES(?,?,1)').run(hash, user);
+  const bind = upgraded.prepare("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES(?,?,'k','a',1,?)");
+  const mismatch = /push_subscription_session_owner_mismatch/;
+  assert.throws(() => bind.run('foreign', 1, 'two'), mismatch, "a browser cannot be bound to another person's session");
+  assert.throws(() => bind.run('ended', 1, 'gone'), mismatch, 'nor to a session that does not exist');
+  bind.run('own', 1, 'one'); bind.run('unbound', 1, null);
+  assert.throws(() => upgraded.exec("UPDATE push_subscriptions SET auth_session_hash = 'two' WHERE endpoint = 'own'"), mismatch);
+  assert.throws(() => upgraded.exec("UPDATE push_subscriptions SET user_id = 2 WHERE endpoint = 'own'"), mismatch);
+  upgraded.exec("UPDATE push_subscriptions SET user_id = 2, auth_session_hash = 'two' WHERE endpoint = 'own'"); // the browser changes hands
+  upgraded.exec("DELETE FROM sessions WHERE token_hash = 'two'");
+  assert.deepEqual(upgraded.prepare('SELECT endpoint FROM push_subscriptions').all().map(row => row.endpoint), ['unbound'], 'an ended session takes its browser with it');
+  assert.match(upgraded.prepare("SELECT sql FROM sqlite_master WHERE name = 'courier_block_reviews'").get().sql, /'ride','parcel','freight','shop'/);
+  // A blocked administrator has no authority in a locked mutation on this backend either.
+  const persistence = new Persistence({ sqlite: upgraded });
+  const staff = { id: 3, role: 'admin', status: 'active' };
+  assert.equal((await persistence.transaction(() => staffActor(persistence, staff, true), { commandId: 'blocked-staff' })).role, '');
+  assert.equal((await staffActor(persistence, { ...staff, status: 'blocked' })).role, '');
   upgraded.close();
   console.log('Schema parity SQLite checks passed: guard replacement and fresh/upgraded indexes.');
 } finally {

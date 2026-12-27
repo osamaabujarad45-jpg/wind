@@ -102,8 +102,13 @@ export class DurableWorker {
         if (kind==='job' && (user.role!=='driver' || await driverDocumentRefusal(this.db,userId))) return;
       } else if (user.role!=='admin' && userId!==order.customer_id && userId!==order.driver_id
         // a shop order's merchant owner is a party to it (DLV-13 removal, MER-03 updates); shop orders imply the shop tables
-        && !(order.service==='shop' && user.role==='customer' // merchant authority is a customer account owning the shop (Sol R3-L5)
+        && !(order.service==='shop' // by ownership: a captain can own a shop too, and then users.role is 'driver' (as sqlite-outbox.ts)
           && await this.db.one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id=s.merchant_id WHERE s.order_id=? AND m.owner_user_id=?',order.id,userId))) return;
+      // Once an order is cancelled only the cancellation, and a shop's own update about it, is still true.
+      if (order.status==='cancelled' && kind!=='cancelled' && !(order.service==='shop' && kind==='shop_update')) return;
+      // "We cannot see you" is stale once the trip ends, changes captain or the phone reports again.
+      if (kind==='location_silent' && (!['assigned','at_pickup','in_transit'].includes(order.status) || userId!==order.driver_id
+        || await this.db.one('SELECT 1 FROM driver_locations WHERE driver_id=? AND updated_at>?',userId,work.occurred_at))) return;
       if (kind==='offer_accepted' && (order.status!=='assigned' || userId!==order.driver_id)) return;
       // "No captain yet" and "your captain dropped out" are true only while the order still waits on the board:
       // an accept or cancel inside the hour-long TTL makes them stale.

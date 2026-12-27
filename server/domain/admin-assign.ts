@@ -77,6 +77,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
 
     await deps.db.exec('BEGIN IMMEDIATE');
     try {
+      needStaff(await staffActor(deps.db as unknown as Persistence, user, true), fail, 'dispatcher');
       // Same lock order as the driver accept: order (HTTP preflight), rider fence, captain, then policy (Sol R3-H2).
       if (deps.db.backend === 'postgres') {
         await deps.guardRideAssignment(orderId);
