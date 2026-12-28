@@ -194,23 +194,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
   const sheetBeforePanel = useRef<boolean | null>(null);
-  const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
+  const openPanels = useRef<Set<'safety' | 'problem' | 'cancel' | 'chat'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
-  // The chat sits under the codes, so opening it brings it into view: its start, or its end when it is taller than the
-  // sheet's body (the newest message and the field). Late messages and layout keep it there for a moment.
-  const chatSpot = useRef({ top: 0, height: 0, body: 0, until: 0 }), chatJump = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const leaveChat = () => { chatSpot.current.until = 0; clearTimeout(chatJump.current); };
-  useEffect(() => leaveChat, [id]);
-  const placeChat = (spot: Partial<typeof chatSpot.current>) => {
-    Object.assign(chatSpot.current, spot);
-    if (Date.now() > chatSpot.current.until) return;
-    clearTimeout(chatJump.current);
-    chatJump.current = setTimeout(() => {
-      const { top, height, body } = chatSpot.current;
-      sheetScroll.current?.scrollTo({ y: Math.max(top, body ? top + height - body : 0), animated: !reduced });
-    }, 80);
-  };
-  const jumpToChat = () => placeChat({ until: Date.now() + 3000 });
   const side = useSideSheet();
   const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
@@ -277,7 +262,11 @@ function OrderDetail({ me }: { me: Me | null }) {
   const cancelOpen = me?.user.role === 'customer' && !!order && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open;
   const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && rideNoShow));
   const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
-  const focusedPanel = cancelOpen || problemOpen || safetyOpen;
+  // P-Chat: on an active trip an open chat has the sheet to itself, so the newest message, the field and Send stay above the keyboard.
+  const chatPanel = !!order && !!order.driverId && activeStatuses.includes(order.status)
+    && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && chatOpen.id === id && chatOpen.open;
+  const chatEnd = () => { if (chatPanel) sheetScroll.current?.scrollToEnd({ animated: false }); };
+  const focusedPanel = cancelOpen || problemOpen || safetyOpen || chatPanel;
   // Clear stale panel state during render once an order-state or grace-window change makes it ineligible,
   // so a later expiry (e.g. extended ride grace ending) cannot silently re-enter focusedPanel while closed.
   if (order && me) {
@@ -301,6 +290,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
       else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
       else if (cancelOpen) { setCancelSheet({ id, open: false }); openPanels.current.delete('cancel'); }
+      else if (chatPanel) { setChatOpen({ id, open: false }); openPanels.current.delete('chat'); }
       else return false;
       if (openPanels.current.size === 0 && sheetBeforePanel.current !== null) {
         const prior = sheetBeforePanel.current;
@@ -310,7 +300,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       return true;
     });
     return () => sub.remove();
-  }, [focusedPanel, safetyOpen, problemOpen, cancelOpen, id]);
+  }, [focusedPanel, safetyOpen, problemOpen, cancelOpen, chatPanel, id]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) {
@@ -540,7 +530,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const doorLater = driving && !atDoor && !sheetShown && code === '' && advanceShown; // the road first: one button, which opens the door steps
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
-  const openPanel = (key: 'safety' | 'problem' | 'cancel', openFn: () => void) => {
+  const openPanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', openFn: () => void) => {
     // A repeated tap on the same panel is a no-op, so the saved sheet state and the open set stay exact.
     if (openPanels.current.has(key)) return;
     // Save the sheet state as it is actually shown, including the docked defaults a short window falls back to when the
@@ -551,7 +541,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const closePanel = (key: 'safety' | 'problem' | 'cancel', closeFn: () => void) => {
+  const closePanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', closeFn: () => void) => {
     closeFn();
     // An inner panel closing must not consume the state the outer panel still needs; only the last close restores it.
     openPanels.current.delete(key);
@@ -565,22 +555,19 @@ function OrderDetail({ me }: { me: Me | null }) {
   const handleSheetOpenChange = (next: boolean) => {
     setSheetOpen(next);
     if (!next) {
-      leaveChat();
       sheetBeforePanel.current = null;
       openPanels.current.clear();
       setCancelSheet({ id, open: false });
       setProblemSheet(null);
       setSafety({ id, open: false });
+      setChatOpen({ id, open: false });
     }
   };
   const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
   const openSafety = () => openPanel('safety', () => setSafety({ id, open: true }));
   const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
-  const openChat = canChat ? () => {
-    setChatOpen({ id, open: true });
-    setSheetOpen(true);
-    jumpToChat();
-  } : undefined;
+  const openChat = canChat ? () => openPanel('chat', () => setChatOpen({ id, open: true })) : undefined;
+  const closeChat = () => closePanel('chat', () => setChatOpen({ id, open: false }));
   const openDoor = () => {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
@@ -615,7 +602,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
       <OrderCode digits={order.returnCode} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
   </>;
-  const showEta = !!eta && !!location && !location.stale;
+  const showEta = !!eta && !!location && !location.stale && !atPickup; // the captain said they arrived: no minutes left to that stop
   // P-OnTheWay (G5): the minutes lead the peek and the code follows as one row, so the map keeps its share of the screen.
   const etaLeads = showEta && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
   // The code is asked for at the door: it joins the closed sheet when the arrival is near (or cannot be estimated), and leads the open one before that.
@@ -936,13 +923,14 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Appear> : null}
 
     {!codeAtDoor && codes}
+    </>}
 
-    {/* Codes sit above the chat: they are what the customer needs at the door. */}
-    <View onLayout={e => placeChat({ top: e.nativeEvent.layout.y })}><Plate>
+    {/* Codes sit above the chat: they are what the customer needs at the door. One mounted chat keeps its draft and announces while a panel is open. */}
+    <Plate style={focusedPanel && !chatPanel && styles.away}>
     {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
-        open={chatOpen.id === id && chatOpen.open} onHeight={height => placeChat({ height })}
-        onOpenChange={open => { setChatOpen({ id, open }); if (open) jumpToChat(); else leaveChat(); }}
+        open={chatOpen.id === id && chatOpen.open} onHeight={chatEnd}
+        onOpenChange={open => { if (!canChat) setChatOpen({ id, open }); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
           messagesTouched.current = id;
@@ -951,6 +939,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         }}
         onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
 
+    {!focusedPanel && <>
     <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
     }} />
@@ -1009,7 +998,9 @@ function OrderDetail({ me }: { me: Me | null }) {
       onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} /></PlateRow>}
     {maneuver && <PlateRow><ListRow label={c.helpWithOrder} icon="help-circle-outline"
       onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} /></PlateRow>}
-    </Plate></View>
+    </>}
+    </Plate>
+    {!focusedPanel && <>
 
     {fareChange && (isCustomer || mine) && <Card>
       <Txt variant="title">{c.destinationAcceptedFare}</Txt>
@@ -1201,7 +1192,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {topHelpButton}
       </ControlStrip>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={body => placeChat({ body })}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
@@ -1242,7 +1233,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
           {holdLines}
           {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
-            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta && !atPickup ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && !atPickup && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
@@ -1391,7 +1382,7 @@ const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
 function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
-  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: (height: number) => void;
+  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
   messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
 }) {
   const { colors, palette } = useTheme();
@@ -1519,7 +1510,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesO
 
 function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
   label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
-  open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: (height: number) => void;
+  open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
 }) {
   const styles = useStyles();
   const [localOpen, setLocalOpen] = useState(false);
@@ -1529,7 +1520,7 @@ function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
     if (onOpenChange) onOpenChange(next);
     else setLocalOpen(next);
   };
-  return <PlateRow onHeight={onHeight}>
+  return <PlateRow onLayout={onHeight}>
     <ListRow label={label} icon={icon} expanded={expanded} onPress={toggle} />
     {expanded && <View style={styles.sectionBody}>{children}</View>}
   </PlateRow>;
@@ -1646,6 +1637,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   nav: { gap: space[1], backgroundColor: colors.sign, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   liveHead: { gap: space[2], marginBottom: space[2] },
   drive: { gap: space[3] },
+  away: { display: 'none' },
   waiting: { gap: space[1] },
   done: { marginBottom: space[3] },
   lone: { marginBottom: 0 },

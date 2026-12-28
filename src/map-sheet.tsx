@@ -69,8 +69,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   /** False inside tabs, where the tab bar already clears the system navigation bar. */
   safeBottom?: boolean;
   scrollRef?: React.RefObject<ScrollView | null>;
-  /** The height of the scrolling body that nothing covers (without a footer the system bar overlaps its end). */
-  onBodyHeight?: (height: number) => void;
+  /** The scrolling body changed height (keyboard, rotation, header). */
+  onBodyHeight?: () => void;
   expandedRatio?: number;
   /** Keep an expanded portrait sheet below the screen's floating top chrome (back, order pill, safety, help). */
   topClearance?: number;
@@ -270,7 +270,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
-        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight && (e => onBodyHeight(e.nativeEvent.layout.height - (footer ? 0 : padBottom)))} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
+        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
           refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           {...webBody}>

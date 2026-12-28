@@ -669,7 +669,7 @@ async function fullScenario() {
   pass('driver accepts, real MapLibre renders pickup/dropoff/driver, GPS reaches customer');
 
   stage = 'chat and recipient';
-  // The contact row's button opens the sheet at the chat itself, not at the top of the page (OPPO, 28 Dec).
+  // The contact row's button gives the chat the whole sheet, so the field is in reach (OPPO, 28 Dec).
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
   await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
     'The chat button left the message field out of view');
@@ -684,10 +684,17 @@ async function fullScenario() {
   // A long chat opens at its end: the newest message and the field, not the first message.
   for (let n = 1; n <= 12; n++) await call(`/orders/${id}/messages`, { token: driverToken, body: { body: `Update ${n}` } });
   await customerPage.getByText(visibleText('Update 12')).waitFor();
-  await button(customerPage, c.sheetCollapse).click();
+  const openRow = page => button(page, c.messages).and(page.locator('[aria-expanded="true"]'));
+  await field(customerPage, c.chatMessage).fill('Unsent draft');
+  await openRow(customerPage).click();
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
   await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
     'A long chat left the message field out of view');
+  // Leaving the chat brings the trip back, on both sides.
+  await openRow(customerPage).click();
+  await openRow(driverPage).click();
+  await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().waitFor();
+  await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();

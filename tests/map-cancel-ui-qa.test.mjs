@@ -201,7 +201,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 // 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
 {
   const orderSrc = read('src/app/order/[id].tsx');
-  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen \|\| chatPanel;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const openChat = canChat \? \(\) => openPanel\('chat'/, 'the chat takes the sheet through the same panel path');
+  assert.match(orderSrc, /const showEta = [^\n]*!atPickup;/, 'no minutes to a stop the captain already reached');
   assert.match(orderSrc, /problemSheet\.mode === 'no_show' && rideNoShow/, 'NoShow focusedPanel gates on live rideNoShow eligibility so wait extension releases focusedPanel');
   assert.match(orderSrc, /if \(problemSheet\?\.id === id && !problemOpen\) setProblemSheet\(null\);/, 'ineligible panel clears stale problemSheet so later grace expiry cannot re-enter focusedPanel while closed');
   assert.match(orderSrc, /footer=\{focusedPanel \? undefined :/, 'focused cancel/problem/safety panels suppress competing footer buttons');

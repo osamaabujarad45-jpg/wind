@@ -82,6 +82,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Chat · Chat with the driver
 - App bar: back, avatar, name, "Driver heading to pickup · 4 min", call. Caption once at the top: "Messages stay in this trip. Wind support can read them." Bubbles (theirs surface, mine forest), time and Read. Quick replies as chips above the input. Input field + send.
+- **As built:** on an active trip the chat is a focused panel, like Cancel and Safety: it has the sheet to itself, opens at the newest message, and its row or Back returns to the trip. The order's top bar stays. A finished trip shows its history as a section.
 
 ### P-TripExceptions · No driver · On hold · Cancelled
 - **No driver:** "No driver has accepted yet", one sentence of cause, footer: Keep looking (primary), Schedule for later (outline), Cancel request (danger text).
