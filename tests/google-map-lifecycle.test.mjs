@@ -19,13 +19,15 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
   const slots = [], pending = [], timers = new Map(), frames = new Map(), maps = [], lines = [], overlays = [], hostRefs = new Set();
   let cursor = 0, serial = 0, now = 0, component, props, tree, loadResolve;
   const loading = new Promise(resolve => { loadResolve = resolve; });
-  const element = () => ({ style: {}, children: [], addEventListener() {}, removeEventListener() {}, appendChild(child) { child.parent = this; this.children.push(child); },
+  const element = () => ({ style: {}, children: [], events: new Map(),
+    addEventListener(name, fn) { this.events.set(name, fn); }, removeEventListener(name) { this.events.delete(name); }, appendChild(child) { child.parent = this; this.children.push(child); },
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); } });
   const host = element();
   host.injected = []; host.injectJavaScript = value => host.injected.push(value);
   host.regions = []; host.animateToRegion = value => host.regions.push(value);
   host.fits = []; host.fitToCoordinates = (points, options) => host.fits.push({ points, options });
   const react = {
+    useMemo: fn => fn(),
     useRef(value) { const i = cursor++; return slots[i] ??= { current: value }; },
     useState(value) { const i = cursor++; if (!slots[i]) slots[i] = { value: typeof value === 'function' ? value() : value };
       return [slots[i].value, next => { slots[i].value = typeof next === 'function' ? next(slots[i].value) : next; }]; },
@@ -76,7 +78,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     'react-native-webview': { WebView: 'WebView' }, './api': { API_URL: 'https://api.example.test' },
     './google-map.native': { __esModule: true, default: 'GoogleRouteMap', PinMap: 'GooglePinMap' },
     './map-provider-boundary': { MapProviderBoundary: 'MapProviderBoundary' },
-    'react-native-maps': { __esModule: true, default: 'MapView' }, './motion': { useReducedMotion: () => !!preferences.still },
+    'react-native-maps': { __esModule: true, default: 'MapView', Marker: 'Marker', Circle: 'Circle' }, './motion': { useReducedMotion: () => !!preferences.still },
     './route-map.native': { Car: 'Car' },
     './google-maps-loader': { loadGoogleMaps: () => loading }, './web-storage': storage,
     'expo-secure-store': {},
@@ -692,6 +694,8 @@ function retry(node) {
     'the initialized route uses geometry received during SDK loading');
   h.unmount(); assert.equal(h.host.children.length, 0);
   assert.equal(h.lines[0].map, null, 'route overlays are detached on unmount');
+  assert.ok(h.overlays.every(o => o.map === null), 'driver, halo and both stop markers are also detached');
+  assert.ok(h.maps[0].cleared && !h.maps[0].el.events.size, 'SDK and DOM listeners released');
 }
 {
   // A route map that never draws tiles reports one terminal failure to its provider boundary, through the latest callback.
@@ -712,6 +716,95 @@ function retry(node) {
   h.unmount();
 }
 console.log('Google web lifecycle: tile deadline/retry, detached DOM cleanup, latest center/geometry and denied map-mode storage passed');
+// MP-04, MP-07, MP-08. Both native providers share camera geometry and the car marker.
+for (const file of ['route-map.native.tsx', 'google-map.native.tsx']) {
+  const h = harness(file, false, { still: true });
+  const props = { pickup: first, dropoff: latest, insets: { top: 40, bottom: 200, left: 120 }, padding: 24 };
+  h.render(h.exports.TestRoute ?? h.exports.default, props);
+  const map = find(h.tree, 'MapView');
+  map.onLayout({ nativeEvent: { layout: { width: 480, height: 640 } } }); h.render();
+  assert.equal(h.host.fits.length + h.host.regions.length, 0, 'layout alone cannot frame a route');
+  (map.onMapReady ?? map.onMapLoaded)(); h.render();
+  assert.deepEqual(plain(h.host.fits[0]), { points: [first, latest],
+    options: { animated: false, edgePadding: { top: 64, bottom: 224, left: 144, right: 24 } } });
+  h.render(undefined, { ...props, driver: first, follow: true });
+  const region = h.host.regions.at(-1);
+  assert.ok(Math.abs(region.latitude - (first.latitude - 0.0015)) < 1e-9);
+  assert.ok(Math.abs(region.longitude - (first.longitude - 0.0015)) < 1e-9);
+  map.onPanDrag(); h.render();
+  const button = Object.assign({}, ...find(h.tree, 'Pressable').style.flat().filter(Boolean));
+  assert.deepEqual([button.width, button.height, button.borderRadius], [48, 48, 24]);
+  h.unmount();
+
+  const pin = harness(file), changed = [];
+  let moving = 0, loading = 0;
+  const input = { fill: true, center: first, user: { ...first, accuracy: 12 }, onChange: p => changed.push(p),
+    onMoving: () => moving++, onLoading: () => loading++ };
+  pin.render(pin.exports.TestPin ?? pin.exports.PinMap, input);
+  assert.equal(pin.tree.props.style.position, 'absolute');
+  assert.equal(find(pin.tree, 'Circle').radius, 12);
+  assert.deepEqual(find(pin.tree, 'Marker').coordinate, input.user);
+  const native = find(pin.tree, 'MapView');
+  (native.onMapReady ?? native.onMapLoaded)(); pin.render();
+  pin.render(undefined, { ...input, center: latest });
+  const finish = find(pin.tree, 'MapView').onRegionChangeComplete;
+  finish({ ...latest, latitude: latest.latitude + 0.00006 });
+  assert.equal(changed.length, 0);
+  finish({ ...latest, latitude: latest.latitude + 0.00004 });
+  assert.equal(changed.length, 1, 'a rounded camera completion is accepted within five metres');
+  native.onPanDrag(); assert.equal(moving, 1);
+  pin.render(undefined, input); pin.deadline(20_000); pin.render();
+  const buttonPin = find(pin.tree, 'Pressable');
+  assert.equal(buttonPin.style.minHeight, 48); assert.equal(buttonPin.style.minWidth, 48);
+  buttonPin.onPress(); pin.render(); assert.equal(loading, 1);
+  find(pin.tree, 'MapView').onRegionChangeComplete(latest);
+  assert.equal(changed.length, 2, 'retry has no outstanding target');
+  pin.unmount();
+}
+for (const [heading, rotation] of [[0, 315], [45, 0], [90, 45], [null, 0]]) {
+  const h = harness('route-map.native.tsx');
+  h.render(h.exports.Car, { driver: { ...first, heading }, still: true, stale: false });
+  assert.equal(find(h.tree, 'Marker').rotation, rotation);
+  assert.equal(find(h.tree, 'Ionicons').color, '#FFC72C');
+  h.unmount();
+}
+{
+  const h = harness(); let gestures = 0, moves = 0, loading = 0;
+  const input = { fill: true, center: first, user: { ...first, accuracy: 12 }, onChange() {},
+    onGesture: () => gestures++, onMoving: () => moves++, onLoading: () => loading++ };
+  h.render(h.exports.PinMap, input); h.resolveSdk(); await flush();
+  const map = h.maps[0];
+  assert.equal(h.tree.props.style.position, 'absolute');
+  map.el.events.get('pointerdown')?.();
+  assert.deepEqual([gestures, moves], [0, 0], 'tapping cannot strand the pin in the moving state');
+  for (const event of ['dragstart', 'zoom_changed']) { map.emit(event); map.emit('idle'); }
+  assert.deepEqual([gestures, moves], [2, 2]);
+  h.deadline(); h.render();
+  const button = find(h.tree, 'Pressable');
+  assert.equal(button.style.minWidth, 48); assert.equal(button.style.minHeight, 48);
+  button.onPress(); h.render(); await flush(); assert.equal(loading, 1);
+  h.maps[1].emit('tilesloaded'); h.render();
+  assert.ok(h.overlays.some(o => o.options.radius === 12));
+  assert.ok(h.overlays.some(o => o.options.icon?.fillColor === '#0A84E0'));
+  h.unmount(); assert.ok(h.overlays.every(o => o.map === null));
+}
+{
+  const h = harness();
+  const props = { pickup: first, dropoff: latest, driver: { ...first, heading: 359.9, accuracy: 12 } };
+  h.render(h.exports.default, props); h.resolveSdk(); await flush(); h.frame(0);
+  const marker = h.overlays.find(o => o.options.icon?.path.includes('M 0 -12'));
+  const halo = h.overlays.find(o => o.options.radius === 0);
+  let icons = 0, centers = 0, constants = 0;
+  marker.setIcon = () => icons++; halo.setCenter = () => centers++;
+  marker.setVisible = marker.setOpacity = halo.setRadius = halo.set = () => constants++;
+  h.render(undefined, { ...props, driver: { ...props.driver, heading: 0.1 } });
+  assert.equal(constants, 4);
+  for (const t of [10, 50, 99, 100, 150, 200, 1200]) h.frame(t);
+  assert.equal(constants, 4, 'no invariant assignments in the animation loop');
+  assert.equal(icons, 0, 'a 0.2 degree turn through north keeps the old icon');
+  assert.equal(centers, 3, '100 ms halo cadence plus the exact last frame');
+  h.unmount();
+}
 for (const times of [[10, 100, 600], [400, 600]]) {
   const h = harness();
   const props = { pickup: first, dropoff: latest, driver: { ...first, heading: 350 } };

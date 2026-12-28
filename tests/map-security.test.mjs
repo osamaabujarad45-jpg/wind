@@ -41,6 +41,35 @@ assert.doesNotMatch(poisoned.icon, /onerror|<image|compromised/);
 assert.doesNotMatch(poisoned.marker, /position:fixed|attacker|url\(/);
 for (const invalid of [null, [], 'blue', 7, { blue: '#123' }, { blue: '#12345678' }, { blue: '#123456\n' },
   { blue: ' #123456' }, { blue: 'url(javascript:alert(1))' }]) assert.deepEqual(render(invalid).colors, defaults);
+// MP-10. Exercise the actual bridge up to the first style load.
+{
+  const scene = { mode: 'route', insets: {} };
+  const ctx = { window: {}, state: scene, mapEl: {}, ready: false, failed: false, drawnMode: 'route', labelTop: () => 0,
+    insetCss() {}, pinAt() {}, freePadding() {}, free: () => false, fade() {} };
+  runInNewContext(page.slice(page.indexOf('const safeInset ='), page.indexOf('const state ='))
+    + page.slice(page.indexOf('window.wind = update => {'), page.indexOf('function centerPin(')), ctx);
+  for (const input of [null, undefined, 3, 'pin', [{ mode: 'pin' }]]) ctx.window.wind(input);
+  assert.deepEqual(scene, { mode: 'route', insets: {} });
+  ctx.window.wind({ insets: { top: -1, bottom: Infinity, left: '10', right: 34 } });
+  assert.deepEqual({ ...scene.insets }, { top: 0, bottom: 0, left: 0, right: 34 });
+  ctx.window.wind({ insets: { top: 82, bottom: 208, left: 6, right: NaN } });
+  assert.deepEqual({ ...scene.insets }, { top: 82, bottom: 208, left: 6, right: 0 });
+}
+for (const reduced of [false, true]) {
+  const eases = [];
+  let labels = 0;
+  const ctx = { state: { mode: 'route', driver: { latitude: 32, longitude: 35 }, follow: true, insets: {} },
+    mapEl: { clientWidth: 375, clientHeight: 669 }, map: { easeTo: camera => eases.push(camera) },
+    recenter: { style: {} }, moved: true, shown: null, previousOverview: null, drawnDriver: '',
+    still: () => reduced, updateJourney() {}, wantsJourney: () => false, followOffset: () => [0, 20],
+    validLine: () => null, labelTop: () => 0, FOLLOW_ZOOM: 16, layLabels: () => labels++ };
+  runInNewContext(page.slice(page.indexOf('  recenter.onclick ='), page.indexOf("  map.on('resize', () => {"))
+    + page.slice(page.indexOf('function drawDriver()'), page.indexOf('</script>')), ctx);
+  ctx.recenter.onclick();
+  ctx.drawDriver();
+  assert.equal(labels, 1, 'recenter repositions labels even without a move event');
+  assert.deepEqual(eases.map(camera => camera.duration), [reduced ? 0 : 800], 'same-fix redraw preserves the ease');
+}
 const deadline = page.slice(page.indexOf('const readyTimeout ='), page.indexOf('let timer ='));
 for (const input of [undefined, null, '7000', 4999, 30001, NaN, Infinity, {}, []]) {
   const context = { config: { readyMs: input } };

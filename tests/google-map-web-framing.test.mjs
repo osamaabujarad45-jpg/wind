@@ -49,8 +49,8 @@ function harness(preferences = {}) {
         const list = domListeners.get(name);
         if (list) domListeners.set(name, list.filter(item => item !== fn));
       },
-      dispatch(name) {
-        for (const fn of [...(domListeners.get(name) ?? [])]) fn();
+      dispatch(name, event) {
+        for (const fn of [...(domListeners.get(name) ?? [])]) fn(event);
       },
       appendChild(child) { child.parent = this; this.children.push(child); },
       remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); },
@@ -314,6 +314,21 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   h.unmount();
 }
 
+{
+  const h = harness({ width: 390, height: 844 });
+  h.render(h.RouteMap, { pickup, dropoff, driver: pickup, follow: true });
+  h.resolveSdk(); await flush();
+  const map = h.maps[0];
+  map.emit('tilesloaded'); h.render();
+  map.el.dispatch('touchstart', { touches: [{}] }); h.render();
+  assert.equal(findPressable(h.tree, 'Recenter'), undefined, 'a tap leaves follow enabled');
+  map.el.dispatch('touchstart', { touches: [{}, {}] }); h.render();
+  assert.ok(findPressable(h.tree, 'Recenter'), 'a pinch stops follow');
+  const button = Object.assign({}, ...findPressable(h.tree, 'Recenter').style.flat().filter(Boolean));
+  assert.deepEqual([button.width, button.height, button.borderRadius], [48, 48, 24]);
+  h.unmount();
+}
+
 // 2. Nonzero host whose padded region is collapsed (< 40px clear span) does not invoke or cache a no-op fit.
 {
   const h = harness({ width: 390, height: 300 });
@@ -338,7 +353,7 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   h.unmount();
 }
 
-// 3. Captain follow mode retains zoom-15 tracking, avoids redundant setZoom flapping,
+// 3. Captain follow mode retains zoom-16 tracking, avoids redundant setZoom flapping,
 // and suspends on manual pan (including across resize) until Recenter.
 {
   const h = harness({ width: 390, height: 844 });
@@ -352,13 +367,13 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   const map = h.maps[0];
   map.emit('tilesloaded'); h.render();
   assert.equal(map.fits.length, 0, 'captain follow does not fit overview bounds');
-  assert.deepEqual(map.zooms, [15], 'captain follow sets street zoom once without duplicating on tilesloaded');
+  assert.deepEqual(map.zooms, [16], 'captain follow sets street zoom once without duplicating on tilesloaded');
   assert.deepEqual(plain(map.pans), [{ lat: pickup.latitude, lng: pickup.longitude }]);
   assert.equal(map.centers.length, 0);
 
   const step1 = { latitude: 31.92, longitude: 35.21 };
   h.render(undefined, { ...baseProps, driver: { ...step1, heading: 95, accuracy: 5 } });
-  assert.deepEqual(map.zooms, [15], 'steady captain follow does not flap setZoom on every fix');
+  assert.deepEqual(map.zooms, [16], 'steady captain follow does not flap setZoom on every fix');
   assert.deepEqual(plain(map.pans.at(-1)), { lat: step1.latitude, lng: step1.longitude });
 
   h.render(undefined, { ...baseProps, driver: { ...step1, heading: 140, accuracy: 12 } });
@@ -372,7 +387,7 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   assert.equal(map.zooms.length, 1);
 
   findPressable(h.tree, 'Recenter').onPress(); h.render();
-  assert.deepEqual(map.zooms, [15, 15], 'Recenter restores captain follow zoom');
+  assert.deepEqual(map.zooms, [16, 16], 'Recenter restores captain follow zoom');
   assert.deepEqual(plain(map.pans.at(-1)), { lat: step2.latitude, lng: step2.longitude });
 
   // Mode toggle: follow -> overview -> follow stays coherent without stale camera state.
@@ -381,7 +396,7 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   assert.deepEqual(map.fits[0].bounds, expectedBounds([step2, dropoff]));
 
   h.render(undefined, { ...baseProps, driver: step2, follow: true });
-  assert.equal(map.zooms.length, 3, 'switching back to captain follow re-enters zoom-15 tracking');
+  assert.equal(map.zooms.length, 3, 'switching back to captain follow re-enters zoom-16 tracking');
   assert.deepEqual(plain(map.pans.at(-1)), { lat: step2.latitude, lng: step2.longitude });
   h.unmount();
 }
@@ -404,7 +419,7 @@ const dropoff = { latitude: 32.2, longitude: 35.3 };
   assert.equal(map.fits.length, 1, 'no-driver route fits once when host becomes nonzero');
 
   h.render(undefined, { ...baseProps, driver: pickup, follow: true });
-  assert.deepEqual(map.zooms, [15]);
+  assert.deepEqual(map.zooms, [16]);
   assert.deepEqual(plain(map.centers), [{ lat: pickup.latitude, lng: pickup.longitude }]);
   assert.equal(map.pans.length, 0, 'reduced motion centers immediately instead of panning');
   h.unmount();
