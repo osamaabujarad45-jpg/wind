@@ -1,6 +1,7 @@
 // Wave 5 Step 3: MapSheet v2 geometry.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import {
   computeMapSheetLayout,
   restingPeek,
@@ -150,5 +151,43 @@ assert.ok(liveOpen.peek > closedJob.peek, 'the open header is taller than at res
 assert.equal(restingPeek(liveOpen, true), closedJob.peek);
 assert.equal(restingPeek(liveOpen, false), liveOpen.peek, 'a header that never scrolls rests at its full height');
 assert.match(readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8'), /value = side \? 0 : rest;/);
+
+// 28 Dec: a decision is never cut by the closed sheet. On a 360x740 phone the closed summary has 212 px for a 355 px offer, and
+// opening used to cap it at 32% of the screen: Accept sat under Cancel, and a parcel sender's code and Call were below an inner scroll.
+const { offerFitsPeek, openForDecision } = await import('../src/map-sheet-geometry.ts');
+for (const [height, scale, fits] of [[568, 1, false], [740, 1, false], [844, 1, false], [915, 1, false], [1138, 1, true], [1138, 1.6, false]])
+  assert.equal(offerFitsPeek(height, scale), fits, `an offer's Accept at ${height} dp and ${scale}x text`);
+const ts = createRequire(import.meta.url)('typescript');
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const initializer = (source, name, fileName) => {
+  const ast = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let found;
+  const visit = node => { if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name && node.initializer) found ??= node.initializer.getText(ast); ts.forEachChild(node, visit); };
+  visit(ast);
+  assert.ok(found, `${name} is computed in ${fileName}`);
+  return ts.transpileModule(`(${found})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText.replace(/^"use strict";/, '').trim().replace(/;$/, '');
+};
+const orderSource = read('../src/app/order/[id].tsx'), sheetSource = read('../src/map-sheet.tsx');
+const run = (code, scope) => new Function(...Object.keys(scope), `return ${code};`)(...Object.values(scope));
+const decide = scope => run(initializer(orderSource, 'customerDecision', 'order.tsx'), { offersAtPeek: false, showParcelPickupCard: false, viewportHeight: 740, textScale: 1, offerFitsPeek, ...scope });
+const shown = (sheetOpen, customerDecision) => run(initializer(orderSource, 'sheetShown', 'order.tsx'), { sheetOpen, customerDecision, order: { status: 'searching' },
+  isDriver: false, shortUpright: false, mine: false, proposal: null, atPickup: false, doorStep: false, digitalDoor: false, showRideTripCode: false, driving: false, atDoor: false });
+assert.equal(shown(null, decide({ offersAtPeek: true })), true, 'an offer that would be cut opens the sheet');
+assert.equal(shown(null, decide({ offersAtPeek: true, viewportHeight: 1138 })), false, 'an offer that fits stays at peek over the map (O-Offers)');
+assert.equal(shown(null, decide({ showParcelPickupCard: true })), true, 'the sender sees the code and the captain at the door');
+assert.equal(shown(null, decide({})), false, 'nothing to decide: the map keeps its room');
+assert.equal(shown(false, decide({ offersAtPeek: true })), false, 'a sheet the customer closed over the offers stays closed');
+// The captain reaches the door while the sender is in the chat: the panel gives back a closed sheet, and the code still opens it.
+assert.equal(openForDecision(null, 'pickup', false, true), null, 'not counted as shown behind a panel');
+assert.deepEqual(openForDecision(null, 'pickup', false, false), { open: true }, 'shown when the panel closes');
+assert.equal(openForDecision('pickup', 'pickup', false, false), null, 'closed again by the customer: it stays closed');
+assert.deepEqual(openForDecision('offers', null, false, false), { open: false });
+assert.match(orderSource, /openForDecision\(decisionSeen, customerDecision, sheetOpen, focusedPanel\)/);
+const inBody = scope => run(initializer(sheetSource, 'headerInBody', 'map-sheet.tsx'), { openHeaderScrolls: true, open: true, scrollHeader: true, expandable: true, side: false, ...scope });
+assert.equal(inBody({}), true, 'open, the summary scrolls with the body');
+for (const off of [{ openHeaderScrolls: false }, { open: false }, { scrollHeader: false }, { side: true }]) assert.equal(inBody(off), false, JSON.stringify(off));
+assert.match(sheetSource, /\{headerInBody && <View onLayout=\{measureHeader\}[^>]*>\{header\}<\/View>\}\s*\{children\}/, 'it leads the body');
+assert.match(sheetSource, /\{headerInBody && notices && /, 'and a refused action still says why above the scrolling part');
+assert.match(orderSource, /notices=\{<>[\s\S]*?<ErrorText>[\s\S]*?<\/>\}\s*header=/);
 
 console.log('Wave 5 Step 3: MapSheet v2 geometry passed');

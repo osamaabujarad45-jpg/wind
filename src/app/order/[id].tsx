@@ -39,6 +39,7 @@ import { useDriverRecovery } from '../../use-driver-recovery';
 import { useSecondTick } from '../../use-second-tick';
 import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
+import { offerFitsPeek, openForDecision } from '../../map-sheet-geometry';
 import { maneuverDistance, maneuverIcon, maneuverText, nextManeuver } from '../../nav-steps';
 import RouteMap from '../../route-map';
 import { mapHostActive } from '../../map-host-state';
@@ -194,6 +195,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
+  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | null>(null); // the last decision that could open the sheet by itself
   const sheetBeforePanel = useRef<boolean | null>(null);
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel' | 'chat'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const focused = useIsFocused();
@@ -538,11 +540,22 @@ function OrderDetail({ me }: { me: Me | null }) {
   const atDoor = driving && (doorSeen === doorKey || !!order.dropoffPoint && !!order.driverLocation && !location?.stale
     && crowKm(order.dropoffPoint, order.driverLocation) * 1000 <= RIDE_ARRIVAL_RADIUS_METERS);
   if (atDoor && doorSeen !== doorKey) setDoorSeen(doorKey);
+  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
+  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  // Something the customer must act on opens the sheet by itself when the closed one would cut it: an offer whose Accept would sit
+  // under Cancel, or the code and the captain at the parcel's door. A sheet closed before it arrived opens once; closed after, it stays.
+  const customerDecision = offersAtPeek && !offerFitsPeek(viewportHeight, textScale) ? 'offers' : showParcelPickupCard ? 'pickup' : null;
+  const decided = openForDecision(decisionSeen, customerDecision, sheetOpen, focusedPanel);
+  if (decided) {
+    setDecisionSeen(customerDecision);
+    if (decided.open) setSheetOpen(null);
+  }
   // The sheet's effective shown state, including the defaults that pin it open before the viewer ever moves it: a
   // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step once the captain is there. Panel open/close
   // saves and restores this value, so Keep returns to the sheet exactly as it stood (15 Dec review).
   const sheetShown = sheetOpen ?? (isDriver && order.status === 'searching' && shortUpright
-    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || (doorStep || digitalDoor || showRideTripCode) && (!driving || atDoor));
+    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || (doorStep || digitalDoor || showRideTripCode) && (!driving || atDoor)
+    || !!customerDecision);
   const doorLater = driving && !atDoor && !sheetShown && code === '' && advanceShown; // the road first: one button, which opens the door steps
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
@@ -680,8 +693,6 @@ function OrderDetail({ me }: { me: Me | null }) {
     : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
     : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
       : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned'];
-  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
-  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
   const tightSearch = compactSearch && viewportHeight < 440;
   // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
@@ -1210,8 +1221,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       </ControlStrip>}
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd} onBodyScroll={chatScrolled}
-      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
-      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
+      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch} openHeaderScrolls
+      notices={<>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
@@ -1222,6 +1233,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
+      </>}
+      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!focusedPanel && !!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.forest} />
