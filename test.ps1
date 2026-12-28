@@ -24,6 +24,7 @@ if ($Suite -contains 'browser') {
     if ($Suite.Count -ne 1) { throw 'Run -Suite browser separately on the browser worker.' }
     if (!$PSBoundParameters.ContainsKey('SandboxId')) { $SandboxId = 'sbx_001m9kqe602dv5zk91t84qqa8hh' }
 }
+if ($Suite -contains 'native' -and !$PSBoundParameters.ContainsKey('SandboxId')) { $SandboxId = 'sbx_001m7pgka55ta1nnb9bb9ah8yrr' } # the Android worker
 $target = "$SandboxId@sbx_cloud"
 $previousIndex = $env:GIT_INDEX_FILE
 $index = Join-Path ([IO.Path]::GetTempPath()) "wind-$([guid]::NewGuid()).index"

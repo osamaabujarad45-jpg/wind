@@ -61,7 +61,7 @@ provider is unavailable.
 | Platform suite | Native runtime fingerprint, phone evidence checks, navigation guards, image inputs and PWA contracts | No device is driven by this suite. |
 | Browser suite | Bilingual install guide, RTL/LTR, language persistence, manifest and icon in Chromium, Firefox and WebKit | Test Safari Add to Home Screen, launch and permissions on an iPhone. |
 | Expo export | Android, iOS and web bundles in CI | Bundles cannot establish binary installation or startup. |
-| Native projects | Generate both consumer projects in a fresh archive. CI also compiles and hashes an arm64 Android debug APK. | A debug APK cannot establish release signing or installation. iOS compilation still requires a signed build workflow. |
+| Native projects | Generate both consumer projects in a fresh archive, then compile and hash an arm64 Android debug APK on the Android worker (`./test.ps1 -Suite native`). | A debug APK cannot establish release signing or installation. iOS compilation still requires a signed build workflow. |
 | Android | Inspect the compiled APK and verify installed package, signer, version and digest against one candidate | Use the physical OPPO CPH2127. Record OS and API level. API 24–25 need separate physical evidence. |
 | Native iOS | Keep the generated project, signed build and device evidence separate | Follow [iPhone access](docs/IOS-ACCESS.md) for a signed build and real iPhone checks. |
 

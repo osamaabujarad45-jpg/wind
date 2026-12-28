@@ -18,16 +18,31 @@ export PATH="$HOME/node24/bin:$PATH" BICEP_COMMAND="$HOME/bicep/bicep"
 export CI=1 EXPO_NO_TELEMETRY=1 NODE_OPTIONS=--max-old-space-size=3072
 [[ $(node -v) == v24.12.0 ]] || die 'expected Node 24.12.0'
 # Reuse an approved prepared tree only if its lockfile matches. Copy writable caches privately.
+# A tree can carry the right lockfile and still miss packages, so compare every installed version too.
+installed_matches() {
+  node - "$1" <<'NODE'
+const { readFileSync } = require('node:fs');
+const root = process.argv[2];
+const wrong = Object.entries(JSON.parse(readFileSync('package-lock.json', 'utf8')).packages).filter(([path, entry]) => {
+  if (!path || entry.link || !path.startsWith('node_modules/')) return false;
+  try { return JSON.parse(readFileSync(`${root}/${path}/package.json`, 'utf8')).version !== entry.version; } catch { return !entry.optional; }
+});
+if (wrong.length) { console.error(`Skipping ${root}: ${wrong.length} packages missing or at another version`); process.exit(1); }
+NODE
+}
+# The browser suite copies only Playwright and checks its versions itself, so it passes "partial".
 find_prepared_root() {
   local candidate
   if [[ -n ${WIND_PREPARED_ROOT:-} ]]; then
     [[ -f "$WIND_PREPARED_ROOT/package-lock.json" && -d "$WIND_PREPARED_ROOT/node_modules" ]] || die "prepared dependency root is incomplete: $WIND_PREPARED_ROOT"
     cmp -s package-lock.json "$WIND_PREPARED_ROOT/package-lock.json" || die "prepared dependency lock mismatch at $WIND_PREPARED_ROOT"
+    [[ ${1:-} == partial ]] || installed_matches "$WIND_PREPARED_ROOT" || die "prepared dependencies are incomplete at $WIND_PREPARED_ROOT"
     printf '%s' "$WIND_PREPARED_ROOT"
     return
   fi
   for candidate in "$HOME"/workspace/* "$HOME"/workspace/*/*; do
-    if [[ -f "$candidate/package-lock.json" && -d "$candidate/node_modules" ]] && cmp -s package-lock.json "$candidate/package-lock.json"; then
+    if [[ -f "$candidate/package-lock.json" && -d "$candidate/node_modules" ]] && cmp -s package-lock.json "$candidate/package-lock.json" \
+      && { [[ ${1:-} == partial ]] || installed_matches "$candidate"; }; then
       printf '%s' "$candidate"
       return
     fi
@@ -36,7 +51,7 @@ find_prepared_root() {
 }
 if [[ $# == 1 && $1 == browser ]]; then
   # The browser worker has the matching Playwright image. No app dependencies or database needed.
-  deps=$(find_prepared_root)
+  deps=$(find_prepared_root partial)
   mkdir node_modules
   for package in playwright playwright-core; do
     cp -a "$(realpath -e "$deps/node_modules/$package")" "node_modules/$package"
@@ -58,12 +73,16 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node
 import { dirname, relative, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+const modules = realpathSync('node_modules');
+assert.equal(modules, resolve('node_modules'), 'node_modules must be a private copy');
 const links = Object.entries(packages).filter(([, entry]) => entry.link);
 for (const [path, entry] of links) {
   const target = path.endsWith('/node-forge') ? 'vendor/node-forge' : entry.resolved;
   assert.match(target, /^vendor\/[\w-]+$/);
   const expected = resolve(target);
   mkdirSync(dirname(path), { recursive: true });
+  // A linked parent would send the next two lines into another checkout.
+  assert.equal(realpathSync(dirname(path)), dirname(resolve(path)), 'linked parent of ' + path);
   rmSync(path, { recursive: true, force: true });
   symlinkSync(relative(dirname(resolve(path)), expected), path);
   assert.equal(realpathSync(path), expected, 'wrong vendor link ' + path);
@@ -133,20 +152,27 @@ for suite in "$@"; do
         node node_modules/expo/bin/cli export --platform web --max-workers 1 --output-dir .expo/web
       run node scripts/check-retired-hosts.mjs .expo/web ;;
     native)
-      if docker image inspect wind-c74-android:node24 >/dev/null 2>&1; then
-        # The worker's own Gradle cache: a fresh one fills its disk, and one in memory gets the build killed.
-        gradle=${WIND_GRADLE_CACHE:-$HOME/workspace/wind-apk-b606ac66-gradle}
-        [[ -d $gradle/caches ]] || die "no Gradle cache at $gradle"
-        # The container runs as root for that cache, so it hands the workspace back for cleanup.
-        run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
-          -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle -e OWNER="$(id -u):$(id -g)" \
-          -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
-          -v "$PWD:/app" -v "$gradle:/gradle" -w /app --entrypoint bash wind-c74-android:node24 \
-          -c 'trap "chown -R $OWNER /app" EXIT; bash scripts/check-native-projects.sh --compile-android'
-      else
-        run env EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com \
-          bash scripts/check-native-projects.sh --compile-android
-      fi ;;
+      docker image inspect wind-c74-android:node24 >/dev/null 2>&1 || die 'this worker has no wind-c74-android:node24 image'
+      # Wind's own Gradle cache on this worker: a fresh one fills its disk, and one in memory gets the build killed.
+      # Every Wind Android build uses it from a root container, one at a time.
+      gradle=${WIND_GRADLE_CACHE:-$HOME/workspace/wind-apk-b606ac66-gradle}
+      [[ -d $gradle/caches ]] || die "no Gradle cache at $gradle"
+      others=$(docker ps --format '{{.Names}}' --filter ancestor=wind-c74-android:node24)
+      [[ -z $others ]] || die "another Android build is running: $others"
+      # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
+      hand_back() {
+        local ids
+        ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}")
+        if [[ -n $ids ]]; then docker rm -f $ids >/dev/null; fi
+        docker run --rm --pull=never -v "$PWD:/app" --entrypoint chown wind-c74-android:node24 -R "$(id -u):$(id -g)" /app
+      }
+      trap hand_back EXIT
+      trap 'exit 143' HUP INT TERM
+      run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
+        -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
+        -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
+        -v "$PWD:/app" -v "$gradle:/gradle" -w /app --entrypoint bash wind-c74-android:node24 \
+        scripts/check-native-projects.sh --compile-android ;;
     platform)
       for test in native-runtime phone-evidence theme-context deployment perf-and-ios-pwa; do
         run node "tests/$test.test.mjs"

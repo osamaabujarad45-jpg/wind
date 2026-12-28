@@ -23,7 +23,7 @@ import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
 import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
-import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
+import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, comma, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
 import PinSheet from '../../pin-sheet';
@@ -196,15 +196,16 @@ function OrderDetail({ me }: { me: Me | null }) {
   const sheetBeforePanel = useRef<boolean | null>(null);
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
-  // The chat sits under the codes, so its button opens it and brings it into view. Both marks move with the sheet: only their distance counts.
-  const bodyTop = useRef<View>(null), chatTop = useRef<View>(null);
-  const [chatJump, setChatJump] = useState(0);
-  useEffect(() => {
-    if (!chatJump) return;
-    const timer = setTimeout(() => bodyTop.current?.measureInWindow((_x, top) => chatTop.current?.measureInWindow((_cx, y) =>
-      sheetScroll.current?.scrollTo({ y: Math.max(0, y - top), animated: !reduced }))), 120); // after the opened chat has been laid out
-    return () => clearTimeout(timer);
-  }, [chatJump, reduced]);
+  // The chat sits under the codes, so its button opens it and brings it into view. The marks move with the sheet: only their distances count.
+  const bodyTop = useRef<View>(null), chatTop = useRef<View>(null), chatEnd = useRef<View>(null);
+  const bodyHeight = useRef(0), chatJump = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(chatJump.current), [id]);
+  const jumpToChat = () => {
+    clearTimeout(chatJump.current);
+    chatJump.current = setTimeout(() => bodyTop.current?.measureInWindow((_x, top) => chatTop.current?.measureInWindow((_cx, start) =>
+      // A long chat shows its end, where the newest message and the field are.
+      chatEnd.current?.measureInWindow((_ex, end) => sheetScroll.current?.scrollTo({ y: Math.max(0, start - top, bodyHeight.current ? end - top - bodyHeight.current : 0), animated: !reduced })))), 120); // after the opened chat is laid out
+  };
   const side = useSideSheet();
   const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
@@ -559,6 +560,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const handleSheetOpenChange = (next: boolean) => {
     setSheetOpen(next);
     if (!next) {
+      clearTimeout(chatJump.current);
       sheetBeforePanel.current = null;
       openPanels.current.clear();
       setCancelSheet({ id, open: false });
@@ -572,7 +574,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const openChat = canChat ? () => {
     setChatOpen({ id, open: true });
     setSheetOpen(true);
-    setChatJump(n => n + 1);
+    jumpToChat();
   } : undefined;
   const openDoor = () => {
     setSheetOpen(true);
@@ -944,6 +946,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           if (accountId !== null) void saveMessagesOnly(accountId, on).catch(() => undefined);
         }}
         onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
+    <View ref={chatEnd} collapsable={false} />
 
     <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
@@ -1195,7 +1198,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {topHelpButton}
       </ControlStrip>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={height => { bodyHeight.current = height; }}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
@@ -1390,7 +1393,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
 }) {
   const { colors, palette } = useTheme();
   const styles = useStyles();
-  const { c, err, row, rtl } = useCopy();
+  const { c, err, language, row, rtl } = useCopy();
   const { stamp } = useFormat();
   const { data, error, reload, setData } = useApi<Message[]>(`/orders/${orderId}/messages`, live ? 5000 : undefined);
   // Announce only new messages from the other side; a live region around the list would re-read it every poll.
@@ -1468,14 +1471,14 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
         {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}
-          accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`)}>
+          accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}${comma(language)}${stamp(m.createdAt)}`)}>
           {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
           <Txt>{isolate(m.body)}</Txt>
           <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}
     {mineUnsent.map(u => <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
-      <Txt accessibilityLabel={`${c.you}: ${u.body}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
+      <Txt accessibilityLabel={`${c.you}: ${u.body}${comma(language)}${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
         {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
@@ -1532,12 +1535,12 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
 /** Where the driver goes next, marked as on the map and the route line, with who is there and how long it takes. */
 function NextStop({ label, place, note, person, dropoff, eta, km }: { label: string; place: string; note?: string; person?: string; dropoff: boolean; eta?: string; km?: string }) {
   const { palette } = useTheme();
-  const { rtl } = useCopy();
+  const { rtl, language } = useCopy();
   const large = useTextScale() > wrapAbove; // the town keeps the whole line; the minutes go under it
   const who = person ? `${label} · ${isolate(person)}` : label;
   return <Row gap={12} style={{ alignItems: 'flex-start' }}>
     <View style={{ paddingTop: 3 }}><StopMark end={dropoff} size={20} hole={palette.paper} /></View>
-    <View accessible accessibilityLabel={aloud([who, place, note].filter(Boolean).join(', '))} style={{ flex: 1, minWidth: 0 }}>
+    <View accessible accessibilityLabel={aloud([who, place, note].filter(Boolean).join(comma(language)))} style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="caption">{who}</Txt>
       <Txt variant="h1">{place}</Txt>
       {!!note && <Txt variant="label" numberOfLines={2} style={{ color: palette.secondary }}>{isolate(note)}</Txt>}

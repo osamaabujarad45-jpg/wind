@@ -681,6 +681,13 @@ async function fullScenario() {
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
   await customerPage.getByText(visibleText('I am at the entrance.')).waitFor();
+  // A long chat opens at its end: the newest message and the field, not the first message.
+  for (let n = 1; n <= 12; n++) await call(`/orders/${id}/messages`, { token: driverToken, body: { body: `Update ${n}` } });
+  await customerPage.getByText(visibleText('Update 12')).waitFor();
+  await button(customerPage, c.sheetCollapse).click();
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'A long chat left the message field out of view');
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();

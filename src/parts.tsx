@@ -45,7 +45,7 @@ const dateTimeFormatters = {
   },
 };
 
-const comma = (language: 'ar' | 'en') => language === 'ar' ? '، ' : ', ';
+export const comma = (language: 'ar' | 'en') => language === 'ar' ? '، ' : ', ';
 
 export function useFormat() {
   const { language } = useCopy();
@@ -242,12 +242,12 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
   const state = statusText(c, order, mine);
   const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
     ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
-  const label = [orderCode(order.id), c[order.service], route, money(total), state, scheduled].filter(Boolean).join(', ');
+  const label = [orderCode(order.id), c[order.service], route, money(total), state, scheduled].filter(Boolean).join(comma(language));
   const open = () => router.push(`/order/${order.id}`);
   if (grounded) {
     const service = c[order.service] + (order.shared ? `${comma(language)}${c.shared}` : '');
     const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? stamp(order.createdAt);
-    const label = [orderCode(order.id), service, route, money(total), state, when].join(', ');
+    const label = [orderCode(order.id), service, route, money(total), state, when].join(comma(language));
     const badge = <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>;
     const mark = <Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={lines[lineOf[order.service]].color} />;
     // A live order is a plate: what is happening and what it costs on top, the road under it. An order that is over is one
@@ -694,7 +694,7 @@ export function AccountScreen() {
   return <Screen>
     <Header title={c.account} />
     <View style={[styles.idPlate, shadow]}>
-      {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
+      {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(comma(language))}
         onPress={openProfiles} style={sign}>
         {identity}
         <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>

@@ -1,5 +1,7 @@
 # Wind 5 next-lead handoff
 
+> Historical record of `3d1eb38f`. The work continued on PR #392 (`lead/integration-1228`): current results are in [`tasks/evidence.md`](../../tasks/evidence.md), and the native hash is the one in `scripts/native-runtime.json`. The `.scratch` links work only on the owner's PC.
+
 Status at handoff is **HOLD**. This document is the current transfer record for the navigation-bar and physical-device work. It supplements the historical coordination memory in [`WIND5-DOT-MEMORY.md`](./WIND5-DOT-MEMORY.md). Verify every fact against the live checkout before delivery.
 
 ## Checkout identity
