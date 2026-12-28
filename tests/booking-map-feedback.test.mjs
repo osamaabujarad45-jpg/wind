@@ -90,35 +90,31 @@ assert.equal(context.follow()[0], -170);
   live.state.journey = false; live.redraw();
   assert.equal(visibility.poi_cafe, 'visible', 'next scene has full context');
 }
-// MP-01. During the first 375x669 paint the sheet still occupies its tablet footprint.
+// MP-01. During the first 375x669 paint the sheet still occupies its tablet footprint. The camera lands in the same frame
+// as the resize: a refit that waits moves the map in paints a person sees, and each move marks its tiles as not drawn.
 {
-  const frames = new Map(), fits = [];
-  let resize, serial = 0;
-  const paint = () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn()); };
+  const fits = [];
+  let resize;
   const scene = { mode: 'route', driver: null, labels: { pickup: 'A' }, insets: { top: 165, bottom: 512 } };
   const box = { ...mapEl, clientHeight: 1138, clientWidth: 711 };
-  const ctx = { state: scene, mapEl: box, padding: 40, moved: false, failed: false, webglLost: false,
-    previousOverview: null, resizeRefit: 0, framed: '', framePoints: () => [{}], validPoint: Boolean, fitBounds: x => x,
-    map: { on: (_, fn) => { resize = fn; }, fitBounds: (_, options) => fits.push(options.padding) },
-    requestAnimationFrame: fn => { frames.set(++serial, fn); return serial; }, cancelAnimationFrame: id => frames.delete(id) };
+  const ctx = { state: scene, mapEl: box, padding: 40, moved: false, previousOverview: null, framed: '',
+    framePoints: () => [{}], validPoint: Boolean, fitBounds: x => x,
+    map: { on: (_, fn) => { resize = fn; }, fitBounds: (_, options) => fits.push(options) } };
   runInNewContext(segment('const hasStopLabel =', 'insetCss();') + segment('function refit(', 'function draw(paddingChanged')
     + segment("map.on('resize', () => {", 'map.resize();') + 'globalThis.fit = fitPadding;', ctx);
   Object.assign(box, { clientWidth: 375, clientHeight: 669 });
-  resize(); paint();
-  assert.equal(fits.length, 0, 'the first frame retains the cached zoom');
+  resize();
   assert.equal(ctx.fit().top, 165 + 44);
   assert.equal(ctx.fit().bottom, 512 + 24, 'no extra margin when the labels already exhaust the height');
+  assert.equal(fits.length, 1, 'the resize itself frames the route');
+  assert.equal(fits[0].duration, 0, 'without a glide');
+  assert.equal(fits[0].padding.top + fits[0].padding.bottom, 669 - 80, 'old insets still leave a strip of map');
+  assert.equal(fits[0].padding.top, Math.floor(589 * 209 / (209 + 536)));
   scene.insets = { top: 112, bottom: 301 };
-  ctx.refit(0); paint();
-  assert.equal(fits.length, 1, 'fresh sheet insets take over and cancel the fallback');
-  assert.equal(fits[0].top, 112 + 44 + 16, 'the new insets keep the normal short-screen margin');
-  scene.insets = { top: 165, bottom: 512 };
-  resize(); paint(); paint();
-  assert.equal(fits.length, 2, 'a resize without another bridge update eventually settles');
-  assert.equal(fits[1].top + fits[1].bottom, 669 - 80);
-  assert.equal(fits[1].top, Math.floor(589 * 209 / (209 + 536)));
-  resize(); ctx.moved = true; paint(); paint();
-  assert.equal(fits.length, 2, 'a gesture owns the camera before the fallback');
+  ctx.refit(0);
+  assert.equal(fits[1].padding.top, 112 + 44 + 16, 'the new insets keep the normal short-screen margin');
+  ctx.moved = true; resize();
+  assert.equal(fits.length, 2, 'a gesture owns the camera');
 }
 state.labels = null;
 assert.equal(context.fit().left, 40, 'unlabelled maps only reserve their base padding');

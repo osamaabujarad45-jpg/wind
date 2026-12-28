@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aI3WRcq7ri4+ODYMOSXO4jY4Qon2uVdO2/PdY4eOnfE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1bGMTABz9wqm6wmFZbPfI08TKUP/E/bh/dmwdfT/q9E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
@@ -829,15 +829,7 @@ map.once('style.load', () => {
     if (state.driver) {
       drawnDriver = '';
       drawDriver();
-    } else {
-      // Paint the cached zoom first. A new sheet measurement supersedes this fallback.
-      cancelAnimationFrame(resizeRefit);
-      resizeRefit = requestAnimationFrame(() => {
-        resizeRefit = requestAnimationFrame(() => {
-          if (!moved && !failed && !webglLost) refit(0);
-        });
-      });
-    }
+    } else refit(0); // now, so the redraw after a resize paints the final camera; waiting moves the map in frames people see
   });
   map.resize();
   window.addEventListener('resize', () => {
@@ -891,7 +883,6 @@ const followOffset = () => {
   return [x - east * lead / 80, y + north * lead / 80];
 };
 let previousOverview = null;
-let resizeRefit = 0;
 let drawnLines = '', drawnDriver = '', drawnClosed = '', framed = '', closedMarkers = [];
 let linesRef = [], framedRef = [], drawnRoadOpacity = null, drawnGuard = '', drawnCars = '', drawnUser = '';
 let journeyFocus = false;
@@ -924,13 +915,11 @@ const framePoints = () => routeFramePoints(state);
 function enterScene() {
   moved = false; recenter.style.display = 'none';
   previousOverview = null; framed = ''; framedRef = []; drawnDriver = '';
-  if (resizeRefit) cancelAnimationFrame(resizeRefit);
   if (frame) cancelAnimationFrame(frame);
   marker?.remove(); marker = undefined; shown = undefined; at = undefined; turned = undefined;
   map.getSource('accuracy')?.setData(empty);
 }
 function refit(duration) {
-  cancelAnimationFrame(resizeRefit);
   if (state.mode !== 'route' || state.driver) return;
   const points = framePoints().filter(validPoint);
   if (!points.length) return;
