@@ -94,11 +94,11 @@ try {
     INSERT INTO courier_block_reviews(order_id,driver_id,blocked_by,service,from_status,trip_pay_cents,blocked_at,due_at,note)
     VALUES(100,1,3,'ride','in_transit',1000,1,2,'ride-review');`);
   assert.equal(upgraded.prepare('SELECT service FROM courier_block_reviews WHERE order_id = 100').get().service, 'ride');
-  // A blocked administrator has no authority in a locked mutation on this backend either.
+  // A blocked administrator has no authority on this backend either, locked or unlocked (even with a stale active projection).
   const persistence = new Persistence({ sqlite: upgraded });
   const staff = { id: 3, role: 'admin', status: 'active' };
   assert.equal((await persistence.transaction(() => staffActor(persistence, staff, true), { commandId: 'blocked-staff' })).role, '');
-  assert.equal((await staffActor(persistence, { ...staff, status: 'blocked' })).role, '');
+  assert.equal((await staffActor(persistence, staff)).role, '');
   upgraded.close();
   console.log('Schema parity SQLite checks passed: guard replacement and fresh/upgraded indexes.');
 } finally {

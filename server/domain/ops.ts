@@ -22,7 +22,6 @@ export async function staffActor(db: Persistence, actor: Actor, lock = false): P
   if (lock && !db.inTransaction) throw new Error('Locking staff authority requires a transaction');
   const scoped = await opsAvailable(db);
   const none = { ...actor, role: '', staff_role: null };
-  if (!scoped && !lock) return actor.status === 'blocked' ? none : actor;
   // Freeze the role through the write while allowing audit foreign keys to reference this staff row.
   const row = await db.one(`SELECT role,status${scoped ? ',staff_role' : ''} FROM users WHERE id=?${lock && db.backend === 'postgres' ? ' FOR SHARE' : ''}`, actor.id);
   return row && row.status !== 'blocked'

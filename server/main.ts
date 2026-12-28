@@ -2929,7 +2929,7 @@ async function alertReachable(userId: number) {
 }
 const alertAccountState = () => alertState(persistence, alertReachable);
 registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: emailTransaction,
-  needOwner: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail); },
+  needOwner: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail); },
   limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
   ring: accountId => queuePush([accountId], 'attention', 0, '/') });
 /** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
@@ -5754,7 +5754,7 @@ const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, l
     try { const value = await work(); await persistence.exec('COMMIT'); return value; }
     catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
   }),
-  needSupport: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail, 'support'); } });
+  needSupport: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); } });
 /** Messages waiting for an answer ring again by day (the first one rang when it arrived). */
 export const remindSupport = async (now = Date.now()) => {
   if (isNight(now)) return false;
@@ -5763,7 +5763,7 @@ export const remindSupport = async (now = Date.now()) => {
   return sent;
 };
 registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: emailTransaction, writeToPerson: supportInbox.writeToPerson,
-  needReviewer: async user => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user), fail, 'driver_reviewer'); } });
+  needReviewer: async (user, lock = false) => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
