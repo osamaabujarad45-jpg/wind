@@ -91,7 +91,7 @@ assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : spokenLabe
 // 1. map.html: the role follows the mode the update leads to. Run the page's own lines against a fake map element.
 {
   const start = mapPage.indexOf('window.wind = update => {');
-  const body = mapPage.slice(mapPage.indexOf('\n', start) + 1, mapPage.indexOf('  const refit_', start)).replace('if (failed) return;', '');
+  const body = mapPage.slice(mapPage.indexOf('\n', start) + 1, mapPage.indexOf('  const refit_', start)).replace("if (failed || !update || typeof update !== 'object' || Array.isArray(update)) return;", '');
   assert.match(body, /\(update\.mode \?\? state\.mode\) === 'pin'/, 'the next mode is decided before the state is assigned');
   const step = new Function('state', 'mapEl', 'update', `${body}\nObject.assign(state, update);`);
   const element = () => { const attrs = new Map(); return { attrs, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: k => attrs.delete(k) }; };

@@ -291,9 +291,9 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   const peeks = [];
   const props = { header: 'summary', footer: 'actions', children: 'body', scrollHeader: true, open: false, onOpenChange() {}, onPeek: value => peeks.push(value) };
   let tree = view.render(view.exports.MapSheet, props);
-  layout(room(tree), 640); layout(header(tree), 200); layout(footer(tree), 70);
+  layout(room(tree), 640); layout(header(tree), 165); layout(footer(tree), 70);
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), GRIP + 200 + 70);
+  assert.equal(peeks.at(-1), GRIP + 165 + 70);
   const count = peeks.length;
   tree = view.render(view.exports.MapSheet, { ...props, open: true });
   layout(header(tree), 140); // opened: the scrollHeader limit shrinks
@@ -307,9 +307,9 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   assert.equal(peeks.length, count, 'every smaller open footprint is held');
   layout(room(tree), 640); // keyboard closed
   tree = view.render(view.exports.MapSheet, { ...props, open: false });
-  layout(header(tree), 200);
+  layout(header(tree), 165);
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), GRIP + 200 + 70, 'collapse reports the exact collapsed footprint');
+  assert.equal(peeks.at(-1), GRIP + 165 + 70, 'collapse reports the exact collapsed footprint');
 });
 
 check('DOT-R5: a portrait size smaller than the stale landscape one keeps the larger inset until collapse', () => {
