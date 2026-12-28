@@ -50,8 +50,16 @@ try {
   const capInput = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'Gate', dropoffNote: 'Door', contact: '0599700203', detail: 'Box' };
   const capPrice = quote(defaultSettings, capInput);
-  const attempts = await Promise.all(Array.from({ length: 9 }, () =>
-    call('/orders', { token: capToken, body: { ...capInput, quotedPrice: capPrice } }).then(order => order.id, error => error)));
+  // A busy server refuses a create that waited too long for the lock (503, rolled back); the person tries again.
+  const book = async (triesLeft = 10) => {
+    try { return (await call('/orders', { token: capToken, body: { ...capInput, quotedPrice: capPrice } })).id; }
+    catch (error) {
+      if (error.actual !== 503 || triesLeft === 0) return error;
+      await new Promise(done => setTimeout(done, 100));
+      return book(triesLeft - 1);
+    }
+  };
+  const attempts = await Promise.all(Array.from({ length: 9 }, () => book()));
   const created = attempts.filter(value => typeof value === 'number');
   const refused = attempts.filter(value => typeof value !== 'number');
   assert.equal(created.length, 5, `exactly the cap of searching orders is created: ${created.length}`);
