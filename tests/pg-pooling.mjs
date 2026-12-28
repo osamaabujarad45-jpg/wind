@@ -34,6 +34,12 @@ try {
     assert.equal((await f.call(path, { token: f.customer.token, body, expect: 409 })).error, 'pooling_unavailable');
   }
   const driver = await addDriver(f, { latitude: 32.3105, longitude: 35.025 });
+  const nearby = async () => (await f.call('/drivers/nearby?service=ride&near=32.31,35.02', { token: f.customer.token })).count;
+  await f.call('/jobs?near=32.31,35.02', { token: driver.driver.token });
+  assert.equal(await nearby(), 1);
+  await f.check('driver_license', { driverId: driver.driver.user.id }, { outcome: 'suspended' });
+  assert.equal(await nearby(), 0, 'the most recent license decision applies during the map TTL');
+  await f.check('driver_license', { driverId: driver.driver.user.id });
   const first = await bookRide(f, { shared: true, option: '2' });
   await assessFor(f, first, driver.vehicle, 2);
   await f.call(`/orders/${first.id}/dispatch/retry`, { token: f.customer.token, body: {} });

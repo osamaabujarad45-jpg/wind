@@ -5503,9 +5503,16 @@ const aerialTiles = createAerialTileHandler({
 registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
 registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
-  available: async (driverId, service, vehicle) => {
-    const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
-    if (!driver || driver.role !== 'driver' || driver.status !== 'active' || (accountModes && !await captainOnline(persistence, driverId))) return false;
+  available: async (driverId, service, vehicle, viewerId) => {
+    const shopReady = await shopTables(persistence);
+    const driver = await one(`SELECT u.vehicle, u.approved_at, ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
+      (SELECT value FROM settings WHERE key = 'driverCashCap') AS driver_cash_cap
+      FROM users u WHERE u.id = ? AND u.role = 'driver' AND u.status = 'active'
+      ${await pairOpenSql(persistence, 'u.id', String(Number(viewerId)))}`, driverId);
+    if (!driver || driver.vehicle !== vehicle || (production && selfService && !accountModes && !driver.approved_at)
+      || (accountModes && !await captainOnline(persistence, driverId)) || await eligibility.documentExpired(driverId)) return false;
+    const cap = Number(driver.driver_cash_cap ?? (enabledServices.includes('shop') ? 1000 : defaultSettings.driverCashCap));
+    if (cashExposureFrom(driver) >= Math.round(cap * 100)) return false;
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
@@ -6223,6 +6230,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       vehicle !== (target.vehicle ?? null) ? 'vehicle' : null,
       plate !== (target.plate ?? null) ? 'plate' : null,
     ].filter(Boolean);
+    if (vehicleChanged || roleChanged || accountStatus !== target.status) persistence.defer(() => forgetDriver(target.id));
     if (auditFields.length) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'USER_UPDATED', ?, ?)`,
       user.id, JSON.stringify({ targetId: target.id, fields: auditFields, identityChanged, roleChanged: storedRole !== target.role }), now));
     for (const o of carrying) {

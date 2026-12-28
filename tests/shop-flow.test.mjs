@@ -464,6 +464,23 @@ try {
   const cash = await call('/driver/cash', { token: captain.token });
   assert.equal(cash.shopCents, goods + 200, 'the captain owes the goods and the service fee they collected');
   assert.equal(cash.owedCents, Math.round(commissionOn(10, defaultSettings.commission) * 100) + goods + 200);
+  // BE-09: the captain is known to the board. Eligibility changes apply before the next board poll.
+  const nearbyCount = async () => (await call('/drivers/nearby?service=parcel&near=32.312,35.029', { token: customer.token })).count;
+  await call('/jobs?near=32.312,35.029', { token: captain.token });
+  assert.equal(await nearbyCount(), 1);
+  await call(`/orders/${order.id}/pair-block`, { token: captain.token, body: { blocked: true } });
+  assert.equal(await nearbyCount(), 0);
+  await call(`/orders/${order.id}/pair-block`, { token: captain.token, body: { blocked: false } });
+  const changeCap = value => persistence.atomic({ purpose: 'test' }, () => persistence.run(
+    "INSERT INTO settings(key,value) VALUES('driverCashCap',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", value));
+  await changeCap(cash.owedCents / 100);
+  assert.equal(await nearbyCount(), 0, 'exactly at the cap');
+  await changeCap(me.settings.driverCashCap);
+  assert.equal(await nearbyCount(), 1);
+  const vehicle = value => persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET vehicle=? WHERE id=?', value, captain.user.id));
+  await vehicle('car');
+  assert.equal(await nearbyCount(), 0, 'the board remembers a different vehicle');
+  await vehicle('motorcycle');
 
   // ---- payout waits for the captain's handover (MER-07) ----
   let statement = await call('/merchant/statement', { token: owner.token });
