@@ -1489,6 +1489,13 @@ if (!audit && (!only || only.includes('personal-home-narrow'))) {
     // scheduled parcel and the other orders wait behind "Other current orders", which opens Orders.
     const moreLink = page.getByRole('link', { name: t.personalMoreActive.split(' (')[0] });
     await moreLink.waitFor({ state: 'visible' });
+    // The live order is one whole line of at least 48 px between the grip and the service tabs, never a cut card.
+    const strip = await page.getByRole('button', { name: /^[\u2066-\u2069]*WND/ }).first().boundingBox();
+    const gripBox = await page.getByRole('button', { name: t.sheetExpand, exact: true }).boundingBox();
+    const tabs = await page.getByRole('radiogroup', { name: t.personalServices, exact: true }).boundingBox();
+    await page.screenshot({ path: join(narrowDir, `home-short-${language}.png`) });
+    assert.ok(strip && gripBox && tabs && strip.height >= 48 && strip.y >= gripBox.y + gripBox.height - 1 && strip.y + strip.height <= tabs.y,
+      `${language}: the live order fits whole on a short Home: ${JSON.stringify({ strip, gripBox, tabs })}`);
     assert.equal(await page.getByText(scheduledLabel).count(), 0, 'one strip fits this height; the scheduled parcel is not a second card');
     await page.getByRole('button', { name: t.sheetExpand, exact: true }).click();
     await page.getByRole('button', { name: t.sheetCollapse, exact: true }).click();

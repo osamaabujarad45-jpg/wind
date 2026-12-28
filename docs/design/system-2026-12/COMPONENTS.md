@@ -89,7 +89,7 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. `clamp` caps a long Shop address (Home: 2 lines). When the visible question isolates user text, `accessibilityLabel` gives the spoken form without bidi marks. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
 
-**LiveStrip** — card, 64 min height: state mark, title (state word + the one number: "On the way · 12 min"), one caption line (who · plate · where), chevron. At most two on Home, then "N more current orders" as a text link. Attention states colour the title amber.
+**LiveStrip** — card, 64 min height (`tight`: one 48 line with the state alone, when the peek of a short phone has no room for both lines; the spoken label keeps the rest): state mark, title (state word + the one number: "On the way · 12 min"), one caption line (who · plate · where), chevron. At most two on Home, then "N more current orders" as a text link. Attention states colour the title amber.
 
 **OptionRow** — 72 min with a caption, 56 without one, radius 12, 1 px `field` edge (3:1 on paper), 2 px forest edge when selected (the padding gives back the extra pixel, so content does not move), a line tile (or a muted tile for an `icon` without a line), title, one caption, price at the end, read left to right. Above `wrapAbove` text size the price goes under the title. Radio semantics; the spoken name is title, caption and price. Rows stack with 8 between inside a `radiogroup`. On Book the chosen row shows no price: the footer carries it.
 

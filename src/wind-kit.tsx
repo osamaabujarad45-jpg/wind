@@ -139,17 +139,18 @@ export function StateMark({ status }: { status: OrderStatus }) {
 }
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
-/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change). */
-export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false }: { compact?: boolean; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
+/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change).
+ *  `tight` is one 48 px line, the state alone, for a peek with no room for both lines; the spoken label keeps the rest. */
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false, tight = false }: { compact?: boolean; tight?: boolean; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
   const { palette, shadow, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, compact && { paddingVertical: space[1] }, { flexDirection: row }]}>
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, (compact || tight) && { paddingVertical: space[1] }, tight && { minHeight: sizes.touchMin }, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
-      <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
+      <Txt variant="title" numberOfLines={2} clamp={tight ? 1 : undefined} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      {!tight && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
     </View>
     <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
   </Press>;
