@@ -26,7 +26,7 @@ import { codGoodsMinor, codGoodsMinorBatch, createPayments, orderPaymentSettleme
 import { activeMarket } from '../src/market-pack.ts';
 import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
-import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
+import { lockStaffRow, needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
@@ -1381,6 +1381,7 @@ registerPickupPayRoutes(route, async ({ user, params, body }) => {
   const id = Number(params[0]);
   await persistence.exec('BEGIN IMMEDIATE');
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance', 'support');
     const lock = persistence.backend === 'postgres';
     const order = await one(`SELECT * FROM orders WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, id) ?? fail(404, 'not_found');
     const review = await pickupReview(id, lock) ?? fail(404, 'not_found');
@@ -2293,6 +2294,8 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     await phoneIdentity.serialize();
+    // An administrator deleting someone else still holds that authority here, before the target row locks.
+    if (actorId !== null && actorId !== user.id) needStaff(await staffActor(persistence, { id: actorId, role: 'admin', status: 'active' }, true), fail);
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id);
     if (current?.role === 'admin') fail(409, 'cannot_change_self');
     if (proof) {
@@ -2568,9 +2571,14 @@ route('POST', '/api/admin/promos', async ({ user, body }) => {
   const code = String(body.code ?? '').trim().toUpperCase();
   const whole = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (!/^[A-Z0-9]{4,16}$/.test(code) || !whole(body.amount, 1, 100) || !whole(body.maxUses, 1, 10_000) || !whole(body.days, 1, 90)) fail(400, 'invalid_input');
-  if ((await codeTaken(code))) fail(409, 'promo_exists');
-  (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now()));
+  (await persistence.exec('BEGIN IMMEDIATE'));
+  try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
+    if ((await codeTaken(code))) fail(409, 'promo_exists');
+    (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now()));
+    (await persistence.exec('COMMIT'));
+  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await Promise.all((await all(adminPromos)).map(promoRow)));
 });
 route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
@@ -2578,6 +2586,7 @@ route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
   needStaff(await staffActor(persistence, user), fail, 'finance');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
     if (!(await run('UPDATE promo_codes SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'PROMO_DEACTIVATED', ?, ?)`,
       user.id, JSON.stringify({ promoId: Number(params[0]) }), Date.now()));
@@ -2927,7 +2936,7 @@ async function alertReachable(userId: number) {
 }
 const alertAccountState = () => alertState(persistence, alertReachable);
 registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: emailTransaction,
-  needOwner: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail); },
+  needOwner: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail); },
   limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
   ring: accountId => queuePush([accountId], 'attention', 0, '/') });
 /** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
@@ -3076,10 +3085,12 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
   if (drivers.length) {
-    const eligible = await Promise.all(drivers.map(async driver =>
-      (accountModes && await profileAssignmentRefusal({ id: orderId, service }, driver.id))
-        || await eligibility.documentExpired(Number(driver.id)) ? null : driver));
-    drivers = eligible.filter((driver): driver is Row => driver !== null);
+    const lapsed = await eligibility.expiredDriverIds(drivers.map(driver => Number(driver.id))); // one check for everyone, not one each
+    drivers = drivers.filter(driver => !lapsed.has(Number(driver.id)));
+    if (accountModes) { // the SQLite pilot runtime only
+      const refusals = await Promise.all(drivers.map(driver => profileAssignmentRefusal({ id: orderId, service }, driver.id)));
+      drivers = drivers.filter((_, index) => !refusals[index]);
+    }
   }
   await queuePush(drivers.map(d => d.id as number), 'job', orderId);
   return true;
@@ -4198,6 +4209,7 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, ...(credit ? ['finance'] : ['support', 'finance']));
     if (!(await run("UPDATE order_disputes SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
       resolution, user.id, Date.now(), dispute.id)).changes) {
       // The same decision from the same person again: its first answer was lost. Nothing is credited or sent twice.
@@ -4281,6 +4293,7 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
   const incident = (await one('SELECT * FROM safety_incidents WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'support');
     const order = (await one(`SELECT id, service, status, customer_id, driver_id FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`,
       incident.order_id))!;
     if (!(await run("UPDATE safety_incidents SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
@@ -4981,6 +4994,9 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   const id = Number(params[0]);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    const staff = await staffActor(persistence, user, true);
+    needAdmin(staff, fail);
+    if (confirmsReturn || takeover) needStaff(staff, fail, 'support');
     const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at, cash_payer, collected_cents FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
     if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
@@ -5717,13 +5733,14 @@ const cashEntry = (r: Row) => ({ id: r.id, kind: r.kind, amountCents: r.amount_c
   reference: r.source === 'payout' ? `P-${String(r.id).padStart(6, '0')}` : r.kind === 'remittance' ? `R-${String(r.id).padStart(6, '0')}` : null, createdAt: r.created_at, decidedAt: r.decided_at ?? null });
 // T25: administrator resolution of pending cash handovers (additive module owns its route declarations).
 async function lockCashDriver(driverId: number) {
-  if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', driverId);
+  if (persistence.backend === 'postgres') await one("SELECT id FROM users WHERE id = ? AND role = 'driver' FOR UPDATE", driverId);
 }
 async function settleableDriver(driverId: number) {
   return !!(await one(`SELECT id FROM users WHERE id = ? AND role = 'driver' AND phone NOT LIKE 'deleted-%'
     ${persistence.backend === 'postgres' ? 'FOR UPDATE' : ''}`, driverId));
 }
-const needCashFinance = async (user: User) => needStaff(await staffActor(persistence, user), fail, 'finance');
+/** `lock` holds the cashier's authority to the end of the money transaction; the reads outside one leave it off. */
+const needCashFinance = async (user: User, lock = false) => needStaff(await staffActor(persistence, user, lock), fail, 'finance');
 const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, uuid, settle: cashSettlement });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
@@ -5746,7 +5763,7 @@ const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, l
     try { const value = await work(); await persistence.exec('COMMIT'); return value; }
     catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
   }),
-  needSupport: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail, 'support'); } });
+  needSupport: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); } });
 /** Messages waiting for an answer ring again by day (the first one rang when it arrived). */
 export const remindSupport = async (now = Date.now()) => {
   if (isNight(now)) return false;
@@ -5755,7 +5772,7 @@ export const remindSupport = async (now = Date.now()) => {
   return sent;
 };
 registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: emailTransaction, writeToPerson: supportInbox.writeToPerson,
-  needReviewer: async user => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user), fail, 'driver_reviewer'); } });
+  needReviewer: async (user, lock = false) => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
@@ -5841,6 +5858,7 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
   if (kind === 'adjustment' && note.length < 5) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    await needCashFinance(user, true);
     await lockCashDriver(Number(body.driverId));
     // The same request may have committed while this one waited for the lock: replay it here too, never a second entry.
     const raced = requestId && (await one('SELECT * FROM cash_entries WHERE request_id = ?', requestId));
@@ -6140,17 +6158,20 @@ const editUser: Handler = async ({ user, params, body }) => {
   if (email && (await one('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?', email, target.id))) fail(409, 'email_taken');
   const identityChanged = phone !== target.phone || email !== (target.email ?? null);
   const roleChanged = role !== target.role;
-  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes require platform_admin.
-  if (identityChanged || roleChanged || status !== target.status) needStaff(actor, fail);
   const vehicleChanged = vehicle !== target.vehicle || (accountModes && plate !== (target.plate ?? null));
   const recheck = identityChanged || (!addingCaptain && vehicleChanged) || (status !== target.status && status === 'pending');
   const identityOrRoleChange = recheck || (!accountModes && roleChanged);
   if (!accountModes && selfService && role === 'driver' && (identityChanged || roleChanged || vehicleChanged) && status === 'active') status = 'pending';
+  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes, the one just above
+  // included, require platform_admin.
+  const editScopes = identityChanged || roleChanged || status !== target.status ? [] : ['support'];
+  needStaff(actor, fail, ...editScopes);
   if (production && selfService && role === 'driver' && status === 'active' && !target.approved_at
       && !addingCaptain && !(accountModes && hasCaptainProfile(target))) fail(409, 'pending_approval');
   let carrying: Row[] = [], prelocked: number[] = [];
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, ...editScopes); // the staff row first, then orders, then the target
     // Re-checked inside the write transaction: a job accepted after the reads above must not be stranded by this edit.
     // The driver's active orders lock before the driver row: an advance holds its order and the assignment trigger then wants the
     // driver row, so locking the driver first could deadlock against it (review 19 Nov).
@@ -6339,6 +6360,7 @@ registerBlockReviewRoutes(route, async ({ user, params, body }) => {
   const id = Number(params[0]);
   await persistence.exec('BEGIN IMMEDIATE');
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
     const review = (await one(`SELECT * FROM courier_block_reviews WHERE order_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     if (review.decided_at != null) {
       if (!!review.cleared === body.cleared && Number(review.decided_by) === user.id && review.note === note) {
@@ -6376,6 +6398,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
   needStaff(await staffActor(persistence, user), fail, 'driver_reviewer');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'driver_reviewer');
     const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
     if (target.role === 'admin') fail(409, 'cannot_change_admin');
     if (accountModes) {
@@ -6504,6 +6527,7 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
   return (await persistence.atomic({ purpose: 'admin_subscription_decision' }, async () => {
     (await persistence.exec('BEGIN IMMEDIATE'));
     try {
+      needStaff(await staffActor(persistence, user, true), fail, 'finance');
       const sub = (await one("SELECT * FROM subscriptions WHERE id = ? AND status = 'pending'", Number(params[0]))) ?? fail(404, 'not_found');
       if (body.action === 'activate') {
         const target = (await one('SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ?', sub.user_id))!;
@@ -6554,6 +6578,7 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
   if (bad) fail(400, `invalid_setting:${bad}`);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
     // Serialize saves before the snapshot, including keys that have no stored row yet.
     if (persistence.backend === 'postgres') await one("SELECT pg_advisory_xact_lock(hashtextextended('wind:admin_settings',0))");
     const previous = await settings();
@@ -6768,6 +6793,9 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       if (persistence.backend === 'postgres' && persistence.inTransaction && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
         // Handler-owned authorization/replay ordering is part of the installed-client contract.
         const orderId = Number(target[1]);
+        // Staff authority before the order, as every admin write takes them: the other order closes a circle with a user edit
+        // (staff row, then the driver's orders) and a role grant (platform administrators, then the staff row).
+        if (user?.role === 'admin') await lockStaffRow(persistence, user.id);
         if (url.pathname.endsWith('/cash-receipt/collect') && body.action !== 'return') {
           // The legacy ledger checks captures. Also exclude an in-flight provider charge
           // before accepting new cash, without disclosing payment state to a non-collector.

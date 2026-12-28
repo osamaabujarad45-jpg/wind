@@ -86,6 +86,26 @@ try {
   await db.run("UPDATE users SET role='customer' WHERE id=?",admin.user.id);
   await other('/admin/cash/remittance',{token:admin.token,body:adminCommand,expect:403});
   await db.run("UPDATE users SET role='admin' WHERE id=?",admin.user.id);
+  // B-1: blocked admin or demoted staff cannot replay saved /api/admin/cash/:id/reverse or /api/admin/* commands.
+  const adj=await call('/admin/cash/adjustment',{token:admin.token,body:{commandId:randomUUID(),payload:{driverId:driver.user.id,amountCents:10,intent:'charge',reason:'Reversible charge',currency:'ILS'}}});
+  const revCommand={commandId:randomUUID(),payload:{reason:'Reversing test charge',currency:'ILS'}};
+  const revResult=await call(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand});
+  assert.deepEqual(await other(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand}),revResult);
+  const replayAdmin=(cmd,cmdPath)=>db.atomic({id:admin.user.id},()=>versionedCommand(db,{id:admin.user.id},{...cmd},cmdPath,'POST',
+    ()=>{throw new Error('a saved command must not execute again');},(status,message)=>{throw Object.assign(new Error(message),{status});},()=>false,
+    async()=>{throw new Error('saved participant access uses the current row');},{}));
+  await db.run("UPDATE users SET status='blocked' WHERE id=?",admin.user.id);
+  await assert.rejects(()=>replayAdmin(revCommand,`/api/admin/cash/${adj.id}/reverse`),error=>error.status===403 && error.message==='forbidden');
+  await assert.rejects(()=>replayAdmin(adminCommand,'/api/admin/cash/remittance'),error=>error.status===403 && error.message==='forbidden');
+  await other(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand,expect:401});
+  await db.run("UPDATE users SET status='active' WHERE id=?",admin.user.id);
+  const finance=await register('0599800009');
+  await db.run("UPDATE users SET role='admin', staff_role='finance' WHERE id=?",finance.user.id);
+  const adj2=await call('/admin/cash/adjustment',{token:finance.token,body:{commandId:randomUUID(),payload:{driverId:driver.user.id,amountCents:10,intent:'charge',reason:'Finance charge',currency:'ILS'}}});
+  const rev2={commandId:randomUUID(),payload:{reason:'Finance reversal',currency:'ILS'}};
+  await call(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2});
+  await db.run("UPDATE users SET staff_role='support' WHERE id=?",finance.user.id);
+  await other(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2,expect:403});
   // Different money commands cannot reserve the same remaining driver cash balance twice.
   const cashRaces=await Promise.all([a,b].map(server=>fetch(server.base+'/admin/cash/remittance',{method:'POST',
     headers:{Authorization:`Bearer ${admin.token}`,'Content-Type':'application/json'},

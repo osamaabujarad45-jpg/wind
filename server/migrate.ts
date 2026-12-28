@@ -25,11 +25,7 @@ NON_LEGACY_TABLES.add('firebase_resets'); // a reset in progress lasts an hour; 
 // - push_outbox: SQLite post-commit push outbox (drain before cutover; PG uses its durable outbox table).
 // Note: place_code_shares, merchant_kds_state, and user_pair_blocks are first-class PostgreSQL tables from migration 64.
 for (const table of ['driver_doc_vehicles', 'driver_doc_eligibility', 'driver_doc_checks', 'push_outbox']) NON_LEGACY_TABLES.add(table);
-// SQLite-only columns carried by the live schema but absent from the Postgres
-// snapshot. They stay in the source; the import does not invent a target column.
 // T33: PostgreSQL orders carry the commission-rate snapshot, so the import populates it instead of skipping it.
-const sqliteWebPushBinding = (table: Table, column: string) => table.name === 'push_subscriptions' && column === 'auth_session_hash';
-const importColumns = (table: Table) => table.columns.filter(c => !sqliteWebPushBinding(table, c.name));
 const importValue = (table: Table, row: Row, column: string) =>
   table.name === 'courier_block_reviews' && column === 'cleared' && row[column] !== null ? Boolean(row[column]) : row[column];
 // Sorted at every depth: JSONB reorders nested keys too, so preferences holding quiet hours would never reconcile.
@@ -40,8 +36,7 @@ const stable = (value: Row) => JSON.stringify(value, (_key, item) => item && typ
 // Generated values are not imported content: the orders version is trigger-derived, and an offer revision is an
 // opaque server token that PostgreSQL issues for a row that arrives without one (a fresh token only asks for a new consent).
 const content = (table: Table, row: Row) => stable(Object.fromEntries(Object.entries(row)
-  .filter(([column]) => !(table.name === 'orders' && column === 'version') && !(table.name === 'order_offers' && column === 'revision')
-    && !sqliteWebPushBinding(table, column))));
+  .filter(([column]) => !(table.name === 'orders' && column === 'version') && !(table.name === 'order_offers' && column === 'revision'))));
 const keyOf = (table: Table, row: Row) => hash(table.keyColumns.length
   ? stable(Object.fromEntries(table.keyColumns.map(column => [column,row[column]]))) : stable(row));
 export const minor = (amount: number | null) => {
@@ -137,7 +132,7 @@ export async function reconcile(snapshot: Snapshot, database: Persistence) {
   const tables: Row[] = [];
   for (const table of snapshot.tables) {
     if (NON_LEGACY_TABLES.has(table.name)) continue;
-    const columns = importColumns(table);
+    const { columns } = table;
     const rows = await database.all(`SELECT ${columns.map(c => quote(c.name)).join(',')} FROM ${quote(table.name)}`);
     const group=(values:Row[])=>{
       const grouped=new Map<string,string[]>();
@@ -217,7 +212,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       for (const table of snapshot.tables) {
         if (NON_LEGACY_TABLES.has(table.name)) continue;
         const columns = actual.filter(c => c.table_name === table.name).map(c => c.column_name);
-        if (importColumns(table).some(c => !columns.includes(c.name))) errors.push({ table: table.name, reason: 'unreviewed SQLite schema/column; update migration explicitly' });
+        if (table.columns.some(c => !columns.includes(c.name))) errors.push({ table: table.name, reason: 'unreviewed SQLite schema/column; update migration explicitly' });
         if (columns.length && (await database.one(`SELECT COUNT(*) count FROM ${quote(table.name)}`))!.count) errors.push({ table: table.name, reason: 'target is not empty; never merge or overwrite' });
       }
       const legacyTables = actual.map(r => r.table_name).filter(name => !NON_LEGACY_TABLES.has(name) && !['schema_migrations','driver_run_resources','service_zone_geometries','command_results','event_sequences','domain_events','outbox','consumer_inbox','event_projection',
@@ -232,9 +227,10 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
         'place_code_shares', 'merchant_kds_state', 'user_pair_blocks']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
-      // Users satisfy assignment guards, and reviews/kds/pair-blocks reference the already imported parent tables.
+      // Users satisfy assignment guards, a browser's alerts are bound to its session (one bound to an ended or another person's
+      // session is reported and stops the import, never unbound silently), and reviews/kds/pair-blocks reference the already imported parent tables.
       const importRank = (name: string) => name === 'users' ? -1
-        : (name === 'place_suggestions' || name === 'place_withdrawals' || name === 'place_code_shares' || name === 'merchant_kds_state') ? 1
+        : (name === 'push_subscriptions' || name === 'place_suggestions' || name === 'place_withdrawals' || name === 'place_code_shares' || name === 'merchant_kds_state') ? 1
         : (name === 'place_suggestion_audit' || name === 'place_withdrawal_audit' || name === 'user_pair_blocks') ? 2
         : name === 'courier_block_reviews' ? 3 : 0;
       for (const table of [...snapshot.tables].sort((a,b) => importRank(a.name) - importRank(b.name))) for (const row of snapshot.rows[table.name]) {
@@ -246,7 +242,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
             const amount = row[column]; const cents = minor(amount);
             if (amount !== null && cents! / 100 !== amount) rounding.push({ table: table.name, key, column, legacyAmount: amount, minor: cents });
           }
-          const columns = importColumns(table);
+          const { columns } = table;
           await database.run(`INSERT INTO ${quote(table.name)} (${columns.map(c => quote(c.name)).join(',')}) VALUES(${columns.map(() => '?').join(',')})`, ...columns.map(c => importValue(table, row, c.name)));
         } catch (error) {
           await database.run('ROLLBACK TO SAVEPOINT import_row');

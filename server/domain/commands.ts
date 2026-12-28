@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { priorityIdentity } from './priority.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { lockStaffRow, needStaff, staffActor } from './ops.ts';
 type Failure = Error & { status: number };
 const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -36,20 +36,22 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     // Read after the advisory-lock wait so a role change during that wait is observed too.
     const actor = await db.one('SELECT role,status,approved_at FROM users WHERE id=?',user.id) ?? fail(401,'unauthorized');
     const proofReset = /^\/api\/admin\/orders\/\d+\/proof-reset$/.test(path);
+    const financeCash = /^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/.test(path);
     const proofResetActor = proofReset ? await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true) : undefined;
+    const financeActor = financeCash ? await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true) : undefined;
     // Check the session after both the advisory wait and any staff row wait.
     const now = Date.now();
-    if (policy.sessionHash && !await db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at,created_at)>?${proofReset ? ' FOR KEY SHARE' : ''}`,
+    if (policy.sessionHash && !await db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at,created_at)>?${proofReset || financeCash ? ' FOR KEY SHARE' : ''}`,
       policy.sessionHash, user.id, now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS)) fail(401,'unauthorized');
     const driverAction = /^\/api\/jobs\//.test(path) || /^\/api\/orders\/\d+\/(?:advance|release|exception)$/.test(path);
     const customerAction = path === '/api/orders' || /^\/api\/orders\/\d+\/offers\/\d+\/accept$/.test(path);
-    if ((path.startsWith('/api/admin/') && actor.role !== 'admin')
+    if ((path.startsWith('/api/admin/') && (actor.role !== 'admin' || actor.status === 'blocked'))
       || ((driverAction || path.startsWith('/api/driver/cash')) && actor.role !== 'driver')
       || (customerAction && actor.role !== 'customer')) fail(403,'forbidden');
     if ((driverAction || customerAction) && actor.status !== 'active')
       fail(403,actor.status === 'pending' ? 'pending_approval' : 'blocked');
     if (driverAction && policy.requirePermanentDriverApproval && !actor.approved_at) fail(403,'pending_approval');
-    if (/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/resolve)$/.test(path)) needStaff(await staffActor(db, { id: user.id, role: actor.role, status: actor.status }), fail, 'finance');
+    if (financeActor) needStaff(financeActor, fail, 'finance');
     if (proofResetActor) needStaff(proofResetActor, fail, 'support');
     if (saved.payload_hash !== hash) fail(409, 'idempotency_conflict');
     const response = JSON.parse(saved.response);
@@ -78,6 +80,7 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
   try {
     const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(path);
     if (target) {
+      await lockStaffRow(db, user.id); // before the order; only an administrator's row matches
       await authorizeOrder(Number(target[1]), true);
       const row = await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', Number(target[1])) ?? fail(404, 'not_found');
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) fail(400, 'invalid_version');

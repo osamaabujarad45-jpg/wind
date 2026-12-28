@@ -335,7 +335,7 @@ export class RideLifecycle {
   async overrideArrival(admin: Actor, orderId: number, body: Row) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
-    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
+    needStaff(await staffActor(this.db, admin as never, true), this.fail, 'support');
     const seen = this.seenArrivalEpoch(body, ['reason']), reason = this.reason(body);
     const order = await this.loadRideForArrival(orderId);
     this.guardArrivalEpoch(order, seen);
@@ -352,7 +352,7 @@ export class RideLifecycle {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     if (this.db.backend === 'sqlite') this.fail(409, 'ride_lifecycle_unavailable');
     await this.requireAvailable();
-    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
+    needStaff(await staffActor(this.db, admin as never, true), this.fail, 'support');
     this.fields(body, ['reason', 'rotate', 'expectedAssignmentEpoch', 'expectedPinRevision']);
     const reason = this.reason(body);
     const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');

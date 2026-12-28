@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fixture } from './eligibility-support.mjs';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 import { Ledger } from '../server/domain/ledger.ts';
-import { Ops } from '../server/domain/ops.ts';
+import { Ops, staffActor } from '../server/domain/ops.ts';
 import { Payments, FakePaymentsProvider } from '../server/domain/payments.ts';
 const f = await fixture('ops');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -65,5 +65,31 @@ try {
   assert.equal((approved === 'decided') !== (rejectedAgain === 'decided'), true, `exactly one decision lands: ${approved} / ${rejectedAgain}`);
   assert.ok(approved.includes('approval_decided') || rejectedAgain.includes('approval_decided'), `the loser names the single-outcome code: ${approved.slice(0, 60)} / ${rejectedAgain.slice(0, 60)}`);
   await grant(support, 'support');
+  // A blocked account has no staff authority, whatever status the caller still holds, on a read or in a money transaction.
+  const suspended = await f.account('admin'), actor = { ...suspended.user, status: 'active' };
+  assert.equal((await staffActor(f.db, actor)).role, 'admin');
+  await f.db.run("UPDATE users SET status='blocked' WHERE id=?", actor.id);
+  assert.equal((await staffActor(f.db, actor)).role, '');
+  for (const [name, attempt] of Object.entries({
+    caseResolve: () => ops.resolve(actor, secure.id, { purpose: 'case resolution' }),
+    grantRole: () => ops.grantRole(actor, support.user.id, { staffRole: 'finance', purpose: 'role assignment' }),
+    requestApproval: () => ops.requestApproval(actor, request),
+    decideApproval: () => ops.decideApproval(actor, race.id, { decision: 'approved', purpose: 'Race decision' }),
+    importLegacy: () => ledger.importLegacy(actor),
+    refund: () => payments.refund(actor, '00000000-0000-0000-0000-000000000000', 100, 'test reason'),
+    remitCod: () => payments.remitCod(actor, order.id, { payoutRef: 'PO-1' }),
+    resolveCod: () => payments.resolveCod(actor, order.id, { decision: 'returned', reason: 'Goods returned' }),
+  })) await assert.rejects(attempt(), e => e.status === 403, `${name} refuses a blocked administrator`);
+  // Inside the mutation the authority row is held, so a block or a role change waits for the money to settle.
+  await assert.rejects(staffActor(f.db, f.admin.user, true), /requires a transaction/);
+  const change = () => f.db.detached(() => f.db.one('SELECT id FROM users WHERE id=? FOR NO KEY UPDATE NOWAIT', f.admin.user.id));
+  await f.db.scope(async () => {
+    await f.db.exec('BEGIN');
+    try {
+      assert.equal((await staffActor(f.db, f.admin.user, true)).role, 'admin');
+      await assert.rejects(change(), e => e.code === '55P03');
+    } finally { await f.db.exec('ROLLBACK'); }
+  });
+  assert.ok(await change(), 'the row is free again after the transaction');
   assert.ok(urgent.id); console.log('WP15 ops: migration, scoping, audit, roles, approvals and finance checks passed');
 } finally { await f.close(); }

@@ -180,6 +180,7 @@ const suites = [
   "jobs-pagination.test.mjs",
   "subscription-migration.test.mjs",
   "schema-parity.test.mjs",
+  "staff-authority-race.test.mjs",
   "change-destination.test.mjs",
   "pickup-change.test.mjs",
   "order-payment-method.test.mjs",
