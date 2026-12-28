@@ -1043,7 +1043,7 @@ const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage })
   // never run while one is open. A linked identity needs no new placeholder.
   const known = (await one('SELECT id FROM users WHERE entra_oid = ?', claims!.oid));
   const placeholder = known ? '' : await hashPassword(randomBytes(32).toString('hex'));
-  return persistence.atomic({ purpose: 'http_public' }, () => emailTransaction(() => entraAccount(claims!, body, placeholder, req)));
+  return persistence.atomic({ purpose: 'http_public' }, () => writeTransaction(() => entraAccount(claims!, body, placeholder, req)));
 };
 
 async function entraAccount(claims: EntraClaims, body: Row, placeholder: string, req: IncomingMessage) {
@@ -1506,7 +1506,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
   firebaseEmail.background(async () => {
     await limitEmailSend('verify', email, address);
     const sessionHash = sha(session.token);
-    const send = await emailTransaction(async () => {
+    const send = await writeTransaction(async () => {
       const account = await lockEmailAccount(id);
       if (account.email !== email || account.password !== hashed || !await recoveryEmailSessionActive(account, sessionHash)) return;
       return reserveEmailCode(account, 'verify', sessionHash);
@@ -1530,7 +1530,7 @@ route('POST', '/api/auth/login', async ({ body, req }) => {
   if (!valid) fail(401, 'wrong_credentials');
   const account = r ?? fail(401, 'wrong_credentials');
   if (!adminRequestAllowed(account.id, account.role, req, account.status)) fail(401, 'wrong_credentials');
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     // A reset can revoke sessions while an earlier password check is still running.
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, account.id)
       ?? fail(401, 'wrong_credentials');
@@ -1704,14 +1704,14 @@ async function lockEmailAccount(id: number) {
   return row && row.status !== 'blocked' ? row : fail(401, 'unauthorized');
 }
 async function currentEmailProfile(id: number, req?: IncomingMessage) {
-  if (accountModes && req) return emailTransaction(() => sessionProfile(req));
+  if (accountModes && req) return writeTransaction(() => sessionProfile(req));
   return me(await toUser((await one('SELECT * FROM users WHERE id = ?', id))!));
 }
 async function sessionProfile(req: IncomingMessage, payroll = false) {
   const token = bearer(req) ?? fail(401, 'unauthorized');
   return me(await authenticate(req, false) ?? fail(401, 'unauthorized'), payroll, sha(token));
 }
-async function emailTransaction<T>(work: () => Promise<T>) {
+async function writeTransaction<T>(work: () => Promise<T>) {
   await persistence.exec('BEGIN IMMEDIATE');
   try {
     const result = await work();
@@ -1759,7 +1759,7 @@ route('POST', '/api/me/email/code', async ctx => {
   if (!emailReady) fail(503, 'email_unavailable');
   const { check, sessionHash } = await emailAuthority(ctx);
   const address = clientAddress(ctx.req);
-  const send = await emailTransaction(async () => {
+  const send = await writeTransaction(async () => {
     const current = await check();
     if (await recoveryEmailVerified(persistence, current)) fail(409, 'already_verified');
     await limitEmailSend('verify', current.email ?? fail(409, 'no_email'), address);
@@ -1771,7 +1771,7 @@ route('POST', '/api/me/email/code', async ctx => {
 route('POST', '/api/me/email', async ctx => {
   const { check } = await emailAuthority(ctx);
   const email = normalizeEmail(ctx.body.email) ?? fail(400, 'invalid_email');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const account = await check();
     if (await recoveryEmailVerified(persistence, account)) fail(409, 'already_verified'); // verified addresses change through support
     if (account.email === email) return;
@@ -1786,7 +1786,7 @@ route('POST', '/api/me/email', async ctx => {
 route('POST', '/api/me/email/verify', async ctx => {
   if (!emailReady) fail(503, 'email_unavailable');
   const { check, sessionHash } = await emailAuthority(ctx);
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const account = await check();
     if (!await recoveryEmailVerified(persistence, account)) {
       // Committing an invalid code's try counter preserves the lockout even when validation fails.
@@ -1818,7 +1818,7 @@ route('POST', '/api/auth/reset/code', ({ body, req }) => {
     const account = await accountFor(body.identifier);
     if (!account) return;
     await limitEmailSend('reset', account.email, address);
-    const send = await emailTransaction(async () => {
+    const send = await writeTransaction(async () => {
       const current = await lockEmailAccount(account.id);
       if (current.email !== account.email || current.password !== account.password || current.role === 'admin'
         || !await recoveryEmailVerified(persistence, current)) return;
@@ -1838,7 +1838,7 @@ const requestResetLink: Handler = ({ body, req }) => {
     await limitEmailSend('reset', account.email, address);
     await limit(identityKey('firebase-reset-send-gap', account.id), 1, CODE_GAP);
     await limit(identityKey('firebase-reset-send', account.id), 5, 60 * 60_000);
-    const dispatch = await emailTransaction(async () => {
+    const dispatch = await writeTransaction(async () => {
       const current = await lockEmailAccount(account.id);
       if (current.email !== account.email || current.password !== account.password || current.role === 'admin'
         || !await recoveryEmailVerified(persistence, current)) return;
@@ -1854,7 +1854,7 @@ const requestVerificationLink: Handler = async ctx => {
   const { sessionHash, check } = await emailAuthority(ctx);
   const id = ctx.user.id;
   const address = clientAddress(ctx.req);
-  const dispatch = await emailTransaction(async () => {
+  const dispatch = await writeTransaction(async () => {
     const account = await check();
     if (await recoveryEmailVerified(persistence, account)) fail(409, 'already_verified');
     const email = account.email ?? fail(409, 'no_email');
@@ -1873,7 +1873,7 @@ const confirmVerificationLink: Handler = async ctx => {
   const account = await one('SELECT * FROM users WHERE id = ?', ctx.user.id);
   const attempt = account && await firebaseEmail.pending(account, 'verify', ctx.body.mailboxProof, sessionHash);
   if (!attempt || !await firebaseEmail.checkVerification(attempt).catch(() => false)) fail(400, 'wrong_email_code');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const current = await check();
     if ((await firebaseEmail.pending(current, 'verify', ctx.body.mailboxProof, sessionHash, true))?.uid !== attempt!.uid)
       fail(400, 'wrong_email_code');
@@ -1891,7 +1891,7 @@ const adoptResetLink: Handler = async ({ body }) => {
   const attempt = await firebaseEmail.pending(account, 'reset', body.mailboxProof, null) ?? deny();
   if (!await firebaseEmail.checkPassword(attempt, password).catch(() => false)) deny();
   const hashed = await hashPassword(password);
-  await persistence.atomic({ id: account.id }, () => emailTransaction(async () => {
+  await persistence.atomic({ id: account.id }, () => writeTransaction(async () => {
     const current = await lockEmailAccount(account.id);
     if (current.role === 'admin' || !await recoveryEmailVerified(persistence, current)
       || (await firebaseEmail.pending(current, 'reset', body.mailboxProof, null, true))?.uid !== attempt.uid) deny();
@@ -1933,7 +1933,7 @@ route('POST', '/api/auth/reset', async ({ body }) => {
 }, true);
 
 route('POST', '/api/auth/logout', async ({ user, req }) => {
-  if (accountModes && user.role !== 'admin') return emailTransaction(async () => {
+  if (accountModes && user.role !== 'admin') return writeTransaction(async () => {
     const current = await authenticate(req, false);
     if (!current) return { ok: true };
     const hash = sha(bearer(req)!);
@@ -1957,7 +1957,7 @@ route('GET', '/api/me', async ({ user, query, req }) => {
   // Request authentication already ran for this GET; only the launch reset needs the write lock and re-read.
   if (user.accountMode !== 'captain' || query.get('launch') !== '1')
     return me(user, query.get('payroll') === '1', sessionHash, true);
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     const locked = await authenticate(req, false) ?? fail(401, 'unauthorized');
     if (locked.accountMode === 'captain')
       await setCaptainOffline(persistence, locked.id, await captainOfflineReason(persistence, locked.id, sessionHash, Date.now(), true));
@@ -1971,7 +1971,7 @@ async function changeSessionMode({ user, body, req }: Pick<Ctx, 'body' | 'req'> 
   if (!supportedMode(mode) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0) fail(400, 'invalid_input');
   const token = bearer(req) ?? fail(401, 'unauthorized');
   const sessionHash = sha(token);
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
     await switchSessionMode(persistence, sessionHash, user.id, mode, body.expectedRevision, enabledServices.includes('shop'), fail);
     return sessionProfile(req);
@@ -1983,7 +1983,7 @@ async function changeCaptainAvailability({ user, body, req }: Pick<Ctx, 'body' |
   if (typeof body.online !== 'boolean' || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0) fail(400, 'invalid_input');
   const token = bearer(req) ?? fail(401, 'unauthorized');
   const sessionHash = sha(token);
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
     await setCaptainAvailability(persistence, sessionHash, user.id, body.expectedRevision, body.online, fail);
     return sessionProfile(req);
@@ -1997,7 +1997,7 @@ async function endOtherSessions({ user, body, req }: Pick<Ctx, 'body' | 'req'> &
   await limit(identityKey('other-phones', user.id), 5, 10 * 60_000);
   const account = await one('SELECT password FROM users WHERE id = ?', user.id);
   if (!await checkLoginPassword(String(body.password ?? ''), account?.password)) fail(401, 'wrong_credentials');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const locked = await one('SELECT password FROM users WHERE id = ?', user.id);
     if (locked?.password !== account?.password || !await authenticate(req, false)) fail(401, 'unauthorized');
     if (await one("SELECT 1 FROM sessions WHERE user_id = ? AND active_mode = 'captain' AND token_hash <> ?", user.id, hash))
@@ -2253,7 +2253,7 @@ export async function replayDeletions() {
   let erased = 0;
   try {
     const left = readDeletions();
-    if (restored) await emailTransaction(async () => {
+    if (restored) await writeTransaction(async () => {
       for (const user of await all('SELECT id, phone, created_at FROM users')) if (left(user)) {
         const id = Number(user.id);
         // The backup can predate the end of a job. Its other party is still a customer or captain, so support has to finish it.
@@ -2759,7 +2759,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
 }
 
 async function resolveProfileNotification({ req, query }: Pick<Ctx, 'req' | 'query'>) {
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     const user = await authenticate(req, false) ?? fail(401, 'unauthorized');
     const ref = query.get('ref') ?? '';
     const notice = (accountModes ? profileNotices.get(ref) : undefined) ?? fail(404, 'not_found');
@@ -2890,7 +2890,7 @@ export async function alertMissedBackup(now = Date.now()) {
   if (!backupMarker) return false;
   const savedAt = lastBackupAt();
   const alertKey = identityKey('backup-alert', 'system');
-  const sent = await persistence.atomic({ purpose: 'backup_alert' }, () => emailTransaction(async () => {
+  const sent = await persistence.atomic({ purpose: 'backup_alert' }, () => writeTransaction(async () => {
     if (!isBackupStale(now, savedAt)) {
       await run('DELETE FROM request_limits WHERE key = ?', alertKey);
       return false;
@@ -2922,7 +2922,7 @@ async function alertReachable(userId: number) {
   return phones.some(phone => !nativeSuppression(phone.prefs_json, 'safety', null));
 }
 const alertAccountState = () => alertState(persistence, alertReachable);
-registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: emailTransaction,
+registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: writeTransaction,
   needOwner: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail); },
   limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
   ring: accountId => queuePush([accountId], 'attention', 0, '/') });
@@ -2930,7 +2930,7 @@ registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountSt
 export async function remindOpenIncidents(now = Date.now()) {
   const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
   if (!await one(due, now - DAY, now - 15 * 60_000)) return false; // no write lock on a quiet minute
-  const sent = await persistence.atomic({ purpose: 'safety_reminder' }, () => emailTransaction(async () => {
+  const sent = await persistence.atomic({ purpose: 'safety_reminder' }, () => writeTransaction(async () => {
     if (!await one(due, now - DAY, now - 15 * 60_000)) return false;
     try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); } catch { return false; }
     await queuePush(await adminIds(), 'safety', 0, '/admin/orders');
@@ -3098,7 +3098,7 @@ async function reofferReleased(service: Service, orderId: number, customerId: nu
 /** Scheduled orders reach drivers when they are released (30 minutes before pickup), once. */
 /** SHIP-19: the daily office reminders, with each push and its OFFICE_REMINDED record in one transaction. */
 export async function remindOfficeJobs(now = Date.now()) {
-  return persistence.atomic({ purpose: 'office_reminders' }, () => emailTransaction(() => remindOffice(persistence, queuePush, now)));
+  return persistence.atomic({ purpose: 'office_reminders' }, () => writeTransaction(() => remindOffice(persistence, queuePush, now)));
 }
 export async function alertReleasedJobs(now = Date.now()) {
   return persistence.atomic({ purpose: 'scheduled_job_release' }, () => releaseJobAlerts(now));
@@ -3108,7 +3108,7 @@ export async function alertReleasedJobs(now = Date.now()) {
  * An order a driver released (assigned_at kept, updated_at = release time) ages from its return to the board,
  * not from its booking, so it is never cancelled the minute it comes back. */
 export async function expireStaleDemand(now = Date.now()) {
-  return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => emailTransaction(async () => {
+  return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => writeTransaction(async () => {
     if (draining) return 0;
     const before = now - SEARCH_EXPIRY_MS, rideBefore = now - Math.min(SEARCH_EXPIRY_MS, RIDE_SEARCH_MS);
     // An order whose customer searched again ages from that, like one a captain gave back.
@@ -3145,7 +3145,7 @@ async function releaseJobAlerts(now: number) {
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
 }
-const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
+const openSearch = { db: persistence, fail, need, tx: writeTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
   ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id)),
   notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
 registerOpenSearchRoutes(route, openSearch);
@@ -3169,7 +3169,7 @@ route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   if (key.length !== 65 || key[0] !== 4 || auth.length !== 16) fail(400, 'invalid_input');
   try { createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(key.subarray(1, 33)), y: b64url(key.subarray(33)) }, format: 'jwk' }); }
   catch { fail(400, 'invalid_input'); } // a point off the curve would fail on every send
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     // The account before its session, the order a password change takes them in; then the sign-in is read again under that lock.
     if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR SHARE', user.id);
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
@@ -4162,7 +4162,7 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   };
   if (await resent()) return (await getOrder(r.id, user));
   if (!finishedStatuses.includes(r.status) || Date.now() - (r.completed_at ?? r.updated_at) > 7 * DAY) fail(409, 'cannot_dispute');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const inserted = (await run('INSERT INTO order_disputes (order_id, customer_id, reason, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
       r.id, user.id, reason, Date.now())).changes;
     if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
@@ -4337,7 +4337,7 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
   const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
     r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     try {
       await persistence.savepoint(insertMessage);
     } catch (error) {
@@ -4412,7 +4412,7 @@ route('POST', '/api/admin/roads', async ({ user, body }) => {
   const list = Array.isArray(body.cities) ? [...new Set(body.cities)] : [];
   if (name.length < 3 || !list.length || list.length > 3 || !list.every(isCity)) fail(400, 'invalid_input');
   const point = checkpointPoint(body.point, list);
-  (await run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
+  await writeTransaction(() => run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
   corridorBoard.invalidate();
   return (await roads());
 });
@@ -4453,13 +4453,13 @@ route('POST', '/api/admin/roads/:id/place', async ({ user, params, body }) => {
   need(user, 'admin');
   const row = (await one('SELECT cities FROM checkpoints WHERE id = ? AND active = 1', Number(params[0]))) ?? fail(404, 'not_found');
   const point = checkpointPoint(body.point, JSON.parse(row.cities)) ?? fail(400, 'invalid_location');
-  (await run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
+  await writeTransaction(() => run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
   corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads/:id/remove', async ({ user, params }) => {
   need(user, 'admin');
-  if (!(await run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
+  if (!(await writeTransaction(() => run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0])))).changes) fail(404, 'not_found');
   corridorBoard.invalidate();
   return (await roads());
 });
@@ -5739,7 +5739,7 @@ async function settleableDriver(driverId: number) {
 }
 /** `lock` holds the cashier's authority to the end of the money transaction; the reads outside one leave it off. */
 const needCashFinance = async (user: User, lock = false) => needStaff(await staffActor(persistence, user, lock), fail, 'finance');
-const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
+const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : writeTransaction(work);
 registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, uuid, settle: cashSettlement,
   balance: async id => (await cashBalances('u.id = ?', id))[0] ?? fail(404, 'not_found') });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
@@ -5770,7 +5770,7 @@ export const remindSupport = async (now = Date.now()) => {
   if (sent) await flushPush();
   return sent;
 };
-registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: emailTransaction, writeToPerson: supportInbox.writeToPerson,
+registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: writeTransaction, writeToPerson: supportInbox.writeToPerson,
   needReviewer: async (user, lock = false) => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
@@ -5918,7 +5918,7 @@ route('POST', '/api/subscriptions', async ({ user, req }) => {
   if ((await latestSubscription(user.id, user.role))) fail(409, 'already_subscribed');
   const s = (await settings());
   try {
-    await emailTransaction(async () => {
+    await writeTransaction(async () => {
       (await run("INSERT INTO subscriptions (user_id, plan, status, price, created_at) VALUES (?, ?, 'pending', ?, ?)",
         user.id, plan, plan === 'plus' ? s.plusPrice : s.proPrice, Date.now()));
       await queuePush((await adminIds()), 'attention', 0, '/admin/subscriptions');
@@ -5939,7 +5939,7 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   if (reason.length < 5) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
   if (!['in_transit', 'returning'].includes(order.status) && !(order.service === 'parcel' && order.status === 'at_pickup')) fail(409, 'cannot_advance');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     needStaff(await staffActor(persistence, user, true), fail, 'support');
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', order.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PROOF_RESET', ?, ?)`, user.id, order.id, JSON.stringify({ reason }), Date.now()));
@@ -6478,7 +6478,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
   const hashed = await hashPassword(password);
   // Keep the envelope's actor on the journaled security event: the route no longer runs inside it.
   await persistence.atomic({ id: user.id, correlationId: randomUUID() }, () =>
-    emailTransaction(async () => {
+    writeTransaction(async () => {
       needStaff(await staffActor(persistence, user, true), fail, 'support');
       const current = await supportTarget(target.id, true);
       // Recheck after the target row wait, then pin the session through the credential write.
@@ -6499,7 +6499,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
 route('POST', '/api/admin/users/:id/identity-code', async ({ user, params }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'support');
-  const send = await emailTransaction(async () => {
+  const send = await writeTransaction(async () => {
     const actor = await staffActor(persistence, user, true);
     needStaff(actor, fail, 'support');
     const target = await supportTarget(params[0], true);
@@ -6514,7 +6514,12 @@ route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body
   needStaff(await staffActor(persistence, user), fail, 'support');
   const target = (await supportTarget(params[0]));
   if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
-  (await useCode(target, 'support', body.code));
+  // A wrong code is counted, so its refusal leaves the transaction after the commit.
+  const refusal = await writeTransaction(async () => {
+    try { await useCode(target, 'support', body.code); }
+    catch (error) { if (error instanceof HttpError) return error; throw error; }
+  });
+  if (refusal) throw refusal;
   const at = Date.now();
   return { confirmed: true, at, proof: `${at}.${supportProof(user.id, target, at)}` };
 });
@@ -6874,6 +6879,16 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       return result;
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
+    // An administrator's authority was read before the write began. Read it again, locked, first in each transaction the write
+    // opens. A role grant, an account edit or deletion and the phone routes do so themselves, after the locks they need first.
+    if (user?.role === 'admin' && ['POST','PATCH','DELETE'].includes(req.method ?? '')
+      && !/^\/api\/(?:me|auth|partner|admin\/phone)\/|^\/api\/admin\/(?:staff\/\d+\/role|users\/\d+)$/.test(url.pathname)) {
+      const actor = user, before = await staffActor(persistence, actor);
+      persistence.guardTransactions(async () => {
+        const now = await staffActor(persistence, actor, true);
+        if (now.role !== 'admin' || staffRoleOf(now) !== staffRoleOf(before)) fail(403, 'forbidden');
+      });
+    }
     const journeyHistory = req.method === 'GET' && url.pathname === '/api/orders' && url.searchParams.get('journeyProtocol') === '1';
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
       && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
@@ -7037,7 +7052,7 @@ server.on('listening', () => {
     if(presenceSweepRunning || draining)return;
     presenceSweepRunning=true;
     presenceSweepJob = presenceSweepJob.then(() => persistence.detached(async () => {
-      if (accountModes) await emailTransaction(async () => {
+      if (accountModes) await writeTransaction(async () => {
         await expireCaptainAvailability(persistence, (id, reason) => queuePush([id], reason === 'idle' ? 'captain_idle' : 'captain_offline', 0, '/driver'));
         for (const { id } of await all("SELECT id FROM users WHERE captain_state = 'closing'")) await closeCaptainIfSettled(id);
       });
@@ -7083,7 +7098,7 @@ export async function pruneExpired() {
 
 async function rollbackSqliteProfiles() {
   if (accountModes || persistence.backend !== 'sqlite') throw Object.assign(new Error('Profile rollback requires SQLite and disabled profile switching'), { code: 'PROFILE_ROLLBACK_CONFIG' });
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (await shop.legacyPayoutChanges()) throw Object.assign(new Error('The older release would change shop payouts'), { code: 'PROFILE_ROLLBACK_LEGACY_PAYOUT' });
     // Older writers update subscriptions by endpoint without maintaining the session binding.
     if ((await all('PRAGMA table_info(push_subscriptions)')).some(column => column.name === 'auth_session_hash'))
@@ -7205,7 +7220,7 @@ if (import.meta.main) {
       const name = text(process.argv[5], 60), password = newPassword(readFileSync(0, 'utf8').trimEnd());
       if ((await one('SELECT id FROM users WHERE phone = ?', phone))) fail(409, 'phone_taken');
       const hashed = await hashPassword(password);
-      await persistence.scope(() => emailTransaction(async () => {
+      await persistence.scope(() => writeTransaction(async () => {
         const application = accountModes && role === 'driver';
         const inserted = await run('INSERT INTO users (phone, name, password, role, status, vehicle, created_at, phone_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           phone, name, hashed, application ? 'customer' : role, role === 'driver' && !application ? 'pending' : 'active', application ? null : vehicle, Date.now(), Date.now());

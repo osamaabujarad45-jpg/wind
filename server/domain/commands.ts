@@ -4,6 +4,14 @@ import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-polic
 import { priorityIdentity } from './priority.ts';
 import { lockStaffRow, needStaff, staffActor } from './ops.ts';
 type Failure = Error & { status: number };
+/** The duty each staff command asks for, as in its handler: a saved reply is read back only by someone who still holds it. */
+const staffDuties: [RegExp, ...string[]][] = [
+  [/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/, 'finance'],
+  [/^\/api\/admin\/orders\/\d+\/shop\/(?:refund|unsellable)$/, 'finance'],
+  [/^\/api\/admin\/orders\/\d+\/shop\/cancel$/, 'support', 'dispatcher'],
+  [/^\/api\/admin\/orders\/\d+\/(?:proof-reset|boarding-reset|arrival\/override|shop\/(?:fault|reset-pickup))$/, 'support'],
+  [/^\/api\/admin\/orders\/\d+\/assign$/, 'dispatcher'],
+];
 const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 export async function versionedCommand(db: Persistence, user: { id: number } | null, body: Row, path: string, method: string,
@@ -35,13 +43,11 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     // Idempotency preserves a completed decision, never a revoked permission to its private result.
     // Read after the advisory-lock wait so a role change during that wait is observed too.
     const actor = await db.one('SELECT role,status,approved_at FROM users WHERE id=?',user.id) ?? fail(401,'unauthorized');
-    const proofReset = /^\/api\/admin\/orders\/\d+\/proof-reset$/.test(path);
-    const financeCash = /^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/.test(path);
-    const proofResetActor = proofReset ? await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true) : undefined;
-    const financeActor = financeCash ? await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true) : undefined;
+    const duty = staffDuties.find(([pattern]) => pattern.test(path));
+    const staff = duty && await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true);
     // Check the session after both the advisory wait and any staff row wait.
     const now = Date.now();
-    if (policy.sessionHash && !await db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at,created_at)>?${proofReset || financeCash ? ' FOR KEY SHARE' : ''}`,
+    if (policy.sessionHash && !await db.one(`SELECT 1 FROM sessions WHERE token_hash=? AND user_id=? AND created_at>? AND COALESCE(last_seen_at,created_at)>?${staff ? ' FOR KEY SHARE' : ''}`,
       policy.sessionHash, user.id, now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS)) fail(401,'unauthorized');
     const driverAction = /^\/api\/jobs\//.test(path) || /^\/api\/orders\/\d+\/(?:advance|release|exception)$/.test(path);
     const customerAction = path === '/api/orders' || /^\/api\/orders\/\d+\/offers\/\d+\/accept$/.test(path);
@@ -51,8 +57,7 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     if ((driverAction || customerAction) && actor.status !== 'active')
       fail(403,actor.status === 'pending' ? 'pending_approval' : 'blocked');
     if (driverAction && policy.requirePermanentDriverApproval && !actor.approved_at) fail(403,'pending_approval');
-    if (financeActor) needStaff(financeActor, fail, 'finance');
-    if (proofResetActor) needStaff(proofResetActor, fail, 'support');
+    if (staff) needStaff(staff, fail, ...duty.slice(1) as string[]);
     if (saved.payload_hash !== hash) fail(409, 'idempotency_conflict');
     const response = JSON.parse(saved.response);
     const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(path);

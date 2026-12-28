@@ -18,7 +18,7 @@ assert.match(main, /identityKey\(`recovery-\$\{purpose\}-address`, addressBlock\
 // exercised by both Persistence backends in the integration suites.
 assert.match(main, /if \(shippingOrder\(offered\)\) await recordAssignedFrom\(offered\.id, user\.id, user\.id, body\.position\);/, 'dispatch accept keeps DRV-18 assignment-origin evidence');
 assert.match(main, /const \{ effectivePrice \} = resolveShopAcceptFee\(work, body\.deliveryFee\);[\s\S]*?guardCashCap\(current\.id, effectivePrice/, 'PG preflight prices a lowered shop fee before the cash-cap guard');
-assert.match(main, /const send = await emailTransaction\(async \(\) => \{[\s\S]*?return reserveEmailCode\(target, 'support'\);[\s\S]*?if \(!await send\(\)\)/, 'identity-code commits the reservation before external email I/O');
+assert.match(main, /const send = await writeTransaction\(async \(\) => \{[\s\S]*?return reserveEmailCode\(target, 'support'\);[\s\S]*?if \(!await send\(\)\)/, 'identity-code commits the reservation before external email I/O');
 assert.match(main, /admin\\\/users\\\/\\d\+\\\/(?:password\|identity-code)/, 'identity-code is outside the long HTTP transaction envelope');
 
 // BE-11.4: the additive SQLite schema accepts the same ride block review as PG.

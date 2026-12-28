@@ -29,6 +29,7 @@ try {
   const other = seed('0599700193', 'customer');
   const row = (table, id) => ({ ...db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) });
   const setAdmin = status => db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, adminId);
+  const road = Number(db.prepare("INSERT INTO checkpoints(name,cities,created_by,created_at) VALUES('Synthetic','[\"nablus\"]',?,1)").run(adminId).lastInsertRowid);
   const cases = [
     ['a promo code', 'POST', '/admin/promos', { code: 'SYNTH1', amount: 5, maxUses: 5, days: 5 }, () => db.prepare('SELECT COUNT(*) n FROM promo_codes').get()],
     ['an edit', 'PATCH', `/admin/users/${other}`, { name: 'Changed' }, () => row('users', other)],
@@ -36,6 +37,10 @@ try {
     ['a deletion', 'DELETE', `/admin/users/${other}`, undefined, () => row('users', other)],
     ['a reattempt', 'POST', `/admin/orders/${order.id}/resolve`, { action: 'reattempt', reason: 'Synthetic reason' }, () => row('orders', order.id)],
     ['a return', 'POST', `/admin/orders/${order.id}/resolve`, { action: 'return', reason: 'Synthetic reason' }, () => row('orders', order.id)],
+    ['a road', 'POST', '/admin/roads', { name: 'Synthetic road', cities: ['nablus'] }, () => db.prepare('SELECT COUNT(*) n FROM checkpoints').get()],
+    ['a road moved', 'POST', `/admin/roads/${road}/place`, { point: { latitude: 32.22, longitude: 35.26 } }, () => row('checkpoints', road)],
+    ['a road removed', 'POST', `/admin/roads/${road}/remove`, {}, () => row('checkpoints', road)],
+    ["a cancelled order of a customer's", 'POST', `/orders/${order.id}/cancel`, { reason: 'Synthetic reason' }, () => row('orders', order.id)],
   ];
   db.prepare("UPDATE orders SET status = 'on_hold', exception_reason = 'recipient_unreachable' WHERE id = ?").run(order.id);
   for (const [what, method, url, body, state] of cases) {

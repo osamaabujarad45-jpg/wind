@@ -106,6 +106,16 @@ try {
   await call(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2});
   await db.run("UPDATE users SET staff_role='support' WHERE id=?",finance.user.id);
   await other(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2,expect:403});
+  // A saved reply of any staff duty is read back only under that duty. The stored hash differs, so a holder reaches the conflict.
+  for(const [path,duty] of [['shop/refund','finance'],['shop/unsellable','finance'],['shop/cancel','dispatcher'],['shop/cancel','support'],
+    ['shop/fault','support'],['shop/reset-pickup','support'],['arrival/override','support'],['boarding-reset','support'],['proof-reset','support'],['assign','dispatcher']]) {
+    const commandId=randomUUID();
+    await db.run("INSERT INTO command_results(actor_id,command_id,payload_hash,http_status,response,created_at) VALUES(?,?,'synthetic',200,'{}',?)",finance.user.id,commandId,Date.now());
+    for(const [held,expect] of [['driver_reviewer',403],[duty,409]]) {
+      await db.run('UPDATE users SET staff_role=? WHERE id=?',held,finance.user.id);
+      await other(`/admin/orders/1/${path}`,{token:finance.token,body:{commandId,expectedVersion:1,payload:{reason:'Synthetic reason'}},expect});
+    }
+  }
   // Different money commands cannot reserve the same remaining driver cash balance twice.
   const cashRaces=await Promise.all([a,b].map(server=>fetch(server.base+'/admin/cash/remittance',{method:'POST',
     headers:{Authorization:`Bearer ${admin.token}`,'Content-Type':'application/json'},

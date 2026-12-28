@@ -115,6 +115,22 @@ try {
     const refused = await pending;
     assert.deepEqual([refused.status, refused.data.error], [409, 'cannot_resolve'], JSON.stringify(refused));
   }
+  // An administrator demoted or blocked after a write passed its first check: the write reads the row again, locked, and refuses.
+  const roadsBefore = (await f.db.one('SELECT COUNT(*) n FROM checkpoints')).n;
+  for (const change of ["staff_role='support'", "status='blocked'"]) {
+    let pending;
+    await f.db.transaction(async () => {
+      await f.db.one('SELECT id FROM users WHERE id=? FOR UPDATE', owner.user.id);
+      pending = post(f.a.base, '/admin/roads', owner, { name: 'Synthetic road', cities: ['nablus'] });
+      await heldUp('the road');
+      await f.db.run(`UPDATE users SET ${change} WHERE id=?`, owner.user.id);
+    }, { commandId: `synthetic-demotion-${change}` });
+    const refused = await pending;
+    assert.deepEqual([refused.status, refused.data.error], [403, 'forbidden'], JSON.stringify(refused));
+    await f.db.run("UPDATE users SET staff_role=NULL,status='active' WHERE id=?", owner.user.id);
+  }
+  assert.equal((await f.db.one('SELECT COUNT(*) n FROM checkpoints')).n, roadsBefore, 'a refused write creates nothing');
+  assert.equal((await post(f.a.base, '/admin/roads', owner, { name: 'Synthetic road', cities: ['nablus'] })).status, 200);
   console.log('pg-staff-roles: ok');
 } finally {
   try {
