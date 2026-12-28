@@ -196,6 +196,15 @@ function OrderDetail({ me }: { me: Me | null }) {
   const sheetBeforePanel = useRef<boolean | null>(null);
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
+  // The chat sits under the codes, so its button opens it and brings it into view. Both marks move with the sheet: only their distance counts.
+  const bodyTop = useRef<View>(null), chatTop = useRef<View>(null);
+  const [chatJump, setChatJump] = useState(0);
+  useEffect(() => {
+    if (!chatJump) return;
+    const timer = setTimeout(() => bodyTop.current?.measureInWindow((_x, top) => chatTop.current?.measureInWindow((_cx, y) =>
+      sheetScroll.current?.scrollTo({ y: Math.max(0, y - top), animated: !reduced }))), 120); // after the opened chat has been laid out
+    return () => clearTimeout(timer);
+  }, [chatJump, reduced]);
   const side = useSideSheet();
   const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
@@ -563,7 +572,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const openChat = canChat ? () => {
     setChatOpen({ id, open: true });
     setSheetOpen(true);
-    sheetScroll.current?.scrollTo({ y: 0, animated: false });
+    setChatJump(n => n + 1);
   } : undefined;
   const openDoor = () => {
     setSheetOpen(true);
@@ -806,6 +815,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
     {!focusedPanel && <>
+    <View ref={bodyTop} collapsable={false} />
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE}>
       <SignPanel style={styles.done}><Row gap={12}>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -922,6 +932,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!codeAtDoor && codes}
 
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
+    <View ref={chatTop} collapsable={false} />
     <Plate>
     {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
@@ -1225,7 +1236,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
           {holdLines}
           {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
-            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta && !atPickup ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && !atPickup && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
@@ -1608,6 +1619,7 @@ function IconStar({ n, label, on, disabled, onPress }: { n: number; label: strin
 function OrderCode({ digits, label, hint, selectable }: { digits: string; label: string; hint: string; selectable?: boolean }) {
   const { rtl } = useCopy();
   const styles = useStyles();
+  const large = useTextScale() > wrapAbove;
   const spoken = `${label} ${digits.split('').join(' ')}`;
   // P-OnTheWay (G5): one row. The digits come first in reading order (a screen reader says the code before the
   // instruction) but sit at the row's end, after the label and its one-line hint; at large text they wrap above the words.
@@ -1615,7 +1627,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
     {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(spoken)}
       style={[styles.digitText, { letterSpacing: 5, writingDirection: 'ltr' }]}>{digits}</Text>
       : <CodeCells code={digits} label={label} />}
-    <View style={styles.codeText}>
+    <View style={[styles.codeText, large && { minWidth: 140 }]}>
       <Txt variant="label">{label}</Txt>
       <Txt variant="caption">{hint}</Txt>
     </View>
@@ -1635,7 +1647,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
   sectionBody: { paddingHorizontal: space[4], paddingBottom: space[4] },
   code: { alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
-  codeText: { flex: 1, minWidth: 140, gap: 2 },
+  codeText: { flex: 1, minWidth: 96, gap: 2 }, // beside four cells on a 360 dp phone
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },

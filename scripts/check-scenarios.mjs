@@ -669,9 +669,11 @@ async function fullScenario() {
   pass('driver accepts, real MapLibre renders pickup/dropoff/driver, GPS reaches customer');
 
   stage = 'chat and recipient';
-  await button(customerPage, c.sheetExpand).click();
+  // The contact row's button opens the sheet at the chat itself, not at the top of the page (OPPO, 28 Dec).
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'The chat button left the message field out of view');
   await button(driverPage, c.sheetExpand).click();
-  await button(customerPage, c.messages).and(customerPage.locator('[aria-expanded="false"]')).click();
   await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
@@ -1503,7 +1505,7 @@ async function fullScenario() {
   await driverPage.goto(base + '/driver/earnings');
   await driverPage.getByText(c.cashSettlement, { exact: true }).waitFor();
   await customerPage.goto(base + '/account');
-  await button(customerPage, `${c.languageTitle}: ${c.language}`).click();
+  await button(customerPage, `${c.languageTitle}: ${copy.ar.language}`).click();
   await until(() => customerPage.evaluate(() => document.documentElement.lang), lang => lang === 'ar', 'Arabic language did not apply');
   await customerPage.goto(base + `/order/${id}`);
   await button(customerPage, copy.ar.viewReceipt).waitFor();

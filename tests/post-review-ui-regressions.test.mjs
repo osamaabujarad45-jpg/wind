@@ -174,6 +174,8 @@ for (const [name, source] of [['welcome', welcome], ['auth', read('../src/auth-s
   assert.match(source, /<Press accessibilityLabel=\{c\.languageSwitch\} accessibilityLanguage=\{language === 'ar' \? 'en' : 'ar'\}/, `${name} language switch`);
 assert.ok(!arabic.test(copy.ar.languageSwitch) && copy.ar.languageSwitch.includes(copy.ar.language), 'Arabic screen: the switch speaks English ("Language: English")');
 assert.ok(arabic.test(copy.en.languageSwitch) && copy.en.languageSwitch.includes(copy.en.language), 'English screen: the switch speaks Arabic');
+// Account shows the language in use, like the values beside it (copy.X.language names the other one); no chevron, the tap switches in place.
+assert.match(read('../src/parts.tsx'), /label=\{c\.languageTitle\} value=\{copy\[language === 'ar' \? 'en' : 'ar'\]\.language\} action /, 'Account language row shows the current language');
 assert.match(ui, /accessibilityHint=\{aloud\(accessibilityHint\)\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
 assert.match(ui, /Platform\.OS === 'web' && accessibilityLanguage \? \{ lang: accessibilityLanguage \}/, 'the web gets a lang attribute');
 
