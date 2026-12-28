@@ -268,6 +268,7 @@ const suites = [
   "dispatch-ranking.test.mjs",
   "dispatch-sqlite.mjs",
   "ride-lifecycle-sqlite.mjs",
+  "backend-parity-be11-be12.test.mjs",
   "resource-scope-sqlite.mjs",
   "sqlite-quotes.test.mjs",
   "ledger-sqlite.mjs",

@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Eligibility } from '../server/domain/eligibility.ts';
 import { DurableWorker } from '../server/worker.ts';
-import { acceptOffer, addDriver, bookRide, dispatchFixture, myOffer } from './dispatch-support.mjs';
+import { acceptOffer, addDriver, bookRide, myOffer } from './dispatch-support.mjs';
 
+import { fixture } from './eligibility-support.mjs';
+
+// Use the launch corridor for the entire measured run, including the vehicles and coverage polygons.
+const dispatchFixture = label => fixture(label, { WIND_DISPATCH_TEST_ONLY: '1' }, 'tulkarm');
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const measuredGuard = async (fixture, driver, order, expected, expectedStatus = 409) => {
   const eligibility = new Eligibility(fixture.db, fail);
@@ -24,7 +28,18 @@ const assessFor = async (fixture, order, vehicle, seats) => {
 const f = await dispatchFixture('pool1');
 try {
   await f.setupCoverage();
-  const driver = await addDriver(f, { latitude: 31.9005, longitude: 35.195 });
+  for (const path of ['/price', '/orders']) {
+    const body = { service: 'ride', option: '1', shared: true, pickupCity: 'ramallah', dropoffCity: 'nablus',
+      pickupNote: 'Origin', dropoffNote: 'Destination', contact: f.customer.user.phone };
+    assert.equal((await f.call(path, { token: f.customer.token, body, expect: 409 })).error, 'pooling_unavailable');
+  }
+  const driver = await addDriver(f, { latitude: 32.3105, longitude: 35.025 });
+  const nearby = async () => (await f.call('/drivers/nearby?service=ride&near=32.31,35.02', { token: f.customer.token })).count;
+  await f.call('/jobs?near=32.31,35.02', { token: driver.driver.token });
+  assert.equal(await nearby(), 1);
+  await f.check('driver_license', { driverId: driver.driver.user.id }, { outcome: 'suspended' });
+  assert.equal(await nearby(), 0, 'the most recent license decision applies during the map TTL');
+  await f.check('driver_license', { driverId: driver.driver.user.id });
   const first = await bookRide(f, { shared: true, option: '2' });
   await assessFor(f, first, driver.vehicle, 2);
   await f.call(`/orders/${first.id}/dispatch/retry`, { token: f.customer.token, body: {} });
@@ -51,7 +66,7 @@ try {
 const g = await dispatchFixture('poolmodes');
 try {
   await g.setupCoverage();
-  const driver = await addDriver(g, { latitude: 31.9005, longitude: 35.195 });
+  const driver = await addDriver(g, { latitude: 32.3105, longitude: 35.025 });
   const smallParcel = { items: [{ count: 1, gramsEach: 3000, lengthMm: 100, widthMm: 100, heightMm: 100 }] };
   const activeParcel = await g.book();
   await g.assess(activeParcel, smallParcel);
@@ -79,7 +94,7 @@ try {
 const p = await dispatchFixture('poolpriv');
 try {
   await p.setupCoverage();
-  const driver = await addDriver(p, { latitude: 31.9005, longitude: 35.195 });
+  const driver = await addDriver(p, { latitude: 32.3105, longitude: 35.025 });
   const privateRide = await bookRide(p, { shared: false });
   await assessFor(p, privateRide, driver.vehicle, 1);
   await p.call(`/orders/${privateRide.id}/dispatch/retry`, { token: p.customer.token, body: {} });
@@ -94,12 +109,12 @@ try {
 const h = await dispatchFixture('poolveh');
 try {
   await h.setupCoverage();
-  const firstDriver = await addDriver(h, { latitude: 31.9005, longitude: 35.195 });
+  const firstDriver = await addDriver(h, { latitude: 32.3105, longitude: 35.025 });
   const secondDriver = await h.account('driver');
   await h.verify(secondDriver, firstDriver.vehicle.id);
   const deviceId = randomUUID();
   const online = await h.call('/driver/presence/online', { token: secondDriver.token, body: { commandId: randomUUID(), deviceId, consentVersion: 1 } });
-  await h.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 31.91, longitude: 35.2, accuracy: 20 } });
+  await h.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 32.32, longitude: 35.03, accuracy: 20 } });
   const first = await bookRide(h, { shared: true, option: '1' });
   await assessFor(h, first, firstDriver.vehicle, 1);
   await h.call(`/orders/${first.id}/dispatch/retry`, { token: h.customer.token, body: {} });
@@ -119,13 +134,13 @@ try {
 const s = await dispatchFixture('poolsw');
 try {
   await s.setupCoverage();
-  const firstDriver = await addDriver(s, { latitude: 31.9005, longitude: 35.195 });
+  const firstDriver = await addDriver(s, { latitude: 32.3105, longitude: 35.025 });
   const otherVehicle = await s.post('/vehicles', { ...s.vehicleBody, class: 'car', seats: 4, plate: `SYN-ALT-${firstDriver.driver.user.id}` });
   const secondDriver = await s.account('driver');
   await s.verify(secondDriver, firstDriver.vehicle.id);
   const deviceId = randomUUID();
   const online = await s.call('/driver/presence/online', { token: secondDriver.token, body: { commandId: randomUUID(), deviceId, consentVersion: 1 } });
-  await s.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 31.91, longitude: 35.2, accuracy: 20 } });
+  await s.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 32.32, longitude: 35.03, accuracy: 20 } });
 
   const first = await bookRide(s, { shared: true, option: '1' });
   await assessFor(s, first, firstDriver.vehicle, 1);
@@ -153,13 +168,13 @@ try {
 const l = await dispatchFixture('poolleg');
 try {
   await l.setupCoverage();
-  const firstDriver = await addDriver(l, { latitude: 31.9005, longitude: 35.195 });
+  const firstDriver = await addDriver(l, { latitude: 32.3105, longitude: 35.025 });
   const otherVehicle = await l.post('/vehicles', { ...l.vehicleBody, class: 'car', seats: 4, plate: `SYN-LEG-${firstDriver.driver.user.id}` });
   const secondDriver = await l.account('driver');
   await l.verify(secondDriver, firstDriver.vehicle.id);
   const deviceId = randomUUID();
   const online = await l.call('/driver/presence/online', { token: secondDriver.token, body: { commandId: randomUUID(), deviceId, consentVersion: 1 } });
-  await l.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 31.91, longitude: 35.2, accuracy: 20 } });
+  await l.call('/driver/presence/location', { token: secondDriver.token, body: { deviceId, sessionId: online.sessionId, seq: 1, ageMs: 0, latitude: 32.32, longitude: 35.03, accuracy: 20 } });
 
   // Switch firstDriver to otherVehicle (retaining driver_vehicles history for vehicle 1)
   // and place an active unmeasured legacy order on firstDriver with no capacity_reservations row.
@@ -181,8 +196,8 @@ try {
 const r = await dispatchFixture('poolstale');
 try {
   await r.setupCoverage();
-  const near = await addDriver(r, { latitude: 31.9005, longitude: 35.195 });
-  const far = await addDriver(r, { latitude: 31.92, longitude: 35.21 });
+  const near = await addDriver(r, { latitude: 32.3105, longitude: 35.025 });
+  const far = await addDriver(r, { latitude: 32.33, longitude: 35.04 });
 
   const firstRide = await bookRide(r, { shared: true, option: '2' });
   await assessFor(r, firstRide, near.vehicle, 2);

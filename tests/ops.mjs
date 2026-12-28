@@ -4,7 +4,7 @@ import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 import { Ledger } from '../server/domain/ledger.ts';
 import { Ops, staffActor } from '../server/domain/ops.ts';
 import { Payments, FakePaymentsProvider } from '../server/domain/payments.ts';
-const f = await fixture('ops');
+const f = await fixture('ops', { WIND_ENABLED_SERVICES: 'parcel,ride,shop', WIND_PROFILE_SWITCHING: '0' });
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 try {
   assert.equal((await f.db.one('SELECT version FROM schema_migrations WHERE version=18')).version,18);
@@ -14,6 +14,40 @@ try {
   const grant=async (u,role,token=f.admin.token,expect=200)=>f.call(`/admin/staff/${u.user.id}/role`,{token,body:{staffRole:role,purpose:'role assignment'},expect});
   await grant(support,'support'); await grant(safety,'safety'); await grant(finance,'finance');
   await grant(finance,'safety',support.token,403); await grant(other,'support',f.admin.token,400);
+  // BE-04 / BE-07: staff duty is checked inside each write, before the target can change.
+  const reviewer = await f.account('admin'), dispatcher = await f.account('admin');
+  await grant(reviewer, 'driver_reviewer'); await grant(dispatcher, 'dispatcher');
+  const denied = async (actor, path, body = {}) => {
+    assert.equal((await f.call(path, { token: actor.token, body, expect: 403 })).error, 'forbidden', path);
+  };
+  const blocked = await f.account('driver'), blockedCustomer = await f.account();
+  for (const target of [blocked, blockedCustomer]) {
+    await f.db.run("UPDATE users SET status='blocked' WHERE id=?", target.user.id);
+    await denied(reviewer, `/admin/users/${target.user.id}/approve`);
+  }
+  const pending = await f.account('driver');
+  await f.db.run("UPDATE users SET status='pending',approved_at=NULL WHERE id=?", pending.user.id);
+  assert.equal((await f.call(`/admin/users/${pending.user.id}/approve`, { token: reviewer.token, body: {} })).status, 'active');
+  const held = await f.book();
+  await f.db.run("UPDATE orders SET driver_id=?,status='returning',assigned_at=? WHERE id=?", f.d1.user.id, Date.now(), held.id);
+  await f.db.run("UPDATE users SET status='blocked' WHERE id=?", f.d1.user.id);
+  assert.equal((await f.call(`/admin/users/${f.d1.user.id}/approve`, { token: f.admin.token, body: { recovery: 'return' }, expect: 409 })).error, 'carrying_parcels');
+  assert.equal((await f.db.one('SELECT status FROM users WHERE id=?', f.d1.user.id)).status, 'blocked');
+  const cancellable = await f.book(), cancelPath = `/orders/${cancellable.id}/cancel`;
+  const reviewPath = `/admin/users/${f.customer.user.id}/shop-review`;
+  for (const actor of [finance, reviewer]) {
+    await denied(actor, cancelPath);
+    for (const action of ['return', 'reattempt']) await denied(actor, `/admin/orders/${held.id}/resolve`, { action, reason: 'Synthetic review' });
+    await denied(actor, reviewPath, { note: 'Synthetic review' });
+    await denied(actor, `/orders/${held.id}/scope/resolve`, { action: 'support', reason: 'Synthetic review' });
+    for (const suffix of ['', '/areas', '/routes', `/orders/${held.id}`, `/orders/${held.id}/recovery`])
+      await denied(actor, '/admin/eligibility' + suffix, { action: 'hold' });
+  }
+  for (const suffix of ['/vehicles', '/checks', `/drivers/${pending.user.id}`]) await denied(finance, '/admin/eligibility' + suffix);
+  assert.equal((await f.call(cancelPath, { token: dispatcher.token, body: {} })).status, 'cancelled');
+  assert.equal((await f.call(reviewPath, { token: support.token, body: { note: 'Synthetic review' } })).ok, true);
+  assert.ok((await f.call('/admin/eligibility/vehicles', { token: reviewer.token,
+    body: { ...f.vehicleBody, plate: 'SYNTH-REVIEW', ...f.evidence } })).id);
   const order=await f.book();
   await f.call('/support/cases',{token:other.token,body:{orderId:order.id,category:'help',severity:'normal'},expect:403});
   await f.call('/support/cases',{token:f.customer.token,body:{orderId:999999999,category:'help',severity:'normal'},expect:404});

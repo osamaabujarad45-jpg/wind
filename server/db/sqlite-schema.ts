@@ -548,6 +548,8 @@ CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id
 if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
   db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER CHECK (channel_set IS NULL OR channel_set BETWEEN 1 AND 1000)');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
+if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'commission_bps'))
+  db.exec('ALTER TABLE shop_orders ADD COLUMN commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000)');
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
 // order SQLite's ALTER TABLE page gives for a referenced table), with foreign keys off for those statements only. Ids are kept.

@@ -111,6 +111,7 @@ try {
   const commandExpiresAt = Date.now() + 60_000;
   const placement = { ...placeBody, requestId, commandExpiresAt };
   let order = await call('/orders', { token: customer.token, body: placement });
+  assert.equal((await one('SELECT commission_bps FROM shop_orders WHERE order_id = ?', order.id)).commission_bps, 1000);
   // Older releases accepted this pickup within 20 km of Tulkarm. It resolves to Qalqilya.
   const setStoredPin = (lat, lng) => persistence.atomic({ purpose: 'test' }, () =>
     persistence.run('UPDATE merchants SET lat = ?, lng = ? WHERE id = ?', lat, lng, merchantId));
@@ -446,6 +447,7 @@ try {
   const atDoor = { expectedStatus: 'in_transit', expectedProofVersion: order.proofVersion, code: deliveryCode };
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), collectedCents: due } }, 400, 'invalid_input');
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), seals: delivery.seals, collectedCents: due - 100 } }, 400, 'invalid_input');
+  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1500 } });
   order = await advance('in_transit', delivery);
   assert.equal(order.status, 'completed');
   assert.equal(Number((await one('SELECT COUNT(*) n FROM shop_seals WHERE order_id = ?', order.id)).n), 1);
@@ -454,13 +456,31 @@ try {
   // ---- money: goods to the shop less its commission, the service fee to Wind, commission only on the delivery fee ----
   const book = async (b, kind) => Number((await one('SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = ? AND kind = ? AND order_id = ?', b, kind, order.id)).n);
   assert.equal(await book('merchant', 'goods'), goods);
-  assert.equal(await book('merchant', 'commission'), -300);
+  assert.equal(await book('merchant', 'commission'), -300, 'BE-10: use the placement rate despite a later merchant edit');
+  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1000 } });
   assert.equal(await book('wind', 'commission'), 300);
   assert.equal(await book('wind', 'service_fee'), 200);
   await assert.rejects(one('UPDATE shop_ledger SET amount_agorot = 1'), /append-only/);
   const cash = await call('/driver/cash', { token: captain.token });
   assert.equal(cash.shopCents, goods + 200, 'the captain owes the goods and the service fee they collected');
   assert.equal(cash.owedCents, Math.round(commissionOn(10, defaultSettings.commission) * 100) + goods + 200);
+  // BE-09: the captain is known to the board. Eligibility changes apply before the next board poll.
+  const nearbyCount = async () => (await call('/drivers/nearby?service=parcel&near=32.312,35.029', { token: customer.token })).count;
+  await call('/jobs?near=32.312,35.029', { token: captain.token });
+  assert.equal(await nearbyCount(), 1);
+  await call(`/orders/${order.id}/pair-block`, { token: captain.token, body: { blocked: true } });
+  assert.equal(await nearbyCount(), 0);
+  await call(`/orders/${order.id}/pair-block`, { token: captain.token, body: { blocked: false } });
+  const changeCap = value => persistence.atomic({ purpose: 'test' }, () => persistence.run(
+    "INSERT INTO settings(key,value) VALUES('driverCashCap',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", value));
+  await changeCap(cash.owedCents / 100);
+  assert.equal(await nearbyCount(), 0, 'exactly at the cap');
+  await changeCap(me.settings.driverCashCap);
+  assert.equal(await nearbyCount(), 1);
+  const vehicle = value => persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET vehicle=? WHERE id=?', value, captain.user.id));
+  await vehicle('car');
+  assert.equal(await nearbyCount(), 0, 'the board remembers a different vehicle');
+  await vehicle('motorcycle');
 
   // ---- payout waits for the captain's handover (MER-07) ----
   let statement = await call('/merchant/statement', { token: owner.token });
@@ -472,6 +492,16 @@ try {
   assert.equal((await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } })).status, 'confirmed', 'a resend reads back the saved answer');
   await err(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } }, 409, 'already_decided');
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", order.id)).n), 1);
+  // BE-06: a pending handover still reserves the charge. A dispute releases it.
+  const charge = await call('/admin/cash/adjustment', { token: admin.token, body: { driverId: captain.user.id, amountCents: 10000,
+    intent: 'charge', reason: 'Wrong captain', requestId: randomUUID() } });
+  const reserved = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: 10000, requestId: randomUUID() } });
+  const undoPath = `/admin/cash/${charge.id}/reverse`;
+  const undo = { token: admin.token, body: { reason: 'Wrong captain', requestId: randomUUID() } };
+  await err(undoPath, undo, 409, 'remittance_pending');
+  await call(`/driver/cash/${reserved.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } });
+  await call(undoPath, undo);
+  assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
   if (persistence.backend === 'sqlite') {
     assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
     const copyPath = join(dir, 'legacy-rollback.db');
@@ -570,14 +600,21 @@ try {
   };
   const refundOf = (id, amountAgorot, requestId = randomUUID()) => ['/admin/orders/' + id + '/shop/refund', { token: admin.token, body: { amountAgorot, reason: 'Goods were damaged', requestId } }];
   const net = async (id, b, kinds) => Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE order_id = ? AND book = ? AND kind IN (${kinds.map(() => '?').join(',')})`, id, b, ...kinds)).n);
+  // BE-01: the two earlier cancelled trips left the captain in credit. A short door clears at completion.
+  assert.ok((await call('/driver/cash', { token: captain.token })).owedCents < 0);
   for (const [paid, why] of [[() => -Infinity, 'CUSTOMER_DID_NOT_PAY'], [() => 0, 'PARTIAL_PAYMENT']]) { // nothing, then only the delivery fee
     for (const fault of ['merchant', 'wind']) {
       const { id } = await soldFor(paid, why, fault);
+      assert.ok(await one("SELECT 1 FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", id));
       await err(...refundOf(id, 1), 400, 'invalid_amount');
       assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", id), undefined, 'goods nobody paid for are not refunded');
     }
   }
+  const payable = async () => (await call('/merchant/statement', { token: owner.token })).payableAgorot;
+  const cleared = await payable();
+  assert.ok(cleared > 0);
   const short = await soldFor(value => value - 1000, 'PARTIAL_PAYMENT', 'wind');
+  assert.equal(await payable(), cleared, 'a new unpaid delivery holds only its net merchant contribution');
   await err(...refundOf(short.id, short.value - 999), 400, 'invalid_amount');
   const race = await Promise.all([0, 1].map(() => { const [path, options] = refundOf(short.id, short.value - 1000);
     return realFetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${options.token}` }, body: JSON.stringify(options.body) }); }));
@@ -585,9 +622,11 @@ try {
   assert.equal(await net(short.id, 'wind', ['refund']), 1000 - short.value);
   const full = await soldFor((value, service) => value + service, null, 'merchant');
   assert.ok(await net(full.id, 'wind', ['commission']) > 0);
+  assert.equal(await payable(), cleared);
   const part = Math.floor(full.value / 3) + 4; // each piece alone rounds its commission down
   for (const piece of [part, part, full.value - 2 * part]) await call(...refundOf(full.id, piece));
   await err(...refundOf(full.id, 1), 400, 'invalid_amount');
+  assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
     'goods refunded in pieces leave no commission');
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');

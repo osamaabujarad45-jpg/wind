@@ -100,6 +100,34 @@ try {
   assert.ok(await f.db.one("SELECT id FROM ledger_journals WHERE kind='cash_adjustment' ORDER BY id DESC LIMIT 1"), 'the adjustment posted as it was recorded');
   assert.ok(await ledger.driverBalance(f.d1.user.id) > beforeAdjustment, 'a positive adjustment raises the receivable');
 
+  // BE-02: the legacy shop books may predate journal posting. Include a door overpayment and a paid return.
+  const merchant = await f.db.one(`INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,min_order_agorot,
+    delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at)
+    VALUES(?,'Bakery','bakery','tulkarm',32.312,35.029,'0599000003','active',0,1000,200,1000,20,'TK-1',?,?,?) RETURNING id`,
+  f.customer.user.id, now + 86400000, now, now);
+  for (const status of ['completed', 'returned']) {
+    const { id } = await f.book();
+    await f.db.run(`UPDATE orders SET service='shop',piece_count=NULL,driver_id=?,status=?,completed_at=?,commission=0,
+      collected_cents=? WHERE id=?`, f.d2.user.id, status, now, status === 'completed' ? 2800 : null, id);
+    await f.db.run(`INSERT INTO shop_orders(order_id,merchant_id,accept_deadline,goods_estimate_agorot,goods_cap_agorot,
+      goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+      VALUES(?,?,?,1500,1650,1500,1000,200,0.1,'4821')`, id, merchant.id, now);
+    if (status === 'returned') await f.db.run(`INSERT INTO shop_ledger(book,driver_id,order_id,kind,amount_agorot,note,actor_id,business_ref,created_at)
+      VALUES('captain',?,?,'trip_pay',1000,'Trip',?,?,?)`, f.d2.user.id, id, f.admin.user.id, `shop-trip-${id}`, now);
+  }
+  const importBooks = () => f.call('/admin/ledger/import', { token: f.admin.token, body: {} });
+  assert.equal((await importBooks()).journals, 2);
+  assert.equal((await importBooks()).journals, 0);
+  const shopBalance = (await f.call('/driver/ledger', { token: f.d2.token })).balanceMinor;
+  assert.equal(shopBalance, 800);
+  assert.equal(shopBalance, (await f.call('/driver/cash', { token: f.d2.token })).owedCents);
+  const payout = await f.db.one(`INSERT INTO cash_entries(driver_id,kind,amount_cents,note,status,recorded_by,created_at,source,request_id)
+    VALUES(?,'adjustment',50,'Synthetic payout','confirmed',?,?,'payout',?) RETURNING id`, f.d2.user.id, f.admin.user.id, now, randomUUID());
+  await f.db.run("INSERT INTO security_events(actor_id,action,detail,created_at) VALUES(?,'CASH_REVERSED',?,?)",
+    f.admin.user.id, JSON.stringify({ entryId: payout.id, metadata: { reversalId: 10001, note: 'ignored' }, reversalId: 10002 }), now);
+  const debit = async id => (await ledger.cashJournal({ id, driver_id: f.d2.user.id, kind: 'adjustment', amount_cents: -50 })).entries[0].accountId;
+  assert.equal(await debit(10001), revenue.id);
+  assert.equal(await debit(10002), (await ledger.ensureAccount('platform:provider_clearing', 'provider_clearing', null)).id);
   console.log('WP13 ledger: migration, balance constraints, replay, import reconciliation, receipts and cap passed');
 } finally { await f.close(); }
 

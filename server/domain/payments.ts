@@ -116,13 +116,13 @@ export class Payments {
       if (!await this.db.one("SELECT id FROM users WHERE id=? AND status <> 'blocked' FOR KEY SHARE", actor.id)) this.fail(401, 'unauthorized');
       const order = await this.order(actor, orderId, true);
       this.owner(actor, order);
-      if (['cancelled', 'returned'].includes(order.status)) this.fail(409, 'order_not_payable');
+      if (order.service === 'shop' || order.payment_method === 'cash' || ['cancelled', 'returned'].includes(order.status)) this.fail(409, 'order_not_payable');
       const market = activeMarket(this.configuredMarket);
       const amountCheck = validatePaymentAmountMinor(body.amountMinor, market);
       if (!amountCheck.ok) this.fail(400, 'invalid_amount');
       const orderCurrency = typeof order.currency === 'string' && order.currency ? order.currency : 'ILS';
       if (orderCurrency !== amountCheck.currency) this.fail(409, 'currency_mismatch');
-      if (Number(order.price_minor) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
+      if (Number(order.price_minor) - Number(order.discount_minor ?? 0) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
       // Refuse before the provider can charge. Recheck on capture as well, after the external call.
       await this.settlementGate(orderId, 'card');
       const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,?,'pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, amountCheck.amountMinor, amountCheck.currency, actor.id, now, now);
@@ -275,7 +275,7 @@ export class Payments {
     return this.tx(async () => {
       const order = await this.order(actor, orderId, true); this.owner(actor, order);
       // A shop order collects its goods through the shop ledger; a second COD would be a second collection at the door.
-      if (['searching', 'cancelled'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
+      if (['searching', 'cancelled', 'completed', 'returned'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
       if (typeof body.beneficiary !== 'string' || !body.beneficiary.trim() || !Number.isSafeInteger(body.goodsMinor) || body.goodsMinor < 0 || body.goodsMinor > COD_LIMIT_MINOR || !Number.isSafeInteger(body.remittanceDueAt) || body.remittanceDueAt <= 0) this.fail(400, 'invalid_input');
       const ceiling = Number((await this.db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'"))?.value ?? defaultSettings.orderCashCeiling);
       // ADM-12: goods COD collects the fare plus the goods at the door, under the per-order cash ceiling.
@@ -297,7 +297,7 @@ export class Payments {
         if (Number(prior.amount_minor) !== body.amountMinor || Number(prior.actor_id) !== actor.id) this.fail(409, 'idempotency_conflict');
         return row;
       }
-      if (['searching', 'cancelled'].includes(order.status) || !['expected','partial'].includes(row.status)) this.fail(409, 'cod_unavailable');
+      if (['searching', 'cancelled', 'completed', 'returned'].includes(order.status) || !['expected','partial'].includes(row.status)) this.fail(409, 'cod_unavailable');
       const total = Number(row.collected_minor) + body.amountMinor;
       if (total > Number(row.goods_minor) || total > COD_LIMIT_MINOR) this.fail(400, 'invalid_amount');
       await this.settlementGate(orderId, 'cash');

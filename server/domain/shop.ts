@@ -23,6 +23,7 @@ import {
   type VariantSelection,
 } from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
+import { shopCollection } from './money.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
 import { hebronClock, openNow, prepNow } from '../../src/merchant-schedule.ts';
@@ -788,8 +789,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now, paymentMethod)).lastInsertRowid);
     const acceptMs = s.shopAcceptMinutes * MINUTE;
     await db.run(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, accept_extended, goods_estimate_agorot, goods_cap_agorot,
-      delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code, pickup_failures, paused_ms)
-      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap, Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), agree, code4());
+      delivery_fee_agorot, service_fee_agorot, commission_bps, agree_limit, pickup_code, pickup_failures, paused_ms)
+      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap,
+    Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), Number(m.commission_bps), agree, code4());
     for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
     await snapshot(id, 'placement');
@@ -1422,25 +1424,32 @@ export function registerShop(route: Register, deps: ShopDeps) {
   /** Any confirmed entry can clear the captain's balance. Later work cannot re-hold those goods. */
   async function releaseSettledGoods(entry: Row) {
     if (entry.status !== 'confirmed' || !await shopTables(db)) return;
-    const owed = await deps.owedCents(entry.driver_id);
-    if (!Number.isSafeInteger(owed) || owed > 0) return;
     const detail = entry.kind === 'remittance' ? { remittanceId: entry.id } : { cashEntryId: entry.id, source: entry.source ?? entry.kind };
     const actor = entry.resolved_by ?? (entry.kind === 'remittance' ? entry.driver_id : entry.recorded_by ?? entry.driver_id);
+    await releaseSettledGoodsForDriver(entry.driver_id, actor, detail);
+  }
+  async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
+    const owed = await deps.owedCents(driverId);
+    if (!Number.isSafeInteger(owed) || owed > 0) return;
     await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
       SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
       WHERE o.driver_id = ? AND o.status = 'completed'
         AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    actor, JSON.stringify(detail), Date.now(), entry.driver_id);
+    actor, JSON.stringify(detail), Date.now(), driverId);
   }
 
   /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */
   async function unsettledGoods(merchantId: number) {
     let held = 0;
-    for (const row of await db.all(`SELECT o.driver_id, SUM(s.goods_agorot) AS goods FROM shop_orders s JOIN orders o ON o.id = s.order_id
-      WHERE s.merchant_id = ? AND o.status = 'completed' AND o.driver_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
-      GROUP BY o.driver_id`, merchantId))
+    // Hold only what each delivery added to the merchant's book, including commission returned on refunds.
+    for (const row of await db.all(`SELECT driver_id, SUM(net) AS goods FROM (
+      SELECT o.driver_id, o.id, SUM(l.amount_agorot) AS net FROM shop_ledger l JOIN orders o ON o.id = l.order_id
+      WHERE l.merchant_id = ? AND l.book = 'merchant' AND l.kind IN ('goods','commission','refund')
+        AND o.status = 'completed' AND o.driver_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
+      GROUP BY o.driver_id, o.id HAVING SUM(l.amount_agorot) > 0
+    ) pending GROUP BY driver_id`, merchantId))
       if (await deps.owedCents(Number(row.driver_id)) > 0) held += Number(row.goods);
     return held;
   }
@@ -1632,6 +1641,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     void actor;
   }
+  // Pre-snapshot orders have no historical rate. Keep their original lookup, including on unsellable credits.
+  const merchantRateBps = async (s: Row) => Number(s.commission_bps ??
+    (await db.one('SELECT commission_bps FROM merchants WHERE id = ?', s.merchant_id))!.commission_bps);
   /** After a completed or returned shop order commits its status: the money rows (DLV-15, DLV-25, DRV-17). */
   async function afterFinish(r: Row, next: 'completed' | 'returned', actor: number, body: Row = {}, deliveredToOffice = false) {
     if (r.service !== 'shop') return;
@@ -1642,22 +1654,24 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const retry = (await shopReattempted(r.id, r.assigned_at)) ? 1 : 0;
     if (next === 'completed') {
       await db.run('UPDATE shop_orders SET goods_agorot = ? WHERE order_id = ?', goods, r.id);
-      const m = (await db.one('SELECT id, commission_bps FROM merchants WHERE id = ?', s.merchant_id))!;
-      const commission = Math.round(goods * Number(m.commission_bps) / 10_000);
-      await ledger('merchant', { merchant: Number(m.id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
+      const rate = await merchantRateBps(s);
+      const commission = Math.round(goods * rate / 10_000);
+      await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
       if (commission) {
-        await ledger('merchant', { merchant: Number(m.id), order: r.id }, 'commission', -commission, `Commission ${Number(m.commission_bps) / 100}%`, actor, `shop-commission-m-${r.id}`);
-        await ledger('wind', { merchant: Number(m.id), order: r.id }, 'commission', commission, 'Merchant commission', actor, `shop-commission-w-${r.id}`);
+        await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -commission, `Commission ${rate / 100}%`, actor, `shop-commission-m-${r.id}`);
+        await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'commission', commission, 'Merchant commission', actor, `shop-commission-w-${r.id}`);
       }
       if (Number(s.service_fee_agorot)) await ledger('wind', { order: r.id, driver: r.driver_id }, 'service_fee', Number(s.service_fee_agorot), 'Service fee', actor, `shop-service-${r.id}`);
       // A short door (a typed variance) is Wind's loss, not the shop's or the captain's (DLV-22: Wind pays for everything else).
       const collected = Number((await db.one('SELECT collected_cents FROM orders WHERE id = ?', r.id))?.collected_cents ?? 0);
-      const due = goods + Number(s.service_fee_agorot), atDoor = Math.max(0, collected - Number(s.delivery_fee_agorot)), held = Math.min(due, atDoor);
+      const due = goods + Number(s.service_fee_agorot), amounts = shopCollection(collected, fee, goods, Number(s.service_fee_agorot));
+      const held = amounts.goods + amounts.service;
       if (held < due) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_short', held - due, 'Collected less than due at the door', actor, `shop-short-${r.id}`);
       // An over-collection is the customer's money: the captain owes all of it, and Wind holds the excess to give back.
-      if (atDoor > due) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_over', atDoor - due, 'Collected more than due at the door, owed back to the customer', actor, `shop-over-${r.id}`);
-      await deps.journal(r.id, Number(r.driver_id), 'collection', { goods: Math.min(goods, held), service: held - Math.min(goods, held), over: atDoor - held });
+      if (amounts.over) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_over', amounts.over, 'Collected more than due at the door, owed back to the customer', actor, `shop-over-${r.id}`);
+      await deps.journal(r.id, Number(r.driver_id), 'collection', amounts);
       if (retry) await payTrip(r.id, r.driver_id, fee, actor, 'Approved shop delivery reattempt', 'retry');
+      else await releaseSettledGoodsForDriver(r.driver_id, actor, { completedOrderId: r.id });
       return;
     }
     // A returned shop order earns no commission; the captain is paid the trip and the return leg from operating expenses.
@@ -1676,12 +1690,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await ledger('captain', { driver: driverId, order: orderId }, 'trip_pay', pay, note, actor, kind === 'return' ? `shop-trip-${orderId}` : `shop-reattempt-${orderId}`);
     await ledger('wind', { driver: driverId, order: orderId }, 'opex_trip', -pay, note, actor, kind === 'return' ? `shop-trip-opex-${orderId}` : `shop-reattempt-opex-${orderId}`);
     await deps.journal(orderId, driverId, 'trip', { trip: pay });
+    await releaseSettledGoodsForDriver(driverId, actor, { tripOrderId: orderId });
   }
   /** DRV-17: a cleared block review pays the trip so far from operating expenses, once. */
   async function blockTripPay(orderId: number, driverId: number, pay: number, actor: number) {
     await ledger('captain', { driver: driverId, order: orderId }, 'trip_pay', pay, 'Trip so far, courier block review cleared', actor, `shop-block-trip-${orderId}`);
     await ledger('wind', { driver: driverId, order: orderId }, 'opex_trip', -pay, 'Captain pay, courier block review cleared', actor, `shop-block-opex-${orderId}`);
     await deps.journal(orderId, driverId, 'trip', { trip: pay });
+    await releaseSettledGoodsForDriver(driverId, actor, { tripOrderId: orderId });
   }
   /** DLV-23 money: an assigned captain is paid the trip so far from operating expenses when the order stops before collection. */
   async function postCancel(r: Row, s: Row, reason: ShopCancelReason, actor: number) {
@@ -1693,6 +1709,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await ledger('captain', { driver: Number(r.driver_id), order: r.id }, 'trip_pay', pay, `Trip to the shop (${reason})`, actor, `shop-cancel-trip-${r.id}`);
       await ledger('wind', { driver: Number(r.driver_id), order: r.id }, 'opex_trip', -pay, `Captain pay, cancelled at the shop (${reason})`, actor, `shop-cancel-opex-${r.id}`);
       await deps.journal(r.id, Number(r.driver_id), 'trip', { trip: pay });
+      await releaseSettledGoodsForDriver(r.driver_id, actor, { tripOrderId: r.id });
     }
   }
   async function ledger(book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number | null; order?: number | null }, kind: string, amount: number,
@@ -1853,8 +1870,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (note.length < 5) fail(400, 'invalid_input');
     if (fault!.result === 'merchant') fail(409, 'fault_required'); // the shop's own fault earns no credit
     const value = line.finalAgorot ?? line.estimateAgorot;
-    const m = (await db.one('SELECT commission_bps FROM merchants WHERE id = ?', s.merchant_id))!;
-    const commission = Math.round(value * Number(m.commission_bps) / 10_000);
+    const commission = Math.round(value * await merchantRateBps(s) / 10_000);
     await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'opex_unsellable', -value, `Unsellable: ${line.nameEn}`, user.id, `shop-unsellable-w-${r.id}-${line.id}`);
     await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'unsellable', value, `Unsellable: ${line.nameEn}`, user.id, `shop-unsellable-m-${r.id}-${line.id}`);
     if (commission) {
@@ -1910,8 +1926,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return getOrder(r.id, user);
   }));
   // PAY-09: support's review lifts the pause on a customer's cash shop orders.
-  route('POST', '/api/admin/users/:id/shop-review', async ({ user, params, body }) => {
-    need(user, 'admin'); await available();
+  route('POST', '/api/admin/users/:id/shop-review', async ({ user, params, body }) => inTx(async () => {
+    need(user, 'admin');
+    needStaff(await staffActor(db, user as never, true), fail, 'support');
+    await available();
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');
     const id = Number(params[0]);
@@ -1921,7 +1939,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!buyer) fail(404, 'not_found');
     await audit(user.id, null, 'SHOP_CASH_REVIEWED', { customerId: id });
     return { ok: true };
-  });
+  }));
   // The stuck list (DLV-12, DLV-13, DLV-22): orders an operator should look at now.
   route('GET', '/api/admin/shop/attention', async ({ user }) => {
     need(user, 'admin'); await available();

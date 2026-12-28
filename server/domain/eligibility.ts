@@ -592,10 +592,13 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   const driver=(user: Actor)=>{ if (user.role!=='driver') fail(403,'forbidden'); };
   // HTTP's outer envelope commits intentional errors. Each configuration action owns a savepoint
   // so malformed evidence cannot leave a partial approval behind.
-  const mutation=(fn:(ctx:Context)=>Promise<unknown>)=>async(ctx:Context)=>{
+  const mutation=(duties:string[], fn:(ctx:Context)=>Promise<unknown>)=>async(ctx:Context)=>{
     admin(ctx.user);
     await e.available(); await db.exec('BEGIN IMMEDIATE');
-    try { const result=await fn(ctx); await db.exec('COMMIT'); return result; }
+    try {
+      needStaff(await staffActor(db, ctx.user, true), fail, ...duties);
+      const result=await fn(ctx); await db.exec('COMMIT'); return result;
+    }
     catch(error) { await db.exec('ROLLBACK'); throw error; }
   };
   route('GET','/api/driver/eligibility',async({user})=>{
@@ -622,7 +625,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
       vehicles:await db.all('SELECT * FROM vehicles ORDER BY id DESC LIMIT 200'),drivers:await db.all('SELECT * FROM driver_eligibility ORDER BY driver_id DESC LIMIT 200'),
       checks:await db.all('SELECT * FROM verification_checks ORDER BY id DESC LIMIT 200')};
   });
-  route('POST','/api/admin/eligibility',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility',mutation([],async({user,body})=>{
     admin(user); e.fields(body,['expectedRevision','activated','reason','evidenceRef']);
     const p=await e.lockPolicy(); if (p.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
     if (typeof body.activated!=='boolean') fail(400,'invalid_input');
@@ -632,7 +635,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await e.audit(user.id,'policy_reviewed',1,reason,ref); return await db.one('SELECT * FROM eligibility_policy WHERE id=1');
   }));
   const areaFields=['key','state','services','vehicleClasses','requiredPermits','validFrom','validUntil','geometry','reason','evidenceRef'];
-  route('POST','/api/admin/eligibility/areas',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/areas',mutation([],async({user,body})=>{
     admin(user); e.fields(body,areaFields); await e.lockPolicy();
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     if (!ss.length || !vc.length) fail(400,'invalid_input');
@@ -642,7 +645,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
     await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1'); await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
   }));
-  route('POST','/api/admin/eligibility/routes',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/routes',mutation([],async({user,body})=>{
     admin(user); e.fields(body,[...areaFields.filter(x=>x!=='geometry'),'fromAreaId','toAreaId','corridor']); await e.lockPolicy();
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     const fromId=e.int(body.fromAreaId,1),toId=e.int(body.toAreaId,1);
@@ -656,14 +659,14 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   const vehicleFields=['plate','class','state','seats','usableGrams','usableCm3','lengthMm','widthMm','heightMm','maxPieces','equipment','validUntil','reason','evidenceRef','expectedRevision'];
   const vehicleValues=(body:Row)=>[e.str(body.plate,24),e.choice(body.class,classes),e.choice(body.state,states),e.int(body.seats,0,100),e.int(body.usableGrams),e.int(body.usableCm3),
     e.int(body.lengthMm,0,100000),e.int(body.widthMm,0,100000),e.int(body.heightMm,0,100000),e.int(body.maxPieces,1,200),JSON.stringify(e.list(body.equipment)),e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER)];
-  route('POST','/api/admin/eligibility/vehicles',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/vehicles',mutation(['driver_reviewer'],async({user,body})=>{
     admin(user); e.fields(body,vehicleFields.filter(x=>x!=='expectedRevision')); await e.lockPolicy(); const values=vehicleValues(body),reason=e.reason(body),ref=e.ref(body);
     if (await db.one('SELECT id FROM vehicles WHERE plate=?',values[0])) fail(409,'plate_in_use');
     const r=await db.one(`INSERT INTO vehicles(plate,class,state,seats,usable_grams,usable_cm3,length_mm,width_mm,height_mm,max_pieces,equipment,valid_until,reviewer_id,evidence_ref,reason,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?) RETURNING *`,...values,user.id,ref,reason,Date.now());
     await db.run('INSERT INTO vehicle_runs(vehicle_id) VALUES(?)',r!.id); await e.audit(user.id,'vehicle_created',r!.id,reason,ref); return r;
   }));
-  route('PATCH','/api/admin/eligibility/vehicles/:id',mutation(async({user,body,params})=>{
+  route('PATCH','/api/admin/eligibility/vehicles/:id',mutation(['driver_reviewer'],async({user,body,params})=>{
     admin(user); e.fields(body,vehicleFields); const id=e.int(Number(params[0]),1),old=await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     await e.lockResources(id); await e.lockPolicy(); // vehicle and run before the policy row, as an accept takes them
     if (old.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
@@ -674,7 +677,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     // An edit never certifies a retained unknown load or releases existing reservations.
     await db.run('UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=?',id); await e.audit(user.id,'vehicle_revised',id,reason,ref); return await db.one('SELECT * FROM vehicles WHERE id=?',id);
   }));
-  route('POST','/api/admin/eligibility/drivers/:id',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/drivers/:id',mutation(['driver_reviewer'],async({user,body,params})=>{
     admin(user); e.fields(body,['vehicleId','state','validUntil','expectedRevision','reason','evidenceRef']);
     const id=e.int(Number(params[0]),1),vehicleId=e.int(body.vehicleId,1),state=e.choice(body.state,states),until=e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER),reason=e.reason(body),ref=e.ref(body);
     const target=await db.one('SELECT * FROM users WHERE id=? FOR UPDATE',id); if (target?.role!=='driver'||String(target.phone).startsWith('deleted-')) fail(404,'not_found');
@@ -690,7 +693,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (await e.unknown(vehicleId)) await e.markInspection(vehicleId,user.id);
     await e.audit(user.id,'driver_reviewed',id,reason,ref); return await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',id);
   }));
-  route('POST','/api/admin/eligibility/checks',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/checks',mutation(['driver_reviewer'],async({user,body})=>{
     admin(user); e.fields(body,['driverId','vehicleId','kind','permitKey','outcome','validFrom','validUntil','method','issuer','reason','evidenceRef']);
     const hasDriver=body.driverId!==undefined,hasVehicle=body.vehicleId!==undefined;
     if (hasDriver===hasVehicle) fail(400,'invalid_input');
@@ -715,7 +718,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     }
     await e.audit(user.id,'verification_recorded',r!.id,reason,ref); return r;
   }));
-  route('POST','/api/admin/eligibility/orders/:id',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/orders/:id',mutation(['support','dispatcher'],async({user,body,params})=>{
     if (body.approach!==undefined) {
       e.fields(body,['expectedRevision','approach','reason','evidenceRef']);
       const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
@@ -803,7 +806,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     }
     await e.audit(user.id,'order_measured',id,reason,ref); return await db.one('SELECT order_id,revision,grams,cm3,pieces,seats FROM order_requirements WHERE order_id=?',id);
   }));
-  route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(['support','dispatcher'],async({user,body,params})=>{
     admin(user); e.fields(body,['action','reason','evidenceRef','expectedVersion','carrier']);
     // Staff authority first, held to the end, before any order, captain or vehicle row.
     const staff = await staffActor(db, user, true);
