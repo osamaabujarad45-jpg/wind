@@ -189,7 +189,7 @@ export class Ledger {
       const order = await this.order(actor, orderId, true);
       if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.id !== Number(order.driver_id))) this.fail(403, 'forbidden');
       if (order.driver_id == null || !Number.isSafeInteger(order.price_minor) || order.price_minor <= 0) this.fail(409, 'receipt_unavailable');
-      if (['searching', 'cancelled'].includes(order.status)) this.fail(409, 'receipt_unavailable');
+      if (order.service === 'shop' || ['searching', 'cancelled'].includes(order.status)) this.fail(409, 'receipt_unavailable');
       const dueMinor = order.price_minor - Number(order.discount_minor ?? 0);
       if (!Number.isSafeInteger(dueMinor) || dueMinor <= 0) this.fail(409, 'receipt_unavailable');
       const created = await this.db.one("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?) ON CONFLICT(order_id) DO NOTHING RETURNING *", orderId, order.driver_id, order.customer_id, dueMinor, `CR-${orderId}`, Date.now());
@@ -208,7 +208,7 @@ export class Ledger {
     await this.gate(); return this.tx(async () => {
       const order = await this.order(actor, orderId, true);
       if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.id !== Number(order.driver_id))) this.fail(403, 'forbidden');
-      if (['cancelled', 'returned'].includes(order.status) && body?.action !== 'return') this.fail(409, 'receipt_unavailable'); // returning collected cash stays open: it is the safe direction
+      if ((order.service === 'shop' || ['cancelled', 'returned'].includes(order.status)) && body?.action !== 'return') this.fail(409, 'receipt_unavailable'); // returning collected cash stays open: it is the safe direction
       if (body?.action === 'return') {
         if (Object.keys(body).some(k => k !== 'action')) this.fail(400, 'invalid_input');
         const receipt = (await this.db.one('SELECT * FROM cash_receipts WHERE order_id=? FOR UPDATE', orderId)) ?? this.fail(404, 'not_found');

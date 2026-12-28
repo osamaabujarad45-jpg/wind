@@ -15,7 +15,7 @@ try {
   assert.equal((await f.db.one('SELECT version FROM schema_migrations WHERE version=17')).version, 17);
   for (const table of ['payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events']) assert.ok(NON_LEGACY_TABLES.has(table));
   const order = await f.book(); const customer = {...f.customer.user, status:'active'}, admin = {...f.admin.user, status:'active'}, driver = {...f.d1.user,status:'active'};
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order.id);
+  await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order.id);
   const original = await f.db.one('SELECT price_minor,commission_minor FROM orders WHERE id=?', order.id);
   assert.ok(original.price_minor > 1, 'fixture price must exercise partial refunds');
   const ledger = await f.db.one('SELECT count(*) AS n FROM ledger_journals');
@@ -44,7 +44,7 @@ try {
   await assert.rejects(pay.createIntent(customer, order.id, {amountMinor:original.price_minor + 100}), e => e.status === 409 && e.message === 'idempotency_conflict');
   await f.db.run('UPDATE orders SET price=?,price_minor=? WHERE id=?', original.price_minor / 100, original.price_minor, order.id);
   if (partial < original.price_minor) { const rid = randomUUID(); const r1 = await pay.refund(admin, intent.id, 1, 'test reason', rid); const rows = await f.db.one('SELECT count(*) AS n FROM refunds'); const r2 = await pay.refund(admin, intent.id, 1, 'test reason', rid); assert.equal(r2.id, r1.id); assert.deepEqual(await f.db.one('SELECT count(*) AS n FROM refunds'), rows); }
-  const order2 = await f.book(); await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order2.id);
+  const order2 = await f.book(); await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order2.id);
   const price2 = (await f.db.one('SELECT price_minor FROM orders WHERE id=?', order2.id)).price_minor; provider.outcome = 'timeout';
   assert.equal((await pay.createIntent(customer, order2.id, {amountMinor:price2})).status, 'pending');
   assert.equal((await pay.getIntent(customer, order2.id)).status, 'captured');
@@ -68,7 +68,7 @@ try {
   await assert.rejects(f.db.scope(async () => { await f.db.exec('BEGIN'); return pay.refund(admin, intent2.id, 1, 'test reason'); }), e => e.status === 409 && e.message === 'refund_in_transaction');
   assert.equal(refundCalls, 1, 'in-transaction refund must not reach the provider');
   // Concurrent same-requestId refunds racing inside reservation: one provider call, one row.
-  const order3 = await f.book(); await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order3.id);
+  const order3 = await f.book(); await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order3.id);
   const price3 = (await f.db.one('SELECT price_minor FROM orders WHERE id=?', order3.id)).price_minor; provider.outcome = 'timeout';
   assert.equal((await pay.createIntent(customer, order3.id, {amountMinor:price3})).status, 'pending');
   const intent3 = await pay.getIntent(customer, order3.id); assert.equal(intent3.status, 'captured');
@@ -79,7 +79,7 @@ try {
   assert.equal((await f.db.one('SELECT status FROM refunds WHERE id=?::uuid', ra.id)).status, 'completed');
   // T28 unknown refund: a pending/timeout outcome keeps the amount reserved and blocked, and every
   // provider attempt carries the stored business ref so a retry cannot double-spend.
-  const order4 = await f.book(); await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order4.id);
+  const order4 = await f.book(); await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=created_at WHERE id=?", driver.id, order4.id);
   const price4 = (await f.db.one('SELECT price_minor FROM orders WHERE id=?', order4.id)).price_minor; provider.outcome = 'pending';
   assert.equal((await pay.createIntent(customer, order4.id, { amountMinor: price4 })).status, 'pending');
   const intent4 = await pay.getIntent(customer, order4.id); assert.equal(intent4.status, 'captured');
@@ -116,7 +116,7 @@ try {
   const h = await fixture('paymentshttp', { WIND_PAYMENTS_TEST_ONLY: '1' });
   try {
     const hOrder = await h.book();
-    await h.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=created_at WHERE id=?", h.d1.user.id, hOrder.id);
+    await h.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=created_at WHERE id=?", h.d1.user.id, hOrder.id);
     const hPrice = (await h.db.one('SELECT price_minor FROM orders WHERE id=?', hOrder.id)).price_minor;
     assert.equal((await h.call(`/orders/${hOrder.id}/payments`, { token: h.customer.token, body: { amountMinor: hPrice } })).status, 'pending');
     assert.equal((await h.call(`/orders/${hOrder.id}/payments`, { token: h.customer.token })).status, 'captured');
@@ -126,14 +126,25 @@ try {
   await assert.rejects(pay.createCod(customer, order.id, {beneficiary:'merchant',goodsMinor:1000,remittanceDueAt:Date.now()+10000}), /cod_unavailable/);
   process.env.WIND_GOODS_COD = 'on';
   const goods = { beneficiary: 'merchant', goodsMinor: 1000, remittanceDueAt: Date.now() + 10000 };
+  await assert.rejects(pay.createCod(customer, order.id, goods), /cod_unavailable/);
+  await f.db.run("UPDATE orders SET status='in_transit',completed_at=NULL WHERE id=?", order.id);
   await assert.rejects(pay.createCod(customer, order.id, goods), /settlement_conflict/, 'a partial card refund cannot open COD');
+  await f.db.run("UPDATE orders SET status='completed',completed_at=created_at WHERE id=?", order.id);
   const cashOrderId = order2.id; // the full refund above released this order to cash
+  await f.db.run("UPDATE orders SET status='in_transit',completed_at=NULL WHERE id=?", cashOrderId);
   await pay.createCod(customer, cashOrderId, goods);
   assert.equal((await pay.collectCod(driver,cashOrderId,{amountMinor:400})).status,'partial');
+  for (const status of ['completed', 'returned']) {
+    await f.db.run('UPDATE orders SET status=?,completed_at=created_at WHERE id=?', status, cashOrderId);
+    await assert.rejects(pay.createCod(customer, cashOrderId, goods), /cod_unavailable/);
+    await assert.rejects(pay.collectCod(driver, cashOrderId, { amountMinor: 100 }), /cod_unavailable/);
+  }
+  await f.db.run("UPDATE orders SET status='in_transit',completed_at=NULL WHERE id=?", cashOrderId);
   delete process.env.WIND_GOODS_COD;
   await assert.rejects(pay.collectCod(driver,cashOrderId,{amountMinor:601}), e => e.status === 400);
   const finalCollect = randomUUID(), finalRemit = randomUUID();
   assert.equal((await pay.collectCod(driver,cashOrderId,{amountMinor:600,requestId:finalCollect})).status,'collected','existing COD can finish with the flag off');
+  await f.db.run("UPDATE orders SET status='completed',completed_at=created_at WHERE id=?", cashOrderId);
   assert.equal(Number((await pay.collectCod(driver,cashOrderId,{amountMinor:600,requestId:finalCollect})).collected_minor), 1000, 'retrying a lost final response does not collect twice');
   await assert.rejects(pay.collectCod(driver,cashOrderId,{amountMinor:500,requestId:finalCollect}), e => e.status === 409 && e.message === 'idempotency_conflict');
   assert.equal((await pay.remitCod(admin,cashOrderId,{payoutRef:'synthetic',requestId:finalRemit})).status,'remitted');
@@ -148,7 +159,7 @@ try {
   const asDriver = { id: f.d1.user.id, role: 'driver', status: 'active' };
   const settleByCard = async () => {
     const o = await f.book();
-    await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), o.id);
+    await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), o.id);
     const priceMinor = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', o.id)).price_minor);
     const intent = await pay.createIntent(customer, o.id, { amountMinor: priceMinor });
     await pay.applyProviderEvent({ provider: 'fake', providerEventId: randomUUID(), intentId: intent.id, eventType: 'captured' }, 'test-signature');
@@ -158,7 +169,7 @@ try {
   const r1 = await cashLedger.createReceipt(asDriver, cardOnly.id);
   await assert.rejects(cashLedger.collect(asDriver, cardOnly.id, { amountMinor: r1.dueMinor }), e => e.status === 409 && e.message === 'settlement_conflict');
   const cashFirst = await f.book();
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), cashFirst.id);
+  await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), cashFirst.id);
   const cashPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', cashFirst.id)).price_minor);
   const receipt = await cashLedger.createReceipt(asDriver, cashFirst.id);
   await cashLedger.collect(asDriver, cashFirst.id, { amountMinor: receipt.dueMinor });
@@ -178,7 +189,7 @@ try {
   assert.equal((await pay.query(customer, refunded.id)).status, 'refunded', 'a stale provider capture cannot conflict with valid cash after refund');
 
   const secondPoll = await f.book();
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), secondPoll.id);
+  await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), secondPoll.id);
   const secondPollPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', secondPoll.id)).price_minor);
   const secondPollReceipt = await cashLedger.createReceipt(asDriver, secondPoll.id);
   const cashIntent = await pay.createIntent(customer, secondPoll.id, { amountMinor: secondPollPrice });
@@ -197,7 +208,7 @@ try {
   } finally { delete provider.query; }
 
   const inFlight = await f.book();
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), inFlight.id);
+  await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), inFlight.id);
   const inFlightPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', inFlight.id)).price_minor);
   const inFlightIntent = await pay.createIntent(customer, inFlight.id, { amountMinor: inFlightPrice });
   const queryStarted = Promise.withResolvers(), resumeQuery = Promise.withResolvers();
@@ -224,7 +235,7 @@ try {
   for (const payer of ['sender', 'recipient']) {
     const parcel = await f.book({ cashPayer: payer });
     const status = payer === 'sender' ? 'at_pickup' : 'in_transit';
-    await f.db.run('UPDATE orders SET driver_id=?,status=?,assigned_at=? WHERE id=?', driver.id, status, Date.now(), parcel.id);
+    await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status=?,assigned_at=? WHERE id=?", driver.id, status, Date.now(), parcel.id);
     const amountMinor = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', parcel.id)).price_minor);
     await pay.createCod(customer, parcel.id, goods);
     const reserved = await pay.createIntent(customer, parcel.id, { amountMinor });
@@ -242,7 +253,7 @@ try {
   // T32: partial goods collection remits what was collected, the outstanding stays explicit, repeated
   // commands never double-move, and finance's exception authority closes a disputed COD terminally.
   const codOrder = await f.book();
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), codOrder.id);
+  await f.db.run("UPDATE orders SET driver_id=?,status='in_transit',assigned_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), codOrder.id);
   const goodsMinor = 900;
   const cod = await pay.createCod(admin, codOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor, remittanceDueAt: Date.now() + 86_400_000 });
   const collect = (amountMinor, requestId) => pay.collectCod(driver, codOrder.id, { amountMinor, ...(requestId && { requestId }) });
@@ -264,6 +275,7 @@ try {
     await assert.rejects(pay.remitCod(admin, codOrder.id, { payoutRef }), e => e.status === 400 && e.message === 'invalid_input');
   }
   await collect(400, randomUUID()); // the remaining 400 are collected in the field
+  await f.db.run("UPDATE orders SET status='completed',completed_at=created_at WHERE id=?", codOrder.id);
   const final = await pay.remitCod(admin, codOrder.id, { payoutRef: 'PO-final', requestId: randomUUID() });
   assert.equal(final.status, 'remitted');
   assert.equal(Number(final.remitted_minor), goodsMinor, 'collected and remitted totals reconcile with the goods');
@@ -271,9 +283,10 @@ try {
   await assert.rejects(pay.resolveCod(admin, codOrder.id, { decision: 'returned', reason: 'Already remitted in full' }), e => e.status === 409 && e.message === 'cod_unavailable');
   // The exception authority closes an unremittable COD with a recorded reason.
   const disputeOrder = await f.book();
-  await f.db.run("UPDATE orders SET driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), disputeOrder.id);
+  await f.db.run("UPDATE orders SET driver_id=?,status='in_transit',assigned_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), disputeOrder.id);
   await pay.createCod(admin, disputeOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 500, remittanceDueAt: Date.now() + 86_400_000 });
   await pay.collectCod(driver, disputeOrder.id, { amountMinor: 200 }); // collected, then disputed by the merchant
+  await f.db.run("UPDATE orders SET status='completed',completed_at=created_at WHERE id=?", disputeOrder.id);
   await assert.rejects(pay.resolveCod(admin, disputeOrder.id, { decision: 'returned', reason: 'nope' }), e => e.status === 400);
   await assert.rejects(pay.resolveCod(admin, disputeOrder.id, { decision: 'returned', reason: 'Cash remains outstanding' }), e => e.status === 409 && e.message === 'cod_outstanding');
   assert.equal(Number((await pay.remitCod(admin, disputeOrder.id, { payoutRef: 'PO-dispute' })).remitted_minor), 200);
@@ -314,6 +327,14 @@ try {
   await f.db.run("UPDATE orders SET service='shop',piece_count=NULL,driver_id=?,status='assigned' WHERE id=?", f.d1.user.id, shopOrder.id);
   await assert.rejects(pay.createCod(admin, shopOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 100, remittanceDueAt: Date.now() + 86_400_000 }), e => e.status === 409 && e.message === 'cod_unavailable');
   await assert.rejects(pay.collectCod(driver, shopOrder.id, { amountMinor: 100 }), e => e.status === 409 && e.message === 'cod_unavailable');
+  await f.db.run("UPDATE orders SET payment_method='card' WHERE id=?", shopOrder.id);
+  await assert.rejects(pay.createIntent(customer, shopOrder.id, { amountMinor: 1000 }), /order_not_payable/);
+  await assert.rejects(cashLedger.createReceipt(driver, shopOrder.id), /receipt_unavailable/);
+  const promo = await f.book();
+  await assert.rejects(pay.createIntent(customer, promo.id, { amountMinor: 5000 }), /order_not_payable/);
+  await f.db.run("UPDATE orders SET payment_method='card',price=50,discount=10 WHERE id=?", promo.id);
+  await assert.rejects(pay.createIntent(customer, promo.id, { amountMinor: 5000 }), /amount_mismatch/);
+  assert.equal(Number((await pay.createIntent(customer, promo.id, { amountMinor: 4000 })).amount_minor), 4000);
 
   console.log('WP14 payments: migration, replay, signatures, inbox ordering, timeout reconciliation, refunds and COD passed');
 } finally { await f.close(); }

@@ -67,6 +67,7 @@ try {
 
   await check('Payment reservation locks the order, and cancellation can complete during provider I/O', async () => {
     const order = await book();
+    await database.run("UPDATE orders SET payment_method='card' WHERE id=?", order.id);
     const { price_minor: amountMinor } = await database.one('SELECT price_minor FROM orders WHERE id=?', order.id);
     const path = `/orders/${order.id}/payments`;
     const cancel = () => post(`/orders/${order.id}/cancel`, customer.token, {});
