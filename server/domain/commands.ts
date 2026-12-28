@@ -8,7 +8,8 @@ type Failure = Error & { status: number };
 const staffDuties: [RegExp, ...string[]][] = [
   [/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/, 'finance'],
   [/^\/api\/admin\/orders\/\d+\/shop\/(?:refund|unsellable)$/, 'finance'],
-  [/^\/api\/admin\/orders\/\d+\/shop\/cancel$/, 'support', 'dispatcher'],
+  // Resolve: only reattempt and return travel as durable commands (the custody confirmations are refused below).
+  [/^\/api\/admin\/orders\/\d+\/(?:shop\/cancel|resolve)$/, 'support', 'dispatcher'],
   [/^\/api\/admin\/orders\/\d+\/(?:proof-reset|boarding-reset|arrival\/override|shop\/(?:fault|reset-pickup))$/, 'support'],
   [/^\/api\/admin\/orders\/\d+\/assign$/, 'dispatcher'],
 ];

@@ -51,7 +51,7 @@ try {
     db.exec('BEGIN IMMEDIATE');
     const pending = fetch(`${api.base}${url}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
       ...(body && { body: JSON.stringify(body) }) }).then(async r => ({ status: r.status, data: await r.json() }));
-    await sleep(120);
+    await sleep(400); // a slow runner still needs the request past its first check; too early a change answers 401 and fails here
     setAdmin('blocked');
     db.exec('COMMIT');
     const answer = await pending;
