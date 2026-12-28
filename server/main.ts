@@ -1209,24 +1209,8 @@ const postOrderJournals = async (orderId: number) => {
 // receivable that exists; a failed-trip pay is Wind's operating expense, owed to the captain against what he holds (DLV-15, DRV-17).
 async function postShopJournal(orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }) {
   if (!(await ledgerReady())) return;
-  const receivable = await ledger.ensureAccount(`driver:${driverId}:receivable`, 'driver_receivable', driverId);
-  if (kind === 'collection') {
-    const goods = amounts.goods ?? 0, service = amounts.service ?? 0, over = amounts.over ?? 0;
-    if (goods + service + over <= 0) return;
-    const shopPayable = await ledger.ensureAccount('platform:shop_goods_payable', 'merchant_cod_payable', null);
-    const revenue = await ledger.ensureAccount('platform:revenue', 'platform_revenue', null);
-    // ponytail: the customer overpay sits as a credit on a customer_receivable account; add its own kind if refunds of it get a flow.
-    const overpay = over ? await ledger.ensureAccount('platform:customer_overpay', 'customer_receivable', null) : null;
-    await ledger.postJournal({ businessRef: `order:${orderId}:shop_collection`, kind: 'cash_collection', orderId,
-      entries: [{ accountId: receivable.id as number, debitMinor: goods + service + over },
-        ...(goods ? [{ accountId: shopPayable.id as number, creditMinor: goods }] : []), ...(service ? [{ accountId: revenue.id as number, creditMinor: service }] : []),
-        ...(overpay ? [{ accountId: overpay.id as number, creditMinor: over }] : [])] });
-  } else if (amounts.trip) {
-    const expense = await ledger.ensureAccount('platform:operating_expense', 'operating_expense', null);
-    // An adjustment journal must say why (ledger_journals CHECK): without it every PostgreSQL shop trip pay failed the request.
-    await ledger.postJournal({ businessRef: `order:${orderId}:shop_trip`, kind: 'adjustment', orderId, reason: 'Captain trip pay, shop order not delivered',
-      entries: [{ accountId: expense.id as number, debitMinor: amounts.trip }, { accountId: receivable.id as number, creditMinor: amounts.trip }] });
-  }
+  const journal = await ledger.shopJournal(orderId, driverId, kind, amounts);
+  if (journal) await ledger.postJournal(journal);
 }
 const captainPayAvailable = async () => persistence.backend === 'sqlite' || persistence.memo('captainPay', async () =>
   !!(await one("SELECT to_regclass('schema_migrations') AS migrations"))?.migrations

@@ -23,6 +23,7 @@ import {
   type VariantSelection,
 } from '../../src/shop-variants.ts';
 import { needStaff, staffActor } from './ops.ts';
+import { shopCollection } from './money.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
 import { hebronClock, openNow, prepNow } from '../../src/merchant-schedule.ts';
@@ -1659,11 +1660,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (Number(s.service_fee_agorot)) await ledger('wind', { order: r.id, driver: r.driver_id }, 'service_fee', Number(s.service_fee_agorot), 'Service fee', actor, `shop-service-${r.id}`);
       // A short door (a typed variance) is Wind's loss, not the shop's or the captain's (DLV-22: Wind pays for everything else).
       const collected = Number((await db.one('SELECT collected_cents FROM orders WHERE id = ?', r.id))?.collected_cents ?? 0);
-      const due = goods + Number(s.service_fee_agorot), atDoor = Math.max(0, collected - Number(s.delivery_fee_agorot)), held = Math.min(due, atDoor);
+      const due = goods + Number(s.service_fee_agorot), amounts = shopCollection(collected, fee, goods, Number(s.service_fee_agorot));
+      const held = amounts.goods + amounts.service;
       if (held < due) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_short', held - due, 'Collected less than due at the door', actor, `shop-short-${r.id}`);
       // An over-collection is the customer's money: the captain owes all of it, and Wind holds the excess to give back.
-      if (atDoor > due) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_over', atDoor - due, 'Collected more than due at the door, owed back to the customer', actor, `shop-over-${r.id}`);
-      await deps.journal(r.id, Number(r.driver_id), 'collection', { goods: Math.min(goods, held), service: held - Math.min(goods, held), over: atDoor - held });
+      if (amounts.over) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_over', amounts.over, 'Collected more than due at the door, owed back to the customer', actor, `shop-over-${r.id}`);
+      await deps.journal(r.id, Number(r.driver_id), 'collection', amounts);
       if (retry) await payTrip(r.id, r.driver_id, fee, actor, 'Approved shop delivery reattempt', 'retry');
       else await releaseSettledGoodsForDriver(r.driver_id, actor, { completedOrderId: r.id });
       return;
