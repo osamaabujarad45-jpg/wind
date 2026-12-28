@@ -193,7 +193,7 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 
     An accepted order is in today's exposure with the rate it was accepted at, and a later change of rates does not touch it. So nothing counts twice. At ₪13 and 15% the reserve is ₪7.80 for four open seats. Confirming moves money from the reserve to the orders and never raises the sum at an unchanged rate, so it checks nothing and strands nobody.
 
-    One function adds the reserve (`cashExposureCents`), so every place that asks sees it: accept, an offer, the customer accepting an offer and admin assign. The rider's list of offers reads many captains at once and adds the same reserve. Publishing and raising the seats check the cap too. Commands that change it hold the captain's lock.
+    One function adds the reserve (`cashExposureCents`), so every place that asks sees it: accept, an offer, the customer accepting an offer and admin assign. The rider's list of offers and the cars shown nearby read the cash themselves and add the same reserve. Publishing and raising the seats check the cap too. Commands that change it hold the captain's lock.
 15. A booking for the largest allowed party must pass the cash ceiling per order. It is checked at publishing.
 16. No promo codes, no Plus discount and no pickup pay on trip seats in the first version.
 
@@ -231,7 +231,7 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 At publishing: all of these, and rules 11, 14 and 15. On confirm: rule 34 again, and that the car has room for everybody booked (section 5).
 
 34. The captain passes the checks of `driverRefusal` that are about the person: active, approved, papers valid **on the departure day**, captain profile open, Ride switched on, and a vehicle with at least that many seats.
-35. The two towns are an allowed pair (`sharedRideAllowed`), checked by the server. Today only the booking screen checks it.
+35. The two towns are an allowed pair (`sharedRideAllowed`), checked by the server, as it now does for every shared ride.
 36. Both points pass `bookedPoint` for their town and are apart, as in a booking.
 37. `depart_from` is 30 minutes to 7 days ahead, and `depart_to` at most 30 minutes after it.
 38. It does not overlap another live trip of the same captain. A trip takes the time from 60 minutes before `depart_from` until `depart_to` + `minutes` + 30.
@@ -252,7 +252,7 @@ All routes exist only while the feature is on. Errors are codes, as elsewhere.
 | `POST /api/trips/:id/seats` | Captain | `seats`, never below those taken, `expectedSeats`, `expectedDepartFrom` |
 | `POST /api/trips/:id/confirm` | Captain | `partyProtocol: 1`: this app can say how many came |
 | `POST /api/trips/:id/delay` | Captain | `departFrom`, `expectedSeats`, `expectedDepartFrom` |
-| `POST /api/trips/:id/withdraw` | Captain, support | `reason`: `car_breakdown`, `emergency`, `traffic`, `other` |
+| `POST /api/trips/:id/withdraw` | Captain, or staff with the `support` or `dispatcher` duty, who may also cancel an order | `reason`: `car_breakdown`, `emergency`, `traffic`, `other` |
 | `POST /api/orders/:id/seats` | Rider, or the order's captain | `seats`, `expectedSeats`. Only lower |
 
 **A lost reply.**
@@ -409,7 +409,7 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A48 | Switched off with published and confirmed trips | After one sweep no `requested` ride is left. Boarded riders finish normally |
 | A49 | The 1.1.19 and 1.1.20 reply readers on a waiting, a confirmed and a withdrawn seat | Accepted. The waiting seat reads `searching` with its time, and that app's cancel works |
 | A50 | An older database starts with the new schema twice, and a SQLite copy moves to PostgreSQL | Same rows and money, trips included |
-| A06b | Three of four seats are accepted at 15%, then the rate becomes 50% | The three keep ₪5.85. The open seat reserves ₪6.50 |
+| A06b | Three of four seats are accepted at 15%, then the rate becomes 50% | The three keep ₪5.85. The open seat reserves ₪6.50, at accept and for the cars shown nearby |
 | A51 | The check before an older server: a seat waits, none waits, no such file | 1, 0, 2. It names nobody and writes nothing |
 | A52 | A report on a waiting seat. A confirm without `partyProtocol`. The old apps' order page and cancel 25 minutes before | `409 cannot_report`. `426 client_update_required`. `searching`, cancelled, seats free |
 | A53 | A captain with riders: support changes the vehicle or the role, the captain deletes the account | `409 active_orders` each time. Allowed once nobody waits |
@@ -417,6 +417,7 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A55 | A trip whose largest party passes the cash ceiling per order. The 21st trip in 24 hours | `409 over_cash_ceiling`. Rate limited |
 | A56 | A withdrawal with riders, then another captain with a higher fare | One event with reason and lead time. The rider pays the new fare, the commission follows it, `trip_bookings` keeps the old price |
 | A57 | Switched off with 55 live trips | 50 in the first pass, and the check still says no. The rest in the second, and it says yes |
+| A58 | Support withdraws a trip. On PostgreSQL also a finance clerk tries | The riders are back in the search. `403`, nothing changes |
 
 ### Which case proves which rule
 
@@ -425,7 +426,7 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | 1 to 5 | A17 to A22 |
 | 6 to 10 | A23 to A29, A26b |
 | 11 to 16 | A05, A06, A06b, A31, A44, A55 |
-| 17 to 20 | A33 to A38, A56 |
+| 17 to 20 | A33 to A38, A56, A58 |
 | 21 to 25 | A39 to A42 |
 | 26 to 29 | A43 |
 | 30 to 33 | A24, A37, A45, A46, A52, A53 |
