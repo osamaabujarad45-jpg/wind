@@ -1926,8 +1926,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return getOrder(r.id, user);
   }));
   // PAY-09: support's review lifts the pause on a customer's cash shop orders.
-  route('POST', '/api/admin/users/:id/shop-review', async ({ user, params, body }) => {
-    need(user, 'admin'); await available();
+  route('POST', '/api/admin/users/:id/shop-review', async ({ user, params, body }) => inTx(async () => {
+    need(user, 'admin');
+    needStaff(await staffActor(db, user as never, true), fail, 'support');
+    await available();
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');
     const id = Number(params[0]);
@@ -1937,7 +1939,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!buyer) fail(404, 'not_found');
     await audit(user.id, null, 'SHOP_CASH_REVIEWED', { customerId: id });
     return { ok: true };
-  });
+  }));
   // The stuck list (DLV-12, DLV-13, DLV-22): orders an operator should look at now.
   route('GET', '/api/admin/shop/attention', async ({ user }) => {
     need(user, 'admin'); await available();

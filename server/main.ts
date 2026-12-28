@@ -3990,6 +3990,7 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
 
 const customerCancelReasons = new Set(['plans', 'far', 'other', 'mistake']);
 route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
+  if (user.role === 'admin') needStaff(await staffActor(persistence, user), fail, 'support', 'dispatcher');
   const cancelReason = body?.reason;
   if (cancelReason !== undefined && (typeof cancelReason !== 'string' || !customerCancelReasons.has(cancelReason))) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
@@ -4002,6 +4003,7 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
   if (!allowed) fail(409, 'cannot_cancel');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    if (user.role === 'admin') needStaff(await staffActor(persistence, user, true), fail, 'support', 'dispatcher');
     const changed = await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
     if (changed) {
       if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
@@ -4967,11 +4969,12 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   const from = confirmsReturn || takeover ? 'returning' : action === 'reattempt' || action === 'return' ? 'on_hold' : null;
   const to = confirmsReturn ? 'returned' : action === 'reattempt' ? 'in_transit' : 'returning';
   if (reason.length < 5 || !from) fail(400, 'invalid_input');
-  if (confirmsReturn || takeover) needStaff(await staffActor(persistence, user), fail, 'support');
+  const duties = confirmsReturn || takeover ? ['support'] : ['support', 'dispatcher'];
+  needStaff(await staffActor(persistence, user), fail, ...duties);
   const id = Number(params[0]);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    if (confirmsReturn || takeover) needStaff(await staffActor(persistence, user, true), fail, 'support');
+    needStaff(await staffActor(persistence, user, true), fail, ...duties);
     const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at, cash_payer, collected_cents FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
     if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
@@ -6371,8 +6374,10 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
   needStaff(await staffActor(persistence, user), fail, 'driver_reviewer');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    needStaff(await staffActor(persistence, user, true), fail, 'driver_reviewer');
-    const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail, 'driver_reviewer');
+    const target = (await one(`SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
+    if (!accountModes && (target.role !== 'driver' || target.status !== 'pending')) needStaff(actor, fail);
     if (target.role === 'admin') fail(409, 'cannot_change_admin');
     if (accountModes) {
       const profile = await one('SELECT state, revision, application_id, vehicle, plate FROM captain_profiles WHERE user_id = ?', target.id);
@@ -6397,7 +6402,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
       const carrying = await all(`SELECT id, status, driver_id, assignment_epoch, assigned_at FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, target.id);
       const stranded = [];
       for (const o of carrying) if (!(o.status === 'returning' && (await returnCustody(persistence, o)).supportHasGoods)) stranded.push(o);
-      if (stranded.length && body.recovery !== 'return') fail(409, 'carrying_parcels');
+      if (stranded.length) fail(409, 'carrying_parcels');
     }
     (await run("UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, ?) WHERE id = ?", Date.now(), target.id));
     // This route also unblocks customers: the row says what changed, not that a driver was approved.
