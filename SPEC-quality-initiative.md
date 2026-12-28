@@ -41,7 +41,7 @@ are the following.
    uploads and other provider-gated capabilities remain disabled until their
    own contract and owner decision are approved. Preserve existing service
    flags and check any other active lines for compatibility before rollout.
-3. The connected physical Samsung SM-A5360 is the Android acceptance device.
+3. The connected physical OPPO CPH2127 is the Android acceptance device.
    Emulators and simulators are excluded from acceptance.
 4. Existing REA summaries and ledgers are the starting evidence. New target
    packages, runtime execution, traffic capture and backend access require a
@@ -82,7 +82,7 @@ npm run phone:check
 ```
 
 Use the Docker cloud runner for automated gates. Physical acceptance
-uses the connected SM-A5360 with the project phone scripts and never an
+uses the connected OPPO CPH2127 with the project phone scripts and never an
 emulator. REA commands remain under `scripts/rea/` and run only when the
 approved evidence scope permits them.
 
@@ -160,7 +160,7 @@ afterwards.
 4. App and server typechecks, lint, unit, contract, persistence, parity,
    design, dependency-security and readiness gates pass in the Docker sandbox.
 5. A cold-start, map readiness, booking response, tracking freshness and
-   battery budget is measured on representative fixtures and the SM-A5360.
+   battery budget is measured on representative fixtures and the OPPO CPH2127.
    Initial provisional targets are cold start to interactive home within four
    seconds, first usable map state within three seconds after the map view is
    opened, and normal local booking responses within 300 ms at p95. A later

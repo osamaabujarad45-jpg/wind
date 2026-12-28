@@ -1,5 +1,5 @@
 # Build the installable iPhone web app once. It uses the same public API origin as the native app.
-FROM node:24-slim AS web-build
+FROM node:24.12.0-slim AS web-build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY vendor ./vendor
@@ -24,7 +24,7 @@ COPY scripts/runtime-dependencies.mjs scripts/runtime-sources.mjs ./scripts/
 RUN node scripts/runtime-dependencies.mjs api-runtime
 
 # Wind API. Node 24 runs the TypeScript directly (node:http + node:sqlite).
-FROM node:24-slim
+FROM node:24.12.0-slim
 WORKDIR /app
 RUN mkdir -p /data && chown node:node /data
 COPY server ./server

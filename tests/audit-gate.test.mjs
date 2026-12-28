@@ -91,5 +91,16 @@ assert.equal(picomatchReviewed({ packages: { ...linked, 'vendor/x/node_modules/p
 assert.equal(picomatchReviewed({ packages: linked }, base, null), false, 'an audit entry without a node list fails closed');
 appendFileSync(join(base, 'vendor/picomatch-4/index.js'), '\n// changed after review\n');
 assert.equal(picomatchReviewed({ packages: linked }, base), false, 'any changed byte in a vendored tree blocks');
+const external = mkdtempSync(join(tmpdir(), 'wind-picomatch-external-'));
+cpSync(new URL('../vendor/picomatch-2', import.meta.url), join(external, 'picomatch-2'), { recursive: true });
+const externalBase = mkdtempSync(join(tmpdir(), 'wind-picomatch-external-base-'));
+mkdirSync(join(externalBase, 'vendor'));
+cpSync(new URL('../vendor/picomatch-2', import.meta.url), join(externalBase, 'vendor/picomatch-2'), { recursive: true });
+cpSync(new URL('../vendor/picomatch-4', import.meta.url), join(externalBase, 'vendor/picomatch-4'), { recursive: true });
+mkdirSync(join(externalBase, 'node_modules'));
+symlinkSync(join(external, 'picomatch-2'), join(externalBase, 'node_modules/picomatch'), 'junction');
+assert.equal(picomatchReviewed({ packages: linked }, externalBase), true, 'an external byte-identical reviewed tree is accepted');
+appendFileSync(join(external, 'picomatch-2/index.js'), '\n// changed outside the checkout\n');
+assert.equal(picomatchReviewed({ packages: linked }, externalBase), false, 'a changed external reviewed tree blocks');
 assert.equal(picomatchReviewed(), true, 'the repository lockfile installs only the reviewed copies');
 console.log('Audit gate: exact source/advisory acceptance, raw counts, changed bytes, new advisories, unknown propagation, criticals and native errors passed');

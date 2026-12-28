@@ -24,6 +24,7 @@
 !scripts/
 !scripts/runtime-dependencies.mjs
 !scripts/runtime-sources.mjs
+!scripts/retired-api-hosts.json
 **/.env*
 **/*.db*
 **/*.log

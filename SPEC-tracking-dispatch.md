@@ -54,7 +54,7 @@ post-completion shutdown on the physical device.
 - One authoritative cadence and stale threshold is used by private and public
   tracking.
 - No stale fix is rendered as fresh movement.
-- Battery and network budgets are measured on the SM-A5360.
+- Battery and network budgets are measured on the OPPO CPH2127.
 - A driver cannot update another order or continue after terminal completion.
 
 ## Field validation

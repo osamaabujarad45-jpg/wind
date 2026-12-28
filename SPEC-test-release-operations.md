@@ -12,21 +12,36 @@ Verify existing journeys on the release artifact without exposing test controls 
 
 ## Tech stack
 
-Docker cloud runner, npm scripts, Expo/EAS artifacts, physical SM-A5360,
+Docker cloud sandbox over SSH, npm scripts, Expo/EAS artifacts, physical OPPO CPH2127,
 GitHub checks, deployment runbook and support diagnostics.
 
 ## Commands
 
-```text
-npm run typecheck
-npm run lint
-npm test
-npm run test:contracts
-npm run test:persistence
-npm run test:scenarios
-npm run test:readiness
-npm run phone:check
+From PowerShell 7.4+ on the control PC, run one command at a time. The runner uses
+the configured SSH workers and prepared Linux dependencies matching the lockfile.
+
+```powershell
+./test.ps1
+./test.ps1 -Suite contracts
+./test.ps1 -Suite parity
+./test.ps1 -Suite platform
+./test.ps1 -Suite browser
+./test.ps1 -Suite native
 ```
+
+The default runs both typechecks, lint, unit, persistence and production web export.
+Each database suite gets a new loopback port and disposable PostgreSQL 18 / PostGIS
+3.6 container with matching clients. Only parity uses PostgreSQL 16 / PostGIS 3.4.
+Keep the shared databases untouched. The runner prints the revision, remote workspace
+and log path. A nonzero exit or a missing suite blocks that check.
+
+Use `-WorkingTree` for development only. It includes tracked changes and staged new
+files. Add named untracked source files with `-Include`. Only a clean committed
+archive counts toward release. `-VerifyOnly` runs unit on a fresh archive.
+The old WSL/shared-workspace runner and Windows dependency uploads are retired.
+
+In the remote sandbox, run `npm run test:scenarios` before `npm run test:readiness`
+in the same private workspace. They exercise Chromium role journeys separately.
 
 ## Project structure
 
@@ -41,16 +56,31 @@ provider is unavailable.
 
 ## Testing strategy
 
-Run the complete serialized gate in Docker. Use the SM-A5360 for Android
-acceptance and record install, update, Arabic/English, maps, tracking,
-permissions, notifications, cash, recovery and rollback cases. Keep iOS
-evidence separate.
+| Check | What it proves | What still needs hardware |
+| --- | --- | --- |
+| Platform suite | Native runtime fingerprint, phone evidence checks, navigation guards, image inputs and PWA contracts | No device is driven by this suite. |
+| Browser suite | Bilingual install guide, RTL/LTR, language persistence, manifest and icon in Chromium, Firefox and WebKit | Test Safari Add to Home Screen, launch and permissions on an iPhone. |
+| Expo export | Android, iOS and web bundles in CI | Bundles cannot establish binary installation or startup. |
+| Native projects | Generate both consumer projects in a fresh archive. CI also compiles and hashes an arm64 Android debug APK. | A debug APK cannot establish release signing or installation. iOS compilation still requires a signed build workflow. |
+| Android | Inspect the compiled APK and verify installed package, signer, version and digest against one candidate | Use the physical OPPO CPH2127. Record OS and API level. API 24–25 need separate physical evidence. |
+| Native iOS | Keep the generated project, signed build and device evidence separate | Follow [iPhone access](docs/IOS-ACCESS.md) for a signed build and real iPhone checks. |
+
+Verify the physical serial before each phone run. Select one transport explicitly
+with `WIND_PHONE_SERIAL` when USB and wireless ADB show the same phone. Use the
+SSH loopback tunnel and ADB reverse for the isolated backend. Run `npm run phone:check`
+against the candidate QA packages. On an explicitly selected additional phone, run
+`node scripts/check-phone-tests.mjs api24` or `api25` for that API. These write
+separate results under `.expo/phone-qa/device/api24/` or `api25/`. The main
+smoke check still requires the OPPO. Record install, update, Arabic/English, maps,
+tracking, permissions, notifications, cash, recovery and rollback cases. A QA
+smoke pass does not establish signed release acceptance. Keep historical Samsung
+results attached to their original device and build.
 
 ## Boundaries
 
 - Always review the exact diff, use independent reviewers and preserve rollback.
 - Ask first for credentials, new spending, a new production target, destructive
-  migration, store submission or a missing physical device.
+  migration or store submission. Record unavailable hardware as untested.
 - Never bypass checks, force-push shared history, use an emulator, or call a
   release ready from a partial gate.
 
@@ -66,4 +96,4 @@ evidence separate.
 ## Open questions
 
 - Which EAS signing, FCM/APNs, support and store credentials are available?
-- Whether an iPhone and a second field device are required for this release.
+- Which additional physical devices are available for the iPhone and API 24–25 checks?
