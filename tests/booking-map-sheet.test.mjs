@@ -434,5 +434,19 @@ check('opt-in closed web sheet clamps stale dimensions before passive effects', 
   assert.equal(footprint(tree), 301, 'the newly painted height and animated travel agree before passive effects');
 });
 
+check('Home never cuts the live order at any peek height or text size', () => {
+  const { liveStripForm } = mapSheetGeometry;
+  assert.equal(liveStripForm(null, 1, 12), 'card');
+  assert.equal(liveStripForm(62, 1, 4), 'line', 'the 360x620 phone keeps its order');
+  assert.equal(liveStripForm(66, 2, 4), 'line', '200% text on a row as tall as a card');
+  for (const scale of [1, 1.3, 1.5, 2]) for (const pad of [4, 12]) for (let room = 0; room <= 260; room++) {
+    const form = liveStripForm(room, scale, pad);
+    // Real heights from the strip's styles: title 29, caption 24, 1 px border on both sides.
+    const drawn = { card: Math.max(64, 82 * scale + 2 * pad + 2), short: Math.max(64, 53 * scale + 10), line: Math.max(48, 29 * scale + 2), none: 0 }[form];
+    assert.ok(drawn <= room, `${form} at ${scale}x needs ${drawn} of ${room}`);
+    if (room >= 64) assert.notEqual(form, 'none', `an order that fitted a 64 px row stays at ${scale}x`);
+  }
+});
+
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);
 console.log('Booking map-sheet regressions passed');

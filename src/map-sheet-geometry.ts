@@ -2,7 +2,7 @@
 // Mirrors docs/design/SYSTEM.md §7.5, MAP.md §1, and COMPONENTS.md §4 (peekMax 45%, side-sheet
 // landscape cutoff, centered >640dp portrait tablet sheet, and floating-chrome exclusion rect).
 // Zero React Native runtime dependency so it runs identically in app, web, and Node contract tests.
-import { sheet, sizes } from './theme.ts';
+import { sheet, sizes, space, type as typography } from './theme.ts';
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
@@ -184,3 +184,17 @@ export const restingPeek = (layout: MapSheetGeometry, openScrollHeader: boolean)
   openScrollHeader && !layout.side
     ? Math.min(Math.floor(layout.available * SHEET_PEEK_MAX), layout.peek - Math.max(0, layout.clampedHeaderHeight - Math.max(0, layout.closedBudget)))
     : layout.peek;
+
+/**
+ * How the live order shows in the closed Home sheet: the whole card, a one-line title with its caption, one line with the
+ * state alone, or nothing (the grip opens the list). The form is the largest one that fits, so a card is never cut.
+ */
+export function liveStripForm(room: number | null, fontScale: number, padding: number): 'card' | 'short' | 'line' | 'none' {
+  if (room === null) return 'card';
+  const edges = 2; // the strip's 1 px border, top and bottom
+  const height = (text: number, pad: number, least: number) => Math.max(least, Math.ceil(text * fontScale) + 2 * pad + edges);
+  const { title, caption } = typography;
+  if (room >= height(2 * title.line + caption.line, padding, sizes.rowTall)) return 'card';
+  if (room >= height(title.line + caption.line, space[1], sizes.rowTall)) return 'short';
+  return room >= height(title.line, 0, sizes.touchMin) ? 'line' : 'none';
+}
