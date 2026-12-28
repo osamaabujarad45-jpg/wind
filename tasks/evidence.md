@@ -979,3 +979,17 @@ Release remains **HOLD**. This checkpoint closes no release gate.
 - **Checks.** In the remote Docker sandbox `sbx_001m7sknp49sr4g8bytx182r0z2` (Node `v24.12.0`, dependencies matching the lockfile): `design-check`, `design-tokens`, `native-runtime` (`1.1.22`), app and server typechecks, `expo lint`, and the focused suites `theme-context`, `captain-night-slice3` (12/12), `trip-search-race`, `booking-map-sheet`, `map-sheet-closed-web`, `design-budget`, `design-rtl-motion` and `type-face` passed. The full unit suite and screen gate are not recorded for `1.1.22`.
 - **Review.** Navigation bar: **APPROVED** by Codex Hub `gpt-6.3-astra` (`high`, `priority`). OPPO polish: **APPROVED** by Codex Hub `gpt-6.3-astra` (`medium`, `priority`). Clean-lockfile `native-runtime.json` hash (`c00c66fc…`): **APPROVED** by Ember 1.1 (`max`).
 - **Open gates.** `RG-04`, `RG-06A/B`, `RG-07`, `RG-08A/B` and `RG-09`.
+
+## Full review, fixes and integration · 28 December 2026
+
+Branch `lead/integration-1228` on `20092d6a`. Release remains **HOLD**. This entry closes no release gate.
+
+- **Scope.** Six read-only audits, then fixes: backend, money and permissions (`BE-01`..`BE-12`), persistence (`PS-01`..`PS-06`), maps (`MP-01`..`MP-12`), client state (`CL-02`..`CL-06`), Wind 5 screens and accessibility (`W5-01`..`W5-18`), and the RG-06A/B storage and recovery drills.
+- **Found by the final checks.**
+  - On a 360 × 620 phone the closed sheet left 62 px, so a live order vanished from Home. `liveStripForm` now picks the largest form that fits; a unit test covers 0 to 260 px at 100, 130, 150 and 200% text.
+  - The first version of `MP-01` waited two frames before framing the route after a resize. `check-real-user-ui` then passed 24 of 32 paints; `20092d6a` passed 32 of 32 on the same machine. The refit is immediate again.
+- **Unit and static checks.** 323 of 326 suites pass at `cb24e08b` on a LambdaTest Linux machine, with design check, app and server typechecks and lint. `subscription-migration`, `database-logging` and `azure-infra` need a database or Bicep that machine lacks; they pass in the Docker sandbox at `2b5333dd`. `shop-media` failed once there: the machine drops its own local connections (a bare Node server failed 11 of 80 runs), and the suite passes 40 of 40 in the sandbox.
+- **PostgreSQL** (at `023ecd2e`; no server file changed after it). PostgreSQL 18: 80 suites and the persistence run pass. PostgreSQL 16: 78 pass; `db-persistence` and `pg-import` fail there because they need version 18.
+- **Browser.** At `cb24e08b`: `check-real-user-ui` **258 of 258** stages, **32 of 32** paints, 0 overlaps, 0 errors. At `4a751de5`: terminal access and every screen capture in both languages pass. At `ba14dc76`: Home at 360 × 620 passes at 100 and 200% text. `check-scenarios` passes on the integrated code before the last map change; its repeat is recorded on the pull request.
+- **Review.** Integration delta: **APPROVED** by Gemini 4 Neon and by Codex Hub `gpt-6.3-astra` (high), two routes. Home strip and map refit: **APPROVED** by Codex Hub `gpt-6.3-astra` after requested changes.
+- **Not proved.** No trip on the OPPO with this build: the new customer and captain test apps install, but T3's device control refused to open the phone. No signed release app, TalkBack walk, staging delivery or field walk.
