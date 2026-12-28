@@ -318,7 +318,7 @@ test('assignable-drivers checks orderPaused once and avoids double modeRefusal p
       one: async sql => sql.includes('FROM orders') ? { id: 42, service: 'shop', price: 20, status: 'searching', driver_id: null, scheduled_for: null, shared: 0, option: null } : null,
       all: async () => drivers,
       run: async () => ({ changes: 1 }),
-      db: { backend: 'sqlite', exec: async () => {} },
+      db: { backend: 'sqlite', exec: async () => {}, one: async () => ({ role: 'admin', status: 'active', staff_role: null }) },
       fail: (s, m) => { throw Object.assign(new Error(m), { status: s }); },
       need: () => {},
       text: v => String(v ?? ''),
