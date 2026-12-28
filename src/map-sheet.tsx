@@ -109,8 +109,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const [room, setRoom] = useState(0); // the height above the keyboard, so an open sheet's top stays below the status bar
   const footerPadding = compactFooter ? space[1] : space[3];
   // Unified MapSheet v2 detent & viewport solver (MAP.md §1 / COMPONENTS.md §4 / SYSTEM.md §7.5).
-  // Normally measured headerHeight already reflects the header's ScrollView clamp. On an opt-in
-  // closed web sheet, resize may have arrived before a fresh layout measurement: re-clamp both amounts.
+  // A scrolling header keeps one touch row beside a tall footer. Its measured height may predate a resize, so both are re-clamped.
   const geometry = computeMapSheetLayout({
     viewportWidth: windowWidth,
     viewportHeight: screen,
@@ -126,7 +125,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     footerHeight,
     hasFooter: !!footer,
     isWeb: Platform.OS === 'web',
-    scrollHeader: closedWeb,
+    scrollHeader,
     side,
     rtl,
   });
@@ -142,7 +141,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   const [y] = useState(() => new Animated.Value(open ? 0 : travel)); // 0 is fully open
   const canDim = expandable && !side;
   const animateDim = canDim && !still && travel > 0;
-  const currentLayout = { travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl, closedWeb };
+  const currentLayout = { travel, open, onOpenChange, still, expandable, side, windowWidth, screen, room, insetTop: insets.top, insetBottom: insets.bottom, topClearance, safeBottom, expandedRatio, headerHeight, footerHeight, hasFooter: !!footer, rtl, scrollHeader, closedWeb };
   const latest = useRef(currentLayout);
   useEffect(() => { latest.current = currentLayout; });
   useLayoutEffect(() => { if (closedWeb) latest.current = currentLayout; });
@@ -172,7 +171,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
       footerHeight: cur.footerHeight,
       hasFooter: cur.hasFooter,
       isWeb: Platform.OS === 'web',
-      scrollHeader: cur.closedWeb,
+      scrollHeader: cur.scrollHeader,
       side: frame ? isSideSheetViewport(frame.width, frame.height) : cur.side,
       rtl: cur.rtl,
     }).travel;
