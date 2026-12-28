@@ -169,9 +169,11 @@ export async function storedCart(required = false, userId?: number | null): Prom
   const version = scopeVersion;
   const key = activeKey(scope);
   if (!key) return null;
-  await load(); await writes;
+  await load();
+  // An edit made while an earlier write drains queues its own write: wait for that one too, or storage still holds the older basket.
+  let seq: number;
+  do { seq = mutationSeq; await writes; } while (version === scopeVersion && seq !== mutationSeq);
   if (version !== scopeVersion) return cart;
-  const seq = mutationSeq;
   let stored: Cart | null = null;
   const raw = await storage.get(key, required).catch(error => {
     if (required) throw error;

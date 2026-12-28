@@ -265,7 +265,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // The 401 carries no reason (it must not tell a stolen token whose account it was); sign-in does, once the password is right.
   const expired = useCallback(() => { setAuthNotice(copy[languageRef.current].sessionEndedNotice); void ended(); }, [ended]);
 
-  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision(), readSeq?: number) => {
+  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision(), readSeq?: number, mutSeq?: number) => {
     const credential = apiSessionCredential();
     const previous = appliedProfile.current;
     const profile = data.accountProfile;
@@ -286,6 +286,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       suspendPresence();
     }
     if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
+    // Before any await: an older write's reply settling in the same tick must already see this one as applied.
+    if (mutSeq !== undefined && mutSeq > appliedMutationSeq.current) appliedMutationSeq.current = mutSeq;
     // Fence old callbacks and secure the persisted scope first. A native stop can hang or fail; neither
     // may leave the former captain's saved order available on a later cold launch. DriverWork concurrently
     // drops its actor on the checking gate, so old tracking and foreground work cannot keep running here.
@@ -593,8 +595,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const recoveryRevision = apiSessionRevision();
       const recoverySeq = ++accountReadSeq.current;
       data = await api<Me>('/me');
-      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq)) throw new ApiError('session_changed');
-      if (mutSeq > appliedMutationSeq.current) appliedMutationSeq.current = mutSeq;
+      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq, mutSeq)) throw new ApiError('session_changed');
       if (!arrived(data.accountProfile)) {
         throw error;
       }
@@ -602,8 +603,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
     if (credential !== apiSessionCredential() || revision !== apiSessionRevision() || mutSeq < appliedMutationSeq.current) throw new ApiError('session_changed');
     const applySeq = ++accountReadSeq.current;
-    if (!await receiveAccount(data, revision, applySeq)) throw new ApiError('session_changed');
-    if (mutSeq > appliedMutationSeq.current) appliedMutationSeq.current = mutSeq;
+    if (!await receiveAccount(data, revision, applySeq, mutSeq)) throw new ApiError('session_changed');
   }, [receiveAccount]);
 
   const switchMode = useCallback((mode: AccountMode) =>

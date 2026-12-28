@@ -910,6 +910,22 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   await assert.rejects(older, /session_changed/);
   assert.equal(h.render().me.accountProfile.captainOnline, false);
 
+  // Both replies settle newest-first in one tick: the older one must not pass the guard before the newer one is recorded.
+  const replies = [gate(), gate()];
+  let tickCall = 0;
+  h.onAvailability(() => { const reply = replies[tickCall++]; reply.started(); return reply.promise; });
+  const tickOlder = h.render().setCaptainOnline(false);
+  await replies[0].entered;
+  const tickNewer = h.render().setCaptainOnline(true);
+  await replies[1].entered;
+  replies[1].resolve(profile('captain', 2, true));
+  replies[0].resolve(profile('captain', 2, false));
+  const [olderResult, newerResult] = await Promise.allSettled([tickOlder, tickNewer]);
+  assert.equal(newerResult.status, 'fulfilled');
+  assert.equal(olderResult.status, 'rejected');
+  assert.match(olderResult.reason.message, /session_changed/);
+  assert.equal(h.render().me.accountProfile.captainOnline, true);
+
   // Stale switchMode reply whose revision is behind an already-applied /me revision is still rejected.
   const staleSwitchGate = gate();
   h.onSwitch(() => { staleSwitchGate.started(); return staleSwitchGate.promise; });
