@@ -37,6 +37,7 @@ export class ApiError extends Error {
 export const CLIENT_BUILD = 10122;
 let updateRequired = false;
 let updateRefusal: string | null = null; // the request the server refused, METHOD and address
+let updateRefusals = 0;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
 /**
@@ -44,15 +45,15 @@ export const clientUpdateRequired = () => updateRequired;
  * nothing about it, so that requirement stays until the app is updated. True once the server accepts this build again.
  */
 export async function recheckClientUpdate() {
-  const refused = updateRefusal;
+  const refused = updateRefusal, count = updateRefusals;
   if (!updateRequired || !refused?.startsWith('GET ')) return !updateRequired;
   try { await request(refused.slice(4)); }
   catch (error) {
     // Any other refusal (a signed-out session, say) came from past the version gate.
-    const status = error instanceof ApiError ? error.status : 0;
-    if (status === 426 || status < 400 || status >= 500) throw error;
+    const status = error instanceof ApiError && error.message !== 'session_changed' ? error.status : undefined;
+    if (status === undefined || status === 426 || status < 400 || status >= 500) throw error;
   }
-  if (updateRefusal !== refused) return false;
+  if (updateRefusals !== count) return false; // refused again meanwhile
   updateRequired = false; updateRefusal = null;
   for (const listener of updateListeners) listener();
   return true;
@@ -206,6 +207,7 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
     if (res.status === 426 && data?.error === 'client_update_required') {
+      updateRefusals++;
       if (!updateRefusal || verb !== 'GET') updateRefusal = `${verb} ${url}`; // a refused write outranks a refused read
       if (!updateRequired) {
         updateRequired = true;

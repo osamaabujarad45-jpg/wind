@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteServerDate, recheckClientUpdate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
+import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteServerDate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
 
 const originalFetch = globalThis.fetch, originalTimer = globalThis.setTimeout;
 let finish, oldExpired = 0, currentExpired = 0;
@@ -130,23 +130,47 @@ try {
   await assert.rejects(request('https://test.invalid/api/orders'), /client_update_required/);
   assert.equal(clientUpdateRequired(), true);
   assert.equal(notified, 1);
-  // Only the refused read is repeated, and the requirement goes once the server accepts it.
+  // Each case starts from a fresh module: the requirement is module state.
   const update = () => new Response(JSON.stringify({ error: 'client_update_required' }), { status: 426 });
-  const seen = [];
-  await assert.rejects(recheckClientUpdate(), /client_update_required/);
-  assert.equal(clientUpdateRequired(), true);
-  globalThis.fetch = url => { seen.push(url); return new Response('{}', { status: 200 }); };
-  assert.equal(await recheckClientUpdate(), true);
-  assert.deepEqual(seen, ['https://test.invalid/api/me']);
-  assert.deepEqual([clientUpdateRequired(), notified], [false, 2]);
+  const read = 'https://test.invalid/api/synthetic', write = 'https://test.invalid/api/admin/cash/remittance';
+  const fresh = async name => { const client = await import(`../src/api-client.ts?${name}`); client.configureApi(null, () => {}); return client; };
+  const refuse = async (client, ...args) => { globalThis.fetch = update; await assert.rejects(client.request(...args), /client_update_required/); };
+  {
+    const client = await fresh('read'), seen = [];
+    await refuse(client, read);
+    await assert.rejects(client.recheckClientUpdate(), /client_update_required/);
+    globalThis.fetch = async () => { throw new TypeError('offline'); };
+    await assert.rejects(client.recheckClientUpdate(), e => e.message === 'network');
+    globalThis.fetch = () => new Response(JSON.stringify({ error: 'server_error' }), { status: 503 });
+    await assert.rejects(client.recheckClientUpdate(), e => e.status === 503);
+    assert.equal(client.clientUpdateRequired(), true, 'no answer, or a failing server, proves nothing about the version');
+    globalThis.fetch = url => { seen.push(url); return new Response('{}', { status: 200 }); };
+    assert.equal(await client.recheckClientUpdate(), true);
+    assert.deepEqual([seen, client.clientUpdateRequired()], [[read], false], 'only the refused read is repeated');
+  }
+  {
+    const client = await fresh('race');
+    await refuse(client, read);
+    let answer; globalThis.fetch = () => new Promise(resolve => { answer = resolve; });
+    const retry = client.recheckClientUpdate();
+    await refuse(client, read);
+    answer(new Response('{}', { status: 200 }));
+    assert.equal(await retry, false);
+    assert.equal(client.clientUpdateRequired(), true, 'a refusal during the retry is newer than its answer');
+    globalThis.fetch = () => new Promise(resolve => { answer = resolve; });
+    const crossing = client.recheckClientUpdate();
+    client.configureApi('synthetic-token', () => {});
+    answer(update());
+    await assert.rejects(crossing, /session_changed/);
+    assert.equal(client.clientUpdateRequired(), true, 'a session change hides no refusal');
+  }
   // A write refused for its version stays refused: it is never repeated, and a working read does not clear it.
-  for (const readFirst of [true, false]) {
-    globalThis.fetch = update;
-    if (readFirst) await assert.rejects(request('https://test.invalid/api/me'), /client_update_required/);
-    await assert.rejects(request('https://test.invalid/api/admin/cash/remittance', { amount: 1 }), /client_update_required/);
+  for (const order of [[write], [read, write], [write, read]]) {
+    const client = await fresh(`write-${order.length}-${order[0] === read}`);
+    for (const url of order) await (url === write ? refuse(client, url, { amount: 1 }) : refuse(client, url));
     globalThis.fetch = () => assert.fail('nothing is asked again');
-    assert.equal(await recheckClientUpdate(), false);
-    assert.equal(clientUpdateRequired(), true);
+    assert.equal(await client.recheckClientUpdate(), false);
+    assert.equal(client.clientUpdateRequired(), true);
   }
   unsubscribe();
   console.log('API session race, timeout and forced-upgrade checks passed');
