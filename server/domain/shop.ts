@@ -789,8 +789,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now, paymentMethod)).lastInsertRowid);
     const acceptMs = s.shopAcceptMinutes * MINUTE;
     await db.run(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, accept_extended, goods_estimate_agorot, goods_cap_agorot,
-      delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code, pickup_failures, paused_ms)
-      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap, Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), agree, code4());
+      delivery_fee_agorot, service_fee_agorot, commission_bps, agree_limit, pickup_code, pickup_failures, paused_ms)
+      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap,
+    Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), Number(m.commission_bps), agree, code4());
     for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
     await snapshot(id, 'placement');
@@ -1640,6 +1641,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     void actor;
   }
+  // Pre-snapshot orders have no historical rate. Keep their original lookup, including on unsellable credits.
+  const merchantRateBps = async (s: Row) => Number(s.commission_bps ??
+    (await db.one('SELECT commission_bps FROM merchants WHERE id = ?', s.merchant_id))!.commission_bps);
   /** After a completed or returned shop order commits its status: the money rows (DLV-15, DLV-25, DRV-17). */
   async function afterFinish(r: Row, next: 'completed' | 'returned', actor: number, body: Row = {}, deliveredToOffice = false) {
     if (r.service !== 'shop') return;
@@ -1650,12 +1654,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const retry = (await shopReattempted(r.id, r.assigned_at)) ? 1 : 0;
     if (next === 'completed') {
       await db.run('UPDATE shop_orders SET goods_agorot = ? WHERE order_id = ?', goods, r.id);
-      const m = (await db.one('SELECT id, commission_bps FROM merchants WHERE id = ?', s.merchant_id))!;
-      const commission = Math.round(goods * Number(m.commission_bps) / 10_000);
-      await ledger('merchant', { merchant: Number(m.id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
+      const rate = await merchantRateBps(s);
+      const commission = Math.round(goods * rate / 10_000);
+      await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
       if (commission) {
-        await ledger('merchant', { merchant: Number(m.id), order: r.id }, 'commission', -commission, `Commission ${Number(m.commission_bps) / 100}%`, actor, `shop-commission-m-${r.id}`);
-        await ledger('wind', { merchant: Number(m.id), order: r.id }, 'commission', commission, 'Merchant commission', actor, `shop-commission-w-${r.id}`);
+        await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -commission, `Commission ${rate / 100}%`, actor, `shop-commission-m-${r.id}`);
+        await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'commission', commission, 'Merchant commission', actor, `shop-commission-w-${r.id}`);
       }
       if (Number(s.service_fee_agorot)) await ledger('wind', { order: r.id, driver: r.driver_id }, 'service_fee', Number(s.service_fee_agorot), 'Service fee', actor, `shop-service-${r.id}`);
       // A short door (a typed variance) is Wind's loss, not the shop's or the captain's (DLV-22: Wind pays for everything else).
@@ -1866,8 +1870,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (note.length < 5) fail(400, 'invalid_input');
     if (fault!.result === 'merchant') fail(409, 'fault_required'); // the shop's own fault earns no credit
     const value = line.finalAgorot ?? line.estimateAgorot;
-    const m = (await db.one('SELECT commission_bps FROM merchants WHERE id = ?', s.merchant_id))!;
-    const commission = Math.round(value * Number(m.commission_bps) / 10_000);
+    const commission = Math.round(value * await merchantRateBps(s) / 10_000);
     await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'opex_unsellable', -value, `Unsellable: ${line.nameEn}`, user.id, `shop-unsellable-w-${r.id}-${line.id}`);
     await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'unsellable', value, `Unsellable: ${line.nameEn}`, user.id, `shop-unsellable-m-${r.id}-${line.id}`);
     if (commission) {

@@ -111,6 +111,7 @@ try {
   const commandExpiresAt = Date.now() + 60_000;
   const placement = { ...placeBody, requestId, commandExpiresAt };
   let order = await call('/orders', { token: customer.token, body: placement });
+  assert.equal((await one('SELECT commission_bps FROM shop_orders WHERE order_id = ?', order.id)).commission_bps, 1000);
   // Older releases accepted this pickup within 20 km of Tulkarm. It resolves to Qalqilya.
   const setStoredPin = (lat, lng) => persistence.atomic({ purpose: 'test' }, () =>
     persistence.run('UPDATE merchants SET lat = ?, lng = ? WHERE id = ?', lat, lng, merchantId));
@@ -446,6 +447,7 @@ try {
   const atDoor = { expectedStatus: 'in_transit', expectedProofVersion: order.proofVersion, code: deliveryCode };
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), collectedCents: due } }, 400, 'invalid_input');
   await err(advancePath, { token: captain.token, body: { ...atDoor, requestId: randomUUID(), seals: delivery.seals, collectedCents: due - 100 } }, 400, 'invalid_input');
+  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1500 } });
   order = await advance('in_transit', delivery);
   assert.equal(order.status, 'completed');
   assert.equal(Number((await one('SELECT COUNT(*) n FROM shop_seals WHERE order_id = ?', order.id)).n), 1);
@@ -454,7 +456,8 @@ try {
   // ---- money: goods to the shop less its commission, the service fee to Wind, commission only on the delivery fee ----
   const book = async (b, kind) => Number((await one('SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = ? AND kind = ? AND order_id = ?', b, kind, order.id)).n);
   assert.equal(await book('merchant', 'goods'), goods);
-  assert.equal(await book('merchant', 'commission'), -300);
+  assert.equal(await book('merchant', 'commission'), -300, 'BE-10: use the placement rate despite a later merchant edit');
+  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { commissionBps: 1000 } });
   assert.equal(await book('wind', 'commission'), 300);
   assert.equal(await book('wind', 'service_fee'), 200);
   await assert.rejects(one('UPDATE shop_ledger SET amount_agorot = 1'), /append-only/);

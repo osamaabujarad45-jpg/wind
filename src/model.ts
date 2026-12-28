@@ -707,7 +707,7 @@ export function offerRangeChips(lo: number, hi: number, recommended: number): nu
 }
 
 export function commissionOn(price: number, rate: number): number {
-  return Math.round(price * rate * 100) / 100;
+  return roundHalfUp(price * rate * 100) / 100;
 }
 
 /** Arabic-Indic and Persian digits typed on an Arabic keyboard, as ASCII. */
@@ -853,7 +853,7 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 /** A weighed line's quantity is grams; a counted line's is units × 1000. Either way the estimate is price × qty / 1000, half up. */
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
-export const goodsCapFor = (estimateAgorot: number, fraction: number) => Math.round(estimateAgorot * (1 + fraction));
+export const goodsCapFor = (estimateAgorot: number, fraction: number) => estimateAgorot + roundHalfUp(estimateAgorot * fraction);
 export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
 export type Merchant = {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
