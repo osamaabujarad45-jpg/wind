@@ -6,15 +6,15 @@ Status remains **HOLD**. This record supersedes the stale checkout values in the
 
 - Workspace `C:\Users\osama\OneDrive\Documents\ChatGPT\Fastship`
 - Branch `codex/wind5-quality-1226`
-- Current local `HEAD` `f9ced3126e0596aeda7586677c52612bf45ba65e` (`merge: integrate Wind 5 product quality candidate`)
-- Remote tracking branch `origin/codex/wind5-quality-1226`, 92 commits behind the local branch
-- Candidate source files were clean before this handoff update. Current tracked local edits are `docs/operations/WIND5-DOT-MEMORY.md`, `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md`, `tasks/evidence.md`, `tasks/plan.md`, `scripts/test-device.sh`, and `scripts/check-native-projects.sh`. `test.ps1` is clean at `HEAD`; `.scratch/` is untracked private evidence and must not be staged wholesale.
+- Current local `HEAD` `e07a579ed258dfa0d2d228a74f08f01641deaebd` (`docs: close Wind 5 handoff evidence findings`)
+- Remote tracking branch `origin/codex/wind5-quality-1226` matches the local `HEAD` with zero commits behind
+- The tracked working tree is clean at this handoff revision. `.scratch/` remains untracked private evidence and must not be staged wholesale.
 - Product persistence commit integrated into this branch `532b77298ebeabcdde4066ef94eb2eac6d128797` (`fix(chat): bind in-trip messages to driver assignment`)
 
 ## Live PR state
 
 - PR [#382](https://github.com/osamaabujarad45-jpg/wind/pull/382) is open and draft on `codex/wind5-quality-1226` into `master`.
-- The provider currently reports head `3d1eb38f6d1d54300eb45c15f231136a3e1bdcef`, which is older than the local candidate. The local branch has not been pushed, and the PR body/check inventory is stale for this candidate.
+- The provider reports head `e07a579ed258dfa0d2d228a74f08f01641deaebd`, matching the local candidate. The branch is pushed, the PR body is current, and all four reported PR checks passed on this head.
 - No merge, deployment, rollout, or PR closure has been performed.
 
 ## Integrated product and operations work
@@ -63,4 +63,4 @@ All heavy checks below ran in the configured remote Docker sandbox over SSH. No 
 
 ## Delivery rule
 
-Keep release **HOLD** until every open gate has current evidence on the exact candidate SHA. After the gates and required reviews pass, push the branch, refresh PR #382, run the deployment runbook in `docs/operations/deploy.md`, and verify the live revision and rollback path. Do not stage `.scratch/`, secrets, generated/private evidence, or unrelated owner changes.
+Keep release **HOLD** until every open gate has current evidence on the exact candidate SHA. The branch and PR are current at `e07a579ed258dfa0d2d228a74f08f01641deaebd`, with four PR checks passed. After the remaining release gates and required reviews pass, run the deployment runbook in `docs/operations/deploy.md` and verify the live revision and rollback path. Do not stage `.scratch/`, secrets, generated/private evidence, or unrelated owner changes.
