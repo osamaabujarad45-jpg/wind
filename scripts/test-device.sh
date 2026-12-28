@@ -65,8 +65,9 @@ if [[ $# == 1 && $1 == browser ]]; then
 fi
 [[ $("$BICEP_COMMAND" --version) == *'0.48.1'* ]] || die 'expected Bicep 0.48.1'
 deps=$(find_prepared_root)
-cp -a "$(realpath -e "$deps/node_modules")" node_modules
-rm -rf -- "$PWD/node_modules/.cache"
+mkdir node_modules
+# Android builds leave root-owned output inside packages; none of it is a dependency.
+tar -C "$(realpath -e "$deps/node_modules")" --exclude='./.cache' --exclude='*/android/build' --exclude='*/android/.cxx' -cf - . | tar -C node_modules -xf -
 # Both nested node-forge overrides use the same reviewed patch.
 node --input-type=module <<'NODE'
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
@@ -157,6 +158,8 @@ for suite in "$@"; do
       # Every Wind Android build uses it from a root container, one at a time.
       gradle=${WIND_GRADLE_CACHE:-$HOME/workspace/wind-apk-b606ac66-gradle}
       [[ -d $gradle/caches ]] || die "no Gradle cache at $gradle"
+      free_gb=$(df --output=avail -BG . | tail -n 1 | tr -dc 0-9)
+      (( free_gb >= 6 )) || die "the Android build needs 6 GB free at $PWD, found $free_gb GB"
       others=$(docker ps --format '{{.Names}}' --filter ancestor=wind-c74-android:node24)
       [[ -z $others ]] || die "another Android build is running: $others"
       # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
