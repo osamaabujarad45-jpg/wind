@@ -294,8 +294,8 @@ export default function Home() {
     : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={!sheetOpen && <View style={{ paddingBottom: compact ? 0 : space[1] }}>
-        {/* An enlarged service footer may leave less than one card. The grip opens the full list. */}
-        {(peekSpace === null || peekSpace >= sizes.rowTall) && liveOrders}
+        {/* The sheet keeps one touch row beside the services, a little less than a card on a short phone: a live order still shows there. */}
+        {(peekSpace === null || peekSpace >= sizes.touchMin) && liveOrders}
         {!!error && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
         {renderPlaces(0, peekPlaces)}
       </View>}>

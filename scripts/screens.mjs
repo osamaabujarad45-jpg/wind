@@ -1569,9 +1569,9 @@ if (!audit && (!only || only.includes('booking-narrow'))) {
   const waiting = await smartOrder(narrowRider, { service: 'ride', option: '1', pickupCity: 'bireh', dropoffCity: 'tulkarm',
     pickupNote: 'مكتبة الجامعة', dropoffNote: 'مدخل السوق' });
   const views = [
-    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.pickupNote },
-    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.pickupNote_ride },
-    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.pickupNote },
+    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.need_pickup },
+    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.need_pickup_ride },
+    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.need_pickup },
     { id: 'order-searching', path: `/order/${waiting.id}`, who: narrowRider, ready: t => t.cancelOrder },
     { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, service: 'parcel', ready: t => t.scheduleRequest },
     { id: 'book-ride-form', path: `/book?service=ride&${route}`, service: 'ride', ready: t => t.scheduleRequest },
