@@ -4,7 +4,7 @@ import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollVie
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
 import { delivered, outboxKey, outboxStore, sendText, without, type Unsent } from '../../chat-outbox';
@@ -195,6 +195,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
   const sheetBeforePanel = useRef<boolean | null>(null);
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel' | 'chat'>>(new Set()); // focused panels on screen; only the last close restores the sheet
+  const focused = useIsFocused();
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
   const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
@@ -263,9 +264,13 @@ function OrderDetail({ me }: { me: Me | null }) {
   const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && rideNoShow));
   const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
   // P-Chat: on an active trip an open chat has the sheet to itself, so the newest message, the field and Send stay above the keyboard.
-  const chatPanel = !!order && !!order.driverId && activeStatuses.includes(order.status)
+  // Safety, Problem or Cancel opened from it comes first; the chat is back when that one closes.
+  const chatPanel = !cancelOpen && !problemOpen && !safetyOpen && !!order && !!order.driverId && activeStatuses.includes(order.status)
     && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && chatOpen.id === id && chatOpen.open;
-  const chatEnd = () => { if (chatPanel) sheetScroll.current?.scrollToEnd({ animated: false }); };
+  // It opens at the newest message and stays there, until the reader scrolls up to older ones.
+  const chatFollow = useRef({ on: true, since: 0 });
+  const chatEnd = () => { if (chatPanel && chatFollow.current.on) sheetScroll.current?.scrollToEnd({ animated: false }); };
+  const chatScrolled = (left: number) => { if (chatPanel && Date.now() - chatFollow.current.since > 500) chatFollow.current.on = left < space[12]; };
   const focusedPanel = cancelOpen || problemOpen || safetyOpen || chatPanel;
   // Clear stale panel state during render once an order-state or grace-window change makes it ineligible,
   // so a later expiry (e.g. extended ride grace ending) cannot silently re-enter focusedPanel while closed.
@@ -285,7 +290,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
   // Android hardware Back closes focused panels before leaving the order screen.
   useEffect(() => {
-    if (!focusedPanel) return;
+    if (!focusedPanel || !focused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
       else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
@@ -297,10 +302,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         sheetBeforePanel.current = null;
         setSheetOpen(prior);
       }
+      sheetScroll.current?.scrollTo({ y: 0, animated: false });
       return true;
     });
     return () => sub.remove();
-  }, [focusedPanel, safetyOpen, problemOpen, cancelOpen, chatPanel, id]);
+  }, [focused, focusedPanel, safetyOpen, problemOpen, cancelOpen, chatPanel, id]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) {
@@ -566,7 +572,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
   const openSafety = () => openPanel('safety', () => setSafety({ id, open: true }));
   const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
-  const openChat = canChat ? () => openPanel('chat', () => setChatOpen({ id, open: true })) : undefined;
+  const openChat = canChat ? () => openPanel('chat', () => { chatFollow.current = { on: true, since: Date.now() }; setChatOpen({ id, open: true }); }) : undefined;
   const closeChat = () => closePanel('chat', () => setChatOpen({ id, open: false }));
   const openDoor = () => {
     setSheetOpen(true);
@@ -602,7 +608,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
       <OrderCode digits={order.returnCode} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
   </>;
-  const showEta = !!eta && !!location && !location.stale && !atPickup; // the captain said they arrived: no minutes left to that stop
+  const showEta = !!eta && !!location && !location.stale && !atPickup && !arrived; // the captain said they arrived: no minutes left to that stop
   // P-OnTheWay (G5): the minutes lead the peek and the code follows as one row, so the map keeps its share of the screen.
   const etaLeads = showEta && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
   // The code is asked for at the door: it joins the closed sheet when the arrival is near (or cannot be estimated), and leads the open one before that.
@@ -779,9 +785,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
         onCantFind={() => {
           // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
+          // The chat opens first, so the sheet state saved before Problem is still the one it returns to.
+          openChat?.();
           closePanel('problem', () => setProblemSheet(null));
-          if (openChat) openChat();
-          else if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
+          if (openChat) return;
+          if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
         onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
@@ -1170,7 +1178,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.
       insets={{ top: topBar, bottom: peek + space[6], ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
-      fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
+      fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={showEta && eta ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       {maneuver ? <View accessibilityLiveRegion="polite" style={styles.nav}>
@@ -1192,7 +1200,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {topHelpButton}
       </ControlStrip>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd} onBodyScroll={chatScrolled}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}

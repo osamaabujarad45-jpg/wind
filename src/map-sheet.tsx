@@ -59,7 +59,7 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, onBodyHeight, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true, synchronousClosedWeb = false }: {
+export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, onBodyHeight, onBodyScroll, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true, synchronousClosedWeb = false }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
@@ -71,6 +71,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   scrollRef?: React.RefObject<ScrollView | null>;
   /** The scrolling body changed height (keyboard, rotation, header). */
   onBodyHeight?: () => void;
+  /** How much of the body is still below the visible part, as it scrolls. */
+  onBodyScroll?: (left: number) => void;
   expandedRatio?: number;
   /** Keep an expanded portrait sheet below the screen's floating top chrome (back, order pill, safety, help). */
   topClearance?: number;
@@ -270,7 +272,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
           </View>
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
-        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
+        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} scrollEventThrottle={100}
+          onScroll={onBodyScroll && (({ nativeEvent: { contentSize, contentOffset, layoutMeasurement } }) => onBodyScroll(contentSize.height - contentOffset.y - layoutMeasurement.height))} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
           refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           {...webBody}>

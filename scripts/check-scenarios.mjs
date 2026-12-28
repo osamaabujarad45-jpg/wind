@@ -712,7 +712,8 @@ async function fullScenario() {
   const pickupEta = recipient.waitForResponse(r => r.url().includes(`/track/${share.token}/eta?`) && new URL(r.url()).searchParams.get('status') === 'at_pickup');
   await advance(driverPage, id, 'assigned', 'at_pickup');
   await pickupEta;
-  await recipient.getByText(/^Driver arrives in /).waitFor();
+  // Arrived: the page says so and counts no more minutes to that stop.
+  await until(() => recipient.getByText(/^Driver arrives in /).count(), n => n === 0, 'The recipient page still counts minutes to a pickup the driver reached');
   let releaseTransitEta, transitEtaWaiting = false;
   const transitEtaGate = new Promise(resolve => { releaseTransitEta = resolve; });
   await recipient.route(`**/api/track/${share.token}/eta?*`, async route => {
