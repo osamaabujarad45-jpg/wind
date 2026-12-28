@@ -63,7 +63,11 @@ cleanup() {
   # A hard timeout can kill the worker before it can remove its own sidecar.
   ids=$(docker ps -aq --filter "label=wind.run=${work##*/}") || status=1
   if [[ -n $ids ]]; then docker rm -fv $ids >/dev/null || status=1; fi
-  rm -rf -- "$work" || status=1
+  # A killed Android build can leave root-owned files behind.
+  if ! rm -rf -- "$work" 2>/dev/null; then
+    docker run --rm --pull=never --cpus=1 --memory=512m -v "$work:/app" --entrypoint find wind-c74-android:node24 /app -xdev -uid 0 -exec chown -h "$(id -u):$(id -g)" {} + || true
+    rm -rf -- "$work" || status=1
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -77,7 +81,7 @@ tar -xf source.tar
 mkdir -p "$HOME/gate-logs"
 log="$HOME/gate-logs/$(basename "$work").log"
 echo "Remote log $log"
-timeout -k 30s 110m bash scripts/test-device.sh REVISION SUITES 2>&1 | tee "$log"
+timeout -k 2m 110m bash scripts/test-device.sh REVISION SUITES 2>&1 | tee "$log"
 '@
     $remote = $remote.Replace('REVISION',$label).Replace('SUITES',($Suite -join ' ')).Replace([string][char]13,'')
     Write-Host "$target $label $Suite"

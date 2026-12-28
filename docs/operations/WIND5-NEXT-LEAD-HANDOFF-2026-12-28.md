@@ -1,10 +1,10 @@
-# Wind 5 next-lead handoff
+# Wind 5 next-lead handoff (historical, `3d1eb38f`)
 
-> Historical record of `3d1eb38f`. The work continued on PR #392 (`lead/integration-1228`): current results are in [`tasks/evidence.md`](../../tasks/evidence.md), and the native hash is the one in `scripts/native-runtime.json`. The `.scratch` links work only on the owner's PC.
+> Do not use the branch, revision, PR state or steps below as current: they describe `3d1eb38f`. The work continued on PR #392 (`lead/integration-1228`): current results are in [`tasks/evidence.md`](../../tasks/evidence.md), and the native hash is the one in `scripts/native-runtime.json`. The `.scratch` links work only on the owner's PC.
 
-Status at handoff is **HOLD**. This document is the current transfer record for the navigation-bar and physical-device work. It supplements the historical coordination memory in [`WIND5-DOT-MEMORY.md`](./WIND5-DOT-MEMORY.md). Verify every fact against the live checkout before delivery.
+Status at handoff is **HOLD**. This document was the transfer record for the navigation-bar and physical-device work. It supplements the historical coordination memory in [`WIND5-DOT-MEMORY.md`](./WIND5-DOT-MEMORY.md). Verify every fact against the live checkout before delivery.
 
-## Checkout identity
+## Checkout identity at that time
 
 - Workspace `C:\Users\osama\OneDrive\Documents\ChatGPT\Fastship`
 - Branch `codex/wind5-quality-1226`
@@ -15,11 +15,11 @@ Status at handoff is **HOLD**. This document is the current transfer record for 
 - The active candidate includes existing dirty work in `scripts/check-jobs-pages.mjs`, `src/api-client.ts`, `src/app/driver/index.tsx`, `src/map-sheet.tsx`, `src/trip-search.tsx`, `tests/captain-night-slice3.test.mjs`, and `tests/trip-search-race.test.mjs`, in addition to the navigation scope listed below. Review the complete `git status` and `git diff` before taking ownership.
 - `.scratch/` contains private evidence, archives, patches and screenshots. Do not stage it wholesale.
 
-## Live PR state
+## PR state at that time
 
 - PR [#382](https://github.com/osamaabujarad45-jpg/wind/pull/382) is open as a draft on `codex/wind5-quality-1226` into `master`.
 - Live provider state at handoff is head `3d1eb38f6d1d54300eb45c15f231136a3e1bdcef`, mergeable, with no pending or failed checks reported by the PR API and zero unresolved review threads. The API did not return the complete check-run inventory, so the next lead must re-read the full CI list before delivery. It is not approved for merge or deployment.
-- The PR body is historical and still describes the earlier `1.1.21` candidate and older gate wording. Treat this handoff plus the live checkout as authoritative for the current `1.1.22` navigation evidence and release HOLD state.
+- The PR body is historical and still describes the earlier `1.1.21` candidate and older gate wording. At that time this handoff plus the live checkout held the `1.1.22` navigation evidence and release HOLD state.
 
 ## Completed navigation scope
 
@@ -74,9 +74,9 @@ All heavy checks and builds below ran in the remote Docker sandbox over SSH. No 
 - **RG-08A/B**. Resolve owner inputs P0 A, P0 F and P0 G, confirm the staging target and provider, prove real staging delivery, and complete the controlled parcel field walk with counted-drawer reconciliation.
 - **RG-09**. Obtain the final independent review and release decision, verify CI and branch protection, then follow the deployment runbook and confirm the live revision and rollback path.
 
-## Next-lead procedure
+## Procedure at that time
 
-1. Read this file and the historical coordination memory. Treat this file's branch, `HEAD`, artifact digest and navigation decision as the current values.
+1. Read this file and the historical coordination memory. They describe `3d1eb38f`, not the current revision.
 2. Run `git status --short --branch` and inspect the complete diff. Preserve unrelated candidate changes and `.scratch` evidence.
 3. Verify the current PR state for PR #382 before taking any delivery action. The historical handoff describes it as draft/HOLD, but the live provider state must be checked.
 4. Use the existing remote Docker sandbox and one job at a time. Do not run local builds, start Docker Desktop or substitute an emulator.

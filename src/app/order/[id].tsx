@@ -196,16 +196,21 @@ function OrderDetail({ me }: { me: Me | null }) {
   const sheetBeforePanel = useRef<boolean | null>(null);
   const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
   const sheetScroll = useRef<ScrollView>(null);
-  // The chat sits under the codes, so its button opens it and brings it into view. The marks move with the sheet: only their distances count.
-  const bodyTop = useRef<View>(null), chatTop = useRef<View>(null), chatEnd = useRef<View>(null);
-  const bodyHeight = useRef(0), chatJump = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(chatJump.current), [id]);
-  const jumpToChat = () => {
+  // The chat sits under the codes, so opening it brings it into view: its start, or its end when it is taller than the
+  // sheet's body (the newest message and the field). Late messages and layout keep it there for a moment.
+  const chatSpot = useRef({ top: 0, height: 0, body: 0, until: 0 }), chatJump = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const leaveChat = () => { chatSpot.current.until = 0; clearTimeout(chatJump.current); };
+  useEffect(() => leaveChat, [id]);
+  const placeChat = (spot: Partial<typeof chatSpot.current>) => {
+    Object.assign(chatSpot.current, spot);
+    if (Date.now() > chatSpot.current.until) return;
     clearTimeout(chatJump.current);
-    chatJump.current = setTimeout(() => bodyTop.current?.measureInWindow((_x, top) => chatTop.current?.measureInWindow((_cx, start) =>
-      // A long chat shows its end, where the newest message and the field are.
-      chatEnd.current?.measureInWindow((_ex, end) => sheetScroll.current?.scrollTo({ y: Math.max(0, start - top, bodyHeight.current ? end - top - bodyHeight.current : 0), animated: !reduced })))), 120); // after the opened chat is laid out
+    chatJump.current = setTimeout(() => {
+      const { top, height, body } = chatSpot.current;
+      sheetScroll.current?.scrollTo({ y: Math.max(top, body ? top + height - body : 0), animated: !reduced });
+    }, 80);
   };
+  const jumpToChat = () => placeChat({ until: Date.now() + 3000 });
   const side = useSideSheet();
   const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
@@ -560,7 +565,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const handleSheetOpenChange = (next: boolean) => {
     setSheetOpen(next);
     if (!next) {
-      clearTimeout(chatJump.current);
+      leaveChat();
       sheetBeforePanel.current = null;
       openPanels.current.clear();
       setCancelSheet({ id, open: false });
@@ -817,7 +822,6 @@ function OrderDetail({ me }: { me: Me | null }) {
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
     {!focusedPanel && <>
-    <View ref={bodyTop} collapsable={false} />
     {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE}>
       <SignPanel style={styles.done}><Row gap={12}>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -934,11 +938,11 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!codeAtDoor && codes}
 
     {/* Codes sit above the chat: they are what the customer needs at the door. */}
-    <View ref={chatTop} collapsable={false} />
-    <Plate>
+    <View onLayout={e => placeChat({ top: e.nativeEvent.layout.y })}><Plate>
     {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
-        open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
+        open={chatOpen.id === id && chatOpen.open} onHeight={height => placeChat({ height })}
+        onOpenChange={open => { setChatOpen({ id, open }); if (open) jumpToChat(); else leaveChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
           messagesTouched.current = id;
@@ -946,7 +950,6 @@ function OrderDetail({ me }: { me: Me | null }) {
           if (accountId !== null) void saveMessagesOnly(accountId, on).catch(() => undefined);
         }}
         onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
-    <View ref={chatEnd} collapsable={false} />
 
     <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
       setData(next); if (isDriver) work.update(next);
@@ -1006,7 +1009,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} /></PlateRow>}
     {maneuver && <PlateRow><ListRow label={c.helpWithOrder} icon="help-circle-outline"
       onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} /></PlateRow>}
-    </Plate>
+    </Plate></View>
 
     {fareChange && (isCustomer || mine) && <Card>
       <Txt variant="title">{c.destinationAcceptedFare}</Txt>
@@ -1198,7 +1201,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         {topHelpButton}
       </ControlStrip>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={height => { bodyHeight.current = height; }}
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={body => placeChat({ body })}
       scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
       header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
@@ -1387,8 +1390,8 @@ type Message = { id: number; mine: boolean; role: 'customer' | 'driver'; body: s
 const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
-  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
+function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: (height: number) => void;
   messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
 }) {
   const { colors, palette } = useTheme();
@@ -1458,7 +1461,7 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
   const recent = (data ?? []).slice(-20);
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange}>
+  return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
     <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
     {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
       <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
@@ -1514,9 +1517,9 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
   </OrderSection>;
 }
 
-function OrderSection({ label, icon, children, open, onOpenChange }: {
+function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
   label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
-  open?: boolean; onOpenChange?: (open: boolean) => void;
+  open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: (height: number) => void;
 }) {
   const styles = useStyles();
   const [localOpen, setLocalOpen] = useState(false);
@@ -1526,7 +1529,7 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
     if (onOpenChange) onOpenChange(next);
     else setLocalOpen(next);
   };
-  return <PlateRow>
+  return <PlateRow onHeight={onHeight}>
     <ListRow label={label} icon={icon} expanded={expanded} onPress={toggle} />
     {expanded && <View style={styles.sectionBody}>{children}</View>}
   </PlateRow>;

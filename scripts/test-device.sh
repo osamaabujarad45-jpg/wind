@@ -24,7 +24,7 @@ installed_matches() {
 const { readFileSync } = require('node:fs');
 const root = process.argv[2];
 const wrong = Object.entries(JSON.parse(readFileSync('package-lock.json', 'utf8')).packages).filter(([path, entry]) => {
-  if (!path || entry.link || !path.startsWith('node_modules/')) return false;
+  if (!path || entry.link || !entry.version || !path.startsWith('node_modules/')) return false;
   try { return JSON.parse(readFileSync(`${root}/${path}/package.json`, 'utf8')).version !== entry.version; } catch { return !entry.optional; }
 });
 if (wrong.length) { console.error(`Skipping ${root}: ${wrong.length} packages missing or at another version`); process.exit(1); }
@@ -42,7 +42,7 @@ find_prepared_root() {
   fi
   for candidate in "$HOME"/workspace/* "$HOME"/workspace/*/*; do
     if [[ -f "$candidate/package-lock.json" && -d "$candidate/node_modules" ]] && cmp -s package-lock.json "$candidate/package-lock.json" \
-      && { [[ ${1:-} == partial ]] || installed_matches "$candidate"; }; then
+      && if [[ ${1:-} == partial ]]; then [[ -d $candidate/node_modules/playwright && -d $candidate/node_modules/playwright-core ]]; else installed_matches "$candidate"; fi; then
       printf '%s' "$candidate"
       return
     fi
@@ -70,7 +70,7 @@ mkdir node_modules
 tar -C "$(realpath -e "$deps/node_modules")" --exclude='./.cache' --exclude='*/android/build' --exclude='*/android/.cxx' -cf - . | tar -C node_modules -xf -
 # Both nested node-forge overrides use the same reviewed patch.
 node --input-type=module <<'NODE'
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'));
@@ -81,9 +81,12 @@ for (const [path, entry] of links) {
   const target = path.endsWith('/node-forge') ? 'vendor/node-forge' : entry.resolved;
   assert.match(target, /^vendor\/[\w-]+$/);
   const expected = resolve(target);
+  // A linked parent would send the writes below into another checkout.
+  assert.ok(path.startsWith('node_modules/') && !path.includes('..'), 'unexpected link path ' + path);
+  let parent = dirname(path);
+  while (!existsSync(parent)) parent = dirname(parent);
+  assert.equal(realpathSync(parent), resolve(parent), 'linked parent of ' + path);
   mkdirSync(dirname(path), { recursive: true });
-  // A linked parent would send the next two lines into another checkout.
-  assert.equal(realpathSync(dirname(path)), dirname(resolve(path)), 'linked parent of ' + path);
   rmSync(path, { recursive: true, force: true });
   symlinkSync(relative(dirname(resolve(path)), expected), path);
   assert.equal(realpathSync(path), expected, 'wrong vendor link ' + path);
@@ -164,10 +167,13 @@ for suite in "$@"; do
       [[ -z $others ]] || die "another Android build is running: $others"
       # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
       hand_back() {
-        local ids
+        local status=$? ids
+        trap - EXIT
         ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}")
-        if [[ -n $ids ]]; then docker rm -f $ids >/dev/null; fi
-        docker run --rm --pull=never -v "$PWD:/app" --entrypoint chown wind-c74-android:node24 -R "$(id -u):$(id -g)" /app
+        if [[ -n $ids ]]; then docker rm -f $ids >/dev/null || status=1; fi
+        docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=1 --memory=512m -v "$PWD:/app" --entrypoint find wind-c74-android:node24 \
+          /app -xdev -uid 0 -exec chown -h "$(id -u):$(id -g)" {} + || status=1
+        exit "$status"
       }
       trap hand_back EXIT
       trap 'exit 143' HUP INT TERM

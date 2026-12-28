@@ -18,9 +18,9 @@ export function Plate({ children, style, label }: { children: React.ReactNode; s
 }
 
 /** One row of a plate. `pad` is for plain content; a ListRow brings its own padding. */
-export function PlateRow({ children, pad = false, style }: { children: React.ReactNode; pad?: boolean; style?: StyleProp<ViewStyle> }) {
+export function PlateRow({ children, pad = false, style, onHeight }: { children: React.ReactNode; pad?: boolean; style?: StyleProp<ViewStyle>; onHeight?: (height: number) => void }) {
   const styles = useStyles();
-  return <View style={[styles.row, pad && styles.pad, style]}>{children}</View>;
+  return <View onLayout={onHeight && (e => onHeight(e.nativeEvent.layout.height))} style={[styles.row, pad && styles.pad, style]}>{children}</View>;
 }
 
 /** A fact with its mark, on the same column as a ListRow's icon and label. */
