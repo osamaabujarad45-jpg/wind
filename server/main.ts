@@ -1918,7 +1918,7 @@ route('POST', '/api/auth/reset', async ({ body }) => {
   try {
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
     if (!current || current.password !== r.password || current.email !== r.email || !await recoveryEmailVerified(persistence, current)
-      || current.status === 'blocked' || current.role === 'admin') fail(400, 'wrong_email_code');
+      || current.status === 'blocked' || current.role === 'admin') return fail(400, 'wrong_email_code');
     // Claim the code with the password and session writes. A failed write must leave a retryable code.
     if (!(await run('DELETE FROM email_codes WHERE user_id = ? AND purpose = ? AND code_hash = ? AND expires_at > ? AND tries < ?',
       r.id, 'reset', codeHash, Date.now(), CODE_TRIES)).changes) fail(400, 'wrong_email_code');
@@ -4554,8 +4554,8 @@ const offerTaken = (order: Order, driverId: number) => order.driverId === driver
 const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
   if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
   const shopView = target.shop;
-  if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) fail(400, 'invalid_input');
-  const fee = rawFee as number;
+  if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) return fail(400, 'invalid_input');
+  const fee: number = rawFee;
   const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
   const currentShekels = currentAgorot / 100;
   if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
