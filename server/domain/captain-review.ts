@@ -95,7 +95,7 @@ type Deps = {
   db: Persistence;
   fail: Fail;
   text: Text;
-  needReviewer: (user: Actor) => Promise<void>;
+  needReviewer: (user: Actor, lock?: boolean) => Promise<void>;
   tx: <T>(work: () => Promise<T>) => Promise<T>;
   /** Tells the applicant why, in the support conversation where they can answer. */
   writeToPerson: (userId: number, staffId: number, message: string) => Promise<void>;
@@ -113,6 +113,7 @@ export function registerCaptainReviewRoutes(route: Register, { db, fail, text, n
     const reasonHash = createHash('sha256').update(JSON.stringify([applicationId, reason])).digest('hex');
     const detail = JSON.stringify({ targetId: id, applicationId, revision, reasonHash });
     return tx(async () => {
+      await needReviewer(user, true);
       const target = await db.one(`SELECT id FROM users WHERE id = ? AND role = 'customer' AND status = 'active'${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id);
       if (!target) fail(409, 'user_changed');
       const removed = await db.run(`DELETE FROM captain_profiles WHERE user_id = ? AND state = 'under_review'

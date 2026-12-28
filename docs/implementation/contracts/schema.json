@@ -474,7 +474,7 @@
       "type": "table",
       "name": "courier_block_reviews",
       "tableName": "courier_block_reviews",
-      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
+      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('ride','parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
     },
     {
       "type": "table",
@@ -913,6 +913,18 @@
       "name": "orders_recovery_revision",
       "tableName": "orders",
       "sql": "CREATE TRIGGER orders_recovery_revision AFTER UPDATE ON orders\n  WHEN NEW.version <= OLD.version BEGIN\n    UPDATE orders SET version = OLD.version + 1 WHERE id = NEW.id;\n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "push_subscriptions_session_owner_insert",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_insert BEFORE INSERT ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "push_subscriptions_session_owner_update",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_update BEFORE UPDATE OF auth_session_hash, user_id ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
     },
     {
       "type": "trigger",

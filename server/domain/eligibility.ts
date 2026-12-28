@@ -805,6 +805,8 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   }));
   route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(async({user,body,params})=>{
     admin(user); e.fields(body,['action','reason','evidenceRef','expectedVersion','carrier']);
+    // Staff authority first, held to the end, before any order, captain or vehicle row.
+    if (body.action === 'return' || body.action === 'confirm_return') needStaff(await staffActor(db, user, true), fail, 'support');
     const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     // The captain account before the policy row: a hold or return re-takes it in assignment_guard, and an accept holds it first.
     if (order.driver_id!=null) await db.one('SELECT id FROM users WHERE id=? FOR UPDATE',order.driver_id);
@@ -816,7 +818,6 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (e.int(body.expectedVersion,1)!==order.version) fail(409,'VERSION_CONFLICT');
     const reason=e.reason(body),ref=e.ref(body),action=e.choice(body.action,['hold','return','confirm_return']);
     if (order.service === 'ride' || !['in_transit','on_hold','returning'].includes(order.status)) fail(409,'custody_required');
-    if (action === 'return' || action === 'confirm_return') needStaff(await staffActor(db, user), fail, 'support');
     // Closing at the office names who brought the goods, as the support resolve does: only a captain carrier earns the office leg.
     // Once support holds the goods (this recovery's 'return', a takeover, or a legacy recovery) only 'support' can have brought
     // them in (Sol second recheck of PR #101, deferred to G-PG).

@@ -16,16 +16,17 @@ export async function opsAvailable(db: Persistence) {
   const tables = await db.one("SELECT to_regclass('support_cases') AS cases, to_regclass('schema_migrations') AS migrations");
   return !!(tables?.cases && tables.migrations && await db.one('SELECT version FROM schema_migrations WHERE version=18'));
 }
-// The public user projection deliberately does not expose staff roles. Read current authority on each action.
+// The public user projection deliberately does not expose staff roles. Read current authority on each action. A blocked account
+// has none, locked or not. A mutation passes `lock` inside its transaction, before it locks its target rows.
 export async function staffActor(db: Persistence, actor: Actor, lock = false): Promise<Actor> {
   if (lock && !db.inTransaction) throw new Error('Locking staff authority requires a transaction');
   const scoped = await opsAvailable(db);
-  if (!scoped && !lock) return actor;
+  const none = { ...actor, role: '', staff_role: null };
   // Freeze the role through the write while allowing audit foreign keys to reference this staff row.
   const row = await db.one(`SELECT role,status${scoped ? ',staff_role' : ''} FROM users WHERE id=?${lock && db.backend === 'postgres' ? ' FOR SHARE' : ''}`, actor.id);
-  return row && (!lock || row.status !== 'blocked')
+  return row && row.status !== 'blocked'
     ? { ...actor, role: row.role, status: row.status, staff_role: row.staff_role }
-    : { ...actor, role: '', staff_role: null };
+    : none;
 }
 export class Ops {
   private db: Persistence;
@@ -57,6 +58,7 @@ export class Ops {
   private async mutate(actor: Actor, caseId: number, body: Row, action: 'assign' | 'escalate' | 'resolve') {
     await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail, 'support', 'safety'); const purpose = this.purpose(body.purpose); caseId = this.id(caseId);
     return this.tx(async () => {
+      actor = await staffActor(this.db, actor, true); needStaff(actor, this.fail, 'support', 'safety');
       const row = await this.db.one('SELECT * FROM support_cases WHERE id=? FOR UPDATE', caseId) ?? this.fail(404, 'not_found');
       if (row.severity === 'safety' && !['safety','platform_admin'].includes(staffRoleOf(actor) ?? '')) this.fail(403, 'forbidden');
       if (staffRoleOf(actor) === 'safety' && row.severity !== 'safety') this.fail(403, 'forbidden');
@@ -77,7 +79,7 @@ export class Ops {
     return this.tx(async () => {
       // Lock the shared set first, in one order: target-first locks deadlock on mutual demotions.
       const admins = await this.db.all("SELECT id FROM users WHERE role='admin' AND COALESCE(staff_role,'platform_admin')='platform_admin' ORDER BY id FOR UPDATE");
-      actor = await staffActor(this.db, actor); needStaff(actor, this.fail);
+      actor = await staffActor(this.db, actor, true); needStaff(actor, this.fail);
       const target = await this.db.one('SELECT id,role,staff_role FROM users WHERE id=? FOR UPDATE', targetId) ?? this.fail(404, 'not_found');
       if (target.role !== 'admin') this.fail(400, 'invalid_target');
       if (staffRoleOf(target as Actor) === 'platform_admin' && body.staffRole !== null && body.staffRole !== 'platform_admin'
@@ -89,12 +91,12 @@ export class Ops {
     await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail, 'finance');
     if (privateAdminEnabled()) this.fail(409, 'second_approver_required');
     if (typeof body.subjectType !== 'string' || !body.subjectType.trim() || typeof body.subjectId !== 'string' || !body.subjectId.trim() || !Number.isSafeInteger(body.amountMinor) || body.amountMinor <= 0 || typeof body.reason !== 'string' || body.reason.trim().length < 3) this.fail(400, 'invalid_input');
-    return this.tx(async () => { const row = (await this.db.one("INSERT INTO financial_approvals(subject_type,subject_id,amount_minor,requested_by,status,reason,created_at) VALUES(?,?,?,?,'pending',?,?) RETURNING *", body.subjectType.trim(), body.subjectId.trim(), body.amountMinor, actor.id, body.reason.trim(), Date.now()))!; await this.audit(actor, 'request_approval', 'financial_approval', row.id, body.reason.trim()); return row; });
+    return this.tx(async () => { actor = await staffActor(this.db, actor, true); needStaff(actor, this.fail, 'finance'); const row = (await this.db.one("INSERT INTO financial_approvals(subject_type,subject_id,amount_minor,requested_by,status,reason,created_at) VALUES(?,?,?,?,'pending',?,?) RETURNING *", body.subjectType.trim(), body.subjectId.trim(), body.amountMinor, actor.id, body.reason.trim(), Date.now()))!; await this.audit(actor, 'request_approval', 'financial_approval', row.id, body.reason.trim()); return row; });
   }
   async decideApproval(actor: Actor, id: number, body: Row) {
     await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail, 'finance'); const purpose = this.purpose(body.purpose); id = this.id(id);
     if (!['approved','rejected'].includes(body.decision)) this.fail(400, 'invalid_input');
-    return this.tx(async () => { const row = await this.db.one('SELECT * FROM financial_approvals WHERE id=? FOR UPDATE', id) ?? this.fail(404, 'not_found'); if (row.requested_by === actor.id) this.fail(409, 'second_approver_required'); if (row.status !== 'pending') this.fail(409, 'approval_decided'); const updated = (await this.db.one('UPDATE financial_approvals SET status=?,decided_by=?,decided_at=? WHERE id=? RETURNING *', body.decision, actor.id, Date.now(), id))!; await this.audit(actor, 'decide_approval', 'financial_approval', id, purpose); return updated; });
+    return this.tx(async () => { actor = await staffActor(this.db, actor, true); needStaff(actor, this.fail, 'finance'); const row = await this.db.one('SELECT * FROM financial_approvals WHERE id=? FOR UPDATE', id) ?? this.fail(404, 'not_found'); if (row.requested_by === actor.id) this.fail(409, 'second_approver_required'); if (row.status !== 'pending') this.fail(409, 'approval_decided'); const updated = (await this.db.one('UPDATE financial_approvals SET status=?,decided_by=?,decided_at=? WHERE id=? RETURNING *', body.decision, actor.id, Date.now(), id))!; await this.audit(actor, 'decide_approval', 'financial_approval', id, purpose); return updated; });
   }
   async listStaffActions(actor: Actor) { await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail); return this.db.all('SELECT * FROM staff_actions ORDER BY id DESC LIMIT 200'); }
 }

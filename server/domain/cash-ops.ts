@@ -28,7 +28,7 @@ type Deps = {
   postCashJournal: (entryId: number) => Promise<void>;
   lockCashDriver: (driverId: number) => Promise<void>;
   settle: <T>(work: () => Promise<T>) => Promise<T>;
-  needCashFinance: (user: User) => Promise<void>;
+  needCashFinance: (user: User, lock?: boolean) => Promise<void>;
   uuid: RegExp;
   queuePush: (ids: number[], kind: 'cash', order: number, path?: string) => Promise<void>;
 };
@@ -44,7 +44,7 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
 
   route('POST', '/api/admin/cash/:id/resolve', async ({ user, params, body }) => deps.settle(async () => {
     deps.need(user, 'admin');
-    await deps.needCashFinance(user);
+    await deps.needCashFinance(user, true);
     if (!['confirm', 'dispute'].includes(body.decision)) deps.fail(400, 'invalid_input');
     const reason = deps.text(body.reason, 500);
     if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
@@ -77,7 +77,7 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
   });
   route('POST', '/api/admin/cash/:id/reverse', async ({ user, params, body }) => deps.settle(async () => {
     deps.need(user, 'admin');
-    await deps.needCashFinance(user);
+    await deps.needCashFinance(user, true);
     const reason = deps.text(body.reason, 500);
     if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
     if (typeof body.requestId !== 'string' || !deps.uuid.test(body.requestId)) deps.fail(400, 'invalid_request_id');

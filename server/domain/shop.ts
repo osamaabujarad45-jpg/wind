@@ -1319,8 +1319,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // The decision binds to the exception episode the operator saw (exceptionAt) and keeps their reason (Sol R2-M3); support or
   // dispatch duty decides it on duty-scoped PostgreSQL (Sol R2-H7, ADM-10).
   route('POST', '/api/admin/orders/:id/shop/lines/:line/remove', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await adminOrder(user, Number(params[0]));
-    needStaff(await staffActor(db, user as never), fail, 'support', 'dispatcher');
+    const { r, s } = await adminOrder(user, Number(params[0]), 'support', 'dispatcher');
     const lineId = Number(params[1]);
     const episode = Number.isSafeInteger(body.exceptionAt) ? body.exceptionAt as number : null;
     // A retry of a removal that already happened for this episode and line replays the current order.
@@ -1739,7 +1738,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('POST', '/api/admin/merchants/:id', async ({ user, params, body }) => inTx(async () => {
     need(user, 'admin'); await available();
-    needStaff(await staffActor(db, user as never), fail);
+    needStaff(await staffActor(db, user as never, true), fail);
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     if (await db.one("SELECT 1 FROM users WHERE id = ? AND phone LIKE 'deleted-%'", m.owner_user_id)) fail(404, 'not_found'); // nobody is left to run it
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
@@ -1763,7 +1762,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return { ...(await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true)), ...(await statement(Number(m.id))) };
   }));
   route('POST', '/api/admin/merchants/:id/photos/remove', async ({ user, params, body }) => inTx(async () => {
-    need(user, 'admin'); await available(); needStaff(await staffActor(db, user as never), fail);
+    need(user, 'admin'); await available(); needStaff(await staffActor(db, user as never, true), fail);
     const merchantId = Number(params[0]);
     const photo = photoInput(body.photo) ?? fail(400, 'invalid_photo');
     const [hash, extension] = photo.split('.');
@@ -1779,7 +1778,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // MER-07: a payout is a debit with a reference, never more than the shop is owed for cash Wind already holds.
   route('POST', '/api/admin/merchants/:id/payout', async ({ user, params, body }) => inTx(async () => {
     need(user, 'admin'); await available();
-    needStaff(await staffActor(db, user as never), fail, 'finance');
+    needStaff(await staffActor(db, user as never, true), fail, 'finance');
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     const amount = agorot(body.amountAgorot, 10_000_000);
     const reference = text(body.reference, 80);
@@ -1794,14 +1793,15 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await push([m.owner_user_id], 'cash', 0, '/merchant');
     return statement(Number(m.id));
   }));
-  const adminOrder = async (user: User, id: number) => {
+  const adminOrder = async (user: User, id: number, ...scopes: string[]) => {
     need(user, 'admin'); await available();
+    needStaff(await staffActor(db, user as never, true), fail, ...scopes); // authority before the order row, as every admin write
     const r = await db.one(`SELECT * FROM orders WHERE id = ? AND service = 'shop'${forUpdate}`, id) ?? fail(404, 'not_found');
     return { r, s: (await shopRow(r.id))! };
   };
   // DLV-23: an operator cancels only with one of the allowed reasons, at the allowed stage, with a note.
   route('POST', '/api/admin/orders/:id/shop/cancel', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await adminOrder(user, Number(params[0]));
+    const { r, s } = await adminOrder(user, Number(params[0]), 'support', 'dispatcher'); // every reason can post a captain's trip pay
     // Old servers reject this command because a generic cancellation requires an explicit reason.
     const handover = body.action === 'cancel_handover_exception';
     if (body.action !== undefined && (!handover || body.reason !== undefined)) fail(400, 'invalid_input');
@@ -1811,7 +1811,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (reason === 'handover_exception_unresolved' && !handover) fail(400, 'invalid_input');
     const note = text(body.note, 500);
     if (note.length < 5) fail(400, 'invalid_input');
-    needStaff(await staffActor(db, user as never), fail, 'support', 'dispatcher'); // every reason can post a captain's trip pay
     if (r.status === 'cancelled') return getOrder(r.id, user);
     if (s.merchant_state === 'handed_over' || !['requested', 'searching', 'assigned', 'at_pickup'].includes(r.status)) fail(409, 'use_hold'); // after collection it is a hold, never a cancel
     const state = s.merchant_state as MerchantState | null;
@@ -1830,8 +1829,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }));
   // DLV-22: support records who answers for a failed or disputed order once; credits and PAY-09 wait for it.
   route('POST', '/api/admin/orders/:id/shop/fault', async ({ user, params, body }) => inTx(async () => {
-    const { r } = await adminOrder(user, Number(params[0]));
-    needStaff(await staffActor(db, user as never), fail, 'support');
+    const { r } = await adminOrder(user, Number(params[0]), 'support');
     // The result is final, so it waits until the order has ended or is held: the states support's own screen offers it in.
     if (!['returned', 'cancelled', 'completed', 'on_hold'].includes(r.status)) fail(409, 'shop_state');
     const result = ['merchant', 'wind', 'none'].includes(body.result) ? body.result as ShopFault : fail(400, 'invalid_input');
@@ -1847,8 +1845,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }));
   // DLV-25: unsellable returned lines are credited to the shop from operating expenses when the fault is Wind's or nobody's.
   route('POST', '/api/admin/orders/:id/shop/unsellable', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await adminOrder(user, Number(params[0]));
-    needStaff(await staffActor(db, user as never), fail, 'finance');
+    const { r, s } = await adminOrder(user, Number(params[0]), 'finance');
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id) ?? fail(409, 'fault_required');
     if (!(r.status === 'returned' || (r.status === 'cancelled' && ['no_captain', 'operational'].includes(s.cancel_reason) && s.preparing_at != null))) fail(409, 'shop_state');
     const line = (await linesOf(r.id)).find(l => l.id === Number(body.lineId) && !l.removed) ?? fail(404, 'not_found');
@@ -1868,8 +1865,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }));
   // DLV-22: a refund of goods found wrong, missing or damaged, paid by whoever the fault result names.
   route('POST', '/api/admin/orders/:id/shop/refund', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await adminOrder(user, Number(params[0]));
-    needStaff(await staffActor(db, user as never), fail, 'finance');
+    const { r, s } = await adminOrder(user, Number(params[0]), 'finance');
     const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id) ?? fail(409, 'fault_required');
     if (r.status !== 'completed') fail(409, 'shop_state');
     // A refund is one business event per requestId, as a payout is: a retried request after a lost response pays once.
@@ -1904,8 +1900,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return getOrder(r.id, user);
   }));
   route('POST', '/api/admin/orders/:id/shop/reset-pickup', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await adminOrder(user, Number(params[0]));
-    needStaff(await staffActor(db, user as never), fail, 'support');
+    const { r, s } = await adminOrder(user, Number(params[0]), 'support');
     const reason = text(body.reason, 500);
     if (reason.length < 5) fail(400, 'invalid_input');
     if (r.status !== 'at_pickup' || s.merchant_state === 'handed_over') fail(409, 'shop_state'); // no code is being entered

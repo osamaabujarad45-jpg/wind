@@ -93,6 +93,7 @@ export class Ledger {
   async importLegacy(actor: Actor) {
     await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance');
     return this.tx(async () => {
+      needStaff(await staffActor(this.db, actor, true), this.fail, 'finance');
       const revenue = await this.ensureAccount('platform:revenue', 'platform_revenue', null);
       const promo = await this.ensureAccount('platform:promo_expense', 'promo_expense', null);
       let journals = 0;

@@ -47,7 +47,7 @@ export function registerOfficeRoutes(route: Register, deps: Deps) {
     if (action !== 'collected' && note.trim().length < 5) deps.fail(400, 'invalid_input');
     await deps.db.exec('BEGIN IMMEDIATE');
     try {
-      needStaff(await staffActor(deps.db, user), deps.fail, 'support');
+      needStaff(await staffActor(deps.db, user, true), deps.fail, 'support');
       const order = await deps.db.one(`SELECT id, customer_id, service, status FROM orders WHERE id = ?${deps.db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id); // one ending per order
       if (!order) deps.fail(404, 'not_found');
       if (order!.status !== 'returned' || !['parcel', 'freight', 'shop'].includes(String(order!.service))) deps.fail(409, 'office_unavailable');

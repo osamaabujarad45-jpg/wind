@@ -77,6 +77,15 @@ export function initializeSqliteAccountProfiles(db: DatabaseSync) {
     if (addRevision) db.exec('ALTER TABLE sessions ADD COLUMN mode_revision INTEGER NOT NULL DEFAULT 0 CHECK (mode_revision >= 0)');
     if (!db.prepare('PRAGMA table_info(push_subscriptions)').all().some(column => column.name === 'auth_session_hash'))
       db.exec('ALTER TABLE push_subscriptions ADD COLUMN auth_session_hash TEXT REFERENCES sessions(token_hash) ON DELETE CASCADE');
+    // PostgreSQL's composite foreign key (push_subscriptions_auth_session_fk): a browser is bound only to its own person's session.
+    db.exec(`CREATE TRIGGER IF NOT EXISTS push_subscriptions_session_owner_insert BEFORE INSERT ON push_subscriptions
+      WHEN NEW.auth_session_hash IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)
+      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END;
+      CREATE TRIGGER IF NOT EXISTS push_subscriptions_session_owner_update BEFORE UPDATE OF auth_session_hash, user_id ON push_subscriptions
+      WHEN NEW.auth_session_hash IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)
+      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END;`);
     db.exec(profileSchema());
     // The preceding SQLite release can still delete an account while this table is present.
     db.exec(`CREATE TRIGGER IF NOT EXISTS scrub_deleted_captain AFTER UPDATE OF phone ON users
