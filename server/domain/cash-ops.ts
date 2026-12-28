@@ -27,8 +27,9 @@ type Deps = {
   // T30: a resolution that confirms the handover settles it in the same envelope transaction.
   postCashJournal: (entryId: number) => Promise<void>;
   lockCashDriver: (driverId: number) => Promise<void>;
+  balance: (driverId: number) => Promise<{ owedCents: number; pendingCents: number }>;
   settle: <T>(work: () => Promise<T>) => Promise<T>;
-  needCashFinance: (user: User) => Promise<void>;
+  needCashFinance: (user: User, lock?: boolean) => Promise<void>;
   uuid: RegExp;
   queuePush: (ids: number[], kind: 'cash', order: number, path?: string) => Promise<void>;
 };
@@ -44,7 +45,7 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
 
   route('POST', '/api/admin/cash/:id/resolve', async ({ user, params, body }) => deps.settle(async () => {
     deps.need(user, 'admin');
-    await deps.needCashFinance(user);
+    await deps.needCashFinance(user, true);
     if (!['confirm', 'dispute'].includes(body.decision)) deps.fail(400, 'invalid_input');
     const reason = deps.text(body.reason, 500);
     if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
@@ -77,7 +78,7 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
   });
   route('POST', '/api/admin/cash/:id/reverse', async ({ user, params, body }) => deps.settle(async () => {
     deps.need(user, 'admin');
-    await deps.needCashFinance(user);
+    await deps.needCashFinance(user, true);
     const reason = deps.text(body.reason, 500);
     if (reason.length < 5 || holdsPhoneNumber(reason)) deps.fail(400, 'invalid_input');
     if (typeof body.requestId !== 'string' || !deps.uuid.test(body.requestId)) deps.fail(400, 'invalid_request_id');
@@ -89,6 +90,9 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
     if (saved) return Number(saved.id) === done && saved.recorded_by === user.id ? deps.cashEntry(saved) : deps.fail(409, 'idempotency_conflict');
     if (done !== null) deps.fail(409, 'cash_already_reversed');
     if (!(await deps.one("SELECT 1 FROM users WHERE id = ? AND role = 'driver' AND phone NOT LIKE 'deleted-%'", entry.driver_id))) deps.fail(404, 'not_found');
+    // Taking back a charge or a payout both lower what the captain owes, so neither may fall below a handover still waiting.
+    const { owedCents, pendingCents } = await deps.balance(entry.driver_id);
+    if (pendingCents > 0 && owedCents - pendingCents < Number(entry.amount_cents)) deps.fail(409, 'remittance_pending');
     const now = Date.now();
     const id = Number((await deps.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, request_id)
       VALUES (?, 'adjustment', ?, ?, 'confirmed', ?, ?, ?)`, entry.driver_id, -Number(entry.amount_cents), reason, user.id, now, body.requestId)).lastInsertRowid);

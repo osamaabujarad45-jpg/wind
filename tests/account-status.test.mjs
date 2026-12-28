@@ -12,7 +12,7 @@ process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 const dir = mkdtempSync(join(tmpdir(), 'wind-account-status-'));
 process.env.DB_PATH = join(dir, 'test.db');
 delete process.env.OSRM_URL;
-const { shutdown, server, promote, loginCheck } = await import('../server/main.ts');
+const { shutdown, server, promote, loginCheck, persistence } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const realFetch = globalThis.fetch;
@@ -54,7 +54,10 @@ try {
   // Block: sessions end; the correct password now says 'blocked' and issues no session.
   await call(`/admin/users/${customer.user.id}`, { token: admin.token, body: { status: 'blocked' } });
   await call('/me', { token: customer.token, expect: 401 });
+  const known = async () => (await persistence.one("SELECT COUNT(*) n FROM request_limits WHERE key LIKE 'login-known:%'")).n;
+  const beforeBlocked = await known();
   const refused = await login('0599810003', 'secret1', 403);
+  assert.equal(await known(), beforeBlocked, 'a blocked login cannot establish a remembered address');
   assert.equal(refused.error, 'blocked');
   assert.equal(refused.token, undefined, 'a blocked login issues no session');
 

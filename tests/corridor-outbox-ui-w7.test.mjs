@@ -12,13 +12,14 @@ import { selectVisibleCorridors } from '../src/roads-utils.ts';
 // 1. Corridor selection ranks closed > delayed > slow > open and honors city filters + expansion.
 const board = buildCorridorBoard([
   { id: 1, name: 'Qalandiya', cities: ['ramallah', 'jerusalem'], status: 'closed', reportedAt: 1000, agreeing: 3 },
-  { id: 2, name: 'Huwwara', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
-  { id: 3, name: 'Zaatra', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 2, name: 'Huwwara', cities: ['nablus', 'ramallah'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 3, name: 'Zaatra', cities: ['nablus', 'ramallah'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 4, name: 'Anabta', cities: ['nablus', 'tulkarm'], status: 'slow', reportedAt: 1000, agreeing: 2 },
 ]);
 
 const allCompact = selectVisibleCorridors(board, 'all', false);
 assert.ok(allCompact.visible.length >= 4, 'shows disrupted corridors in compact view');
-assert.equal(allCompact.visible[0].state, 'closed', 'closed corridors sort first');
+assert.deepEqual(allCompact.visible.slice(0, 4).map(c => c.state), ['closed', 'delayed', 'slow', 'open'], 'closed, then delayed, then slow, then the rest');
 assert.ok(allCompact.visible.every((item, idx) => idx === 0 || item.state !== 'closed' || allCompact.visible[idx - 1].state === 'closed'));
 
 const nablusOnly = selectVisibleCorridors(board, 'nablus', false);

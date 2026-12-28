@@ -80,7 +80,7 @@ try {
   assert.equal(liveWatcherCount(cancelledOrder.id), 0);
 
   // 3. Opt-in state= wakes immediately on cancel and never holds after order finishes
-  const cancelHeld = call(`/orders/${cancelledOrder.id}/live?since=9999999999999&state=${encodeURIComponent(orderLiveStateTag(snapshot1))}`, { token: customer.token });
+  const cancelHeld = call(`/orders/${cancelledOrder.id}/live?since=9999999999999&stateV=2&state=${encodeURIComponent(orderLiveStateTag(snapshot1))}`, { token: customer.token });
   await waitFor(() => liveWatcherCount(cancelledOrder.id) === 1);
   await call(`/orders/${cancelledOrder.id}/cancel`, { token: customer.token, body: { reason: 'mistake' } });
   const cancelRes = await cancelHeld;
@@ -88,7 +88,7 @@ try {
   assert.equal(cancelRes.driverChanged, undefined);
   assert.equal(liveWatcherCount(cancelledOrder.id), 0);
   const finishedSnap = await call(`/orders/${cancelledOrder.id}?liveProtocol=1`, { token: customer.token });
-  const finishedLive = await call(`/orders/${cancelledOrder.id}/live?since=0&state=${encodeURIComponent(orderLiveStateTag(finishedSnap))}`, { token: customer.token });
+  const finishedLive = await call(`/orders/${cancelledOrder.id}/live?since=0&stateV=2&state=${encodeURIComponent(orderLiveStateTag(finishedSnap))}`, { token: customer.token });
   assert.equal(finishedLive.orderChanged, undefined);
   assert.equal(liveWatcherCount(cancelledOrder.id), 0);
 
@@ -102,7 +102,7 @@ try {
   const ride = await call('/orders', { token: customer.token, body: { ...rideInput, quotedPrice: priceRes.price } });
   const rideSnap0 = await call(`/orders/${ride.id}?liveProtocol=1`, { token: customer.token });
 
-  const offerHeld = call(`/orders/${ride.id}/live?since=0&state=${encodeURIComponent(orderLiveStateTag(rideSnap0))}`, { token: customer.token });
+  const offerHeld = call(`/orders/${ride.id}/live?since=0&stateV=2&state=${encodeURIComponent(orderLiveStateTag(rideSnap0))}`, { token: customer.token });
   await waitFor(() => liveWatcherCount(ride.id) === 1);
   await call(`/jobs/${ride.id}/offer`, { token: driver.token, body: { price: priceRes.price } });
   const offerRes = await offerHeld;
@@ -111,7 +111,7 @@ try {
   // Offer edit also wakes authenticated order watcher immediately (without mutating public updatedAt)
   const rideSnapOffer = await call(`/orders/${ride.id}?liveProtocol=1`, { token: customer.token });
   assert.equal(rideSnapOffer.offers?.length, 1);
-  const offerEditHeld = call(`/orders/${ride.id}/live?since=0&state=${encodeURIComponent(orderLiveStateTag(rideSnapOffer))}`, { token: customer.token });
+  const offerEditHeld = call(`/orders/${ride.id}/live?since=0&stateV=2&state=${encodeURIComponent(orderLiveStateTag(rideSnapOffer))}`, { token: customer.token });
   await waitFor(() => liveWatcherCount(ride.id) === 1);
   const lowerPrice = Math.max(1, priceRes.price - 2);
   await call(`/jobs/${ride.id}/offer`, { token: driver.token, body: { price: lowerPrice } });
@@ -120,7 +120,7 @@ try {
 
   // Customer accepts offer -> assigned; verify guest /track/:token/live wakes on status advance and share revoke
   const rideSnapOffer2 = await call(`/orders/${ride.id}?liveProtocol=1`, { token: customer.token });
-  const acceptHeld = call(`/orders/${ride.id}/live?since=0&state=${encodeURIComponent(orderLiveStateTag(rideSnapOffer2))}`, { token: customer.token });
+  const acceptHeld = call(`/orders/${ride.id}/live?since=0&stateV=2&state=${encodeURIComponent(orderLiveStateTag(rideSnapOffer2))}`, { token: customer.token });
   await waitFor(() => liveWatcherCount(ride.id) === 1);
   await call(`/orders/${ride.id}/offers/${driver.user.id}/accept`, { token: customer.token, body: { expectedPrice: lowerPrice } });
   const acceptRes = await acceptHeld;
@@ -137,7 +137,7 @@ try {
   // Status advance (at_pickup) wakes BOTH authenticated /orders/:id/live AND public /track/:token/live immediately
   const rideSnapAssigned = await call(`/orders/${ride.id}?liveProtocol=1`, { token: customer.token });
   const orderAdvanceHeld = call(
-    `/orders/${ride.id}/live?driver=${rideSnapAssigned.driverId}&assignment=${rideSnapAssigned.assignmentEpoch}&since=0&state=${encodeURIComponent(orderLiveStateTag(rideSnapAssigned))}`,
+    `/orders/${ride.id}/live?driver=${rideSnapAssigned.driverId}&assignment=${rideSnapAssigned.assignmentEpoch}&since=0&stateV=2&state=${encodeURIComponent(orderLiveStateTag(rideSnapAssigned))}`,
     { token: customer.token },
   );
   const trackAdvanceHeld = call(
@@ -251,7 +251,7 @@ try {
     const cleanupFocus = focusCb();
     effects.forEach(e => e.fn());
     assert.equal(requests.length, 1);
-    assert.match(requests[0].url, /since=0&state=tag-1(?:&|$)/);
+    assert.match(requests[0].url, /since=0&stateV=2&state=tag-1(?:&|$)/);
 
     // Server returns fresh fix AND orderChanged: must record fix, bump orderChangeSeq, and schedule 2000ms pause (NOT 0ms tight loop)
     requests[0].resolve({ driverLocation: { latitude: 31.9, longitude: 35.2, updatedAt: 500 }, orderChanged: true });
@@ -266,7 +266,7 @@ try {
     effects.forEach(e => e.fn());
     assert.equal(timers.at(-1)?.cleared, true);
     assert.equal(requests.length, 2);
-    assert.match(requests[1].url, /since=500&state=tag-2(?:&|$)/);
+    assert.match(requests[1].url, /since=500&stateV=2&state=tag-2(?:&|$)/);
 
     // Server explicitly returns driverLocation: null (fix expired/cleared) -> value becomes null (does not keep stale fix)
     requests[1].resolve({ driverLocation: null, orderChanged: false });

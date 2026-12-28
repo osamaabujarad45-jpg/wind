@@ -49,6 +49,7 @@ async function mount(options = {}) {
       Accuracy: { High: 4 }, useForegroundPermissions: () => [null, getPermission, getPermission],
       hasServicesEnabledAsync: async () => h.services, enableNetworkProviderAsync: async () => {},
       getBackgroundPermissionsAsync: osPrompt, requestBackgroundPermissionsAsync: osPrompt, getProviderStatusAsync: osPrompt,
+      getCurrentPositionAsync: opts => h.getCurrentPositionAsync ? h.getCurrentPositionAsync(opts) : Promise.resolve(fix),
       watchPositionAsync(opts, onFix, onError) {
         const watcher = { opts, onFix, onError, removed: 0 };
         h.watchers.push(watcher);
@@ -69,11 +70,11 @@ async function mount(options = {}) {
     './location-delivery': { MIN_GAP: 1000, clockProblem: () => undefined, fixAge: () => 0, locationCadence: () => 5000, movingHeading: () => null },
     './api-clock': { serverNow: () => Date.now() },
     './driver-location-diagnostics': { driverLocationDiagnostics: () => ({}), sameDiagnostics: () => true },
-    './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },
+    './driver-presence-runtime': { deliverPresenceFix: async () => { h.presenceDelivered = (h.presenceDelivered ?? 0) + 1; }, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: cb => { if (h.initialPresence) cb(h.initialPresence); return () => {}; }, subscribePresenceError: () => () => {}, suspendPresence() {} },
     './background-permission': { requestBackgroundTracking: async () => { h.osPrompts++; return 'granted'; } },
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
-    './location-permission-timeout': { boundedPermission: fn => fn() },
+    './location-permission-timeout': { boundedPermission: (fn, ms) => h.boundedPermission ? h.boundedPermission(fn, ms) : fn() },
     './keep-screen-on': { keepScreenOn: () => { h.screenHeld = (h.screenHeld ?? 0) + 1; return () => { h.screenHeld--; }; } },
   };
   const sandbox = {
@@ -230,4 +231,35 @@ test('a build with background location opens no foreground watcher', async () =>
   const h = await mount({ background: true });
   assert.deepEqual(h.starts, [[9, 1]]);
   assert.equal(h.watchers.length, 0);
+});
+
+test('CL-05: presence fallback getCurrentPositionAsync is bounded at 10s so a hanging GPS never locks refreshing forever', async () => {
+  const timeouts = [];
+  let calls = 0;
+  let resolveSecond;
+  const h = await mount({
+    orders: [],
+    initialPresence: 'online',
+    boundedPermission: (fn, ms) => {
+      timeouts.push(ms);
+      const run = fn();
+      if (calls === 1) return Promise.resolve(null); // simulates 10s timeout returning null
+      return run;
+    },
+    getCurrentPositionAsync: () => {
+      calls++;
+      if (calls === 1) return new Promise(() => {}); // hangs indoors indefinitely
+      return new Promise(resolve => { resolveSecond = () => resolve(fix); });
+    },
+  });
+  await h.tick(15_000);
+  assert.equal(calls, 1, 'first 15s tick calls getCurrentPositionAsync');
+  assert.deepEqual(timeouts, [10_000], 'boundedPermission is invoked with 10_000 ms');
+  assert.equal(h.presenceDelivered ?? 0, 0, 'timeout null result does not call publish');
+  await h.tick(15_000);
+  assert.equal(calls, 2, 'refreshing resets after timeout so subsequent ticks retry GPS');
+  resolveSecond();
+  await h.settle();
+  assert.equal(h.presenceDelivered, 1, 'subsequent successful fix is delivered');
+  h.unmount();
 });

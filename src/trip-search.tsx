@@ -36,7 +36,8 @@ export function formatSearchDistance(from: Point | null, to: Point | null | unde
   if (!from || !to) return '';
   if (!Number.isFinite(from.latitude) || !Number.isFinite(from.longitude) || !Number.isFinite(to.latitude) || !Number.isFinite(to.longitude)) return '';
   const km = crowKm(from, to);
-  if (!Number.isFinite(km) || km < 0) return '';
+  // Below half a tenth of a kilometre the displayed (and spoken) distance would be 0.0.
+  if (!Number.isFinite(km) || km < 0.05) return '';
   const shown = km < 10 ? km.toFixed(1) : String(Math.round(km));
   return `${shown}\u00a0${unit}`;
 }

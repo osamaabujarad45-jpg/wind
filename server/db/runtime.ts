@@ -1,3 +1,4 @@
+import type { ClientBase } from 'pg';
 import type { DatabaseSync } from 'node:sqlite';
 import { Persistence } from './persistence.ts';
 
@@ -20,6 +21,15 @@ export function resolveDbMode(env: NodeJS.ProcessEnv = process.env): DbMode {
     return raw;
   }
   return hasPgUrl ? 'postgres' : 'sqlite';
+}
+
+// Test bootstrap registers its guard before importing main. Never import drill code into the server.
+type TestPoolGuard = { connectionString: string; schema: string; onConnect: (client: ClientBase) => Promise<void> };
+let testGuard: TestPoolGuard | undefined;
+export function registerPostgresTestGuard(guard: TestPoolGuard) {
+  if (process.env.NODE_ENV !== 'test' || process.env.WIND_POSTGRES_TEST_ONLY !== '1' || testGuard)
+    throw new Error('PostgreSQL test guard requires a fresh isolated test process');
+  testGuard = guard;
 }
 
 /** PostgreSQL is an isolated test target until WP03 schema/import acceptance. Never auto-fail over writes. */
@@ -46,5 +56,9 @@ export function runtimePersistence(sqlite?: DatabaseSync, env: NodeJS.ProcessEnv
   if (!['127.0.0.1', 'localhost', '::1'].includes(url.hostname)) throw new Error('WP02 PostgreSQL API tests require loopback');
   const schema = env.WIND_POSTGRES_TEST_SCHEMA;
   if (!schema || !/^wp0[0-9]_[a-z0-9_]{1,48}$/.test(schema)) throw new Error('Invalid isolated PostgreSQL test schema');
-  return new Persistence({ connectionString, pool: schema ? { options: `-c search_path=${schema},public` } : undefined });
+  if (env.WIND_POSTGRES_TEST_GUARD && !testGuard) throw new Error('Missing PostgreSQL fixture guard');
+  if (testGuard && (testGuard.schema !== schema || testGuard.connectionString !== connectionString))
+    throw new Error('PostgreSQL test guard is bound to another fixture');
+  const pool = { options: `-c search_path=${schema},public`, ...(testGuard && { onConnect: testGuard.onConnect }) };
+  return new Persistence({ connectionString, pool });
 }

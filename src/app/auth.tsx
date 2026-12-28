@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, TextInput, useWindowDimensions, View } from 'react-native';
+import { useTextScale } from '../use-text-scale';
 import { router, useIsFocused } from 'expo-router';
 import { api, errorCode, privacyUrl, SUPPORT_URL, TERMS_URL } from '../api';
 import { isValidPhone, normalizeEmail, normalizePhone, vehicles, type Vehicle } from '../model';
@@ -26,7 +27,7 @@ export default function Auth() {
   const { palette } = useTheme();
   const { signIn, language, setLanguage } = useSession();
   const { c, err, rtl, openLink } = useCopy();
-  const { height, width, fontScale } = useWindowDimensions();
+  const { height, width } = useWindowDimensions(), fontScale = useTextScale();
   const focused = useIsFocused();
   const compact = height < 700 || fontScale > 1.4;
   const once = useOnce();

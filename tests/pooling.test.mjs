@@ -79,8 +79,8 @@ try {
   const J = { city: 'jenin', point: { latitude: 32.4612, longitude: 35.3005 } };
 
   // A shared quote is per seat and cheaper than the private one; freight cannot be shared.
-  const privateQuote = await call('/price', { token: lina.token, body: { ...ride(T, R), shared: false, option: '2' } });
-  const sharedQuote = await call('/price', { token: lina.token, body: { ...ride(T, R), option: '2' } });
+  const privateQuote = await call('/price', { token: lina.token, body: { ...ride(T, N), shared: false, option: '2' } });
+  const sharedQuote = await call('/price', { token: lina.token, body: { ...ride(T, N), option: '2' } });
   assert.equal(sharedQuote.shared, true);
   assert.ok(Array.isArray(privateQuote.parts) && privateQuote.parts.reduce((sum, p) => sum + p.amount, 0) === privateQuote.price, 'private ride /price returns server-issued breakdown parts summing to price');
   assert.ok(Array.isArray(sharedQuote.parts) && sharedQuote.parts.reduce((sum, p) => sum + p.amount, 0) === sharedQuote.price, 'shared ride /price returns server-issued breakdown parts summing to price');
@@ -90,15 +90,21 @@ try {
   assert.equal((await call('/price', { token: lina.token, body: { ...ride(T, R), service: 'parcel', option: 'small' }, expect: 409 })).error, 'pooling_unavailable', 'only a ride is shared');
 
   const book = (who, body) => call('/orders', { token: who.token, body: { ...body, contact: who.user.phone } });
+  for (const path of ['/price', '/orders']) {
+    for (const stop of [R, A]) {
+      const body = ride(T, stop, { contact: lina.user.phone, ...(path === '/orders' && { pricing: undefined }) });
+      assert.equal((await call(path, { token: lina.token, body, expect: 409 })).error, 'pooling_unavailable');
+    }
+  }
   const tooMany = { ...ride(T, R), shared: false, option: '5', contact: sara.user.phone };
   for (const path of ['/price', '/orders']) {
     assert.equal((await call(path, { token: sara.token, body: tooMany, expect: 400 })).error, 'invalid_option');
   }
-  const first = await book(lina, ride(T, R, { option: '2' }));
+  const first = await book(lina, ride(T, N, { option: '2' }));
   assert.equal(first.shared, true); assert.equal(first.option, '2');
   assert.match(first.handoverCode, /^\d{4}$/, 'a ride carries the trip code for its rider');
   const second = await book(omar, ride(A, N));
-  const third = await book(huda, ride(T, R, { option: '2' }));
+  const third = await book(huda, ride(T, N, { option: '2' }));
   const lone = await book(sara, { ...ride(T, R), shared: false, option: '4' });
 
   assert.ok(!(await call('/jobs', { token: moto.token })).some(job => job.id === lone.id), 'oversized rides stay off the motorcycle board');
@@ -128,7 +134,7 @@ try {
   // Along the way: heading to Ramallah from Tulkarm shows the Anabta → Nablus rider; a Nablus → Tulkarm job is backwards.
   const back = await call('/orders', { token: (await customer('0599300006', 'Back')).token, body: { ...ride(N, T), contact: '0599300006' } });
   const corridorCustomer = await customer('0599300007', 'Corridor');
-  const offRoute = await book(corridorCustomer, ride(J, R));
+  const offRoute = await book(corridorCustomer, ride(J, R, { shared: false }));
   const onRouteParcel = await book(corridorCustomer, { service: 'parcel', pickupCity: 'nablus', dropoffCity: 'ramallah', option: 'small', shared: false,
     pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic door', detail: 'Box' });
   await call('/driver/heading', { token: ahmad.token, body: { city: 'ramallah' } });
@@ -162,6 +168,8 @@ try {
   let job1 = await call(`/jobs/${first.id}/accept`, { token: ahmad.token, body: {} });
   assert.equal(job1.status, 'assigned');
   // Moving a shared rider's drop-off keeps the seat price: the change is quoted as the order was booked, not as the whole car.
+  assert.equal((await call(`/orders/${first.id}/destination/quote`, { token: lina.token, expect: 409,
+    body: { city: 'ramallah', note: 'Off the shared corridor' } })).error, 'pooling_unavailable');
   const seatChange = await call(`/orders/${first.id}/destination/quote`, { token: lina.token, body: { city: 'nablus', note: 'Synthetic new stop', point: nablus } });
   const seatQuote = await call('/price', { token: lina.token, body: ride(T, N, { option: '2' }) });
   const carQuote = await call('/price', { token: lina.token, body: { ...ride(T, N, { option: '2' }), shared: false } });

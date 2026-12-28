@@ -17,7 +17,7 @@ type Deps = {
   fail: Fail;
   text: (value: unknown, max: number, required?: boolean) => string;
   /** Admin role and the support (or platform admin) staff scope. */
-  needSupport: (user: User) => Promise<void>;
+  needSupport: (user: User, lock?: boolean) => Promise<void>;
   /** Rate limit by key: throws 429 when exceeded. */
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   limitKey: (userId: number) => string;
@@ -238,6 +238,7 @@ export function registerSupportRoutes(route: Register, deps: Deps) {
       // The thread row first, as a send does: its lock orders a reply and a racing message, so the waiting flag always matches
       // the author of the last message.
       await deps.tx(async () => {
+        await deps.needSupport(user, true);
         // The account is gone (deletion closed the conversation and blanked their words): nobody would read the answer.
         if (!await deps.holdPerson(t.user_id as number)) fail(409, 'person_deleted');
         await run("UPDATE support_threads SET last_from = 'staff', waiting_since = NULL, updated_at = ?, status = 'open', closed_at = NULL, closed_by = NULL WHERE id = ?", now, t.id);
@@ -261,6 +262,7 @@ export function registerSupportRoutes(route: Register, deps: Deps) {
     const seen = Number(body.seen);
     if (body.seen == null || !Number.isSafeInteger(seen) || seen < 0) fail(400, 'invalid_input');
     await deps.tx(async () => {
+      await deps.needSupport(user, true);
       const closed = await run("UPDATE support_threads SET status = 'closed', closed_at = ?, closed_by = ? WHERE id = ? AND status = 'open'", Date.now(), user.id, t.id);
       if (closed.changes && await one('SELECT id FROM support_messages WHERE thread_id = ? AND from_staff = 0 AND id > ? LIMIT 1', t.id, seen))
         fail(409, 'new_message'); // rolls the close back
@@ -274,6 +276,7 @@ export function registerSupportRoutes(route: Register, deps: Deps) {
     if (await one("SELECT id FROM support_threads WHERE user_id = ? AND status = 'open' AND id <> ?", t.user_id, t.id)) fail(409, 'already_open');
     try {
       await deps.tx(async () => {
+        await deps.needSupport(user, true);
         if (!await deps.holdPerson(t.user_id as number)) fail(409, 'person_deleted');
         await run("UPDATE support_threads SET status = 'open', closed_at = NULL, closed_by = NULL WHERE id = ?", t.id);
       });
@@ -287,7 +290,10 @@ export function registerSupportRoutes(route: Register, deps: Deps) {
     const tags = body.tags;
     if (!Array.isArray(tags) || tags.length > SUPPORT_TAGS.length || !tags.every(tag => (SUPPORT_TAGS as readonly string[]).includes(tag))) fail(400, 'invalid_input');
     const unique = SUPPORT_TAGS.filter(tag => (tags as string[]).includes(tag)); // stable order, no duplicates
-    await run('UPDATE support_threads SET tags = ? WHERE id = ?', unique.join(','), t.id);
+    await deps.tx(async () => {
+      await deps.needSupport(user, true);
+      await run('UPDATE support_threads SET tags = ? WHERE id = ?', unique.join(','), t.id);
+    });
     return reread(user, t.id as number);
   });
 

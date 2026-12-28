@@ -1,215 +1,289 @@
-#!/bin/sh
-# Wind's test gates on the owner's Docker test device (owner rule, 19 Nov 2026: every test runs here).
-#
-# From Git Bash on Windows (Docker runs inside WSL):
-#   MSYS_NO_PATHCONV=1 wsl.exe -e sh /mnt/c/<checkout>/scripts/test-device.sh [--serial] [suite ...]
-# From WSL or Linux:
-#   sh scripts/test-device.sh [--serial] [suite ...]
-#
-# Suites: typecheck lint unit persistence export parity (default: typecheck lint unit persistence export)
-#   persistence  the full PostgreSQL suite (the repo requires PostgreSQL 18) on a run-owned PostgreSQL 18 sidecar
-#   parity       twelve PostgreSQL suites on the owner's PostGIS 16 device (sandbox-pg-host, the production major)
-#   export       the production web export with the deploy build arguments
-# The container gets one archive, never a mount of the checkout: a clean checkout is archived from git objects (HEAD);
-# uncommitted work sends tracked and unignored regular files only, without .env, .npmrc or keys. Nothing in the
-# checkout is written except logs. Run on the owner's cloud sandbox by default; this WSL runner is the fallback.
-# Logs: <checkout>/.expo/test-device/<UTC time>-<pid>/ (env.txt with the revision, summary.txt). Exit 0 only when every
-# requested suite ran and passed. Gate evidence comes from a clean worktree: env.txt shows "+0 uncommitted".
-#
-# Speed: node_modules is installed once per (package-lock.json, image) into the volume wind-test-cache and hard-linked into
-# each run (3.7 s, against 26 s for a copy); a package file whose content or mode changed (change time) is detected after
-# the run, which then fails and drops the entry. An entry left in use by a killed run stops setup until it is cleared by
-# hand (the message says how). typecheck+lint+export, then unit+persistence+parity, run side by side (--serial: one at a
-# time). Runs are serialized by a host lock, and cache access by a lock inside the shared cache volume. A runner in another
-# WSL namespace on the same Docker daemon does not wait for the sidecars: it stops at setup while another run holds them.
-# This runner is the emergency fallback; the cloud sandbox is the test device.
-set -u
-REPO=$(cd "$(dirname "$0")/.." && pwd)
-SERIAL=0
-if [ "${1:-}" = "--serial" ]; then SERIAL=1; shift; fi
-SUITES=${*:-typecheck lint unit persistence export}
-for s in $SUITES; do case $s in typecheck|lint|unit|persistence|export|parity) ;; *) echo "unknown suite: $s (typecheck lint unit persistence export parity)" >&2; exit 2 ;; esac; done
-
-# One run at a time on this device: the PostgreSQL 18 sidecars and the dependency cache are shared resources.
-exec 9>/tmp/wind-test-device.lock
-flock -w 3600 9 || { echo "setup failed: the device stayed busy for an hour" >&2; exit 2; }
-LOGS="$REPO/.expo/test-device/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-mkdir -p "$REPO/.expo/test-device" && mkdir "$LOGS" || { echo "setup failed: cannot create the log folder $LOGS" >&2; exit 2; } # fresh per invocation
-SUMMARY="$LOGS/summary.txt"
-fail_setup() { echo "setup failed: $1" | tee -a "$SUMMARY" >&2; exit 2; }
-
-# Everything this invocation creates, and only that, is removed on exit.
-LAUNCHED=""
-SRC=$(mktemp -d /tmp/wind-test-src.XXXXXX) || fail_setup "source staging"
-case "$SRC" in /tmp/wind-test-src.??????) ;; *) fail_setup "unexpected staging dir" ;; esac
-cleanup() { [ -n "$LAUNCHED" ] && docker rm -f $LAUNCHED >/dev/null 2>&1; rm -rf "$SRC"; }
-trap cleanup EXIT
-trap 'exit 130' INT TERM # an interrupted run still cleans up through the EXIT trap
-
-# The image: the owner's sandbox-node:local plus Node 24.12 (CI/production runtime) and PostgreSQL 16/18 clients. Tagged by
-# the Dockerfile and the base image's id, so editing either builds a new image. Built from the Dockerfile alone (no context).
-BASE=$(docker image inspect sandbox-node:local --format '{{.Id}}') || fail_setup "the owner's sandbox-node:local image is missing"
-IMAGE="sandbox-node24:$({ cat "$REPO/infra/test-device/Dockerfile"; echo "$BASE"; } | sha256sum | cut -c1-12)"
-if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker build -q -t "$IMAGE" -t sandbox-node24:local - < "$REPO/infra/test-device/Dockerfile" >/dev/null || fail_setup "image build"
-fi
-IMAGE_ID=$(docker image inspect "$IMAGE" --format '{{.Id}}' | cut -c8-19) || fail_setup "image id"
-
-# The source. WSL's git cannot read a worktree whose .git points at a Windows path; Windows git (interop) can: pick once.
-if git -C "$REPO" rev-parse HEAD >/dev/null 2>&1; then g() { git -C "$REPO" "$@"; }; else g() { git.exe -C "$(wslpath -w "$REPO")" "$@"; }; fi
-COMMIT=$(g rev-parse HEAD 2>/dev/null) || COMMIT=""
-REV=${COMMIT:+$(echo "$COMMIT" | cut -c1-8)}; REV=${REV:-unknown}
-g status --porcelain > "$SRC/status" 2>/dev/null || fail_setup "git status failed: cannot tell whether the checkout is clean"
-DIRTY=$(wc -l < "$SRC/status" | tr -d ' ')
-# A tracked file that an ignore rule names (a key or .env committed by mistake) never reaches the container (Haiku r7 L-2).
-g ls-files -c -i --exclude-standard > "$SRC/ignored" 2>/dev/null || fail_setup "git ls-files failed"
-[ -s "$SRC/ignored" ] && fail_setup "tracked files match ignore rules (untrack them first): $(head -3 "$SRC/ignored" | tr '\n' ' ')"
-# Credential-looking names, on both routes (Sol R10-L2): a clean archive refuses a tracked one, a dirty run skips one.
-# .env.example is the reviewed template and passes.
-# Matched on the lowercased path (Windows names are case-insensitive): every .env* name except the template.
-SECRET='*/.env*|*/.npmrc|*/.netrc|*/.git-credentials|*.pem|*.key|*.p8|*.p12|*.jks|*.keystore|*.mobileprovision|*/id_rsa*|*/id_ed25519*|*/credentials*|*/service-account*|*/secrets*'
-if [ -n "$COMMIT" ] && [ "$DIRTY" = 0 ]; then
-  # Gate evidence: exactly the committed tree, from git objects. No working-tree file can reach the container (Sol R9-M1).
-  # The names come from the pinned commit's own tree, and HEAD must still be that commit (Sol R11-M2).
-  g ls-tree -r -z --name-only "$COMMIT" > "$SRC/all" || fail_setup "list $COMMIT"
-  [ "$(g rev-parse HEAD 2>/dev/null)" = "$COMMIT" ] || fail_setup "HEAD moved while the run was starting; run it again"
-  (xargs -0 -r sh -c 'for f; do l=$(printf "%s" "/$f" | tr "[:upper:]" "[:lower:]"); case "$l" in */.env.example) ;; '"$SECRET"') echo "$f"; exit 1 ;; esac; done; :' sh < "$SRC/all") > "$SRC/secret" \
-    || fail_setup "a tracked file looks like a credential: $(cat "$SRC/secret"); untrack it or rename it"
-  g archive --format=tar "$COMMIT" > "$SRC/src.tar" || fail_setup "archive $COMMIT"
-else
-  # A developer run of uncommitted work: tracked and unignored regular files and symlinks only, never a directory's
-  # contents (a tracked path replaced by a directory, a symlinked parent), and never credential-looking files.
-  g ls-files -z --cached --others --exclude-standard > "$SRC/all" || fail_setup "list source files"
-  REAL=$(cd "$REPO" && pwd -P)
-  (cd "$REPO" && xargs -0 -r sh -c '
-    for f; do
-      l=$(printf "%s" "/$f" | tr "[:upper:]" "[:lower:]"); case "$l" in */.env.example) ;; '"$SECRET"') continue ;; esac
-      [ -e "$f" ] || [ -L "$f" ] || continue
-      if [ -d "$f" ] && [ ! -L "$f" ]; then echo "tracked path is now a directory: $f" >&2; exit 1; fi
-      d=$(dirname "$f"); [ "$(cd "$d" && pwd -P)" = "$0/$d" ] || [ "$d" = . ] || { echo "parent is a symlink: $f" >&2; exit 1; }
-      printf "%s\0" "$f"
-    done' "$REAL" < "$SRC/all" > "$SRC/files") || fail_setup "list source files"
-  tar -C "$REPO" --null --no-recursion -T "$SRC/files" -cf "$SRC/src.tar" || fail_setup "archive source"
-fi
-EVIDENCE=no; [ -n "$COMMIT" ] && [ "$DIRTY" = 0 ] && EVIDENCE=yes
-echo "checkout $REV (+$DIRTY uncommitted) | gate evidence: $EVIDENCE (only a clean, known revision counts) | image $IMAGE | suites: $SUITES" > "$LOGS/env.txt"
-
-# PostgreSQL. PG16 is the owner's long-lived device (parity). PostgreSQL 18 sidecars belong to this invocation: one for
-# persistence (55475), one for unit (55476), as both suites need the database fastship_test and lock each other out on one
-# server. Fresh tmpfs, 1 GB shared memory (the 64 MB default makes pg_dump fail). 55474 stays free for ad-hoc checks.
-# A container already holding one of these names is never touched (Sol R9-M2): setup stops and says how to clear it.
-ready() { # container port: TCP readiness, as the tests connect (the image's init server listens on the socket only)
-  i=0; until docker exec "$1" pg_isready -h 127.0.0.1 -p "$2" -q 2>/dev/null; do i=$((i+1)); [ $i -gt 300 ] && return 1; sleep 1; done; }
-pg18() { # name port
-  docker ps -aq --filter "name=^$1$" | grep -q . && fail_setup "a container named $1 already exists: another run on this device is using it, or one was interrupted. Wait for an active run; remove it (docker rm -f $1) only when no run is active"
-  id=$(docker run -d --name "$1" --label wind.test-device=1 --network host --shm-size=1g --tmpfs /var/lib/postgresql:rw,size=4g \
-    -e POSTGRES_USER=fastship_test -e POSTGRES_PASSWORD=fastship_test -e POSTGRES_DB=fastship_test -e PGPORT="$2" \
-    postgis/postgis:18-3.6 -c max_connections=300 -c fsync=off) || fail_setup "start $1"
-  LAUNCHED="$LAUNCHED $id"; }
-case " $SUITES " in *" parity "*)
-  docker ps --format '{{.Names}}' | grep -qx sandbox-pg-host || docker start sandbox-pg-host >/dev/null || fail_setup "start sandbox-pg-host"
-  ready sandbox-pg-host 55473 || fail_setup "sandbox-pg-host not ready over TCP after 300 s" ;;
+#!/usr/bin/env bash
+# Remote half of test.ps1. Only run in its private Docker cloud sandbox archive.
+set -euo pipefail
+die() { echo "Wind setup failed: $*" >&2; exit 2; }
+[[ -n ${SSH_CONNECTION:-} && -f source.tar ]] || die 'use test.ps1 over SSH'
+case "$PWD" in
+  /tmp/wind-check.????????|"$HOME"/workspace/wind-check.????????) ;;
+  *) die 'use test.ps1 over SSH' ;;
 esac
-case " $SUITES " in *" persistence "*) pg18 wind-test-pg18 55475 ;; esac
-case " $SUITES " in *" unit "*) pg18 wind-test-pg18u 55476 ;; esac
-case " $SUITES " in *" persistence "*) ready wind-test-pg18 55475 || fail_setup "wind-test-pg18 not ready over TCP after 300 s" ;; esac
-case " $SUITES " in *" unit "*) ready wind-test-pg18u 55476 || fail_setup "wind-test-pg18u not ready over TCP after 300 s" ;; esac
-
-docker run --rm --network host --entrypoint sh \
-  -v "$SRC/src.tar":/src.tar:ro -v "$LOGS":/logs -v wind-test-cache:/cache \
-  -e SUITES="$SUITES" -e SERIAL="$SERIAL" -e IMAGE_ID="$IMAGE_ID" \
-  -e PG16_URL=postgresql://fastship_test:fastship_test@127.0.0.1:55473/fastship_test \
-  -e PG18_URL=postgresql://fastship_test:fastship_test@127.0.0.1:55475/fastship_test \
-  -e PG18U_URL=postgresql://fastship_test:fastship_test@127.0.0.1:55476/fastship_test \
-  "$IMAGE" -c '
-  set -u
-  die() { echo "setup failed: $1" >> /logs/summary.txt; exit 2; }
-  mkdir -p /cache/runs /cache/nm || die "cache volume"
-  # One run at a time per cache volume, whichever WSL namespace started it (Sol R11-M1): held until the container exits.
-  exec 8>/cache/.wind-run.lock && flock -w 3600 8 || die "the cache volume stayed busy for an hour"
-  RUN=$(mktemp -d /cache/runs/run.XXXXXX) || die "run dir"
-  case "$RUN" in /cache/runs/run.??????) ;; *) die "unexpected run dir" ;; esac
-  STAGE=""
-  trap "rm -rf \"$RUN\"; [ -n \"\$STAGE\" ] && rm -rf \"\$STAGE\"" EXIT
-  trap "exit 130" INT TERM
-  APP="$RUN/app"; mkdir -p "$APP" || die "app dir"
-  tar -C "$APP" -xf /src.tar || die "unpack source"
-  [ -f "$APP/package-lock.json" ] || die "unpack source (no package-lock.json)"
-  KEY=$(sha256sum < "$APP/package-lock.json" | cut -c1-16)-$IMAGE_ID
-  case "$KEY" in [0-9a-f]*-[0-9a-f]*) ;; *) die "unexpected cache key" ;; esac
-  # An entry marked in use belongs to another run, or to one that died mid-run and may have changed it: never evicted
-  # here (Sol R10-M2). Setup stops and says how to clear it once no run is using it.
-  [ -e "/cache/nm/$KEY/.in-use" ] && die "dependency cache entry $KEY is in use (another run, or one interrupted). When no run is active: docker run --rm -v wind-test-cache:/cache alpine rm -rf /cache/nm/$KEY"
-  if [ ! -d "/cache/nm/$KEY/node_modules" ]; then
-    # First run for this lockfile and image: install in the full copy (install scripts may read repo files), then publish.
-    # An entry without node_modules is an earlier failed publish under this key: replaced.
-    (cd "$APP" && npm ci --no-audit --no-fund > /logs/npm-ci.log 2>&1) || die "npm ci (see npm-ci.log)"
-    STAGE=$(mktemp -d /cache/nm/stage.XXXXXX) || die "stage dir"
-    mv "$APP/node_modules" "$STAGE/node_modules" && rm -rf "/cache/nm/$KEY" && mv -T "$STAGE" "/cache/nm/$KEY" || die "publish node_modules"
-    STAGE=""
+revision=$1; shift
+(( $# )) || die 'no suites requested'
+if (( $# > 1 )) && [[ " $* " == *" native "* || " $* " == *" browser "* ]]; then
+  die 'native and browser each need a separate archive'
+fi
+exec 9>"$HOME/.wind-test-device.lock"
+flock -n 9 || die 'another Wind check owns this sandbox'
+echo "revision $revision | workspace $PWD | suites $*"
+docker info --format 'Docker {{.ServerVersion}} | CPUs {{.NCPU}} | memory {{.MemTotal}}'
+docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+df -h .; free -h
+export PATH="$HOME/node24/bin:$PATH" BICEP_COMMAND="$HOME/bicep/bicep"
+export CI=1 EXPO_NO_TELEMETRY=1 NODE_OPTIONS=--max-old-space-size=3072
+[[ $(node -v) == v24.12.0 ]] || die 'expected Node 24.12.0'
+# Reuse an approved prepared tree only if its lockfile, registry tarball integrity and vendored overrides match. Build a
+# symlink farm instead of copying node_modules, because prepared Expo trees include native build output that can exhaust
+# the cloud tmpfs.
+find_prepared_root() {
+  local candidate
+  if [[ -n ${WIND_PREPARED_ROOT:-} ]]; then
+    [[ -f "$WIND_PREPARED_ROOT/package-lock.json" && -d "$WIND_PREPARED_ROOT/node_modules" ]] || die "prepared dependency root is incomplete: $WIND_PREPARED_ROOT"
+    cmp -s package-lock.json "$WIND_PREPARED_ROOT/package-lock.json" || die "prepared dependency lock mismatch at $WIND_PREPARED_ROOT"
+    printf '%s' "$WIND_PREPARED_ROOT"
+    return
   fi
-  touch "/cache/nm/$KEY/.in-use" || die "cache marker"
-  cp -al "/cache/nm/$KEY/node_modules" "$APP/node_modules" || die "link node_modules"
-  # After linking (a new link changes the change time of each inode): any later write or mode change to a shared inode shows.
-  sleep 1; touch "$RUN/start"; sleep 1 # a change in the same clock tick as the marker would not count as newer (Haiku r8 N4)
-  # Tool caches go to a directory of this run (a new directory, not a link), so routine cache writes never reach the cache.
-  rm -rf "$APP/node_modules/.cache" && mkdir "$APP/node_modules/.cache" || die "private cache dir"
-  cd "$APP"
-  echo "node $(node -v) | deps $KEY" >> /logs/env.txt
-  suite() {
-    case $1 in
-      typecheck) npm run typecheck ;;
-      lint) npx expo lint ;;
-      unit) WIND_TEST_DATABASE_URL=$PG18U_URL WIND_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm test ;;
-      persistence) WIND_TEST_DATABASE_URL=$PG18_URL WIND_TEST_PG_BIN=/usr/lib/postgresql/18/bin npm run test:persistence ;;
-      export) EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com EXPO_PUBLIC_SUPPORT_WHATSAPP=972597127547 WIND_RELEASE=1 WIND_LOCAL_TEST=0 \
-        NODE_ENV=production EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 npx expo export --platform web --clear --output-dir "$RUN/dist" ;;
-      parity) rc=0; for f in pg-dialect pg-contracts pg-cash pg-claims pg-shop pg-order-recipient pg-import ride-lifecycle dispatch eligibility ledger payments; do
-          if WIND_TEST_DATABASE_URL=$PG16_URL WIND_TEST_PG_BIN=/usr/lib/postgresql/16/bin node tests/$f.mjs; then echo "PASS $f"; else echo "FAIL $f"; rc=1; fi
-        done; return $rc ;;
-    esac
-  }
-  run() { start=$(date +%s); suite "$1" > "/logs/$1.log" 2>&1; rc=$?; echo "$1 exit $rc ($(( $(date +%s) - start ))s)" >> /logs/summary.txt
-    if [ $rc -ne 0 ]; then grep -vE "^\{\"category\"" "/logs/$1.log" | grep -m3 -E "AssertionError|Error:|^FAIL|✖" | sed "s/^/  /" >> /logs/summary.txt
-      grep -m2 -E "at (async )?file:" "/logs/$1.log" | sed "s/^/  /" >> /logs/summary.txt; fi; return $rc; }
-  status=0
-  for wave in "typecheck lint export" "unit persistence parity"; do
-    pids=""
-    for s in $wave; do case " $SUITES " in *" $s "*)
-      if [ "$SERIAL" = 1 ]; then run "$s" || status=1; else run "$s" & pids="$pids $!"; fi ;; esac; done
-    for p in $pids; do wait "$p" || status=1; done
-  done
-  # A package file rewritten in place shares its inode with the cache: the run is not evidence, and the entry is dropped.
-  # Change time, not modification time: a chmod through a link changes the inode without touching mtime (Sol R9-L1).
-  # An invalid entry leaves the reusable path first (one rename, under the volume lock), then is deleted: a removal that
-  # stops halfway can never look like a cache hit (Sol R13-L3).
-  drop() { # into the directory of this run on the same volume: unique, and removed with the run in any case
-    if mv -T "/cache/nm/$KEY" "$RUN/dropped"; then
-      if rm -rf "$RUN/dropped"; then echo "entry $KEY dropped; the next run reinstalls" >> /logs/summary.txt
-      else echo "entry $KEY moved out of the cache; deleting it failed ($RUN/dropped goes with the run directory)" >> /logs/summary.txt; fi
-    else echo "could not drop dependency cache entry $KEY (its in-use marker remains). When no run is active: docker run --rm -v wind-test-cache:/cache alpine rm -rf /cache/nm/$KEY" >> /logs/summary.txt; fi
-  }
-  # The branch follows the exit status of the scan and of reading its result: an unreadable cache is not a clean one, and
-  # only a clean, readable scan releases the entry (Sol R10-M2, R12-L4).
-  if find "/cache/nm/$KEY/node_modules" -path "*/node_modules/.cache" -prune -o -cnewer "$RUN/start" -print > "$RUN/changed"     && changed=$(head -3 "$RUN/changed"); then
-    if [ -n "$changed" ]; then
-      { echo "dependency cache changed in place:"; echo "$changed" | sed "s/^/  /"; } >> /logs/summary.txt
-      drop; status=1
-    elif ! rm -f "/cache/nm/$KEY/.in-use"; then
-      echo "could not release dependency cache entry $KEY (its in-use marker remains). When no run is active: docker run --rm -v wind-test-cache:/cache alpine rm -f /cache/nm/$KEY/.in-use" >> /logs/summary.txt; status=1
+  for candidate in "$HOME"/workspace/* "$HOME"/workspace/*/*; do
+    if [[ -f "$candidate/package-lock.json" && -d "$candidate/node_modules" ]] && cmp -s package-lock.json "$candidate/package-lock.json"; then
+      printf '%s' "$candidate"
+      return
     fi
+  done
+  die 'no prepared dependency tree has the candidate package-lock.json'
+}
+if [[ $# == 1 && $1 == browser ]]; then
+  # The browser worker has the matching Playwright image. No app dependencies or database needed.
+  deps=$(find_prepared_root)
+  mkdir node_modules
+  for package in playwright playwright-core; do
+    cp -a "$(realpath -e "$deps/node_modules/$package")" "node_modules/$package"
+    node -e 'const p=process.argv[1]; require("node:assert/strict").equal(require("./"+p+"/package.json").version, require("./package-lock.json").packages[p].version)' "node_modules/$package"
+  done
+  version=$(node -p 'require("./node_modules/playwright/package.json").version')
+  docker run --rm --init --pull=never --label "wind.run=${PWD##*/}" --network none --cpus=2 --memory=3g --shm-size=512m \
+    -v "$PWD:/app:ro" -v "$HOME/node24:/node24:ro" -w /app "mcr.microsoft.com/playwright:v$version-noble" \
+    timeout -k 10s 5m /node24/bin/node scripts/check-install-browsers.mjs
+  exit
+fi
+[[ $("$BICEP_COMMAND" --version) == *'0.48.1'* ]] || die 'expected Bicep 0.48.1'
+deps=$(realpath -e "$(find_prepared_root)")
+deps_node_modules=$(realpath -e "$deps/node_modules")
+[[ -d "$deps/vendor" ]] || die "prepared dependency root has no vendor tree: $deps"
+diff -qr vendor "$deps/vendor" >/dev/null || die "prepared vendor tree differs from the candidate"
+find_reference_root() {
+  local selected candidate selected_real candidate_real
+  selected=$1
+  selected_real=$(realpath -e "$selected/node_modules")
+  for candidate in "$HOME"/workspace/* "$HOME"/workspace/*/*; do
+    [[ -f "$candidate/package-lock.json" && -d "$candidate/node_modules" ]] || continue
+    cmp -s package-lock.json "$candidate/package-lock.json" || continue
+    candidate_real=$(realpath -e "$candidate/node_modules")
+    [[ "$candidate_real" == "$selected_real" ]] && continue
+    # A second prepared tree is useful only when it is byte-identical. Older
+    # workspaces can share the lockfile while carrying a different valid tree.
+    # Let the locked npm tarball checks below remain authoritative in that case.
+    if diff -qr --exclude=.package-lock.json --exclude=.bin "$selected/node_modules" "$candidate/node_modules" >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return
+    fi
+  done
+}
+reference=$(find_reference_root "$deps" || true)
+mkdir node_modules
+for package in "$deps"/node_modules/*; do
+  [[ -e "$package" || -L "$package" ]] || continue
+  name=${package##*/}
+  if [[ "$name" == @* ]]; then
+    mkdir "node_modules/$name"
+    for scoped in "$package"/*; do
+      [[ -e "$scoped" || -L "$scoped" ]] || continue
+      ln -s "$scoped" "node_modules/$name/${scoped##*/}"
+    done
   else
-    echo "dependency cache scan failed" >> /logs/summary.txt
-    drop; status=1
+    ln -s "$package" "node_modules/$name"
   fi
-  exit $status'
-STATUS=$?
-# Every requested suite must have reported a pass in this invocation's own summary, whatever the exit code says.
-for s in $SUITES; do
-  grep -q "^$s exit 0 " "$SUMMARY" 2>/dev/null && continue
-  [ $STATUS -eq 0 ] && STATUS=1
-  grep -q "^$s exit" "$SUMMARY" 2>/dev/null || echo "$s did not run" >> "$SUMMARY"
 done
-cat "$LOGS/env.txt" "$SUMMARY" 2>/dev/null
-echo "logs: $LOGS"
-exit $STATUS
+[[ -e "$deps/node_modules/.bin" || -L "$deps/node_modules/.bin" ]] && ln -s "$deps/node_modules/.bin" node_modules/.bin
+# Verify every lockfile link resolves to the same vendored path in the prepared tree. Nested links remain inside the
+# prepared package symlinks, so the candidate's matching vendor tree is the only source of dependency bytes. For every
+# applicable registry package whose tarball is present in npm's content-addressed cache, verify its lockfile sha512 blob
+# and compare the active package tree with that tarball. A missing cache entry is reported as an evidence gap instead of
+# being silently treated as verified. The prepared tree is still checked for lockfile versions and required packages.
+DEPS_ROOT="$deps" REF_DEPS_ROOT="$reference" node --input-type=module <<'NODE'
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import assert from 'node:assert/strict';
+const deps = process.env.DEPS_ROOT;
+const reference = process.env.REF_DEPS_ROOT;
+const { packages } = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+const links = Object.entries(packages).filter(([, entry]) => entry.link);
+const digest = path => {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return `link:${readlinkSync(path)}`;
+  if (stat.isFile()) return `file:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;
+  if (stat.isDirectory()) return `dir:${readdirSync(path).filter(name => name !== 'node_modules').sort().map(name => `${name}=${digest(join(path, name))}`).join('|')}`;
+  throw new Error(`unsupported prepared dependency entry ${path}`);
+};
+const applicable = entry => {
+  const os = entry.os ?? [], cpu = entry.cpu ?? [];
+  return (!os.length || os.includes(process.platform)) && (!cpu.length || cpu.includes(process.arch));
+};
+const cacheRoot = process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || join(process.env.HOME, '.npm');
+const cachePath = integrity => {
+  const [algorithm, encoded] = String(integrity).split('-', 2);
+  assert.equal(algorithm, 'sha512', `unsupported dependency integrity algorithm ${algorithm}`);
+  const hex = Buffer.from(encoded, 'base64').toString('hex');
+  return join(cacheRoot, '_cacache', 'content-v2', algorithm, hex.slice(0, 2), hex.slice(2, 4), hex.slice(4));
+};
+const sha512 = path => {
+  const hash = createHash('sha512');
+  hash.update(readFileSync(path));
+  return hash.digest('base64');
+};
+const registry = Object.entries(packages).filter(([path, entry]) => path.startsWith('node_modules/') && !entry.link && entry.integrity && applicable(entry));
+if (reference) {
+  execFileSync('diff', ['-qr', '--exclude=.package-lock.json', '--exclude=.bin', join(deps, 'node_modules'), join(reference, 'node_modules')], { stdio: 'inherit' });
+}
+const unpack = mkdtempSync(join(tmpdir(), 'wind-dependency-integrity-'));
+let cachedCount = 0;
+const uncached = [];
+try {
+  for (const [path, entry] of registry) {
+    const actual = join(deps, path);
+    if (!existsSync(actual)) {
+      if (entry.optional) continue;
+      throw new Error(`prepared dependency is missing ${path}`);
+    }
+    const cached = cachePath(entry.integrity);
+    const packageJson = JSON.parse(readFileSync(join(actual, 'package.json'), 'utf8'));
+    assert.equal(packageJson.version, entry.version, `prepared package version mismatch ${path}`);
+    if (!existsSync(cached)) {
+      uncached.push(path);
+      continue;
+    }
+    assert.equal(sha512(cached), entry.integrity.slice('sha512-'.length), `cached tarball integrity mismatch ${path}`);
+    const packageRoot = mkdtempSync(join(unpack, 'entry-'));
+    try {
+      execFileSync('tar', ['-xzf', cached, '-C', packageRoot, '--no-same-owner', '--no-same-permissions']);
+      const roots = readdirSync(packageRoot).filter(name => existsSync(join(packageRoot, name, 'package.json')));
+      assert.equal(roots.length, 1, `locked tarball has no unique package root ${path}`);
+      const extracted = join(packageRoot, roots[0]);
+      assert.equal(digest(actual), digest(extracted), `prepared package bytes differ from locked tarball ${path}`);
+    } finally {
+      rmSync(packageRoot, { recursive: true, force: true });
+    }
+    cachedCount++;
+  }
+} finally {
+  rmSync(unpack, { recursive: true, force: true });
+}
+for (const [path, entry] of links) {
+  const target = path.endsWith('/node-forge') ? 'vendor/node-forge' : entry.resolved;
+  assert.match(target, /^vendor\/[\w-]+$/);
+  const actual = realpathSync(join(deps, path));
+  const expected = realpathSync(join(deps, target));
+  assert.equal(digest(actual), digest(expected), `prepared vendor bytes differ ${path}`);
+  assert.equal(resolve(target).startsWith(resolve('vendor') + '/'), true, `unsafe vendor link ${path}`);
+}
+console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| cached tarballs:', cachedCount,
+  '| independent dependency tree:', reference || 'hidden npm lock', '| dependency symlink farm:', deps);
+if (uncached.length) {
+  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${registry.length} packages were not independently byte-verified`,
+    uncached.slice(0, 12).join(', '), uncached.length > 12 ? '…' : '');
+}
+NODE
+echo "Node $(node -v) | dependencies $deps | $(sha256sum package-lock.json)"
+export TMPDIR="$PWD/.tmp"
+mkdir "$TMPDIR"
+native_dependency_mounts=(-v "$deps:$deps:ro")
+if [[ "$deps_node_modules" != "$deps/node_modules" ]]; then
+  native_dependency_mounts+=(-v "$deps_node_modules:$deps_node_modules:ro")
+fi
+native_gradle_mount=(--tmpfs /gradle:rw,size=2g)
+if [[ -n ${WIND_GRADLE_ROOT:-} ]]; then
+  gradle=$(realpath -m "$WIND_GRADLE_ROOT")
+  mkdir -p "$gradle"
+  native_gradle_mount=(-v "$gradle:/gradle")
+fi
+pg=
+stop_pg() {
+  if [[ -n $pg ]]; then
+    docker rm -fv "$pg" >/dev/null
+    pg=
+  fi
+  unset WIND_TEST_DATABASE_URL WIND_TEST_PG_BIN
+}
+trap stop_pg EXIT
+trap 'exit 130' HUP INT TERM
+
+start_pg() {
+  local major=$1 image=18-3.6 data=/var/lib/postgresql password port version
+  if [[ $major == 16 ]]; then image=16-3.4; data=/var/lib/postgresql/data; fi
+  export WIND_TEST_PG_BIN="/usr/lib/postgresql/$major/bin"
+  for tool in pg_dump pg_restore psql; do
+    [[ $("$WIND_TEST_PG_BIN/$tool" --version) == *" $major."* ]] || die "$tool major must be $major"
+  done
+  password=$(openssl rand -hex 20)
+  pg=$(docker run -d --pull=never --label "wind.run=${PWD##*/}" --cpus=2 --memory=3g --shm-size=1g \
+    --tmpfs "$data:rw,size=2g" -p 127.0.0.1::5432 \
+    -e POSTGRES_USER=fastship_test -e POSTGRES_DB=fastship_test -e POSTGRES_PASSWORD="$password" \
+    "postgis/postgis:$image" -c max_connections=300 -c fsync=off)
+  port=$(docker port "$pg" 5432/tcp)
+  [[ $port =~ ^127\.0\.0\.1:[0-9]+$ ]] || die 'expected an isolated loopback port'
+  export WIND_TEST_DATABASE_URL="postgresql://fastship_test:$password@$port/fastship_test"
+  for i in {1..90}; do
+    if version=$("$WIND_TEST_PG_BIN/psql" "$WIND_TEST_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 \
+      -c "SELECT current_setting('server_version_num')::int / 10000, postgis_lib_version()" 2>/dev/null); then
+      [[ $version == "$major|${image#*-}."* ]] || die "wrong database $version"
+      echo "PostgreSQL|PostGIS $version | $port | $("$WIND_TEST_PG_BIN/pg_dump" --version)"
+      return
+    fi
+    sleep 1
+  done
+  die "PostGIS $image not ready"
+}
+
+run() { timeout -k 15s 40m taskset -c 0-2 "$@"; }
+for suite in "$@"; do
+  echo "Starting $suite $(date -u +%FT%TZ)"
+  case $suite in
+    typecheck) run npm run typecheck ;;
+    lint) run npm run lint ;;
+    unit) start_pg 18; run npm test ;;
+    contracts) start_pg 18; run npm run test:contracts ;;
+    persistence) start_pg 18; run npm run test:persistence ;;
+    parity)
+      start_pg 16
+      for test in pg-dialect pg-contracts pg-cash pg-claims pg-shop pg-order-recipient pg-import ride-lifecycle dispatch eligibility ledger payments; do
+        run node "tests/$test.mjs"
+        echo "PASS pg16 $test"
+      done ;;
+    export)
+      run env EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com \
+        EXPO_PUBLIC_SUPPORT_WHATSAPP=972597127547 WIND_RELEASE=1 WIND_LOCAL_TEST=0 NODE_ENV=production \
+        EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 \
+        node node_modules/expo/bin/cli export --platform web --max-workers 1 --output-dir .expo/web
+      run node scripts/check-retired-hosts.mjs .expo/web ;;
+    native)
+      # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
+      hand_back() {
+        local status=$? ids
+        trap - EXIT
+        if ! ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}"); then
+          status=1
+          ids=
+        fi
+        if [[ -n $ids ]]; then docker rm -f $ids >/dev/null || status=1; fi
+        docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=1 --memory=512m -v "$PWD:/app" --entrypoint find wind-c74-android:node24 \
+          /app -xdev -uid 0 -exec chown -h "$(id -u):$(id -g)" {} + || status=1
+        exit "$status"
+      }
+      trap hand_back EXIT
+      trap 'exit 143' HUP INT TERM
+      run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
+        -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
+        -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
+        -v "$PWD:/app" "${native_dependency_mounts[@]}" "${native_gradle_mount[@]}" -w /app --entrypoint bash wind-c74-android:node24 \
+        scripts/check-native-projects.sh --compile-android ;;
+    platform)
+      for test in native-runtime phone-evidence theme-context deployment perf-and-ios-pwa; do
+        run node "tests/$test.test.mjs"
+      done ;;
+    browser) die "run browser separately on the Playwright worker" ;;
+    *) die "unknown suite $suite" ;;
+  esac
+  stop_pg
+  echo "PASS $suite $(date -u +%FT%TZ)"
+done

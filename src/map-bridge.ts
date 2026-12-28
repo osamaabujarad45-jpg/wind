@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { Point } from './model';
 import { mapReadyMs } from './runtime-config';
 
+// Native camera callbacks can round the requested point by a few metres.
+export const PIN_CENTER_TOLERANCE = 0.00005;
+
 /** A mapped place the user tapped in browse mode (P-Place); the map does not move. */
 export type MapPlaceTap = Point & { name: string; class: string };
 export type MapMessage = { type: 'ready' | 'failed' | 'drawing' | 'gesture' | 'moving' | 'aerial-fallback' } | { type: 'center'; latitude: number; longitude: number } | { type: 'zoom'; zoom: number }

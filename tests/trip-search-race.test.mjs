@@ -735,6 +735,9 @@ for (const language of ['en', 'ar']) {
   const nablus = { latitude: 32.2211, longitude: 35.2544 }; // ~35 km north
   const nearby = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
   const unit = copy[language].km;
+  assert.equal(h.formatSearchDistance(near, near, unit), '', 'the town at the anchor has no zero-distance label');
+  assert.equal(h.formatSearchDistance(near, { ...near, latitude: near.latitude + 0.0004 }, unit), '', '44 m rounds to zero');
+  assert.equal(h.formatSearchDistance(near, { ...near, latitude: near.latitude + 0.0005 }, unit), `0.1\u00a0${unit}`, '56 m is visible');
   assert.equal(h.formatSearchDistance(near, nearby, unit), `1.4\u00a0${unit}`);
   assert.equal(h.formatSearchDistance(near, nablus, unit), `36\u00a0${unit}`);
   assert.equal(h.formatSearchDistance(null, nearby, unit), '');

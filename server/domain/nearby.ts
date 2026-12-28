@@ -18,7 +18,7 @@ type Deps = {
   enabledServices: () => string[];
   servesFor: (vehicle: unknown) => string[];
   /** Whether this driver could take one more job of the service now (free seats, a load that can share), and is still active. */
-  available: (driverId: number, service: Service, vehicle: Vehicle | null) => Promise<boolean>;
+  available: (driverId: number, service: Service, vehicle: Vehicle | null, viewerId: number) => Promise<boolean>;
 };
 
 export const NEARBY_TTL_MS = 3 * 60_000, NEARBY_KM = 8, NEARBY_MAX = 12;
@@ -61,7 +61,7 @@ export function registerNearbyRoutes(route: Register, deps: Deps): void {
     let nearestKm: number | null = null;
     for (const { id, s, km } of near) {
       if (cars.length >= NEARBY_MAX) break;
-      if (!(await deps.available(id, service, s.vehicle))) continue;
+      if (!(await deps.available(id, service, s.vehicle, user.id))) continue;
       nearestKm ??= Math.max(1, Math.round(km)); // whole km, nearest first: "a car about 2 km away", never a fake ETA
       cars.push({ latitude: Number(round(s.point.latitude).toFixed(4)), longitude: Number(round(s.point.longitude).toFixed(4)), vehicle: s.vehicle });
     }

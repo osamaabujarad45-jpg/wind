@@ -40,7 +40,13 @@ try {
   await say(admin.token, 'hi', 403);
   for (const body of ['', '   ', 'x'.repeat(501)]) await say(customer.token, body, 400);
 
-  await say(customer.token, ' I am at the blue gate ');
+  const assignment = `${order.driverId}:${order.assignedAt}`;
+  for (const previous of [`${driver2.user.id}:${order.assignedAt}`, `${order.driverId}:${order.assignedAt - 1}`]) {
+    const rejected = await call(`/orders/${order.id}/messages`, { token: customer.token, body: { body: 'Old directions', expectedAssignment: previous }, expect: 409 });
+    assert.equal(rejected.error, 'chat_closed');
+  }
+  assert.deepEqual(await call(`/orders/${order.id}/messages`, { token: driver.token }), []);
+  await call(`/orders/${order.id}/messages`, { token: customer.token, body: { body: ' I am at the blue gate ', expectedAssignment: assignment } });
   let thread = await say(driver.token, 'On my way, 5 minutes');
   assert.deepEqual(thread.map(m => [m.role, m.body, m.mine]), [['customer', 'I am at the blue gate', false], ['driver', 'On my way, 5 minutes', true]]);
   assert.deepEqual((await call(`/orders/${order.id}/messages`, { token: customer.token })).map(m => m.mine), [true, false]);
@@ -65,7 +71,19 @@ try {
   await call(`/orders/${other.id}/messages`, { token: driver2.token, expect: 404 });
   assert.deepEqual(await call(`/orders/${other.id}/messages`, { token: customer.token }), []); // unassigned: nothing shown
   assert.equal((await call(`/orders/${other.id}/messages`, { token: admin.token })).length, 1); // support still sees it
-  void second;
+  const third = await call('/auth/register', { body: { phone: '0599110006', name: 'Third', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${third.user.id}/approve`, { token: admin.token, body: {} });
+  const replacement = await call(`/jobs/${other.id}/accept`, { token: third.token, body: {} });
+  const stale = { body: 'Old directions', requestId: randomUUID() };
+  const messages = `/orders/${other.id}/messages`;
+  for (const body of [stale, { ...stale, expectedAssignment: `${second.driverId}:${second.assignedAt}` }]) {
+    const refused = await call(messages, { token: customer.token, body, expect: 409 });
+    assert.equal(refused.error, 'chat_closed');
+  }
+  assert.deepEqual(await call(messages, { token: third.token }), []);
+  await call(messages, { token: customer.token, body: { body: 'New directions', expectedAssignment: `${replacement.driverId}:${replacement.assignedAt}` } });
+  assert.deepEqual((await call(messages, { token: third.token })).map(m => m.body), ['New directions']);
+  await call(`/orders/${other.id}/release`, { token: third.token, body: {} });
   await call(`/orders/${other.id}/cancel`, { token: customer.token, body: {} });
 
   // Not on the public tracking view.

@@ -291,9 +291,9 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   const peeks = [];
   const props = { header: 'summary', footer: 'actions', children: 'body', scrollHeader: true, open: false, onOpenChange() {}, onPeek: value => peeks.push(value) };
   let tree = view.render(view.exports.MapSheet, props);
-  layout(room(tree), 640); layout(header(tree), 200); layout(footer(tree), 70);
+  layout(room(tree), 640); layout(header(tree), 165); layout(footer(tree), 70);
   tree = view.render(view.exports.MapSheet, props);
-  assert.equal(peeks.at(-1), GRIP + 200 + 70);
+  assert.equal(peeks.at(-1), GRIP + 165 + 70);
   const count = peeks.length;
   tree = view.render(view.exports.MapSheet, { ...props, open: true });
   layout(header(tree), 140); // opened: the scrollHeader limit shrinks
@@ -307,9 +307,9 @@ check('DOT-R5: keyboard and footer changes while open are held, and collapse rep
   assert.equal(peeks.length, count, 'every smaller open footprint is held');
   layout(room(tree), 640); // keyboard closed
   tree = view.render(view.exports.MapSheet, { ...props, open: false });
-  layout(header(tree), 200);
+  layout(header(tree), 165);
   view.render(view.exports.MapSheet, { ...props, open: false });
-  assert.equal(peeks.at(-1), GRIP + 200 + 70, 'collapse reports the exact collapsed footprint');
+  assert.equal(peeks.at(-1), GRIP + 165 + 70, 'collapse reports the exact collapsed footprint');
 });
 
 check('DOT-R5: a portrait size smaller than the stale landscape one keeps the larger inset until collapse', () => {
@@ -432,6 +432,20 @@ check('opt-in closed web sheet clamps stale dimensions before passive effects', 
   win.visualViewport.height = 669;
   tree = view.render(view.exports.MapSheet, props, true);
   assert.equal(footprint(tree), 301, 'the newly painted height and animated travel agree before passive effects');
+});
+
+check('Home never cuts the live order at any peek height or text size', () => {
+  const { liveStripForm } = mapSheetGeometry;
+  assert.equal(liveStripForm(null, 1, 12), 'card');
+  assert.equal(liveStripForm(62, 1, 4), 'line', 'the 360x620 phone keeps its order');
+  assert.equal(liveStripForm(66, 2, 4), 'line', '200% text on a row as tall as a card');
+  for (const scale of [1, 1.3, 1.5, 2]) for (const pad of [4, 12]) for (let room = 0; room <= 260; room++) {
+    const form = liveStripForm(room, scale, pad);
+    // Real heights from the strip's styles: title 29, caption 24, 1 px border on both sides.
+    const drawn = { card: Math.max(64, 82 * scale + 2 * pad + 2), short: Math.max(64, 53 * scale + 10), line: Math.max(48, 29 * scale + 2), none: 0 }[form];
+    assert.ok(drawn <= room, `${form} at ${scale}x needs ${drawn} of ${room}`);
+    if (room >= 64) assert.notEqual(form, 'none', `an order that fitted a 64 px row stays at ${scale}x`);
+  }
 });
 
 if (failures.length) throw new Error(`${failures.length} booking map-sheet regression(s): ${failures.join(', ')}`);

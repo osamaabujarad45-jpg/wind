@@ -6,7 +6,7 @@ import { logServerError } from '../domain/diagnostics.ts';
 export type Row = Record<string, any>;
 export type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
 type Effect = () => void | Promise<void>;
-type Owner = { envelope?: boolean; savepoints?: { name: string; effects: number }[]; rollbackOnly?: { error: unknown }; client?: PoolClient; clientFailure?: Error; clientError?: (error: Error) => void; release?: () => void; active: boolean; closed: boolean; pending: Effect[]; committed: Effect[]; memo: Map<string, Promise<unknown>> };
+type Owner = { envelope?: boolean; savepoints?: { name: string; effects: number }[]; rollbackOnly?: { error: unknown }; client?: PoolClient; clientFailure?: Error; clientError?: (error: Error) => void; release?: () => void; active: boolean; closed: boolean; pending: Effect[]; committed: Effect[]; memo: Map<string, Promise<unknown>>; guard?: () => Promise<void> };
 export type PersistenceOptions = {
   sqlite?: DatabaseSync; connectionString?: string; pool?: PoolConfig;
   poolSize?: number; acquireTimeoutMs?: number; statementTimeoutMs?: number; lockTimeoutMs?: number;
@@ -137,6 +137,14 @@ export class Persistence {
 
   get inTransaction() { return this.owner()?.active ?? false; }
   detached<T>(work: () => Promise<T>) { return this.owners.run(undefined, () => this.scope(work)); }
+  /** Runs `check` first in every transaction this request scope opens (not in its savepoints). A throw rolls it back. */
+  guardTransactions(check: () => Promise<void>) {
+    const owner = this.owner();
+    if (!owner || owner.active) throw new Error('A transaction guard is set in a request scope, before its first transaction');
+    owner.guard = check;
+  }
+  /** The guarded write has committed: what follows reads its result, or records money a provider already moved. */
+  clearTransactionGuard() { const owner = this.owner(); if (owner) owner.guard = undefined; }
   private owner() {
     const owner = this.owners.getStore();
     if (owner?.closed) throw new Error('Database request scope already closed');
@@ -329,6 +337,10 @@ export class Persistence {
         catch (error) { owner.release(); owner.release = undefined; throw error; }
       }
       owner.active = true;
+      if (owner.guard) {
+        try { await owner.guard(); }
+        catch (error) { await this.rollbackQuietly(owner); throw error; }
+      }
       return;
     }
     if (!owner.active) { if (command === 'ROLLBACK') return; throw new Error('No owned transaction'); }

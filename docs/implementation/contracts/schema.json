@@ -474,7 +474,7 @@
       "type": "table",
       "name": "courier_block_reviews",
       "tableName": "courier_block_reviews",
-      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
+      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('ride','parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
     },
     {
       "type": "table",
@@ -822,7 +822,7 @@
       "type": "table",
       "name": "shop_orders",
       "tableName": "shop_orders",
-      "sql": "CREATE TABLE shop_orders (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id), merchant_id INTEGER NOT NULL REFERENCES merchants(id),\n  merchant_state TEXT CHECK (merchant_state IN ('accepted','preparing','awaiting_approval','ready','handed_over')),\n  accept_deadline INTEGER NOT NULL, accept_extended INTEGER NOT NULL DEFAULT 0, accepted_at INTEGER, preparing_at INTEGER, ready_at INTEGER,\n  handed_over_at INTEGER, prep_minutes INTEGER, dispatch_at INTEGER, paused_at INTEGER, paused_ms INTEGER NOT NULL DEFAULT 0, no_captain_alerted_at INTEGER,\n  goods_estimate_agorot INTEGER NOT NULL CHECK (goods_estimate_agorot >= 0), goods_cap_agorot INTEGER NOT NULL CHECK (goods_cap_agorot >= 0),\n  goods_agorot INTEGER, delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0), service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0),\n  agree_limit REAL NOT NULL, pickup_code TEXT NOT NULL, pickup_failures INTEGER NOT NULL DEFAULT 0, packing TEXT,\n  handover_exception TEXT CHECK (handover_exception IN ('missing_item','wrong_item','damaged','package_count')), cancel_reason TEXT,\n  merchant_rating INTEGER CHECK (merchant_rating BETWEEN 1 AND 5), customer_rating_by_merchant INTEGER CHECK (customer_rating_by_merchant BETWEEN 1 AND 5))"
+      "sql": "CREATE TABLE shop_orders (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id), merchant_id INTEGER NOT NULL REFERENCES merchants(id),\n  merchant_state TEXT CHECK (merchant_state IN ('accepted','preparing','awaiting_approval','ready','handed_over')),\n  accept_deadline INTEGER NOT NULL, accept_extended INTEGER NOT NULL DEFAULT 0, accepted_at INTEGER, preparing_at INTEGER, ready_at INTEGER,\n  handed_over_at INTEGER, prep_minutes INTEGER, dispatch_at INTEGER, paused_at INTEGER, paused_ms INTEGER NOT NULL DEFAULT 0, no_captain_alerted_at INTEGER,\n  goods_estimate_agorot INTEGER NOT NULL CHECK (goods_estimate_agorot >= 0), goods_cap_agorot INTEGER NOT NULL CHECK (goods_cap_agorot >= 0),\n  goods_agorot INTEGER, delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0), service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0),\n  agree_limit REAL NOT NULL, pickup_code TEXT NOT NULL, pickup_failures INTEGER NOT NULL DEFAULT 0, packing TEXT,\n  handover_exception TEXT CHECK (handover_exception IN ('missing_item','wrong_item','damaged','package_count')), cancel_reason TEXT,\n  merchant_rating INTEGER CHECK (merchant_rating BETWEEN 1 AND 5), customer_rating_by_merchant INTEGER CHECK (customer_rating_by_merchant BETWEEN 1 AND 5), commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000))"
     },
     {
       "type": "table",
@@ -913,6 +913,18 @@
       "name": "orders_recovery_revision",
       "tableName": "orders",
       "sql": "CREATE TRIGGER orders_recovery_revision AFTER UPDATE ON orders\n  WHEN NEW.version <= OLD.version BEGIN\n    UPDATE orders SET version = OLD.version + 1 WHERE id = NEW.id;\n  END"
+    },
+    {
+      "type": "trigger",
+      "name": "push_subscriptions_session_owner_insert",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_insert BEFORE INSERT ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "push_subscriptions_session_owner_update",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_update BEFORE UPDATE OF auth_session_hash, user_id ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
     },
     {
       "type": "trigger",
@@ -7493,6 +7505,14 @@
         {
           "cid": 26,
           "name": "customer_rating_by_merchant",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 27,
+          "name": "commission_bps",
           "type": "INTEGER",
           "notnull": 0,
           "dflt_value": null,

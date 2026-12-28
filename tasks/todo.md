@@ -14,7 +14,7 @@ This queue extends the unfinished app-completion checklist below. Follow [tasks/
 - [x] **RG-03A** Reconcile candidate asset provenance (all OSRM, locality, pricing, map, Bicep, backup, restore, and deploy files present natively via Git merge `afa7d658`; zero weakened thresholds)
   - [x] Restore only provenance-verified candidate inputs.
   - [x] Record source references and hashes for every restored file.
-- [x] **RG-03B** Reconcile generated representations (`design-tokens.test.mjs`, `native-runtime.test.mjs` `1.1.21`, `map-security.test.mjs` LF CSP hash, and `check-contracts.mjs` 4/4 all PASS on Node `v24.12.0`)
+- [x] **RG-03B** Reconcile generated representations (`design-tokens.test.mjs`, `native-runtime.test.mjs` `1.1.21`, `map-security.test.mjs` LF CSP hash, and `check-contracts.mjs` 4/4 all PASS on Node `v24.12.0`, historical 27 Dec run; `design-tokens` and `native-runtime` passed again for `1.1.22` on 28 Dec, see the [checkpoint](evidence.md#wind-5-navigation-bar--1122-baseline-checkpoint--28-december-2026))
   - [x] Normalize generated representations only after canonical-generator and semantic checks.
   - [x] Run affected design-token, SQLite quote and contract gates.
 - [ ] **RG-04** Confirm full visible-area tile coverage. The 256-stage browser check passes, including all four earlier paint failures. See [current evidence](evidence.md#wind-5-five-wave-checkpoint).
@@ -31,7 +31,7 @@ This queue extends the unfinished app-completion checklist below. Follow [tasks/
 - [ ] **RG-06B** Close backup, restore and rollback operations
   - [ ] Verify backup, restore, rollback and deployment-script checks on disposable infrastructure.
 - [ ] **RG-07** Prove the exact physical OPPO artifact
-  - [ ] Match signed `1.1.21` APK manifest, revision, signer, role and digest to the candidate.
+  - [ ] Match signed `1.1.22` (`vc81+`) APK manifest, revision, signer, role and digest to the candidate.
   - [ ] Run native D01–D15 on the OPPO across Ride, Send and Shop, including [active journey focus](plan.md#active-journey-focus).
 - [ ] **RG-08A** Verify provider identity and approved staging delivery
   - [ ] Record provider identity, approved channel delivery and outage behavior on staging.
@@ -63,10 +63,10 @@ Follow [tasks/plan.md](plan.md#wind-5-to-wind-6-roadmap-hands-on-app-study-1010-
 - [ ] **W5-S3** Finalize Competitor Pattern Ledger (`ADOPT` / `ADAPT` / `DEFER` / `REJECT` per 11 Dec rule) and land any passing `W5` UI updates through canonical design docs first (`SYSTEM.md` / `MAP.md` / `SCREENS.md`).
 
 #### Phase W5-B — Close open Wind 5 release gates & hit 10/10 scorecard targets
-- [ ] **W5-R1 (`RG-04`)** Close physical exposed-area pixel coverage across all 32 transient cases + hardware frames (`bb78db1e` passed `256/256` Chromium stages, `36/36` tile fixture, `8/8` AR/EN active-journey replay, `16/16` Night shots); verify `V7` (711 dp Tab S4) and `V8` (installed web-app standalone insets); ~~resolve `check-scenarios.mjs` map-download recovery & `check-customer-location.mjs` alignment~~ (done, see the Wave 2 candidate in `evidence.md`); ~~clear the `check-a11y.mjs` findings listed there~~ (done, 272/272, see the Wave 3 slice in `evidence.md`).
+- [ ] **W5-R1 (`RG-04`)** Close physical exposed-area pixel coverage across all 32 transient cases + hardware frames (`bb78db1e` passed `256/256` Chromium stages, `36/36` tile fixture, `8/8` AR/EN active-journey replay, `16/16` Night shots); verify `V7` (711 dp Tab S4) and `V8` (installed web-app standalone insets); ~~resolve `check-scenarios.mjs` map-download recovery & `check-customer-location.mjs` alignment~~ (done, see the Wave 2 candidate in `evidence.md`); ~~clear the `check-a11y.mjs` findings listed there~~ (done, 272/272, see the Wave 3 slice in `evidence.md`); ~~all 32 transient paints and measured captain text in Chromium~~ (done, `258/258` and `32/32` at `3ba86844`). Hardware frames, `V7` on a device and `V8` stay open.
 - [ ] **W5-R2 (`RG-06A`)** Run physical mid-write I/O cut proof, PG 16.4 legacy parity + PG 18.6 persistence, load/soak, and `npm run check:audit` disposition on final candidate HEAD in `dnfo0d` (Node `v24.12.0`).
 - [ ] **W5-R3 (`RG-06B`)** Execute integrated disposable `backup.sh` -> `restore.sh` -> `install-release.sh` rollback drill with verified digests.
-- [ ] **W5-R4 (`RG-07`)** Start existing Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (owner-approved), build & verify signed `1.1.21` `vc81+` + 4 isolated QA role APKs, return Android worker to stopped state, and run physical OPPO `CPH2127` native `D01–D15` (Ride/Send/Shop), `--native-audit`, active-journey field trip, lost-reply accept, merchant walk, 200% Arabic TalkBack, and `vc80 -> vc81+` upgrade.
+- [ ] **W5-R4 (`RG-07`)** Start existing Android worker `sbx_001m7pgka55ta1nnb9bb9ah8yrr` (owner-approved), build & verify signed `1.1.22` `vc81+` + 4 isolated QA role APKs, return Android worker to stopped state, and run physical OPPO `CPH2127` native `D01–D15` (Ride/Send/Shop), `--native-audit`, active-journey field trip, lost-reply accept, merchant walk, 200% Arabic TalkBack, and `vc80 -> vc81+` upgrade.
 - [ ] **W5-R5 (`RG-08A/B`)** Resolve owner inputs (`P0 A` C73 3-line vs parcel-only, `P0 F` `WIND_ALERT_USER_ID` + backup responder, `P0 G` SMS provider identity, staging target), run staging provider/outage proof, controlled field journey, and `P0 E` counted-drawer shift reconciliation (`0` agorot).
 - [ ] **W5-R6 (`RG-09` + Wind 5 Final Scorecard)** Update all 10 scorecard dimensions with executed pointers (zero guesses, zero open HOLD gates), obtain required independent `APPROVED` verdicts (dual routes on auth/money/persistence/deploy), merge PR #382 after green CI, and deploy per `docs/operations/deploy.md`.
 

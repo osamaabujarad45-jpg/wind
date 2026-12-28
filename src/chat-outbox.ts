@@ -2,7 +2,7 @@ import { newRequestId } from './command-id.ts';
 
 // Unsent chat messages survive a lost reply and an app restart: each keeps the request id it was first sent with, so a
 // resend is replayed by the server (order_messages.request_id) instead of posting twice.
-export type Unsent = { requestId: string; orderId: number; body: string; at: number; afterId: number | null };
+export type Unsent = { requestId: string; orderId: number; assignment?: string; body: string; at: number; afterId: number | null };
 export type ChatMessage = { id: number; mine: boolean; body: string };
 // ponytail: a handful per account keeps the record small for SecureStore (some iOS releases refused ~2 KB+ values)
 export const MAX_UNSENT = 5;
@@ -27,11 +27,11 @@ export function readOutbox(raw: unknown, now: number): Unsent[] {
 /** The entry to send. Sending a text that is already waiting unsent for this order retries that entry (same id): a
  *  person repeating it is retrying, and the server then posts it once. A full outbox refuses rather than drop a text.
  *  `afterId` is the newest message id on screen when it was queued, or null when the history was not loaded. */
-export function queue(list: Unsent[], orderId: number, body: string, now: number, afterId: number | null): { list: Unsent[]; entry: Unsent } | null {
-  const existing = list.find(u => u.orderId === orderId && u.body === body);
+export function queue(list: Unsent[], orderId: number, body: string, now: number, afterId: number | null, assignment?: string): { list: Unsent[]; entry: Unsent } | null {
+  const existing = list.find(u => u.orderId === orderId && u.assignment === assignment && u.body === body);
   if (existing) return { list, entry: existing };
   if (list.length >= MAX_UNSENT) return null;
-  const entry = { requestId: newRequestId(), orderId, body, at: now, afterId };
+  const entry = { requestId: newRequestId(), orderId, body, at: now, afterId, ...(assignment ? { assignment } : {}) };
   return { list: [...list, entry], entry };
 }
 
@@ -44,28 +44,30 @@ export const undeliverable = (error: unknown) => [400, 403, 404, 409].includes((
 /** Entries the server already lists as mine, newer than every message that was on screen when they were queued: the
  *  reply was lost but the message landed. An earlier identical message never matches, and an entry queued with no
  *  history loaded is left for the person to resend (the server replays it). */
-export function delivered(list: Unsent[], orderId: number, messages: ChatMessage[]) {
-  return list.filter(u => u.orderId === orderId && u.afterId !== null
+export function delivered(list: Unsent[], orderId: number, messages: ChatMessage[], assignment?: string) {
+  return list.filter(u => u.orderId === orderId && u.assignment === assignment && u.afterId !== null
     && messages.some(m => m.mine && m.body === u.body && m.id > (u.afterId as number)));
 }
 
 export type SendOutcome<T> = { state: 'sent'; list: Unsent[]; reply: T } | { state: 'full'; list: Unsent[] }
   | { state: 'refused' | 'unsent'; list: Unsent[]; error: unknown; durable: boolean };
 
-/** Save, then send. `save` reports whether the record reached storage; a failure keeps the text in memory only. */
-export async function sendText<T>(o: { list: Unsent[]; orderId: number; body: string; now?: number; afterId: number | null;
-  save: (list: Unsent[]) => Promise<boolean>; post: (entry: Unsent) => Promise<T> }): Promise<SendOutcome<T>> {
-  const queued = queue(o.list, o.orderId, o.body, o.now ?? Date.now(), o.afterId);
+/** Save, then send. `save` reports whether the record reached storage; a failure keeps the text in memory only.
+ *  Pass `latest` so post-await updates apply against the live list instead of overwriting concurrent changes. */
+export async function sendText<T>(o: { list: Unsent[]; orderId: number; assignment?: string; body: string; now?: number; afterId: number | null;
+  latest?: () => Unsent[]; save: (list: Unsent[]) => Promise<boolean>; post: (entry: Unsent) => Promise<T> }): Promise<SendOutcome<T>> {
+  const queued = queue(o.list, o.orderId, o.body, o.now ?? Date.now(), o.afterId, o.assignment);
   if (!queued) return { state: 'full', list: o.list };
   const durable = await o.save(queued.list); // before the request: a reply lost after this point is still recoverable
+  const current = () => o.latest ? o.latest() : queued.list;
   try {
     const reply = await o.post(queued.entry);
-    const list = without(queued.list, queued.entry.requestId);
+    const list = without(current(), queued.entry.requestId);
     await o.save(list);
     return { state: 'sent', list, reply };
   } catch (error) {
-    if (!undeliverable(error)) return { state: 'unsent', list: queued.list, error, durable };
-    const list = without(queued.list, queued.entry.requestId);
+    if (!undeliverable(error)) return { state: 'unsent', list: current(), error, durable };
+    const list = without(current(), queued.entry.requestId);
     await o.save(list);
     return { state: 'refused', list, error, durable };
   }

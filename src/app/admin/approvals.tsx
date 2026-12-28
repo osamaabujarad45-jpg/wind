@@ -15,7 +15,7 @@ import { Button, confirm, Empty, ErrorText, Field, fill, haptic, Header, Loading
 import { SkeletonList } from '../../wind-kit';
 
 export default function Approvals() {
-  const { c, err, money, language } = useCopy();
+  const { c, err, money, language, rtl } = useCopy();
   const { date } = useFormat();
   const { me } = useSession();
   const shop = !!me?.capabilities?.enabledServices?.includes('shop');
@@ -64,8 +64,12 @@ export default function Approvals() {
     () => void decide(`driver${u.id}`, `/admin/users/${u.id}/approve`, u.captainApproval
       ? { expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision, expectedState: u.captainApproval.state } : {}), c.approve, c.cancel, false);
   // A refusal says why, and the applicant reads it in their support conversation; they can apply again at once.
-  const declineDriver = (u: User) => u.captainApproval && declining && void decide(`decline${u.id}`, `/admin/users/${u.id}/decline`,
-    { reason: declining.reason.trim(), expectedApplicationId: u.captainApproval.applicationId, expectedRevision: u.captainApproval.revision });
+  const declineDriver = (u: User) => {
+    const approval = u.captainApproval, reason = declining?.reason.trim();
+    if (!approval || !reason) return;
+    confirm(`${c.reject}: ${isolate(u.name)}${rtl ? '\u061F' : '?'}`, () => void decide(`decline${u.id}`, `/admin/users/${u.id}/decline`,
+      { reason, expectedApplicationId: approval.applicationId, expectedRevision: approval.revision }), c.reject, c.cancel);
+  };
   // A-03, as on the Plans tab: the decision names who, which plan and how much before it is sent.
   const decidePlan = (s: Subscription, action: 'activate' | 'reject') => confirm(
     fill(action === 'activate' ? c.subActivateReview : c.subRejectReview, { n: isolate(s.userName ?? ''), p: s.plan === 'plus' ? c.plusTitle : c.proTitle, a: money(s.price) }),
@@ -104,7 +108,7 @@ export default function Approvals() {
           {declining?.id === u.id && <AdminFields>
             <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining.reason} maxLength={500} disabled={!!busy} onChangeText={reason => setDeclining({ id: u.id, reason })} />
             <AdminActions>
-              <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5}
+              <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5} hint={busy ? undefined : c.proofResetReason}
                 onPress={() => declineDriver(u)} />
               <Button title={c.cancel} size="sm" label={`${c.cancel}: ${u.name}`} variant="ghost" disabled={!!busy} onPress={() => setDeclining(null)} />
             </AdminActions>

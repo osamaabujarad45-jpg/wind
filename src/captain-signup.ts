@@ -1,5 +1,5 @@
 // Pure validation and state helpers for Wind 4 Captain sign-up (Group 7: Q-CaptainCar, Q-CaptainPapers).
-import type { Vehicle } from './model';
+import { latinDigits, type Vehicle } from './model.ts';
 
 /** Owner decision, 22 Dec 2026: captains join without papers for now. Sign-up goes Car -> Review; set this to true to
  *  put the papers step back when papers become a rule (docs/operations/captain-papers.md). The step asks for the number on each
@@ -43,7 +43,7 @@ export function clampSeats(vehicle: Vehicle, seats: number): number {
 }
 
 export function validCarYear(year: string, nowYear = new Date().getFullYear()): boolean {
-  const trimmed = year.trim();
+  const trimmed = latinDigits(year).trim();
   if (!/^\d{4}$/.test(trimmed)) return false;
   const n = Number(trimmed);
   return n >= 1980 && n <= nowYear + 1;

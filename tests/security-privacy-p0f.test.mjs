@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -185,7 +185,9 @@ try {
     .run('a'.repeat(64), customer.user.id, Date.now() + 86_400_000, Date.now());
 
   // Pre-create ledger with permissive mode 0o644 to verify deleteAccount tightens it to 0o600 on POSIX.
-  writeFileSync(ledgerPath, '', { mode: 0o644 });
+  writeFileSync(ledgerPath, '');
+  // A private runner's umask can otherwise start the fixture at 0600 and mask a regression.
+  if (process.platform !== 'win32') chmodSync(ledgerPath, 0o644);
 
   db.prepare(`INSERT INTO push_outbox (dedup_key, user_id, transport, destination, kind, occurred_at, expires_at, status)
     VALUES ('old-notice', ?, 'webpush', 'https://fcm.googleapis.com/fcm/send/their-phone', 'cash', 1, 2, 'delivered')`).run(customer.user.id);
@@ -297,7 +299,8 @@ try {
   if (process.platform !== 'win32') {
     const linked = await call('/auth/register', { body: { phone: '0599560007', name: 'Linked', password: 'secret1' } });
     const kept = join(dir, 'kept-ledger'), target = join(dir, 'target');
-    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched', { mode: 0o644 });
+    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched');
+    chmodSync(target, 0o644);
     for (const link of [symlinkSync, linkSync]) {
       link(target, ledgerPath);
       await call('/me/delete', { token: linked.token, body: { password: 'secret1' }, expect: 500 });

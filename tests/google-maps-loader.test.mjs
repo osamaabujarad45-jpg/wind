@@ -16,6 +16,8 @@ try {
   const now = Date.now();
   configureRuntime({ schemaVersion: 1, revision: 'a'.repeat(16), issuedAt: now, expiresAt: now + 60_000,
     values: { mapReadyTimeoutMs: 7_000 }, mapProviders: { initialMapProvider: 'baseline', fallbackMapProviders: ['baseline'], missingProviderDefault: 'baseline' } });
+  for (const key of ['', '   ']) await assert.rejects(loadGoogleMaps(key), /google maps missing key/);
+  assert.equal(tags.size + timers.size, 0, 'missing credentials never start a script or timer');
   const first = loadGoogleMaps('restricted key');
   assert.equal(loadGoogleMaps('restricted key'), first, 'concurrent maps share one script');
   assert.equal(tags.size, 1);

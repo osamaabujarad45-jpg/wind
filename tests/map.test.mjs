@@ -534,10 +534,13 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const web = join(dir, 'web');
   mkdirSync(web);
   writeFileSync(join(web, 'map.html'), page);
+  // This server only hands out a file: on its own SQLite, also when the suite itself runs against PostgreSQL.
+  const own = { ...process.env, WEB_ROOT: web, DB_PATH: join(web, 'w.db') };
+  for (const key of ['WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_GUARD', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA']) delete own[key];
   const child = await promisify(execFile)(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
     `const { server, shutdown } = await import(${JSON.stringify(new URL('../server/main.ts', import.meta.url).href)}); server.listen(0, async () => {
       const r = await fetch('http://127.0.0.1:' + server.address().port + '/map.html'); console.log(r.status, r.headers.get('content-type'), r.headers.get('cache-control'), (await r.text()).includes('maplibre')); await shutdown(); });`],
-    { env: { ...process.env, WEB_ROOT: web, DB_PATH: join(web, 'w.db') }, encoding: 'utf8' });
+    { env: own, encoding: 'utf8' });
   assert.equal(child.stdout.trim(), '200 text/html; charset=utf-8 no-cache true', child.stderr);
 
   // The production web build is tree-shaken (SPEC-web-bundle.md); losing the flags silently re-adds ~190 kB gzip.

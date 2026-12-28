@@ -78,6 +78,7 @@ function harness(opts = {}) {
     'src/profile-switch.tsx': { openProfiles: () => pushes.push('/profiles'), useProfileUpdates: () => updates,
       profilesLabel: (c, n) => n ? `${c.profiles}, ${n} waiting` : c.profiles },
     'src/pickup-location.ts': opts.pickup ?? { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: () => null },
+    'src/use-text-scale.ts': { useTextScale: () => 1 },
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({

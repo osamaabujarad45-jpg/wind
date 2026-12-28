@@ -2,7 +2,7 @@
 // D-1: only an offer the customer could still accept holds that back. `--postgres` runs the offer cases there instead.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { OFFER_TTL_MS } from '../src/model.ts';
+import { OFFER_TTL_MS, commissionOn, defaultSettings } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 import { productionServer } from './support/production.mjs';
 import { SEARCH_QUIET_MS as clientQuiet, searchUnanswered } from '../src/ride-flow.ts';
@@ -42,7 +42,42 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     assert.deepEqual(await persistence.one('SELECT job_alerted_at, unaccepted_notified_at FROM orders WHERE id = ?', order.id), before);
     await finish(order);
   };
+  const ceiling = value => persistence.run("INSERT INTO settings (key,value) VALUES ('orderCashCeiling',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", value);
+  const originalCeiling = await persistence.one("SELECT value FROM settings WHERE key='orderCashCeiling'");
+  const restoreCeiling = () => originalCeiling ? ceiling(originalCeiling.value) : persistence.run("DELETE FROM settings WHERE key='orderCashCeiling'");
+  const offerList = async order => (await call('/orders', customer)).find(row => row.id === order.id).offers;
+  const detailOffers = async order => (await call(`/orders/${order.id}`, customer)).offers;
   for (const service of ['ride', 'parcel']) {
+    // A live offer that no longer fits the current door-cash limit is not an answer.
+    const overLimit = await waiting(service, [first]);
+    const originalOffers = await detailOffers(overLimit);
+    const price = overLimit.recommendedPrice;
+    try {
+      await ceiling(price); // equality is permitted
+      assert.equal(originalOffers.length, 1);
+      assert.deepEqual(await detailOffers(overLimit), originalOffers);
+      await sweepOpenSearches();
+      assert.deepEqual(await state(overLimit), silent, `${service}: at the ceiling still counts`);
+      await ceiling(price - 1);
+      assert.deepEqual(await offerList(overLimit), [], `${service}: no unacceptably priced offer on the list`);
+      assert.deepEqual(await detailOffers(overLimit), []);
+      await call(`/orders/${overLimit.id}/offers/${first.id}/accept`, customer, {}, { expect: 409, error: 'over_cash_ceiling' });
+      await ceiling(price);
+      assert.deepEqual(await detailOffers(overLimit), originalOffers, 'raising the ceiling restores the original live revision');
+      await ceiling(price - 1);
+      await answered(overLimit, `${service}: lowered cash ceiling`);
+    } finally { await restoreCeiling(); }
+
+    const partlyOver = await waiting(service, [first, second]);
+    await call(`/jobs/${partlyOver.id}/offer`, second, { price: partlyOver.recommendedPrice + 1 });
+    try {
+      await ceiling(partlyOver.recommendedPrice);
+      assert.deepEqual((await offerList(partlyOver)).map(o => o.driverId), [first.id]);
+      assert.deepEqual((await detailOffers(partlyOver)).map(o => o.driverId), [first.id]);
+      await sweepOpenSearches();
+      assert.deepEqual(await state(partlyOver), silent, 'a valid lower offer is still an answer');
+    } finally { await restoreCeiling(); await finish(partlyOver); }
+
     const fresh = await waiting(service, [first]);
     assert.equal(await shown(fresh), 1);
     await sweepOpenSearches();
@@ -95,14 +130,72 @@ async function offerCases({ call, persistence, sweepOpenSearches }, customer, ca
     assert.deepEqual(await state(taken), silent, `${service}: an assigned order is not searching`);
     await finish(taken);
   }
+  // Two captains offered on a parcel. Take another shareable parcel at the same cap: the first now has too much held cash,
+  // even though the vehicle has room. Both customer reads and the search reminder agree with the acceptance guard.
+  const capped = await waiting('parcel', [first, second]), held = await book('parcel');
+  const originalOffers = await detailOffers(capped), cap = Math.max(commissionOn(capped.recommendedPrice, defaultSettings.commission), commissionOn(held.price, defaultSettings.commission));
+  const setCap = value => persistence.run("INSERT INTO settings(key,value) VALUES('driverCashCap',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", value);
+  const originalCap = await persistence.one("SELECT value FROM settings WHERE key='driverCashCap'");
+  try {
+    await setCap(cap);
+    assert.equal(originalOffers.length, 2);
+    assert.deepEqual(await offerList(capped), originalOffers);
+    await call(`/jobs/${held.id}/accept`, first, {});
+    assert.deepEqual(await offerList(capped), originalOffers.filter(o => o.driverId === second.id));
+    assert.deepEqual(await detailOffers(capped), originalOffers.filter(o => o.driverId === second.id));
+    assert.equal((await call(`/orders/${capped.id}/offers/${first.id}/accept`, customer, {}, { expect: 409, error: 'offer_expired' })).error, 'offer_expired');
+    await sweepOpenSearches();
+    assert.deepEqual(await state(capped), silent, 'the other captain still has an acceptable offer');
+    await finish(held);
+    assert.deepEqual(await detailOffers(capped), originalOffers, 'the exposure clears, keeping the original revisions');
+    await setCap(commissionOn(capped.recommendedPrice, defaultSettings.commission) - 0.01);
+    assert.deepEqual(await detailOffers(capped), []);
+    await answered(capped, 'no captain can accept without exceeding the cash cap');
+  } finally {
+    if (originalCap) await setCap(originalCap.value); else await persistence.run("DELETE FROM settings WHERE key='driverCashCap'");
+  }
+  if (persistence.backend === 'postgres') {
+    const codOrder = await waiting('parcel', [first]);
+    const price = codOrder.recommendedPrice, originalOffers = await detailOffers(codOrder);
+    // Synthetic retained COD on a parcel returned to the search pool after release, as in the payments suite.
+    await persistence.run("INSERT INTO merchant_cod(id,order_id,beneficiary,goods_minor,status,remittance_due_at,created_at) VALUES(?::uuid,?,?,?,'expected',?,?)",
+      randomUUID(), codOrder.id, 'Synthetic merchant', 123, Date.now() + 86_400_000, Date.now());
+    try {
+      await ceiling(price + 1.23);
+      assert.deepEqual(await offerList(codOrder), originalOffers, 'goods plus fare at exact agora boundary');
+      await sweepOpenSearches();
+      assert.deepEqual(await state(codOrder), silent);
+      await persistence.run('UPDATE merchant_cod SET goods_minor=124 WHERE order_id=?', codOrder.id);
+      assert.deepEqual(await detailOffers(codOrder), [], 'one agora over the ceiling hides an otherwise live offer');
+      await call(`/orders/${codOrder.id}/offers/${first.id}/accept`, customer, {}, { expect: 409, error: 'over_cash_ceiling' });
+      await persistence.run("UPDATE merchant_cod SET status='returned' WHERE order_id=?", codOrder.id);
+      assert.deepEqual(await detailOffers(codOrder), originalOffers, 'returned goods COD no longer counts toward the ceiling');
+      await persistence.run("UPDATE merchant_cod SET status='expected' WHERE order_id=?", codOrder.id);
+      await answered(codOrder, 'goods COD takes fare over the cash ceiling');
+    } finally { await restoreCeiling(); }
+  }
   // More answered searches than one pass handles never keep an unanswered one waiting behind them.
   const template = await waiting('parcel', [first]), crowd = [template];
-  const columns = 'customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,status,created_at,updated_at,job_alerted_at';
+  const columns = 'customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,recommended_price,status,created_at,updated_at,job_alerted_at';
   for (let i = 0; i < 55; i++) {
     const { id } = await persistence.one(`INSERT INTO orders (${columns}) SELECT ${columns} FROM orders WHERE id = ? RETURNING id`, template.id);
     crowd.push({ id });
-    if (i < 54) await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, 20, ?, ?)', id, first.id, Date.now(), randomUUID());
+    if (i < 54) await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, ?, ?, ?)', id, first.id, template.recommendedPrice, Date.now(), randomUUID());
   }
+  // The ceiling comes with the offers and goods in one batched read, never one for every order or offer.
+  const reads = { settings: 0, cod: 0 }, all = persistence.all;
+  persistence.all = async function (sql, ...params) {
+    if (sql === 'SELECT key, value FROM settings') reads.settings++;
+    if (/\bFROM merchant_cod\b/i.test(sql)) reads.cod++;
+    return all.call(this, sql, ...params);
+  };
+  try {
+    const listed = new Map((await call('/orders?status=searching', customer)).map(order => [order.id, order]));
+    for (const order of crowd.slice(0, -1)) assert.equal(listed.get(order.id).offers.length, 1, 'all 55 valid answers in the same GET');
+    assert.deepEqual(listed.get(crowd.at(-1).id).offers, []);
+    assert.equal(reads.settings, 0, 'a many-order GET spends no statement on the ceiling');
+    assert.equal(reads.cod, persistence.backend === 'postgres' ? 1 : 0, 'goods reads are batched and skipped for SQLite');
+  } finally { persistence.all = all; }
   await sweepOpenSearches();
   assert.deepEqual(await state(crowd.at(-1)), spoken, 'the unanswered search behind 55 answered ones');
   for (const order of crowd.slice(0, -1)) assert.deepEqual(await state(order), silent);
@@ -118,7 +211,11 @@ if (process.argv.includes('--postgres')) {
   const main = await import('../server/main.ts');
   await new Promise(resolve => main.server.listen(0, '127.0.0.1', resolve));
   const http = apiCaller(() => `http://127.0.0.1:${main.server.address().port}/api`);
-  const call = (path, who, body) => http(path, { token: who.token, body });
+  const call = async (path, who, body, { expect, error } = {}) => {
+    const value = await http(path, { token: who.token, body, expect });
+    if (error) assert.equal(value.error, error, path);
+    return value;
+  };
   const person = async (role, phone, vehicle = null) => {
     const now = Date.now(), token = randomBytes(32).toString('hex');
     const { id } = await main.persistence.one('INSERT INTO users(phone,name,password,role,status,vehicle,created_at,approved_at) VALUES(?,?,?,?,?,?,?,?) RETURNING id',

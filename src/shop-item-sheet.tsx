@@ -1,7 +1,8 @@
 // One item, its choices and how many: the sheet a customer meets before an item with options enters the cart (DLV-01/02).
 // Nothing the customer could pick differently is picked for them, and the button carries the exact price it adds.
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useTextScale } from './use-text-scale';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Art } from './art';
@@ -30,7 +31,7 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
   const [qty, setQty] = useState(initialQtyMilli);
   const picked = openSelections(groups, chosen);
   // Large text or a short window: the name and the quantity scroll with the options, so the options always have room.
-  const compact = useWindowDimensions().fontScale > wrapAbove || height < 560;
+  const compact = useTextScale() > wrapAbove || height < 560;
   const nameOf = (x: { nameAr: string; nameEn: string }) => language === 'ar' ? x.nameAr : x.nameEn;
   const missing = missingGroup(groups, picked);
   const priced = priceItemWithVariants(item.priceAgorot, groups, picked);

@@ -16,7 +16,7 @@ import { MapSheet, SIDE_SHEET, useSideSheet } from '../map-sheet';
 import { PinLocationNotice } from '../pin-sheet';
 import { etaShort, RouteLine, ServiceIcon, SlotPicker, useFormat } from '../parts';
 import { SceneMap } from '../scene-map';
-import { ControlStrip, Note, Skeleton, StopMark } from '../wind-kit';
+import { ControlStrip, MoneyLine, Note, Skeleton, StopMark } from '../wind-kit';
 import { PictureChoices, Plate, PriceChoice, PriceSign, RoutePlate, sizeArt } from '../booking-views';
 import { pinPanel } from '../pin-layout';
 import { parcelCashTerms, ParcelPinNeededCard, ParcelPriceSection, pinSupportDraft, routeSupportDraft, RouteUnavailableCard, type RouteUnavailableMode } from '../parcel-pricing-views';
@@ -1483,9 +1483,9 @@ function BookForm() {
           {preview && <Txt variant="caption">{`${preview.km} ${c.km}`}</Txt>}
           {shownBreakdown && <ListRow icon="calculator-outline" label={c.priceHow} expanded={priceOpen} onPress={() => setPriceOpen(open => !open)} />}
           {shownBreakdown && priceOpen && <View style={styles.breakdown}>
-            {shownBreakdown.parts.map(part => <PriceLine key={part.key} label={partLabel(part)} value={money(part.amount)} />)}
-            <PriceLine label={c.recommendedPrice} value={money(shownBreakdown.total)} strong />
-            <PriceLine label={c.priceOffers} value={fill(c.offerRange, { lo: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[0]), hi: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[1]) })} />
+            {shownBreakdown.parts.map(part => <MoneyLine key={part.key} label={partLabel(part)} value={money(part.amount)} />)}
+            <MoneyLine label={c.recommendedPrice} value={money(shownBreakdown.total)} strong />
+            <MoneyLine label={c.priceOffers} value={fill(c.offerRange, { lo: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[0]), hi: money(offerRange(shownBreakdown.total, sharedSeats ? Number(option) : 1)[1]) })} />
           </View>}
         </View>}
         {isCustomer && <View style={styles.promo}>
@@ -1538,15 +1538,6 @@ function BookForm() {
 }
 
 const placeIcons = { home: 'home-outline', work: 'briefcase-outline', other: 'star-outline' } as const;
-
-/** One line of the price breakdown: label at the reading start, the amount left to right at the end. */
-function PriceLine({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  const { row } = useCopy();
-  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)} style={{ flexDirection: row, justifyContent: 'space-between', gap: 12 }}>
-    <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1 }}>{label}</Txt>
-    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
-  </View>;
-}
 
 // "Save to my places" under a landmark field: one tap reveals Home / Work / Other.
 function SavePlace({ city: placeCity, note, point, saved, onSave }: { city: CityId; note: string; point: Point | null; saved: SavedPlace[]; onSave: (label: SavedPlace['label'], city: CityId, note: string, point: Point | null, pinOnly?: boolean) => Promise<void> }) {

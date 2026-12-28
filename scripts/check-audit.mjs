@@ -67,7 +67,10 @@ export function picomatchReviewed(lock = JSON.parse(readFileSync(join(root, 'pac
       try { installed = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name; } catch { installed = undefined; }
       const named = [entry?.name, installed, folder].some(name => name === 'picomatch' || /^picomatch-[24]$/.test(name ?? ''));
       if (!named) continue;
-      if (!trees.has(real(dir))) return false; // missing, unreadable or unreviewed
+      const actual = real(dir);
+      // The Docker runner may expose prepared dependencies through a symlink farm rooted outside the checkout. Exact
+      // tree hashes keep this equivalent to an in-checkout link while refusing any changed or unreviewed copy.
+      if (![...trees].some(tree => actual === tree || treeHash(actual) === treeHash(tree))) return false;
       copies.add(path);
     }
     if (audited === null) return false;

@@ -18,9 +18,9 @@ export function Plate({ children, style, label }: { children: React.ReactNode; s
 }
 
 /** One row of a plate. `pad` is for plain content; a ListRow brings its own padding. */
-export function PlateRow({ children, pad = false, style }: { children: React.ReactNode; pad?: boolean; style?: StyleProp<ViewStyle> }) {
+export function PlateRow({ children, pad = false, style, onLayout }: { children: React.ReactNode; pad?: boolean; style?: StyleProp<ViewStyle>; onLayout?: () => void }) {
   const styles = useStyles();
-  return <View style={[styles.row, pad && styles.pad, style]}>{children}</View>;
+  return <View onLayout={onLayout} style={[styles.row, pad && styles.pad, style]}>{children}</View>;
 }
 
 /** A fact with its mark, on the same column as a ListRow's icon and label. */
@@ -39,7 +39,7 @@ export function FactRow({ icon, children, color, tone, strong }: { icon: IconNam
 export function Stars({ value, variant = 'caption' }: { value: number; variant?: 'caption' | 'label' | 'title' }) {
   const { name, palette } = useTheme();
   const { row } = useCopy();
-  return <View accessible accessibilityLabel={aloud(`★ ${value}`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+  return <View accessible accessibilityLabel={aloud(`${value} / 5`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
     <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={name === 'night' ? palette.clay : palette.warn} />
     <Txt variant={variant} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{String(value)}</Txt>
   </View>;

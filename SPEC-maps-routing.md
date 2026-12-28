@@ -40,7 +40,7 @@ geometry. See [the fallback rules](docs/quality/contracts.md).
 
 Test malformed coordinates, route source mismatch, timeout, 403/429, empty
 route, camera gestures, attribution, CSP hash, fallback and provider budget.
-Verify the physical Android map with the SM-A5360.
+Verify the physical Android map with the OPPO CPH2127.
 
 ## Boundaries
 

@@ -14,21 +14,64 @@ if (process.platform === 'win32') {
 const output = resolve('.expo/phone-qa/device');
 const adbCommand = process.env.ADB_PATH || 'adb';
 const invokeAdb = (...args) => execFileSync(adbCommand, args, { timeout: 30_000, maxBuffer: 24 * 1024 * 1024 });
-export function selectPhone(run = invokeAdb, env = process.env) {
+export function selectPhone(run = invokeAdb, env = process.env, supplementalApi) {
   const devices = run('devices').toString().split(/\r?\n/)
-    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
+    .filter(line => line.endsWith('\tdevice') && !/^(?:emulator-|localhost:|127(?:\.\d+){3}:|\[?::1\]?:)/i.test(line))
     .map(line => line.split('\t')[0]);
   const serial = env.WIND_PHONE_SERIAL?.trim() || env.ANDROID_SERIAL?.trim() || (devices.length === 1 ? devices[0] : undefined);
   assert.ok(serial && devices.includes(serial), 'Select the connected physical OPPO with WIND_PHONE_SERIAL or ANDROID_SERIAL');
   const prop = name => run('-s', serial, 'shell', 'getprop', name).toString().trim();
   assert.notEqual(prop('ro.kernel.qemu'), '1', 'Physical phone required');
   const model = prop('ro.product.model');
-  assert.equal(model, 'CPH2127', 'Physical OPPO CPH2127 required');
-  return { serial, model };
+  assert.notEqual(prop('ro.boot.qemu'), '1', 'Physical phone required');
+  assert.doesNotMatch(prop('ro.hardware'), /goldfish|ranchu|vbox86|cutf|cuttlefish/i, 'Physical phone required');
+  assert.doesNotMatch(prop('ro.build.characteristics'), /emulator/i, 'Physical phone required');
+  assert.doesNotMatch(model, /emulator|^sdk(?:_| |$)/i, 'Physical phone required');
+  const api = Number(prop('ro.build.version.sdk'));
+  const android = prop('ro.build.version.release');
+  if (supplementalApi === undefined) {
+    assert.equal(model, 'CPH2127', 'Physical OPPO CPH2127 required');
+  } else {
+    assert.ok([24, 25].includes(supplementalApi) && env.WIND_PHONE_SERIAL?.trim(), 'Select an API 24 or 25 phone explicitly');
+    assert.equal(api, supplementalApi, 'Wrong API for supplemental check');
+  }
+  assert.ok(model && android && Number.isInteger(api) && api >= 24, 'Missing or unsupported Android device identity');
+  return { serial, model, android, api };
 }
 let selectedPhone;
 export const phone = () => selectedPhone ??= selectPhone();
 export const adb = (...args) => invokeAdb('-s', phone().serial, ...args);
+const expandedUrl = 'http://127.0.0.1:4188/?expandedPhone=qa';
+// Run on the USB host. Only the dedicated Chrome target id and non-identifying device facts go to the SSH worker.
+export async function expandedPhoneTarget(run = invokeAdb, env = process.env, request = fetch) {
+  const { serial, model, android, api } = selectPhone(run, env);
+  const forwards = run('forward', '--list').toString().trim().split(/\r?\n/);
+  assert.ok(forwards.some(line => {
+    const [owner, local, remote] = line.trim().split(/\s+/);
+    return owner === serial && local === 'tcp:9228' && remote === 'localabstract:chrome_devtools_remote';
+  }), 'Forward port 9228 from the selected OPPO Chrome socket');
+  const response = await request('http://127.0.0.1:9228/json/list', { signal: AbortSignal.timeout(5000), redirect: 'error' });
+  assert.ok(response.ok, 'Cannot list the selected phone’s Chrome tabs');
+  const tabs = (await response.json()).filter(tab => tab.type === 'page' && tab.url === expandedUrl);
+  assert.equal(tabs.length, 1, 'Open exactly one expandedPhone tab on the selected OPPO');
+  assert.match(tabs[0].id, /^[a-f0-9]{32}$/i, 'Expected an Android Chrome target ID');
+  return { model, android, api, targetId: tabs[0].id };
+}
+// On the SSH worker, identify the same page again before assigning it to the test or its cleanup.
+export async function expandedPhonePage(pages, targetId) {
+  const matches = pages.filter(p => p.url() === expandedUrl);
+  assert.ok(matches.length <= 1, 'Expected only one expandedPhone tab');
+  const [candidate] = matches;
+  if (!candidate) return null;
+  const session = await candidate.context().newCDPSession(candidate);
+  try {
+    const { targetInfo } = await session.send('Target.getTargetInfo');
+    assert.equal(targetInfo.targetId, targetId, 'Chrome target does not match the tab verified on the USB host');
+    assert.equal(targetInfo.url, expandedUrl, 'The dedicated tab navigated away');
+  } finally { await session.detach(); }
+  assert.equal(candidate.url(), expandedUrl, 'The dedicated tab navigated away');
+  return candidate;
+}
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const decode = text => text.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export function nodes(xml) {
@@ -267,12 +310,18 @@ function verifyActivity(before, role) {
   assert.ok(after.run === before.run && after[role] > before[role],
     'BLOCKED: no fresh successful Android request to the same local test backend');
 }
+export function checkBuildSet(artifacts, version) {
+  const entries = Object.values(artifacts);
+  assert.equal(new Set(entries.map(info => info.runId)).size, 1, 'Mixed APK build runs');
+  assert.ok(entries.every(info => info.versionName === version), 'QA version differs from app.json');
+  assert.equal(new Set(entries.map(info => info.versionCode)).size, 1, 'Mixed APK version codes');
+}
 export function verifyCandidate(roles) {
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const manifest = process.env.WIND_PHONE_MANIFEST || resolve('.expo/phone-qa/apks/artifacts.json');
   const entries = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
   const verified = Object.fromEntries(roles.map(role => [role, verifyInstalled(entries, role, revision)]));
-  assert.equal(new Set(Object.values(verified).map(info => info.runId)).size, 1, 'Mixed APK build runs');
+  checkBuildSet(verified, JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo.version);
   return verified;
 }
 async function preflight(roles) {
@@ -311,7 +360,11 @@ export async function captureRun(mode, check, directory = output) {
   try { save('passed', await check()); }
   catch (error) { save('blocked'); throw error; }
 }
-async function smoke() {
+export function captureSmoke(directory = output, check = smoke, options = {}) {
+  const read = (name, role) => snapshot(name, role, { ...options, directory });
+  return captureRun('smoke', () => check(read), directory);
+}
+async function smoke(read) {
   const roles = ['customer', 'driver', 'admin'];
   const artifacts = await preflight(roles);
   const results = [];
@@ -321,7 +374,7 @@ async function smoke() {
     const before = sandboxActivity();
     adb('shell', 'am', 'start', '-W', '-n', `${pkg}/.MainActivity`);
     await pause(5_000);
-    const ui = await snapshot(`${role}-home`, role);
+    const ui = await read(`${role}-home`, role);
     const text = ui.map(n => n.text || n['content-desc']).filter(Boolean);
     assert.ok(ui.some(n => n.package === pkg), `${role} is foreground`);
     assert.ok(!text.includes('تسجيل الدخول') && !text.includes('Sign in'), `${role} opens without authentication`);
@@ -329,14 +382,15 @@ async function smoke() {
     // Role-specific identity must be visible on its account/dashboard screen.
     open(role, role === 'customer' ? 'account' : role === 'driver' ? 'driver/account' : 'admin');
     await pause(2_000);
-    const account = await snapshot(`${role}-identity`, role);
+    const account = await read(`${role}-identity`, role);
     const accountText = account.map(n => n.text || n['content-desc']).filter(Boolean);
     assert.ok(roleIdentityShown(role, accountText), `${role} shows its provisioned role identity`);
     verifyActivity(before, role);
     results.push({ role, package: pkg, ...artifacts[role], passed: true });
     console.log(`PASS ${role}: cold launch, no sign-in or Metro, correct role identity`);
   }
-  return { results };
+  const { model, android, api } = phone();
+  return { model, android, api, results };
 }
 // Customer and driver accounts show the provisioned name. Wind Control no longer prints the operator's name, so the
 // admin app must show the admin-only dashboard title and Pending/Approvals tab. verifyActivity then requires a fresh
@@ -380,11 +434,23 @@ async function ordinary() {
   await ordinarySignIn();
   verifyActivity(before, 'ordinary');
   console.log('PASS ordinary: no bundled credentials, normal sign-in shown');
-  return artifact;
+  const { model, android, api } = phone();
+  return { model, android, api, ...artifact };
 }
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  if (process.argv[2] === 'smoke') await captureRun('smoke', smoke);
-  else if (process.argv[2] === 'ordinary') await captureRun('ordinary', ordinary);
+  if (process.argv[2] === 'identity') {
+    assert.ok(process.argv[3]?.trim(), 'Select a physical phone by serial');
+    selectPhone(invokeAdb, { WIND_PHONE_SERIAL: process.argv[3] });
+  } else if (process.argv[2] === 'expanded-target') {
+    console.log(JSON.stringify(await expandedPhoneTarget()));
+  } else if (process.argv[2] === 'smoke') await captureSmoke();
+  else if (['api24', 'api25'].includes(process.argv[2])) {
+    const target = process.argv[2], directory = join(output, target);
+    await captureSmoke(directory, async read => {
+      selectedPhone = selectPhone(invokeAdb, process.env, Number(target.slice(3)));
+      return smoke(read);
+    });
+  } else if (process.argv[2] === 'ordinary') await captureRun('ordinary', ordinary);
   else if (process.argv[2] === 'snapshot') console.log((await snapshot(process.argv[3] || 'current', process.argv[4])).filter(n => n.text || n['content-desc']).map(n => ({ text: n.text, description: n['content-desc'], bounds: n.bounds, clickable: n.clickable })));
-  else throw new Error('Use smoke, ordinary or snapshot <name> <role>');
+  else throw new Error('Use identity <serial>, expanded-target, smoke, api24, api25, ordinary or snapshot <name> <role>');
 }
