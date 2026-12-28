@@ -55,6 +55,7 @@ import {
 import { DoneArt } from '../../art-scene';
 import { face, layers, motion, radius, sheet, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
+import { useOnce } from '../../use-once';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, CodeCells, ControlStrip, JourneyRail, Note, PersonRow, SignPanel, SkeletonCard, SkeletonList, StopMark } from '../../wind-kit';
@@ -1650,7 +1651,7 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
   const { time } = useFormat();
   const [km, setKm] = useState(review.drivenKm?.toFixed(2) ?? '');
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'' | 'grant' | 'deny'>('');
   const inFlight = useRef(false);
   const [failure, setFailure] = useState('');
   const distance = km.trim() ? typedNumber(km) : NaN;
@@ -1660,12 +1661,12 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
   async function decide(granted: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setBusy(true); setFailure('');
+    setBusy(granted ? 'grant' : 'deny'); setFailure('');
     try {
       await api(`/admin/orders/${orderId}/pickup-pay-review`, { granted, km: granted ? distance : 0, reason: reason.trim() });
       await onDone();
     } catch (error) { setFailure(err(error)); }
-    finally { inFlight.current = false; setBusy(false); }
+    finally { inFlight.current = false; setBusy(''); }
   }
   const { decision, originKm, currentKm, originFixAt, currentFixAt, suggestedCents, drivenKm } = review;
   const distanceText = (km: number | null | undefined) => km == null ? c.pickupPayEvidenceUnavailable : fill(c.pickupPayDistance, { km: km.toFixed(2) });
@@ -1682,14 +1683,14 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
       <Txt variant="caption">{decision.reason}</Txt>
     </> : <>
       {drivenKm != null && <Txt variant="caption">{c.pickupPayDistanceBasis}</Txt>}
-      <Field label={c.pickupPayKm} value={km} onChangeText={setKm} keyboardType="decimal-pad" disabled={busy} />
+      <Field label={c.pickupPayKm} value={km} onChangeText={setKm} keyboardType="decimal-pad" disabled={!!busy} />
       {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: grantPay })}</Txt>}
-      <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={busy} />
+      <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={!!busy} />
       <ErrorText>{failure}</ErrorText>
       <Row gap={8} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <Button title={c.pickupPayGrant} size="sm" loading={busy} disabled={busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm} hint={busy ? c.wait_busy : undefined}
+        <Button title={c.pickupPayGrant} size="sm" loading={busy === 'grant'} disabled={!!busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm} hint={busy ? c.wait_busy : undefined}
           onPress={() => confirm(`${c.pickupPayGrant}: ${grantPay} · ${target}`, () => void decide(true), c.pickupPayGrant, c.cancel, false)} />
-        <Button title={c.pickupPayDeny} size="sm" variant="outline" loading={busy} disabled={busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
+        <Button title={c.pickupPayDeny} size="sm" variant="outline" loading={busy === 'deny'} disabled={!!busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
           onPress={() => confirm(`${c.pickupPayDeny}: ${target}`, () => void decide(false), c.pickupPayDeny, c.cancel)} />
       </Row>
     </>}

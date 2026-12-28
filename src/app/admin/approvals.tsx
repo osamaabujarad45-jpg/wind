@@ -108,7 +108,7 @@ export default function Approvals() {
           {declining?.id === u.id && <AdminFields>
             <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining.reason} maxLength={500} disabled={!!busy} onChangeText={reason => setDeclining({ id: u.id, reason })} />
             <AdminActions>
-              <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5} hint={busy ? c.wait_busy : c.proofResetReason}
+              <Button title={c.reject} size="sm" label={`${c.reject}: ${u.name}`} variant="danger" loading={busy === `decline${u.id}`} disabled={!!busy || declining.reason.trim().length < 5} hint={busy ? undefined : c.proofResetReason}
                 onPress={() => declineDriver(u)} />
               <Button title={c.cancel} size="sm" label={`${c.cancel}: ${u.name}`} variant="ghost" disabled={!!busy} onPress={() => setDeclining(null)} />
             </AdminActions>
