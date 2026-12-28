@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { priorityIdentity } from './priority.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { lockStaffRow, needStaff, staffActor } from './ops.ts';
 type Failure = Error & { status: number };
 const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -80,6 +80,7 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
   try {
     const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(path);
     if (target) {
+      await lockStaffRow(db, user.id); // before the order; only an administrator's row matches
       await authorizeOrder(Number(target[1]), true);
       const row = await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', Number(target[1])) ?? fail(404, 'not_found');
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) fail(400, 'invalid_version');

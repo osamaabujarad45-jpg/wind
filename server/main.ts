@@ -26,7 +26,7 @@ import { codGoodsMinor, codGoodsMinorBatch, createPayments, orderPaymentSettleme
 import { activeMarket } from '../src/market-pack.ts';
 import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
-import { needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
+import { lockStaffRow, needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
@@ -6158,13 +6158,14 @@ const editUser: Handler = async ({ user, params, body }) => {
   if (email && (await one('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?', email, target.id))) fail(409, 'email_taken');
   const identityChanged = phone !== target.phone || email !== (target.email ?? null);
   const roleChanged = role !== target.role;
-  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes require platform_admin.
-  const editScopes = identityChanged || roleChanged || status !== target.status ? [] : ['support'];
-  needStaff(actor, fail, ...editScopes);
   const vehicleChanged = vehicle !== target.vehicle || (accountModes && plate !== (target.plate ?? null));
   const recheck = identityChanged || (!addingCaptain && vehicleChanged) || (status !== target.status && status === 'pending');
   const identityOrRoleChange = recheck || (!accountModes && roleChanged);
   if (!accountModes && selfService && role === 'driver' && (identityChanged || roleChanged || vehicleChanged) && status === 'active') status = 'pending';
+  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes, the one just above
+  // included, require platform_admin.
+  const editScopes = identityChanged || roleChanged || status !== target.status ? [] : ['support'];
+  needStaff(actor, fail, ...editScopes);
   if (production && selfService && role === 'driver' && status === 'active' && !target.approved_at
       && !addingCaptain && !(accountModes && hasCaptainProfile(target))) fail(409, 'pending_approval');
   let carrying: Row[] = [], prelocked: number[] = [];
@@ -6792,6 +6793,9 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       if (persistence.backend === 'postgres' && persistence.inTransaction && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
         // Handler-owned authorization/replay ordering is part of the installed-client contract.
         const orderId = Number(target[1]);
+        // Staff authority before the order, as every admin write takes them: the other order closes a circle with a user edit
+        // (staff row, then the driver's orders) and a role grant (platform administrators, then the staff row).
+        if (user?.role === 'admin') await lockStaffRow(persistence, user.id);
         if (url.pathname.endsWith('/cash-receipt/collect') && body.action !== 'return') {
           // The legacy ledger checks captures. Also exclude an in-flight provider charge
           // before accepting new cash, without disclosing payment state to a non-collector.

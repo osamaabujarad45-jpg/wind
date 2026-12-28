@@ -30,6 +30,8 @@ export async function staffActor(db: Persistence, actor: Actor, lock = false): P
     ? { ...actor, role: row.role, status: row.status, staff_role: row.staff_role }
     : none;
 }
+/** PostgreSQL: pins an administrator's own row before an order row locks. The handler still decides what they may do. */
+export const lockStaffRow = (db: Persistence, id: number) => db.one("SELECT id FROM users WHERE id=? AND role='admin' FOR SHARE", id);
 export class Ops {
   private db: Persistence;
   private fail: Fail;

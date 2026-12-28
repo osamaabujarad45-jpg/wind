@@ -1,6 +1,7 @@
 // Staff-role survival through real HTTP requests on two independent PostgreSQL API processes.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { copy } from '../src/copy.ts';
 import { fixture } from './eligibility-support.mjs';
 
@@ -74,12 +75,27 @@ try {
       grant(f.b.base, owner, helper, 'support')]);
     assert.deepEqual(outcomes.map(r => r.status), [200, 200], JSON.stringify(outcomes));
   }
-  // The two lock modes themselves, held open together: the grant's administrator lock never blocks the owner pin.
+  // Forced overlap: a real grant succeeds while a reply's pin on the owner (KEY SHARE) is still held.
   await f.db.transaction(async () => {
-    await f.db.one("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE", owner.user.id);
-    const replied = await post(f.a.base, `/admin/support/${thread.id}/reply`, helper, { body: 'Synthetic pinned', requestId: randomUUID() });
-    assert.equal(replied.status, 200, JSON.stringify(replied));
+    await f.db.one('SELECT id FROM users WHERE id=? FOR KEY SHARE', owner.user.id);
+    const granted = await grant(f.b.base, owner, helper, 'support');
+    assert.equal(granted.status, 200, JSON.stringify(granted));
   }, { commandId: 'synthetic-owner-pin' });
+  // An administrator's order write waits for its own staff row before it holds the order, with and without a command envelope.
+  const customer = await f.account();
+  const order = await f.call('/orders', { token: customer.token, body: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small',
+    shared: false, contact: '0599700191', detail: 'Synthetic box', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
+  for (const envelope of [{}, { commandId: randomUUID(), expectedVersion: 1 }]) {
+    let pending;
+    await f.db.transaction(async () => {
+      await f.db.one('SELECT id FROM users WHERE id=? FOR NO KEY UPDATE', owner.user.id);
+      pending = post(f.a.base, `/admin/orders/${order.id}/resolve`, owner, { action: 'reattempt', reason: 'Synthetic reason', ...envelope });
+      await sleep(200);
+      assert.ok(await f.db.one('SELECT id FROM orders WHERE id=? FOR UPDATE NOWAIT', order.id), 'the waiting resolve holds no order lock');
+    }, { commandId: `synthetic-staff-first-${envelope.commandId ?? 'plain'}` });
+    const refused = await pending;
+    assert.deepEqual([refused.status, refused.data.error], [409, 'cannot_resolve'], JSON.stringify(refused));
+  }
   console.log('pg-staff-roles: ok');
 } finally {
   try {
