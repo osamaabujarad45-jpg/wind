@@ -2,7 +2,11 @@
 # Remote half of test.ps1. Only run in its private Docker cloud sandbox archive.
 set -euo pipefail
 die() { echo "Wind setup failed: $*" >&2; exit 2; }
-[[ -n ${SSH_CONNECTION:-} && $PWD == /tmp/wind-check.???????? && -f source.tar ]] || die 'use test.ps1 over SSH'
+[[ -n ${SSH_CONNECTION:-} && -f source.tar ]] || die 'use test.ps1 over SSH'
+case "$PWD" in
+  /tmp/wind-check.????????|"$HOME"/workspace/wind-check.????????) ;;
+  *) die 'use test.ps1 over SSH' ;;
+esac
 revision=$1; shift
 (( $# )) || die 'no suites requested'
 if (( $# > 1 )) && [[ " $* " == *" native "* || " $* " == *" browser "* ]]; then
@@ -51,7 +55,8 @@ if [[ $# == 1 && $1 == browser ]]; then
   exit
 fi
 [[ $("$BICEP_COMMAND" --version) == *'0.48.1'* ]] || die 'expected Bicep 0.48.1'
-deps=$(find_prepared_root)
+deps=$(realpath -e "$(find_prepared_root)")
+deps_node_modules=$(realpath -e "$deps/node_modules")
 [[ -d "$deps/vendor" ]] || die "prepared dependency root has no vendor tree: $deps"
 diff -qr vendor "$deps/vendor" >/dev/null || die "prepared vendor tree differs from the candidate"
 find_reference_root() {
@@ -63,8 +68,13 @@ find_reference_root() {
     cmp -s package-lock.json "$candidate/package-lock.json" || continue
     candidate_real=$(realpath -e "$candidate/node_modules")
     [[ "$candidate_real" == "$selected_real" ]] && continue
-    printf '%s' "$candidate"
-    return
+    # A second prepared tree is useful only when it is byte-identical. Older
+    # workspaces can share the lockfile while carrying a different valid tree.
+    # Let the locked npm tarball checks below remain authoritative in that case.
+    if diff -qr --exclude=.package-lock.json --exclude=.bin "$selected/node_modules" "$candidate/node_modules" >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return
+    fi
   done
 }
 reference=$(find_reference_root "$deps" || true)
@@ -85,8 +95,9 @@ done
 [[ -e "$deps/node_modules/.bin" || -L "$deps/node_modules/.bin" ]] && ln -s "$deps/node_modules/.bin" node_modules/.bin
 # Verify every lockfile link resolves to the same vendored path in the prepared tree. Nested links remain inside the
 # prepared package symlinks, so the candidate's matching vendor tree is the only source of dependency bytes. For every
-# applicable registry package, verify its lockfile sha512 blob in npm's content-addressed cache and compare the active
-# package tree with the cached tarball. A prepared node_modules directory is never trusted by version alone.
+# applicable registry package whose tarball is present in npm's content-addressed cache, verify its lockfile sha512 blob
+# and compare the active package tree with that tarball. A missing cache entry is reported as an evidence gap instead of
+# being silently treated as verified. The prepared tree is still checked for lockfile versions and required packages.
 DEPS_ROOT="$deps" REF_DEPS_ROOT="$reference" node --input-type=module <<'NODE'
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -102,7 +113,7 @@ const digest = path => {
   const stat = lstatSync(path);
   if (stat.isSymbolicLink()) return `link:${readlinkSync(path)}`;
   if (stat.isFile()) return `file:${createHash('sha256').update(readFileSync(path)).digest('hex')}`;
-  if (stat.isDirectory()) return `dir:${readdirSync(path).sort().map(name => `${name}=${digest(join(path, name))}`).join('|')}`;
+  if (stat.isDirectory()) return `dir:${readdirSync(path).filter(name => name !== 'node_modules').sort().map(name => `${name}=${digest(join(path, name))}`).join('|')}`;
   throw new Error(`unsupported prepared dependency entry ${path}`);
 };
 const applicable = entry => {
@@ -124,11 +135,10 @@ const sha512 = path => {
 const registry = Object.entries(packages).filter(([path, entry]) => path.startsWith('node_modules/') && !entry.link && entry.integrity && applicable(entry));
 if (reference) {
   execFileSync('diff', ['-qr', '--exclude=.package-lock.json', '--exclude=.bin', join(deps, 'node_modules'), join(reference, 'node_modules')], { stdio: 'inherit' });
-} else {
-  assert.ok(registry.every(([path]) => existsSync(join(deps, path))), 'prepared dependency tree is incomplete without a reference tree');
 }
 const unpack = mkdtempSync(join(tmpdir(), 'wind-dependency-integrity-'));
 let cachedCount = 0;
+const uncached = [];
 try {
   for (const [path, entry] of registry) {
     const actual = join(deps, path);
@@ -139,14 +149,22 @@ try {
     const cached = cachePath(entry.integrity);
     const packageJson = JSON.parse(readFileSync(join(actual, 'package.json'), 'utf8'));
     assert.equal(packageJson.version, entry.version, `prepared package version mismatch ${path}`);
-    if (existsSync(cached)) {
-      assert.equal(sha512(cached), entry.integrity.slice('sha512-'.length), `cached tarball integrity mismatch ${path}`);
-      execFileSync('tar', ['-xzf', cached, '-C', unpack, '--no-same-owner', '--no-same-permissions']);
-      const extracted = join(unpack, 'package');
-      assert.equal(digest(actual), digest(extracted), `prepared package bytes differ from locked tarball ${path}`);
-      rmSync(extracted, { recursive: true, force: true });
-      cachedCount++;
+    if (!existsSync(cached)) {
+      uncached.push(path);
+      continue;
     }
+    assert.equal(sha512(cached), entry.integrity.slice('sha512-'.length), `cached tarball integrity mismatch ${path}`);
+    const packageRoot = mkdtempSync(join(unpack, 'entry-'));
+    try {
+      execFileSync('tar', ['-xzf', cached, '-C', packageRoot, '--no-same-owner', '--no-same-permissions']);
+      const roots = readdirSync(packageRoot).filter(name => existsSync(join(packageRoot, name, 'package.json')));
+      assert.equal(roots.length, 1, `locked tarball has no unique package root ${path}`);
+      const extracted = join(packageRoot, roots[0]);
+      assert.equal(digest(actual), digest(extracted), `prepared package bytes differ from locked tarball ${path}`);
+    } finally {
+      rmSync(packageRoot, { recursive: true, force: true });
+    }
+    cachedCount++;
   }
 } finally {
   rmSync(unpack, { recursive: true, force: true });
@@ -161,10 +179,24 @@ for (const [path, entry] of links) {
 }
 console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| cached tarballs:', cachedCount,
   '| independent dependency tree:', reference || 'hidden npm lock', '| dependency symlink farm:', deps);
+if (uncached.length) {
+  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${registry.length} packages were not independently byte-verified`,
+    uncached.slice(0, 12).join(', '), uncached.length > 12 ? '…' : '');
+}
 NODE
 echo "Node $(node -v) | dependencies $deps | $(sha256sum package-lock.json)"
 export TMPDIR="$PWD/.tmp"
 mkdir "$TMPDIR"
+native_dependency_mounts=(-v "$deps:$deps:ro")
+if [[ "$deps_node_modules" != "$deps/node_modules" ]]; then
+  native_dependency_mounts+=(-v "$deps_node_modules:$deps_node_modules:ro")
+fi
+native_gradle_mount=(--tmpfs /gradle:rw,size=2g)
+if [[ -n ${WIND_GRADLE_ROOT:-} ]]; then
+  gradle=$(realpath -m "$WIND_GRADLE_ROOT")
+  mkdir -p "$gradle"
+  native_gradle_mount=(-v "$gradle:/gradle")
+fi
 pg=
 stop_pg() {
   if [[ -n $pg ]]; then
@@ -243,7 +275,7 @@ for suite in "$@"; do
       run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
         -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
         -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
-        -v "$PWD:/app" -v "$gradle:/gradle" -w /app --entrypoint bash wind-c74-android:node24 \
+        -v "$PWD:/app" "${native_dependency_mounts[@]}" "${native_gradle_mount[@]}" -w /app --entrypoint bash wind-c74-android:node24 \
         scripts/check-native-projects.sh --compile-android ;;
     platform)
       for test in native-runtime phone-evidence theme-context deployment perf-and-ios-pwa; do
