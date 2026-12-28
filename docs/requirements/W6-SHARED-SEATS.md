@@ -42,7 +42,9 @@ It extends `RIDE-13` and decision D-6 of the [SRS](SRS-2026-11-16-wind-one-app.m
 
 ## 3. Data
 
-Two backends, same shape. SQLite: additive block at the end of `sqlite-schema.ts`, `user_version` stays 3. PostgreSQL: next free migration (68 today), one `.sql` file. Times are epoch milliseconds.
+Two backends, same shape. SQLite: additive block at the end of `sqlite-schema.ts`, `user_version` stays 3. PostgreSQL: the next free migration, one `.sql` file. Times are epoch milliseconds.
+
+**Units.** `trips` and `trip_bookings` hold agorot, as `seat_price_agorot` says. `orders.price`, `orders.recommended_price` and `orders.commission` stay in shekels. One helper, `shekels(seats, seatPriceAgorot)`, turns the first into the second, and nothing else does.
 
 ```sql
 CREATE TABLE trips (
@@ -102,7 +104,7 @@ CREATE INDEX seat_holds_trip ON seat_holds(trip_id, expires_at);
 | --- | --- | --- | --- |
 | none | `published` | Captain | Passes section 7 |
 | `published` | `confirmed` | Captain | From 60 minutes before `depart_from`, and while more than 20 minutes are left |
-| `published` | `withdrawn` | Captain, support, or the server | Captain: any time. Server: not confirmed 20 minutes before with at least one rider, captain blocked or no longer a driver (within a minute), or the feature was switched off |
+| `published` | `withdrawn` | Captain, support, or the server | Captain: any time. Server: not confirmed 20 minutes before with at least one rider, captain blocked or no longer a driver (at the next sweep), or the feature was switched off |
 | `published` | `ended` | Server | Not confirmed 20 minutes before and nobody booked |
 | `confirmed` | `withdrawn` | Captain or support | Until the first rider boards |
 | `confirmed` | `ended` | Server | `depart_from` has passed and no seat is counted any more |
@@ -117,7 +119,7 @@ CREATE INDEX seat_holds_trip ON seat_holds(trip_id, expires_at);
 | none | `assigned` | Rider books a confirmed trip. Both steps in one transaction |
 | `requested` | `assigned` | Captain confirms the trip. All its riders in one transaction |
 | `requested`, `assigned`, `at_pickup` | `cancelled` | Rider or support, free, through today's cancel route |
-| `requested`, `assigned`, `at_pickup` | `searching` | The trip is withdrawn, or the captain releases one rider with today's release |
+| `requested`, `assigned`, `at_pickup` | `searching` | The trip is withdrawn, or the captain releases one rider with today's release. Rule 19 decides when captains hear of it, both ways |
 | `assigned` → `at_pickup` → `in_transit` → `completed` | | Captain, exactly as today, one rider at a time |
 | `assigned`, `at_pickup` | `cancelled` (no-show) | Captain, after the waiting time in section 6.5 |
 
@@ -140,11 +142,21 @@ The same number works the other way for today's shared rides. From 60 minutes be
 
 - A private ride, a load or a shop order is refused in that hour if anybody has a seat. With no rider yet, today's rules apply.
 - A parcel still fits. A shared rider fits while the car has a seat, and that seat then leaves the trip.
-- Sooner than that hour, the trip does not limit the captain's day.
+- Sooner than that hour, only a job that would still be running in it is looked at: see below.
 
-**Where the load must include the trip** (`server/main.ts` at `1f71325a`): both branches of accept, making an offer, the customer accepting an offer, the job board batch, the job alert's own load query, nearby cars, and `driver-refusal.ts` / `admin-assign.ts` through their `activeLoad` dependency. Use a second function for this (`seatLoad`), because two callers of `activeLoad` also use its length to decide whether to forget an old location, and a trip that has not started must not change that.
+**Work that runs into the trip.** A job taken 61 minutes before can still be running at departure. So a job is refused with `409 vehicle_busy` when all three are true: it is expected to end after `depart_from` − 60 minutes, somebody has a seat on the trip, and it can't share the car with those seats (`canTake`). The same rule refuses an offer and an assignment by support, keeps an offer the captain could no longer keep out of the rider's list, and leaves that captain out of the job alert. The board itself still lists it, as it lists jobs for a full car today.
 
-**Order of locks on PostgreSQL**, the same as a driver accept (order, rider fence, captain): a trip command takes the trip's orders by id, then the captain's `users` row, then the trip. A booking takes the rider's fence, then the captain, then the trip. So no two of them can wait for each other. A full trip answers from a plain read before it takes any lock, and the count under the lock decides. SQLite's `BEGIN IMMEDIATE` puts all writers in one line.
+- **Expected end** = the later of now and the job's booked time, plus the drive from its pickup to its drop-off. The drive is an estimate that needs no network: the straight line, 40% longer, at 50 km/h. The way to the pickup and any waiting are not in it, so it can be short.
+- It works both ways: near departure the trip offers only the seats that a job still running would leave.
+- When the estimate was too short, the car is full or busy at confirm, and the 20-minute limit gives the riders back in time to find another ride.
+
+**Where the load must include the trip** (`server/main.ts` at `1f71325a`): both branches of accept, making an offer, the customer accepting an offer, the rider's list of offers, the job alert's own load query, nearby cars, and `driver-refusal.ts` / `admin-assign.ts` through their `activeLoad` dependency. Use a second function for this (`seatLoad`), because two callers of `activeLoad` also use its length to decide whether to forget an old location, and a trip that has not started must not change that.
+
+**Order of locks on PostgreSQL**, the same as a driver accept (order, rider fence, captain): a trip command takes the trip's orders by id, then the captain's `users` row, then the trip. A booking takes the rider's fence, then the captain, then the trip. So no two of them can wait for each other.
+
+**A booking can slip in** after a command has read the trip's orders and before it holds the captain. Its order is then not locked, and locking it at that point would be the wrong way round. So once the captain and the trip are locked, the command reads the booking list again. If it holds an order that isn't locked, everything is let go and the command starts again, at most 10 times, then `503 service_unavailable` with nothing written, so the same command can be sent again. This holds for confirm, withdraw, delay and every trip in the sweep. Changing the seats writes no order, so it takes none. Lowering one booking (`/orders/:id/seats`) locks that one order first.
+
+A full trip answers from a plain read before it takes any lock, and the count under the lock decides. SQLite's `BEGIN IMMEDIATE` puts all writers in one line.
 
 The last-seat race is then simple: all contenders wait for one captain row, each adds the seats up again, and the first that fits writes. The others get `409 seats_unavailable`.
 
@@ -153,7 +165,7 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 ### 6.1 Holding a seat
 
 1. Opening the confirm step holds the chosen seats for **3 minutes**. It protects the time a person needs to read price, place and time, and no longer.
-2. One hold per person. A hold on another trip or for another number replaces the old one. Asking again for the same one returns it with the **same** end time, so nobody can keep a seat by asking.
+2. One hold per person. A hold on another trip or for another number replaces the old one. Asking again for the same one returns it with the **same** end time, so nobody can keep a seat by asking. The app shows "held until" only once the server has answered. A lost answer or a retry never moves the end.
 3. A hold ends by the clock. It stops counting at `expires_at`, whether or not a cleanup has run. The minute sweep only deletes old rows.
 4. Booking uses up the person's own hold in the same transaction, so their own hold is never counted against them. A booking without a hold, or after it ended, still succeeds if a seat is free.
 5. At most 10 new holds per person in 10 minutes.
@@ -171,15 +183,25 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 11. Seat price: chosen by the captain inside `offerRange` of today's recommended seat price. Tulkarm to Nablus recommends ₪13 today, so ₪11 to ₪16.
 12. Order price = seats × seat price, in agorot, converted once. The fare never rises after booking (`RIDE-03`), whatever the road does.
 13. Commission is worked out per order by `commissionOn` with the captain's rate at confirm. A trip's total is the sum of its orders and is never rounded by itself.
-14. A live trip reserves the commission of **all** its seats in the captain's cash cap, from publishing until it ends. A rider's order that is already active counts there as today and is taken off the reserve, so nothing counts twice. So the cap is checked once, at publishing, and can never strand riders at confirm. At ₪13 and 15% that is ₪7.80 for four seats.
+14. A live trip reserves commission in the captain's cash cap for the seats that have no accepted order yet, from publishing until it departs:
+
+    ```
+    open(trip)     = max(0, trip.seats − Σ option of its orders with driver = the trip's captain that are not cancelled)
+    reserve        = Σ over the captain's live trips with depart_from > now of commissionOn(open × seat price, the captain's rate today)
+    exposure       = today's exposure (accepted orders with their saved rate, and what is owed) + reserve
+    ```
+
+    An accepted order is in today's exposure with the rate it was accepted at, and a later change of rates does not touch it. So nothing counts twice. At ₪13 and 15% the reserve is ₪7.80 for four open seats. Confirming moves money from the reserve to the orders and never raises the sum at an unchanged rate, so it checks nothing and strands nobody.
+
+    One function adds the reserve (`cashExposureCents`), so every place that asks sees it: accept, an offer, the customer accepting an offer and admin assign. The rider's list of offers reads many captains at once and adds the same reserve. Publishing and raising the seats check the cap too. Commands that change it hold the captain's lock.
 15. A booking for the largest allowed party must pass the cash ceiling per order. It is checked at publishing.
 16. No promo codes, no Plus discount and no pickup pay on trip seats in the first version.
 
 ### 6.4 Captain withdraws
 
 17. One transaction: the trip becomes `withdrawn`, each rider's order goes to `searching` with no driver and no commission, the captain is recorded in `order_releases`, and each rider gets one `released` notice.
-18. The price stays the agreed one or falls to today's recommendation if that is lower, as `restoredFare` does. It never rises.
-19. An order more than 30 minutes from its time waits as "booked ahead" and reaches captains when a scheduled ride does. Closer than that, captains are alerted at once.
+18. The price stays the agreed one or falls to today's recommendation if that is lower, as `restoredFare` does. The server never raises it. **From then on it is an ordinary ride:** a new captain may offer another fare, and what the rider accepts is what they pay and what the commission is worked out from. The trip's seat price stays on `trip_bookings` as history and prices nothing: lowering the party through the trip is `409 trip_closed`, and `order.trip.current` is `false`.
+19. An order more than 30 minutes from its time waits as "booked ahead" and reaches captains when a scheduled ride does. Closer than that, captains are alerted at once. The same holds for **one rider** the captain releases. Today's release writes `job_alerted_at` and alerts at once, so both ways leave it empty while the ride is more than 30 minutes away.
 20. A withdrawal with riders is written to `security_events` with its reason and lead time. There is no automatic fine.
 
 ### 6.5 Part of a group does not turn up
@@ -188,7 +210,7 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 22. `option`, `price` and `commission` change together. `trip_bookings.seats_booked` keeps the original. The change is written to `security_events`, and the rider is told the new number and amount before the ride starts.
 23. The rider can lower their own booking the same way until boarding. Nobody can raise one: more seats is a new booking.
 24. Missing people cost nothing (`RIDE-09`), and their seats are free for others at once while booking is open.
-25. The waiting time runs from the later of the captain's arrival and `depart_from`. Then 5 minutes, plus the rider's one extension of 2. **Today's `graceEnd` counts from the arrival alone**, so a captain who arrives early at a scheduled ride could report a no-show before the booked time. I read this in `ride-lifecycle.ts` and have not run it for a scheduled ride. U-2 refuses the early no-show for trip seats without touching that file. The clock the rider sees and the 2 extra minutes still count from the arrival, so they need a small change there, together with scheduled rides.
+25. The waiting time runs from the later of the captain's arrival and `depart_from`. Then 5 minutes, plus the rider's one extension of 2. This holds for every booked ride since #391, so the trip adds nothing of its own. The count of 5 minutes that the rider sees starts there too.
 
 ### 6.6 Delay at a checkpoint
 
@@ -201,8 +223,8 @@ The last-seat race is then simple: all contenders wait for one captain row, each
 
 30. Before booking, a rider sees the captain's first name, rating, trips and vehicle type, the meeting point and the free seats. After booking, today's rules for an assigned ride decide. The plate and phone appear when the captain confirms.
 31. A rider never sees another rider: no name, phone, number of bookings or pin. A captain sees each rider's name and phone only for an active order, as today.
-32. Safety reports, holds, SOS, share links and the trip code work per order, unchanged. An open safety report on one rider's order leaves that order as it is when the trip is withdrawn, for support to decide. The other riders continue.
-33. Deleting an account, or a captain changing role, is refused while they have a live trip with riders, as for an open order.
+32. Safety reports, holds, SOS, share links and the trip code work per order, unchanged. An open safety report on one rider's order leaves that order as it is when the trip is withdrawn, for support to decide. The other riders continue. **A waiting seat can't be reported:** today's report needs a captain on the order (`409 cannot_report`), so a confirm never meets one, and all riders are confirmed in one transaction.
+33. Deleting an account, or a captain changing role, or support changing their vehicle, is refused with `409 active_orders` while they have a live trip with riders, as for an open order. Otherwise a smaller car would show up only at confirm, 20 minutes before the riders leave.
 
 ## 7. Publishing
 
@@ -227,9 +249,9 @@ All routes exist only while the feature is on. Errors are codes, as elsewhere.
 | `POST /api/trips` | Captain | `requestId`, towns, points, notes, times, seats, `seatPriceAgorot` |
 | `POST /api/trips/:id/hold` | Rider | `seats` → `expiresAt` |
 | `POST /api/trips/:id/book` | Rider | `requestId`, `seats`, `seatPriceAgorot`, `departFrom`, `contact`, optional `pickupContact` and `riderConsent` → the order |
-| `POST /api/trips/:id/seats` | Captain | `seats`, never below those taken |
-| `POST /api/trips/:id/confirm` | Captain | no body |
-| `POST /api/trips/:id/delay` | Captain | `departFrom` |
+| `POST /api/trips/:id/seats` | Captain | `seats`, never below those taken, `expectedSeats`, `expectedDepartFrom` |
+| `POST /api/trips/:id/confirm` | Captain | `partyProtocol: 1`: this app can say how many came |
+| `POST /api/trips/:id/delay` | Captain | `departFrom`, `expectedSeats`, `expectedDepartFrom` |
 | `POST /api/trips/:id/withdraw` | Captain, support | `reason`: `car_breakdown`, `emergency`, `traffic`, `other` |
 | `POST /api/orders/:id/seats` | Rider, or the order's captain | `seats`, `expectedSeats`. Only lower |
 
@@ -238,8 +260,9 @@ All routes exist only while the feature is on. Errors are codes, as elsewhere.
 - Booking uses `order_commands`, so the app's existing receipt check `GET /api/orders/commands/:requestId` finds it. The same id with other contents is `409 idempotency_conflict`. A refused booking writes nothing, so it may be tried again with the same id.
 - Publishing is found again by `(captain_id, request_id)`.
 - Every other command states the wanted result (seats, time or state). Sent twice, it finds that result and answers the same.
+- **A late repeat never undoes a newer edit.** `/seats` and `/delay` also carry the seats and the time the captain saw. If the trip already has the wanted result, the answer is the same as the first time. If it has neither that nor what the captain saw, it is `409 trip_changed` and nothing is written. One gap stays: a captain who goes from 4 to 3 and back to 4 while a first request for 3 is still on its way gets 3. It never falls below the seats taken, so no rider loses one, and the captain sees it. A version number would close it, for one more column.
 
-**Errors new to the app:** `trip_changed`, `trip_closed` (also the answer for a pair block, so it never says who asked), `trip_overlap`, `own_trip`, `too_many_trips`, `too_early_to_confirm`, `cannot_add_seats`, `measured_vehicle`. Published apps show their general "Something went wrong" text for a code they do not know. `seats_unavailable` already has its own words in both languages.
+**Errors new to the app:** `client_update_required` (426, at confirm), `trip_changed`, `trip_closed` (also the answer for a pair block, so it never says who asked), `trip_overlap`, `own_trip`, `too_many_trips`, `too_early_to_confirm`, `cannot_add_seats`, `measured_vehicle`. Published apps show their general "Something went wrong" text for a code they do not know. `seats_unavailable` already has its own words in both languages.
 
 ## 9. Timers
 
@@ -251,6 +274,8 @@ One minute sweep, bounded to 50 trips a pass, each trip in its own transaction. 
 4. Delete old holds.
 5. Feature off: withdraw every live trip that has not boarded anyone.
 
+With more than 50 trips the rest follow in the next passes, a minute apart. 300 trips take six.
+
 ## 10. Switch, installed apps and going back
 
 `WIND_SHARED_TRIPS=1` turns it on. Default off, and only with Ride on.
@@ -258,9 +283,10 @@ One minute sweep, bounded to 50 trips a pass, each trip in its own transaction. 
 | Situation | What happens |
 | --- | --- |
 | Switch off, never used | No route, no capability field. The tables are empty. The sweep reads one empty index |
-| Switched off while in use | Within a minute riders are back in the normal ride search. That is also the safe way before going back to an older server, which would not know a `requested` ride |
-| Rider on 1.1.19 or 1.1.20 | Can't see or book trips. If they booked on another device, the seat reads as a ride booked ahead, with cancel. In the last 30 minutes before the captain confirms it reads "searching", which is true. After that it is an ordinary ride |
-| Captain on 1.1.19 or 1.1.20 | Can't publish or confirm. If they confirmed elsewhere, the riders are ordinary shared rides in the job list. That app can't lower a party, so it boards the full booking and support corrects the fare |
+| Switched off while in use | New trips, holds and bookings stop at once. Riders are back in the normal ride search as the sweep reaches them, 50 trips a minute |
+| Going back to an older server | It would take a `requested` ride for a shop order. Switch off, then run `node server/domain/trips-rollback.ts <database file>`: 0 means yes, 1 means seats still wait, 2 means it couldn't look. It only reads. **The older server starts on 0 and on nothing else**, however long you waited |
+| Rider on 1.1.19 or 1.1.20 | Can't see or book trips. If they booked on another device, the seat reads as a ride booked ahead, with cancel. **Known limit:** in the last 30 minutes, if the captain has not confirmed, those two versions show a search although the seat is kept and nobody else is asked. Cancel works there too. After the confirm it is an ordinary ride |
+| Captain on 1.1.19 or 1.1.20 | Can't publish or confirm: a confirm without `partyProtocol: 1` is `426 client_update_required`, because that app can't say how many came and nobody should pay for a person who didn't. If they confirmed on a newer app and go on with an old one, the riders are ordinary shared rides there, and the number is changed on the newer app or by the rider before boarding |
 | Old app meets a new field | `capabilities.sharedTrips` and `order.trip` are extra fields that both versions ignore. Nothing is added under `values` in `/api/runtime/configuration`, where an unknown name makes them drop the whole answer |
 
 **Notices.** Riders get today's `assigned`, `released` and `cancelled`. The captain gets `offer_accepted` for a new booking and for the reminder: "Your offer was accepted. Open Wind for details." Two notices need a kind of their own, and both backends send only the kinds listed in `server/domain/native-push.ts`: a delay or a smaller party for the rider, and a clearer reminder for the captain. Until W6-03 adds them with their words, those changes show only on an open order page. **Do not switch the feature on before that**: a rider at home would not hear of a delay.
@@ -316,11 +342,13 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A09 | Booking, reply lost, server restarted, same request sent twice more | One order, one `trip_bookings` row, seats counted once. The receipt route finds it |
 | A10 | Book, cancel, book again | Two orders, one cancelled. Seats counted once |
 | A11 | Two shared riders are active in the car and the trip of 4 is 59 minutes away | 2 seats are free. At 61 minutes it is 4 |
+| A11b | One seat is booked. A private ride that ends before the last hour, and one that would still run in it. The same with nobody booked | Accepted. `409 vehicle_busy`, and an earlier offer for it is no longer shown. Accepted |
 | A12 | 3 seats booked, 50 minutes before: the captain accepts a shared ride for 1, then another | The first succeeds and the trip is full. The second is `409 vehicle_busy` |
 | A13 | One seat booked, 50 minutes before: a private ride, a load, a shop order and a parcel | The first three refused, the parcel accepted. The same private ride with no seat booked is accepted |
-| A14 | A13 through every door: accept, offer, customer accepting an earlier offer, admin assign, job board, job alert, nearby cars | All agree |
+| A14 | A13 through every door: accept, offer, the rider's list, the rider accepting an earlier offer, admin assign, job alert | All agree. The alert rings for the ride that still fits and not for the other |
 | A15 | The last seat is booked while the same captain accepts a shared ride, 100 rounds | Never more than the car's seats, no deadlock |
 | A16 | The captain lowers seats to the number taken, then one below | Accepted, then `409 seats_unavailable` |
+| A16b | 4 to 3 seats with the reply lost, then 3 to 2, then the first request arrives. The same with a delay | `409 trip_changed`, 2 seats and the newer time stay |
 
 ### Holds
 
@@ -341,6 +369,7 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A24 | Own trip, pair block with the captain either way, pair block with a rider on it, a second trip within 2 hours | Refused, nothing written. The answer never says who blocked whom |
 | A25 | A full trip and two later ones: the list for a party of 2 | The two with room, soonest first |
 | A26 | A rider with a seat takes a private ride before departure, and the captain confirms during it | Both work. The rider has one trip seat and one ride |
+| A26b | Bookings and confirms on one trip, 100 rounds, and a booking that commits between the first and the second lock | No `40P01`, no booking left waiting on a confirmed trip |
 | A27 | A waiting seat, seen by another captain: job board, order page, accept, offer, admin assign | Not listed, `404` or refused. The order is unchanged |
 | A28 | The stale-order sweep, reminders and scheduled release run over a waiting seat | Nothing changes, nobody is alerted |
 | A29 | Booking at 20 minutes before unconfirmed, and at `depart_from` confirmed, each one millisecond either side | Open before, `409 trip_closed` from that moment |
@@ -357,7 +386,7 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A35 | A34, then another captain takes all four as shared rides | They ride in one car, each with their own code and cash |
 | A36 | Withdrawal after one rider boarded | Refused |
 | A37 | Support blocks a captain who has a live trip | No new booking at once. The riders are back in the search after the next sweep |
-| A38 | The captain releases one rider with today's release | That seat is free, the other riders are untouched |
+| A38 | The captain releases one rider with today's release | That seat is free, the other riders are untouched. More than 30 minutes ahead no captain is alerted and it is on no board. From 30 minutes on it is. The trip's price no longer changes that order |
 
 ### On the day
 
@@ -369,32 +398,41 @@ Each case is one test, named by its number. Unless it says otherwise it runs on 
 | A42 | The rider uses the extension | Accepted from + 7:00 |
 | A43 | A delay of 30 minutes, then 31 more, then an earlier time | Accepted with every order moved and riders told. Then refused twice |
 | A44 | A trip with 4 riders ends: each pays and gives the code | Four receipts. Fares, commissions, the captain's balance, the shift report and the admin cash figures agree to the agora |
-| A45 | A safety report on one rider's order | That order is held. The other riders continue |
+| A45 | A safety report on one rider's order | That order is held. The other riders continue. A withdrawal leaves it with the captain. Once support has closed the report, the party can still be lowered at the trip's price |
 
 ### Privacy, switch and old apps
 
 | # | Case | Expected |
 | --- | --- | --- |
-| A46 | Every answer a rider can get, searched for the other riders' names, phones and pins | None. The plate and phone of the captain only after confirm |
+| A46 | Every answer a rider can get, searched for the other riders' names, phones and pins | None. The plate and phone of the captain only after confirm. The captain gets no rider's name, phone or pin before it |
 | A47 | Switch off: every existing suite, and each new route | Unchanged. The same answer as an unknown address |
 | A48 | Switched off with published and confirmed trips | After one sweep no `requested` ride is left. Boarded riders finish normally |
 | A49 | The 1.1.19 and 1.1.20 reply readers on a waiting, a confirmed and a withdrawn seat | Accepted. The waiting seat reads `searching` with its time, and that app's cancel works |
 | A50 | An older database starts with the new schema twice, and a SQLite copy moves to PostgreSQL | Same rows and money, trips included |
+| A06b | Three of four seats are accepted at 15%, then the rate becomes 50% | The three keep ₪5.85. The open seat reserves ₪6.50 |
+| A51 | The check before an older server: a seat waits, none waits, no such file | 1, 0, 2. It names nobody and writes nothing |
+| A52 | A report on a waiting seat. A confirm without `partyProtocol`. The old apps' order page and cancel 25 minutes before | `409 cannot_report`. `426 client_update_required`. `searching`, cancelled, seats free |
+| A53 | A captain with riders: support changes the vehicle or the role, the captain deletes the account | `409 active_orders` each time. Allowed once nobody waits |
+| A54 | The licence ends after publishing | The confirm is refused with the paper's own code |
+| A55 | A trip whose largest party passes the cash ceiling per order. The 21st trip in 24 hours | `409 over_cash_ceiling`. Rate limited |
+| A56 | A withdrawal with riders, then another captain with a higher fare | One event with reason and lead time. The rider pays the new fare, the commission follows it, `trip_bookings` keeps the old price |
+| A57 | Switched off with 55 live trips | 50 in the first pass, and the check still says no. The rest in the second, and it says yes |
 
 ### Which case proves which rule
 
 | Rules | Cases |
 | --- | --- |
 | 1 to 5 | A17 to A22 |
-| 6 to 10 | A23 to A29 |
-| 11 to 16 | A05, A06, A31, A44 |
-| 17 to 20 | A33 to A38 |
+| 6 to 10 | A23 to A29, A26b |
+| 11 to 16 | A05, A06, A06b, A31, A44, A55 |
+| 17 to 20 | A33 to A38, A56 |
 | 21 to 25 | A39 to A42 |
 | 26 to 29 | A43 |
-| 30 to 33 | A24, A45, A46, A37 |
-| 34 to 39 | A01 to A04 |
+| 30 to 33 | A24, A37, A45, A46, A52, A53 |
+| 34 to 39 | A01 to A04, A54, A55 |
 | Section 5 | A07 to A16 |
-| Sections 4, 9, 10 | A30 to A33, A47 to A50 |
+| Section 8 | A16b |
+| Sections 4, 9, 10 | A30 to A33, A47 to A52, A57 |
 
 ## 14. What this design does not settle
 
