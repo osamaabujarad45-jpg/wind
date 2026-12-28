@@ -285,6 +285,8 @@ try {
   const disputeOrder = await f.book();
   await f.db.run("UPDATE orders SET driver_id=?,status='in_transit',assigned_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), disputeOrder.id);
   await pay.createCod(admin, disputeOrder.id, { beneficiary: 'Synthetic merchant', goodsMinor: 500, remittanceDueAt: Date.now() + 86_400_000 });
+  assert.equal((await f.call(`/orders/${disputeOrder.id}/advance`, { token: f.d1.token, expect: 409,
+    body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: disputeOrder.handoverCode } })).error, 'cod_uncollected', 'a delivery cannot finish over goods cash nobody recorded');
   await pay.collectCod(driver, disputeOrder.id, { amountMinor: 200 }); // collected, then disputed by the merchant
   await f.db.run("UPDATE orders SET status='completed',completed_at=created_at WHERE id=?", disputeOrder.id);
   await assert.rejects(pay.resolveCod(admin, disputeOrder.id, { decision: 'returned', reason: 'nope' }), e => e.status === 400);

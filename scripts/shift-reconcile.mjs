@@ -185,7 +185,11 @@ function orderExceptions(db, hasShop, toMs) {
     };
     const completed = o.status === 'completed';
     const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
-    if (completed && o.commission_rate != null) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
+    if (completed && o.commission_rate != null) {
+      // Orders finished before commissions rounded midpoints up may be one agora lower. Both are the rule of their day.
+      const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
+      if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
+    }
     if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
     if (o.collected_cents != null) {
       const due = o.service !== 'shop' ? cents(o.price - (o.discount ?? 0))

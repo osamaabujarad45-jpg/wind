@@ -39,6 +39,9 @@ assert.doesNotMatch(ledger, /AND CASE WHEN detail IS JSON OBJECT THEN detail::js
 const base = { status: 'assigned', updatedAt: 1, driverId: 7, assignmentEpoch: 1, ride: { arrivedAt: null, graceUntil: null, graceExtended: false } };
 assert.notEqual(orderLiveStateTag(base), orderLiveStateTag({ ...base, ride: { ...base.ride, arrivedAt: 2, graceUntil: 300002 } }), 'arrival changes the live state tag');
 assert.notEqual(orderLiveStateTag(base), orderLiveStateTag({ ...base, ride: { ...base.ride, graceExtended: true, graceUntil: 420002 } }), 'grace extension changes the live state tag');
+// Installed apps build the tag themselves, so an order with no arrival must keep the exact tag they send.
+assert.equal(orderLiveStateTag(base), '["assigned",1,7,1,0,"","",0,"","",""]', 'a ride before arrival keeps the installed tag');
+assert.equal(orderLiveStateTag({ ...base, ride: undefined }), orderLiveStateTag(base), 'an order without ride data keeps the installed tag');
 for (const method of ['RIDE_ARRIVED', 'RIDE_GRACE_EXTENDED', 'RIDE_ARRIVAL_OVERRIDE', 'BOARDING_RESET']) {
   assert.match(lifecycle, new RegExp(`this\\.wake\\?\\.\\(orderId\\)`), `${method} wakes live watchers`);
 }

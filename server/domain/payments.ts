@@ -286,6 +286,11 @@ export class Payments {
   }
   private async codEvent(id: string, action: string, actor: number, amount: number | null) { await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), id, action, actor, amount, Date.now()); }
   async getCod(actor: Actor, orderId: number) { await this.gate(); await this.order(actor, orderId); return await this.db.one('SELECT * FROM merchant_cod WHERE order_id=?', orderId) ?? null; }
+  /** Collection closes with the order, so a delivery cannot finish while its goods cash was never recorded. The caller holds the order row. */
+  async needCodRecorded(orderId: number) {
+    if (!(await paymentsAvailable(this.db))) return;
+    if (await this.db.one("SELECT 1 AS open FROM merchant_cod WHERE order_id=? AND status='expected'", orderId)) this.fail(409, 'cod_uncollected');
+  }
   async collectCod(actor: Actor, orderId: number, body: Row) {
     await this.gate(); return this.tx(async () => {
       const order = await this.order(actor, orderId, true); this.driver(actor, order); if (order.service === 'shop') this.fail(409, 'cod_unavailable');

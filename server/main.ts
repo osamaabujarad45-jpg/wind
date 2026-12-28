@@ -4834,6 +4834,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   if (!doorAtPickup && !doorAtDelivery && (body.collectedCents !== undefined || body.varianceReason !== undefined)) fail(400, 'invalid_input');
   if ((doorAtPickup || doorAtDelivery) && typeof body.collectedCents === 'number' && body.collectedCents > 0 && await paymentsAvailable(persistence))
     await payments.settlementGate(id, 'cash');
+  if (next === 'completed') await payments.needCodRecorded(id);
   await shop.beforeAdvance(r, next, body, user.id);
   await safetyFree(r.id, body);
   const now = Date.now();

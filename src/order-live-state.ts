@@ -51,12 +51,13 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     o.safetyHold ? 1 : 0,
     stringField(o.shop, 'state'),
     nestedStringField(o.shop, 'change', 'id'),
-    o.ride?.arrivedAt ?? '',
-    o.ride?.graceUntil ?? '',
-    o.ride?.graceExtended ? 1 : 0,
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
     ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),
+    // Added only once the captain has arrived: installed apps build this tag themselves, and a field sent for every order
+    // would never match theirs, so their held read would answer at once and reload the order in a loop.
+    ...(o.ride?.arrivedAt != null || o.ride?.graceExtended
+      ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}`] : []),
   ]);
 }
 
