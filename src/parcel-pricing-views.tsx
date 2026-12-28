@@ -2,6 +2,7 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
 import { isolate, ltr, offerRange, PARCEL_PIECE_MAX, PARCEL_PIECE_MIN, type CashPayer, type Point } from './model';
+import { radius, space } from './theme';
 import { themedStyles } from './theme-context';
 import { Badge, Button, Card, Choices, fill, Row, Stepper, Txt, useCopy } from './ui';
 import { OptionRow, SafetyRow } from './wind-kit';
@@ -136,7 +137,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   pieces: { alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
   card: { gap: 8 },
   chipsRow: { flexWrap: 'wrap' },
-  areaChip: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },
+  areaChip: { minHeight: 36, paddingHorizontal: space[3], paddingVertical: space[1], borderRadius: radius.md, borderWidth: 1, borderColor: palette.secondary, backgroundColor: palette.card, justifyContent: 'center' },
   areaChipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
   areaChipOnText: { color: palette.onFill },
 }));

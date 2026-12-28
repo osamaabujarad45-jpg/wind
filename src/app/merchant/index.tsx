@@ -182,7 +182,7 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
   const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
   const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
   const label = [code, step, lines, deadline].filter(Boolean).join(', ');
-  if (lead) return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label} focusColor={colors.onSign} containerStyle={{ marginBottom: space[3] }}
+  if (lead) return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label} containerStyle={{ marginBottom: space[3] }}
     style={[{ backgroundColor: colors.sign, borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[3] }, shadow]}>
     <Row gap={space[3]}>
       <Txt variant="h2" style={{ flex: 1, color: colors.onSign }}>{step}</Txt>
@@ -240,7 +240,7 @@ function Apply({ onDone }: { onDone: () => void }) {
     });
   }
   const centre = city(town);
-  const outsideTown = fill(c.err_shop_pin_outside_town, { town: centre[language] });
+  const outsideTown = fill(c.err_shop_pin_outside_town, { town: city(town)[language] });
   return <Screen>
     <Header title={c.merchantApplyTitle} back />
     <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>

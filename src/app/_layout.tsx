@@ -7,10 +7,10 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { SUPPORT_URL, UPDATE_URL } from '../api';
-import { clientUpdateRequired, subscribeClientUpdate } from '../api-client';
+import { api, SUPPORT_URL, UPDATE_URL } from '../api';
+import { clearClientUpdateRequired, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
-import { Button, Card, Empty, fill, Txt, useCopy } from '../ui';
+import { Button, Card, Empty, ErrorText, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
 import { city, orderCode } from '../model';
 import { statusText } from '../copy';
@@ -89,8 +89,20 @@ function Routes() {
   useEffect(() => {
     if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [language]);
-  const { c, openLink } = useCopy();
+  const { c, err, openLink } = useCopy();
   const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState('');
+  const recheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true); setUpdateError('');
+    try {
+      await api('/markets');
+      clearClientUpdateRequired();
+      void refresh();
+    } catch (e) { setUpdateError(err(e)); }
+    finally { setCheckingUpdate(false); }
+  };
   const rootKey = useRootNavigationState()?.key;
   const canOpenNotification = ready && !offline && !locationCleanupRequired && !recoveryGate && !mustUpdate && !!rootKey;
   useEffect(() => {
@@ -104,7 +116,10 @@ function Routes() {
       : <View style={{ gap: 10, alignSelf: 'stretch' }}>
         {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => openLink(UPDATE_URL!)} />}
         {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => openLink(SUPPORT_URL!)} />}
-        {!UPDATE_URL && !SUPPORT_URL && <Button title={c.retry} variant="outline" onPress={refresh} />}
+        {!UPDATE_URL && !SUPPORT_URL && <>
+          <ErrorText>{updateError}</ErrorText>
+          <Button title={c.retry} variant="outline" loading={checkingUpdate} onPress={() => { void recheckUpdate(); }} />
+        </>}
       </View>} />
   </View>;
   if (!ready) return null;

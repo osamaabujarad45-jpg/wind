@@ -38,6 +38,11 @@ export const CLIENT_BUILD = 10122;
 let updateRequired = false;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
+export function clearClientUpdateRequired() {
+  if (!updateRequired) return;
+  updateRequired = false;
+  for (const listener of updateListeners) listener();
+}
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
 
 let token: string | null = null;

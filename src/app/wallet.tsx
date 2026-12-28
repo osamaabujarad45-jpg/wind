@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { View } from 'react-native';
 import { useApi } from '../api';
 import { formatMoney } from '../format-money';
@@ -6,7 +5,7 @@ import { aloud, ltr } from '../model';
 import { useFormat } from '../parts';
 import { radius, space } from '../theme';
 import { useTheme } from '../theme-context';
-import { Button, Empty, Header, Loading, Screen, Section, Txt, useCopy } from '../ui';
+import { Empty, Header, Loading, Screen, Section, Txt, useCopy } from '../ui';
 import { MoneyLine, SignPanel, SkeletonList } from '../wind-kit';
 import type { WalletBalanceSummary, WalletCreditKind } from '../wallet-contract';
 
@@ -37,7 +36,7 @@ export default function Wallet() {
         </SignPanel>
         <Section title={c.walletCredits} />
         {data.credits.length === 0
-          ? <Empty icon="wallet-outline" title={c.walletNoCredits} action={<Button title={c.home} variant="soft" onPress={() => router.navigate('/')} />} />
+          ? <Empty icon="wallet-outline" title={c.walletNoCredits} />
           : <View style={[{ backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[4], paddingTop: space[2] }, shadow]}>
             {data.credits.map((credit, index) => {
               const caption = `${ltr(credit.code)} · ${c.walletExpires} ${date(credit.expiresAt)}`;

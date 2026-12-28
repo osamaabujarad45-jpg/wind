@@ -692,7 +692,7 @@ export function AccountScreen() {
     <Header title={c.account} />
     <View style={[styles.idPlate, shadow]}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
-        onPress={openProfiles} focusColor={colors.onSign} style={sign}>
+        onPress={openProfiles} style={sign}>
         {identity}
         <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>
           <Txt variant="label" style={{ flex: 1, color: colors.onSign }}>{isolate(mode)}</Txt>

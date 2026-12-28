@@ -6,7 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
 import { useReducedMotion } from './motion';
-import { palettes, radius, sizes, space } from './theme';
+import { colors, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
 import { MoneyLine, SafetyRow } from './wind-kit';
@@ -253,18 +253,18 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
         <View style={{ flex: 1 }} />
         <Row gap={16} style={{ justifyContent: 'center', alignItems: 'center' }}>
           <Press accessibilityRole="button" accessibilityLabel={aloud(`${c.callNow} ${party}`)}
-            disabled={!phone} onPress={onDial} focusColor={night.focus}
+            disabled={!phone} onPress={onDial} focusColor={colors.night.focus}
             style={[styles.callPrimaryBtn, { flexDirection: row, backgroundColor: night.forest }]}>
             <Ionicons name="call" size={24} color={night.onFill} />
             <Txt variant="title" style={{ color: night.onFill }}>{c.callNow}</Txt>
           </Press>
-          <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={onClose} focusColor={night.focus}
+          <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={onClose} focusColor={colors.night.focus}
             style={[styles.callCloseBtn, { backgroundColor: night.error }]}>
             <Ionicons name="close" size={24} color={night.onFill} />
           </Press>
         </Row>
         {onMessage && <Press accessibilityRole="button" accessibilityLabel={aloud(c.callNoAnswerMsg)}
-          onPress={onMessage} focusColor={night.focus} style={styles.callMsgBtn}>
+          onPress={onMessage} focusColor={colors.night.focus} style={styles.callMsgBtn}>
           <Txt variant="title" style={{ color: night.ink }}>{c.callNoAnswerMsg}</Txt>
         </Press>}
       </View>

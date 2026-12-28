@@ -18,7 +18,7 @@ import {
   type CaptainPaperNumbers,
   type CarStepInput,
 } from './captain-signup';
-import { face, palettes, radius, sizes, space } from './theme';
+import { colors, face, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, ErrorText, Field, fill, maxScale, Press, Row, Stepper, Txt, useCopy } from './ui';
 import { Plate, PlateRow } from './order-plates';
@@ -212,7 +212,7 @@ export function PaperNumberModal({ docKey, docTitle, onDone, onClose }: {
   return <Modal visible transparent animationType={still ? 'none' : 'fade'} onRequestClose={close}>
     <View accessibilityViewIsModal aria-modal style={[styles.camBackdrop, { backgroundColor: night.paper }]}>
       <Row gap={space[3]} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={close} focusColor={night.focus}
+        <Press accessibilityRole="button" accessibilityLabel={aloud(c.close)} onPress={close} focusColor={colors.night.focus}
           style={[styles.camClose, { backgroundColor: night.muted }]}>
           <Ionicons name="close" size={20} color={night.ink} />
         </Press>
@@ -239,7 +239,7 @@ export function PaperNumberModal({ docKey, docTitle, onDone, onClose }: {
           style={[styles.nightInput, { backgroundColor: night.card, borderColor: night.field, color: night.ink, textAlign: rtl ? 'right' : 'left' }]}
         />
         <Press accessibilityRole="button" accessibilityLabel={aloud(c.docCameraConfirmRef)}
-          disabled={!ready} focusColor={night.focus}
+          disabled={!ready} dim={false} focusColor={colors.night.focus}
           onPress={() => { onDone(docKey, text.trim()); close(); }}
           style={[styles.nightPrimaryBtn, { backgroundColor: ready ? night.forest : night.muted }]}>
           <Txt variant="title" style={{ color: ready ? night.onFill : night.secondary }}>{c.docCameraConfirmRef}</Txt>

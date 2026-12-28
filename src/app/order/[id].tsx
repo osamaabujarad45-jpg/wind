@@ -1686,10 +1686,10 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
       {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: grantPay })}</Txt>}
       <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={busy} />
       <ErrorText>{failure}</ErrorText>
-      <Row gap={8} style={{ flexWrap: 'wrap' }}>
-        <Button title={c.pickupPayGrant} size="sm" disabled={busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm}
+      <Row gap={8} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <Button title={c.pickupPayGrant} size="sm" loading={busy} disabled={busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm} hint={busy ? c.wait_busy : undefined}
           onPress={() => confirm(`${c.pickupPayGrant}: ${grantPay} · ${target}`, () => void decide(true), c.pickupPayGrant, c.cancel, false)} />
-        <Button title={c.pickupPayDeny} size="sm" variant="outline" disabled={busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
+        <Button title={c.pickupPayDeny} size="sm" variant="outline" loading={busy} disabled={busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
           onPress={() => confirm(`${c.pickupPayDeny}: ${target}`, () => void decide(false), c.pickupPayDeny, c.cancel)} />
       </Row>
     </>}
@@ -1703,13 +1703,15 @@ function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; rev
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<'' | 'yes' | 'no'>('');
   const [error, setError] = useState('');
+  const once = useOnce();
   const pay = money(review.tripPayCents / 100);
   async function decide(cleared: boolean) {
-    if (busy) return;
-    setBusy(cleared ? 'yes' : 'no'); setError('');
-    try { await api(`/admin/orders/${order.id}/block-review`, { cleared, note: note.trim() }); await onDone(); }
-    catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+    await once(async () => {
+      setBusy(cleared ? 'yes' : 'no'); setError('');
+      try { await api(`/admin/orders/${order.id}/block-review`, { cleared, note: note.trim() }); await onDone(); }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(''); }
+    });
   }
   if (review.decidedAt != null) return <Card>
     <Txt variant="title">{c.blockReview}</Txt>
@@ -1722,7 +1724,7 @@ function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; rev
     <Txt variant="title">{c.blockReview}</Txt>
     <Txt variant="caption">{fill(c.blockReviewDue, { pay, due: time(review.dueAt) })}</Txt>
     {self ? <Txt variant="caption">{c.blockReviewSecondAdmin}</Txt> : <>
-      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} hint={noteNeeded} />
+      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} disabled={!!busy} hint={noteNeeded} />
       <Button title={c.blockReviewClear} size="sm" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'yes'}
         onPress={() => confirm(`${c.blockReviewClear}: ${pay} · ${target}`, () => void decide(true), c.blockReviewClear, c.cancel, false)} />
       <Button title={c.blockReviewKeep} size="sm" variant="outline" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'no'}
