@@ -472,6 +472,16 @@ try {
   assert.equal((await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } })).status, 'confirmed', 'a resend reads back the saved answer');
   await err(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } }, 409, 'already_decided');
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", order.id)).n), 1);
+  // BE-06: a pending handover still reserves the charge. A dispute releases it.
+  const charge = await call('/admin/cash/adjustment', { token: admin.token, body: { driverId: captain.user.id, amountCents: 10000,
+    intent: 'charge', reason: 'Wrong captain', requestId: randomUUID() } });
+  const reserved = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: 10000, requestId: randomUUID() } });
+  const undoPath = `/admin/cash/${charge.id}/reverse`;
+  const undo = { token: admin.token, body: { reason: 'Wrong captain', requestId: randomUUID() } };
+  await err(undoPath, undo, 409, 'remittance_pending');
+  await call(`/driver/cash/${reserved.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } });
+  await call(undoPath, undo);
+  assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
   if (persistence.backend === 'sqlite') {
     assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
     const copyPath = join(dir, 'legacy-rollback.db');
@@ -570,14 +580,21 @@ try {
   };
   const refundOf = (id, amountAgorot, requestId = randomUUID()) => ['/admin/orders/' + id + '/shop/refund', { token: admin.token, body: { amountAgorot, reason: 'Goods were damaged', requestId } }];
   const net = async (id, b, kinds) => Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE order_id = ? AND book = ? AND kind IN (${kinds.map(() => '?').join(',')})`, id, b, ...kinds)).n);
+  // BE-01: the two earlier cancelled trips left the captain in credit. A short door clears at completion.
+  assert.ok((await call('/driver/cash', { token: captain.token })).owedCents < 0);
   for (const [paid, why] of [[() => -Infinity, 'CUSTOMER_DID_NOT_PAY'], [() => 0, 'PARTIAL_PAYMENT']]) { // nothing, then only the delivery fee
     for (const fault of ['merchant', 'wind']) {
       const { id } = await soldFor(paid, why, fault);
+      assert.ok(await one("SELECT 1 FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", id));
       await err(...refundOf(id, 1), 400, 'invalid_amount');
       assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", id), undefined, 'goods nobody paid for are not refunded');
     }
   }
+  const payable = async () => (await call('/merchant/statement', { token: owner.token })).payableAgorot;
+  const cleared = await payable();
+  assert.ok(cleared > 0);
   const short = await soldFor(value => value - 1000, 'PARTIAL_PAYMENT', 'wind');
+  assert.equal(await payable(), cleared, 'a new unpaid delivery holds only its net merchant contribution');
   await err(...refundOf(short.id, short.value - 999), 400, 'invalid_amount');
   const race = await Promise.all([0, 1].map(() => { const [path, options] = refundOf(short.id, short.value - 1000);
     return realFetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${options.token}` }, body: JSON.stringify(options.body) }); }));
@@ -585,9 +602,11 @@ try {
   assert.equal(await net(short.id, 'wind', ['refund']), 1000 - short.value);
   const full = await soldFor((value, service) => value + service, null, 'merchant');
   assert.ok(await net(full.id, 'wind', ['commission']) > 0);
+  assert.equal(await payable(), cleared);
   const part = Math.floor(full.value / 3) + 4; // each piece alone rounds its commission down
   for (const piece of [part, part, full.value - 2 * part]) await call(...refundOf(full.id, piece));
   await err(...refundOf(full.id, 1), 400, 'invalid_amount');
+  assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
     'goods refunded in pieces leave no commission');
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');

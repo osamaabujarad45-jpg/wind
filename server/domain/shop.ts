@@ -1422,25 +1422,32 @@ export function registerShop(route: Register, deps: ShopDeps) {
   /** Any confirmed entry can clear the captain's balance. Later work cannot re-hold those goods. */
   async function releaseSettledGoods(entry: Row) {
     if (entry.status !== 'confirmed' || !await shopTables(db)) return;
-    const owed = await deps.owedCents(entry.driver_id);
-    if (!Number.isSafeInteger(owed) || owed > 0) return;
     const detail = entry.kind === 'remittance' ? { remittanceId: entry.id } : { cashEntryId: entry.id, source: entry.source ?? entry.kind };
     const actor = entry.resolved_by ?? (entry.kind === 'remittance' ? entry.driver_id : entry.recorded_by ?? entry.driver_id);
+    await releaseSettledGoodsForDriver(entry.driver_id, actor, detail);
+  }
+  async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
+    const owed = await deps.owedCents(driverId);
+    if (!Number.isSafeInteger(owed) || owed > 0) return;
     await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
       SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
       WHERE o.driver_id = ? AND o.status = 'completed'
         AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    actor, JSON.stringify(detail), Date.now(), entry.driver_id);
+    actor, JSON.stringify(detail), Date.now(), driverId);
   }
 
   /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */
   async function unsettledGoods(merchantId: number) {
     let held = 0;
-    for (const row of await db.all(`SELECT o.driver_id, SUM(s.goods_agorot) AS goods FROM shop_orders s JOIN orders o ON o.id = s.order_id
-      WHERE s.merchant_id = ? AND o.status = 'completed' AND o.driver_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
-      GROUP BY o.driver_id`, merchantId))
+    // Hold only what each delivery added to the merchant's book, including commission returned on refunds.
+    for (const row of await db.all(`SELECT driver_id, SUM(net) AS goods FROM (
+      SELECT o.driver_id, o.id, SUM(l.amount_agorot) AS net FROM shop_ledger l JOIN orders o ON o.id = l.order_id
+      WHERE l.merchant_id = ? AND l.book = 'merchant' AND l.kind IN ('goods','commission','refund')
+        AND o.status = 'completed' AND o.driver_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
+      GROUP BY o.driver_id, o.id HAVING SUM(l.amount_agorot) > 0
+    ) pending GROUP BY driver_id`, merchantId))
       if (await deps.owedCents(Number(row.driver_id)) > 0) held += Number(row.goods);
     return held;
   }
@@ -1658,6 +1665,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (atDoor > due) await ledger('wind', { order: r.id, driver: r.driver_id }, 'door_over', atDoor - due, 'Collected more than due at the door, owed back to the customer', actor, `shop-over-${r.id}`);
       await deps.journal(r.id, Number(r.driver_id), 'collection', { goods: Math.min(goods, held), service: held - Math.min(goods, held), over: atDoor - held });
       if (retry) await payTrip(r.id, r.driver_id, fee, actor, 'Approved shop delivery reattempt', 'retry');
+      else await releaseSettledGoodsForDriver(r.driver_id, actor, { completedOrderId: r.id });
       return;
     }
     // A returned shop order earns no commission; the captain is paid the trip and the return leg from operating expenses.
@@ -1676,12 +1684,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await ledger('captain', { driver: driverId, order: orderId }, 'trip_pay', pay, note, actor, kind === 'return' ? `shop-trip-${orderId}` : `shop-reattempt-${orderId}`);
     await ledger('wind', { driver: driverId, order: orderId }, 'opex_trip', -pay, note, actor, kind === 'return' ? `shop-trip-opex-${orderId}` : `shop-reattempt-opex-${orderId}`);
     await deps.journal(orderId, driverId, 'trip', { trip: pay });
+    await releaseSettledGoodsForDriver(driverId, actor, { tripOrderId: orderId });
   }
   /** DRV-17: a cleared block review pays the trip so far from operating expenses, once. */
   async function blockTripPay(orderId: number, driverId: number, pay: number, actor: number) {
     await ledger('captain', { driver: driverId, order: orderId }, 'trip_pay', pay, 'Trip so far, courier block review cleared', actor, `shop-block-trip-${orderId}`);
     await ledger('wind', { driver: driverId, order: orderId }, 'opex_trip', -pay, 'Captain pay, courier block review cleared', actor, `shop-block-opex-${orderId}`);
     await deps.journal(orderId, driverId, 'trip', { trip: pay });
+    await releaseSettledGoodsForDriver(driverId, actor, { tripOrderId: orderId });
   }
   /** DLV-23 money: an assigned captain is paid the trip so far from operating expenses when the order stops before collection. */
   async function postCancel(r: Row, s: Row, reason: ShopCancelReason, actor: number) {
@@ -1693,6 +1703,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await ledger('captain', { driver: Number(r.driver_id), order: r.id }, 'trip_pay', pay, `Trip to the shop (${reason})`, actor, `shop-cancel-trip-${r.id}`);
       await ledger('wind', { driver: Number(r.driver_id), order: r.id }, 'opex_trip', -pay, `Captain pay, cancelled at the shop (${reason})`, actor, `shop-cancel-opex-${r.id}`);
       await deps.journal(r.id, Number(r.driver_id), 'trip', { trip: pay });
+      await releaseSettledGoodsForDriver(r.driver_id, actor, { tripOrderId: r.id });
     }
   }
   async function ledger(book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number | null; order?: number | null }, kind: string, amount: number,
