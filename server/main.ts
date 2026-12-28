@@ -1529,19 +1529,21 @@ route('POST', '/api/auth/login', async ({ body, req }) => {
   const valid = await checkLoginPassword(String(body.password ?? ''), r?.password);
   if (!valid) fail(401, 'wrong_credentials');
   const account = r ?? fail(401, 'wrong_credentials');
-  await loginThrottle.succeeded(throttled, address);
-  // Whole towns share a carrier's address: only failed sign-ins use up its allowance.
-  await run('UPDATE request_limits SET count = count - 1 WHERE key = ? AND count > 0', identityKey('/api/auth/login', address));
+  if (!adminRequestAllowed(account.id, account.role, req, account.status)) fail(401, 'wrong_credentials');
   return emailTransaction(async () => {
     // A reset can revoke sessions while an earlier password check is still running.
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, account.id)
       ?? fail(401, 'wrong_credentials');
-    if (current.password !== account.password) fail(401, 'wrong_credentials');
+    if (current.password !== account.password || !adminRequestAllowed(current.id, current.role, req, current.status)) fail(401, 'wrong_credentials');
     if (current.status === 'blocked') fail(403, 'blocked');
     if (!await contactAllowed(current)) fail(403, 'verification_required');
     if (production && !selfService && !current.phone_verified_at) fail(403, 'phone_not_verified');
     if (production && selfService && current.role === 'admin' && !current.phone_verified_at && !current.approved_at) fail(403, 'pending_approval');
-    return startSession(current.id, req);
+    const session = await startSession(current.id, req);
+    // Commit the allowance and remembered address with the session, under the same password lock.
+    await loginThrottle.succeeded(throttled, address);
+    await run('UPDATE request_limits SET count = count - 1 WHERE key = ? AND count > 0', identityKey('/api/auth/login', address));
+    return session;
   });
 }, true);
 
@@ -1895,7 +1897,7 @@ const adoptResetLink: Handler = async ({ body }) => {
       || (await firebaseEmail.pending(current, 'reset', body.mailboxProof, null, true))?.uid !== attempt.uid) deny();
     await run('UPDATE users SET password = ? WHERE id = ?', hashed, current.id);
     await revokeUserAccess(current.id);
-    await loginThrottle.clear(current.phone, current.email?.toLowerCase());
+    await loginThrottle.forget(current.phone, current.email?.toLowerCase());
     await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'FIREBASE_PASSWORD_RESET', '{}', ?)", current.id, Date.now());
   }));
   firebaseEmail.background(() => firebaseEmail.sweep({ userId: account.id }));
@@ -1924,7 +1926,7 @@ route('POST', '/api/auth/reset', async ({ body }) => {
     (await run('DELETE FROM sessions WHERE user_id = ?', r.id)); // a reset ends the session on every device
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', r.id));
     await clearFirebaseReset(r.id);
-    await loginThrottle.clear(r.phone, r.email?.toLowerCase());
+    await loginThrottle.forget(current.phone, current.email?.toLowerCase());
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return { ok: true }; // the app then signs in normally, through every login gate
@@ -2085,6 +2087,7 @@ route('POST', '/api/me/password', async ({ user, body, req }) => {
     // A browser here cannot be told from the one that made this change, and a stolen session's browser must stop alerting. This one subscribes again when Account next opens.
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id));
     await clearFirebaseReset(user.id);
+    await loginThrottle.forget(locked.phone, locked.email?.toLowerCase());
     (await run('DELETE FROM request_limits WHERE key = ?', key));
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -6457,7 +6460,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
   await persistence.atomic({ id: user.id, correlationId: randomUUID() }, () =>
     emailTransaction(async () => {
       needStaff(await staffActor(persistence, user, true), fail, 'support');
-      await supportTarget(target.id, true);
+      const current = await supportTarget(target.id, true);
       // Recheck after the target row wait, then pin the session through the credential write.
       if (!await authenticate(req, false, persistence.backend === 'postgres')) fail(401, 'unauthorized');
       // The password the check was bound to, or two requests racing one proof would both win.
@@ -6465,7 +6468,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
       (await run('DELETE FROM sessions WHERE user_id = ?', target.id));
       (await run('DELETE FROM push_subscriptions WHERE user_id = ?', target.id));
       await clearFirebaseReset(target.id);
-      await loginThrottle.clear(target.phone, target.email?.toLowerCase()); // most callers locked themselves out first
+      await loginThrottle.forget(current.phone, current.email?.toLowerCase());
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUPPORT_PASSWORD_RESET', ?, ?)`,
         user.id, JSON.stringify({ targetId: target.id, sessionsRevoked: true, verification }), Date.now()));
     }));

@@ -150,7 +150,7 @@ try {
   let exited = once(service.child, 'exit'); service.child.kill('SIGKILL'); await exited;
   service = await start();
   await call('/auth/login', null, { phone: '0599999985', password: 'wrong' }, 429); // budget survives actual process replacement
-  await call('/auth/login', null, { phone: '0599010090', password }, 403);
+  await call('/auth/login', null, { phone: '0599010090', password }, 401);
   control = await privateControlProxy(Number(new URL(service.base).port));
   const signedIn = await call('/auth/login', null, { phone: '0599010090', password }, 200, control.origin + '/api');
   await call('/me', signedIn.token, undefined, 401);

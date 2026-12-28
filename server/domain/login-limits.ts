@@ -27,6 +27,11 @@ export async function clearLoginTries(run: Deps['run'], account: string) {
   await run('DELETE FROM request_limits WHERE key = ? OR key LIKE ?', key, `${key}:%`); // hashes hold no wildcard
 }
 
+export async function forgetLogin(run: Deps['run'], account: string) {
+  await clearLoginTries(run, account);
+  await run('DELETE FROM request_limits WHERE key LIKE ?', `login-known:${sha(account)}:%`);
+}
+
 export function loginLimits({ one, run, limit }: Deps) {
   const everyone = (account: string) => `login:${sha(account)}`;
   const pair = (account: string, address: string) => `${everyone(account)}:${sha(address)}`;
@@ -38,7 +43,7 @@ export function loginLimits({ one, run, limit }: Deps) {
       if (await one('SELECT 1 AS known FROM request_limits WHERE key = ? AND until > ?', known(account, address), Date.now())) return;
       await limit(everyone(account), LOGIN_CEILING, LOGIN_WINDOW_MS);
     },
-    /** The right password: this address starts again and is remembered. Other addresses keep their counts. */
+    /** A session was issued. Other addresses keep their counts. */
     async succeeded(account: string, address: string) {
       await run('DELETE FROM request_limits WHERE key = ?', pair(account, address));
       await run('INSERT INTO request_limits (key, count, until) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET until = excluded.until',
@@ -49,7 +54,7 @@ export function loginLimits({ one, run, limit }: Deps) {
       for (const account of accounts) if (account) await clearLoginTries(run, account);
     },
     async forget(...accounts: (string | null | undefined)[]) {
-      for (const account of accounts) if (account) { await clearLoginTries(run, account); await run('DELETE FROM request_limits WHERE key LIKE ?', `login-known:${sha(account)}:%`); }
+      for (const account of accounts) if (account) await forgetLogin(run, account);
     },
   };
 }
