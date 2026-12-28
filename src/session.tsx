@@ -594,6 +594,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const recoverySeq = ++accountReadSeq.current;
       data = await api<Me>('/me');
       if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq)) throw new ApiError('session_changed');
+      if (mutSeq > appliedMutationSeq.current) appliedMutationSeq.current = mutSeq;
       if (!arrived(data.accountProfile)) {
         throw error;
       }

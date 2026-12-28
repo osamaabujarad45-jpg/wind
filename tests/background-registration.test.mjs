@@ -185,6 +185,20 @@ try {
   native.writeHook = null;
   assert.equal(native.store.has('wind.tracking'), false, 'failed post-write check rolls back orphaned CONTEXT');
   assert.equal(await location.backgroundLocationState(), 'off');
+  // B1: leaving the app mid-restart while tracking is ALREADY live must NOT delete CONTEXT or drop fixes.
+  assert.equal(await location.startBackgroundLocation(2, 10), true);
+  const liveBeforeMidRestart = native.store.get('wind.tracking');
+  let liveValid = true;
+  native.writeHook = async key => { if (key === 'wind.tracking') liveValid = false; };
+  assert.equal(await location.startBackgroundLocation(2, 10, undefined, () => liveValid), false);
+  native.writeHook = null;
+  assert.equal(native.store.get('wind.tracking'), liveBeforeMidRestart, 'mid-restart backgrounding preserves live CONTEXT');
+  let livePostCount = 0;
+  globalThis.fetch = async () => { livePostCount++; return new Response(JSON.stringify({ accepted: true })); };
+  now += 15_000;
+  await native.task({ data: { locations: [{ ...fix, timestamp: now }] } });
+  assert.equal(livePostCount, 1, 'live tracking still uploads fixes after a declined mid-restart');
+  await location.stopBackgroundLocation();
   let pendingStop = null;
   const deletesBeforeRace = native.deletes.length;
   native.writeHook = async key => {

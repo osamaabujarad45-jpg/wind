@@ -281,9 +281,9 @@ test('DRV-01: the real driver map never polls for an idle preview; leaving stops
   live.setAppState('background');
   assert.equal(timers.size, 0, 'background pauses DriverMap 45s interval');
   assert.ok(requests[1].signal.aborted, 'background aborts in-flight pickupLocation');
-  requests[1].resolve({ point });
+  requests[1].resolve({ point: { latitude: 31.9, longitude: 35.2 } });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(reports.at(-1), null, 'aborted fix does not overwrite cleared position');
+  assert.equal(reports.at(-1), point, 'aborted fix is ignored while preserving last known position across brief inactive/background');
   live.setAppState('active');
   assert.equal(timers.size, 1, 'returning to active resumes DriverMap 45s interval');
   assert.equal(requests.length, 3, 'returning to active requests a fresh fix');

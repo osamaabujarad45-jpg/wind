@@ -142,12 +142,18 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
     }
     const storedLang = lang ?? (await SecureStore.getItemAsync('language').catch(() => null));
     const resolvedLang: 'ar' | 'en' = storedLang === 'en' ? 'en' : 'ar';
+    const wasLive = trackingEnabled;
     if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) return false;
     try { await SecureStore.setItemAsync(CONTEXT, JSON.stringify(context), accessible); }
     finally { invalidateRead(CONTEXT); }
-    if (generation !== authorityGeneration || !valid() || await SecureStore.getItemAsync('token') !== token) {
+    const tokenAfterWrite = await SecureStore.getItemAsync('token');
+    if (generation !== authorityGeneration || !valid() || tokenAfterWrite !== token) {
       if (generation === authorityGeneration) {
-        try { await SecureStore.deleteItemAsync(CONTEXT); } finally { invalidateRead(CONTEXT); }
+        if (!wasLive || tokenAfterWrite !== token) {
+          try { await SecureStore.deleteItemAsync(CONTEXT); } finally { invalidateRead(CONTEXT); }
+        } else if (previous && previous !== context) {
+          try { await SecureStore.setItemAsync(CONTEXT, JSON.stringify(previous), accessible); } finally { invalidateRead(CONTEXT); }
+        }
       }
       return false;
     }
