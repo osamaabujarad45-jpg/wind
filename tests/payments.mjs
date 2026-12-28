@@ -202,6 +202,7 @@ try {
   await f.db.run("UPDATE orders SET driver_id=?,status='in_transit',assigned_at=? WHERE id=?", f.d1.user.id, Date.now(), free.id);
   await pay.createCod(admin, free.id, { ...goods, goodsMinor: 0 });
   await pay.needCodRecorded(free.id);
+  await f.db.run("UPDATE orders SET status='completed',completed_at=? WHERE id=?", Date.now(), free.id);
 
   const secondPoll = await f.book();
   await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), secondPoll.id);

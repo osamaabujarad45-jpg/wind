@@ -266,7 +266,7 @@ try {
     effects.forEach(e => e.fn());
     assert.equal(timers.at(-1)?.cleared, true);
     assert.equal(requests.length, 2);
-    assert.match(requests[1].url, /since=500&state=tag-2(?:&|$)/);
+    assert.match(requests[1].url, /since=500&stateV=2&state=tag-2(?:&|$)/);
 
     // Server explicitly returns driverLocation: null (fix expired/cleared) -> value becomes null (does not keep stale fix)
     requests[1].resolve({ driverLocation: null, orderChanged: false });
