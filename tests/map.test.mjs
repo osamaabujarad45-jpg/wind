@@ -466,8 +466,8 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(page.includes(`<link rel="stylesheet" href="${style.href}">`));
   assert.ok(!page.includes('/maplibre-gl.css'), 'do not transfer the unused toolbar art as well');
   assert.ok(style.css.includes('.maplibregl-ctrl-attrib-button{') && style.css.includes('.maplibregl-compact:after{'));
-  assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|new ml\.(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen)Control\b/,
-    'restore the relevant optional artwork before mounting extra MapLibre controls');
+  assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|cooperativeGestures\s*:|new ml\.(?:Popup|(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen|Scale)Control)\b/,
+    'restore the relevant optional styles in scripts/map-style.mjs before mounting extra MapLibre controls');
   const helpers = page.slice(page.indexOf('// Same helpers'), page.indexOf('// End of helpers.'));
   const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
   assert.deepEqual(copy.onRoad({ latitude: 32.0002, longitude: 35.215 }, way), onRoad({ latitude: 32.0002, longitude: 35.215 }, way), 'map.html and map-math agree on road projection');

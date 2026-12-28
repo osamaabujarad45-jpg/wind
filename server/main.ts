@@ -829,7 +829,7 @@ async function driverStatsBatch(ids: number[]) {
 // Eligibility depends on the booked seat count (one to four), so there are
 // at most five query shapes including freight/parcels. Apply the original
 // per-order top twenty *before* the active-load and profile checks.
-async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
+async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, Offer[]>> {
   const offers = new Map<number, Offer[]>();
   if (!orders.length) return offers;
   const groups = new Map<number, number[]>();
@@ -841,7 +841,7 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     groups.set(seats, ids);
   }
   const hasMeasured = orders.some(row => row.service === 'ride') && await measuredCapability(persistence);
-  const now = Date.now(), candidates: Row[] = [];
+  const candidates: Row[] = [];
   for (const [seats, ids] of groups) {
     const measured = seats > 0 && hasMeasured;
     const rideVehicles = seats ? rideVehiclesFor(String(seats)) : [];
@@ -3123,7 +3123,7 @@ async function releaseJobAlerts(now: number) {
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
 }
-const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(),
+const openSearch = { db: persistence, fail, need, tx: emailTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
   ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id)),
   notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
 registerOpenSearchRoutes(route, openSearch);
@@ -5466,10 +5466,19 @@ route('GET', '/api/route', async ({ user, query }) => {
   await readRateLimit(identityKey('route', user.id), 120, 10 * 60_000);
   const heading = query.get('heading') == null ? null : Number(query.get('heading'));
   if (heading != null && !(heading >= 0 && heading < 360)) fail(400, 'invalid_heading');
-  const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
+  const find = () => roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
+  // One clock reading decides whether the route is still valid and dates its ETA.
+  const clock = (route: RoadRoute) => Math.max(Date.now(), route.calculatedAt);
+  let found = await find(), now = clock(found);
+  // It can expire between the cache check and this answer, so route again once. Apps read minutes without an ETA as
+  // current: never send them.
+  if (now >= found.calculatedAt + ROUTE_VALIDITY_MS) { found = await find(); now = clock(found); }
+  const { calculatedAt, steps, seconds: _seconds, ...line } = found;
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
-  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
+  if (query.get('journeyProtocol') !== '1') return result;
+  const eta = etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS, now);
+  return { ...result, eta: eta ?? fail(503, 'route_unavailable') };
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).
