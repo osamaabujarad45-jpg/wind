@@ -914,7 +914,11 @@ async function fullScenario() {
   await until(() => liveWatcherCount(swapId), n => n >= 2, 'Both live trackers did not subscribe');
   const swapMessages = apiRoute(`/api/orders/${swapId}/messages`);
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
-  await customerPage.route(swapMessages, route => route.request().method() === 'POST' ? route.abort() : route.continue());
+  // Return a stable transport failure. Aborting a repeatable POST can be retried by the client and turn into a 409,
+  // which removes the queued message before the reassignment check can exercise its discard-only path.
+  await customerPage.route(swapMessages, route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'network' }) })
+    : route.continue());
   await field(customerPage, c.chatMessage).fill('Old pickup directions');
   await button(customerPage, c.send).click();
   await customerPage.getByText(c.chatNotSent, { exact: true }).waitFor();
