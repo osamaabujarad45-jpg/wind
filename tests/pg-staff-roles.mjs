@@ -1,5 +1,6 @@
 // Staff-role survival through real HTTP requests on two independent PostgreSQL API processes.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { copy } from '../src/copy.ts';
 import { fixture } from './eligibility-support.mjs';
 
@@ -57,6 +58,28 @@ try {
     assert.equal((await platformAdmins()).length, 1, 'concurrent mutual demotions retain one effective platform admin');
     assert.equal((await f.db.one("SELECT COUNT(*) n FROM staff_actions WHERE action='grant_role'")).n, before + 1, 'only the successful demotion is audited');
   }
+  // Support replies to a conversation an administrator owns while a grant locks that administrator and then the replying staff
+  // row: neither waits on the other's lock in a circle (a grant takes NO KEY UPDATE, the owner is pinned with KEY SHARE).
+  const owner = (await role(f.admin)) === 'support' ? second : f.admin, helper = owner === second ? f.admin : second;
+  const thread = await f.db.one(`INSERT INTO support_threads(user_id,status,last_from,created_at,updated_at)
+    VALUES(?,'open','user',1,1) RETURNING id`, owner.user.id);
+  const post = async (base, path, account, body) => {
+    const response = await fetch(`${base}${path}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.token}` }, body: JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+  for (let round = 0; round < 12; round++) {
+    const outcomes = await Promise.all([
+      post(f.a.base, `/admin/support/${thread.id}/reply`, helper, { body: `Synthetic ${round}`, requestId: randomUUID() }),
+      grant(f.b.base, owner, helper, 'support')]);
+    assert.deepEqual(outcomes.map(r => r.status), [200, 200], JSON.stringify(outcomes));
+  }
+  // The two lock modes themselves, held open together: the grant's administrator lock never blocks the owner pin.
+  await f.db.transaction(async () => {
+    await f.db.one("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE", owner.user.id);
+    const replied = await post(f.a.base, `/admin/support/${thread.id}/reply`, helper, { body: 'Synthetic pinned', requestId: randomUUID() });
+    assert.equal(replied.status, 200, JSON.stringify(replied));
+  }, { commandId: 'synthetic-owner-pin' });
   console.log('pg-staff-roles: ok');
 } finally {
   try {
