@@ -24,8 +24,9 @@ try {
   const adminId = seed('0599700192', 'admin'), customerId = seed('0599700191', 'customer');
   const admin = await call('/auth/login', { body: { phone: '0599700192', password } });
   const customer = await call('/auth/login', { body: { phone: '0599700191', password } });
-  const order = await call('/orders', { token: customer.token, body: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus',
+  const book = () => call('/orders', { token: customer.token, body: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus',
     option: 'small', shared: false, contact: '0599700191', detail: 'Synthetic box', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
+  const order = await book(), open = await book();
   const other = seed('0599700193', 'customer');
   const row = (table, id) => ({ ...db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) });
   const setAdmin = status => db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, adminId);
@@ -40,7 +41,7 @@ try {
     ['a road', 'POST', '/admin/roads', { name: 'Synthetic road', cities: ['nablus'] }, () => db.prepare('SELECT COUNT(*) n FROM checkpoints').get()],
     ['a road moved', 'POST', `/admin/roads/${road}/place`, { point: { latitude: 32.22, longitude: 35.26 } }, () => row('checkpoints', road)],
     ['a road removed', 'POST', `/admin/roads/${road}/remove`, {}, () => row('checkpoints', road)],
-    ["a cancelled order of a customer's", 'POST', `/orders/${order.id}/cancel`, { reason: 'Synthetic reason' }, () => row('orders', order.id)],
+    ["a cancelled order of a customer's", 'POST', `/orders/${open.id}/cancel`, {}, () => row('orders', open.id)],
   ];
   db.prepare("UPDATE orders SET status = 'on_hold', exception_reason = 'recipient_unreachable' WHERE id = ?").run(order.id);
   for (const [what, method, url, body, state] of cases) {

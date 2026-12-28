@@ -30,7 +30,7 @@ export async function startApiProcess(storage) {
   for (const key of ['DATABASE_URL', 'WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_GUARD', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'WIND_DISPATCH_TEST_ONLY', 'WIND_BACKUP_MAX_AGE_HOURS']) delete env[key]; // a suite passes its own
   // A phone fixture must explicitly supply its isolated provider settings, never inherit live SMS access.
   for (const key of Object.keys(env)) if (/^WIND_(?:PHONE|OOREDOO|OTP)/.test(key)) delete env[key];
-  Object.assign(env, storage, { NODE_ENV: 'test', WIND_ENABLED_SERVICES: 'parcel,ride,freight', WIND_IDENTITY_MODE: 'operator-verified' });
+  Object.assign(env, storage, { NODE_ENV: 'test', WIND_ENABLED_SERVICES: storage.WIND_ENABLED_SERVICES ?? 'parcel,ride,freight', WIND_IDENTITY_MODE: 'operator-verified' });
   for (const key of ['OSRM_URL', 'WIND_EMAIL_FROM', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_EMAIL_TOKEN',
     'SOUQ_PARTNER_KEY', 'WEB_ROOT', 'EAS_BUILD', 'WIND_RELEASE', 'WIND_CONTACT_VERIFICATION_REQUIRED']) delete env[key];
   if (storage.SOUQ_PARTNER_KEY) env.SOUQ_PARTNER_KEY = storage.SOUQ_PARTNER_KEY; // a fixture's own synthetic key; an inherited one stays out
