@@ -48,8 +48,8 @@ try {
       CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),
       CHECK (decided_by IS NULL OR decided_by <> blocked_by)
     );
-    INSERT INTO orders(id,customer_id,driver_id,service,pickup_city,pickup_address,pickup_lat,pickup_lng,dropoff_city,dropoff_address,dropoff_lat,dropoff_lng,price,commission,status,created_at,updated_at)
-      VALUES(99,1,1,'parcel','ramallah','A',31.9,35.2,'ramallah','B',31.91,35.21,20,2,'in_transit',1,1);
+    INSERT INTO orders(id,customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at)
+      VALUES(99,1,1,'parcel',0,'ramallah','ramallah','A','B','0599000001','box','small',0,20,2,'in_transit',1,1);
     INSERT INTO courier_block_reviews(order_id,driver_id,blocked_by,service,from_status,trip_pay_cents,blocked_at,due_at,note)
       VALUES(99,1,1,'parcel','in_transit',1000,1,2,'pre-upgrade');`);
   db.exec('DROP INDEX subscriptions_user_status; DROP INDEX sessions_user; DROP INDEX security_events_action_id;');
@@ -89,8 +89,8 @@ try {
   assert.match(upgraded.prepare("SELECT sql FROM sqlite_master WHERE name = 'courier_block_reviews'").get().sql, /'ride','parcel','freight','shop'/);
   assert.equal(upgraded.prepare('SELECT note FROM courier_block_reviews WHERE order_id = 99').get().note, 'pre-upgrade',
     'widening courier_block_reviews preserves existing rows');
-  upgraded.exec(`INSERT INTO orders(id,customer_id,driver_id,service,pickup_city,pickup_address,pickup_lat,pickup_lng,dropoff_city,dropoff_address,dropoff_lat,dropoff_lng,price,commission,status,created_at,updated_at)
-    VALUES(100,2,1,'ride','ramallah','A',31.9,35.2,'ramallah','B',31.91,35.21,20,2,'in_transit',1,1);
+  upgraded.exec(`INSERT INTO orders(id,customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at)
+    VALUES(100,2,1,'ride',0,'ramallah','ramallah','A','B','0599000002','ride','standard',0,20,2,'in_transit',1,1);
     INSERT INTO courier_block_reviews(order_id,driver_id,blocked_by,service,from_status,trip_pay_cents,blocked_at,due_at,note)
     VALUES(100,1,3,'ride','in_transit',1000,1,2,'ride-review');`);
   assert.equal(upgraded.prepare('SELECT service FROM courier_block_reviews WHERE order_id = 100').get().service, 'ride');
