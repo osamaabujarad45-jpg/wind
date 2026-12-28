@@ -9,10 +9,10 @@ const require = createRequire(import.meta.url), model = require('../src/model.ts
 let language = 'en', mustUpdate = false, navigationReady;
 let session = { ready: true, offline: true, me: null, onboarded: true, refresh() {},
   offlineSummary: { actorId: 7, role: 'driver', savedAt: 1, orders: [{ id: 1, service: 'parcel', status: 'assigned', pickupCity: 'ramallah', dropoffCity: 'nablus' }] } };
-const ui = { Button: 'Button', Card: 'Card', Empty: 'Empty', Txt: 'Txt', fill: copy.fill,
-  useCopy: () => ({ c: copy.copy[language], language, rtl: language === 'ar' }) };
+const ui = { Button: 'Button', Card: 'Card', Empty: 'Empty', ErrorText: 'ErrorText', Txt: 'Txt', fill: copy.fill,
+  useCopy: () => ({ c: copy.copy[language], err: String, language, rtl: language === 'ar' }) };
 const modules = {
-  react: { useSyncExternalStore: () => mustUpdate, useMemo: fn => fn(), useEffect: effect => effect() }, 'react/jsx-runtime': { Fragment: Symbol('fragment'), jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
+  react: { useState: initial => [initial, () => {}], useSyncExternalStore: () => mustUpdate, useMemo: fn => fn(), useEffect: effect => effect() }, 'react/jsx-runtime': { Fragment: Symbol('fragment'), jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
   'react-native': { View: 'View', ScrollView: 'ScrollView', Platform: { OS: 'android' }, StyleSheet: { create: x => x, absoluteFill: {} } },
   'expo-router': { Stack: { Protected: 'Protected', Screen: 'Route' }, ThemeProvider: 'NavigationTheme', DefaultTheme: { colors: {} }, DarkTheme: { colors: {} }, useRootNavigationState: () => ({ key: 'test-root' }) },
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },

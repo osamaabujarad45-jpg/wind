@@ -57,6 +57,7 @@ export const en: Copy = {
   err_ride_cannot_hold: 'A ride is never put on hold. End or cancel it instead.',
   err_cannot_arrive: 'Arrival or no-show cannot be recorded at this stage of the ride.',
   err_boarding_not_required: 'This ride does not need a boarding code.',
+  moneyWas: '{to}, was {from}',
   err_client_update_required: 'Update the app to continue with this action.',
   err_custody_required: 'This action is only for orders a captain is carrying.',
   err_cannot_check_pickup: 'Check the load only once you are at the pickup.',

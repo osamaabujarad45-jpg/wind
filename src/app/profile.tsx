@@ -203,7 +203,7 @@ function EmailCard({ layout }: { layout: ContactLayout }) {
         </>}
     </View>}
     {!!action && <View style={{ marginTop: 12 }}>
-      <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry autoComplete="password"
+      <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry revealable autoComplete="password"
         maxLength={100} disabled={busy} onSubmitEditing={current ? () => void submit() : undefined} />
       {inlineAction}
       {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy} onPress={() => submit(true)} />}

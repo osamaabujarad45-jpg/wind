@@ -12,7 +12,7 @@ import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { useOnce } from '../../use-once';
-import { Badge, Button, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Badge, Button, confirm, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { brandInk, face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -56,13 +56,13 @@ type OutboxReviewItem = {
 };
 
 // Validated with the dataviz palette checker (CVD-safe on the paper surface);
-// both series hold ≥3:1 against the white Day card and the Night card (#121F1A), so they stay fixed in both themes.
+// both series hold ≥3:1 against the white Day card and the Night card (#141C33), so they stay fixed in both themes.
 const SERIES = { commission: '#2F6DB5', subscriptions: '#C77420' };
 
 export default function Dashboard() {
   const shopOn = !!useSession().me?.capabilities?.enabledServices?.includes('shop'); // the shop shortcut only with the shop service
   const columns = useAdminColumns();
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { date } = useFormat();
   const { colors, palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
@@ -194,7 +194,8 @@ export default function Dashboard() {
             {!!item.lastError && <Txt variant="caption">{`${ltr(item.transport)} · ${ltr(item.lastError)}`}</Txt>}
           </View>
           <Button title={c.outboxDismiss} variant="ghost" size="sm" loading={dismissingId === item.id} disabled={dismissingId !== null}
-            onPress={() => { void dismissOutbox(item.id); }} />
+            onPress={() => confirm(`${c.outboxDismiss}: ${item.orderId > 0 ? `${ltr(orderCode(item.orderId))} · ` : ''}${ltr(item.kind)}${rtl ? '\u061F' : '?'}`,
+              () => { void dismissOutbox(item.id); }, c.outboxDismiss, c.cancel)} />
         </Row>)}
       </>}
     </AdminLine>}

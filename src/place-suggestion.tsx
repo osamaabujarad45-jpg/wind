@@ -93,7 +93,8 @@ export function PlaceSuggestionForm({ draft }: { draft: PlaceSuggestionDraft }) 
     </View>
     <Txt variant="micro" style={{ marginBottom: 12 }}>{placed && point && placeCity
       ? `${isolate(city(placeCity)[language])} · ${ltr(`${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`)}` : c.placeSuggestLocation}</Txt>
-    {picking && <PinSheet title={c.placeSuggest} hint={c.placeSuggestLocation} start={point ?? start} onClose={() => setPicking(false)} onConfirm={next => { touched.current = true; setPoint(next); setPreviewCenter(next); setPlaced(true); setPicking(false); }} />}
+    {picking && <PinSheet title={c.placeSuggest} hint={c.placeSuggestLocation} start={point ?? start} onClose={() => setPicking(false)}
+      pointIssue={next => servedCity(next) ? undefined : c.err_invalid_city} onConfirm={next => { touched.current = true; setPoint(next); setPreviewCenter(next); setPlaced(true); setPicking(false); }} />}
     <Card>
       <Field label={c.placeSuggestArabic} value={nameAr} onChangeText={edit('nameAr', setNameAr)} maxLength={90} autoCorrect={false}
         error={problem('nameAr', visibleText(nameAr) ? c.err_invalid_setting : c.err_invalid_input)} />

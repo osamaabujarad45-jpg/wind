@@ -61,6 +61,7 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
     <Txt variant="caption">{c.changeDestinationUnavailable}</Txt></PlateRow>;
 
   const edit = () => { setPreview(null); setError(''); };
+  const outsideArea = c.pinOutsideArea;
   // At rest it is one row among the order's others; a proposal waiting on someone stays open.
   if (!pending && !editing) return <PlateRow><ListRow label={c.changeDestination} icon="location-outline" expanded={false} onPress={() => setEditing(true)} /></PlateRow>;
   return <PlateRow>
@@ -79,7 +80,7 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       {(expired || stale) && <Txt variant="caption">{stale ? c.err_order_changed : c.destinationExpired}</Txt>}
     </View>}
     {!pending && customer && editing && <View style={{ marginTop: 10, gap: 8 }}>
-      <FilterChips items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
+      <FilterChips label={c.changeDestination} items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
         disabled={!!busy} onChange={value => { setSelected(value); setPoint(null); edit(); }} />
       <Field label={c.destinationLandmark} value={note} onChangeText={value => { setNote(value); edit(); }} maxLength={200} disabled={!!busy} />
       {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy || !selectedAvailable} reason={busy ? c.wait_busy : c.err_invalid_city} onPress={() => setPin(true)} />}
@@ -105,9 +106,9 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       </View>
     </Row>}
     <ErrorText>{error}</ErrorText>
-    {pin && <PinSheet title={c.destinationPin} start={point ?? city(selected)} onClose={() => setPin(false)} onConfirm={next => {
+    {pin && <PinSheet title={c.destinationPin} start={point ?? city(selected)} onClose={() => setPin(false)} pointIssue={next => servedCity(next) ? undefined : outsideArea} onConfirm={next => {
       const near = servedCity(next);
-      if (!near) setError(c.pinOutsideArea);
+      if (!near) setError(outsideArea);
       else { setSelected(near); setPoint(next); edit(); }
       setPin(false);
     }} />}

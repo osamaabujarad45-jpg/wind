@@ -397,10 +397,11 @@ export default function ShopCart() {
       </View>}
     </Slip>
     {pinAddress && <PinSheet title={c.shopPinSet} hint={c.shopPinHint} start={pinAddress.point ?? city(cart.city)} onClose={() => setPinSelection(null)}
+      pointIssue={p => servedCity(p) === cart.city ? undefined : townRule}
       onConfirm={p => {
         if (busy) return;
         setPinSelection(null);
-        if (!servedCity(p)) { setError(townRule); return; }
+        if (servedCity(p) !== cart.city) { setError(townRule); return; }
         setDeliveryAddress({ point: p, note: pinAddress.note }); setError('');
       }} />}
   </Screen>;

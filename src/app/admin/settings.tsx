@@ -49,7 +49,7 @@ export default function AdminSettings() {
 
 function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: SettingsResponse | null }) {
   const { me, refresh, signOut, language, setLanguage } = useSession();
-  const { c, money, err, rtl } = useCopy();
+  const { c, money, err, rtl, market } = useCopy();
   const scroll = useRef<ScrollView>(null);
   const [values, setValues] = useState(() => toText(initial));
   // Keys this admin has typed into since the server last confirmed the form. Only these are reviewed and sent:
@@ -169,7 +169,7 @@ function AdminSettingsForm({ initial, payroll }: { initial: Settings; payroll: S
       <Txt variant="h2" header>{c[group.title]}</Txt>
       {group.title === 'discounts' && <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.percentNote}</Txt>}
       <AdminFields>{group.visible.map(key => <Field key={key} inline keyboardType="decimal-pad" disabled={busy}
-        label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ' ₪'}`}
+        label={`${c[`set_${key}`]}${fractionSettings.includes(key) ? ` (${Math.round(tariffNumber(values[key]) * 100) || 0}%)` : unitless(key) ? '' : ` ${market.currency.symbol[language]}`}`}
         error={bad === key ? fill(c.set_invalid, { field: c[`set_${key}`] }) : undefined}
         value={values[key]} onChangeText={text => { setValues(v => ({ ...v, [key]: text })); touchedRef.current = { ...touchedRef.current, [key]: true }; setTouched(touchedRef.current); setMessage(''); if (bad === key) setBad(''); }} />)}</AdminFields>
     </AdminLine>)}

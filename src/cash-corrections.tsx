@@ -33,7 +33,7 @@ export function CashCorrections({ driverId, name, onChanged }: { driverId: numbe
   return <View>
     <AdminDisclosure label={c.cashAdjustmentsList} accessibilityLabel={`${c.cashAdjustmentsList} · ${name}`} open={open} onPress={() => { setOpen(value => !value); setUndo(null); setFailure(''); }} />
     {open && <View style={{ gap: 8 }}>
-      {!data && (error ? <Loading failed onRetry={reload} /> : <Loading />)}
+      {!data && (error ? <Loading failed onRetry={reload} error={error} /> : <Loading />)}
       {data?.length === 0 && <Txt variant="caption">{c.cashNoAdjustments}</Txt>}
       {data?.map(entry => <View key={entry.id} style={{ gap: 4 }}>
         <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -49,7 +49,7 @@ export function CashCorrections({ driverId, name, onChanged }: { driverId: numbe
           <Field label={c.cashReason} value={undo.reason} maxLength={500} disabled={busy} onChangeText={reason => setUndo({ ...undo, reason })} />
           <ErrorText>{failure}</ErrorText>
           <AdminActions>
-            <Button title={c.cashReverse} icon="arrow-undo-outline" loading={busy} disabled={busy || undo.reason.trim().length < 5}
+            <Button title={c.cashReverse} icon="arrow-undo-outline" loading={busy} disabled={busy || undo.reason.trim().length < 5} hint={busy ? c.wait_busy : c.cashReason /* the field above shows the rule */}
               onPress={() => confirm(fill(c.cashReverseConfirm, { a: money(entry.amountCents / 100), n: isolate(name) }), () => void submit(), c.cashReverse, c.cancel)} />
             <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => { setUndo(null); setFailure(''); }} />
           </AdminActions>

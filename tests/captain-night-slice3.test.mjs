@@ -55,7 +55,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../captain-availability': { AvailabilitySign: 'AvailabilitySign' }, '../../order-plates': { FactRow: 'FactRow', Plate: 'Plate', PlateRow: 'PlateRow' }, '../../use-text-scale': { useTextScale: () => 1 },
     '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0], stage: orders[0].status === 'returning' ? 'return' : 'deliver' } : undefined },
     '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
-    '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripEnds: () => ['A', 'B'], tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
+    '../../parts': { RouteLine: 'RouteLine', StarText: 'StarText', ServiceIcon: 'ServiceIcon', tripEnds: () => ['A', 'B'], tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
     '../../local-alert': { localAlert() {}, useNewIds() {} },
     '../../use-once': { useOnce: () => work => work() },
@@ -67,7 +67,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../ride-pricing-views': { CaptainSharedJobCard: 'CaptainSharedJobCard' },
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
     '../../profile-switch': { ProfileButton: 'ProfileButton', openProfiles() {}, profilesLabel: (_c, n) => n ? `Updates ${n}` : 'Profiles', useProfileUpdates: () => 0 },
-    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
+    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, market: { currency: { symbol: { ar: '₪', en: '₪' } } }, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
     '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', ProfileChip: 'ProfileChip', SignPanel: 'SignPanel', SkeletonList: 'SkeletonList', StopMark: 'StopMark' },
     ...themeModules('../../'),
   };

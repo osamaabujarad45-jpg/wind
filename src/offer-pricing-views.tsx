@@ -5,6 +5,7 @@ import { captainEarningsBreakdown, isolate, OFFER_TTL_MS, offerCustomerCash, typ
 import { space } from './theme';
 import { themedStyles } from './theme-context';
 import { Avatar, Badge, Button, Card, fill, Reason, Row, Txt, useCopy } from './ui';
+import { StarText } from './parts';
 import { MoneyLine, SafetyRow } from './wind-kit';
 
 function formatCountdown(remainingMs: number): string {
@@ -52,7 +53,7 @@ export function CustomerOffersPanel({ order, now, busy, onAccept }: {
           <Avatar name={offer.name} size={36} />
           <View style={styles.grow}>
             <Txt variant="title">{isolate(offer.name)}</Txt>
-            <Txt variant="caption">{meta}</Txt>
+            <StarText style={styles.meta}>{meta}</StarText>
           </View>
           <View style={styles.amountCol}>
             <Txt variant="h2" style={styles.tabular}>{money(cash)}</Txt>
@@ -106,7 +107,7 @@ export function ReassignedHigherOfferCard({ order, offer, now, busy, onAccept, o
       <Avatar name={offer.name} />
       <View style={styles.grow}>
         <Txt variant="title">{isolate(offer.name)}</Txt>
-        <Txt variant="caption">{meta}</Txt>
+        <StarText style={styles.meta}>{meta}</StarText>
       </View>
     </Row>
     <View style={styles.actions}>
@@ -154,6 +155,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   offerCardTop: { borderWidth: 2, borderColor: palette.ink },
   grow: { flex: 1, minWidth: 0 },
   amountCol: { alignItems: 'flex-end' },
+  meta: { color: palette.secondary },
   tabular: { fontVariant: ['tabular-nums'] },
   subLine: { justifyContent: 'space-between', flexWrap: 'wrap' },
   breakdown: { gap: 2 },

@@ -18,7 +18,7 @@ import { ItemPicture, OpenSign, ShopCover, ShopFacts } from '../../shop-pictures
 import { kindOf } from '../../shop-art';
 import type { ShopKind } from '../../shop-kinds';
 import { qtyLabel, QtyControl, todayHours } from '../../shop-ui';
-import { confirm, Empty, ErrorText, FilterChips, fill, Header, iconSize, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, confirm, Empty, ErrorText, FilterChips, fill, Header, iconSize, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, size, Txt, useCopy, usePullRefresh } from '../../ui';
 import { useTheme } from '../../theme-context';
 import { radius, sizes, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
@@ -204,7 +204,9 @@ export default function ShopStore() {
   return <Screen scroll={false} footer={footer}>
     <FlatList data={rows} keyExtractor={entry => entry.key} renderItem={renderRow} extraData={`${language}:${activeSection}:${m.open}:${total}:${JSON.stringify(mine?.lines.map(line => [line.itemId, line.qtyMilli]) ?? [])}`}
       stickyHeaderIndices={allSections.length >= 2 ? stickySections : undefined}
-      ListHeaderComponent={header} ListFooterComponent={groupedSections.length ? null : <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} />}
+      ListHeaderComponent={header} ListFooterComponent={groupedSections.length ? null : <Empty icon={data.items.length ? 'search-outline' : 'basket-outline'} title={c.shopNoItems} action={data.items.length
+        ? <Button title={c.seeAll} variant="soft" onPress={() => setFilterState({ forId: id, query: '', section: '' })} />
+        : <Button title={c.shopBrowse} variant="soft" onPress={() => router.navigate('/shop')} />} />}
       refreshControl={refreshControl} style={screenScrollStyle} contentContainerStyle={screenContentStyle}
       initialNumToRender={10} maxToRenderPerBatch={12} windowSize={9} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} />
     {choosing && <ShopItemSheet key={choosing.id} item={choosing} kind={kind} canAdd={m.open} onClose={() => setChoosing(null)}

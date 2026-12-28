@@ -141,7 +141,7 @@ export default function Users() {
           <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
             <View style={{ flex: 1, minWidth: 130 }}>
               <Txt variant="title">{isolate(user.name)}</Txt>
-              <Txt variant="caption" selectable>{user.phone && ltr(user.phone)}</Txt>
+              <Txt variant="caption">{user.phone && ltr(user.phone)}</Txt>
             </View>
             {columns && <Row gap={8} style={{ flex: 1, flexWrap: 'wrap' }}>
               <Txt variant="label">{c[user.role]}</Txt>
@@ -158,7 +158,7 @@ export default function Users() {
           </Row>
         </Press>
           {openId === user.id && <View style={{ gap: 4 }}>
-            <Txt variant="caption">{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
+            <Txt variant="caption" selectable>{user.phone ? `${ltr(user.phone)} · ` : ''}{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
             {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
             <CaptainFacts user={user} />
