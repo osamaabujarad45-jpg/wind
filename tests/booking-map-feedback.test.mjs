@@ -98,10 +98,14 @@ assert.equal(context.follow()[0], -170);
   const scene = { mode: 'route', driver: null, labels: { pickup: 'A' }, insets: { top: 165, bottom: 512 } };
   const box = { ...mapEl, clientHeight: 1138, clientWidth: 711 };
   const ctx = { state: scene, mapEl: box, padding: 40, moved: false, previousOverview: null, framed: '',
-    framePoints: () => [{}], validPoint: Boolean, fitBounds: x => x,
-    map: { on: (_, fn) => { resize = fn; }, fitBounds: (_, options) => fits.push(options) } };
+    framePoints: () => [{}], validPoint: Boolean, fitBounds: x => x, failed: false, webglLost: false, reduced: true, redraws: 0,
+    window: { windBaseTile: false }, still: () => ctx.reduced, frameChanged: () => false,
+    ready: true, drawnMode: 'route', labelTop: () => 0, document: { documentElement: { style: { setProperty() {} } } }, free: () => false, applyMode() {}, drawUser() {}, fade() {},
+    map: { on: (_, fn) => { resize = fn; }, fitBounds: (_, options) => fits.push(options), redraw: () => { ctx.redraws++; } } };
   runInNewContext(segment('const hasStopLabel =', 'insetCss();') + segment('function refit(', 'function draw(paddingChanged')
-    + segment("map.on('resize', () => {", 'map.resize();') + 'globalThis.fit = fitPadding;', ctx);
+    + segment("map.on('resize', () => {", 'map.resize();') + 'globalThis.fit = fitPadding; function draw(paddingChanged) {'
+    + segment('  if (!state.driver && !moved && (paddingChanged', '}\nfunction frameChanged(') + '}'
+    + segment('const safeInset =', 'const state =') + segment('window.wind = update => {', 'function centerPin('), ctx);
   Object.assign(box, { clientWidth: 375, clientHeight: 669 });
   resize();
   assert.equal(ctx.fit().top, 165 + 44);
@@ -110,11 +114,16 @@ assert.equal(context.follow()[0], -170);
   assert.equal(fits[0].duration, 0, 'without a glide');
   assert.equal(fits[0].padding.top + fits[0].padding.bottom, 669 - 80, 'old insets still leave a strip of map');
   assert.equal(fits[0].padding.top, Math.floor(589 * 209 / (209 + 536)));
-  scene.insets = { top: 112, bottom: 301 };
-  ctx.refit(0);
-  assert.equal(fits[1].padding.top, 112 + 44 + 16, 'the new insets keep the normal short-screen margin');
-  ctx.moved = true; resize();
-  assert.equal(fits.length, 2, 'a gesture owns the camera');
+  const insets = { top: 112, bottom: 301 };
+  ctx.window.wind({ insets });
+  assert.equal(fits[1].padding.top, 112 + 44 + 16, 'the new insets correct the camera and keep the normal short-screen margin');
+  assert.deepEqual([fits[1].duration, ctx.redraws], [0, 1], 'without motion the corrected map is drawn at once');
+  ctx.window.wind({ insets });
+  assert.equal(fits.length, 2, 'the same insets leave the camera alone');
+  ctx.reduced = false; ctx.window.wind({ insets: { ...insets, bottom: 260 } });
+  assert.deepEqual([fits[2].padding.top, fits[2].duration, ctx.redraws], [112 + 44 + (669 - 156 - 284 - 160) / 2, 800, 1], 'with motion it glides; more room gives a wider margin');
+  ctx.moved = true; resize(); ctx.window.wind({ insets });
+  assert.equal(fits.length, 3, 'a gesture owns the camera');
 }
 state.labels = null;
 assert.equal(context.fit().left, 40, 'unlabelled maps only reserve their base padding');
