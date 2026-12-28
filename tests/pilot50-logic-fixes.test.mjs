@@ -112,7 +112,7 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     react: 'export const useSyncExternalStore = (_sub, get) => get();',
     './storage': `export const storage = {
       get: async key => globalThis.__pilotCartStore.get(key) ?? null,
-      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else globalThis.__pilotCartStore.set(key, value); },
+      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else await globalThis.__pilotCartStore.set(key, value); },
     };`,
   };
   globalThis.__pilotCartStore = store;
