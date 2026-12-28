@@ -1490,7 +1490,7 @@ if (!audit && (!only || only.includes('personal-home-narrow'))) {
     const moreLink = page.getByRole('link', { name: t.personalMoreActive.split(' (')[0] });
     await moreLink.waitFor({ state: 'visible' });
     // The live order is one whole line of at least 48 px between the grip and the service tabs, never a cut card.
-    const strip = await page.getByRole('button', { name: /^[\u2066-\u2069]*WND/ }).first().boundingBox();
+    const strip = await page.getByRole('button', { name: /^[\u2066-\u2069]*W-/ }).first().boundingBox();
     const gripBox = await page.getByRole('button', { name: t.sheetExpand, exact: true }).boundingBox();
     const tabs = await page.getByRole('radiogroup', { name: t.personalServices, exact: true }).boundingBox();
     await page.screenshot({ path: join(narrowDir, `home-short-${language}.png`) });
