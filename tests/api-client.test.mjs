@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteServerDate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
+import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteServerDate, recheckClientUpdate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
 
 const originalFetch = globalThis.fetch, originalTimer = globalThis.setTimeout;
 let finish, oldExpired = 0, currentExpired = 0;
@@ -130,6 +130,24 @@ try {
   await assert.rejects(request('https://test.invalid/api/orders'), /client_update_required/);
   assert.equal(clientUpdateRequired(), true);
   assert.equal(notified, 1);
+  // Only the refused read is repeated, and the requirement goes once the server accepts it.
+  const update = () => new Response(JSON.stringify({ error: 'client_update_required' }), { status: 426 });
+  const seen = [];
+  await assert.rejects(recheckClientUpdate(), /client_update_required/);
+  assert.equal(clientUpdateRequired(), true);
+  globalThis.fetch = url => { seen.push(url); return new Response('{}', { status: 200 }); };
+  assert.equal(await recheckClientUpdate(), true);
+  assert.deepEqual(seen, ['https://test.invalid/api/me']);
+  assert.deepEqual([clientUpdateRequired(), notified], [false, 2]);
+  // A write refused for its version stays refused: it is never repeated, and a working read does not clear it.
+  for (const readFirst of [true, false]) {
+    globalThis.fetch = update;
+    if (readFirst) await assert.rejects(request('https://test.invalid/api/me'), /client_update_required/);
+    await assert.rejects(request('https://test.invalid/api/admin/cash/remittance', { amount: 1 }), /client_update_required/);
+    globalThis.fetch = () => assert.fail('nothing is asked again');
+    assert.equal(await recheckClientUpdate(), false);
+    assert.equal(clientUpdateRequired(), true);
+  }
   unsubscribe();
   console.log('API session race, timeout and forced-upgrade checks passed');
 } finally {

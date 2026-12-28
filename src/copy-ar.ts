@@ -55,6 +55,7 @@ export const ar = {
   err_ride_cannot_hold: 'لا يمكن تعليق المشوار. أنهِه أو ألغِه.',
   err_cannot_arrive: 'لا يمكن تسجيل الوصول أو عدم الحضور في هذه المرحلة من الرحلة.',
   err_boarding_not_required: 'هذا المشوار لا يتطلّب رمز ركوب.',
+  moneyWas: '{to} بدلاً من {from}',
   err_client_update_required: 'حدّث التطبيق لمتابعة هذا الإجراء.',
   err_custody_required: 'هذا الإجراء للطلبات التي يحملها الكابتن فقط.',
   err_cannot_check_pickup: 'افحص الحمولة عند الوصول إلى نقطة الاستلام فقط.',

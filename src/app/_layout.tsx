@@ -7,8 +7,8 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { api, SUPPORT_URL, UPDATE_URL } from '../api';
-import { clearClientUpdateRequired, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
+import { SUPPORT_URL, UPDATE_URL } from '../api';
+import { clientUpdateRequired, recheckClientUpdate, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
 import { Button, Card, Empty, ErrorText, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
@@ -97,9 +97,8 @@ function Routes() {
     if (checkingUpdate) return;
     setCheckingUpdate(true); setUpdateError('');
     try {
-      await api('/markets');
-      clearClientUpdateRequired();
-      void refresh();
+      if (await recheckClientUpdate()) void refresh();
+      else setUpdateError(c.err_client_update_required);
     } catch (e) { setUpdateError(err(e)); }
     finally { setCheckingUpdate(false); }
   };
@@ -110,7 +109,7 @@ function Routes() {
     return () => syncNativePushNavigation(false, null);
   }, [canOpenNotification, me]);
   // The server refused this build (426): nothing else works, so nothing else is shown.
-  if (mustUpdate) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
+  if (mustUpdate) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
     <Empty icon="cloud-download-outline" title={c.updateRequired} body={c.updateRequiredDesc} action={Platform.OS === 'web'
       ? <Button title={c.updateRequiredWeb} onPress={() => window.location.reload()} />
       : <View style={{ gap: 10, alignSelf: 'stretch' }}>
@@ -121,7 +120,7 @@ function Routes() {
           <Button title={c.retry} variant="outline" loading={checkingUpdate} onPress={() => { void recheckUpdate(); }} />
         </>}
       </View>} />
-  </View>;
+  </ScrollView>;
   if (!ready) return null;
   if (recoveryGate) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
     <View accessibilityLiveRegion="polite">

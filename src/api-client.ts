@@ -36,12 +36,26 @@ export class ApiError extends Error {
 /** app.json version as major·10000 + minor·100 + patch; tests keep the two equal. The server gates on it (426). */
 export const CLIENT_BUILD = 10122;
 let updateRequired = false;
+let updateRefusal: string | null = null; // the request the server refused, METHOD and address
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
-export function clearClientUpdateRequired() {
-  if (!updateRequired) return;
-  updateRequired = false;
+/**
+ * Asks again only what is safe to repeat: a refused read. A refused write is not repeated, and another address answering says
+ * nothing about it, so that requirement stays until the app is updated. True once the server accepts this build again.
+ */
+export async function recheckClientUpdate() {
+  const refused = updateRefusal;
+  if (!updateRequired || !refused?.startsWith('GET ')) return !updateRequired;
+  try { await request(refused.slice(4)); }
+  catch (error) {
+    // Any other refusal (a signed-out session, say) came from past the version gate.
+    const status = error instanceof ApiError ? error.status : 0;
+    if (status === 426 || status < 400 || status >= 500) throw error;
+  }
+  if (updateRefusal !== refused) return false;
+  updateRequired = false; updateRefusal = null;
   for (const listener of updateListeners) listener();
+  return true;
 }
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
 
@@ -191,9 +205,12 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
-    if (res.status === 426 && data?.error === 'client_update_required' && !updateRequired) {
-      updateRequired = true;
-      for (const listener of updateListeners) listener();
+    if (res.status === 426 && data?.error === 'client_update_required') {
+      if (!updateRefusal || verb !== 'GET') updateRefusal = `${verb} ${url}`; // a refused write outranks a refused read
+      if (!updateRequired) {
+        updateRequired = true;
+        for (const listener of updateListeners) listener();
+      }
     }
     // The reply belongs to a session that is gone. Its status is kept (servedStatus) for a caller that must settle its own
     // device state, as a cash command refused for good (Sol R16-M1); nothing else reads it.

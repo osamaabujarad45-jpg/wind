@@ -10,7 +10,7 @@ import { themedStyles, useTheme } from './theme-context';
 import { Art, type ArtName, type ServiceArtName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
-import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
+import { Avatar, fill, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
 export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
@@ -318,9 +318,9 @@ export function MoneyLine({ label, value, strikeValue, strong, divider, tone = '
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { c, row } = useCopy();
   const color = tone === 'olive' ? palette.olive : tone === 'warn' ? palette.warn : palette.ink;
-  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)}
+  return <View accessible accessibilityLabel={aloud(`${label}: ${strikeValue ? fill(c.moneyWas, { to: value, from: strikeValue }) : value}`)}
     style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], marginTop: 2 }]}>
     <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1, color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
     <View style={{ flexDirection: row, flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '100%' }}>
