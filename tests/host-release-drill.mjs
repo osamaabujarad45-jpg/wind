@@ -8,7 +8,7 @@
 // Needs: dedicated disposable Linux host with root, Docker, `openssl`, `tar`, `ldd`, a standalone Node 24 binary (no non-base
 // shared libraries), network access on the first build (to pull ubuntu:24.04 and apt packages; later runs reuse the cached image),
 // and two different release packages from infra/vm-israel/build-release.sh. Not part of `npm test`.
-//   sudo node --disable-warning=ExperimentalWarning tests/host-release-drill.mjs --old=<old.tar.gz> --new=<new.tar.gz> [--keep]
+//   sudo --preserve-env=WIND_DRILL_FIXTURE_HOST_ID,WIND_DRILL_DOCKER_ID,WIND_DRILL_UBUNTU_DIGEST node --disable-warning=ExperimentalWarning tests/host-release-drill.mjs --old=<old.tar.gz> --new=<new.tar.gz> [--keep]
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';

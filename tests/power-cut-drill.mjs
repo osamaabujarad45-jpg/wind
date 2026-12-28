@@ -5,7 +5,7 @@
 // How and when to run it: docs/operations/storage-drills.md.
 //
 // Needs Linux, root (loop mounts), `cc` and `mkfs.ext4`, so it is not part of `npm test`; it fails, never skips, without them.
-//   sudo node --disable-warning=ExperimentalWarning tests/power-cut-drill.mjs [--part=refuse|full|kill|power|load|control] [--jobs=4]
+//   sudo --preserve-env=WIND_DRILL_FIXTURE_HOST_ID node --disable-warning=ExperimentalWarning tests/power-cut-drill.mjs [--part=refuse|full|kill|power|load|control] [--jobs=4]
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

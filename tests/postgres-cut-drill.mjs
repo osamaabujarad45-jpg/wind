@@ -3,7 +3,7 @@
 // and runs an fsync=off negative control so the drill proves it can fail. A physical power cut stays open. How and when to run it: docs/operations/storage-drills.md.
 // Needs Linux, root, Docker, `cc` and `mkfs.ext4` (for full durable + control runs), so it is not part of `npm test`.
 // `--part=kill` runs only killed-server rounds + immutable money/row checks on a throwaway container (no loop mount or ext4 shutdown).
-//   sudo node --disable-warning=ExperimentalWarning tests/postgres-cut-drill.mjs --image=postgis/postgis:18-3.6 --major=18 [--rounds=12] [--port=55492] [--part=durable|control|kill]
+//   sudo --preserve-env=WIND_DRILL_FIXTURE_HOST_ID,WIND_DRILL_DOCKER_ID node --disable-warning=ExperimentalWarning tests/postgres-cut-drill.mjs --image=postgis/postgis:18-3.6 --major=18 [--rounds=12] [--port=55492] [--part=durable|control|kill]
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

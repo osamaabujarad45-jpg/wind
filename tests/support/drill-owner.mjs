@@ -246,6 +246,7 @@ export function createDrillOwner({
   mountsFile = '/proc/mounts',
   sysfsBlockRoot = '/sys/dev/block',
 } = {}) {
+  assert.match(runId, /^[A-Za-z0-9._:-]{1,128}$/, 'Invalid drill runId');
   const labelKey = 'wind.drill.run';
   const label = `${labelKey}=${runId}`;
   let workDir = null;
