@@ -3099,7 +3099,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
     : `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}))`} ORDER BY random() LIMIT ${pooled ? 400 : 100}`, ...fits, exceptDriver, orderId, Date.now(), orderId)); // ponytail: random fairness; nearest-first when driver positions are kept between jobs
   // Seats are counted after the random draw, so the pooled draw is wider and the 100 alerts come from cars that fit.
   let drivers = candidates;
-  if (pooled && candidates.length) { // one query for every candidate's load, not one each
+  if ((pooled || sharedTrips) && candidates.length) { // one query for every candidate's load, not one each
     const loads = new Map<number, { service: Service; shared: boolean; option: string | null }[]>();
     for (const o of await all(`SELECT driver_id, service, shared, option FROM orders WHERE status IN (${activeSql}) AND driver_id IN (${candidates.map(() => '?').join(',')})`, ...candidates.map(d => d.id)))
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
@@ -3121,9 +3121,13 @@ async function dispatchOrBroadcast(service: Service, orderId: number, customerId
   return newJobPush(service, orderId, customerId, exceptDriver);
 }
 /** An order back in the pool after a driver left it, by release or block. That driver is excluded; a ride needs a new round, since the old one closed as matched. */
+/** A released order more than 30 minutes ahead (only a seat on a published trip has a captain that early, W6-02) waits for its ordinary
+ *  scheduled alert. Parameters: now + RELEASE_BEFORE, now. */
+const ringAfterRelease = 'CASE WHEN COALESCE(scheduled_for, 0) > ? THEN NULL ELSE COALESCE(job_alerted_at, ?) END';
 async function reofferReleased(service: Service, orderId: number, customerId: number, driverId: number) {
+  if (service === 'ride' && dispatch.enabled()) await dispatch.recordRelease(orderId, driverId);
+  if (Number((await one('SELECT scheduled_for FROM orders WHERE id = ?', orderId))?.scheduled_for ?? 0) > Date.now() + RELEASE_BEFORE) return; // its scheduled alert comes in time
   if (service === 'ride' && dispatch.enabled()) {
-    await dispatch.recordRelease(orderId, driverId);
     if (await dispatch.startRound(orderId)) return;
   }
   await newJobPush(service, orderId, customerId, driverId);
@@ -4840,7 +4844,7 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
     const restoredPrice = await restoredFare(current.id, current.service, current.recommendedPrice ?? current.price, current.price);
     const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
     (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
-      job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
+      job_alerted_at = ${ringAfterRelease}, updated_at = ? WHERE id = ?`, restoredPrice, discount, now + RELEASE_BEFORE, now, now, current.id)); // back to the recommendation
     (await run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', current.id, user.id, now));
     if (typeof releaseReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_RELEASED_BY_DRIVER', ?, ?)`, user.id, current.id, JSON.stringify({ reason: releaseReason }), now));
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', current.id));
@@ -6214,7 +6218,7 @@ const editUser: Handler = async ({ user, params, body }) => {
     if (Object.keys(locked).some(key => (locked[key] ?? null) !== (target[key] ?? null))) fail(409, 'user_changed');
     if (identityOrRoleChange &&
       (await one(`SELECT id FROM orders WHERE (driver_id = ? AND status IN (${activeSql})) OR (customer_id = ? AND status IN ('requested','searching',${activeSql}))`, target.id, target.id))) fail(409, 'active_orders');
-    if (identityOrRoleChange && await trips.hasRiders(target.id)) fail(409, 'active_orders');
+    if ((identityOrRoleChange || roleChanged) && await trips.hasRiders(target.id)) fail(409, 'active_orders'); // riders wait for this captain and car
     if (!accountModes && roleChanged && target.role === 'driver') (await cashSettled(target.id));
     // A blocked customer loses the handover code, so a courier on the way could never finish. Support cancels or waits first.
     if ((target.role === 'customer' || accountModes) && status === 'blocked' && target.status !== 'blocked'
@@ -6290,7 +6294,7 @@ const editUser: Handler = async ({ user, params, body }) => {
         const backPrice = await restoredFare(Number(o.id), o.service as Service, Number(o.recommended_price ?? o.price), Number(o.price)); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
-          job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
+          job_alerted_at = ${ringAfterRelease}, updated_at = ? WHERE id = ?`, backPrice, backDiscount, now + RELEASE_BEFORE, now, now, o.id));
         (await run('DELETE FROM proof_attempts WHERE order_id = ?', o.id));
         await rideLifecycle.clearAssignment(Number(o.id));
       }
@@ -6828,7 +6832,6 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
             && await paymentsAvailable(persistence)) await payments.settlementGate(orderId, 'cash');
         } else await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
       }
-      if (req.method === 'POST' && target && url.pathname.endsWith('/ride/no-show')) await trips.guardNoShow(Number(target[1])); // W6-02 rule 25
       const driverWork = /^\/api\/jobs\/(\d+)\/(accept|offer)$/.exec(url.pathname);
       const customerOffer = /^\/api\/orders\/(\d+)\/offers\/(\d+)\/accept$/.exec(url.pathname);
       const submittingQuote = req.method === 'POST' && driverWork?.[2] === 'offer';

@@ -86,7 +86,7 @@ const row = id => db.one('SELECT * FROM orders WHERE id = ?', id);
 const seatsInDb = async trip => Number((await db.one(`SELECT COALESCE(SUM(CAST(o.option AS INTEGER)), 0) AS n FROM trip_bookings b JOIN orders o ON o.id = b.order_id
   WHERE b.trip_id = ? AND o.status NOT IN ('cancelled','searching')`, trip.id)).n);
 const step = (captain, id, expectedStatus, extra = {}) => call(`/orders/${id}/advance`, captain, { expectedStatus, requestId: randomUUID(), ...extra });
-const confirm = async (trip, captain) => { await at(trip.departFrom - 30 * minute); return call(`/trips/${trip.id}/confirm`, captain, {}); };
+const confirm = async (trip, captain) => { await at(trip.departFrom - 30 * minute); return call(`/trips/${trip.id}/confirm`, captain, { partyProtocol: 1 }); };
 /** An on-demand shared or private ride from another rider, taken by this captain. */
 const ride = (rider, extra = {}) => { const body = { service: 'ride', pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupNote: 'West door', dropoffNote: 'East door', detail: '', option: '1',
   shared: true, contact: rider.phone, requestId: randomUUID(), pricing: 'smart', ...extra }; return call('/orders', rider, body); };
@@ -112,16 +112,31 @@ try {
       assert.equal('sharedTrips' in (await call('/me', riders[0])).capabilities, false);
       assert.equal(await sweepTrips(), 0);
     });
-    await check('A48', 'a trip left behind by the switch gives its riders back in one sweep', async () => {
-      const now = Date.now(), depart = now + 5 * hour;
+    /** A trip that was published before the switch, with one rider or none. */
+    const leftBehind = async (depart, rider) => {
+      const now = Date.now();
       const { id } = await db.one(`INSERT INTO trips(captain_id,request_id,payload_hash,from_city,to_city,meet_lat,meet_lng,meet_note,drop_lat,drop_lng,drop_note,depart_from,depart_to,first_depart_from,minutes,seats,seat_price_agorot,state,created_at,updated_at)
         VALUES(?,?,'x','tulkarm','nablus',32.3,35.0,'a',32.2,35.2,'b',?,?,?,60,4,1300,'published',?,?) RETURNING id`, c1.id, randomUUID(), depart, depart, depart, now, now);
+      if (!rider) return null;
       const order = await db.one(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,status,created_at,updated_at,scheduled_for,recommended_price)
-        VALUES(?,'ride',1,'tulkarm','nablus','a','b','0599800001','','1',0,13,'requested',?,?,?,13) RETURNING id`, riders[0].id, now, now, depart);
+        VALUES(?,'ride',1,'tulkarm','nablus','a','b','0599800001','','1',0,13,'requested',?,?,?,13) RETURNING id`, rider.id, now, now, depart);
       await db.run('INSERT INTO trip_bookings(order_id,trip_id,seats_booked,seat_price_agorot,created_at) VALUES(?,?,1,1300,?)', order.id, id, now);
+      return order;
+    };
+    await check('A48', 'a trip left behind by the switch gives its riders back in one sweep', async () => {
+      const order = await leftBehind(Date.now() + 5 * hour, riders[0]);
       assert.equal(await sweepTrips(), 1);
       assert.equal((await row(order.id)).status, 'searching');
       assert.equal(Number((await db.one("SELECT COUNT(*) AS n FROM orders WHERE service = 'ride' AND status = 'requested'")).n), 0);
+    });
+    await check('A57', 'more trips than one pass can give back', async () => {
+      const { waitingSeatsSql } = await import('../server/domain/trips-rollback.ts'), waiting = async () => Number((await db.one(waitingSeatsSql)).n);
+      for (let i = 0; i < 54; i++) await leftBehind(Date.now() + 5 * hour + i);
+      const last = await leftBehind(Date.now() + 6 * hour, riders[0]);
+      assert.equal(await sweepTrips(), 50);
+      assert.deepEqual([(await row(last.id)).status, await waiting()], ['requested', 1], 'not yet: an older server must wait');
+      assert.equal(await sweepTrips(), 5);
+      assert.deepEqual([(await row(last.id)).status, await waiting(), await sweepTrips()], ['searching', 0, 0]);
     });
   } else {
   await check('A01', 'publish', async () => {
@@ -138,7 +153,7 @@ try {
   await check('A04', 'every refusal at publishing', async () => {
     const before = Number((await db.one('SELECT COUNT(*) AS n FROM trips')).n), moto = await newCaptain('motorcycle');
     await call('/trips', moto, plan({ seats: 2 }), refused('wrong_vehicle'));
-    for (const [path, who, body] of [['/trips', riders[0], plan()], ['/trips/mine', riders[0]], ['/trips/1/confirm', riders[0], {}], ['/trips/1/withdraw', riders[0], {}],
+    for (const [path, who, body] of [['/trips', riders[0], plan()], ['/trips/mine', riders[0]], ['/trips/1/confirm', riders[0], { partyProtocol: 1 }], ['/trips/1/withdraw', riders[0], {}],
       ['/trips/1/hold', c1, { seats: 1 }], ['/trips/1/book', c1, {}]]) await call(path, who, body, refused('forbidden', 403)); // each side's commands are its own
     await call('/trips', riders[0], plan(), { expect: 403 });
     await call('/trips', c2, plan({ toCity: 'ramallah', dropPoint: { latitude: 31.9038, longitude: 35.2034 } }), refused('pooling_unavailable'));
@@ -167,6 +182,21 @@ try {
     await call(`/trips/${trip.id}/withdraw`, c1, { reason: 'other' });
     await call(`/jobs/${order.id}/accept`, c1, {});
     if (saved === undefined) await db.run("DELETE FROM settings WHERE key = 'driverCashCap'"); else await cap(saved);
+  });
+  await check('A06b', 'an accepted seat keeps its rate, an open seat takes today\'s', async () => {
+    const captain = await newCaptain(), set = (key, value) => db.run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+    const saved = await db.all("SELECT key, value FROM settings WHERE key IN ('driverCashCap','commission')");
+    const trip = await publish(captain); await book(trip, riders[0], 3);
+    await confirm(trip, captain); // 39 shekels at 15%: 5.85
+    const other = await ride(riders[1]);
+    await set('commission', 0.5);
+    const total = 5.85 + 6.5 + other.recommendedPrice * 0.5; // the open seat at 50%, and the new ride
+    await set('driverCashCap', Math.floor(total));
+    await call(`/jobs/${other.id}/accept`, captain, {}, refused('cash_cap_exceeded'));
+    await set('driverCashCap', Math.ceil(total));
+    await call(`/jobs/${other.id}/accept`, captain, {});
+    await db.run("DELETE FROM settings WHERE key IN ('driverCashCap','commission')");
+    for (const { key, value } of saved) await set(key, value);
   });
   await check('A07', '100 riders after the last seat', async () => {
     const trip = await publish(c1, { seats: 1 });
@@ -226,6 +256,14 @@ try {
     await call(`/orders/${early.id}/offers/${c1.id}/accept`, riders[2], {}, refused('offer_expired'));
     assert.deepEqual((await call(`/orders/${early.id}`, riders[2])).offers, [], 'the offer is not shown either');
     await call(`/admin/orders/${early.id}/assign`, owner, { driverId: c1.id, reason: 'synthetic check' }, refused('vehicle_busy'));
+    if (!postgres) { // PostgreSQL has the same choice of captains and another outbox
+      await db.run("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES('https://127.0.0.1/none',?,'x','x',?)", c1.id, Date.now());
+      const rings = async order => Number((await db.one("SELECT COUNT(*) AS n FROM push_outbox WHERE kind = 'job' AND user_id = ? AND order_id = ?", c1.id, order.id)).n);
+      const alone = await ride(riders[5], { shared: false }), one = await ride(riders[6]);
+      assert.deepEqual([await rings(alone), await rings(one)], [0, 1], 'only the ride that still fits rings');
+      await db.run('DELETE FROM push_subscriptions WHERE user_id = ?', c1.id);
+      for (const order of [alone, one]) await call(`/orders/${order.id}/cancel`, order === one ? riders[6] : riders[5], {});
+    }
     const parcel = await call('/orders', riders[4], { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', pickupNote: 'West door', dropoffNote: 'East door', detail: 'Small box', option: 'small',
       shared: false, contact: riders[4].phone, requestId: randomUUID(), pricing: 'smart' });
     await call(`/jobs/${parcel.id}/accept`, c1, {});
@@ -348,7 +386,7 @@ try {
     await at(trip.departFrom - 40 * minute);
     const taxi = await ride(riders[0], { shared: false, pickupCity: 'tulkarm', dropoffCity: 'tulkarm', pickupPoint: { latitude: 32.32, longitude: 35.04 }, dropoffPoint: meet });
     await call(`/jobs/${taxi.id}/accept`, c2, {});
-    await call(`/trips/${trip.id}/confirm`, c1, {});
+    await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 });
     assert.equal((await row(seat.id)).status, 'assigned');
     // And the other way round: the seat has its captain, and the rider still needs a car to the station.
     const second = await book(trip, riders[1], 1);
@@ -375,11 +413,11 @@ try {
   await check('A29 A30', 'the clock at confirming and at booking', async () => {
     const trip = await publish(c1), frozen = Date.now;
     const from = trip.departFrom;
-    Date.now = () => from - 61 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, {}, refused('too_early_to_confirm'));
-    Date.now = () => from - 20 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, {}, refused('trip_closed'));
+    Date.now = () => from - 61 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 }, refused('too_early_to_confirm'));
+    Date.now = () => from - 20 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 }, refused('trip_closed'));
     await call(`/trips/${trip.id}/book`, riders[0], ticket(trip, riders[0]), refused('trip_closed'));
     Date.now = () => from - 20 * minute - 1; await awake(); await book(trip, riders[0], 1);
-    await call(`/trips/${trip.id}/confirm`, c1, {});
+    await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 });
     Date.now = () => from - 1; await awake(); const late = await book(trip, riders[1], 1);
     assert.equal(late.status, 'assigned', 'a booking on a confirmed trip has its captain at once');
     Date.now = () => from; await awake(); await call(`/trips/${trip.id}/book`, riders[2], ticket(trip, riders[2]), refused('trip_closed'));
@@ -389,7 +427,7 @@ try {
     const trip = await publish(c1), seats = [];
     for (let i = 0; i < 3; i++) seats.push(await book(trip, riders[i], 1));
     await at(trip.departFrom - 60 * minute);
-    await Promise.all([1, 2, 3].map(() => call(`/trips/${trip.id}/confirm`, c1, {})));
+    await Promise.all([1, 2, 3].map(() => call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 })));
     for (const seat of seats) {
       const order = await row(seat.id);
       assert.deepEqual([order.status, Number(order.driver_id), Number(order.commission), Number(order.commission_rate)], ['assigned', c1.id, 1.95, 0.15]);
@@ -404,20 +442,24 @@ try {
     await db.run(postgres ? `ALTER TABLE orders ADD CONSTRAINT stop_third CHECK (id <> ${seats[2].id} OR status <> 'assigned')`
       : `CREATE TRIGGER stop_third BEFORE UPDATE ON orders WHEN NEW.id = ${seats[2].id} AND NEW.status = 'assigned' BEGIN SELECT RAISE(ABORT, 'synthetic stop'); END`);
     await at(trip.departFrom - 30 * minute);
-    await call(`/trips/${trip.id}/confirm`, c1, {}, { expect: 500 });
+    await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 }, { expect: 500 });
     for (const seat of seats) { const order = await row(seat.id); assert.deepEqual([order.status, order.driver_id], ['requested', null]); }
     assert.equal((await seen(trip, c1)).state, 'published');
     await db.run(postgres ? 'ALTER TABLE orders DROP CONSTRAINT stop_third' : 'DROP TRIGGER stop_third');
-    assert.equal((await call(`/trips/${trip.id}/confirm`, c1, {})).state, 'confirmed');
+    assert.equal((await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 })).state, 'confirmed');
   });
   await check('A45', 'a safety report holds one rider, not the others', async () => {
-    const trip = await publish(c1), [one, two] = [await book(trip, riders[0], 1), await book(trip, riders[1], 1)];
+    const trip = await publish(c1), [one, two] = [await book(trip, riders[0], 2), await book(trip, riders[1], 1)];
     await confirm(trip, c1);
     await call(`/orders/${one.id}/sos`, riders[0], { kind: 'other' });
-    await call(`/orders/${one.id}/seats`, c1, { seats: 1, expectedSeats: 1 });
+    await call(`/orders/${one.id}/seats`, c1, { seats: 2, expectedSeats: 2 });
     await step(c1, one.id, 'assigned', {}).then(() => assert.fail('held'), error => assert.match(String(error), /safety_hold/));
     await call(`/trips/${trip.id}/withdraw`, c1, { reason: 'emergency' });
     assert.deepEqual([(await row(one.id)).status, (await row(two.id)).status], ['assigned', 'searching'], 'support decides the reported one');
+    await call(`/orders/${one.id}/seats`, c1, { seats: 1, expectedSeats: 2 }, refused('safety_hold'));
+    await db.run("UPDATE safety_incidents SET status = 'resolved', resolution = 'checked', resolved_at = ? WHERE order_id = ?", Date.now(), one.id);
+    await call(`/orders/${one.id}/seats`, c1, { seats: 1, expectedSeats: 2 }); // still this captain's rider at the trip's price: nobody pays for a person who did not come
+    assert.equal(Number((await row(one.id)).price), 13);
   });
   await check('A33', 'nobody confirmed', async () => {
     const trip = await publish(c1), empty = await publish(c2), seats = [await book(trip, riders[0], 1), await book(trip, riders[1], 2)];
@@ -446,7 +488,7 @@ try {
     for (const seat of seats) await call(`/jobs/${seat.id}/accept`, c2, {});
     assert.equal((await db.all('SELECT DISTINCT driver_id FROM orders WHERE id IN (?,?,?,?)', ...seats.map(s => s.id))).length, 1);
     const other = await publish(c3, { departFrom: Date.now() + 40 * minute, departTo: Date.now() + 40 * minute }), rider = await book(other, riders[5], 1);
-    await call(`/trips/${other.id}/confirm`, c3, {});
+    await call(`/trips/${other.id}/confirm`, c3, { partyProtocol: 1 });
     await step(c3, rider.id, 'assigned'); await step(c3, rider.id, 'at_pickup');
     await call(`/trips/${other.id}/withdraw`, c3, { reason: 'other' }, refused('trip_closed'));
   });
@@ -458,10 +500,20 @@ try {
     assert.equal((await row(seat.id)).status, 'searching');
     await db.run("UPDATE users SET status = 'active' WHERE id = ?", c4.id);
     const next = await publish(c4, { departFrom: base + 9 * hour, departTo: base + 9 * hour }), pair = [await book(next, riders[1], 2), await book(next, riders[2], 1)];
-    await confirm(next, c4);
+    await at(next.departFrom - 55 * minute); await call(`/trips/${next.id}/confirm`, c4, { partyProtocol: 1 });
+    await at(next.departFrom - 50 * minute); // C4: more than half an hour ahead, so captains hear of it with every scheduled ride, not now
     await call(`/orders/${pair[0].id}/release`, c4, {});
+    assert.deepEqual([(await row(pair[0].id)).status, (await row(pair[0].id)).job_alerted_at], ['searching', null]);
+    assert.ok(!(await call('/jobs', c1)).some(job => job.id === pair[0].id));
+    await at(next.departFrom - 29 * minute); await main.alertReleasedJobs();
+    assert.ok((await row(pair[0].id)).job_alerted_at != null);
     assert.equal((await row(pair[1].id)).status, 'assigned');
     assert.equal(await freeSeats(next), 3);
+    // The trip goes on, but this order is an ordinary ride: the trip's seat price prices nothing in it, with or without a new captain.
+    const fewer = () => call(`/orders/${pair[0].id}/seats`, riders[1], { seats: 1, expectedSeats: 2 }, refused('trip_closed'));
+    await fewer();
+    await call(`/jobs/${pair[0].id}/accept`, c1, {}); await fewer();
+    assert.deepEqual([(await row(pair[0].id)).option, (await call(`/trips/${next.id}`, c4)).state], ['2', 'confirmed']);
   });
   await check('A39 A40', 'part of a group comes', async () => {
     const trip = await publish(c1), seat = await book(trip, riders[0], 3), path = `/orders/${seat.id}/seats`;
@@ -481,7 +533,7 @@ try {
   await check('A41', 'nobody is late before the booked time', async () => {
     if (postgres) return; // the boarding clock there also needs a stored PostgreSQL position; the guard itself is the same code
     const trip = await publish(c1), seat = await book(trip, riders[0], 1), frozen = Date.now, from = trip.departFrom;
-    Date.now = () => from - 25 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, {});
+    Date.now = () => from - 25 * minute; await awake(); await call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 });
     Date.now = () => from - 20 * minute; await awake();
     await call('/location', c1, { latitude: meet.latitude, longitude: meet.longitude, accuracy: 10 });
     await step(c1, seat.id, 'assigned');
@@ -503,7 +555,7 @@ try {
       let open; const gate = new Promise(done => { open = done; });
       const holder = db.atomic({ purpose: 'test' }, async () => { await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', c1.id); await gate; });
       await pause(100); const booking = book(trip, riders[1], 2); await pause(200); // first in the queue for the captain
-      const confirming = call(`/trips/${trip.id}/confirm`, c1, {}); await pause(200);
+      const confirming = call(`/trips/${trip.id}/confirm`, c1, { partyProtocol: 1 }); await pause(200);
       open(); await holder;
       const seat = await booking, fewer = call(`/orders/${seat.id}/seats`, riders[1], { seats: 1, expectedSeats: 2 });
       await Promise.all([confirming, fewer]); // neither may wait for the other, which would answer 503
@@ -516,7 +568,7 @@ try {
     for (let round = 0; round < (postgres ? 100 : 25); round++) {
       const captain = [c1, c2, c3, c4][round % 4], trip = await publish(captain, { ...window, departFrom: base + 60 * minute, departTo: base + 60 * minute }), first = await book(trip, riders[0], 2);
       await at(trip.departFrom - 30 * minute);
-      const [done, ...others] = await Promise.all([attempt(`/trips/${trip.id}/confirm`, captain, {}), attempt(`/trips/${trip.id}/book`, riders[1], ticket(trip, riders[1])),
+      const [done, ...others] = await Promise.all([attempt(`/trips/${trip.id}/confirm`, captain, { partyProtocol: 1 }), attempt(`/trips/${trip.id}/book`, riders[1], ticket(trip, riders[1])),
         attempt(`/orders/${first.id}/seats`, riders[0], { seats: 1, expectedSeats: 2 }), attempt(`/trips/${trip.id}/book`, riders[2], ticket(trip, riders[2])), sweepTrips(Date.now()).then(() => ({ ok: true }))]);
       assert.ok(done.ok && others.every(other => other.ok), JSON.stringify([done.code, ...others.map(other => other.code)]));
       const left = await db.all('SELECT o.status, o.driver_id FROM trip_bookings b JOIN orders o ON o.id = b.order_id WHERE b.trip_id = ?', trip.id);
@@ -526,7 +578,7 @@ try {
     }
     assert.equal(await deadlocks(), before, 'two commands waited for each other');
   });
-  await check('A49', 'the check before an older server may start', async () => {
+  await check('A51', 'the check before an older server may start', async () => {
     const { waitingSeatsSql } = await import('../server/domain/trips-rollback.ts'), waiting = async () => Number((await db.one(waitingSeatsSql)).n);
     const older = () => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../server/domain/trips-rollback.ts', import.meta.url)), process.env.DB_PATH], { encoding: 'utf8' });
     const trip = await publish(c1), seat = await book(trip, riders[0], 1);
@@ -540,6 +592,76 @@ try {
       process.env.DB_PATH += '.none'; const missing = older(); process.env.DB_PATH = process.env.DB_PATH.slice(0, -5);
       assert.equal(missing.status, 2, 'no database is no answer');
     }
+  });
+  await check('A52', 'a report can wait for no seat, and an old app cannot take a trip on', async () => {
+    const trip = await publish(c1), seat = await book(trip, riders[0], 2);
+    // C2: only a ride with a captain can be reported, so a confirm never meets a report on a waiting seat.
+    await call(`/orders/${seat.id}/sos`, riders[0], { kind: 'other' }, refused('cannot_report'));
+    await at(trip.departFrom - 25 * minute);
+    // A5: this app could not say how many came.
+    await call(`/trips/${trip.id}/confirm`, c1, {}, refused('client_update_required', 426));
+    // A4: in the last half hour 1.1.19 and 1.1.20 still show a search; their cancel works and frees the seats.
+    assert.equal((await call(`/orders/${seat.id}`, riders[0])).status, 'searching');
+    assert.equal((await call(`/orders/${seat.id}/cancel`, riders[0], {})).status, 'cancelled');
+    assert.equal(await freeSeats(trip), 4);
+  });
+  await check('A53', 'a captain with riders keeps the car, the role and the account', async () => {
+    const trip = await publish(c4, { departFrom: base + 20 * hour, departTo: base + 20 * hour }), seat = await book(trip, riders[0], 3);
+    const change = (body, options) => call(`/admin/users/${c4.id}`, owner, body, { method: 'PATCH', ...options });
+    await change({ vehicle: 'motorcycle' }, refused('active_orders'));
+    await change({ role: 'customer' }, refused('active_orders'));
+    assert.deepEqual([(await db.one('SELECT vehicle, role FROM users WHERE id = ?', c4.id))].map(u => [u.vehicle, u.role]), [['car', 'driver']]);
+    const { hashPassword } = await import('../server/domain/passwords.ts');
+    await db.run('UPDATE users SET password = ? WHERE id = ?', await hashPassword('synthetic-1'), c4.id);
+    await call('/me/delete', c4, { password: 'synthetic-1' }, refused('active_orders'));
+    assert.equal((await row(seat.id)).status, 'requested');
+    await call(`/orders/${seat.id}/cancel`, riders[0], {});
+    await change({ role: 'customer' }); // nobody waits any more
+    await db.run("UPDATE users SET role = 'driver', vehicle = 'car', plate = '1-2345-67', approved_at = ? WHERE id = ?", Date.now(), c4.id);
+  });
+  await check('A54', 'papers that ended after publishing', async () => {
+    if (postgres) return; // the same function; tests/eligibility.mjs holds its PostgreSQL rules
+    const papers = ends => call(`/admin/driver-docs/${c2.id}`, owner, { plate: 'TRIP-200', vehicleClass: 'car', validUntil: base + 400 * 24 * hour, evidenceRef: 'DOC-TRIP-200', reason: 'Checked at the office',
+      checks: ['driver_license', 'vehicle_registration', 'vehicle_inspection'].map(kind => ({ kind, validFrom: base - minute, expiresAt: kind === 'vehicle_inspection' ? ends : base + 400 * 24 * hour })) });
+    await papers(base + 400 * 24 * hour);
+    const trip = await publish(c2), seat = await book(trip, riders[0], 1);
+    const { id: _, ...licence } = await db.one("SELECT * FROM driver_doc_checks WHERE driver_id = ? AND kind = 'driver_license' ORDER BY id DESC LIMIT 1", c2.id); // append-only: a newer check decides
+    const next = { ...licence, expires_at: trip.departFrom - hour };
+    await db.run(`INSERT INTO driver_doc_checks(${Object.keys(next)}) VALUES(${Object.keys(next).map(() => '?')})`, ...Object.values(next));
+    await at(trip.departFrom - 30 * minute);
+    await call(`/trips/${trip.id}/confirm`, c2, { partyProtocol: 1 }, refused('driver_document_invalid'));
+    assert.equal((await row(seat.id)).status, 'requested');
+    await db.run(`INSERT INTO driver_doc_checks(${Object.keys(licence)}) VALUES(${Object.keys(licence).map(() => '?')})`, ...Object.values(licence)); // renewed for the cases below
+  });
+  await check('A55', 'the most cash one trip may bring, and the most trips in a day', async () => {
+    const { value } = await db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'") ?? {};
+    await db.run("INSERT INTO settings(key,value) VALUES('orderCashCeiling','40') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+    await call('/trips', c3, plan(), refused('over_cash_ceiling'));
+    if (value === undefined) await db.run("DELETE FROM settings WHERE key = 'orderCashCeiling'"); else await db.run("UPDATE settings SET value = ? WHERE key = 'orderCashCeiling'", value);
+    await db.run('DELETE FROM request_limits');
+    for (let i = 0; i < 20; i++) await call('/trips', c3, plan({ seatPriceAgorot: 0 }), refused('invalid_offer', 400));
+    await call('/trips', c3, plan(), { expect: 429 });
+  });
+  await check('A56', 'after a withdrawal the new fare counts', async () => {
+    const trip = await publish(c1, { seatPriceAgorot: 1300 }), seat = await book(trip, riders[0], 2);
+    await at(trip.departFrom - 100 * minute);
+    await call(`/trips/${trip.id}/withdraw`, c1, { reason: 'traffic' });
+    const event = JSON.parse((await db.one("SELECT detail FROM security_events WHERE order_id = ? AND action = 'TRIP_WITHDRAWN'", seat.id)).detail);
+    assert.deepEqual([event.reason, event.leadMinutes, event.byServer], ['traffic', 100, false]); // rule 20
+    const order = await row(seat.id), agreed = Number(order.price) + 1;
+    assert.equal(Number(order.price), 26);
+    await at(trip.departFrom - 25 * minute); await main.alertReleasedJobs();
+    await call(`/jobs/${seat.id}/offer`, c2, { price: agreed });
+    const mine = await call(`/orders/${seat.id}`, riders[0]);
+    assert.deepEqual([mine.trip.state, mine.trip.current, mine.trip.seatPriceAgorot], ['withdrawn', false, 1300]);
+    await call(`/orders/${seat.id}/offers/${c2.id}/accept`, riders[0], { expectedPrice: agreed, expectedRevision: mine.offers[0].revision });
+    await call(`/orders/${seat.id}/seats`, c2, { seats: 1, expectedSeats: 2 }, refused('trip_closed')); // the old seat price prices nothing now
+    const owed = async () => (await call('/driver/cash', c2)).owedCents ?? 0, before = await owed();
+    await step(c2, seat.id, 'assigned'); await step(c2, seat.id, 'at_pickup');
+    const done = await step(c2, seat.id, 'in_transit', { code: (await call(`/orders/${seat.id}`, riders[0])).handoverCode });
+    assert.equal(done.price, agreed);
+    assert.equal(await owed() - before, Math.round(agreed * 15), 'commission on the new fare');
+    assert.equal(Number((await db.one('SELECT seat_price_agorot AS n FROM trip_bookings WHERE order_id = ?', seat.id)).n), 1300);
   });
   await check('A43', 'a delay', async () => {
     const trip = await publish(c1), seat = await book(trip, riders[0], 1);
@@ -567,6 +689,9 @@ try {
     await book(trip, riders[1], 1);
     const answers = JSON.stringify([await seen(trip, riders[0]), await call(`/orders/${mine.id}`, riders[0]), await call('/trips?from=tulkarm&to=nablus', riders[2])]);
     for (const secret of [riders[1].phone, riders[1].name, c3.phone, '1-2345-67']) assert.ok(!answers.includes(secret), secret);
+    const captain = JSON.stringify([await seen(trip, c3), await call('/trips/mine', c3)]);
+    for (const secret of [riders[0].phone, riders[0].name, riders[1].phone, riders[1].name, (await row(mine.id)).handover_code]) assert.ok(!captain.includes(secret), `the captain sees ${secret} before confirming`);
+    await call(`/orders/${mine.id}`, c3, undefined, { expect: 404 });
     await confirm(trip, c3);
     assert.ok(!JSON.stringify([await seen(trip, riders[0]), await call(`/orders/${mine.id}`, riders[0])]).includes(riders[1].phone));
   });

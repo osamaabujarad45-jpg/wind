@@ -17,7 +17,6 @@ export const TRIP_CONFIRM_BY_MS = 20 * MINUTE;
 export const SEAT_HOLD_MS = 3 * MINUTE;
 const PUBLISH_AHEAD_MS = 30 * MINUTE, WINDOW_MAX_MS = 30 * MINUTE, DELAY_MAX_MS = HOUR, RIDER_GAP_MS = 2 * HOUR, TRIP_REST_MS = 30 * MINUTE;
 const LIVE_TRIPS_MAX = 6, LIST_MAX = 50, PRICE_STEP_AGOROT = 100;
-const GRACE_MS = 5 * MINUTE; // ride-lifecycle.ts RIDE_GRACE_MS, counted from the later of arrival and departure (rule 25)
 const withdrawReasons = new Set(['car_breakdown', 'emergency', 'traffic', 'other']);
 const activeSql = activeStatuses.map(s => `'${s}'`).join(',');
 const LIVE = "('published','confirmed')";
@@ -47,6 +46,9 @@ export type TripDeps = {
   queuePush: (users: (number | null)[], kind: 'assigned' | 'released' | 'offer_accepted', order: number, path?: string) => Promise<void>;
   wakeOrderLive: (orderId: number) => void;
 };
+
+/** Trips and their bookings are in agorot, as `*_agorot` says. An order's price and commission stay in shekels. Only this turns one into the other. */
+const shekels = (seats: number, seatPriceAgorot: number) => seats * seatPriceAgorot / 100;
 
 class BookingsMoved extends Error {}
 /** One new booking costs one more try. A trip has at most seven seats, so this is never the limit in practice. */
@@ -106,19 +108,16 @@ export function registerTrips(route: Register, deps: TripDeps) {
     }
     return loads;
   }
-  /** Rule 14: commission of every seat of the live trips, less what their active orders already count in the cash cap. */
-  async function reserveCents(captainId: number): Promise<number> {
+  /** Rule 14: what the captain will owe for the seats of the live trips that have no order of theirs yet, at today's rate. A seat with
+   *  an order is in the cash cap already, with the rate that order was accepted at. A trip that has left can sell no more. */
+  async function reserveCents(captainId: number, now = Date.now()): Promise<number> {
     if (!deps.enabled) return 0;
-    const trips = await db.all(`SELECT id, seats, seat_price_agorot FROM trips WHERE captain_id = ? AND state IN ${LIVE}`, captainId);
+    const trips = await db.all(`SELECT t.*, COALESCE((SELECT SUM(${seatsSql}) FROM trip_bookings b JOIN orders o ON o.id = b.order_id
+      WHERE b.trip_id = t.id AND o.driver_id = t.captain_id AND o.status <> 'cancelled'), 0) AS mine FROM trips t WHERE t.captain_id = ? AND t.state IN ${LIVE}`, captainId);
     if (!trips.length) return 0;
     const rate = await deps.driverRate(captainId);
-    let cents = 0;
-    for (const t of trips) {
-      const counted = Number((await db.one(`SELECT COALESCE(SUM(o.commission), 0) AS n FROM trip_bookings b JOIN orders o ON o.id = b.order_id
-        WHERE b.trip_id = ? AND o.driver_id = ? AND o.status IN (${activeSql})`, t.id, captainId))!.n);
-      cents += Math.max(0, Math.round(commissionOn(Number(t.seats) * Number(t.seat_price_agorot) / 100, rate) * 100) - Math.round(counted * 100));
-    }
-    return cents;
+    return trips.reduce((cents, t) => now >= Number(t.depart_from) ? cents
+      : cents + Math.round(commissionOn(shekels(Math.max(0, Number(t.seats) - Number(t.mine)), Number(t.seat_price_agorot)), rate) * 100), 0);
   }
 
   // ---- Locks: the trip's orders by id, then the captain, then the trip. A booking takes the rider's fence first. The same
@@ -208,7 +207,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
       await db.run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'TRIP_WITHDRAWN', ?, ?)", actorId ?? captain, id,
         JSON.stringify({ tripId: Number(trip.id), reason, leadMinutes: Math.round((Number(trip.depart_from) - now) / MINUTE), byServer: actorId === null }), now);
       await deps.queuePush([customer], 'released', id);
-      if (due) await deps.reoffer(id, customer, captain);
+      await deps.reoffer(id, customer, captain);
     }
     return riders.length;
   }
@@ -238,18 +237,14 @@ export function registerTrips(route: Register, deps: TripDeps) {
     return changed;
   }
 
-  /** What an order page adds for its two parties. */
+  /** What an order page adds for its two parties. `current` is false once the ride left this trip: then the order's own price counts. */
   async function orderTrip(orderId: number) {
-    const r = await db.one('SELECT t.*, b.seats_booked FROM trip_bookings b JOIN trips t ON t.id = b.trip_id WHERE b.order_id = ?', orderId);
-    return r ? { id: Number(r.id), departFrom: Number(r.depart_from), departTo: Number(r.depart_to), state: r.state as string, seatsBooked: Number(r.seats_booked), seatPriceAgorot: Number(r.seat_price_agorot) } : null;
-  }
-  /** Rule 25: nobody is late before the time they booked. */
-  async function guardNoShow(orderId: number, now = Date.now()) {
-    const trip = await db.one(`SELECT t.depart_from FROM trip_bookings b JOIN trips t ON t.id = b.trip_id JOIN orders o ON o.id = b.order_id WHERE b.order_id = ? AND ${counted}`, orderId);
-    if (trip && now < Number(trip.depart_from) + GRACE_MS) fail(409, 'ride_grace_active');
+    const r = await db.one(`SELECT t.*, b.seats_booked, CASE WHEN t.state IN ${LIVE} AND ${counted} THEN 1 ELSE 0 END AS current FROM trip_bookings b JOIN trips t ON t.id = b.trip_id
+      JOIN orders o ON o.id = b.order_id WHERE b.order_id = ?`, orderId);
+    return r ? { id: Number(r.id), current: !!Number(r.current), departFrom: Number(r.depart_from), departTo: Number(r.depart_to), state: r.state as string, seatsBooked: Number(r.seats_booked), seatPriceAgorot: Number(r.seat_price_agorot) } : null;
   }
   const hasRiders = async (userId: number) => !!await db.one(`SELECT 1 FROM trips t JOIN trip_bookings b ON b.trip_id = t.id JOIN orders o ON o.id = b.order_id WHERE t.captain_id = ? AND t.state IN ${LIVE} AND ${counted}`, userId);
-  const api = { nearLoads, reserveCents, sweep, orderTrip, guardNoShow, hasRiders };
+  const api = { nearLoads, reserveCents, sweep, orderTrip, hasRiders };
   // Switched off, none of the addresses below exists: they answer like any unknown one.
   if (!deps.enabled) return api;
 
@@ -292,7 +287,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
       if (own.length >= LIVE_TRIPS_MAX) fail(409, 'too_many_trips');
       const ends = (t: Row) => Number(t.depart_to) + Number(t.minutes) * MINUTE + TRIP_REST_MS;
       if (own.some(t => departFrom - TRIP_NEAR_MS < ends(t) && Number(t.depart_from) - TRIP_NEAR_MS < departTo + minutes * MINUTE + TRIP_REST_MS)) fail(409, 'trip_overlap');
-      const full = seats * price / 100;
+      const full = shekels(seats, price);
       await deps.guardCashCeiling(full);
       await deps.guardCashCap(user.id, full, await deps.driverRate(user.id)); // counts the live trips' reserve too
       const id = Number((await db.run(`INSERT INTO trips (captain_id, request_id, payload_hash, from_city, to_city, meet_lat, meet_lng, meet_note, drop_lat, drop_lng, drop_note,
@@ -380,7 +375,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
         WHERE o.customer_id = ? AND ${counted} AND t.depart_from > ? AND t.depart_from < ?`, user.id, Number(trip.depart_from) - RIDER_GAP_MS, Number(trip.depart_from) + RIDER_GAP_MS)) fail(409, 'trip_overlap');
       await deps.guardScheduledCap(user.id);
       if (await free(trip, now, user.id) < seats) fail(409, 'seats_unavailable');
-      const price = seats * Number(trip.seat_price_agorot) / 100;
+      const price = shekels(seats, Number(trip.seat_price_agorot));
       await deps.guardCashCeiling(price);
       const recommended = quote(settings, { service: 'ride', pickupCity: trip.from_city, dropoffCity: trip.to_city, option: String(seats), shared: true });
       const id = Number((await db.run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, pickup_note, dropoff_note,
@@ -413,15 +408,17 @@ export function registerTrips(route: Register, deps: TripDeps) {
       if (seats < await taken(Number(trip.id), Date.now())) fail(409, 'seats_unavailable');
       if (seats > seatsFor(await vehicleOf(user.id))) fail(409, 'wrong_vehicle');
       if (seats > Number(trip.seats)) { // more seats reserve more commission
-        await deps.guardCashCeiling(seats * Number(trip.seat_price_agorot) / 100);
-        await deps.guardCashCap(user.id, (seats - Number(trip.seats)) * Number(trip.seat_price_agorot) / 100, await deps.driverRate(user.id));
+        await deps.guardCashCeiling(shekels(seats, Number(trip.seat_price_agorot)));
+        await deps.guardCashCap(user.id, shekels(seats - Number(trip.seats), Number(trip.seat_price_agorot)), await deps.driverRate(user.id));
       }
       await db.run('UPDATE trips SET seats = ?, updated_at = ? WHERE id = ?', seats, Date.now(), trip.id);
       return view({ ...trip, seats }, user);
     });
   });
-  route('POST', '/api/trips/:id/confirm', async ({ user, params }) => {
+  route('POST', '/api/trips/:id/confirm', async ({ user, params, body }) => {
     need(user, 'driver'); needActive(user);
+    // Rule 23: the captain settles how many came before they board. An app that can't ask must not take the trip on, or riders pay for people who stayed home.
+    if (body.partyProtocol !== 1) fail(426, 'client_update_required');
     return tx(async () => {
       const trip = await ownTrip(user, rowId(params[0])), now = Date.now();
       if (trip.state === 'confirmed') return view(trip, user);
@@ -481,11 +478,13 @@ export function registerTrips(route: Register, deps: TripDeps) {
       const rider = Number(order.customer_id) === user.id && user.role === 'customer', captain = order.driver_id != null && Number(order.driver_id) === user.id && user.role === 'driver';
       if (!rider && !captain) fail(404, 'not_found');
       const from = Number(order.option), now = Date.now();
+      // Given back or with another captain, it is an ordinary ride: its own agreed fare counts and the trip's price is history.
+      if (order.driver_id == null ? order.status !== 'requested' : Number(order.driver_id) !== Number(trip.captain_id)) fail(409, 'trip_closed');
       if (from === seats) return; // a resend
       if (from !== expected || !['requested', 'assigned', 'at_pickup'].includes(String(order.status))) fail(409, 'order_changed');
       if (seats > from) fail(409, 'cannot_add_seats');
       if (order.driver_id != null) await deps.safetyFree(orderId);
-      const price = seats * Number(booking.seat_price_agorot) / 100, recommended = order.recommended_price == null ? null : Number(order.recommended_price) / from * seats;
+      const price = shekels(seats, Number(booking.seat_price_agorot)), recommended = order.recommended_price == null ? null : Number(order.recommended_price) / from * seats;
       await db.run('UPDATE orders SET option = ?, price = ?, recommended_price = ?, commission = ?, updated_at = ? WHERE id = ?', String(seats), price, recommended,
         order.driver_id == null ? null : commissionOn(price, Number(order.commission_rate ?? await deps.driverRate(Number(order.driver_id)))), now, orderId);
       await db.run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'TRIP_PARTY_REDUCED', ?, ?)", user.id, orderId,
