@@ -103,7 +103,8 @@ try {
   const customer = await f.account();
   const order = await f.call('/orders', { token: customer.token, body: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small',
     shared: false, contact: '0599700191', detail: 'Synthetic box', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
-  for (const envelope of [{}, { commandId: randomUUID(), expectedVersion: 1 }]) {
+  const { version } = await f.db.one('SELECT version FROM orders WHERE id=?', order.id);
+  for (const envelope of [{}, { commandId: randomUUID(), expectedVersion: Number(version) }]) {
     let pending;
     await f.db.transaction(async () => {
       await f.db.one('SELECT id FROM users WHERE id=? FOR NO KEY UPDATE', owner.user.id);
