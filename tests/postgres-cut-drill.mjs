@@ -10,55 +10,127 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { Persistence } from '../server/db/persistence.ts';
 import { initializePostgres } from '../server/db/postgres-schema.ts';
 import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller } from './support/api.mjs';
-import { classifyNegativeControl, createDrillOwner, verifyCutReceipt } from './support/drill-owner.mjs';
+import { assertDedicatedHost, classifyNegativeControl, createDrillOwner, cutEnvironment, cutIdentity, ownedSchemaHook, pinFixtureDocker, verifyCutReceipt, verifyPostgresDestination } from './support/drill-owner.mjs';
 import { assertOneOutcomeEach, expectedParcelOwedCents, journey, saved, seedPeople } from './support/durable-journey.mjs';
 
 const option = (name, fallback) => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
-const image = option('image'), major = option('major'), part = option('part');
+const requestedImage = option('image'), major = option('major'), part = option('part');
 const rounds = Number(option('rounds', part === 'kill' ? 4 : 12)), port = Number(option('port', 55492));
 const validParts = ['durable', 'control', 'kill'];
-assert.ok(image && /^\d+$/.test(major ?? ''), 'Name the server image and its major version: --image=postgis/postgis:18-3.6 --major=18');
+assert.ok(requestedImage && !requestedImage.startsWith('-') && /^\d+$/.test(major ?? ''), 'Name the server image and its major version: --image=postgis/postgis:18-3.6 --major=18');
 assert.ok(!part || validParts.includes(part), `--part is one of ${validParts.join(', ')}`);
 assert.ok(Number.isSafeInteger(port) && port >= 1024 && port <= 65535, '--port takes a TCP port between 1024 and 65535');
 const minRounds = part === 'kill' ? 1 : 2;
 assert.ok(Number.isSafeInteger(rounds) && rounds >= minRounds,
   part === 'kill' ? '--rounds takes a whole number from 1' : '--rounds takes a whole number from 2: one dropped-writes round and one killed server');
 const needsLoop = part !== 'kill';
+if (needsLoop) assertDedicatedHost();
 if (needsLoop) assert.ok(process.platform === 'linux' && process.getuid() === 0, 'This drill mounts disk images: run it as root on Linux (or pass --part=kill for killed-server rounds only)');
 
-const hasTool = name => spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '_', name], { stdio: 'ignore' }).status === 0;
+const hasTool = name => spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '_', name], { stdio: 'ignore', timeout: 5_000, killSignal: 'SIGKILL' }).status === 0;
 const neededTools = needsLoop ? ['docker', 'cc', 'mkfs.ext4', 'mount', 'umount'] : ['docker'];
 const missingTools = neededTools.filter(name => !hasTool(name));
 assert.equal(missingTools.length, 0, `Missing required tools on PATH: ${missingTools.join(', ')}`);
 
-const owner = createDrillOwner({ kind: 'pg-cut' });
+const verifyDaemon = needsLoop ? pinFixtureDocker() : undefined;
+const owner = createDrillOwner({ kind: 'pg-cut', verifyDaemon });
 const removeSignals = owner.installSignalHandlers({ discoverDocker: true });
-const sh = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const sh = (command, ...args) => execFileSync(command, args, { timeout: 60_000, killSignal: 'SIGKILL', encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const delay = ms => new Promise(done => setTimeout(done, ms));
-const connectionString = `postgresql://fastship_test@127.0.0.1:${port}/fastship_test`, schema = 'wp03_cut';
+const connectionString = `postgresql://fastship_test@127.0.0.1:${port}/fastship_test`, schema = `wp03_cut_${randomBytes(8).toString('hex')}`;
+const ownerMarker = `wind-pg-cut:${owner.runId}:${schema}`;
 const owed = expectedParcelOwedCents;
-let work, database;
+const moneyClient = api => apiCaller(() => api.base, (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(15_000) }));
+let work, database, fixture, image = requestedImage;
+const guardFor = container => {
+  owner.verifyContainer(container);
+  const expectedServerAddress = sh('docker', 'inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', container.id).trim();
+  assert.match(expectedServerAddress, /^\d+\.\d+\.\d+\.\d+$/, 'missing dedicated PostgreSQL container address');
+  return { requiredMajor: major, expectedCluster: owner.runId, expectedServerAddress, schema, ownerMarker };
+};
+const startApi = name => owner.trackApiPromise(() => startApiProcess({
+  DB_PATH: join(work, name), WIND_DATABASE_URL: connectionString, WIND_POSTGRES_TEST_ONLY: '1',
+  WIND_POSTGRES_TEST_SCHEMA: schema, WIND_POSTGRES_TEST_GUARD: JSON.stringify(fixture),
+}));
 
-const connect = () => new Persistence({ connectionString, poolSize: 2, pool: { options: `-c search_path=${schema},public` }, statementTimeoutMs: 30_000, lockTimeoutMs: 30_000 });
-async function answering(containerRecord, maxTries = 80) {
-  owner.verifyContainer(containerRecord);
+const connect = () => new Persistence({ connectionString, poolSize: 2, pool: {
+  options: `-c search_path=${schema},public -c application_name=wind-cut-${owner.runId}`,
+  onConnect: ownedSchemaHook(connectionString, fixture),
+}, statementTimeoutMs: 30_000, lockTimeoutMs: 30_000 });
+async function createOwnedSchema() {
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
+  await client.connect();
+  try {
+    await verifyPostgresDestination(client, connectionString, fixture);
+    await client.query('BEGIN');
+    await client.query(`CREATE SCHEMA "${schema}"`);
+    await client.query(`COMMENT ON SCHEMA "${schema}" IS '${ownerMarker.replaceAll("'", "''")}'`);
+    await client.query('COMMIT');
+  } finally { await client.end(); }
+}
+async function attestDatabase(database) {
+  const client = await database.pool.connect();
+  let healthy = false;
+  try {
+    const destination = await verifyPostgresDestination(client, connectionString, { ...fixture, env: process.env });
+    const app = (await client.query("SELECT current_setting('application_name') AS name")).rows[0]?.name;
+    assert.equal(app, `wind-cut-${owner.runId}`, 'PostgreSQL session is not bound to this disposable drill run');
+    const marker = (await client.query("SELECT current_schema() AS schema, obj_description($1::regnamespace, 'pg_namespace') AS marker", [schema])).rows[0];
+    assert.equal(marker?.schema, schema, 'PostgreSQL session selected an unexpected schema');
+    assert.equal(marker?.marker, ownerMarker, 'PostgreSQL session is not bound to the owned fixture schema');
+    healthy = true;
+    return destination;
+  } finally { client.release(!healthy); }
+}
+class RecoveryFailure extends Error {}
+
+async function answering(container, { maxTries = 80, since } = {}) {
+  owner.verifyContainer(container);
+  let lastError;
   for (let i = 0; i < maxTries; i++) {
-    const probe = new Persistence({ connectionString, poolSize: 1 });
-    try { return (await probe.one("SELECT current_setting('server_version') AS version")).version; }
-    catch {
-      if (i >= 4) {
-        const state = spawnSync('docker', ['inspect', '-f', '{{.State.Status}}', containerRecord.id], { encoding: 'utf8' });
-        if (state.status === 0 && ['exited', 'dead'].includes(state.stdout.trim())) break;
+    owner.assertRunning();
+    const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 1_000, query_timeout: 3_000 });
+    try {
+      let connected = false;
+      try { await probe.connect(); connected = true; }
+      catch (error) { lastError = error; }
+      if (connected) {
+        return (await verifyPostgresDestination(probe, connectionString, fixture)).serverVersion;
       }
-      await delay(250);
-    } finally { await probe.close().catch(() => {}); }
+    } finally { await probe.end(); }
+    if (i >= 4) {
+      owner.verifyContainer(container);
+      const state = sh('docker', 'inspect', '-f', '{{.State.Status}}', container.id).trim();
+      if (['exited', 'dead'].includes(state)) {
+        const logs = spawnSync('docker', ['logs', ...(since ? ['--since', since] : []), '--tail', '80', container.id],
+          { encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL' });
+        if (logs.error || logs.status !== 0) throw new Error('Cannot verify PostgreSQL recovery log', { cause: logs.error });
+        const evidence = `${logs.stdout}\n${logs.stderr}`;
+        if (since && /(?:PANIC|FATAL):[^\n]*(?:could not locate a valid checkpoint record|invalid primary checkpoint record|invalid magic number in (?:WAL|log) segment|page verification failed)/i.test(evidence))
+          throw new RecoveryFailure(`Owned PostgreSQL exited during recovery since ${since}: ${evidence}`);
+        throw new Error(`PostgreSQL (${container.name}) exited: ${evidence}`);
+      }
+    }
+    await delay(250);
   }
-  const logs = spawnSync('docker', ['logs', '--tail', '40', containerRecord.id], { encoding: 'utf8' });
-  throw new Error(`PostgreSQL (${containerRecord.name}) did not come back:\n${logs.stdout ?? ''}${logs.stderr ?? ''}`);
+  throw new Error(`PostgreSQL (${container.name}) did not come back: ${lastError?.message}`);
+}
+
+function integer(value) {
+  if ((typeof value !== 'number' && (typeof value !== 'string' || !/^-?\d+$/.test(value))) || !Number.isSafeInteger(Number(value)))
+    throw new Error('Invalid numeric value in money probe');
+  return Number(value);
+}
+
+function identifier(value) {
+  if ((typeof value !== 'string' && typeof value !== 'number') || !String(value).trim())
+    throw new Error('Invalid identity in money probe');
+  return String(value);
 }
 
 async function readLedgerEntries(db) {
@@ -72,57 +144,82 @@ async function readLedgerEntries(db) {
     ORDER BY e.id
   `);
   return rows.map(row => ({
-    id: Number(row.id),
-    journalId: String(row.journal_id),
-    businessRef: String(row.business_ref),
-    kind: String(row.kind),
-    orderId: row.order_id == null ? null : Number(row.order_id),
-    cashEntryId: row.cash_entry_id == null ? null : Number(row.cash_entry_id),
-    accountCode: String(row.account_code),
-    accountKind: String(row.account_kind),
-    ownerId: row.owner_id == null ? null : Number(row.owner_id),
-    debitMinor: Number(row.debit_minor),
-    creditMinor: Number(row.credit_minor),
+    id: integer(row.id),
+    journalId: identifier(row.journal_id),
+    businessRef: identifier(row.business_ref),
+    kind: identifier(row.kind),
+    orderId: row.order_id == null ? null : integer(row.order_id),
+    cashEntryId: row.cash_entry_id == null ? null : integer(row.cash_entry_id),
+    accountCode: identifier(row.account_code),
+    accountKind: identifier(row.account_kind),
+    ownerId: row.owner_id == null ? null : integer(row.owner_id),
+    debitMinor: integer(row.debit_minor),
+    creditMinor: integer(row.credit_minor),
   }));
 }
 
 async function readAdminCash(call, adminToken) {
   const rows = await call('/admin/cash', { token: adminToken });
   return rows.map(row => ({
-    driverId: Number(row.driverId),
-    commissionCents: Number(row.commissionCents),
-    discountsCents: Number(row.discountsCents),
-    adjustmentsCents: Number(row.adjustmentsCents),
-    remittedCents: Number(row.remittedCents),
-    pendingCents: Number(row.pendingCents),
-    shopCents: Number(row.shopCents),
-    owedCents: Number(row.owedCents),
-    lastRemittanceAt: row.lastRemittanceAt == null ? null : Number(row.lastRemittanceAt),
+    driverId: integer(row.driverId),
+    commissionCents: integer(row.commissionCents),
+    discountsCents: integer(row.discountsCents),
+    adjustmentsCents: integer(row.adjustmentsCents),
+    remittedCents: integer(row.remittedCents),
+    pendingCents: integer(row.pendingCents),
+    shopCents: integer(row.shopCents),
+    owedCents: integer(row.owedCents),
+    lastRemittanceAt: row.lastRemittanceAt == null ? null : integer(row.lastRemittanceAt),
   })).sort((a, b) => a.driverId - b.driverId);
 }
 
 async function readAdminLedger(call, adminToken) {
   const rows = await call('/admin/ledger', { token: adminToken });
   return rows.map(row => ({
-    code: String(row.code),
-    kind: String(row.kind),
-    ownerId: row.owner_id == null ? null : Number(row.owner_id),
-    balanceMinor: Number(row.balance_minor),
+    code: identifier(row.code),
+    kind: identifier(row.kind),
+    ownerId: row.owner_id == null ? null : integer(row.owner_id),
+    balanceMinor: integer(row.balance_minor),
   })).sort((a, b) => a.code.localeCompare(b.code));
 }
 
 async function snapshotMoney(db, call, adminToken) {
-  const [entries, adminCash, adminLedger] = await Promise.all([
-    readLedgerEntries(db),
-    readAdminCash(call, adminToken),
-    readAdminLedger(call, adminToken),
-  ]);
-  return { entries, adminCash, adminLedger };
+  // Complete and validate all I/O before the pure money comparison. HTTP assertions are probe errors.
+  const entries = await readLedgerEntries(db);
+  const adminCash = await readAdminCash(call, adminToken);
+  const adminLedger = await readAdminLedger(call, adminToken);
+  const counts = await db.all(`
+    SELECT driver_id, SUM(done) AS done, SUM(confirmed) AS confirmed, SUM(pending) AS pending
+    FROM (
+      SELECT driver_id, 1 AS done, 0 AS confirmed, 0 AS pending FROM orders WHERE status = 'completed'
+      UNION ALL
+      SELECT driver_id, 0, CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END, CASE WHEN status = 'pending' THEN 1 ELSE 0 END
+      FROM cash_entries WHERE kind = 'remittance'
+    ) AS payments GROUP BY driver_id`);
+  const perDriver = new Map(counts.map(row => [integer(row.driver_id), {
+    done: integer(row.done), confirmed: integer(row.confirmed), pending: integer(row.pending),
+  }]));
+  return { entries, adminCash, adminLedger, perDriver };
 }
 
-/** Verifies ledger_entries, /admin/ledger and /admin/cash agree with each other, with immutable journey witnesses, and with `before`. */
+class MoneyDiscrepancyError extends Error {}
+
 async function assertMoneyConsistent(db, call, adminToken, journeys, before, label) {
   const now = await snapshotMoney(db, call, adminToken);
+  compareMoney(now, journeys, before, label);
+  return now;
+}
+
+function compareMoney(now, journeys, before, label) {
+  try { checkBalances(now, journeys, before, label); }
+  catch (error) {
+    if (!(error instanceof assert.AssertionError)) throw error;
+    throw new MoneyDiscrepancyError(error.message, { cause: error });
+  }
+}
+
+/** Pure comparison of the snapshot against itself, the pre-cut baseline and the immutable acknowledgements. */
+function checkBalances(now, journeys, before, label) {
   if (before) {
     assert.ok(now.entries.length >= before.entries.length, `${label}: ledger_entries shrank (${now.entries.length} < ${before.entries.length})`);
     assert.deepEqual(now.entries.slice(0, before.entries.length), before.entries, `${label}: pre-cut ledger_entries changed or disappeared`);
@@ -149,8 +246,8 @@ async function assertMoneyConsistent(db, call, adminToken, journeys, before, lab
   for (const account of now.adminLedger) {
     assert.equal(account.balanceMinor, balances.get(account.code) ?? 0, `${label}: /admin/ledger disagrees with ledger_entries for ${account.code}`);
   }
-  const completedCount = Number((await db.one("SELECT COUNT(*) AS n FROM orders WHERE status = 'completed'")).n);
-  const confirmedCount = Number((await db.one("SELECT COUNT(*) AS n FROM cash_entries WHERE kind = 'remittance' AND status = 'confirmed'")).n);
+  const completedCount = [...now.perDriver.values()].reduce((sum, driver) => sum + driver.done, 0);
+  const confirmedCount = [...now.perDriver.values()].reduce((sum, driver) => sum + driver.confirmed, 0);
   assert.equal(byJournal.size, completedCount + confirmedCount, `${label}: ledger_journals count disagrees with completed orders + confirmed remittances`);
   assert.equal(now.entries.length, 2 * (completedCount + confirmedCount), `${label}: ledger_entries count disagrees with completed orders + confirmed remittances`);
   for (const write of journeys.flatMap(item => item.acknowledged)) {
@@ -170,9 +267,8 @@ async function assertMoneyConsistent(db, call, adminToken, journeys, before, lab
   assert.equal(now.adminCash.length, journeys.length, `${label}: /admin/cash captain count`);
   let totalCommission = 0, totalRemitted = 0;
   for (const row of now.adminCash) {
-    const driverDone = Number((await db.one("SELECT COUNT(*) AS n FROM orders WHERE driver_id = ? AND status = 'completed'", row.driverId)).n);
-    const driverConfirmed = Number((await db.one("SELECT COUNT(*) AS n FROM cash_entries WHERE driver_id = ? AND kind = 'remittance' AND status = 'confirmed'", row.driverId)).n);
-    const driverPending = Number((await db.one("SELECT COUNT(*) AS n FROM cash_entries WHERE driver_id = ? AND kind = 'remittance' AND status = 'pending'", row.driverId)).n);
+    const { done: driverDone, confirmed: driverConfirmed, pending: driverPending } =
+      now.perDriver.get(row.driverId) ?? { done: 0, confirmed: 0, pending: 0 };
     assert.equal(row.commissionCents, driverDone * owed, `${label}: captain ${row.driverId} commissionCents`);
     assert.equal(row.remittedCents, driverConfirmed * owed, `${label}: captain ${row.driverId} remittedCents`);
     assert.equal(row.pendingCents, driverPending * owed, `${label}: captain ${row.driverId} pendingCents`);
@@ -184,7 +280,6 @@ async function assertMoneyConsistent(db, call, adminToken, journeys, before, lab
   }
   assert.equal(now.adminLedger.find(account => account.code === 'platform:revenue')?.balanceMinor ?? 0, 0 - totalCommission, `${label}: platform:revenue disagrees with /admin/cash`);
   assert.equal(now.adminLedger.find(account => account.code === 'platform:provider_clearing')?.balanceMinor ?? 0, totalRemitted, `${label}: platform:provider_clearing disagrees with /admin/cash`);
-  return now;
 }
 
 function createLoopDisk(cutTool, prefix) {
@@ -192,43 +287,81 @@ function createLoopDisk(cutTool, prefix) {
   mkdirSync(root);
   sh('truncate', '-s', '1500M', file);
   sh('mkfs.ext4', '-q', '-m', '0', file);
+  owner.beginLoopMount({ root, file, token });
   sh('mount', '-o', 'loop', file, root);
-  writeFileSync(join(root, '.wind-drill-token'), token);
+  owner.verifyPendingLoopMount({ root, file, token });
+  writeFileSync(join(root, '.wind-drill-token'), token, { flag: 'wx', mode: 0o600 });
   mkdirSync(join(root, 'pg'));
   sh('sync', '-f', root);
   const mountRecord = owner.registerLoopMount({ root, file, token });
-  assert.equal(spawnSync(cutTool, ['--check', mountRecord.root, mountRecord.file, token], { stdio: 'ignore' }).status, 0, 'the disposable disk itself must be allowed');
-  assert.equal(spawnSync(cutTool, ['--check', mountRecord.root, mountRecord.file, '0'.repeat(64)], { stdio: 'ignore' }).status, 3, 'a wrong token must be refused');
-  assert.equal(spawnSync(cutTool, ['--check', work, mountRecord.file, token], { stdio: 'ignore' }).status, 3, 'a host folder must be refused');
+  const checkEnv = { ...process.env, ...cutEnvironment(work, mountRecord) };
+  assert.equal(spawnSync(cutTool, ['--check', mountRecord.root, mountRecord.file, token], { stdio: 'ignore', timeout: 10_000, killSignal: 'SIGKILL', env: checkEnv }).status, 0, 'the disposable disk itself must be allowed');
+  assert.equal(spawnSync(cutTool, ['--check', mountRecord.root, mountRecord.file, '0'.repeat(64)], { stdio: 'ignore', timeout: 10_000, killSignal: 'SIGKILL', env: checkEnv }).status, 3, 'a wrong token must be refused');
+  assert.equal(spawnSync(cutTool, ['--check', work, mountRecord.file, token], { stdio: 'ignore', timeout: 10_000, killSignal: 'SIGKILL', env: checkEnv }).status, 3, 'a host folder must be refused');
   return { root: mountRecord.root, file: mountRecord.file, token, mountRecord };
 }
 
 function cutLoopDisk(cutTool, disk, step) {
+  owner.assertRunning();
   owner.verifyLoopMount(disk.mountRecord);
   const receiptFile = join(work, `cut-${step}.receipt`);
   rmSync(receiptFile, { force: true });
-  const env = {
-    ...process.env,
-    WIND_CUT_WORK: work,
-    WIND_CUT_MOUNT_DEV: String(disk.mountRecord.mountDev),
-    WIND_CUT_BACKING_DEV: String(disk.mountRecord.fileDev),
-    WIND_CUT_BACKING_INO: String(disk.mountRecord.fileIno),
-  };
-  const res = spawnSync(cutTool, [disk.root, disk.file, disk.token, receiptFile, owner.runId, step], { encoding: 'utf8', env });
+  const env = { ...process.env, ...cutEnvironment(work, disk.mountRecord), WIND_CUT_STEP: step };
+  const res = spawnSync(cutTool, [disk.root, disk.file, disk.token, receiptFile, owner.runId, step], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', env });
   assert.equal(res.status, 0, `storage-cut failed at ${step} (${res.status}): ${res.stderr || res.stdout}`);
   const text = existsSync(receiptFile) ? readFileSync(receiptFile, 'utf8') : '';
-  return verifyCutReceipt(text, { runId: owner.runId, step });
+  disk.afterCut = true;
+  return verifyCutReceipt(text, { runId: owner.runId, step, ...cutIdentity(disk.mountRecord) });
 }
 
 function remountLoopDisk(disk) {
+  owner.assertRunning();
   owner.detachLoopMount(disk.mountRecord, { afterCut: true });
+  disk.mountRecord = null;
+  owner.beginLoopMount(disk);
   sh('mount', '-o', 'loop', disk.file, disk.root);
-  disk.mountRecord = owner.registerLoopMount({ root: disk.root, file: disk.file, token: disk.token });
+  disk.mountRecord = owner.registerLoopMount(disk);
+  disk.afterCut = false;
+}
+
+async function finishPart(api, container, disk) {
+  try {
+    try { if (api) await owner.stopApi(api); }
+    finally { await database?.close(); database = undefined; }
+    if (container) owner.removeContainer(container);
+    // A failed create may still have attached the disk. Leave that case to owner discovery.
+    if (container && disk?.mountRecord) owner.detachLoopMount(disk.mountRecord, { afterCut: disk.afterCut });
+  } catch (error) {
+    owner.preserveWorkspace(error);
+    throw error;
+  }
+}
+
+// Drain every started request before a failure, signal or cut can release this part's resources.
+async function withWriters(journeys, trigger, onRefusal) {
+  let done = false, firstError;
+  const running = journeys.map(one => owner.trackWork(async () => {
+    try {
+      while (!done && !owner.stopping && !firstError) {
+        const answer = await one.send();
+        if (answer.status !== 200) { onRefusal(answer); return; }
+      }
+    } catch (error) { firstError ??= error; }
+  }));
+  const check = () => { owner.assertRunning(); if (firstError) throw firstError; };
+  try {
+    await trigger(check);
+  } finally {
+    done = true;
+    const results = await Promise.allSettled(running);
+    firstError ??= results.find(result => result.status === 'rejected')?.reason;
+  }
+  check();
 }
 
 async function runDurable(cutTool, useLoop) {
   const containerName = `${owner.runId}-pg`;
-  let disk, container, api, cutActive = false;
+  let disk, container, api;
   try {
     const dockerArgs = [
       '-e', 'POSTGRES_USER=fastship_test', '-e', 'POSTGRES_DB=fastship_test', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
@@ -238,16 +371,19 @@ async function runDurable(cutTool, useLoop) {
       disk = createLoopDisk(cutTool, 'durable');
       dockerArgs.push('-e', 'PGDATA=/cut/pg/data', '-v', `${disk.root}:/cut`);
     }
-    dockerArgs.push(image, '-c', 'checkpoint_timeout=30s', '-c', 'max_wal_size=32MB');
+    dockerArgs.push(image, '-c', `cluster_name=${owner.runId}`, '-c', 'checkpoint_timeout=30s', '-c', 'max_wal_size=32MB');
     container = owner.createContainer(containerName, dockerArgs);
     await delay(4_000); // the image restarts its server once after creating the database
+    fixture = guardFor(container);
     const version = await answering(container);
     assert.equal(version.split('.')[0], major, `this server is PostgreSQL ${version}, not ${major}`);
     database = connect();
+    await createOwnedSchema();
+    await attestDatabase(database);
     await initializePostgres(database, schema);
-    api = owner.trackApi(await startApiProcess({ DB_PATH: join(work, 'unused.db'), WIND_DATABASE_URL: connectionString, WIND_POSTGRES_TEST_ONLY: '1', WIND_POSTGRES_TEST_SCHEMA: schema }));
-    const call = apiCaller(() => api.base);
-    const { admin, pairs } = await seedPeople(database, 8), journeys = pairs.map(pair => journey({ base: () => api.base, admin, ...pair }));
+    api = await startApi('unused.db');
+    const call = moneyClient(api);
+    const { admin, pairs } = await seedPeople(database, 8), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: () => api.base, admin, ...pair }));
     assert.equal((await database.one('SHOW synchronous_commit')).synchronous_commit, 'on');
     assert.equal((await database.one('SHOW fsync')).fsync, 'on');
     let moneyBefore = await assertMoneyConsistent(database, call, admin.token, journeys, null, 'initial');
@@ -256,19 +392,23 @@ async function runDurable(cutTool, useLoop) {
     let unseen = 0, refused = 0;
     for (let round = 0; round < rounds; round++) {
       const power = useLoop && round % 2 === 0, before = journeys.reduce((n, one) => n + one.acknowledged.length, 0);
-      const running = Promise.all(journeys.map(async one => { for (;;) { const { status, step, value } = await one.send(); if (status !== 200) { assert.ok(status >= 500, `${step} was answered ${status || `with silence; the API ${api.child.exitCode ?? api.child.signalCode ?? 'is still running'}`} ${JSON.stringify(value ?? '')}\n${api.diagnostics()}`); refused++; return; } } }));
-      running.catch(() => {});
-      await delay(200 + Math.random() * 1_500);
-      if (power) { cutLoopDisk(cutTool, disk, `durable-${round}`); cutActive = true; }
-      owner.killContainer(container, { signal: 'KILL', expectSignalExit: !power });
-      await running;
+      await withWriters(journeys, async check => {
+        await delay(200 + Math.random() * 1_500);
+        check();
+        if (power) cutLoopDisk(cutTool, disk, `durable-${round}`);
+        owner.killContainer(container, { signal: 'KILL', expectSignalExit: !power });
+      }, ({ status, step, value }) => {
+        assert.ok(status >= 500, `${step} was answered ${status || 'with silence'} ${JSON.stringify(value ?? '')}\n${api.diagnostics()}`);
+        refused++;
+      });
       for (const one of journeys) assert.ok((await one.send()).status >= 500, 'a write was acknowledged without a database');
       assert.ok(journeys.reduce((n, one) => n + one.acknowledged.length, 0) > before, 'nothing was under way');
-      if (power) { remountLoopDisk(disk); cutActive = false; }
+      if (power) remountLoopDisk(disk);
       owner.verifyContainer(container);
       sh('docker', 'start', container.id);
       await answering(container);
       database = connect();
+      await attestDatabase(database);
       // Compare immutable acknowledged request/response witnesses and money figures BEFORE any resend.
       for (const one of journeys) {
         for (const write of one.acknowledged) assert.ok(await saved(database, write), `round ${round} pre-resend: acknowledged ${write.step} of order ${write.orderId} was lost or altered`);
@@ -287,6 +427,7 @@ async function runDurable(cutTool, useLoop) {
     // Settle all journeys, verify ledger import = 0, then compare full outcomes + money figures before and after one final restart.
     for (const one of journeys) while (one.next !== 'book') assert.equal((await one.send()).status, 200);
     database = connect();
+    await attestDatabase(database);
     await assertOneOutcomeEach(database, journeys);
     const settledBefore = await assertMoneyConsistent(database, call, admin.token, journeys, moneyBefore, 'settled before final restart');
     assert.ok(settledBefore.entries.length > 0, 'no ledger entries were produced during the drill');
@@ -296,13 +437,14 @@ async function runDurable(cutTool, useLoop) {
     }
     assert.equal((await call('/admin/ledger/import', { token: admin.token, body: {} })).journals, 0, 'live ledger missed an order or cash entry');
     await database.close(); database = undefined;
-    if (useLoop) { cutLoopDisk(cutTool, disk, 'durable-final'); cutActive = true; }
+    if (useLoop) cutLoopDisk(cutTool, disk, 'durable-final');
     owner.killContainer(container, { signal: 'KILL', expectSignalExit: !useLoop });
-    if (useLoop) { remountLoopDisk(disk); cutActive = false; }
+    if (useLoop) remountLoopDisk(disk);
     owner.verifyContainer(container);
     sh('docker', 'start', container.id);
     await answering(container);
     database = connect();
+    await attestDatabase(database);
     await assertOneOutcomeEach(database, journeys);
     const settledAfter = await snapshotMoney(database, call, admin.token);
     assert.deepEqual(settledAfter.entries, settledBefore.entries, 'ledger_entries changed across final cut/restart');
@@ -315,78 +457,95 @@ async function runDurable(cutTool, useLoop) {
       : `${rounds + 1} killed servers (SIGKILL exit 137 verified; no loop mount or ext4 shutdown)`;
     console.log(`PASS PostgreSQL ${version} [run ${owner.runId}]: ${modeLabel} over ${totalWrites} acknowledged writes, none lost or doubled; ${unseen} had committed unseen, ${refused} were refused; ${settledAfter.entries.length} ledger_entries and /admin/cash figures match before and after; the API reconnected by itself each time`);
   } finally {
-    if (api) { try { await api.stop(); } finally { owner.untrackApi(api); api = undefined; } }
-    await database?.close().catch(() => {}); database = undefined;
-    if (container) owner.removeContainer(container);
-    if (disk) { owner.detachLoopMount(disk.mountRecord, { afterCut: cutActive }); rmSync(disk.file, { force: true }); }
+    await finishPart(api, container, disk);
   }
 }
 
 /** Negative control: with fsync=off, a proven ext4 shutdown after >=40 acknowledged writes must lose writes or fail storage recovery. */
 async function runControl(cutTool) {
   const containerName = `${owner.runId}-ctl`;
-  let disk, container, api, cutActive = false;
+  let disk, container, api;
   try {
     disk = createLoopDisk(cutTool, 'control');
     container = owner.createContainer(containerName, [
       '-e', 'POSTGRES_USER=fastship_test', '-e', 'POSTGRES_DB=fastship_test', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
       '-e', 'PGDATA=/cut/pg/data', '-v', `${disk.root}:/cut`, '-p', `127.0.0.1:${port}:5432`, image,
-      '-c', 'fsync=off', '-c', 'synchronous_commit=on', '-c', 'checkpoint_timeout=5min', '-c', 'max_wal_size=256MB',
+      '-c', `cluster_name=${owner.runId}`, '-c', 'fsync=off', '-c', 'synchronous_commit=on', '-c', 'checkpoint_timeout=5min', '-c', 'max_wal_size=256MB',
     ]);
     await delay(4_000);
+    fixture = guardFor(container);
     const version = await answering(container);
     assert.equal(version.split('.')[0], major, `this server is PostgreSQL ${version}, not ${major}`);
     database = connect();
+    await createOwnedSchema();
+    await attestDatabase(database);
     await initializePostgres(database, schema);
-    api = owner.trackApi(await startApiProcess({ DB_PATH: join(work, 'unused-control.db'), WIND_DATABASE_URL: connectionString, WIND_POSTGRES_TEST_ONLY: '1', WIND_POSTGRES_TEST_SCHEMA: schema }));
-    const { admin, pairs } = await seedPeople(database, 8), journeys = pairs.map(pair => journey({ base: () => api.base, admin, ...pair }));
+    api = await startApi('unused-control.db');
+    const { admin, pairs } = await seedPeople(database, 8), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: () => api.base, admin, ...pair }));
     assert.equal((await database.one('SHOW fsync')).fsync, 'off', 'negative control requires fsync=off');
+    // Persist a non-empty healthy baseline. Only later acknowledgements count toward the 40-write threshold.
+    for (const one of journeys) {
+      do { assert.equal((await one.send()).status, 200, 'control baseline journey'); } while (one.next !== 'book');
+    }
+    await assertOneOutcomeEach(database, journeys);
+    const baselineWrites = journeys.reduce((n, one) => n + one.acknowledged.length, 0);
+    const controlMoneyBefore = await assertMoneyConsistent(database, moneyClient(api), admin.token, journeys, null, 'fsync=off healthy baseline');
+    assert.ok(controlMoneyBefore.entries.length > 0, 'missing healthy control ledger baseline');
     await database.close(); database = undefined;
-    sh('sync', '-f', disk.root); // persist the schema and seeded users so only live writes stay unsynced
-    const running = Promise.all(journeys.map(async one => { for (;;) { const { status } = await one.send(); if (status !== 200) return; } }));
-    running.catch(() => {});
-    const deadline = Date.now() + 15_000;
-    while (journeys.reduce((n, one) => n + one.acknowledged.length, 0) < 40 && Date.now() < deadline) await delay(50);
-    const step = 'control-fsync-off';
-    const cutReceipt = cutLoopDisk(cutTool, disk, step);
-    cutActive = true;
-    owner.killContainer(container, { signal: 'KILL', expectSignalExit: false });
-    await running;
+    sh('sync', '-f', disk.root); // persist the settled baseline so only live writes stay unsynced
+    const step = 'control-fsync-off', identity = cutIdentity(disk.mountRecord);
+    let cutReceipt, since;
+    await withWriters(journeys, async check => {
+      const deadline = Date.now() + 15_000;
+      while (journeys.reduce((n, one) => n + one.acknowledged.length, 0) - baselineWrites < 40) {
+        check();
+        if (Date.now() >= deadline) throw new Error('INCONCLUSIVE: fewer than 40 acknowledged writes before cut');
+        await delay(50);
+      }
+      check();
+      since = new Date().toISOString();
+      cutReceipt = cutLoopDisk(cutTool, disk, step);
+      owner.killContainer(container, { signal: 'KILL', expectSignalExit: false });
+    }, ({ status }) => {
+      if (status < 500) throw new Error(`INCONCLUSIVE: unexpected writer status ${status}`);
+    });
     const acknowledged = journeys.flatMap(one => one.acknowledged);
     remountLoopDisk(disk);
-    cutActive = false;
     owner.verifyContainer(container);
     sh('docker', 'start', container.id);
     let recovered = true, recoveryError = null, probeError = null, lostCount = 0, moneyCorrupted = false;
     try {
-      await answering(container, 40);
+      await answering(container, { maxTries: 40, since });
     } catch (error) {
       recovered = false;
-      recoveryError = error;
+      if (error instanceof RecoveryFailure) recoveryError = error;
+      else probeError = error;
     }
     if (recovered) {
       try {
         database = connect();
+        await attestDatabase(database);
         for (const write of acknowledged) {
           if (!(await saved(database, write))) lostCount++;
         }
+        const snapshot = await snapshotMoney(database, moneyClient(api), admin.token);
         try {
-          await assertMoneyConsistent(database, apiCaller(() => api.base), admin.token, journeys, null, 'fsync=off control');
+          compareMoney(snapshot, journeys, controlMoneyBefore, 'fsync=off control');
         } catch (moneyError) {
-          if (moneyError?.code === 'ERR_ASSERTION') moneyCorrupted = true;
+          if (moneyError instanceof MoneyDiscrepancyError) moneyCorrupted = true;
           else throw moneyError;
         }
       } catch (error) {
         probeError = error;
       } finally {
-        await database?.close().catch(() => {}); database = undefined;
+        await database?.close(); database = undefined;
       }
     }
     const verdict = classifyNegativeControl({
-      cutReceipt,
+      cutReceipt, ...identity,
       runId: owner.runId,
       step,
-      acknowledgedCount: acknowledged.length,
+      acknowledgedCount: acknowledged.length - baselineWrites,
       minAcknowledged: 40,
       recovered,
       lostCount,
@@ -394,36 +553,37 @@ async function runControl(cutTool) {
       recoveryError,
       probeError,
     });
-    console.log(`PASS negative control (fsync=off) [run ${owner.runId}]: proven cut (${verdict.outcome}) after ${acknowledged.length} acknowledged writes${verdict.lostCount ? ` lost ${verdict.lostCount}` : ''}${verdict.moneyCorrupted ? ' and broke ledger/cash parity' : ''}`);
+    console.log(`PASS negative control (fsync=off) [run ${owner.runId}]: proven cut (${verdict.outcome}) after ${acknowledged.length - baselineWrites} new acknowledged writes${verdict.lostCount ? ` lost ${verdict.lostCount}` : ''}${verdict.moneyCorrupted ? ' and broke ledger/cash parity' : ''}`);
   } finally {
-    if (api) { try { await api.stop(); } finally { owner.untrackApi(api); api = undefined; } }
-    await database?.close().catch(() => {}); database = undefined;
-    if (container) owner.removeContainer(container);
-    if (disk) { owner.detachLoopMount(disk.mountRecord, { afterCut: cutActive }); rmSync(disk.file, { force: true }); }
+    await finishPart(api, container, disk);
   }
 }
 
 let runError = null;
 try {
   work = owner.createWorkDir('wind-pgcut-');
+  if (needsLoop) {
+    verifyDaemon();
+    image = sh('docker', 'image', 'inspect', '--format', '{{.Id}}', requestedImage).trim();
+    assert.match(image, /^sha256:[0-9a-f]{64}$/, 'Preload and verify the approved PostgreSQL image before mounting disks');
+    console.log(`PostgreSQL image ${requestedImage} resolved to ${image} for both parts`);
+  }
   const cutTool = join(work, 'cut');
   if (needsLoop) sh('cc', '-O1', '-DCUT_TOOL', '-o', cutTool, fileURLToPath(new URL('./support/storage-cut.c', import.meta.url)));
   if (part === 'kill') {
-    await runDurable(cutTool, false);
+    await owner.trackWork(() => runDurable(cutTool, false));
   } else {
-    if (!part || part === 'durable') await runDurable(cutTool, true);
-    if (!part || part === 'control') await runControl(cutTool);
+    if (!part || part === 'durable') await owner.trackWork(() => runDurable(cutTool, true));
+    if (!part || part === 'control') await owner.trackWork(() => runControl(cutTool));
   }
 } catch (error) {
   runError = error;
   throw error;
 } finally {
-  removeSignals();
-  await database?.close().catch(() => {});
   try {
     await owner.teardown({ discoverDocker: true });
   } catch (teardownError) {
     if (!runError) throw teardownError;
     console.error(teardownError.message);
-  }
+  } finally { removeSignals(); }
 }

@@ -16,7 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startApiProcess } from './support/api-process.mjs';
-import { createDrillOwner } from './support/drill-owner.mjs';
+import { assertDedicatedHost, createDrillOwner, pinFixtureDocker } from './support/drill-owner.mjs';
 import { assertOneOutcomeEach, journey, onFile, seedPeople } from './support/durable-journey.mjs';
 
 const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -31,8 +31,9 @@ for (const [label, file] of Object.entries(packages)) {
 const digests = { old: digest(packages.old), new: digest(packages.new) };
 assert.notEqual(digests.old, digests.new, `--old and --new have the same SHA-256 (${digests.old}); pass two different release packages`);
 assert.ok(process.platform === 'linux' && process.getuid() === 0, 'Run it as root on Linux');
+const fixtureHostId = assertDedicatedHost();
 
-const hasTool = name => spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '_', name], { stdio: 'ignore' }).status === 0;
+const hasTool = name => spawnSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '_', name], { stdio: 'ignore', timeout: 5_000, killSignal: 'SIGKILL' }).status === 0;
 const missingTools = ['docker', 'openssl', 'tar', 'ldd'].filter(name => !hasTool(name));
 assert.equal(missingTools.length, 0, `Missing required tools on PATH: ${missingTools.join(', ')}`);
 
@@ -41,7 +42,8 @@ assert.equal(missingTools.length, 0, `Missing required tools on PATH: ${missingT
 const nodeBin = realpathSync(process.execPath);
 const baseLibs = /^(?:linux-vdso|ld-linux[^.\s]*|libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s)\.so(?:\.|$)/;
 function assertSelfContainedNode(binary) {
-  const probe = spawnSync('ldd', [binary], { encoding: 'utf8' });
+  const probe = spawnSync('ldd', [binary], { encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL' });
+  if (probe.error || probe.signal) throw probe.error ?? new Error(`ldd stopped by ${probe.signal}`);
   const output = `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`;
   if (/not a dynamic executable|statically linked/i.test(output)) return;
   assert.equal(probe.status, 0, `Could not inspect shared libraries of ${binary}: ${output.trim()}`);
@@ -59,18 +61,23 @@ function assertSelfContainedNode(binary) {
 }
 assertSelfContainedNode(nodeBin);
 
-const owner = createDrillOwner({ kind: 'host-release' });
+const baseDigest = process.env.WIND_DRILL_UBUNTU_DIGEST;
+assert.match(baseDigest ?? '', /^sha256:[0-9a-f]{64}$/, 'Supply the approved Ubuntu 24.04 digest in WIND_DRILL_UBUNTU_DIGEST');
+const verifyDaemon = pinFixtureDocker();
+const owner = createDrillOwner({ kind: 'host-release', verifyDaemon });
 const removeSignals = owner.installSignalHandlers({ discoverDocker: true });
 const hostName = owner.runId, azureName = `${owner.runId}-azure`, networkName = `${owner.runId}-net`;
-const dockerfile = `FROM ubuntu:24.04
+const dockerfile = `FROM ubuntu:24.04@${baseDigest}
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates iproute2 iptables psmisc gnupg xz-utils unattended-upgrades apt-transport-https debian-keyring debian-archive-keyring caddy openssl
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 `;
-const image = `wind-host-drill:${createHash('sha256').update(dockerfile).digest('hex').slice(0, 12)}`;
 const account = 'windhostdrill', infra = fileURLToPath(new URL('../infra/vm-israel/', import.meta.url));
-const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 64e6, ...options });
-const docker = (...args) => run('docker', args).trim();
+const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 64e6, timeout: 240_000, killSignal: 'SIGKILL', ...options });
+const docker = (...args) => {
+  verifyDaemon();
+  return run('docker', args).trim();
+};
 const pass = text => console.log(`PASS ${text}`);
 const isPrivateIpv4 = ip => {
   const parts = ip.split('.').map(Number);
@@ -81,8 +88,10 @@ const isPrivateIpv4 = ip => {
 let work, share, blobs, hostContainer, azureContainer, networkRecord;
 /** Runs a script on the host as root; answers { code, out } and never throws. */
 const attempt = script => {
+  owner.assertRunning();
   owner.verifyContainer(hostContainer);
-  const r = spawnSync('docker', ['exec', '-i', hostContainer.id, 'bash', '-c', script], { encoding: 'utf8', timeout: 240_000 });
+  const r = spawnSync('docker', ['exec', '-i', hostContainer.id, 'bash', '-c', script], { encoding: 'utf8', timeout: 240_000, killSignal: 'SIGKILL' });
+  if (r.error || r.signal || r.status === null) throw r.error ?? new Error(`Docker exec terminated by ${r.signal}`);
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 };
 const on = script => { const { code, out } = attempt(script); assert.equal(code, 0, `${script.slice(0, 200)}\n${out.slice(-3000)}`); return out.trim(); };
@@ -98,13 +107,17 @@ const report = `
 const { DatabaseSync } = require('node:sqlite'), { createHash } = require('node:crypto');
 const db = new DatabaseSync(process.env.DB, { readOnly: true });
 const existing = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name));
-const tables = ${JSON.stringify(comparedTables)}.filter(name => existing.has(name));
+const tables = ${JSON.stringify(comparedTables)};
+const missing = tables.filter(name => !existing.has(name));
+if (missing.length) throw new Error('required comparison tables missing: ' + missing.join(','));
 const out = { integrity: db.prepare('PRAGMA integrity_check').get().integrity_check, foreignKeys: db.prepare('PRAGMA foreign_key_check').all().length, tables, rows: {}, digest: {} };
 for (const table of tables) {
   const rows = db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all();
   out.rows[table] = rows.length;
   const known = JSON.parse(process.env.COLUMNS || '{}')[table];
-  (out.columns ??= {})[table] = rows.length ? Object.keys(rows[0]).sort() : [];
+  const present = db.prepare('PRAGMA table_info(' + table + ')').all().map(row => row.name).sort();
+  if (known && known.some(name => !present.includes(name))) throw new Error('baseline columns missing in ' + table);
+  (out.columns ??= {})[table] = known ?? present;
   out.digest[table] = createHash('sha256').update(JSON.stringify(rows.map(row => (known ?? out.columns[table]).map(key => row[key])))).digest('hex');
 }
 const sum = sql => Number(db.prepare(sql).get().n ?? 0);
@@ -129,16 +142,37 @@ const merchantColumns = Object.entries({ owner_user_id: 'owner', name: 'Syntheti
 /** A lived-in database: two finished and paid parcels for each of seven captains, a third at a different step for each, and a shop with two photos. */
 async function history() {
   const path = join(share, 'wind.db');
-  const api = owner.trackApi(await startApiProcess({ DB_PATH: path }));
+  const api = await owner.trackApiPromise(() => startApiProcess({ DB_PATH: path }));
   try {
     const { admin, pairs } = await onFile(path, database => seedPeople(database, 7));
-    const journeys = pairs.map(pair => journey({ base: () => api.base, admin, ...pair }));
+    const journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: () => api.base, admin, ...pair }));
     for (const [i, one] of journeys.entries()) for (let n = 0; n < 14 + i; n++) assert.equal((await one.send()).status, 200);
     await onFile(path, async database => {
       await assertOneOutcomeEach(database, journeys);
       const now = Date.now(), ownerUser = pairs[0].customer.id;
       mkdirSync(join(share, 'media'));
       const merchant = (await database.run(`INSERT INTO merchants (${merchantColumns.map(([name]) => name).join(',')}) VALUES (${merchantColumns.map(() => '?').join(',')})`, ...merchantColumns.map(([, value]) => value === 'owner' ? ownerUser : value))).lastInsertRowid;
+      const parcel = journeys[0].acknowledged.find(write => write.step === 'deliver').orderId;
+      await database.run(`INSERT INTO order_disputes (order_id, customer_id, reason, created_at)
+        VALUES (?, ?, 'Synthetic dispute', ?)`, parcel, ownerUser, now);
+      await database.run(`INSERT INTO security_events (actor_id, order_id, action, created_at)
+        VALUES (?, ?, 'DRILL_DISPUTE', ?)`, admin.id, parcel, now);
+      await database.run(`INSERT INTO quotes (id, customer_id, service, pickup_city, dropoff_city, pickup_note, dropoff_note,
+        contact, detail, option, loading_help, shared, price_minor, tariff_snapshot, tariff_basis_points, tariff_version,
+        eta_min_seconds, eta_max_seconds, feasibility, reasons, disclosures, lines, itinerary_hash, expires_at, created_at,
+        consumed_at, consumed_order_id)
+        SELECT 'drill-parcel', customer_id, service, pickup_city, dropoff_city, pickup_note, dropoff_note, contact, detail,
+          option, loading_help, shared, CAST(price * 100 AS INTEGER), '{}', '{}', 'drill', 60, 120, 'feasible',
+          '[]', '[]', '[]', 'drill', created_at + 60000, created_at, created_at, id FROM orders WHERE id = ?`, parcel);
+      const shop = (await database.run(`INSERT INTO orders (customer_id, driver_id, service, shared, pickup_city,
+        dropoff_city, pickup_note, dropoff_note, contact, detail, option, loading_help, price, status, created_at, updated_at, completed_at)
+        VALUES (?, ?, 'shop', 0, 'tulkarm', 'tulkarm', 'Synthetic shop', 'Synthetic end', ?, 'Synthetic order', 'shop', 0,
+          7, 'completed', ?, ?, ?)`, pairs[1].customer.id, pairs[1].captain.id, pairs[1].customer.phone, now, now, now)).lastInsertRowid;
+      await database.run(`INSERT INTO shop_orders (order_id, merchant_id, merchant_state, accept_deadline, handed_over_at,
+        goods_estimate_agorot, goods_cap_agorot, goods_agorot, delivery_fee_agorot, service_fee_agorot, agree_limit, pickup_code)
+        VALUES (?, ?, 'handed_over', ?, ?, 1200, 1200, 1200, 700, 0, 0, '1234')`, shop, merchant, now, now);
+      await database.run(`INSERT INTO shop_ledger (book, merchant_id, order_id, kind, amount_agorot, note, actor_id, business_ref, created_at)
+        VALUES ('merchant', ?, ?, 'goods', 1200, 'Synthetic goods', ?, ?, ?)`, merchant, shop, admin.id, `shop-goods-${shop}`, now);
       for (let i = 0; i < 2; i++) {
         const bytes = randomBytes(40_000), name = createHash('sha256').update(bytes).digest('hex');
         writeFileSync(join(share, 'media', `${name}.jpg`), bytes);
@@ -146,20 +180,33 @@ async function history() {
       }
     });
   } finally {
-    try { await api.stop(); } finally { owner.untrackApi(api); }
+    await owner.stopApi(api);
   }
 }
 
-let runError = null;
-try {
+async function runHost() {
   work = owner.createWorkDir('wind-host-');
   share = join(work, 'share');
   blobs = join(work, 'blobs');
   mkdirSync(share); mkdirSync(blobs);
   // --- the host ---
-  writeFileSync(join(work, 'Dockerfile'), dockerfile);
-  if (!docker('images', '-q', image)) run('docker', ['build', '--network', 'host', ...['HTTP_PROXY', 'HTTPS_PROXY'].flatMap(name => process.env[name] ? ['--build-arg', `${name}=${process.env[name]}`] : []), '-q', '-t', image, work]);
-  for (const name of ['old', 'new']) copyFileSync(packages[name], join(share, `${name}.tar.gz`));
+  const imageProvenance = createHash('sha256').update(dockerfile).digest('hex');
+  const idFile = join(work, 'build.iid');
+  // Always resolve this exact Dockerfile through the local builder. Never trust an existing mutable tag.
+  verifyDaemon();
+  run('docker', ['build', '--builder', 'default', '--network', 'host', '--iidfile', idFile,
+    '--label', `wind.drill.image=${imageProvenance}`, '-q', '-'], { input: dockerfile, timeout: 900_000 }); // a cold package install is slow
+  const image = readFileSync(idFile, 'utf8').trim();
+  assert.match(image, /^sha256:[0-9a-f]{64}$/);
+  const imageIdentity = docker('image', 'inspect', '--format', '{{.Id}} {{index .Config.Labels "wind.drill.image"}}', image).split(/\s+/);
+  assert.equal(imageIdentity[0], image, 'image ID differs from the build result');
+  assert.equal(imageIdentity[1], imageProvenance, 'image does not match this exact Dockerfile');
+  console.log(`fixture host ${fixtureHostId}; Docker daemon ${process.env.WIND_DRILL_DOCKER_ID}; base ${baseDigest}; image ${image}`);
+  for (const name of ['old', 'new']) {
+    const target = join(share, `${name}.tar.gz`);
+    copyFileSync(packages[name], target);
+    assert.equal(digest(target), digests[name], `${name} package changed while copying`);
+  }
   for (const name of ['install-release.sh', 'provision.sh', 'Caddyfile']) copyFileSync(join(infra, name), join(share, name));
   writeFileSync(join(share, 'report.cjs'), report);
   // A private authority for the stand-in, so backup.sh's own https checks stay on.
@@ -179,7 +226,7 @@ try {
       writeFileSync('/work/blobs/' + name, bytes); res.writeHead(201).end(); }).listen(443);`);
   // Private internal Docker network (never 169.254.169.0/24 on the host bridge). Redirect 169.254.169.254 only inside `host`.
   networkRecord = owner.createNetwork(networkName, ['--internal']);
-  azureContainer = owner.createContainer(azureName, ['--network', networkRecord.id, '-v', `${work}:/work`, '-v', `${nodeBin}:/usr/local/bin/node:ro`, image, 'node', '/work/azure.mjs']);
+  azureContainer = owner.createContainer(azureName, ['--network', networkRecord.id, '-v', `${work}:/work`, '-v', `${nodeBin}:/usr/local/bin/node:ro`, imageIdentity[0], 'node', '/work/azure.mjs']);
   const azureIp = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', azureContainer.id);
   assert.ok(isPrivateIpv4(azureIp), `expected a private RFC1918 subnet for ${networkName}, got ${azureIp}`);
   assert.equal(docker('inspect', '-f', '{{.State.Running}}', azureContainer.id), 'true', 'azure stand-in failed to start');
@@ -210,7 +257,7 @@ WantedBy=multi-user.target
   hostContainer = owner.createContainer(hostName, [
     '--privileged', '--cgroupns=private', '--network', networkRecord.id,
     '--add-host', `${account}.blob.core.windows.net:${azureIp}`,
-    '--tmpfs', '/run', '-v', `${share}:/share`, '-v', `${nodeBin}:/usr/local/lib/wind-drill-node:ro`, image,
+    '--tmpfs', '/run', '-v', `${share}:/share`, '-v', `${nodeBin}:/usr/local/lib/wind-drill-node:ro`, imageIdentity[0],
   ]);
   await wait('systemd', () => ['running', 'degraded'].includes(attempt('systemctl is-system-running').out.trim()));
   on(`cp /share/drill-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates >/dev/null 2>&1
@@ -231,6 +278,10 @@ WantedBy=multi-user.target
   await wait('the older release', open);
   const start = live();
   assert.ok(start.data.money.handedOver > 0 && start.data.rows.orders >= 14, JSON.stringify(start.data));
+  for (const table of comparedTables) {
+    assert.ok(start.data.rows[table] > 0, `Empty comparison fixture for ${table}`);
+    console.log(`${table}: ${start.data.rows[table]} rows, common baseline columns [${columns[table].join(', ')}]`);
+  }
   pass(`installed the older release on ${start.data.rows.orders} orders, ${start.data.rows.cash_entries} cash entries and 2 photos (full SHA-256 digests over ${start.data.tables.length} SQLite tables: ${start.data.tables.join(', ')}): ${JSON.stringify(start.data.money)}`);
 
   // --- backup ---
@@ -307,22 +358,63 @@ WantedBy=multi-user.target
 
   // --- interrupted installs ---
   const steady = live();
-  const interrupt = async (when, signal) => {
-    on(`rm -f /share/int.log; systemd-run -q --unit=drill-install --collect bash -c 'exec bash /share/install-release.sh /share/new.tar.gz ${digests.new} > /share/int.log 2>&1'`);
-    on(`for i in $(seq 1 6000); do if ${when}; then systemctl kill --kill-whom=main -s ${signal} drill-install; exit; fi; sleep 0.01; done; cat /share/int.log; exit 1`);
-    await wait('the interrupted installer to end', () => attempt('systemctl is-active -q drill-install').code !== 0, 120);
+  const interrupt = async (stage, signal = 'TERM') => {
+    const unit = `drill-install-${owner.runId}-${stage}`, marker = `/share/${unit}.marker`;
+    const hook = `${unit}.bash`;
+    // A DEBUG trap in the unmodified installer pauses its own main PID at an exact command boundary.
+    // It is not inherited by the candidate, subprocesses or the installer's recovery commands.
+    writeFileSync(join(share, hook), `unset BASH_ENV
+drill_stage() {
+  case "\${PHASE:-}:$1" in
+    'prepare:cd /') [[ '${stage}' == dry-run && -n "\${PID:-}" && -s "$DRY/wind.db" ]] && kill -0 "$PID" || return 0 ;;
+    'frozen:drain_backup') [[ '${stage}' == freeze ]] && grep -q '^install [0-9]* freezing ' "$HOLD" || return 0 ;;
+    'switched:sync') [[ '${stage}' == switch* && "$(readlink "$LIVE")" == "$REL" && -s "$CHECKPOINT" ]] || return 0 ;;
+    *) return 0 ;;
+  esac
+  trap - DEBUG
+  echo "${unit} $BASHPID"
+  echo "${unit} $BASHPID" > '${marker}'
+  kill -STOP "$BASHPID"
+}
+trap 'drill_stage "$BASH_COMMAND"' DEBUG
+`);
+    await new Promise(done => setTimeout(done, 1_100)); // distinct second-based release directory
+    on(`rm -f ${marker} /share/int.log &&
+      systemd-run -q --unit=${unit} bash -c 'exec env BASH_ENV=/share/${hook} bash /share/install-release.sh /share/new.tar.gz ${digests.new} > /share/int.log 2>&1'`);
+    const pid = on(`for i in $(seq 1 6000); do
+      if [ -s ${marker} ]; then
+        pid=$(systemctl show -p MainPID --value ${unit})
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] && grep -Fxq "${unit} $pid" ${marker} &&
+          grep -Fxq "${unit} $pid" /share/int.log && grep -q '^State:.*T (stopped)' "/proc/$pid/status" || { sleep 0.01; continue; }
+        kill -${signal} "$pid" || exit 1
+        ${signal === 'TERM' ? 'kill -CONT "$pid" || exit 1' : ''}
+        echo "$pid"; exit 0
+      fi
+      sleep 0.01
+    done; cat /share/int.log; exit 1`);
+    await wait('the interrupted installer to fail', () => attempt(`systemctl is-failed -q ${unit}`).code === 0, 120);
+    const result = on(`systemctl show ${unit} -p ExecMainPID -p ExecMainCode -p ExecMainStatus -p Result`);
+    const fields = Object.fromEntries(result.split('\n').map(line => line.split('=')));
+    assert.equal(fields.ExecMainPID, pid, result);
+    assert.equal(fields.ExecMainCode, signal === 'TERM' ? '1' : '2', result);
+    assert.equal(fields.ExecMainStatus, signal === 'TERM' ? '130' : '9', result);
+    assert.equal(fields.Result, signal === 'TERM' ? 'exit-code' : 'signal', result);
+    const log = on('cat /share/int.log');
+    assert.ok(log.split('\n').includes(`${unit} ${pid}`) && !log.includes('committed release:'), log);
+    on(`cp /share/int.log /share/${unit}.log`);
+    console.log(`${unit} installer ${pid} stopped at ${stage}, ${fields.Result} ${fields.ExecMainStatus}, log SHA-256 ${digest(join(share, unit + '.log'))}`);
   };
-  await interrupt('[ -n "$(find /tmp -maxdepth 1 -type d -user wind)" ]', 'TERM');
+  await interrupt('dry-run');
   untouched('a stop during the dry run', steady);
-  await interrupt('[ -e /etc/wind-ingress-hold ]', 'TERM');
+  await interrupt('freeze');
   await wait('the older release after a stop at the freeze', open);
   assert.equal(on('readlink /opt/windapi'), steady.release); assert.deepEqual(read(), steady.data);
-  await interrupt(`[ "$(readlink /opt/windapi)" != "${steady.release}" ]`, 'TERM');
+  await interrupt('switch');
   await wait('the older release after a stop at the switch', open);
   assert.equal(on('readlink /opt/windapi'), steady.release); assert.deepEqual(read(), steady.data);
   pass('an installer stopped in the dry run, at the freeze and at the switch puts the older release and its data back by itself');
 
-  await interrupt(`[ "$(readlink /opt/windapi)" != "${steady.release}" ]`, 'KILL');
+  await interrupt('switch-kill', 'KILL');
   owner.killContainer(hostContainer, { signal: 'KILL', expectSignalExit: true });
   owner.verifyContainer(hostContainer);
   docker('start', hostContainer.id);
@@ -339,16 +431,20 @@ WantedBy=multi-user.target
   await wait('the service after the runbook', open);
   pass(`killed installer, then abrupt restart (SIGKILL verified): the host comes back closed, names the previous release and a good checkpoint, and the runbook restores both [run ${owner.runId}]`);
   console.log(`packages: old ${digests.old}, new ${digests.new}, image ${image}`);
+}
+
+let runError = null;
+try {
+  await owner.trackWork(runHost);
 } catch (error) {
   runError = error;
   throw error;
 } finally {
-  removeSignals();
   try {
     const res = await owner.teardown({ keep, discoverDocker: true });
     if (res.kept) console.log(`kept: ${owner.containers.map(c => c.id).join(', ')} (network ${networkRecord?.id ?? 'none'}), ${work}`);
   } catch (teardownError) {
     if (!runError) throw teardownError;
     console.error(teardownError.message);
-  }
+  } finally { removeSignals(); }
 }

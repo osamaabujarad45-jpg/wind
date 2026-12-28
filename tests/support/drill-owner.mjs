@@ -3,12 +3,45 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const INCOMPLETE = 'INCOMPLETE';
 export const INCONCLUSIVE = 'INCONCLUSIVE';
+
+export function assertDedicatedHost({
+  fixtureHostId = process.env.WIND_DRILL_FIXTURE_HOST_ID,
+  dedicatedFile = '/etc/wind-drill-dedicated',
+  dockerHost = process.env.DOCKER_HOST,
+  dockerContext = process.env.DOCKER_CONTEXT,
+} = {}) {
+  assert.ok(!dockerHost || dockerHost === 'unix:///var/run/docker.sock', 'Refusing non-local DOCKER_HOST');
+  assert.ok(!dockerContext || dockerContext === 'default', 'Refusing non-default DOCKER_CONTEXT');
+  assert.ok(fixtureHostId && /^[A-Za-z0-9._:-]{8,128}$/.test(fixtureHostId), 'Dedicated fixture requires WIND_DRILL_FIXTURE_HOST_ID');
+  const fd = openSync(dedicatedFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const marker = fstatSync(fd);
+    assert.ok(marker.isFile() && marker.size <= 256 && marker.uid === process.getuid() && !(marker.mode & 0o022),
+      'Dedicated fixture marker must be a private, operator-owned regular file');
+    assert.equal(readFileSync(fd, 'utf8').trim(), fixtureHostId, 'Dedicated fixture host identity mismatch');
+  } finally { closeSync(fd); }
+  return fixtureHostId;
+}
+
+// Pin the local socket even when the CLI has a saved non-default context.
+export function pinFixtureDocker() {
+  const expected = process.env.WIND_DRILL_DOCKER_ID;
+  assert.ok(expected, 'Required WIND_DRILL_DOCKER_ID for dedicated Docker host');
+  delete process.env.DOCKER_CONTEXT;
+  process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
+  const verify = () => {
+    const result = defaultRun('docker', ['info', '--format', '{{.ID}}']);
+    assert.ok(!result.error && result.status === 0 && result.stdout.trim() === expected, 'Fixture Docker daemon identity mismatch');
+  };
+  verify();
+  return verify;
+}
 
 export const isLoopbackIp = value => value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
 export const isPrivateOrLoopbackIp = value => {
@@ -23,11 +56,11 @@ export const isPrivateOrLoopbackIp = value => {
 };
 
 export const PG_ENV_VARS = ['PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'PGOPTIONS'];
-const STORAGE_CORRUPTION_RE = /\b(?:PANIC|corrupt(?:ed|ion)?|invalid primary checkpoint|invalid record length|could not locate a valid checkpoint|page verification failed|unexpected pageaddr|could not open file "global\/pg_control"|not a valid data directory|invalid magic number|zero-length|SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|file is not a database)\b/i;
+const STORAGE_CORRUPTION_RE = /\b(?:could not locate a valid checkpoint record|invalid primary checkpoint record|invalid magic number in (?:WAL|log) segment|page verification failed|SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed|file is not a database)\b/i;
 
 function defaultRun(command, args, options = {}) {
-  const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64e6, ...options });
-  return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error };
+  const r = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64e6, timeout: 30_000, killSignal: 'SIGKILL', ...options });
+  return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error, signal: r.signal ?? null };
 }
 
 function majorMinor(dev) {
@@ -39,19 +72,20 @@ function majorMinor(dev) {
 }
 
 /** Validates a PostgreSQL URL and the live connection's real peer, server address, database name and optional major version. */
-export async function verifyPostgresDestination(client, connectionString, { requiredMajor, expectedDatabase = 'fastship_test', env = process.env } = {}) {
+export async function verifyPostgresDestination(client, connectionString, { requiredMajor, expectedCluster, expectedServerAddress, expectedDestination, expectedDatabase = 'fastship_test', env = process.env } = {}) {
   const url = new URL(connectionString);
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.pathname !== `/${expectedDatabase}`
     || ['host', 'hostaddr', 'dbname', 'service'].some(key => url.searchParams.has(key))) {
     throw new Error(`Refusing PostgreSQL URL: dedicated loopback ${expectedDatabase} database required`);
   }
-  const inherited = PG_ENV_VARS.filter(key => env[key]);
+  const inherited = Object.keys(env).filter(key => /^PG[A-Z_]/.test(key) && env[key]);
   if (inherited.length) throw new Error(`Refusing ambiguous inherited PostgreSQL environment variables: ${inherited.join(', ')}`);
   const peerAddress = client.connection?.stream?.remoteAddress ?? null;
   const peerPort = client.connection?.stream?.remotePort ?? null;
-  const result = await client.query("SELECT current_setting('server_version') AS version, current_database() AS database, host(inet_server_addr()) AS server_addr, inet_server_port() AS server_port");
+  const result = await client.query("SELECT current_setting('server_version') AS version, current_setting('cluster_name') AS cluster_name, current_database() AS database, host(inet_server_addr()) AS server_addr, inet_server_port() AS server_port");
   const info = result.rows[0];
   const destination = {
+    clusterName: info.cluster_name,
     peerAddress,
     peerPort,
     serverAddress: info.server_addr ?? null,
@@ -60,22 +94,95 @@ export async function verifyPostgresDestination(client, connectionString, { requ
     serverVersion: info.version,
   };
   if (!isLoopbackIp(peerAddress)) throw new Error(`Connected TCP peer ${peerAddress ?? 'unknown'} is not loopback`);
+  if (peerPort !== Number(url.port || 5432)) throw new Error('Connected PostgreSQL peer port differs from the requested port');
+  if (expectedCluster !== undefined && info.cluster_name !== expectedCluster) throw new Error('PostgreSQL cluster_name does not match this drill run');
+  if (expectedServerAddress !== undefined && (info.server_addr !== expectedServerAddress || destination.serverPort !== 5432))
+    throw new Error('PostgreSQL server endpoint does not match the owned container');
   if (info.database !== expectedDatabase) throw new Error(`Connected database is ${info.database}, not ${expectedDatabase}`);
   if (!isPrivateOrLoopbackIp(info.server_addr)) throw new Error(`Server address ${info.server_addr ?? 'unknown'} is not a local or private container address`);
   if (requiredMajor !== undefined && String(info.version).split('.')[0] !== String(requiredMajor)) {
     throw new Error(`This server is PostgreSQL ${info.version}, not ${requiredMajor}`);
   }
+  if (expectedDestination && Object.keys(destination).some(key => destination[key] !== expectedDestination[key]))
+    throw new Error('PostgreSQL session differs from the attested fixture destination');
   return destination;
 }
 
-/** Parses receipt lines written by storage-cut.c (`CUT-OK <runId> <step> <dev>` or `<index> <kind> <file> <size> <runId> <step>`). */
-export function verifyCutReceipt(reportText, { runId, step }) {
+// pg-pool awaits onConnect before handing a new physical connection to either
+// pool.query (callback acquisition) or pool.connect (promise acquisition).
+export function ownedSchemaHook(connectionString, { schema, ownerMarker, ...destination }) {
+  if (!schema || !ownerMarker) throw new Error('Missing PostgreSQL fixture identity');
+  return async client => {
+    await verifyPostgresDestination(client, connectionString, destination);
+    const row = (await client.query(
+      "SELECT current_schema() AS schema, obj_description(oid, 'pg_namespace') AS marker FROM pg_catalog.pg_namespace WHERE nspname = $1",
+      [schema])).rows[0];
+    if (row?.schema !== schema || row.marker !== ownerMarker)
+      throw new Error(`PostgreSQL session is not bound to owned fixture schema ${schema}`);
+  };
+}
+
+export function cutIdentity(record) {
+  return {
+    expectedMountDev: `${record.loopMajor}:${record.loopMinor}`, expectedBackingDev: record.fileDev,
+    expectedBackingIno: record.fileIno, expectedTokenLength: record.token.length,
+  };
+}
+
+export function cutEnvironment(work, record) {
+  return {
+    WIND_CUT_WORK: work, WIND_CUT_MOUNT_DEV: String(record.mountDev), WIND_CUT_MOUNT_INO: String(record.mountIno),
+    WIND_CUT_BACKING_DEV: String(record.fileDev), WIND_CUT_BACKING_INO: String(record.fileIno),
+  };
+}
+
+export function operationWitnesses(text, { runId, turn, action, n }) {
+  const hits = [];
+  const single = ['kill', 'power', 'killafter', 'powerafter', 'nosync'].includes(action);
+  for (const line of text.split('\n').filter(Boolean)) {
+    if (line.startsWith('CUT-')) continue;
+    const fields = /^(\d+) (write|change|sync|synced) (wind\.db(?:-wal|-journal|-shm)?) (\d+) (\S+) (\d+)$/.exec(line);
+    assert.ok(fields, `Malformed or failed storage operation witness: ${line}`);
+    const [, index, kind, name, size, run, turnText] = fields;
+    assert.equal(run, runId, 'storage operation witness belongs to another run');
+    assert.equal(turnText, String(turn), 'storage operation witness belongs to another turn');
+    if (action === 'count') {
+      assert.equal(index, String(hits.length + 1), 'storage operation witness indices are not contiguous');
+      assert.notEqual(kind, 'sync', 'count requires successful sync');
+    } else if (single) {
+      assert.equal(index, String(n), 'wrong fault ordinal');
+      if (action.endsWith('after')) assert.equal(kind, 'synced', 'expected a completed sync');
+      else assert.notEqual(kind, 'synced', 'expected a pre-operation fault');
+    } else if (action !== 'synceio') {
+      assert.ok(Number(index) >= n && ['write', 'change'].includes(kind), 'unexpected refusal witness');
+    }
+    hits.push({ index: Number(index), kind, name, size: Number(size), runId: run, turn: Number(turnText) });
+  }
+  if (single) assert.equal(hits.length, 1, 'expected exactly one storage operation witness');
+  return hits;
+}
+
+/** Parses the complete receipt written by storage-cut.c (`CUT-OK <runId> <step> <mount-dev> <backing-dev> <backing-ino> <token-length>`). */
+export function verifyCutReceipt(reportText, { runId, step, expectedMountDev, expectedBackingDev, expectedBackingIno, expectedTokenLength } = {}) {
   const lines = String(reportText ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-  const failed = lines.find(line => line.startsWith(`CUT-FAILED ${runId} ${step} `));
+  const cutLines = lines.filter(line => line.startsWith('CUT-'));
+  const failed = cutLines.find(line => line.startsWith(`CUT-FAILED ${runId} ${step} `));
   if (failed) throw new Error(`${INCOMPLETE}: cut failed for run ${runId} step ${step} (${failed})`);
-  const ok = lines.find(line => line.startsWith(`CUT-OK ${runId} ${step} `));
-  if (!ok) throw new Error(`${INCOMPLETE}: missing positive CUT-OK receipt for run ${runId} step ${step}`);
-  return ok;
+  if (cutLines.some(line => !line.startsWith(`CUT-OK ${runId} ${step} `)))
+    throw new Error(`${INCOMPLETE}: receipt contains a cut for a different run or step`);
+  const matching = cutLines.filter(line => line.startsWith(`CUT-OK ${runId} ${step} `));
+  if (matching.length !== 1) throw new Error(`${INCOMPLETE}: expected exactly one positive CUT-OK receipt for run ${runId} step ${step}`);
+  const fields = matching[0].split(/\s+/);
+  if (fields.length !== 7 || !/^7:\d+$/.test(fields[3]) || !/^\d+$/.test(fields[4]) || !/^[1-9]\d*$/.test(fields[5])
+    || !/^\d+$/.test(fields[6]) || Number(fields[6]) < 32 || Number(fields[6]) > 128)
+    throw new Error(`${INCOMPLETE}: CUT-OK receipt is incomplete or malformed`);
+  if (expectedMountDev !== undefined && fields[3] !== expectedMountDev)
+    throw new Error(`${INCOMPLETE}: CUT-OK receipt names ${fields[3]}, expected mount ${expectedMountDev}`);
+  if ((expectedBackingDev !== undefined && fields[4] !== String(expectedBackingDev))
+    || (expectedBackingIno !== undefined && fields[5] !== String(expectedBackingIno))
+    || (expectedTokenLength !== undefined && fields[6] !== String(expectedTokenLength)))
+    throw new Error(`${INCOMPLETE}: CUT-OK receipt does not match the expected backing identity or token length`);
+  return matching[0];
 }
 
 /**
@@ -87,6 +194,10 @@ export function classifyNegativeControl({
   cutReceipt,
   runId,
   step,
+  expectedMountDev,
+  expectedBackingDev,
+  expectedBackingIno,
+  expectedTokenLength,
   acknowledgedCount,
   minAcknowledged = 20,
   recovered,
@@ -95,8 +206,12 @@ export function classifyNegativeControl({
   recoveryError = null,
   probeError = null,
 }) {
-  if (!cutReceipt || !String(cutReceipt).startsWith(`CUT-OK ${runId} ${step} `)) {
-    throw new Error(`${INCONCLUSIVE}: negative control lacks a proven CUT-OK receipt for ${runId}/${step}`);
+  try {
+    if ([expectedMountDev, expectedBackingDev, expectedBackingIno, expectedTokenLength].some(value => value == null))
+      throw new Error('Missing expected cut identity');
+    verifyCutReceipt(cutReceipt, { runId, step, expectedMountDev, expectedBackingDev, expectedBackingIno, expectedTokenLength });
+  } catch (error) {
+    throw new Error(`${INCONCLUSIVE}: negative control lacks a proven CUT-OK receipt: ${error.message}`, { cause: error });
   }
   if (!Number.isSafeInteger(acknowledgedCount) || acknowledgedCount < minAcknowledged) {
     throw new Error(`${INCONCLUSIVE}: negative control had ${acknowledgedCount} acknowledged writes (minimum ${minAcknowledged})`);
@@ -119,38 +234,77 @@ export function classifyNegativeControl({
 
 /**
  * Per-run resource ownership and structured lifecycle manager.
- * Records every workspace, loop mount, container and network ONLY AFTER creation, by immutable ID/inode, and re-verifies
- * ownership before every fill, cut, detach or removal. Teardown errors always fail the run.
+ * Records every workspace, loop mount, container and network at the first creation boundary, promotes each only after
+ * immutable ID/inode verification, and re-verifies ownership before every fill, cut, detach or removal. Teardown errors always fail the run.
  */
 export function createDrillOwner({
   kind = 'drill',
   runId = `wind-drill-${kind}-${process.pid}-${randomBytes(4).toString('hex')}`,
   run = defaultRun,
-  fsApi = { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync },
+  verifyDaemon,
+  fsApi = { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync },
   mountsFile = '/proc/mounts',
   sysfsBlockRoot = '/sys/dev/block',
 } = {}) {
   const labelKey = 'wind.drill.run';
   const label = `${labelKey}=${runId}`;
   let workDir = null;
+  let pendingWorkDir = null;
   let stopping = false;
   let teardownPromise = null;
   const containers = new Map(); // immutable id -> { id, name }
   const networks = new Map(); // immutable id -> { id, name }
   const mounts = new Map(); // real root -> immutable mount record
+  const pendingContainers = new Map();
+  const pendingNetworks = new Map();
+  const pendingMounts = new Map();
+  const pendingApiStarts = new Set();
   const apis = new Set();
   const activeWorkers = new Set();
   const teardownErrors = [];
 
-  const docker = (...args) => run('docker', args);
+  const docker = (...args) => {
+    verifyDaemon?.();
+    return run('docker', args);
+  };
+
+  function persistManifest() {
+    if (!workDir) return;
+    const target = join(verifyWorkDir().path, 'drill-owner-manifest.json');
+    const tmp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+    const manifest = {
+      runId, label, workDir, containers: [...containers.values()], networks: [...networks.values()],
+      pendingContainers: [...pendingContainers.values()], pendingNetworks: [...pendingNetworks.values()],
+      mounts: [...mounts.values()], pendingMounts: [...pendingMounts.values()],
+    };
+    fsApi.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+    fsApi.renameSync(tmp, target);
+  }
+
+  function preserveWorkspace(error) {
+    stopping = true;
+    teardownErrors.push(error instanceof Error ? error.message : String(error));
+  }
+
+  function assertRunning() {
+    if (stopping) throw new Error('Drill is stopping');
+  }
 
   function createWorkDir(prefix = `wind-${kind}-`) {
+    assertRunning();
     const created = fsApi.mkdtempSync(join(tmpdir(), prefix));
-    const real = fsApi.realpathSync(created);
-    const st = fsApi.lstatSync(real);
-    assert.ok(st.isDirectory() && !st.isSymbolicLink(), `workspace is not a plain directory: ${real}`);
-    workDir = { path: real, dev: st.dev, ino: st.ino };
-    return real;
+    pendingWorkDir = { path: created };
+    try {
+      const real = fsApi.realpathSync(created);
+      const st = fsApi.lstatSync(real);
+      assert.ok(st.isDirectory() && !st.isSymbolicLink(), `workspace is not a plain directory: ${real}`);
+      workDir = { path: real, dev: st.dev, ino: st.ino };
+      persistManifest();
+      pendingWorkDir = null;
+      return real;
+    } catch (error) {
+      throw new Error(`Workspace setup could not be positively verified; preserving ${created}`, { cause: error });
+    }
   }
 
   function verifyWorkDir() {
@@ -162,15 +316,43 @@ export function createDrillOwner({
     return workDir;
   }
 
-  function createNetwork(name, extraArgs = []) {
-    const res = docker('network', 'create', '--label', label, ...extraArgs, name);
-    if (res.status !== 0) throw new Error(`docker network create failed (${res.status}): ${res.stderr || res.stdout}`);
-    const id = res.stdout.trim().split('\n')[0].trim();
-    assert.ok(/^[0-9a-f]{12,64}$/i.test(id), `unexpected network id from docker: ${id}`);
-    const record = { id, name };
-    verifyNetwork(record);
-    networks.set(id, record);
+  function createDockerResource(kind, name, args, pending, active, verify) {
+    assertRunning();
+    const record = { name };
+    pending.set(name, record);
+    persistManifest();
+    const command = kind === 'network' ? 'docker network create' : 'docker run';
+    let result;
+    try {
+      result = docker(...args);
+      if (result.status !== 0 || result.error || result.signal) {
+        throw new Error(`${command} failed (${result.signal ?? result.status}): ${result.stderr || result.stdout || result.error?.message}`);
+      }
+      record.id = result.stdout.trim();
+      assert.match(record.id, /^[0-9a-f]{12,64}$/i, `unexpected ${kind} id from docker`);
+    } catch (error) {
+      try {
+        discoverOwnedDocker();
+        // A timed-out, signal-killed or malformed response can race creation on the daemon.
+        if (result && !result.error && !result.signal && result.status > 0) pending.delete(name);
+        persistManifest();
+      } catch (discoveryError) {
+        preserveWorkspace(discoveryError);
+        throw new AggregateError([error, discoveryError], `${error.message}; Docker discovery failed: ${discoveryError.message}`);
+      }
+      throw error;
+    }
+    persistManifest();
+    verify(record);
+    active.set(record.id, record);
+    pending.delete(name);
+    persistManifest();
     return record;
+  }
+
+  function createNetwork(name, extraArgs = []) {
+    return createDockerResource('network', name, ['network', 'create', '--label', label, ...extraArgs, name],
+      pendingNetworks, networks, verifyNetwork);
   }
 
   function verifyNetwork(record) {
@@ -184,14 +366,8 @@ export function createDrillOwner({
   }
 
   function createContainer(name, args) {
-    const res = docker('run', '-d', '--name', name, '--label', label, ...args);
-    if (res.status !== 0) throw new Error(`docker run failed (${res.status}): ${res.stderr || res.stdout}`);
-    const id = res.stdout.trim().split('\n')[0].trim();
-    assert.ok(/^[0-9a-f]{12,64}$/i.test(id), `unexpected container id from docker: ${id}`);
-    const record = { id, name };
-    verifyContainer(record);
-    containers.set(id, record);
-    return record;
+    return createDockerResource('container', name, ['run', '-d', '--name', name, '--label', label, ...args],
+      pendingContainers, containers, verifyContainer);
   }
 
   function verifyContainer(record) {
@@ -205,6 +381,7 @@ export function createDrillOwner({
   }
 
   function killContainer(record, { signal = 'KILL', expectSignalExit = true } = {}) {
+    assertRunning();
     verifyContainer(record);
     const pidRes = docker('inspect', '--format', '{{.State.Running}} {{.State.Pid}}', record.id);
     if (pidRes.status !== 0) throw new Error(`Cannot inspect running state of ${record.id}: ${pidRes.stderr}`);
@@ -239,7 +416,10 @@ export function createDrillOwner({
     if (rm.status !== 0) throw new Error(`docker rm failed for ${record.id}: ${rm.stderr || rm.stdout}`);
     const check = docker('inspect', record.id);
     if (check.status === 0) throw new Error(`Docker container ${record.id} still exists after rm`);
+    if (check.error || !/no such (?:object|container)\b/i.test(check.stderr || ''))
+      throw new Error(`Docker container ${record.id} absence could not be positively confirmed: ${check.stderr || check.stdout || check.error?.message || 'unknown error'}`);
     containers.delete(record.id);
+    persistManifest();
   }
 
   function removeNetwork(record) {
@@ -248,7 +428,11 @@ export function createDrillOwner({
     if (rm.status !== 0) throw new Error(`docker network rm failed for ${record.id}: ${rm.stderr || rm.stdout}`);
     const check = docker('network', 'inspect', record.id);
     if (check.status === 0) throw new Error(`Docker network ${record.id} still exists after rm`);
+    if (check.error || (!/no such (?:object|network)\b/i.test(check.stderr || '')
+      && !check.stderr?.includes(`network ${record.id} not found`)))
+      throw new Error(`Docker network ${record.id} absence could not be positively confirmed: ${check.stderr || check.stdout || check.error?.message || 'unknown error'}`);
     networks.delete(record.id);
+    persistManifest();
   }
 
   function discoverOwnedDocker() {
@@ -256,46 +440,94 @@ export function createDrillOwner({
     const cRes = docker('ps', '-aq', '--no-trunc', '--filter', `label=${label}`);
     if (cRes.status === 0) {
       for (const id of cRes.stdout.split('\n').map(s => s.trim()).filter(Boolean)) {
-        if (!containers.has(id)) containers.set(id, { id, name: id });
+        if (!containers.has(id)) {
+          const record = { id, name: id };
+          verifyContainer(record);
+          containers.set(id, record);
+          persistManifest();
+        }
       }
-    }
+    } else throw new Error(`Cannot discover owned Docker containers: ${cRes.stderr || cRes.stdout || cRes.error?.message || cRes.status}`);
     const nRes = docker('network', 'ls', '-q', '--no-trunc', '--filter', `label=${label}`);
     if (nRes.status === 0) {
       for (const id of nRes.stdout.split('\n').map(s => s.trim()).filter(Boolean)) {
-        if (!networks.has(id)) networks.set(id, { id, name: id });
+        if (!networks.has(id)) {
+          const record = { id, name: id };
+          verifyNetwork(record);
+          networks.set(id, record);
+          persistManifest();
+        }
       }
-    }
+    } else throw new Error(`Cannot discover owned Docker networks: ${nRes.stderr || nRes.stdout || nRes.error?.message || nRes.status}`);
   }
 
-  function registerLoopMount({ root, file, token }) {
+  function beginLoopMount({ root, file, token }) {
+    assertRunning();
+    const work = verifyWorkDir();
+    assert.ok(dirname(root) === work.path && dirname(file) === work.path, 'Mount and backing must be direct workspace children');
+    assert.match(token, /^[a-f0-9]{64}$/);
+    const underlying = fsApi.lstatSync(root);
+    assert.ok(underlying.isDirectory() && !underlying.isSymbolicLink() && underlying.dev === work.dev, 'Mountpoint is not a plain workspace directory');
+    const key = String(root);
+    assert.ok(!mounts.has(key) && !pendingMounts.has(key), 'Loop mount already registered');
+    const backing = fsApi.lstatSync(file);
+    assert.ok(backing.isFile() && !backing.isSymbolicLink() && fsApi.realpathSync(file) === file, 'Invalid backing image');
+    assert.equal(fsApi.realpathSync(root), root, 'Invalid mount path');
+    assert.equal(backing.dev, work.dev, 'Backing must be on the workspace filesystem');
+    pendingMounts.set(key, { root: key, file, token, fileDev: backing.dev, fileIno: backing.ino,
+      underlyingDev: underlying.dev, underlyingIno: underlying.ino, pending: true });
+    persistManifest();
+    return pendingMounts.get(key);
+  }
+
+  function pendingLoopRecord({ root, file, token }) {
+    const pending = pendingMounts.get(String(root));
+    assert.ok(pending, 'Missing pending loop mount');
+    assert.ok(pending.file === String(file) && pending.token === token, 'Loop mount differs from pending registration');
     const realRoot = fsApi.realpathSync(root);
     const realFile = fsApi.realpathSync(file);
     const rootStat = fsApi.lstatSync(realRoot);
     const fileStat = fsApi.lstatSync(realFile);
     assert.ok(rootStat.isDirectory() && !rootStat.isSymbolicLink(), `mount root is not a directory: ${realRoot}`);
     assert.ok(fileStat.isFile() && !fileStat.isSymbolicLink(), `backing image is not a regular file: ${realFile}`);
+    assert.ok(realRoot === root && realFile === file && fileStat.dev === pending.fileDev && fileStat.ino === pending.fileIno,
+      'Loop path or backing identity changed during setup');
     const { major, minor } = majorMinor(rootStat.dev);
     assert.equal(major, 7, `mount ${realRoot} is not on a Linux loop device (major=${major})`);
-    const record = {
+    return {
+      underlyingDev: pending.underlyingDev,
+      underlyingIno: pending.underlyingIno,
       root: realRoot,
       file: realFile,
       fileDev: fileStat.dev,
       fileIno: fileStat.ino,
       mountDev: rootStat.dev,
+      mountIno: rootStat.ino,
       loopMajor: major,
       loopMinor: minor,
       loopDev: `/dev/loop${minor}`,
       token,
     };
-    verifyLoopMount(record, { checkToken: Boolean(token) });
-    mounts.set(realRoot, record);
+  }
+
+  function verifyPendingLoopMount(disk) {
+    return verifyLoopMount(pendingLoopRecord(disk), { checkToken: false });
+  }
+
+  function registerLoopMount(disk) {
+    const record = pendingLoopRecord(disk);
+    verifyLoopMount(record);
+    mounts.set(record.root, record);
+    pendingMounts.delete(record.root);
+    persistManifest();
     return record;
   }
 
   function verifyLoopMount(record, { checkToken = true } = {}) {
+    verifyWorkDir();
     const rootStat = fsApi.lstatSync(record.root);
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || rootStat.dev !== record.mountDev) {
-      throw new Error(`Refusing mount action: ${record.root} device identity changed (expected ${record.mountDev}, got ${rootStat.dev})`);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || rootStat.dev !== record.mountDev || rootStat.ino !== record.mountIno) {
+      throw new Error(`Refusing mount action: ${record.root} identity changed (expected ${record.mountDev}/${record.mountIno}, got ${rootStat.dev}/${rootStat.ino})`);
     }
     const fileStat = fsApi.lstatSync(record.file);
     if (fileStat.isSymbolicLink() || !fileStat.isFile() || fileStat.dev !== record.fileDev || fileStat.ino !== record.fileIno) {
@@ -312,7 +544,7 @@ export function createDrillOwner({
       if (tokenStat.isSymbolicLink() || !tokenStat.isFile() || tokenStat.dev !== record.mountDev) {
         throw new Error(`Refusing mount action: token file at ${tokenPath} is not a regular file on ${record.root}`);
       }
-      const actualToken = fsApi.readFileSync(tokenPath, 'utf8').trim();
+      const actualToken = fsApi.readFileSync(tokenPath, 'utf8');
       if (actualToken !== record.token) {
         throw new Error(`Refusing mount action: stale or wrong token in ${tokenPath}`);
       }
@@ -321,35 +553,78 @@ export function createDrillOwner({
   }
 
   function isMountAttached(record) {
-    try {
-      const st = fsApi.lstatSync(record.root);
-      if (st.dev === record.mountDev) return true;
-    } catch { /* fall through to /proc/mounts check */ }
-    if (fsApi.existsSync(mountsFile)) {
-      const text = fsApi.readFileSync(mountsFile, 'utf8');
-      return text.split('\n').some(line => {
-        const fields = line.split(' ');
-        return fields[1] === record.root;
-      });
-    }
-    return false;
+    const st = fsApi.lstatSync(record.root);
+    if (!st.isDirectory() || st.isSymbolicLink() || st.dev !== record.underlyingDev || st.ino !== record.underlyingIno) return true;
+    // No positive detach without both the underlying directory and the kernel mount table.
+    return fsApi.readFileSync(mountsFile, 'utf8').split('\n').some(line => {
+      const [device, path] = line.split(' ');
+      return path === record.root || device === record.loopDev;
+    });
   }
 
   function detachLoopMount(record, { afterCut = false } = {}) {
-    verifyLoopMount(record, { checkToken: !afterCut && Boolean(record.token) });
-    const res = run('umount', [record.root]);
-    if (res.status !== 0) {
-      throw new Error(`umount failed for ${record.root} (${res.status}): ${res.stderr || res.stdout}`);
+    try {
+      assert.equal(mounts.get(record.root), record, 'Mount is not owned by this run');
+      verifyLoopMount(record, { checkToken: !afterCut });
+      const res = run('umount', [record.root]);
+      if (res.status !== 0) {
+        throw new Error(`umount failed for ${record.root} (${res.status}): ${res.stderr || res.stdout}`);
+      }
+      if (isMountAttached(record)) {
+        throw new Error(`Detachment of ${record.root} could not be positively confirmed; leaving workspace in place`);
+      }
+      mounts.delete(record.root);
+      pendingMounts.delete(record.root);
+      persistManifest();
+    } catch (error) {
+      preserveWorkspace(error);
+      throw error;
     }
-    if (isMountAttached(record)) {
-      throw new Error(`Detachment of ${record.root} could not be positively confirmed; leaving workspace in place`);
-    }
-    mounts.delete(record.root);
   }
 
   function trackApi(api) {
     if (api) apis.add(api);
     return api;
+  }
+
+  async function stopApi(api) {
+    try {
+      await api.stop();
+      if (api.child && api.child.exitCode === null && api.child.signalCode === null)
+        throw new Error('API child remained running after stop');
+      apis.delete(api);
+    } catch (error) {
+      preserveWorkspace(new Error(`API stop: ${error.message}`));
+      throw error;
+    }
+  }
+
+  function trackWork(work) {
+    const pending = Promise.resolve().then(() => {
+      assertRunning();
+      return work();
+    });
+    activeWorkers.add(pending);
+    const done = () => activeWorkers.delete(pending);
+    pending.then(done, done);
+    return pending;
+  }
+
+  function trackApiPromise(start) {
+    // Pass a factory to avoid forking after a signal. Also drain any already-started promise.
+    const pending = (async () => {
+      if (typeof start === 'function') assertRunning();
+      const api = trackApi(await (typeof start === 'function' ? start() : start));
+      if (stopping) {
+        await stopApi(api);
+        throw new Error('Drill stopped during API startup');
+      }
+      return api;
+    })();
+    pendingApiStarts.add(pending);
+    const done = () => pendingApiStarts.delete(pending);
+    pending.then(done, done);
+    return pending;
   }
 
   function untrackApi(api) {
@@ -372,14 +647,9 @@ export function createDrillOwner({
       }
     };
     const count = Math.min(Math.max(1, concurrency), Math.max(1, queue.length));
-    const promises = Array.from({ length: count }, () => {
-      const p = worker();
-      activeWorkers.add(p);
-      p.finally(() => activeWorkers.delete(p));
-      return p;
-    });
-    await Promise.allSettled(promises);
+    await Promise.allSettled(Array.from({ length: count }, () => trackWork(worker)));
     if (firstError) throw firstError;
+    assertRunning();
   }
 
   function requestStop() {
@@ -390,66 +660,67 @@ export function createDrillOwner({
     stopping = true;
     if (teardownPromise) return teardownPromise;
     teardownPromise = (async () => {
-      if (activeWorkers.size) await Promise.allSettled([...activeWorkers]);
+      while (activeWorkers.size || pendingApiStarts.size) {
+        await Promise.allSettled([...activeWorkers, ...pendingApiStarts]);
+      }
       for (const api of [...apis]) {
-        try { await api.stop(); }
-        catch (error) { teardownErrors.push(`api stop: ${error.message}`); }
-        finally { apis.delete(api); }
+        try { await stopApi(api); }
+        catch { /* stopApi recorded the failure and retained ownership */ }
       }
-      if (keep) return { kept: true, errors: [...teardownErrors] };
-      if (discoverDocker) discoverOwnedDocker();
-      for (const record of [...containers.values()].reverse()) {
-        try { removeContainer(record); }
-        catch (error) { teardownErrors.push(`container ${record.id}: ${error.message}`); }
+      if (!keep && discoverDocker) {
+        try { discoverOwnedDocker(); }
+        catch (error) { preserveWorkspace(new Error(`Docker discovery: ${error.message}`)); }
       }
-      for (const record of [...networks.values()].reverse()) {
-        try { removeNetwork(record); }
-        catch (error) { teardownErrors.push(`network ${record.id}: ${error.message}`); }
-      }
-      let mountDetachFailed = false;
-      for (const record of [...mounts.values()].reverse()) {
-        try { detachLoopMount(record, { afterCut: true }); }
-        catch (error) {
-          mountDetachFailed = true;
-          teardownErrors.push(`mount ${record.root}: ${error.message}`);
+      if (pendingWorkDir || pendingContainers.size || pendingNetworks.size || pendingMounts.size || apis.size)
+        preserveWorkspace(new Error('Preserved resources because ownership or cleanup is uncertain'));
+      // A container can still be using the mount or network. Never clean up its dependencies on uncertainty.
+      function removeAll(records, remove, kind) {
+        if (teardownErrors.length) return;
+        for (const record of [...records.values()].reverse()) {
+          try { remove(record); }
+          catch (error) { preserveWorkspace(new Error(`${kind} ${record.id ?? record.root}: ${error.message}`)); }
         }
       }
-      if (workDir) {
-        if (mountDetachFailed || mounts.size > 0) {
-          teardownErrors.push(`preserved workspace ${workDir.path} because mount detachment was not positively confirmed`);
-        } else {
+      if (!keep) {
+        removeAll(containers, removeContainer, 'container');
+        removeAll(networks, removeNetwork, 'network');
+        removeAll(mounts, detachLoopMount, 'mount');
+        if (!teardownErrors.length && workDir) {
           try {
             verifyWorkDir();
             fsApi.rmSync(workDir.path, { recursive: true, force: true });
             if (fsApi.existsSync(workDir.path)) throw new Error(`workspace still exists after rmSync: ${workDir.path}`);
             workDir = null;
-          } catch (error) {
-            teardownErrors.push(`workspace: ${error.message}`);
-          }
+          } catch (error) { preserveWorkspace(new Error(`workspace: ${error.message}`)); }
         }
       }
       if (teardownErrors.length) {
+        const path = workDir?.path ?? pendingWorkDir?.path;
+        if (path) teardownErrors.push(`preserved workspace ${path}`);
         throw new Error(`Teardown failed (${teardownErrors.length} error(s)):\n- ${teardownErrors.join('\n- ')}`);
       }
-      return { kept: false, errors: [] };
+      return { kept: keep, errors: [] };
     })();
     return teardownPromise;
   }
 
-  function installSignalHandlers({ discoverDocker = false } = {}) {
+  function installSignalHandlers({ discoverDocker = false, processApi = process } = {}) {
     const handlers = [];
+    let interrupted = false;
     for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
       const fn = () => {
-        stopping = true;
+        if (interrupted) return;
+        interrupted = true;
+        requestStop();
         void teardown({ keep: false, discoverDocker }).then(
-          () => process.exit(code),
-          error => { console.error(error.message); process.exit(code); },
+          () => processApi.exit(code),
+          error => { console.error(error.message); processApi.exit(code); },
         );
       };
-      process.on(signal, fn);
+      processApi.on(signal, fn);
       handlers.push([signal, fn]);
     }
-    return () => { for (const [signal, fn] of handlers) process.off(signal, fn); };
+    return () => { for (const [signal, fn] of handlers) processApi.off(signal, fn); };
   }
 
   return {
@@ -461,6 +732,7 @@ export function createDrillOwner({
     get containers() { return [...containers.values()]; },
     get networks() { return [...networks.values()]; },
     get mounts() { return [...mounts.values()]; },
+    get pendingMounts() { return [...pendingMounts.values()]; },
     createWorkDir,
     verifyWorkDir,
     createNetwork,
@@ -472,10 +744,17 @@ export function createDrillOwner({
     removeNetwork,
     discoverOwnedDocker,
     registerLoopMount,
+    verifyPendingLoopMount,
+    beginLoopMount,
     verifyLoopMount,
     detachLoopMount,
     trackApi,
+    trackApiPromise,
     untrackApi,
+    stopApi,
+    assertRunning,
+    trackWork,
+    preserveWorkspace,
     runPool,
     requestStop,
     teardown,

@@ -192,16 +192,31 @@ try {
         ...process.env,
         WIND_TEST_DATABASE_URL: connectionString,
         WIND_LEGACY_RUN_ID: runId,
+        WIND_LEGACY_EXPECTED_DESTINATION: JSON.stringify(destination),
         ...(required !== undefined ? { WIND_REQUIRE_PG_MAJOR: required } : {}),
       };
       const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', generated],
         { cwd: root, env: childEnv, encoding: 'utf8', windowsHide: true, timeout: 90_000 });
       const logPath = join(runDir, `${name}.log`);
       writeFileSync(logPath, `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
-      const passed = result.status === 0 && !result.error;
-      const attestedLine = (result.stdout ?? '').split('\n').find(line => line.startsWith('Legacy HTTP parity attested:')) ?? null;
+      const attestations = (result.stdout ?? '').split('\n').filter(line => line.startsWith('Legacy HTTP parity attested:'));
+      const attestedLine = attestations.length === 1 ? attestations[0] : null;
+      let childAttestation = null;
+      try { childAttestation = attestedLine ? JSON.parse(attestedLine.slice('Legacy HTTP parity attested:'.length).trim()) : null; }
+      catch { childAttestation = null; }
+      const attestationMatches = attestations.length === 1 && childAttestation?.runId === runId
+        && childAttestation?.schema && /^wp03_legacy_[0-9a-f]{32}$/.test(childAttestation.schema)
+        && childAttestation.peerAddress === destination?.peerAddress
+        && childAttestation.peerPort === destination?.peerPort
+        && childAttestation.clusterName === destination?.clusterName
+        && childAttestation.database === destination?.database
+        && childAttestation.serverVersion === destination?.serverVersion
+        && childAttestation.serverAddress === destination?.serverAddress
+        && childAttestation.serverPort === destination?.serverPort;
+      const passed = result.status === 0 && !result.error && attestationMatches;
       results.push({ suite: name, status: passed ? 'passed' : 'failed', exitCode: result.status, error: result.error?.message,
-        logPath, generatedPath: generated, childAttestation: attestedLine, fixtureAdaptations: adaptations.get(name) });
+        logPath, generatedPath: generated, childAttestation: childAttestation ?? attestedLine,
+        attestationCount: attestations.length, attestationMatches, fixtureAdaptations: adaptations.get(name) });
       console.log(`${passed ? 'PASS' : 'FAIL'} PostgreSQL ${serverVersion} legacy ${name}; ${result.stdout?.trim().split('\n').at(-1) ?? result.error?.message ?? ''}`);
       if (!passed) console.error(result.stderr?.slice(-3000));
     } catch (error) { results.push({ suite: name, status: 'unsupported', error: error.message }); console.error(error.message); }

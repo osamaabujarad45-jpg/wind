@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller, assertShiftMatchesApp } from './support/api.mjs';
-import { classifyNegativeControl, createDrillOwner, verifyCutReceipt } from './support/drill-owner.mjs';
+import { assertDedicatedHost, classifyNegativeControl, createDrillOwner, cutEnvironment, cutIdentity, operationWitnesses, verifyCutReceipt } from './support/drill-owner.mjs';
 import { assertOneOutcomeEach, journey, onFile, saved, seedPeople, steps } from './support/durable-journey.mjs';
 
 const option = name => process.argv.find(value => value.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -25,9 +25,10 @@ assert.ok(!only || parts.includes(only), `--part is one of ${parts.join(', ')}`)
 assert.ok(Number.isSafeInteger(jobs) && jobs > 0, '--jobs takes a whole number from 1');
 assert.ok(process.platform === 'linux' && process.getuid() === 0, 'This drill mounts disk images: run it as root on Linux');
 
+assertDedicatedHost();
 const owner = createDrillOwner({ kind: 'sqlite-cut' });
 const removeSignals = owner.installSignalHandlers();
-const sh = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const sh = (command, ...args) => execFileSync(command, args, { timeout: 60_000, killSignal: 'SIGKILL', encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const copyImage = (from, to) => copyFileSync(from, to, constants.COPYFILE_FICLONE);
 const tally = list => Object.entries(list.reduce((all, item) => ({ ...all, [item]: (all[item] ?? 0) + 1 }), {})).map(([key, n]) => `${key} ${n}`).join(', ');
 let work, library, tool, disks = 0, turns = 0;
@@ -39,16 +40,23 @@ function disk(image) {
   if (image) copyImage(image, file);
   else { sh('truncate', '-s', '64M', file); sh('mkfs.ext4', '-q', '-m', '0', file); }
   const backing = realpathSync(file);
+  let sealed = false;
   const it = {
     root, file, backing, token, db: join(root, 'wind.db'), api: undefined, mountRecord: null, lastTurn: 0,
     mount(...options) {
-      const readOnly = options.includes('ro');
+      owner.beginLoopMount({ root, file, token });
       sh('mount', '-o', ['loop', ...options].join(','), file, root);
-      if (!readOnly) {
-        writeFileSync(join(root, '.wind-drill-token'), token);
+      owner.verifyPendingLoopMount({ root, file, token });
+      if (!sealed) {
+        assert.ok(!options.includes('ro'), 'Cannot seal a new disk read-only');
+        // A snapshot carries its source token. Replace it once, never recreate a missing seal on remount.
+        const seal = join(root, '.wind-drill-token');
+        if (image) unlinkSync(seal);
+        writeFileSync(seal, token, { flag: 'wx', mode: 0o600 });
         sh('sync', '-f', root);
+        sealed = true;
       }
-      it.mountRecord = owner.registerLoopMount({ root, file, token: readOnly ? null : token });
+      it.mountRecord = owner.registerLoopMount({ root, file, token });
     },
     unmount({ afterCut = false } = {}) {
       if (!it.mountRecord) return;
@@ -57,18 +65,14 @@ function disk(image) {
     },
     async start() {
       assert.ok(it.mountRecord, 'disk must be mounted before starting API');
-      const checkToken = existsSync(join(root, '.wind-drill-token'));
-      owner.verifyLoopMount(it.mountRecord, { checkToken });
-      it.api = owner.trackApi(await startApiProcess({
+      owner.verifyLoopMount(it.mountRecord, { checkToken: true });
+      it.api = await owner.trackApiPromise(() => startApiProcess({
         DB_PATH: it.db,
         LD_PRELOAD: library,
-        WIND_CUT_WORK: work,
+        ...cutEnvironment(work, it.mountRecord),
         WIND_CUT_RUN: owner.runId,
         WIND_CUT_ROOT: it.mountRecord.root,
-        WIND_CUT_MOUNT_DEV: String(it.mountRecord.mountDev),
         WIND_CUT_BACKING: it.mountRecord.file,
-        WIND_CUT_BACKING_DEV: String(it.mountRecord.fileDev),
-        WIND_CUT_BACKING_INO: String(it.mountRecord.fileIno),
         WIND_CUT_TOKEN: token,
         WIND_CUT_ARM: arm,
         WIND_CUT_REPORT: log,
@@ -76,23 +80,19 @@ function disk(image) {
     },
     base: () => it.api.base,
     arm(n, action) {
+      owner.assertRunning();
       it.lastTurn = ++turns;
+      it.plan = { runId: owner.runId, turn: it.lastTurn, action, n };
       rmSync(log, { force: true });
       writeFileSync(arm, `${n} ${action} ${it.lastTurn}`);
     },
     disarm() { rmSync(arm, { force: true }); },
     reportText: () => existsSync(log) ? readFileSync(log, 'utf8') : '',
-    hits: () => existsSync(log)
-      ? readFileSync(log, 'utf8').trim().split('\n').filter(line => /^\d+\s/.test(line)).map(line => {
-          const [index, kind, fileName, size, runId, turnText] = line.split(' ');
-          return { index: Number(index), kind, name: fileName, size: Number(size), runId, turn: Number(turnText) };
-        })
-      : [],
+    hits: () => operationWitnesses(it.reportText(), it.plan),
     async stop() {
       if (!it.api) return;
-      const current = it.api;
+      await owner.stopApi(it.api);
       it.api = undefined;
-      try { await current.stop(); } finally { owner.untrackApi(current); }
     },
     async ended({ expectCut = false } = {}) {
       const child = it.api.child;
@@ -104,14 +104,20 @@ function disk(image) {
       owner.untrackApi(it.api);
       it.api = undefined;
       assert.equal(signal, 'SIGKILL', `expected SIGKILL, got ${signal}`);
-      if (expectCut) return verifyCutReceipt(it.reportText(), { runId: owner.runId, step: String(it.lastTurn) });
+      if (expectCut) return verifyCutReceipt(it.reportText(), {
+        runId: owner.runId, step: String(it.lastTurn),
+        ...cutIdentity(it.mountRecord),
+      });
       return null;
     },
     async close({ afterCut = false } = {}) {
       it.disarm();
       await it.stop();
-      it.unmount({ afterCut });
-      rmSync(file, { force: true });
+      if (it.mountRecord) it.unmount({ afterCut });
+      if (!owner.stopping && ![...owner.mounts, ...owner.pendingMounts].some(record => record.file === file)) {
+        owner.verifyWorkDir();
+        rmSync(file, { force: true });
+      }
     },
   };
   return it;
@@ -124,7 +130,7 @@ async function snapshots() {
     it.mount(); await it.start();
     const people = await onFile(it.db, database => seedPeople(database, 1));
     await it.stop(); await it.start(); // the step under test starts from an ordinary boot
-    const one = journey({ base: it.base, admin: people.admin, ...people.pairs[0] });
+    const one = journey({ beforeSend: owner.assertRunning, base: it.base, admin: people.admin, ...people.pairs[0] });
     for (const step of steps) {
       await it.stop(); it.unmount();
       const image = join(work, `before-${step}.img`);
@@ -150,14 +156,19 @@ async function stopAt(shot, n, action) {
   let cutDone = false;
   try {
     it.mount(); await it.start();
-    const one = journey({ base: it.base, admin: shot.people.admin, ...shot.people.pairs[0], from: shot.from });
+    const one = journey({ beforeSend: owner.assertRunning, base: it.base, admin: shot.people.admin, ...shot.people.pairs[0], from: shot.from });
     it.arm(n, action);
     const answer = await one.send();
     assert.equal(answer.status, 0, `${shot.step} was answered ${answer.status} although operation ${n} was cut`);
     await it.ended({ expectCut: isPower });
     cutDone = isPower;
-    const [hit] = it.hits();
-    assert.ok(hit, `${shot.step} ${action} ${n}: missing operation witness line`);
+    const hits = it.hits(), expected = shot.operations[n - 1];
+    assert.equal(hits.length, 1, `${shot.step} ${action} ${n}: expected a single operation witness`);
+    const [hit] = hits;
+    assert.equal(hit.index, n);
+    assert.equal(hit.name, expected.name);
+    assert.equal(hit.kind, expected.kind === 'synced' && !action.endsWith('after') ? 'sync' : expected.kind);
+    if (action.endsWith('after')) assert.equal(hit.kind, 'synced', 'post-sync sample requires a completed sync');
     it.disarm();
     if (isPower) { it.unmount({ afterCut: true }); cutDone = false; it.mount(); }
     await it.start();
@@ -169,6 +180,8 @@ async function stopAt(shot, n, action) {
       const again = await one.send();
       assert.equal(again.status, 200, `${shot.step} ${action} ${n}: resent ${again.step} answered ${again.status} ${JSON.stringify(again.value)}`);
     }
+    await onFile(it.db, database => assertOneOutcomeEach(database, [one]));
+    await it.stop(); await it.start();
     await onFile(it.db, database => assertOneOutcomeEach(database, [one]));
     return { hit, survived };
   } catch (error) { error.message = `${shot.step} ${action} at ${n}: ${error.message}\n${it.api?.diagnostics() ?? ''}`; throw error; }
@@ -204,7 +217,7 @@ async function refuse() {
   let checkpoints = 0, laterSyncs = 0;
   try {
     it.mount(); await it.start();
-    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 4)), journeys = pairs.map(pair => journey({ base: it.base, admin, ...pair }));
+    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 4)), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: it.base, admin, ...pair }));
     const assertRefusedClean = async (one, label) => {
       assert.ok(one.pending, `${label}: pending write cleared despite refusal`);
       await onFile(it.db, async database => {
@@ -278,9 +291,10 @@ async function full() {
   const it = disk(), ballast = join(it.root, 'ballast');
   try {
     it.mount(); await it.start();
-    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 6)), journeys = pairs.map(pair => journey({ base: it.base, admin, ...pair }));
+    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 6)), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: it.base, admin, ...pair }));
     let refusedWrites = 0, accepted = 0;
     for (const spare of [0, 1, 3, 8, 20]) {
+      owner.assertRunning();
       owner.verifyLoopMount(it.mountRecord);
       const free = statfsSync(it.root);
       sh('fallocate', '-l', String(Math.max(1, free.bavail - spare) * free.bsize), ballast);
@@ -300,9 +314,11 @@ async function full() {
     for (const one of journeys) while (one.next !== 'book') assert.equal((await one.send()).status, 200);
     await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     await it.stop(); it.unmount(); it.mount('ro');
-    let started = true;
-    try { await it.start(); } catch { started = false; }
+    let started = true, startError = null;
+    try { await it.start(); } catch (error) { started = false; startError = error; }
     if (started) { for (const one of journeys) assert.ok((await one.send()).status >= 500, 'a read-only disk accepted a write'); await it.stop(); }
+    else assert.match(`${startError?.message ?? ''}\n${it.api?.diagnostics?.() ?? ''}`, /read.?only|EROFS|SQLITE_READONLY/i,
+      'read-only startup failed for an infrastructure reason rather than a verified storage refusal');
     it.unmount(); it.mount(); await it.start();
     if (!started) await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     for (const one of journeys) assert.equal((await one.send()).status, 200);
@@ -317,11 +333,26 @@ async function underLoad(rounds, action = 'power') {
   let unseen = 0, cutDone = false;
   try {
     it.mount(); await it.start();
-    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 8)), journeys = pairs.map(pair => journey({ base: it.base, admin, ...pair }));
+    const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 8)), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: it.base, admin, ...pair }));
     for (let round = 0; round < rounds; round++) {
       const targetOp = action === 'nosync' ? 250 : 1 + Math.floor(Math.random() * (round % 2 ? 900 : 9000));
       it.arm(targetOp, action);
-      await Promise.all(journeys.map(async one => { for (;;) { const { status, step, value } = await one.send(); if (!status) return; assert.equal(status, 200, `${step}: ${JSON.stringify(value)}`); } }));
+      let firstError = null;
+      const results = await Promise.allSettled(journeys.map(one => owner.trackWork(async () => {
+        try {
+          for (;;) {
+            if (owner.stopping || firstError) return;
+            const { status, step, value } = await one.send();
+            if (!status) return;
+            assert.equal(status, 200, `${step}: ${JSON.stringify(value)}`);
+          }
+        } catch (error) { firstError ??= error; }
+      })));
+      if (firstError) throw firstError;
+      const rejected = results.find(result => result.status === 'rejected');
+      if (rejected) throw rejected.reason;
+      owner.assertRunning();
+      const identity = cutIdentity(it.mountRecord);
       const receipt = await it.ended({ expectCut: true });
       cutDone = true;
       const [hit] = it.hits();
@@ -334,6 +365,7 @@ async function underLoad(rounds, action = 'power') {
         try {
           await onFile(it.db, async database => {
             const integrity = (await database.one('PRAGMA integrity_check')).integrity_check;
+            if (typeof integrity !== 'string' || !integrity.trim()) throw new Error('Empty SQLite integrity probe result');
             if (integrity !== 'ok') { recovered = false; recoveryError = new Error(`SQLITE_CORRUPT: PRAGMA integrity_check=${integrity}`); return; }
             for (const write of told) {
               if (!(await saved(database, write))) lostCount++;
@@ -346,7 +378,7 @@ async function underLoad(rounds, action = 'power') {
             probeError = error;
           }
         }
-        return { receipt, step: String(it.lastTurn), acknowledgedCount: told.length, recovered, lostCount, recoveryError, probeError };
+        return { receipt, identity, step: String(it.lastTurn), acknowledgedCount: told.length, recovered, lostCount, recoveryError, probeError };
       }
       await it.start();
       // Full acknowledged witness check across every journey before any resend (not a trailing subset).
@@ -362,6 +394,8 @@ async function underLoad(rounds, action = 'power') {
     for (const one of journeys) while (one.next !== 'book') assert.equal((await one.send()).status, 200);
     await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     await assertShiftMatchesApp(apiCaller(it.base), admin.token, it.db);
+    await it.stop(); await it.start();
+    await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     return { cuts, unseen, writes: journeys.reduce((n, one) => n + one.acknowledged.length, 0) };
   } finally { await it.close({ afterCut: cutDone }); }
 }
@@ -375,25 +409,30 @@ async function load() {
 }
 
 /** The shutdown must refuse every folder that is not this run's own disposable disk (backing file + inode + token). `--check` only asks. */
-function guard() {
+async function guard() {
   const it = disk(), other = join(work, 'other.img');
+  let removedSeal = false;
   writeFileSync(other, '');
   try {
     it.mount(); mkdirSync(join(it.root, 'inside'));
-    const answer = (...args) => spawnSync(tool, ['--check', ...args], { stdio: 'ignore' }).status;
+    const env = { ...process.env, ...cutEnvironment(work, it.mountRecord), WIND_CUT_BACKING: '', WIND_CUT_TOKEN: '' };
+    const answer = (...args) => spawnSync(tool, ['--check', ...args], {
+      timeout: 10_000, killSignal: 'SIGKILL', stdio: 'ignore', env,
+    }).status;
     assert.equal(answer(it.root, it.backing, it.token), 0, 'the disposable disk itself is allowed');
     assert.equal(answer(it.root, it.backing, '0'.repeat(64)), 3, 'a wrong run token must be refused');
     assert.equal(answer(it.root, other, it.token), 3, 'a wrong backing file must be refused');
     assert.equal(answer(it.root), 3, 'missing backing file and token must be refused');
     for (const path of ['/', tmpdir(), work, join(it.root, 'inside'), '/dev/shm', join(work, 'missing')]) assert.equal(answer(path, it.backing, it.token), 3, `${path} must be refused`);
     unlinkSync(join(it.root, '.wind-drill-token'));
+    removedSeal = true;
     assert.equal(answer(it.root, it.backing, it.token), 3, 'a disk without this run token file must be refused');
     it.unmount({ afterCut: true });
     assert.equal(answer(it.root, it.backing, it.token), 3, 'an unmounted folder must be refused');
     console.log('PASS guard: the ext4 shutdown is refused unless the opened descriptor matches this run\'s loop backing file, inode and token');
   } finally {
     rmSync(other, { force: true });
-    rmSync(it.file, { force: true });
+    await it.close({ afterCut: removedSeal });
   }
 }
 
@@ -402,6 +441,7 @@ async function control() {
   const result = await underLoad(1, 'nosync');
   const verdict = classifyNegativeControl({
     cutReceipt: result.receipt,
+    ...result.identity,
     runId: owner.runId,
     step: result.step,
     acknowledgedCount: result.acknowledgedCount,
@@ -422,18 +462,17 @@ try {
   const source = fileURLToPath(new URL('./support/storage-cut.c', import.meta.url));
   sh('cc', '-O1', '-shared', '-fPIC', '-o', library, source);
   sh('cc', '-O1', '-DCUT_TOOL', '-o', tool, source);
-  guard();
+  await owner.trackWork(guard);
   const runPart = { refuse, full, kill: () => sweep('kill'), power: () => sweep('power'), load, control };
-  for (const part of parts) if (!only || only === part) await runPart[part]();
+  for (const part of parts) if (!only || only === part) await owner.trackWork(runPart[part]);
 } catch (error) {
   runError = error;
   throw error;
 } finally {
-  removeSignals();
   try {
     await owner.teardown();
   } catch (teardownError) {
     if (!runError) throw teardownError;
     console.error(teardownError.message);
-  }
+  } finally { removeSignals(); }
 }

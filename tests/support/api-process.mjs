@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 if (import.meta.main) {
   if (!process.send || process.env.NODE_ENV !== 'test') throw new Error('Test API requires its parent harness');
+  if (process.env.WIND_POSTGRES_TEST_GUARD) {
+    const { registerPostgresTestGuard } = await import('../../server/db/runtime.ts');
+    const { ownedSchemaHook } = await import('./drill-owner.mjs');
+    const connectionString = process.env.WIND_DATABASE_URL, schema = process.env.WIND_POSTGRES_TEST_SCHEMA;
+    const identity = JSON.parse(process.env.WIND_POSTGRES_TEST_GUARD);
+    registerPostgresTestGuard({ connectionString, schema, onConnect: ownedSchemaHook(connectionString, { ...identity, schema }) });
+  }
   const { server, shutdown } = await import('../../server/main.ts');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   process.send({ type: 'ready', port: server.address().port });
@@ -20,7 +27,7 @@ export async function startApiProcess(storage) {
   if (!storage?.DB_PATH) throw new Error('Test API requires an explicit isolated database path');
   const env = { ...process.env };
   // Inherited credentials must never redirect a local test to a real database.
-  for (const key of ['DATABASE_URL', 'WIND_DATABASE_URL', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'WIND_DISPATCH_TEST_ONLY', 'WIND_BACKUP_MAX_AGE_HOURS']) delete env[key]; // a suite passes its own
+  for (const key of ['DATABASE_URL', 'WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_GUARD', 'PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'WIND_DISPATCH_TEST_ONLY', 'WIND_BACKUP_MAX_AGE_HOURS']) delete env[key]; // a suite passes its own
   // A phone fixture must explicitly supply its isolated provider settings, never inherit live SMS access.
   for (const key of Object.keys(env)) if (/^WIND_(?:PHONE|OOREDOO|OTP)/.test(key)) delete env[key];
   Object.assign(env, storage, { NODE_ENV: 'test', WIND_ENABLED_SERVICES: 'parcel,ride,freight', WIND_IDENTITY_MODE: 'operator-verified' });

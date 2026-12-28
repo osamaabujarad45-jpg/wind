@@ -8,6 +8,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { Persistence } from '../../server/db/persistence.ts';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const payloadHash = value => sha(JSON.stringify(canonical(value)));
+function requestHash({ step, body }, order) {
+  const payload = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'requestId'));
+  if (step === 'book') return payloadHash(payload);
+  if (['arrive', 'pickup', 'deliver'].includes(step)) return payloadHash({ ...payload, id: Number(order.id) });
+}
 export const expectedParcelPrice = 20;
 export const expectedParcelCommission = 3;
 export const expectedParcelCollectedCents = expectedParcelPrice * 100;
@@ -36,7 +44,7 @@ export async function seedPeople(database, count) {
 }
 
 /** `base()` is the API's current address, so a journey carries on after a restart; `from` is another journey's copy(). */
-export function journey({ base, admin, customer, captain, from }) {
+export function journey({ base, admin, customer, captain, from, fetchImpl = fetch, beforeSend }) {
   let { acknowledged, step, order, entry, pending } = structuredClone(from ?? { acknowledged: [], step: 0 });
   const advance = (expectedStatus, extra = {}) => ({ path: `/orders/${order.id}/advance`, token: captain.token, body: { requestId: randomUUID(), expectedStatus, ...extra } });
   const build = {
@@ -51,10 +59,11 @@ export function journey({ base, admin, customer, captain, from }) {
   };
   /** Sends the pending write, the very same one after a failure, and answers { status, value } or { status: 0 } without a reply. */
   async function send() {
+    beforeSend?.();
     pending ??= { step: steps[step], ...build[steps[step]]() };
     let status = 0, value;
     try {
-      const response = await fetch(base() + pending.path, { method: 'POST', signal: AbortSignal.timeout(15_000),
+      const response = await fetchImpl(base() + pending.path, { method: 'POST', signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pending.token}` }, body: JSON.stringify(pending.body) });
       const body = await response.text(); // the status alone is no acknowledgement: the reply can still be cut
       status = response.status; value = JSON.parse(body);
@@ -90,6 +99,9 @@ export function journey({ base, admin, customer, captain, from }) {
         expectedNote: sent === 'remit' ? pending.body.note : undefined,
         expectedFromStatus: pending.body.expectedStatus,
         responseStatus: value?.status,
+        requestPayloadHash: requestHash(pending, order),
+        responsePayloadHash: payloadHash(value ?? null),
+        responseError: null,
       });
       pending = undefined;
       step = (step + 1) % steps.length;
@@ -104,6 +116,7 @@ export function journey({ base, admin, customer, captain, from }) {
     get pending() {
       return pending && {
         ...pending,
+        requestPayloadHash: requestHash(pending, order),
         orderId: order?.id == null ? undefined : Number(order.id),
         entryId: entry?.id == null ? undefined : Number(entry.id),
         customerId: customer.id,
@@ -126,12 +139,13 @@ export async function saved(database, write) {
   const isPending = write.body !== undefined;
   if (write.step === 'book') {
     const command = await database.one(
-      'SELECT c.order_id, o.customer_id, o.price, o.commission FROM order_commands c JOIN orders o ON o.id = c.order_id AND o.customer_id = c.user_id WHERE c.user_id = ? AND c.request_id = ?',
+      'SELECT c.order_id, c.payload_hash, o.customer_id, o.price, o.commission FROM order_commands c JOIN orders o ON o.id = c.order_id AND o.customer_id = c.user_id WHERE c.user_id = ? AND c.request_id = ?',
       write.customerId, requestId,
     );
     if (!command) return false;
     if (!isPending && Number(command.order_id) !== write.orderId) return false;
     return Number(command.customer_id) === write.customerId
+      && Boolean(write.requestPayloadHash) && command.payload_hash === write.requestPayloadHash
       && Number(command.price) === (write.expectedPrice ?? expectedParcelPrice);
   }
   if (write.step === 'remit') {
@@ -168,10 +182,11 @@ export async function saved(database, write) {
     || Number(order.commission) !== (write.expectedCommission ?? expectedParcelCommission)) return false;
   if (!reached[write.step].includes(order.status)) return false;
   if (write.step === 'accept') return true;
-  if (!await database.one(
-    'SELECT 1 AS yes FROM order_actions WHERE order_id = ? AND user_id = ? AND request_id = ? AND http_status = 200',
+  const action = await database.one(
+    'SELECT payload_hash, error FROM order_actions WHERE order_id = ? AND user_id = ? AND request_id = ? AND http_status = 200',
     write.orderId, write.captainId, requestId,
-  )) return false;
+  );
+  if (!action || action.error !== null || !write.requestPayloadHash || action.payload_hash !== write.requestPayloadHash) return false;
   if (write.step !== 'deliver') return true;
   const expectedCollected = write.expectedCollectedCents ?? expectedParcelCollectedCents;
   return Number(order.collected_cents) === expectedCollected && order.completed_at != null;
