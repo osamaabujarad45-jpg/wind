@@ -98,7 +98,7 @@ import { brotliCompress, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, settingVisible, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, sharedRideAllowed, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, settingVisible, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type OrderPaymentSettlement, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { PAPER_SOON_MS } from '../src/captain-papers.ts';
@@ -3212,7 +3212,7 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   if (!(historicalPickup ? isCity(b.pickupCity) : isServiceCity(b.pickupCity)) || !isServiceCity(b.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(b.option)) ? String(b.option) : fail(400, 'invalid_option');
-  const shared = sharedRide(service, b.shared);
+  const shared = sharedRide(service, b.shared, b.pickupCity, b.dropoffCity);
   const priority = bookingPriority(service, b.priority, fail, b.scheduledFor ?? null);
   const pickupPoint = bookedPoint(b.pickupPoint, b.pickupCity), dropoffPoint = bookedPoint(b.dropoffPoint, b.dropoffCity);
   const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
@@ -3239,9 +3239,9 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   return { price, km, minutes, delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
 }
 /** RIDE-13: only a ride may be shared, and only while rides run; anything else asking for it is refused, as before. */
-function sharedRide(service: Service, value: unknown) {
+function sharedRide(service: Service, value: unknown, from: CityId, to: CityId) {
   if (value == null || value === false) return false;
-  if (value !== true || service !== 'ride' || !enabledServices.includes('ride')) fail(409, 'pooling_unavailable');
+  if (value !== true || service !== 'ride' || !enabledServices.includes('ride') || !sharedRideAllowed(from, to)) fail(409, 'pooling_unavailable');
   return true;
 }
 /** G-U-04: a ride booked for someone else names the rider's phone as its pickup contact, and only with the booker's word
@@ -3528,7 +3528,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (currentFeasibility.verdict.feasibility === 'infeasible') fail(409, 'route_prohibited');
     const service = quoted.service as Service;
     if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
-    if (Number(quoted.shared) === 1) sharedRide(service, true);
+    if (Number(quoted.shared) === 1) sharedRide(service, true, quoted.pickup_city, quoted.dropoff_city);
     const pieceCount = parcelPieceCount(service, body.pieceCount);
     const priority = bookingPriority(quoted.service, body.priority, fail, quoted.scheduled_for ?? null);
     if (priority !== (quoted.priority ?? 'standard')) fail(409, 'itinerary_changed');
@@ -3608,7 +3608,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   // Smart in-app bookings (including parcels, 7 Dec 2026) enable 80–125% captain offers; Souq partner and legacy fixed bookings keep recommended = undefined.
   const recommended = smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
-  sharedRide(service, body.shared);
+  sharedRide(service, body.shared, body.pickupCity, body.dropoffCity);
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(body.option)) ? String(body.option) : fail(400, 'invalid_option');
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
