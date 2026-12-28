@@ -367,7 +367,7 @@ try {
       if (ex.id === 'customer-session' && persistence.backend === 'postgres') delete ex.response.capabilities.declaredScope;
       // Assert the selected backend and the real PG migration version before comparing the frozen SQLite contract.
       if (persistence.backend === 'postgres' && ex.id === 'boundary:GET:/api/ready' && ex.response && typeof ex.response === 'object') {
-        assert.equal(ex.response.schema, 68, 'readiness reports the shared trips migration');
+        assert.equal(ex.response.schema, 70, 'readiness reports the shared trips migration');
         assert.equal(ex.response.backend, 'postgres', 'readiness exposes the selected persistence backend');
         ex.response.schema = 3;
         delete ex.response.backend;
@@ -473,6 +473,14 @@ try {
     const destBooked = await call('/orders', { token: customer.token, body: { ...priced, requestId: randomUUID() } });
     assert.equal(destBooked.canChangeDestination, false, 'searching orders cannot change destination yet');
     const destAssigned = await call(`/jobs/${destBooked.id}/accept`, { token: spare.token, body: {} });
+    const messages = `/orders/${destAssigned.id}/messages`;
+    const previous = await call(messages, { token: customer.token, expect: 409,
+      body: { body: 'Earlier directions', expectedAssignment: `${driver.user.id}:${destAssigned.assignedAt}` } });
+    assert.equal(previous.error, 'chat_closed');
+    const directions = { body: 'Current directions', requestId: randomUUID(), expectedAssignment: `${spare.user.id}:${destAssigned.assignedAt}` };
+    await call(messages, { token: customer.token, body: directions });
+    await call(messages, { token: customer.token, body: directions });
+    assert.deepEqual((await call(messages, { token: spare.token })).map(m => m.body), ['Current directions']);
     assert.equal((await call(`/orders/${destAssigned.id}`, { token: customer.token })).canChangeDestination, true,
       'PostgreSQL customer view exposes canChangeDestination when destination_changes exists');
     assert.equal('canChangeDestination' in destAssigned, false, 'driver view never receives customer-only canChangeDestination');

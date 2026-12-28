@@ -112,7 +112,7 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     react: 'export const useSyncExternalStore = (_sub, get) => get();',
     './storage': `export const storage = {
       get: async key => globalThis.__pilotCartStore.get(key) ?? null,
-      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else globalThis.__pilotCartStore.set(key, value); },
+      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else await globalThis.__pilotCartStore.set(key, value); },
     };`,
   };
   globalThis.__pilotCartStore = store;
@@ -227,6 +227,65 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
     cartMod.setShopCartUser(null);
     releaseRead?.();
     assert.equal(await pendingStored, null, 'storedCart returns current scope (null) after mid-read sign-out');
+
+    // CL-06: storedCart() must not revert a concurrent setQuantity/setPolicy edit made during await storage.get(...).
+    let releaseStaleStored;
+    const staleCartJson = JSON.stringify(legacyCart);
+    const liveStore = new Map([[cartMod.shopCartKey(606), staleCartJson]]);
+    let delayNextGet = false;
+    globalThis.__pilotCartStore = {
+      get: key => {
+        if (key === cartMod.shopCartKey(606) && delayNextGet) {
+          delayNextGet = false;
+          return new Promise(r => { releaseStaleStored = () => r(staleCartJson); });
+        }
+        return liveStore.get(key) ?? null;
+      },
+      set: (key, value) => { if (value === null) liveStore.delete(key); else liveStore.set(key, value); },
+      delete: key => liveStore.delete(key),
+      has: key => liveStore.has(key),
+    };
+    cartMod.setShopCartUser(606);
+    await cartMod.currentCart(606);
+    delayNextGet = true;
+    const readingStored = cartMod.storedCart(false, 606);
+    await new Promise(r => setImmediate(r));
+    cartMod.setPolicy(11, 'remove');
+    cartMod.setQuantity(shopA, item1, 3000);
+    releaseStaleStored?.();
+    const afterStored = await readingStored;
+    assert.ok(releaseStaleStored, 'storedCart waited on storage.get');
+    assert.equal(afterStored?.lines[0].qtyMilli, 3000, 'storedCart returns live mutated quantity');
+    assert.equal(afterStored?.lines[0].policy, 'remove', 'storedCart returns live mutated policy');
+    assert.equal(cartMod.useCart(606)?.lines[0].qtyMilli, 3000, 'in-memory cart quantity is not reverted');
+    assert.equal(cartMod.useCart(606)?.lines[0].policy, 'remove', 'in-memory cart policy is not reverted');
+
+    // CL-06: an edit queued while storedCart() waits for an earlier write is not replaced by that earlier basket.
+    const drainStore = new Map();
+    let releaseWrite, slowWrite = true;
+    globalThis.__pilotCartStore = {
+      get: key => drainStore.get(key) ?? null,
+      set: (key, value) => {
+        const put = () => { if (value === null) drainStore.delete(key); else drainStore.set(key, value); };
+        if (!slowWrite) return put();
+        slowWrite = false;
+        return new Promise(r => { releaseWrite = () => { put(); r(); }; });
+      },
+      delete: key => drainStore.delete(key),
+      has: key => drainStore.has(key),
+    };
+    cartMod.setShopCartUser(707);
+    await cartMod.currentCart(707);
+    cartMod.setQuantity(shopA, item1, 1000);
+    await new Promise(r => setImmediate(r));
+    assert.ok(releaseWrite, 'the first write is still in flight');
+    const draining = cartMod.storedCart(false, 707);
+    await new Promise(r => setImmediate(r));
+    cartMod.setQuantity(shopA, item1, 4000);
+    releaseWrite();
+    assert.equal((await draining)?.lines[0].qtyMilli, 4000, 'storedCart waits for the edit queued behind the first write');
+    assert.equal(cartMod.useCart(707)?.lines[0].qtyMilli, 4000, 'the newer edit stays in memory');
+    assert.equal(JSON.parse(drainStore.get(cartMod.shopCartKey(707))).lines[0].qtyMilli, 4000, 'and on disk');
   } finally {
     hooks.deregister();
     delete globalThis.__pilotCartStore;
@@ -259,7 +318,7 @@ test('assignable-drivers checks orderPaused once and avoids double modeRefusal p
       one: async sql => sql.includes('FROM orders') ? { id: 42, service: 'shop', price: 20, status: 'searching', driver_id: null, scheduled_for: null, shared: 0, option: null } : null,
       all: async () => drivers,
       run: async () => ({ changes: 1 }),
-      db: { backend: 'sqlite', exec: async () => {} },
+      db: { backend: 'sqlite', exec: async () => {}, one: async () => ({ role: 'admin', status: 'active', staff_role: null }) },
       fail: (s, m) => { throw Object.assign(new Error(m), { status: s }); },
       need: () => {},
       text: v => String(v ?? ''),

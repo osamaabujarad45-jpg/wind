@@ -76,7 +76,8 @@ export default function MerchantCatalogue() {
         { key: 'out', label: `${c.merchantNotInStock} ${outOfStockCount}` },
       ]} />
     </View>}
-    {noMatches && <Empty icon="search-outline" title={c.merchantNoMatchingItems} />}
+    {noMatches && <Empty icon="search-outline" title={c.merchantNoMatchingItems}
+      action={<Button title={c.seeAll} variant="soft" onPress={() => { setQuery(''); setStockFilter('all'); }} />} />}
     {sections.map(section => <View key={section} style={{ marginBottom: space[5] }}>
       <Section title={isolate(section)} />
       <Plate>{filtered.filter(i => i.section === section).map(i => {

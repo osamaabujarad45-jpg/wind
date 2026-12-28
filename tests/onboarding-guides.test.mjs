@@ -67,7 +67,7 @@ function tour({ language = 'en', me = null, publicEnabledServices = null, theme 
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './install-link': { InstallLink: 'InstallLink' }, './art-scene': { ArtScene: 'ArtScene' },
-    './model': { aloud },
+    './model': { aloud }, './use-text-scale': { useTextScale: () => dims.fontScale },
     './session': { useSession: () => ({ me, publicEnabledServices, language, setLanguage: next => switched.push(next) }) },
     './ui': { ...ui, fill, haptic: { tap: () => taps.push(1) }, useCopy: () => ({ c: copy[language], language, rtl: language === 'ar' }) },
     './theme-context': themeContextMock(theme),

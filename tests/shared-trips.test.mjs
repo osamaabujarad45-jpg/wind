@@ -190,6 +190,10 @@ try {
     await confirm(trip, captain); // 39 shekels at 15%: 5.85
     const other = await ride(riders[1]);
     await set('commission', 0.5);
+    // A car at its cash cap is not shown nearby; the open seat's ₪6.50 counts there too.
+    const { sawDriver } = await import('../server/domain/nearby.ts'), town = { latitude: 32.3104, longitude: 35.0286 };
+    const near = async cap => { await set('driverCashCap', cap); sawDriver(captain.id, town, 'car', Date.now()); return (await call(`/drivers/nearby?near=${town.latitude},${town.longitude}&service=ride`, riders[2])).count; };
+    assert.deepEqual([await near(13), await near(12)], [1, 0]);
     const total = 5.85 + 6.5 + other.recommendedPrice * 0.5; // the open seat at 50%, and the new ride
     await set('driverCashCap', Math.floor(total));
     await call(`/jobs/${other.id}/accept`, captain, {}, refused('cash_cap_exceeded'));
@@ -282,14 +286,16 @@ try {
     assert.equal(await shows(), 0, 'an offer the captain could no longer keep is not shown');
     await call(`/jobs/${order.id}/accept`, c1, {}, refused('vehicle_busy'));
     await call(`/admin/orders/${order.id}/assign`, owner, { driverId: c1.id, reason: 'synthetic check' }, refused('vehicle_busy'));
-    // It may share the car, or be over in time.
-    const pooled = await ride(riders[3], { dropoffCity: 'hebron', option: '2' });
-    await call(`/jobs/${pooled.id}/accept`, c1, {});
-    await db.run("UPDATE orders SET status = 'cancelled' WHERE id = ?", pooled.id);
+    // It may be over in time, or share the car.
     const short = await ride(riders[4], { shared: false });
     await call(`/jobs/${short.id}/accept`, c1, {});
     assert.equal(await freeSeats(trip), 2, 'a job that ends in time takes no seat');
     await db.run("UPDATE orders SET status = 'cancelled' WHERE id = ?", short.id);
+    await at(trip.departFrom - 65 * minute); // now the same road runs into the last hour
+    const alone = await ride(riders[4], { shared: false }), pooled = await ride(riders[3], { option: '2' });
+    await call(`/jobs/${alone.id}/accept`, c1, {}, refused('vehicle_busy'));
+    await call(`/jobs/${pooled.id}/accept`, c1, {});
+    await db.run("UPDATE orders SET status = 'cancelled' WHERE id IN (?,?)", pooled.id, alone.id);
     // The other way round: the long job came first, so the trip has no seat to sell.
     const later = await publish(c2, { departFrom: base + 2 * hour, departTo: base + 2 * hour });
     await call(`/jobs/${order.id}/accept`, c2, {});
@@ -653,6 +659,7 @@ try {
     await at(trip.departFrom - 25 * minute); await main.alertReleasedJobs();
     await call(`/jobs/${seat.id}/offer`, c2, { price: agreed });
     const mine = await call(`/orders/${seat.id}`, riders[0]);
+    assert.equal(Number(order.assignment_epoch), 0, 'a trip nobody confirmed is no assignment, so the new captain is the first and old apps can write to them');
     assert.deepEqual([mine.trip.state, mine.trip.current, mine.trip.seatPriceAgorot], ['withdrawn', false, 1300]);
     await call(`/orders/${seat.id}/offers/${c2.id}/accept`, riders[0], { expectedPrice: agreed, expectedRevision: mine.offers[0].revision });
     await call(`/orders/${seat.id}/seats`, c2, { seats: 1, expectedSeats: 2 }, refused('trip_closed')); // the old seat price prices nothing now
@@ -662,6 +669,16 @@ try {
     assert.equal(done.price, agreed);
     assert.equal(await owed() - before, Math.round(agreed * 15), 'commission on the new fare');
     assert.equal(Number((await db.one('SELECT seat_price_agorot AS n FROM trip_bookings WHERE order_id = ?', seat.id)).n), 1300);
+  });
+  await check('A58', 'support gives a trip back', async () => {
+    const trip = await publish(c1), seat = await book(trip, riders[0], 1), path = `/trips/${trip.id}/withdraw`;
+    if (postgres) { // staff duties exist there only
+      const staff = await person('admin'), duty = role => db.run('UPDATE users SET staff_role = ? WHERE id = ?', role, staff.id);
+      await duty('finance'); await call(path, staff, { reason: 'other' }, refused('forbidden', 403));
+      assert.equal((await row(seat.id)).status, 'requested');
+      await duty('support'); await call(path, staff, { reason: 'other' });
+    } else await call(path, owner, { reason: 'other' });
+    assert.equal((await row(seat.id)).status, 'searching');
   });
   await check('A43', 'a delay', async () => {
     const trip = await publish(c1), seat = await book(trip, riders[0], 1);

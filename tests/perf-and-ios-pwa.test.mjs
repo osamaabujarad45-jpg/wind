@@ -62,6 +62,7 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     body, ok, type, status,
     headers: { get: name => name.toLowerCase() === 'content-type' ? contentType : null },
     clone() { return makeResponse(body, contentType, ok, type, status); },
+    async text() { return body; },
   });
   const cachesApi = {
     async keys() { return [...store.keys()]; },
@@ -82,11 +83,13 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     addEventListener(name, fn) { listeners.set(name, fn); },
   };
   let nextResponse = makeResponse('console.log(1)');
+  let fetchHandler = async req => { fetchCalls.push(req.url); return nextResponse; };
   runInNewContext(swSource, {
     self,
     URL,
+    Request: class Request { constructor(url) { this.url = String(url); } },
     caches: cachesApi,
-    fetch: async req => { fetchCalls.push(req.url); return nextResponse; },
+    fetch: async req => fetchHandler(req),
   });
 
   // 1. Activate cleans up old caches without taking over a loading document.
@@ -149,6 +152,31 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
     assert.equal(store.get('wind-static-v3').has(url), false, `${label} response must never be stored in cache`);
   }
+
+  // 5. Install pre-caches immutable scripts even when <script> has extra attributes or single quotes.
+  const deferredEntry = 'https://wind.example/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js';
+  const singleQuotedChunk = 'https://wind.example/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js';
+  const nonImmutable = 'https://wind.example/_expo/static/js/web/not-hashed.js';
+  const crossOrigin = 'https://evil.example/_expo/static/js/web/index-fedcba9876543210fedcba9876543210.js';
+  fetchHandler = async req => {
+    fetchCalls.push(req.url);
+    if (req.url === 'https://wind.example/' || req.url === 'https://wind.example/welcome') {
+      return makeResponse([
+        '<script defer src="/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js"></script>',
+        '<script src=\'/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js\' async></script>',
+        '<script defer src="/_expo/static/js/web/not-hashed.js"></script>',
+        `<script defer src="${crossOrigin}"></script>`,
+      ].join(''), 'text/html; charset=utf-8');
+    }
+    return makeResponse(`script:${req.url}`, 'application/javascript');
+  };
+  let installPromise;
+  listeners.get('install')({ waitUntil: p => { installPromise = p; } });
+  await installPromise;
+  assert.equal(store.get('wind-static-v3').has(deferredEntry), true, 'deferred index script is pre-cached');
+  assert.equal(store.get('wind-static-v3').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
+  assert.equal(store.get('wind-static-v3').has(nonImmutable), false, 'non-immutable script is skipped');
+  assert.equal(store.get('wind-static-v3').has(crossOrigin), false, 'cross-origin script is skipped');
 });
 
 test('sqlite-schema.ts adds composite customer/driver order indexes with user_version=3 and EXPLAIN QUERY PLAN uses them', () => {

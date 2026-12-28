@@ -35,9 +35,11 @@ try {
 
   // A captain whose phone takes no notices is left out: they would hold the places of the captains a notice can reach.
   await persistence.run('DELETE FROM push_outbox WHERE kind = ?', 'location_silent');
-  await persistence.run('UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?', customer.id, driver.id);
+  // A subscription bound to a session follows its owner, so it leaves the session while another person holds it.
+  const { auth_session_hash: session } = await persistence.one('SELECT auth_session_hash FROM push_subscriptions WHERE user_id = ?', driver.id);
+  await persistence.run('UPDATE push_subscriptions SET user_id = ?, auth_session_hash = NULL WHERE user_id = ?', customer.id, driver.id);
   assert.equal(await later(LOCATION_SILENT_MS + 5_000), 0);
-  await persistence.run('UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?', driver.id, customer.id);
+  await persistence.run('UPDATE push_subscriptions SET user_id = ?, auth_session_hash = ? WHERE user_id = ?', driver.id, session, customer.id);
 
   // Not after an hour, not for a job booked for later, not once the jobs are over.
   await persistence.run("DELETE FROM push_outbox WHERE kind = 'location_silent'");

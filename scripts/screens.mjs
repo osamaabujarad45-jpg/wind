@@ -1489,6 +1489,24 @@ if (!audit && (!only || only.includes('personal-home-narrow'))) {
     // scheduled parcel and the other orders wait behind "Other current orders", which opens Orders.
     const moreLink = page.getByRole('link', { name: t.personalMoreActive.split(' (')[0] });
     await moreLink.waitFor({ state: 'visible' });
+    // The live order is one whole line of at least 48 px between the grip and the service tabs, never a cut card.
+    const wholeStrip = async scale => {
+      const strips = page.getByRole('button', { name: /^[\u2066-\u2069]*W-/ });
+      if (scale > 1 && !await strips.count()) return; // enlarged services can leave less than one line; the grip opens the list
+      const strip = await strips.first().evaluate(node => {
+        const { top, bottom, height } = node.getBoundingClientRect();
+        const text = [...node.querySelectorAll('*')].filter(el => [...el.childNodes].some(child => child.nodeType === 3 && child.textContent.trim()))
+          .map(el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, needed: el.scrollHeight, given: el.clientHeight }; });
+        return { top, bottom, height, text };
+      });
+      const grip = await page.getByRole('button', { name: t.sheetExpand, exact: true }).boundingBox();
+      const tabs = await page.getByRole('radiogroup', { name: t.personalServices, exact: true }).boundingBox();
+      assert.ok(grip && tabs && strip.height >= 48 && strip.top >= grip.y + grip.height - 1 && strip.bottom <= tabs.y + 1 && strip.text.length
+        && strip.text.every(line => line.top >= strip.top - 1 && line.bottom <= strip.bottom + 1 && line.needed <= line.given + 1),
+      `${language}: the live order fits whole on a short Home at ${scale * 100}%: ${JSON.stringify({ strip, grip, tabs })}`);
+    };
+    await page.screenshot({ path: join(narrowDir, `home-short-${language}.png`) });
+    await wholeStrip(1);
     assert.equal(await page.getByText(scheduledLabel).count(), 0, 'one strip fits this height; the scheduled parcel is not a second card');
     await page.getByRole('button', { name: t.sheetExpand, exact: true }).click();
     await page.getByRole('button', { name: t.sheetCollapse, exact: true }).click();
@@ -1507,6 +1525,7 @@ if (!audit && (!only || only.includes('personal-home-narrow'))) {
     await page.waitForFunction(() => !document.fonts || document.fonts.status === 'loaded');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await page.screenshot({ path: join(narrowDir, `home-shop-${language}-200.png`) });
+    await wholeStrip(2);
     // The radio boxes can be disjoint even when their enlarged glyphs and labels spill into a neighbour.
     const services = page.getByRole('radiogroup', { name: t.personalServices, exact: true }).getByRole('radio');
     assert.equal(await services.count(), 3);
@@ -1569,9 +1588,9 @@ if (!audit && (!only || only.includes('booking-narrow'))) {
   const waiting = await smartOrder(narrowRider, { service: 'ride', option: '1', pickupCity: 'bireh', dropoffCity: 'tulkarm',
     pickupNote: 'مكتبة الجامعة', dropoffNote: 'مدخل السوق' });
   const views = [
-    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.pickupNote },
-    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.pickupNote_ride },
-    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.pickupNote },
+    { id: 'book-parcel', path: `/book?service=parcel&${route}`, ready: t => t.need_pickup },
+    { id: 'book-ride', path: `/book?service=ride&${route}`, ready: t => t.need_pickup_ride },
+    { id: 'book-freight', path: `/book?service=freight&${route}`, ready: t => t.need_pickup },
     { id: 'order-searching', path: `/order/${waiting.id}`, who: narrowRider, ready: t => t.cancelOrder },
     { id: 'book-parcel-form', path: `/book?service=parcel&${route}`, service: 'parcel', ready: t => t.scheduleRequest },
     { id: 'book-ride-form', path: `/book?service=ride&${route}`, service: 'ride', ready: t => t.scheduleRequest },

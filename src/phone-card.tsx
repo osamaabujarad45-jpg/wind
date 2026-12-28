@@ -264,7 +264,7 @@ export function PhoneCard({ layout }: { layout: ContactLayout }) {
       <Txt variant="caption" style={{ marginBottom: 10 }}>{c.phone_change_body}</Txt>
       <Field label={c.phone_new_number} value={form.phone} onChangeText={phone => setForm({ ...form, phone })} keyboardType="phone-pad" autoComplete="tel"
         placeholder={c.phoneHint} maxLength={20} disabled={busy} />
-      <Field label={c.phone_current_password} value={form.password} onChangeText={password => setForm({ ...form, password })} secureTextEntry
+      <Field label={c.phone_current_password} value={form.password} onChangeText={password => setForm({ ...form, password })} secureTextEntry revealable
         autoComplete="password" maxLength={100} disabled={busy} />
       {inlineAction}
       <Button title={c.cancel} variant="ghost" onPress={closeChange} disabled={busy} />

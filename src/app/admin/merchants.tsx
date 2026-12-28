@@ -8,7 +8,7 @@ import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, use
 import { api, errorCode, useApi } from '../../api';
 import { newRequestId } from '../../booking';
 import { useOnce } from '../../use-once';
-import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, type Merchant, type Order } from '../../model';
+import { city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, tariffNumber, type Merchant, type Order } from '../../model';
 import { Button, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
 
@@ -81,12 +81,16 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
     finally { setBusy(''); }
   });
   const terms = () => {
-    const values = { minOrderAgorot: minorFromText(min), deliveryFeeAgorot: minorFromText(fee), serviceFeeAgorot: minorFromText(service), commissionBps: Math.round(Number(commission) * 100) };
+    const values = { minOrderAgorot: minorFromText(min), deliveryFeeAgorot: minorFromText(fee), serviceFeeAgorot: minorFromText(service), commissionBps: Math.round(tariffNumber(commission) * 100) };
     const expiresAt = licenceExpiryFromText(expiry);
     // An empty commission field must block, not read as Number('') === 0 and approve the shop at 0% commission unseen.
     return commission.trim() !== '' && Object.values(values).every(v => Number.isSafeInteger(v) && v >= 0) && expiresAt > today ? { ...values, licenceExpiresAt: expiresAt } : null;
   };
+  const termsNeeded = terms() ? undefined : c.adminShopTermsNeeded;
   const payoutAgorot = minorFromText(payout);
+  // What the payout still lacks; an amount over the payable one already says so under its field.
+  const payoutNeeds = !payout.trim() ? c.amount : !(payoutAgorot >= 1) ? c.err_invalid_amount
+    : payoutAgorot <= m.payableAgorot && reference.trim().length < 2 ? c.adminShopReference : undefined;
   const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' ? 'wait' : 'quiet';
   return <AdminLine>
     <Row gap={12} style={{ flexWrap: 'wrap' }}>
@@ -114,13 +118,13 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         <Field disabled={!!busy} label={c.merchantExpiry} value={expiry} onChangeText={setExpiry} placeholder="2027-12-31" maxLength={10} />
       </AdminFields>
       <AdminActions>
-        {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
+        {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms() || !!busy} reason={termsNeeded}
           onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.adminShopApprove}: ${isolate(m.name)}${qm}`, () => void save('approve', { status: 'active', ...agreed }), c.adminShopApprove, c.cancel, false); }} />}
-        {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
-          onPress={() => void save('save', { ...terms() })} />}
+        {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms() || !!busy} reason={termsNeeded}
+          onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.save} · ${c.adminShopTerms}: ${isolate(m.name)}${qm}`, () => void save('save', agreed), c.save, c.cancel, false); }} />}
         {m.status === 'active' && <Button title={c.adminShopPause} variant="outline" loading={busy === 'pause'} disabled={!!busy} onPress={() => confirm(`${c.adminShopPause}: ${isolate(m.name)}${qm}`, () => void save('pause', { status: 'paused' }), c.adminShopPause, c.cancel)} />}
-        {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms() || !!busy} reason={terms() ? undefined : c.adminShopTermsNeeded}
-          onPress={() => void save('activate', { status: 'active', ...terms() })} />}
+        {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms() || !!busy} hint={termsNeeded /* Save, beside it, shows the same line */}
+          onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.adminShopActivate}: ${isolate(m.name)}${qm}`, () => void save('activate', { status: 'active', ...agreed }), c.adminShopActivate, c.cancel, false); }} />}
       </AdminActions>
       {m.status !== 'pending' && <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
         <Txt variant="title" header>{c.adminShopPayout}</Txt>
@@ -130,7 +134,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
             error={payoutAgorot > m.payableAgorot && payoutAgorot >= 1 ? c.err_insufficient_balance : undefined} />
           <Field disabled={!!busy} label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
         </AdminFields>
-        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || payoutAgorot > m.payableAgorot || reference.trim().length < 2 || !!busy}
+        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || payoutAgorot > m.payableAgorot || reference.trim().length < 2 || !!busy} reason={busy ? undefined : payoutNeeds}
           onPress={() => confirm(`${c.adminShopRecordPayout}: ${money(payoutAgorot / 100)} · ${isolate(m.name)}${qm}`, () => void save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId }), c.adminShopRecordPayout, c.cancel, false)} /></AdminActions>
       </AdminLine>}
     </View>}

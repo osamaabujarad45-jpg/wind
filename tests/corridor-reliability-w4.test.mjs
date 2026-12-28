@@ -34,6 +34,34 @@ assert.equal(delayed.state, 'delayed');
 assert.equal(delayed.delayMinutes, 30);
 assert.equal(delayed.confidence, 'high');
 
+for (const status of ['slow', 'closed']) {
+  const report = { id: 1, name: 'A', cities: ['ramallah', 'nablus'], reportedAt: now, status, agreeing: 1 };
+  const other = { ...report, id: 2, name: 'B', status: 'open', agreeing: 9 };
+  const mixed = buildCorridorBoard([report, other])[0];
+  assert.equal(mixed.state, status);
+  assert.equal(mixed.confidence, 'medium', 'a popular open checkpoint cannot strengthen a disruption');
+  if (status === 'closed') assert.equal(buildCorridorBoard([report, { ...other, status: 'slow' }])[0].confidence, 'medium');
+}
+
+{
+  let handler;
+  const pending = [];
+  const board = registerCorridorBoardRoutes((_, __, fn) => { handler = fn; }, {
+    readRoads: () => new Promise(resolve => pending.push(resolve)),
+    clientIp: () => 'local', limit: async () => {}, fail: assert.fail,
+  });
+  const read = () => handler({ query: new URLSearchParams(), req: {} });
+  const before = read(); await Promise.resolve();
+  board.invalidate();
+  const after = read(); await Promise.resolve();
+  assert.equal(pending.length, 2, 'a new generation starts its own read');
+  pending[0]([]); await before;
+  const shared = read(); await Promise.resolve();
+  assert.equal(pending.length, 2, 'the prior completion must not clear the new flight');
+  pending[1]([{ id: 1, name: 'A', cities: ['ramallah', 'nablus'], reportedAt: now, status: 'closed', agreeing: 1 }]);
+  for (const result of await Promise.all([after, shared, read()])) assert.equal(result.corridors[0].state, 'closed');
+}
+
 const bthHeb = board.find(c => c.key === 'bethlehem:hebron');
 assert.equal(bthHeb.state, 'closed');
 assert.equal(bthHeb.delayMinutes, 30);

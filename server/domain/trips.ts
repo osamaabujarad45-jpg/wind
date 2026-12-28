@@ -7,6 +7,7 @@ import type { Persistence, Row } from '../db/persistence.ts';
 import { activeStatuses, commissionOn, freeSeats, isServiceCity, offerRange, optionsFor, quote, seatsFor, sharedRideAllowed,
   type CityId, type DriverStats, type Load, type Point, type Service, type Settings, type User, type Vehicle } from '../../src/model.ts';
 import { readBookingReceipt } from './booking-receipts.ts';
+import { needStaff, staffActor } from './ops.ts';
 import { pairBlocksTableReady } from './pair-blocks.ts';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -459,6 +460,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
     if (user.role !== 'admin') need(user, 'driver');
     if (!withdrawReasons.has(String(body.reason))) fail(400, 'invalid_input');
     return tx(async () => {
+      if (user.role === 'admin') needStaff(await staffActor(db, user, true), fail, 'support', 'dispatcher'); // who may cancel an order; the staff row first
       const trip = user.role === 'admin' ? await lockTrip(rowId(params[0])) : await ownTrip(user, rowId(params[0])), now = Date.now();
       if (trip.state === 'withdrawn') return view(trip, user);
       if (!isLive(trip) || await boarded(Number(trip.id))) fail(409, 'trip_closed');

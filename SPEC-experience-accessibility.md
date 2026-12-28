@@ -39,7 +39,7 @@ states, explicit RTL edges and accessibility labels that add to visible text.
 
 Check contrast, text budget, 320 dp width, 200 percent text, RTL, reduced
 motion, keyboard focus and spoken labels. Open Arabic and English captures and
-verify them visually. Use only the physical SM-A5360 for native acceptance.
+verify them visually. Use only the physical OPPO CPH2127 for native acceptance.
 
 ## Boundaries
 

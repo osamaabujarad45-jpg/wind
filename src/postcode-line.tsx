@@ -186,7 +186,7 @@ export function PostcodeLine({ point, tone = 'default', address, debounceMs = 35
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   wrap: { alignItems: 'center', gap: space[1], minHeight: sizes.touchMin },
-  pill: { paddingHorizontal: space[3], borderRadius: radius.pill, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.line },
+  pill: { paddingHorizontal: space[3], borderRadius: radius.pill, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field },
   textWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
   codeText: { fontVariant: ['tabular-nums'] },
   liveWrap: { flexShrink: 0, justifyContent: 'center' },

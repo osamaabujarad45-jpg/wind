@@ -15,11 +15,11 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const noop = async () => {};
 class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 
-function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {} }) {
-  const slots = [], timers = new Map(), values = new Map(), listeners = new Map(), calls = [];
+function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {}, initialAppState = undefined }) {
+  const slots = [], timers = new Map(), intervals = new Map(), values = new Map(), listeners = new Map(), appStateListeners = new Set(), calls = [];
   if (token) values.set('token', token);
-  let cursor = 0, effects = [], revision = 0, modeRevision, credential = null, actor = null, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
-  let pauseTracking = null, trackingError = null, switchResponse = null, localPushDrops = 0, pausePushDrop = null;
+  let cursor = 0, nextInterval = 1, appState = initialAppState, effects = [], revision = 0, modeRevision, credential = null, actor = null, actorShop = false, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
+  let pauseTracking = null, trackingError = null, switchResponse = null, availabilityResponse = null, localPushDrops = 0, pausePushDrop = null;
   const pushBindings = [], retiredPush = [];
   const storage = {
     exclusive(run) { const next = lockTail.then(run); lockTail = next.catch(() => {}); return next; },
@@ -63,7 +63,13 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
   let clearedHomeDestinations = 0;
   const modules = {
     react: { ...react, __esModule: true, default: react }, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'react-native': { Platform: { OS: platform }, AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': {
+      Platform: { OS: platform },
+      AppState: {
+        get currentState() { return appState; },
+        addEventListener: (_event, fn) => { appStateListeners.add(fn); return { remove: () => appStateListeners.delete(fn) }; },
+      },
+    },
     'expo-localization': { getLocales: () => [{ languageCode: 'en' }] }, 'expo-constants': { __esModule: true, default: { expoConfig: {} } },
     './api': { API_URL: 'http://localhost', ApiError, api: async path => { calls.push({ path, credential });
       const profileRead = path === '/me' || path === '/me?launch=1';
@@ -71,6 +77,7 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
       if (profileRead && meFailure) throw meFailure;
       if (profileRead && accounts[credential]) return accounts[credential];
       if (path === '/session/mode' && switchResponse) return switchResponse();
+      if (path === '/session/captain/availability' && availabilityResponse) return availabilityResponse();
       if (path === '/runtime/configuration') return {};
       if (path === '/markets') return marketsPromise ?? { activeMarket: { id: marketId } };
       if (path === '/payments/methods') return methodsPromise ?? { marketId: 'ps', methods: [{ id: 'cash', status: 'active', available: true }] };
@@ -80,7 +87,7 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
       apiSessionSigningOut: () => false, setApiSessionSigningOut() {},
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; }, serverOffset: () => 0 },
     './api-signals': { subscribeModeChanged: () => () => {} },
-    './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; return next && reconcileRecovery?.(); }, savedOfflineSummary: async () => summary },
+    './offline-recovery': { configureRecoveryActor(next, mode) { const shop = mode === 'shop'; if (actor && (next?.id !== actor.id || next?.role !== actor.role || next?.status !== actor.status || shop !== actorShop)) revision++; actor = next; actorShop = shop; return next && reconcileRecovery?.(); }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },
     './chat-outbox': chatOutbox,
     './shop-cart': {
@@ -117,7 +124,7 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
   };
   const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; }, Date,
     window: { addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) }, document: { documentElement: {} },
-    setInterval: () => 1, clearInterval() {}, setTimeout: (fn, delay) => { const id = {}; timers.set(id, { fn, delay }); return id; }, clearTimeout: id => timers.delete(id) };
+    setInterval: (fn, delay) => { const id = nextInterval++; intervals.set(id, { fn, delay }); return id; }, clearInterval: id => intervals.delete(id), setTimeout: (fn, delay) => { const id = {}; timers.set(id, { fn, delay }); return id; }, clearTimeout: id => timers.delete(id) };
   runInNewContext(source, context);
   return {
     render() { cursor = 0; effects = []; const tree = context.exports.SessionProvider({ children: null }); effects.forEach(fn => fn()); return tree.props.value; },
@@ -132,6 +139,10 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
     pauseTracking(pending) { pauseTracking = pending; },
     failTracking(error) { trackingError = error; },
     onSwitch(fn) { switchResponse = fn; },
+    onAvailability(fn) { availabilityResponse = fn; },
+    setAppState(next) { appState = next; for (const fn of [...appStateListeners]) fn(next); },
+    intervalDelays: () => [...intervals.values()].map(item => item.delay),
+    appStateListenerCount: () => appStateListeners.size,
     pausePresence(pending) { pausePresence = pending; },
     pausePushDrop(pending) { pausePushDrop = pending; },
     pauseRemoval(pending) { pauseRemoval = pending; },
@@ -848,4 +859,127 @@ console.log('Session recovery: failed removal keeps the recovery record, 401 alw
   assert.equal(h.render().recoveryGate, null); assert.equal(h.render().offlineSummary, null);
   assert.equal(h.render().me.accountProfile.mode, 'shop');
   h.close();
+}
+
+// CL-04: concurrent /me read finishing with older revision/online state cannot discard authoritative updateProfile responses.
+{
+  const profile = (mode, revision, captainOnline = false) => ({
+    ...account(1),
+    user: { ...account(1).user, role: mode === 'captain' ? 'driver' : 'customer' },
+    accountProfile: { mode, revision, captainOnline, workInHand: false },
+  });
+  const accounts = { 'saved-token': profile('personal', 1, false) };
+  const h = session({ accounts });
+  h.render(); await settle();
+  const switchGate = gate();
+  h.onSwitch(() => { switchGate.started(); return switchGate.promise; });
+  const switching = h.render().switchMode('captain');
+  await switchGate.entered;
+  // Concurrent /me read completes FIRST with stale revision 1.
+  await h.render().refreshAccount();
+  assert.equal(h.render().me.accountProfile.revision, 1);
+  // Authoritative POST /session/mode reply arrives with revision 2 and MUST apply.
+  switchGate.resolve(profile('captain', 2, false));
+  await switching;
+  assert.equal(h.render().me.accountProfile.mode, 'captain');
+  assert.equal(h.render().me.accountProfile.revision, 2);
+
+  // Same-revision setCaptainOnline(true) racing with stale /me read (captainOnline: false) MUST apply.
+  accounts['saved-token'] = profile('captain', 2, false);
+  const availGate = gate();
+  h.onAvailability(() => { availGate.started(); return availGate.promise; });
+  const goingOnline = h.render().setCaptainOnline(true);
+  await availGate.entered;
+  await h.render().refreshAccount();
+  assert.equal(h.render().me.accountProfile.captainOnline, false);
+  availGate.resolve(profile('captain', 2, true));
+  await goingOnline;
+  assert.equal(h.render().me.accountProfile.captainOnline, true);
+
+  // Overlapping mutations: older setCaptainOnline(true) resolving AFTER newer setCaptainOnline(false) is rejected.
+  const olderGate = gate();
+  let availCall = 0;
+  h.onAvailability(() => {
+    if (++availCall === 1) { olderGate.started(); return olderGate.promise; }
+    return Promise.resolve(profile('captain', 2, false));
+  });
+  const older = h.render().setCaptainOnline(true);
+  await olderGate.entered;
+  await h.render().setCaptainOnline(false);
+  olderGate.resolve(profile('captain', 2, true));
+  await assert.rejects(older, /session_changed/);
+  assert.equal(h.render().me.accountProfile.captainOnline, false);
+
+  // Both replies settle newest-first in one tick: the older one must not pass the guard before the newer one is recorded.
+  const replies = [gate(), gate()];
+  let tickCall = 0;
+  h.onAvailability(() => { const reply = replies[tickCall++]; reply.started(); return reply.promise; });
+  const tickOlder = h.render().setCaptainOnline(false);
+  await replies[0].entered;
+  const tickNewer = h.render().setCaptainOnline(true);
+  await replies[1].entered;
+  replies[1].resolve(profile('captain', 2, true));
+  replies[0].resolve(profile('captain', 2, false));
+  const [olderResult, newerResult] = await Promise.allSettled([tickOlder, tickNewer]);
+  assert.equal(newerResult.status, 'fulfilled');
+  assert.equal(olderResult.status, 'rejected');
+  assert.match(olderResult.reason.message, /session_changed/);
+  assert.equal(h.render().me.accountProfile.captainOnline, true);
+
+  // Stale switchMode reply whose revision is behind an already-applied /me revision is still rejected.
+  const staleSwitchGate = gate();
+  h.onSwitch(() => { staleSwitchGate.started(); return staleSwitchGate.promise; });
+  const staleSwitch = h.render().switchMode('personal');
+  await staleSwitchGate.entered;
+  accounts['saved-token'] = profile('shop', 3, false);
+  await h.render().refreshAccount();
+  staleSwitchGate.resolve(profile('personal', 2, false));
+  await assert.rejects(staleSwitch, /session_changed/);
+  assert.equal(h.render().me.accountProfile.mode, 'shop');
+  assert.equal(h.render().me.accountProfile.revision, 3);
+  h.close();
+}
+
+// CL-05: SessionProvider pauses 60s quiet poll and 6s offline poll while AppState !== 'active' and resumes on 'active'.
+{
+  const h = session({ accounts: { 'saved-token': account(1) }, initialAppState: 'active' });
+  h.render(); await settle(); h.render();
+  assert.ok(h.intervalDelays().includes(60_000), '60s quiet poll runs while active');
+  h.setAppState('background');
+  assert.ok(!h.intervalDelays().includes(60_000), '60s quiet poll pauses while backgrounded');
+  const readsBefore = h.calls.filter(c => c.path === '/me').length;
+  h.setAppState('active');
+  await settle();
+  assert.ok(h.intervalDelays().includes(60_000), '60s quiet poll resumes on active');
+  assert.ok(h.calls.filter(c => c.path === '/me').length > readsBefore, 'returning active triggers fresh /me check');
+  h.close();
+  assert.equal(h.intervalDelays().length, 0, 'unmount clears intervals');
+  assert.equal(h.appStateListenerCount(), 0, 'unmount removes AppState listeners');
+}
+{
+  const h = session({ failure: new ApiError('network'), initialAppState: 'active' });
+  h.render(); await settle(); h.render();
+  assert.equal(h.render().offline, true);
+  assert.ok(h.intervalDelays().includes(6_000), '6s offline poll runs while active');
+  h.setAppState('background');
+  assert.ok(!h.intervalDelays().includes(6_000), '6s offline poll pauses while backgrounded');
+  const readsBefore = h.calls.filter(c => c.path === '/me?launch=1' || c.path === '/me').length;
+  h.setAppState('active');
+  await settle();
+  assert.ok(h.intervalDelays().includes(6_000), '6s offline poll resumes on active');
+  assert.ok(h.calls.filter(c => c.path === '/me?launch=1' || c.path === '/me').length > readsBefore, 'returning active triggers fresh offline poll');
+  h.close();
+  assert.equal(h.intervalDelays().length, 0);
+  assert.equal(h.appStateListenerCount(), 0);
+}
+{
+  const h = session({ accounts: { 'saved-token': account(1) }, initialAppState: 'background' });
+  h.render(); await settle(); h.render();
+  assert.ok(!h.intervalDelays().includes(60_000), 'no 60s quiet poll started while mounted in background');
+  h.setAppState('active');
+  await settle();
+  assert.ok(h.intervalDelays().includes(60_000), '60s quiet poll starts when entering active');
+  h.close();
+  assert.equal(h.intervalDelays().length, 0);
+  assert.equal(h.appStateListenerCount(), 0);
 }

@@ -31,7 +31,7 @@ type Register = (method: string, path: string, handler: (ctx: { user: User; body
 type Deps = {
   db: Persistence;
   fail: (status: number, message: string) => never;
-  needOwner: (user: User) => Promise<void>;
+  needOwner: (user: User, lock?: boolean) => Promise<void>;
   state: () => Promise<AlertState>;
   ring: (accountId: number) => Promise<void>;
   limit: (user: User) => Promise<unknown>;
@@ -43,6 +43,7 @@ export function registerAlertAccountRoutes(route: Register, { db, fail, needOwne
   route('POST', '/api/admin/alert-account', async ({ user, body }) => {
     await needOwner(user);
     await tx(async () => {
+      await needOwner(user, true);
       let id: number | null = null;
       if (body.phone !== null) {
         const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
@@ -65,7 +66,7 @@ export function registerAlertAccountRoutes(route: Register, { db, fail, needOwne
     const current = await state();
     if (current.problem || current.accountId === null) fail(409, 'alert_account_unreachable');
     await limit(user);
-    await tx(() => ring(current.accountId!));
+    await tx(async () => { await needOwner(user, true); await ring(current.accountId!); });
     return state();
   });
 }

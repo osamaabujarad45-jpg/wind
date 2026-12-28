@@ -10,7 +10,7 @@ import { themedStyles, useTheme } from './theme-context';
 import { Art, type ArtName, type ServiceArtName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
-import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
+import { Avatar, fill, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
 export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
@@ -101,7 +101,7 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
         style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
-          { backgroundColor: on ? colors.sign : palette.card, borderColor: on ? colors.sign : palette.line }, focused === line && focusRing(colors.focus),
+          { backgroundColor: on ? colors.sign : palette.card, borderColor: on ? colors.sign : palette.field }, focused === line && focusRing(colors.focus),
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
           <Moving.View style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
@@ -139,17 +139,18 @@ export function StateMark({ status }: { status: OrderStatus }) {
 }
 
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
-/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change). */
-export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false }: { compact?: boolean; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
+/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change).
+ *  `tight` is one 48 px line, the state alone, for a peek with no room for both lines; the spoken label keeps the rest. */
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false, form = 'card' }: { compact?: boolean; form?: 'card' | 'short' | 'line'; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
   const { palette, shadow, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, compact && { paddingVertical: space[1] }, { flexDirection: row }]}>
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, (compact || form === 'short') && { paddingVertical: space[1] }, form === 'line' && { minHeight: sizes.touchMin, paddingVertical: 0 }, { flexDirection: row }]}>
     {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
-      <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
+      <Txt variant="title" numberOfLines={2} clamp={form === 'card' ? undefined : 1} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      {form !== 'line' && <Txt variant="caption" numberOfLines={1} clamp={form === 'short' ? 1 : undefined}>{subtitle}</Txt>}
     </View>
     <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
   </Press>;
@@ -169,7 +170,7 @@ export function OptionRow({ service, icon, art, title, subtitle, price, selected
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
   return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
     style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
-      backgroundColor: selected ? colors.actionSoft : palette.card, borderColor: selected ? palette.forest : palette.line, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
+      backgroundColor: selected ? colors.actionSoft : palette.card, borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
     {art || (line && !icon) ? <Art name={art ?? (service === 'freight' ? 'truck' : lineArt[line!])} size={subtitle ? 52 : 40} rtl={rtl} />
       : !!icon && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
         <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
@@ -318,12 +319,12 @@ export function MoneyLine({ label, value, strikeValue, strong, divider, tone = '
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { c, row } = useCopy();
   const color = tone === 'olive' ? palette.olive : tone === 'warn' ? palette.warn : palette.ink;
-  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)}
+  return <View accessible accessibilityLabel={aloud(`${label}: ${strikeValue ? fill(c.moneyWas, { to: value, from: strikeValue }) : value}`)}
     style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], marginTop: 2 }]}>
     <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1, color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
-    <View style={{ flexDirection: row, alignItems: 'center', gap: 6, flexShrink: 0 }}>
+    <View style={{ flexDirection: row, flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '100%' }}>
       {!!strikeValue && <Txt variant="body" style={{ color: palette.secondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{strikeValue}</Txt>}
       <Txt variant={strong ? 'title' : 'body'} style={{ color, fontVariant: ['tabular-nums'] }}>{value}</Txt>
     </View>
@@ -426,7 +427,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   serviceArt: { marginTop: -space[4] },
   search: { minHeight: 60, borderRadius: radius.lg, borderWidth: 1.5, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[3], paddingVertical: 6 },
   searchGo: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
-  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   road: { height: 28, alignItems: 'center' },

@@ -79,7 +79,7 @@ async function assetResponse(event, request) {
 // Scripts stored while a worker installs are compiled once, ahead of the next visit. The files come from
 // the browser's own cache, because the page has just loaded them.
 async function keepScripts(page, link) {
-  const named = [...page.matchAll(/<script src="([^"]+)"/g), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
+  const named = [...page.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
   const cache = await caches.open(STATIC_CACHE);
   await Promise.all([...new Set(named)].filter(path => immutable.test(path)).map(async path => {
     const request = new Request(new URL(path, self.location.origin), { credentials: 'omit' });

@@ -30,13 +30,16 @@ if (retiredTargets.length) {
   process.exit(1);
 }
 const checks = [];
+const pages = new Map();
 const record = (name, ok, detail = '') => checks.push({ name, ok, detail });
 async function get(path) {
   const target = new URL(path, origin);
   if (target.origin !== origin) throw new Error('Unexpected cross-origin URL');
   const response = await fetch(target, { signal: AbortSignal.timeout(15_000) });
   if (new URL(response.url).origin !== origin) throw new Error('Unexpected cross-origin redirect');
-  return { status: response.status, type: response.headers.get('content-type') ?? '', cache: response.headers.get('cache-control'), body: await response.text() };
+  const result = { status: response.status, type: response.headers.get('content-type') ?? '', cache: response.headers.get('cache-control'), headers: response.headers, body: await response.text() };
+  if (['/', '/privacy', '/map.html', '/map/v1/map.html'].includes(path)) pages.set(path, result);
+  return result;
 }
 async function check(name, fn) {
   try { await fn(); } catch (error) { record(name, false, error instanceof Error ? error.message : 'Request failed'); }
@@ -82,6 +85,29 @@ await check('web bundle API origin', async () => {
   const retired = retiredHostMatchers.filter(({ pattern }) => bundles.some(bundle => pattern.test(bundle.body))).map(({ host }) => host);
   record('web bundle API origin', bundles.every(bundle => bundle.status === 200) && bundles.some(bundle => bundle.body.includes(apiOrigin)) && !retired.length,
     retired.length ? `Served bundle names retired API host ${retired.join(', ')}` : `Expected ${apiOrigin} in the served bundle`);
+});
+await check('security headers', async () => {
+  const expectedPages = [
+    ['/', 'DENY'],
+    ['/privacy', 'DENY'],
+    ['/map.html', 'SAMEORIGIN'],
+    ['/map/v1/map.html', 'SAMEORIGIN'],
+  ];
+  const problems = [];
+  for (const [path, frameOption] of expectedPages) {
+    const page = pages.get(path) ?? await get(path);
+    if (page.status !== 200) {
+      problems.push(`${path}: HTTP ${page.status}`);
+      continue;
+    }
+    const header = name => (page.headers.get(name) ?? '').trim();
+    if (header('x-content-type-options').toLowerCase() !== 'nosniff') problems.push(`${path}: missing or invalid x-content-type-options`);
+    if (header('referrer-policy').toLowerCase() !== 'no-referrer') problems.push(`${path}: missing or invalid referrer-policy`);
+    if (header('x-frame-options').toUpperCase() !== frameOption) problems.push(`${path}: expected x-frame-options ${frameOption}`);
+    if (!header('content-security-policy')) problems.push(`${path}: missing content-security-policy`);
+    if (origin.startsWith('https:') && !header('strict-transport-security')) problems.push(`${path}: missing strict-transport-security`);
+  }
+  record('security headers', problems.length === 0, problems.length ? problems.join('; ') : 'all probed pages match expected headers');
 });
 for (const result of checks) console.log(`${result.ok ? 'PASS' : 'FAIL'} ${result.name}${result.detail ? `: ${result.detail}` : ''}`);
 if (checks.some(result => !result.ok)) process.exitCode = 1;

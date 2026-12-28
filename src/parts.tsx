@@ -12,7 +12,7 @@ import { arrivingNow, etaBucket, kmLabel } from './map-math';
 import { useSession, type Me } from './session';
 import { useOnce } from './use-once';
 import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraRequest } from './entra-auth';
-import { statusText, type Copy } from './copy';
+import { copy, statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
 import {
   Appear, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, touchTarget, Txt, useCopy, type IconName,
@@ -45,11 +45,14 @@ const dateTimeFormatters = {
   },
 };
 
+export const comma = (language: 'ar' | 'en') => language === 'ar' ? '، ' : ', ';
+
 export function useFormat() {
   const { language } = useCopy();
   return useMemo(() => {
     const f = dateTimeFormatters[language];
-    const time = (ms: number) => f.time.format(ms);
+    // Older Android puts a Latin comma between an Arabic date and its time.
+    const time = (ms: number) => language === 'ar' ? f.time.format(ms).replace(/,/g, '،') : f.time.format(ms);
     return {
       date: (ms: number) => f.date.format(ms),
       time,
@@ -128,7 +131,7 @@ export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, comp
 export function EtaLine({ eta, toPickup, slow, km, now, hero = false, sign = false }: { eta: [number, number]; toPickup: boolean; slow: boolean; km?: number | null; now: number; hero?: boolean; sign?: boolean /* on a SignPanel */ }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
-  const { c } = useCopy();
+  const { c, language } = useCopy();
   const { stamp } = useFormat();
   const [lo, hi] = eta, here = arrivingNow(lo, slow); // a checkpoint delay keeps its "or more" wording to the end
   const less = slow ? null : etaBucket(hi); // a checkpoint delay has no upper bound to promise; callers already drop stale/hidden ETAs
@@ -136,7 +139,7 @@ export function EtaLine({ eta, toPickup, slow, km, now, hero = false, sign = fal
     : less ? fill(toPickup ? c.etaLessPickup : c.etaLessDropoff, { n: less })
     : fill(toPickup ? slow ? c.etaToPickupSlow : c.etaToPickup : slow ? c.etaToDropoffSlow : c.etaToDropoff, { lo: `${lo}\u2060`, hi: `\u2060${hi}` }); // word joiners: 22–31 stays on one line
   // Arriving: no distance (a road route from a rounded origin still reads 0.2 km at the pin). "By" rounds up a minute.
-  const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(', ');
+  const detail = here ? '' : [km != null && fill(c.kmAway, { km: kmLabel(km) }), !slow && fill(c.arriveBy, { t: stamp(Math.ceil((now + hi * 60_000) / 60_000) * 60_000) })].filter(Boolean).join(comma(language));
   // polite: a screen reader hears a new estimate when it changes, without interrupting
   return <View accessibilityLiveRegion="polite" testID="eta-line"><Row gap={10}>
     {!sign && <Ionicons name={here ? 'flag' : 'time'} size={hero ? 24 : 22} color={palette.forest} />}
@@ -239,12 +242,12 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
   const state = statusText(c, order, mine);
   const scheduled = order.scheduledFor && ['searching', 'assigned'].includes(order.status)
     ? fill(c.scheduledFor, { t: time(order.scheduledFor) }) : undefined;
-  const label = [orderCode(order.id), c[order.service], route, money(total), state, scheduled].filter(Boolean).join(', ');
+  const label = [orderCode(order.id), c[order.service], route, money(total), state, scheduled].filter(Boolean).join(comma(language));
   const open = () => router.push(`/order/${order.id}`);
   if (grounded) {
-    const service = c[order.service] + (order.shared ? `, ${c.shared}` : '');
+    const service = c[order.service] + (order.shared ? `${comma(language)}${c.shared}` : '');
     const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? stamp(order.createdAt);
-    const label = [orderCode(order.id), service, route, money(total), state, when].join(', ');
+    const label = [orderCode(order.id), service, route, money(total), state, when].join(comma(language));
     const badge = <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>;
     const mark = <Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={lines[lineOf[order.service]].color} />;
     // A live order is a plate: what is happening and what it costs on top, the road under it. An order that is over is one
@@ -319,7 +322,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
               <Txt variant="title" style={order.status === 'cancelled' && { color: palette.faint, textDecorationLine: 'line-through' }}>{money(total)}</Txt>
             </Row>
             {/* private is the default and sat on every row; only shared, the exception, is marked */}
-            <Txt variant="caption" numberOfLines={1}>{c[order.service]}{order.shared ? `, ${c.shared}` : ''}</Txt>
+            <Txt variant="caption" numberOfLines={1}>{c[order.service]}{order.shared ? `${comma(language)}${c.shared}` : ''}</Txt>
             <Row style={{ justifyContent: 'space-between', marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
               {status ? <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /> : <View />}
               {/* time and code are separate facts: two plain labels, no separator glyph */}
@@ -381,9 +384,9 @@ function InviteRow() {
     {open && <View style={{ paddingHorizontal: space[4], paddingBottom: space[3] }}>
       <Txt variant="caption">{fill(c.inviteBody, { r })}</Txt>
       <Row gap={10} style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <View accessible accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)}>
+        <View>
           <Txt variant="micro">{c.inviteCodeLabel}</Txt>
-          <Txt variant="title" selectable style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
+          <Txt variant="title" selectable accessibilityLabel={aloud(`${c.inviteCodeLabel}: ${data.code.split('').join(' ')}`)} style={{ letterSpacing: 2 }}>{ltr(data.code)}</Txt>
         </View>
         {canShare && <Button title={c.inviteShare} size="sm" icon="share-social-outline" variant="soft" onPress={share} />}
       </Row>
@@ -391,8 +394,8 @@ function InviteRow() {
       {data.joined > 0 && <Txt variant="caption" style={{ marginTop: 8 }}>{fill(c.inviteStats, { joined: data.joined, earned: data.earned })}</Txt>}
       {data.credits.length > 0 && <View style={{ marginTop: 8 }}>
         <Txt variant="label">{c.inviteCredits}</Txt>
-        {data.credits.map(cr => <View key={cr.code} accessible accessibilityLabel={aloud(fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) }))}>
-          <Txt selectable>{fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt></View>)}
+        {data.credits.map(cr => <Txt key={cr.code} selectable accessibilityLabel={aloud(fill(c.inviteCredit, { code: cr.code.split('').join(' '), r: money(cr.amount), t: date(cr.expiresAt) }))}>
+          {fill(c.inviteCredit, { code: ltr(cr.code), r: money(cr.amount), t: date(cr.expiresAt) })}</Txt>)}
       </View>}
     </View>}
   </View>;
@@ -547,8 +550,8 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
     {!!message && <View accessibilityLiveRegion="polite"><Txt center variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, paddingBottom: 10 }}>{message}</Txt></View>}
   </View>;
   return <Appear style={{ padding: 16 }}>
-    <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry autoComplete="password" />
-    <Field label={c.newPassword} value={next} onChangeText={setNext} placeholder={c.passwordHint} secureTextEntry autoComplete="new-password" />
+    <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry revealable autoComplete="password" />
+    <Field label={c.newPassword} value={next} onChangeText={setNext} placeholder={c.passwordHint} secureTextEntry revealable autoComplete="new-password" />
     <ErrorText>{error}</ErrorText>
     <Row gap={8} style={{ alignItems: 'flex-start' }}>{/* a disabled Save carries its reason below; Cancel stays level with Save */}
       <View style={{ flex: 1 }}><Button title={c.save} variant={inline ? 'outline' : 'primary'} onPress={() => { void save(); }}
@@ -568,11 +571,11 @@ export function needsVerifyEmailNudge(me: Me | null | undefined, allowAdd = fals
   return offerAdd || offerVerify;
 }
 
-/** Text with ratings in it: the app's font has no star, so "★" is drawn as an icon in the line. Readers hear the text as written. */
+/** Text with ratings in it: the app's font has no star, so "★" is drawn as an icon in the line. Readers hear each one out of 5. */
 export function StarText({ children, variant = 'caption', style, numberOfLines }: { children: string; variant?: 'title' | 'label' | 'caption' | 'micro'; style?: TextStyle; numberOfLines?: number }) {
   const { palette } = useTheme();
   const parts = children.split('★');
-  return <Txt variant={variant} style={style} numberOfLines={numberOfLines} accessibilityLabel={aloud(children)}>
+  return <Txt variant={variant} style={style} numberOfLines={numberOfLines} accessibilityLabel={aloud(children.replace(/★\s*([\d.]+)(?: \/ 5)?/g, '$1 / 5'))}>
     {parts.flatMap((part, i) => i === 0 ? [part] : [<Ionicons key={i} name="star" size={variant === 'title' ? iconSize.sm : iconSize.xs} color={style?.color ?? palette.ink} />, part])}
   </Txt>;
 }
@@ -685,12 +688,13 @@ export function AccountScreen() {
       {user.role === 'admin' && <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c[user.role]}</Txt>}
     </View>
   </Row>;
+  const reauth = c.deleteReauth; // shown over the password, spoken on the button that waits for it
   const customer = profile?.mode !== 'shop' && user.role === 'customer';
   const sign = [styles.idSign, { backgroundColor: colors.sign }, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
   return <Screen>
     <Header title={c.account} />
     <View style={[styles.idPlate, shadow]}>
-      {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(', ')}
+      {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(comma(language))}
         onPress={openProfiles} style={sign}>
         {identity}
         <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>
@@ -719,7 +723,7 @@ export function AccountScreen() {
     </ListGroup>
     <ListGroup bare>
       {user.role === 'customer' && profile?.mode !== 'shop' && <ListRow icon="bookmark-outline" label={c.savedPlaces} onPress={() => router.push('/places')} />}
-      <ListRow icon="language-outline" label={c.languageTitle} value={c.language} onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
+      <ListRow icon="language-outline" label={c.languageTitle} value={copy[language === 'ar' ? 'en' : 'ar'].language} action onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </ListGroup>
@@ -743,9 +747,9 @@ export function AccountScreen() {
     <ListGroup bare>
       {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
         : <View style={{ padding: 16, gap: 8 }}>
-          <Txt>{c.deleteReauth}</Txt>
-          <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" disabled={busy} maxLength={100} />
-          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy}
+          <Txt>{reauth}</Txt>
+          <Field label={c.currentPassword} value={password} onChangeText={setPassword} secureTextEntry revealable autoComplete="password" disabled={busy} maxLength={100} />
+          <Button title={c.deleteAccount} variant="danger" disabled={!password || busy} loading={busy} hint={reauth}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(); }, c.deleteAccount, c.no)} />
           {!!entra.request && <Button title={c.deleteMicrosoft} variant="soft" disabled={busy}
             onPress={() => confirm(c.deleteConfirm, () => { void deleteAccount(true); }, c.deleteAccount, c.no)} />}

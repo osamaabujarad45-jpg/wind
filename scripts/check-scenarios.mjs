@@ -669,9 +669,11 @@ async function fullScenario() {
   pass('driver accepts, real MapLibre renders pickup/dropoff/driver, GPS reaches customer');
 
   stage = 'chat and recipient';
-  await button(customerPage, c.sheetExpand).click();
+  // The contact row's button gives the chat the whole sheet, so the field is in reach (OPPO, 28 Dec).
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'The chat button left the message field out of view');
   await button(driverPage, c.sheetExpand).click();
-  await button(customerPage, c.messages).and(customerPage.locator('[aria-expanded="false"]')).click();
   await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
@@ -679,6 +681,26 @@ async function fullScenario() {
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
   await customerPage.getByText(visibleText('I am at the entrance.')).waitFor();
+  // A long chat opens at its end: the newest message and the field, not the first message.
+  for (let n = 1; n <= 12; n++) await call(`/orders/${id}/messages`, { token: driverToken, body: { body: `Update ${n}` } });
+  await customerPage.getByText(visibleText('Update 12')).waitFor();
+  const openRow = page => button(page, c.messages).and(page.locator('[aria-expanded="true"]'));
+  await field(customerPage, c.chatMessage).fill('Unsent draft');
+  await button(customerPage, c.safety).click();
+  await button(customerPage, c.close).waitFor();
+  assert.equal(await field(customerPage, c.chatMessage).isVisible(), false, 'Safety has the sheet to itself');
+  await button(customerPage, c.close).click();
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'Safety preserves the chat draft');
+  await openRow(customerPage).click();
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'A long chat left the message field out of view');
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'closing chat preserves the draft on this assignment');
+  // Leaving the chat brings the trip back, on both sides.
+  await openRow(customerPage).click();
+  await openRow(driverPage).click();
+  await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().waitFor();
+  await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();
@@ -693,10 +715,12 @@ async function fullScenario() {
 
   stage = 'handover and receipt';
   await call('/location', { token: driverToken, body: { latitude: 31.9049, longitude: 35.2047, accuracy: 5 } });
+  await recipient.getByText(/^Driver arrives in /).waitFor();
   const pickupEta = recipient.waitForResponse(r => r.url().includes(`/track/${share.token}/eta?`) && new URL(r.url()).searchParams.get('status') === 'at_pickup');
   await advance(driverPage, id, 'assigned', 'at_pickup');
   await pickupEta;
-  await recipient.getByText(/^Driver arrives in /).waitFor();
+  // Arrived: the page says so and counts no more minutes to that stop.
+  await until(() => recipient.getByText(/^Driver arrives in /).count(), n => n === 0, 'The recipient page still counts minutes to a pickup the driver reached');
   let releaseTransitEta, transitEtaWaiting = false;
   const transitEtaGate = new Promise(resolve => { releaseTransitEta = resolve; });
   await recipient.route(`**/api/track/${share.token}/eta?*`, async route => {
@@ -888,6 +912,13 @@ async function fullScenario() {
   await swapRecipient.goto(base + swapShare.path);
   await swapRecipient.getByText(/QA/).first().waitFor();
   await until(() => liveWatcherCount(swapId), n => n >= 2, 'Both live trackers did not subscribe');
+  const swapMessages = apiRoute(`/api/orders/${swapId}/messages`);
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await customerPage.route(swapMessages, route => route.request().method() === 'POST' ? route.abort() : route.continue());
+  await field(customerPage, c.chatMessage).fill('Old pickup directions');
+  await button(customerPage, c.send).click();
+  await customerPage.getByText(c.chatNotSent, { exact: true }).waitFor();
+  await customerPage.unroute(swapMessages);
   await customerPage.route(apiRoute(`/api/orders/${swapId}`), route => route.abort());
   await swapRecipient.route(`**/api/track/${swapShare.token}`, route => route.abort());
   await call(`/orders/${swapId}/release`, { token: driverToken, body: {} });
@@ -900,6 +931,13 @@ async function fullScenario() {
   await swapRecipient.unroute(`**/api/track/${swapShare.token}`);
   await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 35_000 });
   await swapRecipient.getByText(/Baker/).first().waitFor({ timeout: 35_000 });
+  assert.equal(await field(customerPage, c.chatMessage).count(), 0, 'reassignment closes the old focused chat');
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await button(customerPage, c.chatDiscardPrevious).waitFor();
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), '');
+  assert.equal(await customerPage.getByText(/Old pickup directions/).count(), 0);
+  assert.equal(await button(customerPage, `${c.chatResend}: Old pickup directions`).count(), 0);
+  await openRow(customerPage).click();
   await call(`/orders/${swapId}/release`, { token: replacement.token, body: {} });
   await call(`/orders/${swapId}/cancel`, { token: customerToken, body: {} });
   pass('reassignment hides the old driver during failed refresh and shows the replacement after recovery');
@@ -1503,7 +1541,7 @@ async function fullScenario() {
   await driverPage.goto(base + '/driver/earnings');
   await driverPage.getByText(c.cashSettlement, { exact: true }).waitFor();
   await customerPage.goto(base + '/account');
-  await button(customerPage, `${c.languageTitle}: ${c.language}`).click();
+  await button(customerPage, `${c.languageTitle}: ${copy.ar.language}`).click();
   await until(() => customerPage.evaluate(() => document.documentElement.lang), lang => lang === 'ar', 'Arabic language did not apply');
   await customerPage.goto(base + `/order/${id}`);
   await button(customerPage, copy.ar.viewReceipt).waitFor();

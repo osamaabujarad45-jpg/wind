@@ -50,26 +50,26 @@ for (const [language, label, name, value] of [
 }
 
 function receipt(language, platform, { share, clipboard, print = true, native = 'resolved', noNavigator = false } = {}) {
-  const calls = [], c = new Proxy({ brand: 'Wind', receipt: language === 'ar' ? 'إيصال' : 'Receipt', shareReceipt: 'share receipt', total: 'total', routeFromTo: '{from} → {to}' }, { get: (o, k) => o[k] ?? String(k) });
+  const calls = [], shown = [], spoken = [], timers = [], c = new Proxy({ brand: 'Wind', receipt: language === 'ar' ? 'إيصال' : 'Receipt', shareReceipt: 'share receipt', total: 'total', routeFromTo: '{from} → {to}' }, { get: (o, k) => o[k] ?? String(k) });
   const order = { id: 17, status: 'completed', service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', price: 21, discount: 0, completedAt: 10, updatedAt: 11, driverName: 'Fiction \u2067نور\u2069' };
   const nav = {};
   if (share !== undefined) nav.share = async d => { calls.push(['share', d.title, d.text]); if (share !== 'resolved') throw Object.assign(new Error('fictional cancellation'), { name: share }); };
   if (clipboard !== undefined) nav.clipboard = { writeText: async text => { calls.push(['clipboard', text]); if (clipboard === 'rejected') throw new Error('fictional copy unavailable'); } };
   const win = print ? { print: () => calls.push(['print']) } : {};
   const { default: Screen } = renderModule('../src/app/receipt/[id].tsx', {
-    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, react: { useState: v => [v, () => {}] },
-    'react-native': { View: 'View', Platform: { OS: platform }, StyleSheet: { create: x => x }, useWindowDimensions: () => ({ fontScale: 1 }), Share: { async share(d) { calls.push(['native', d.message]); if (native === 'rejected') throw new Error('fictional dismissal'); return { action: native }; } } },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, react: { useState: v => [v, next => { shown.push(next); }], useRef: current => ({ current }), useEffect() {} },
+    'react-native': { View: 'View', Platform: { OS: platform }, StyleSheet: { create: x => x }, AccessibilityInfo: { announceForAccessibility: text => { spoken.push(text); } }, Share: { async share(d) { calls.push(['native', d.message]); if (native === 'rejected') throw new Error('fictional dismissal'); return { action: native }; } } },
     'expo-router': { Redirect: 'Redirect', router: {}, useLocalSearchParams: () => ({ id: '17' }) },
     '../../api': { useApi: () => ({ data: order, reload() {} }), api() { assert.fail('receipt sharing must not make an API call'); } },
     '../../model': model, '../../parts': { statusText: () => 'complete', useFormat: () => ({ time: v => String(v) }) },
     '../../receipt-payment': { fareLines: () => [['fare', '21']], receiptPaymentSummary: () => ({ line: 'cash', subtitle: 'cash', totalLabel: 'total' }), receiptTotal: o => o.price },
     '../../receipt-actions': { receiptActions: () => ({ again: null }) }, '../../ride-pricing-views': controls('ReceiptCashHeader ReceiptRatingCard ReceiptTipNote'),
     '../../shop-ui': { qtyLabel: String, reorderShop() { assert.fail('must not reorder'); } }, '../../session': { useSession: () => ({ me: { user: { id: 1, role: 'customer' }, settings: { commission: 0 } } }) },
-    '../../use-once': { useOnce: () => fn => fn() }, '../../theme': theme, '../../theme-context': themeContext, '../../wind-kit': controls('SkeletonCard SkeletonList'),
+    '../../use-once': { useOnce: () => fn => fn() }, '../../use-text-scale': { useTextScale: () => 1 }, '../../theme': theme, '../../theme-context': themeContext, '../../wind-kit': controls('SkeletonCard SkeletonList'),
     '../../ui': { ...controls('Appear Badge Button ErrorText Header Loading Logo Row Screen Txt'), fill: (text, vars) => text.replace('{from}', vars.from).replace('{to}', vars.to), haptic: { success() { calls.push(['haptic']); } }, useCopy: () => ({ c, language, money: n => `₪${n}`, err: String, rtl: language === 'ar' }) },
-  }, { ...(noNavigator ? {} : { navigator: nav }), window: win });
+  }, { ...(noNavigator ? {} : { navigator: nav }), window: win, setTimeout: (run, ms) => { timers.push(ms); run(); return 1; }, clearTimeout() {} });
   const button = all(Screen(), 'Button').find(p => p.title === c.shareReceipt);
-  assert.ok(button, 'the real receipt exposes its Share button');return { calls, press: button.onPress };
+  assert.ok(button, 'the real receipt exposes its Share button');return { calls, shown, spoken, timers, press: button.onPress };
 }
 for (const language of ['en', 'ar']) {
   test(`${language}: dismissing web Share gives no other output; a failed share still copies or prints`, async () => {
@@ -78,6 +78,8 @@ for (const language of ['en', 'ar']) {
     assert.doesNotMatch(dismissed.calls[0][2], /[\u200e\u200f\u2066-\u2069]/);
     const copied = receipt(language, 'web', { share: 'NotAllowedError', clipboard: 'resolved' });
     await copied.press(); assert.deepEqual(copied.calls.map(c => c[0]), ['share', 'clipboard', 'haptic']);
+    assert.deepEqual([copied.shown, copied.timers, copied.spoken], [[true, false], [2000], ['postcodeCopied']], 'the button says it copied for two seconds, and says it aloud once');
+    assert.deepEqual([dismissed.shown, dismissed.spoken], [[], []], 'nothing copied, nothing claimed');
     const printed = receipt(language, 'web', { share: 'NotAllowedError' });
     await printed.press(); assert.deepEqual(printed.calls.map(c => c[0]), ['share', 'print']);
   });

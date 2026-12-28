@@ -3,9 +3,11 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { aloud, city, distanceKm, isolate, offerRange, seatsOf, sharedRideSummary, type Order, type Vehicle } from './model';
+import { space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Badge, Button, Card, ErrorText, fill, Press, Row, Stepper, Txt, useCopy } from './ui';
-import { OptionRow } from './wind-kit';
+import { StarText } from './parts';
+import { OptionRow, SafetyRow } from './wind-kit';
 
 /** B-RideReview: private vs shared-seat cards (shared shown only on Tulkarm <-> Nablus), seat stepper, and cash/offer rule. */
 export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, seatPrice, quotedTotal, seats, shared, sharedEligible,
@@ -37,11 +39,9 @@ export function RideReviewSection({ dropoffTitle, km, etaText, privatePrice, sea
       <Txt variant="label" style={{ flex: 1, minWidth: 0 }}>{sharedActive ? c.seats : c.passengers}</Txt>
       <Stepper label={sharedActive ? c.seats : c.passengers} value={seats} min={1} max={4} onChange={onSeats} disabled={disabled} />
     </Row>
-    <View style={styles.ruleBox}>
-      <Txt variant="caption" style={styles.ruleText}>
-        {cashPayment ? fill(c.rideReviewRule, { lo: money(lo), hi: money(hi), p: money(payAmount) }) : fill(c.rideRuleRail, { lo: money(lo), hi: money(hi) })}
-      </Txt>
-    </View>
+    <SafetyRow tone="muted" icon="information-circle-outline">
+      {cashPayment ? fill(c.rideReviewRule, { lo: money(lo), hi: money(hi), p: money(payAmount) }) : fill(c.rideRuleRail, { lo: money(lo), hi: money(hi) })}
+    </SafetyRow>
   </View>;
 }
 
@@ -118,11 +118,8 @@ export function ReceiptCashHeader({ amount, subtitle }: { amount: string; subtit
 
 /** R-ReceiptCash PAY-08 tips disclosure: tips are cash outside Wind, never on a receipt. */
 export function ReceiptTipNote() {
-  const styles = useStyles();
   const { c } = useCopy();
-  return <View style={styles.ruleBox}>
-    <Txt variant="caption" style={styles.ruleText}>{c.receiptTipNote}</Txt>
-  </View>;
+  return <View style={{ marginBottom: space[3] }}><SafetyRow tone="muted" icon="information-circle-outline">{c.receiptTipNote}</SafetyRow></View>;
 }
 
 /** R-ReceiptCash inline 1–5 rating picker for customers on completed orders. */
@@ -138,7 +135,7 @@ export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }:
     return <Card style={styles.rateCard}>
       <Row gap={8} style={styles.headRow}>
         <Txt variant="label">{c.thanksDriver}</Txt>
-        <Txt variant="title" style={styles.num}>{`★ ${rating} / 5`}</Txt>
+        <StarText variant="title" style={styles.num}>{`★ ${rating} / 5`}</StarText>
       </Row>
     </Card>;
   }
@@ -151,9 +148,9 @@ export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }:
           const on = selected === n;
           return <Press key={n} accessibilityRole="radio" accessibilityLabel={aloud(`${prompt} ${n}`)}
             accessibilityState={{ checked: on }}
-            style={[styles.rateChip, on && { backgroundColor: palette.ink, borderColor: palette.ink }]}
+            style={[styles.rateChip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}
             disabled={busy} onPress={() => setSelected(n)}>
-            <Txt variant="label" style={[styles.num, on && { color: palette.card }]}>{n === 1 ? '★ 1' : String(n)}</Txt>
+            <StarText variant="label" style={{ fontVariant: ['tabular-nums'], color: on ? palette.onFill : palette.ink }}>{n === 1 ? '★ 1' : String(n)}</StarText>
           </Press>;
         })}
       </Row>
@@ -168,8 +165,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   headRow: { flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' },
   options: { gap: 8 },
   stepperRow: { justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
-  ruleBox: { backgroundColor: palette.muted, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 12 },
-  ruleText: { color: palette.ink },
   num: { fontVariant: ['tabular-nums'] },
   sharedWrap: { gap: 10, paddingTop: 4 },
   stops: { gap: 8 },

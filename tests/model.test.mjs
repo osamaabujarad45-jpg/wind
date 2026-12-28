@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, ltr, listSep, aloud } from '../src/model.ts';
+import { commissionOn, goodsCapFor, defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, ltr, listSep, aloud } from '../src/model.ts';
+// BE-10: half an agora rounds up even when binary multiplication falls just below the midpoint.
+for (const [price, rate, expected] of [[7, 0.035, 0.25], [3, 0.115, 0.35], [29, 0.015, 0.44]]) assert.equal(commissionOn(price, rate), expected);
+assert.equal(goodsCapFor(50, 0.15), 58);
+assert.equal(goodsCapFor(125, 0.14), 143);
+assert.equal(goodsCapFor(100000, 0.12345), 112345);
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');

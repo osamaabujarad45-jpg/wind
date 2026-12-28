@@ -127,6 +127,9 @@ try {
   assert.equal((await call('/auth/reset', { body: { identifier: '0599700001', code: other(reset.code), password: 'New-Password-123' }, expect: 400 })).error, 'wrong_email_code');
   assert.equal((await call('/auth/reset', { body: { identifier: '0599700002', code: reset.code, password: 'New-Password-123' }, expect: 400 })).error, 'wrong_email_code');
   assert.equal((await call('/auth/reset', { body: { identifier: '0599709999', code: reset.code, password: 'short' }, expect: 400 })).error, 'weak_password', 'checked before any lookup');
+  await call('/auth/login', { body: { identifier: '0599700001', password } });
+  const remembered = () => persistence.one("SELECT 1 FROM request_limits WHERE key LIKE 'login-known:%' LIMIT 1");
+  assert.ok(await remembered());
   for (let i = 0; i < 5; i++) await call('/auth/login', { body: { identifier: '0599700001', password: 'not-it-at-all' }, expect: 401 });
   await call('/auth/login', { body: { identifier: '0599700001', password }, expect: 429 }); // a forgetful owner hit the limit
   // Force both real HTTP requests to read the same valid code before either
@@ -151,6 +154,7 @@ try {
   } finally { persistence.one = originalOne; }
   assert.equal(reads, 2);
   assert.deepEqual(resets.map(response => response.status).sort(), [200, 400], 'one email reset code has one winner');
+  assert.equal(await remembered(), undefined, 'reset removed the old sign-in address');
   await call('/me', { token: customer.token, expect: 401 }); // every old session ended
   await call('/auth/login', { body: { identifier: '0599700001', password }, expect: 401 });
   const signedIn = await call('/auth/login', { body: { identifier: 'user1@mail.example', password: 'New-Password-123' } });

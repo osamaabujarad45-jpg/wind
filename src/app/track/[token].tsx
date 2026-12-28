@@ -100,7 +100,7 @@ export default function TrackScreen() {
   const location = data.driverLocation && freshness ? { ...data.driverLocation, ageSeconds: freshness.ageSeconds } : null;
   // The leg the driver is on: towards the pickup until it is collected, towards the dropoff after that.
   const toPickup = ['assigned', 'at_pickup', 'returning'].includes(data.status);
-  const showEta = !!location && !freshness?.stale && eta != null;
+  const showEta = !!location && !freshness?.stale && eta != null && data.status !== 'at_pickup'; // arrived: no minutes left to that stop
   const open = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
   const mapsAction = location && !freshness?.stale ? <Button title={c.navigate} icon="map-outline"
     onPress={() => open(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`)} /> : undefined;

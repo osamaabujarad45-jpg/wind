@@ -8,6 +8,7 @@ import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-paymen
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
 import { Plate, PlateRow } from './order-plates';
+import { StarText } from './parts';
 import { CodeCells, MoneyLine, SafetyRow, SignPanel } from './wind-kit';
 
 function formatTimer(seconds: number): string {
@@ -132,7 +133,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
     {order.driverName && <Row gap={12}>
       <Avatar name={order.driverName} size={44} />
       <View style={styles.grow}>
-        <Txt variant="title" numberOfLines={1}>{captainTitle}</Txt>
+        <StarText variant="title" numberOfLines={1}>{captainTitle}</StarText>
         {!!captainMeta && <Txt variant="caption">{captainMeta}</Txt>}
       </View>
     </Row>}

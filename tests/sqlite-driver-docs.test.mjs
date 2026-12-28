@@ -93,6 +93,9 @@ try {
   const carried = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
   const assigned = await call(`/jobs/${carried.id}/accept`, { token: d2.token, body: {} });
   assert.equal(assigned.status, 'assigned');
+  const nearby = async () => (await call('/drivers/nearby?service=parcel&near=32.31,35.02', { token: customer.token })).count;
+  await call('/jobs?near=32.31,35.02', { token: d2.token });
+  assert.equal(await nearby(), 1);
 
   // Re-insert an offer directly to test the customer offer-accept TOCTOU guard even if a stale offer row still exists.
   const revoked = await call(`/admin/driver-docs/${d2.user.id}/revoke`, {
@@ -100,6 +103,7 @@ try {
     body: { kind: 'driver_license', evidenceRef: 'REV-P0B-1', reason: 'License suspended by pilot ops' },
   });
   assert.equal(revoked.refusal, 'driver_document_invalid');
+  assert.equal(await nearby(), 0, 'revocation hides the remembered vehicle immediately');
   assert.equal((await latest()).find(c => c.kind === 'driver_license').outcome, 'suspended');
   assert.deepEqual(await ending(), [], 'papers an admin stopped are not a renewal to chase');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE driver_id = ?').get(d2.user.id).n, 0, 'revoke clears open offers');

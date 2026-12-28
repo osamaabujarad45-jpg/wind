@@ -14,7 +14,7 @@ import { activeStatuses, city, type Order, type Point } from './model';
 import { fill, Row, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 
-type Anchor = { key: string; fix: (Point & { heading?: number | null }) | null; metres: number; at: number };
+type Anchor = { key: string; fix: (Point & { heading?: number | null }) | null; metres: number; at: number; offRouteAt: number };
 
 export type RoadRoute = { km: number; minutes: number; line: [number, number][]; avoids?: string[]; through?: string[]; closed?: Point[]; provider?: string; eta?: JourneyEta; steps?: NavStep[] };
 
@@ -65,23 +65,23 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   const stopKey = order && target ? approachKey(order, target, renderer ?? 'unavailable') : '';
   // A status change at the same stop, assigned to at_pickup say, is not a new route to buy.
   const billKey = order && target ? approachKey({ ...order, status: undefined }, target, renderer ?? 'unavailable') : '';
-  const nowhere: Anchor = { key: '', fix: null, metres: 0, at: 0 };
+  const nowhere: Anchor = { key: '', fix: null, metres: 0, at: 0, offRouteAt: 0 };
   const [billed, setBilled] = useState(nowhere);
   // The free turn-by-turn route keeps its own anchor: leaving the line reroutes it, and that must never move what the paid URL is built from.
   const [steered, setSteered] = useState(nowhere);
   const [kept, setKept] = useState<{ stop: string; route: RoadRoute }>();
   const fix = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading } : null;
   const reanchor = (anchor: Anchor, set: (next: Anchor) => void, key: string, mayLeaveLine: boolean, tracking = true) => {
-    if (key !== anchor.key) { set({ key, fix: tracking ? fix : null, metres: 0, at: monotonic }); return; }
+    if (key !== anchor.key) { set({ ...anchor, key, fix: tracking ? fix : null, metres: 0, at: monotonic }); return; }
     if (!tracking) return;
-    if (fix && !anchor.fix) { set({ key, fix, metres: 0, at: monotonic }); return; }
+    if (fix && !anchor.fix) { set({ ...anchor, key, fix, metres: 0, at: monotonic }); return; }
     if (!driver || !anchor.fix || (driver.latitude === anchor.fix.latitude && driver.longitude === anchor.fix.longitude)) return;
     const metres = Math.hypot((driver.longitude - anchor.fix.longitude) * 111_320 * Math.cos(driver.latitude * Math.PI / 180),
       (driver.latitude - anchor.fix.latitude) * 110_540);
     // Leaving the line asks for a new one after 50 m so GPS drift cannot refetch, and at most every 30 s so an unmapped track
     // cannot spend the route budget (120 per 10 minutes, blocked calls included).
     const left = mayLeaveLine && metres >= 50 && monotonic - anchor.at >= 30_000 && kept?.stop === stopKey && !nearLine(driver, kept.route.line, 40);
-    if (metres >= SIGNIFICANT_MOVEMENT_METRES || left) set({ key, fix, metres, at: monotonic });
+    if (metres >= SIGNIFICANT_MOVEMENT_METRES || left) set({ key, fix, metres, at: monotonic, offRouteAt: left ? monotonic : anchor.offRouteAt });
   };
   reanchor(billed, setBilled, billKey, false, renderer !== 'google' || foreground);
   reanchor(steered, setSteered, stopKey, withSteps);
@@ -111,7 +111,7 @@ export function useRoad(order: Order | undefined, stepsLanguage?: 'ar' | 'en' | 
   const free = unexpired(candidate);
   // A paid answer with no ETA has no expiry, so it can never read as current. Nor can one from before the driver left the
   // line: the turn banner already follows the new free route, and the line and minutes must agree with it.
-  const paidRoute = paidApproach.error || steered.at > billed.at ? undefined : showable(paidApproach.data);
+  const paidRoute = paidApproach.error || steered.offRouteAt > billed.at ? undefined : showable(paidApproach.data);
   const eta = (paidRoute?.eta ? unexpired(paidRoute) : undefined) ?? free;
   // The server keeps a free calculation for 30 s and its ETA expires with it, but the poll runs every 25 s, so a
   // stationary driver's cache hit would leave the ETA hidden until the next poll. Refetch once when the shown

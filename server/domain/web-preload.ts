@@ -42,7 +42,10 @@ export function webChunksIn(webRoot: string): WebChunks {
   const folder = join(webRoot, '_expo/static/js/web');
   try {
     const page = readFileSync(join(webRoot, 'index.html'), 'utf8');
-    const entry = [...page.matchAll(/<script src="\/_expo\/static\/js\/web\/(index-[a-f0-9]{32}\.js)"/g)].at(-1)?.[1];
+    const entry = [...page.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)]
+      .map(match => /^\/_expo\/static\/js\/web\/(index-[a-f0-9]{32}\.js)$/.exec(match[1])?.[1])
+      .filter((name): name is string => Boolean(name))
+      .at(-1);
     if (entry && existsSync(join(folder, entry))) return readWebChunks(readFileSync(join(folder, entry), 'utf8'), readdirSync(folder));
   } catch { /* no web build here */ }
   return { layouts: [], routes: new Map(), words: {} };

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+import { initializeSqliteModeSwitching } from '../server/db/account-profiles.ts';
 import { snapshotSqlite, importSnapshot, reconcile, NON_LEGACY_TABLES } from '../server/migrate.ts';
 import { Persistence } from '../server/db/persistence.ts';
 import { Ledger } from '../server/domain/ledger.ts';
@@ -249,7 +250,8 @@ try {
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);
   assert.ok(report.reconciliation.openCustodyCount>0,'open custody is rehearsed');
   const pushRow=await database.one('SELECT * FROM native_push_tokens WHERE token_hash=?',pushHash);
-  assert.equal((await database.one("SELECT user_id FROM push_subscriptions WHERE endpoint='https://push.invalid/wp03'")).user_id, driver);
+  assert.deepEqual(await database.one("SELECT user_id,auth_session_hash FROM push_subscriptions WHERE endpoint='https://push.invalid/wp03'"),
+    { user_id: driver, auth_session_hash: sessionHash }, 'a browser stays bound to its sign-in');
   assert.deepEqual([pushRow.user_id,pushRow.auth_session_hash,pushRow.lang,pushRow.prefs_json,pushRow.disabled_at],[driver,sessionHash,'en',{alpha:false,zeta:true,quietHours:{startMinute:1320,endMinute:360,utcOffsetMinutes:120}},now],'the token, its session and its preferences move exactly');
   assert.equal(pushRow.channel_set,1,'the channel set moves with the token (08a)');
   const pushReport=report.reconciliation.tables.find(t=>t.table==='native_push_tokens');
@@ -258,6 +260,34 @@ try {
   await database.run("UPDATE native_push_tokens SET prefs_json='{\"zeta\":false}'::jsonb WHERE token_hash=?",pushHash);
   assert.ok((await reconcile(snapshot,database)).mismatches.some(m=>m.table==='native_push_tokens'),'a changed preference fails reconciliation');
   await database.run("UPDATE native_push_tokens SET prefs_json='{\"zeta\":true,\"alpha\":false,\"quietHours\":{\"startMinute\":1320,\"endMinute\":360,\"utcOffsetMinutes\":120}}'::jsonb WHERE token_hash=?",pushHash);
+  // The live database runs with profile switching: its extra columns import, and a browser's alerts still end with its session.
+  {
+    const modePath=join(dir,'modes.sqlite'),modes=new DatabaseSync(modePath);
+    initializeSqlite(modes);
+    modes.prepare("INSERT INTO users(id,phone,name,password,role,status,vehicle,plate,created_at,approved_at) VALUES(1,'0599000011','Captain','synthetic','driver','active','car','QA-1',1,1)").run();
+    modes.prepare("INSERT INTO users(id,phone,name,password,role,status,created_at) VALUES(2,'0599000012','Customer','synthetic','customer','active',1)").run();
+    for(const [hash,id] of [['mode-captain',1],['mode-idle',2]]) modes.prepare('INSERT INTO sessions(token_hash,user_id,created_at) VALUES(?,?,?)').run(hash,id,now);
+    initializeSqliteModeSwitching(modes,true);
+    modes.prepare("UPDATE sessions SET captain_online_at=?,last_activity_at=? WHERE token_hash='mode-captain'").run(now,now+1);
+    modes.prepare("UPDATE sessions SET captain_offline_reason='launch' WHERE token_hash='mode-idle'").run();
+    modes.prepare("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES('https://push.invalid/modes',1,'synthetic','synthetic',?,'mode-captain')").run(now);
+    const applicationId=modes.prepare('SELECT application_id FROM captain_profiles WHERE user_id=1').get().application_id;
+    assert.ok(applicationId);
+    modes.close();
+    const target=await freshPostgres('modes');
+    try {
+      const modeReport=await importSnapshot(await snapshotSqlite(modePath,join(dir,'modes-snapshot.sqlite')),target.database,target.schema);
+      assert.equal(modeReport.ok,true,JSON.stringify([modeReport.errors,modeReport.reconciliation?.mismatches]));
+      assert.deepEqual(await target.database.all('SELECT token_hash,active_mode,captain_online_at,last_activity_at,captain_offline_reason FROM sessions ORDER BY token_hash'),[
+        {token_hash:'mode-captain',active_mode:'captain',captain_online_at:now,last_activity_at:now+1,captain_offline_reason:null},
+        {token_hash:'mode-idle',active_mode:'personal',captain_online_at:null,last_activity_at:null,captain_offline_reason:'launch'}]);
+      assert.equal((await target.database.one('SELECT application_id FROM captain_profiles WHERE user_id=1')).application_id,applicationId);
+      await assert.rejects(target.database.run("UPDATE sessions SET captain_offline_reason='invented'"),e=>e.code==='23514');
+      assert.equal((await target.database.one('SELECT auth_session_hash FROM push_subscriptions')).auth_session_hash,'mode-captain');
+      await target.database.run("DELETE FROM sessions WHERE token_hash='mode-captain'");
+      assert.equal(await target.database.one('SELECT 1 FROM push_subscriptions'),undefined,'the binding ends with its session');
+    } finally { await target.database.close(); }
+  }
   // A snapshot from before closed-app alerts existed still imports, with nothing to carry.
   const older=await freshPostgres('import_old');
   try {

@@ -91,9 +91,43 @@ export function glider(start: Pose) {
   };
 }
 
+type Insets = { top?: number; bottom?: number; left?: number; right?: number };
+type MapSize = { width: number; height: number };
+
+/** Shared by native and Google web. Never cache a fit that has no drawable area. */
+export function routePadding(size: MapSize, insets: Insets = {}, margin = 44) {
+  const top = Math.max(0, insets.top ?? 0), bottom = Math.max(0, insets.bottom ?? 0);
+  const left = Math.max(0, insets.left ?? 0), right = Math.max(0, insets.right ?? 0);
+  const width = size.width - left - right, height = size.height - top - bottom;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 40 || height < 40) return null;
+  const extra = (room: number) => Math.max(0, Math.min(margin, Math.floor((room - 80) / 2)));
+  const x = extra(width), y = extra(height);
+  return { top: top + y, bottom: bottom + y, left: left + x, right: right + x };
+}
+
+export function nativeRouteFrame(points: Point[]) {
+  const bounds = fitBounds(points);
+  const [[west, south], [east, north]] = bounds;
+  return { bounds, region: {
+    latitude: (south + north) / 2, longitude: (west + east) / 2,
+    latitudeDelta: Math.max((north - south) * 1.6, 0.02), longitudeDelta: Math.max((east - west) * 1.6, 0.02),
+  } };
+}
+
+// Shift the camera opposite the desired screen displacement of the car. The map widens the shorter span to fill its shape.
+export function nativeFollowRegion(driver: Point, size: MapSize, insets: Insets = {}) {
+  const { top = 0, bottom = 0, left = 0, right = 0 } = insets;
+  const delta = 0.012, wide = size.width / (size.height * Math.cos(driver.latitude * Math.PI / 180));
+  return {
+    latitude: driver.latitude + Math.max(delta, delta / wide) * (top - bottom) / (2 * size.height),
+    longitude: driver.longitude + Math.max(delta, delta * wide) * (right - left) / (2 * size.width),
+    latitudeDelta: delta, longitudeDelta: delta,
+  };
+}
+
 /** A pin map's own frame inside its full-screen box: offset so its centre (where the pin is drawn and the centre the map
  * reports) is the centre of what the top bar and panel leave visible. Renderers without camera padding use it (Apple, Google). */
-export function pinFrame(insets?: { top?: number; bottom?: number; left?: number; right?: number } | null) {
+export function pinFrame(insets?: Insets | null) {
   const top = insets?.top ?? 0, bottom = insets?.bottom ?? 0, left = insets?.left ?? 0, right = insets?.right ?? 0;
   return { position: 'absolute' as const, top: Math.max(0, top - bottom), bottom: Math.max(0, bottom - top), left: Math.max(0, left - right), right: Math.max(0, right - left) };
 }

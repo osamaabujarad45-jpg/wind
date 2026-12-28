@@ -506,7 +506,7 @@ const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
   order_id INTEGER PRIMARY KEY REFERENCES orders(id),
   driver_id INTEGER NOT NULL REFERENCES users(id),
   blocked_by INTEGER NOT NULL REFERENCES users(id),
-  service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),
+  service TEXT NOT NULL CHECK (service IN ('ride','parcel','freight','shop')),
   from_status TEXT NOT NULL,
   trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),
   blocked_at INTEGER NOT NULL,
@@ -522,7 +522,7 @@ const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
 db.exec('BEGIN IMMEDIATE');
 try {
   const existing = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'courier_block_reviews'").get();
-  const widening = existing && !String(existing.sql).includes("'shop'");
+  const widening = existing && (!String(existing.sql).includes("'shop'") || !String(existing.sql).includes("'ride'"));
   if (widening) db.exec('ALTER TABLE courier_block_reviews RENAME TO legacy_courier_block_reviews');
   db.exec(createBlockReviews);
   if (widening) db.exec(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status,
@@ -548,6 +548,8 @@ CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id
 if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
   db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER CHECK (channel_set IS NULL OR channel_set BETWEEN 1 AND 1000)');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
+if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'commission_bps'))
+  db.exec('ALTER TABLE shop_orders ADD COLUMN commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000)');
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
 // order SQLite's ALTER TABLE page gives for a referenced table), with foreign keys off for those statements only. Ids are kept.

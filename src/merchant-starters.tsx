@@ -1,6 +1,6 @@
 // A shop opens with something on its shelves: the usual items of its kind, already named in both languages, waiting only for a price.
 import { useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from './api';
 import { Art } from './art';
@@ -12,6 +12,8 @@ import { radius, space } from './theme';
 import { useTheme } from './theme-context';
 import { Button, ErrorText, Field, fill, haptic, Press, Rail, Row, Section, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
+import { wrapAbove } from './text-scale';
+import { useTextScale } from './use-text-scale';
 
 const priceOf = (text: string) => { const agorot = minorFromText(text); return Number.isSafeInteger(agorot) && agorot >= 1 ? agorot : null; };
 
@@ -31,6 +33,7 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
   const [error, setError] = useState('');
   const requestId = useRef<string | null>(null);
   const once = useOnce();
+  const large = useTextScale() > wrapAbove, wide = useWindowDimensions().width < 360 || large; // two a row, so a name is never cut
   const nameOf = (item: StarterItem) => language === 'ar' ? item.nameAr : item.nameEn;
   const edit = (next: typeof picked) => { requestId.current = null; setError(''); setPicked(next); }; // another list is another request
   const ready = picked.length > 0 && picked.every(entry => priceOf(entry.price) !== null);
@@ -53,7 +56,7 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
     <View style={[styles.grid, { flexDirection: rtl ? 'row-reverse' : 'row' }]}>
       {kind.starterItems.map((item, index) => {
         const on = picked.some(entry => entry.index === index);
-        return <Press key={item.nameEn} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={nameOf(item)} disabled={busy} containerStyle={styles.cell}
+        return <Press key={item.nameEn} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={nameOf(item)} disabled={busy} containerStyle={[styles.cell, wide && { width: '50%' }]}
           onPress={() => { haptic.tap(); edit(on ? picked.filter(entry => entry.index !== index) : [...picked, { index, price: '' }]); }}
           style={[styles.tile, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : 'transparent' }, !on && shadow]}>
           <Art name={item.art} size={62} rtl={rtl} />

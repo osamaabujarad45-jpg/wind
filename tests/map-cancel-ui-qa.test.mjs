@@ -86,10 +86,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const closedMaxH = flatten(headerScroll.props.style).maxHeight;
   assert.ok(closedMaxH <= Math.floor(844 * 0.45) - GRIP - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
   assert.ok(GRIP + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
-  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - GRIP, 'footer container caps at the peek budget minus the grip');
+  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - GRIP - 48, 'footer container caps at the peek budget minus the grip and one header row');
 
-  // Extreme: 320x568 at 200% text with a tall footer (200px). The closed header must yield below any floor rather than
-  // push the closed sheet past the 45% budget and crush the map strip (15 Dec review: strip fell to 16-27%).
+  // Extreme: 320x568 at 200% text with a tall footer (200px). The header keeps one 48dp row, the footer scrolls in the rest, and
+  // the closed sheet stays inside the 45% budget so the map strip survives (15 Dec review: strip fell to 16-27%).
   dims.width = 320; dims.height = 568;
   room.props.onLayout({ nativeEvent: { layout: { height: 568 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
@@ -98,7 +98,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const extremeScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const extremeMax = flatten(extremeScroll.props.style).maxHeight;
   assert.ok(extremeMax < 64, 'closed header yields below the old 64dp floor when the footer exceeds the budget');
-  assert.ok(GRIP + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
+  const extremeFooter = flatten(childrenOf(find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end'))[1].props.style).maxHeight;
+  assert.equal(extremeMax, 48, 'the header row stays');
+  assert.equal(GRIP + extremeMax + Math.min(200, extremeFooter), Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
@@ -199,7 +201,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 // 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
 {
   const orderSrc = read('src/app/order/[id].tsx');
-  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen \|\| chatPanel;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const openChat = canChat \? \(\) => openPanel\('chat'/, 'the chat takes the sheet through the same panel path');
+  assert.match(orderSrc, /const showEta = [^\n]*!atPickup && !arrived;/, 'no minutes to a stop the captain already reached');
   assert.match(orderSrc, /problemSheet\.mode === 'no_show' && rideNoShow/, 'NoShow focusedPanel gates on live rideNoShow eligibility so wait extension releases focusedPanel');
   assert.match(orderSrc, /if \(problemSheet\?\.id === id && !problemOpen\) setProblemSheet\(null\);/, 'ineligible panel clears stale problemSheet so later grace expiry cannot re-enter focusedPanel while closed');
   assert.match(orderSrc, /footer=\{focusedPanel \? undefined :/, 'focused cancel/problem/safety panels suppress competing footer buttons');

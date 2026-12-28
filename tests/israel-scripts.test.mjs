@@ -1104,6 +1104,101 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     assert.match(res.stderr, /could not download .*pass a dated extract/);
     assert.ok(!existsSync(join(fresh, 'source.osm.pbf')));
   }
+
+  // 13. PS-07 cleanup traps: build-release.sh kills any live dry-run PID and removes staging/db/log/pid files;
+  //     provision.sh removes staged temp files on early exit without removing installed targets and preserves exit code.
+  {
+    const buildReleaseText = readFileSync(new URL('../infra/vm-israel/build-release.sh', import.meta.url), 'utf8');
+    assert.match(buildReleaseText, /^cleanup\(\) \{/m, 'build-release.sh defines cleanup()');
+    assert.match(buildReleaseText, /^trap cleanup EXIT$/m, 'build-release.sh registers EXIT cleanup trap');
+    assert.match(buildReleaseText, /kill -KILL "\$DRY_PID"/, 'build-release.sh escalates killing a live dry-run PID');
+    for (const target of ['"$DB" "$DB"-wal "$DB"-shm', '"$STAGE"', '/tmp/wind-release-export.log', '/tmp/wind-release-dry.log', '/tmp/wind-release-dry.pid', '/tmp/wind-release-ready.json', '/tmp/wind-release-report.log']) {
+      assert.ok(buildReleaseText.includes(target), `build-release.sh cleans ${target}`);
+    }
+
+    const bDir = mkdtempSync(join(root, 'build-release-'));
+    const bBin = join(bDir, 'bin'), bWs = join(bDir, 'ws'), bOut = join(bDir, 'releases'), bTmp = join(bDir, 'tmp');
+    for (const d of [bBin, bOut, bTmp, join(bWs, 'server'), join(bWs, 'assets'), join(bWs, 'infra', 'vm-israel'), join(bWs, 'scripts')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(bWs, 'server', 'main.ts'), '');
+    writeFileSync(join(bWs, 'assets', 'icon.png'), '');
+    writeFileSync(join(bWs, 'infra', 'vm-israel', 'backup.sh'), '#!/bin/sh\n');
+    writeFileSync(join(bWs, 'infra', 'vm-israel', 'restore.sh'), '#!/bin/sh\n');
+    writeFileSync(join(bWs, 'scripts', 'shift-reconcile.mjs'), '');
+    const spawnedPidFile = join(bDir, 'spawned.pid');
+    const buildCopy = join(bDir, 'build-release.sh');
+    let patchedBuild = buildReleaseText
+      .replace('export PATH=/home/agent/node24/bin:$PATH', 'export PATH="$PATH"')
+      .replaceAll('/home/agent/releases', bOut)
+      .replaceAll('/tmp/wind-release-', `${bTmp}/wind-release-`);
+    assert.notEqual(patchedBuild, buildReleaseText);
+    writeFileSync(buildCopy, patchedBuild);
+    const writeStub = (name, body) => { writeFileSync(join(bBin, name), `#!/bin/bash\n${body}\n`); chmodSync(join(bBin, name), 0o755); };
+    writeStub('npx', 'if [ -n "${FAKE_EXPORT_FAIL:-}" ]; then echo "export failed"; exit 1; fi; mkdir -p dist; echo ok > dist/index.html; echo "export ok"');
+    writeStub('node', `case "$*" in
+  *runtime-dependencies.mjs*) mkdir -p api-runtime/src api-runtime/node_modules; exit 0 ;;
+  *server/main.ts*) trap '' TERM; echo $$ > "${spawnedPidFile}"; exec "${realSleep}" 30 ;;
+  *) exit 0 ;;
+esac`);
+    writeStub('curl', `case "$*" in
+  *" -w "*) echo 000; exit 7 ;;
+  */api/ready*) i=0; while [ ! -e "${spawnedPidFile}" ] && [ $i -lt 50 ]; do "${realSleep}" 0.05; i=$((i + 1)); done; exit 7 ;;
+  *) exit 7 ;;
+esac`);
+    writeStub('sleep', 'exit 0');
+    const runBuild = (extra = {}) => spawnSync('bash', [buildCopy, bWs, 'test'], {
+      encoding: 'utf8',
+      env: { PATH: `${bBin}:${process.env.PATH}`, WIND_API_HOST: 'wind.example.org', ...extra },
+    });
+
+    const failedExport = runBuild({ FAKE_EXPORT_FAIL: '1' });
+    assert.equal(failedExport.status, 1, failedExport.stderr + failedExport.stdout);
+    assert.match(failedExport.stdout, /export failed/);
+    assert.deepEqual(readdirSync(bTmp), [], 'failed export removes stage and export log');
+
+    rmSync(spawnedPidFile, { force: true });
+    let spawnedPid = 0;
+    try {
+      const failedDry = runBuild();
+      assert.equal(failedDry.status, 1, failedDry.stderr + failedDry.stdout);
+      assert.match(failedDry.stdout, /dry run did not become ready/);
+      assert.ok(existsSync(spawnedPidFile), 'dry-run node stub started');
+      spawnedPid = Number(readFileSync(spawnedPidFile, 'utf8').trim());
+      assert.ok(Number.isInteger(spawnedPid) && spawnedPid > 0);
+      assert.throws(() => process.kill(spawnedPid, 0), { code: 'ESRCH' }, 'cleanup kills live dry-run PID even when TERM is ignored');
+      spawnedPid = 0;
+      assert.deepEqual(readdirSync(bTmp), [], 'failed dry run removes stage, db, logs, pid, and ready json');
+    } finally {
+      if (spawnedPid > 0) try { process.kill(spawnedPid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+
+    const provCleanupStart = provisionText.indexOf('KEY="" CADDY_NEW="" STATE_NEW="" OSRM_NEW=""');
+    const provCleanupEnd = provisionText.indexOf('\napt-get update -q', provCleanupStart);
+    assert.ok(provCleanupStart > 0 && provCleanupEnd > provCleanupStart, 'provision.sh registers EXIT cleanup trap before package/temp steps');
+    const provCleanup = provisionText.slice(provCleanupStart, provCleanupEnd);
+    assert.match(provCleanup, /^trap cleanup EXIT$/m);
+    for (const name of ['"$KEY"', '"$CADDY_NEW"', '"$STATE_NEW"', '"$OSRM_NEW"']) {
+      assert.ok(provCleanup.includes(name), `provision.sh cleanup tracks ${name}`);
+    }
+    for (const installed of ['/etc/caddy/Caddyfile', '/usr/share/keyrings/', '/etc/systemd/system/wind-osrm.service', '$TLS_ALIAS_FILE']) {
+      assert.ok(!provCleanup.includes(installed), `provision.sh cleanup never targets ${installed}`);
+    }
+    const pDir = mkdtempSync(join(root, 'provision-cleanup-'));
+    const keptTarget = join(pDir, 'installed-target');
+    writeFileSync(keptTarget, 'keep');
+    const provPathsFile = join(pDir, 'paths');
+    const provRes = spawnSync('bash', ['-euo', 'pipefail', '-c', `${provCleanup}
+KEY=$(mktemp "${pDir}/key.XXXXXX")
+CADDY_NEW=$(mktemp "${pDir}/caddy.new.XXXXXX")
+STATE_NEW=$(mktemp "${pDir}/alias.new.XXXXXX")
+OSRM_NEW=$(mktemp "${pDir}/osrm.XXXXXX")
+printf '%s\\n' "$KEY" "$CADDY_NEW" "$STATE_NEW" "$OSRM_NEW" > "${provPathsFile}"
+exit 7`], { encoding: 'utf8' });
+    assert.equal(provRes.status, 7, 'provision.sh cleanup preserves exact exit code');
+    const provTempPaths = readFileSync(provPathsFile, 'utf8').trim().split('\n');
+    assert.equal(provTempPaths.length, 4);
+    for (const path of provTempPaths) assert.equal(existsSync(path), false, `removed temp file ${path}`);
+    assert.equal(readFileSync(keptTarget, 'utf8'), 'keep', 'installed target file remains untouched');
+  }
   console.log('israel-scripts: install, backup and restore failure paths passed');
 } finally {
   rmSync(root, { recursive: true, force: true });

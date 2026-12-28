@@ -49,9 +49,10 @@ const newBoardingCode = () => String(randomInt(1000, 10000));
 export class RideLifecycle {
   private db: Persistence;
   private fail: Fail;
+  private wake?: (orderId: number) => void;
   onBoardingLocked?: (orderId: number) => Promise<void>;
   onNoShow?: (orderId: number, customerId: number) => Promise<void>;
-  constructor(db: Persistence, fail: Fail) { this.db = db; this.fail = fail; }
+  constructor(db: Persistence, fail: Fail, wake?: (orderId: number) => void) { this.db = db; this.fail = fail; this.wake = wake; }
   async metadataAvailable() {
     return this.db.backend === 'postgres' && await this.available() && !!await this.db.one('SELECT version FROM schema_migrations WHERE version=29');
   }
@@ -260,6 +261,7 @@ export class RideLifecycle {
     await this.db.run("UPDATE ride_lifecycle SET arrived_at=?,arrival_source='gps',arrival_actor_id=?,updated_at=? WHERE order_id=?", now, driverId, now, order.id);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_ARRIVED',?,?)",
       driverId, order.id, JSON.stringify({ source: 'gps', distanceMeters: Math.round(distance), fixAgeMs: now - fix.at }), now);
+    this.wake?.(Number(order.id));
     return null;
   }
 
@@ -320,6 +322,7 @@ export class RideLifecycle {
     await this.db.run('UPDATE ride_lifecycle SET grace_extended_at=?,updated_at=? WHERE order_id=? AND grace_extended_at IS NULL', now, now, orderId);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_GRACE_EXTENDED',?,?)",
       user.id, orderId, JSON.stringify({ extensionMs: RIDE_GRACE_EXTENSION_MS, assignmentEpoch: Number(order.assignment_epoch) }), now);
+    this.wake?.(orderId);
     return { ok: true, orderId, ride: await this.summary(orderId, viewer, order) };
   }
 
@@ -335,7 +338,7 @@ export class RideLifecycle {
   async overrideArrival(admin: Actor, orderId: number, body: Row) {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     await this.requireAvailable();
-    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
+    needStaff(await staffActor(this.db, admin as never, true), this.fail, 'support');
     const seen = this.seenArrivalEpoch(body, ['reason']), reason = this.reason(body);
     const order = await this.loadRideForArrival(orderId);
     this.guardArrivalEpoch(order, seen);
@@ -345,6 +348,7 @@ export class RideLifecycle {
     await this.db.run("UPDATE ride_lifecycle SET arrived_at=?,arrival_source='operator_override',arrival_actor_id=?,updated_at=? WHERE order_id=?", now, admin.id, now, orderId);
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'RIDE_ARRIVAL_OVERRIDE',?,?)",
       admin.id, orderId, JSON.stringify({ reason, driverId: Number(order.driver_id), assignmentEpoch: Number(order.assignment_epoch) }), now);
+    this.wake?.(orderId);
     return { ok: true, orderId, ride: await this.summary(orderId, admin, order) };
   }
 
@@ -352,7 +356,7 @@ export class RideLifecycle {
     if (admin.role !== 'admin') this.fail(403, 'forbidden');
     if (this.db.backend === 'sqlite') this.fail(409, 'ride_lifecycle_unavailable');
     await this.requireAvailable();
-    needStaff(await staffActor(this.db, admin as never), this.fail, 'support');
+    needStaff(await staffActor(this.db, admin as never, true), this.fail, 'support');
     this.fields(body, ['reason', 'rotate', 'expectedAssignmentEpoch', 'expectedPinRevision']);
     const reason = this.reason(body);
     const order = await this.db.one('SELECT * FROM orders WHERE id=?' + this.lock, orderId) ?? this.fail(404, 'not_found');
@@ -374,6 +378,9 @@ export class RideLifecycle {
       ON CONFLICT(order_id) DO UPDATE SET assignment_epoch=excluded.assignment_epoch,failures=0`, orderId, Number(order!.assignment_epoch));
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'BOARDING_RESET',?,?)",
       admin.id, orderId, JSON.stringify({ reason, ...(body.rotate === true ? { rotated: true, previousRevision: body.expectedPinRevision, assignmentEpoch: body.expectedAssignmentEpoch } : {}) }), Date.now());
+    // The live tag travels in the address, so it never carries the code: the order's own time tells the watchers to read it again.
+    await this.db.run('UPDATE orders SET updated_at=? WHERE id=?', Date.now(), orderId);
+    this.wake?.(orderId);
     return { ok: true, orderId };
   }
 
