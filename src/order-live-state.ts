@@ -23,6 +23,7 @@ type LiveOrderState = {
   myOffer?: { price?: number | null } | null;
   safetyHold?: boolean;
   shop?: unknown;
+  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean } | null;
   destinationChange?: unknown;
   pendingPickup?: unknown;
   dispute?: { status: string } | null;
@@ -50,6 +51,9 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     o.safetyHold ? 1 : 0,
     stringField(o.shop, 'state'),
     nestedStringField(o.shop, 'change', 'id'),
+    o.ride?.arrivedAt ?? '',
+    o.ride?.graceUntil ?? '',
+    o.ride?.graceExtended ? 1 : 0,
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
     ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),

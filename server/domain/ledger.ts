@@ -94,9 +94,12 @@ export class Ledger {
     const pay = isCaptainPay(entry.source);
     const remittance = entry.kind === 'remittance';
     // A correction books against the account of the entry it takes back (cash-ops.ts writes the audit row before this runs).
+    const reversalId = this.db.backend === 'postgres'
+      ? "CASE WHEN detail IS JSON OBJECT THEN detail::jsonb ->> 'reversalId' END"
+      : "CASE WHEN json_valid(detail) THEN CAST(json_extract(detail, '$.reversalId') AS TEXT) END";
     const correction = !remittance && amount < 0 && entry.source == null && entry.order_id == null
       ? await this.db.one(`SELECT detail FROM security_events WHERE action = 'CASH_REVERSED'
-          AND CASE WHEN detail IS JSON OBJECT THEN detail::json->>'reversalId' END = ? LIMIT 1`, String(entry.id)) : undefined;
+          AND ${reversalId} = ? LIMIT 1`, String(entry.id)) : undefined;
     const source = correction
       ? (await this.db.one('SELECT source FROM cash_entries WHERE id = ?', Number(JSON.parse(correction.detail).entryId)))?.source : entry.source;
     const other = pay

@@ -600,7 +600,7 @@ async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
   const shopView = shopBatch ? registerShop(() => {}, { ...shopDeps, db: reader,
     settings: () => persistence.memo('shopViewSettings', settings) }).view : undefined;
   return { reader, cards, shopBatch, shopView, destAvailable, settlements, offers, deliveries, blockedDrivers,
-    ride: new RideLifecycle(reader, fail),
+    ride: new RideLifecycle(reader, fail, orderId => wakeOrderLive(orderId)),
     ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail), scope: new ResourceScope(reader, fail) }) };
 }
 
@@ -1001,7 +1001,7 @@ async function readRateLimit(key: string, maximum: number, windowMs: number) {
 }
 // Public share-link routes: per address before the lookup, so made-up tokens cannot flood database reads; generous enough for shared mobile addresses.
 async function limitTrackAddress(kind: string, req: IncomingMessage, maximum: number) {
-  const key = identityKey(kind, clientAddress(req)), windowMs = 10 * 60_000;
+  const key = identityKey(kind, addressBlock(clientAddress(req))), windowMs = 10 * 60_000;
   if (persistence.backend === 'sqlite' && kind !== 'track-view') {
     // Preserve the public live/ETA/realtime address guard: one marker per window
     // permits an operator to block or reset an address before any token lookup.
@@ -1167,7 +1167,7 @@ async function hasOpenDispatch(orderId: number) {
   return !!await one(`SELECT 1 FROM dispatch_rounds WHERE order_id = ? AND state = 'open'
     UNION ALL SELECT 1 FROM dispatch_offers WHERE order_id = ? AND state = 'open' LIMIT 1`, orderId, orderId);
 }
-const rideLifecycle = new RideLifecycle(persistence, fail);
+const rideLifecycle = new RideLifecycle(persistence, fail, orderId => wakeOrderLive(orderId));
 registerRideLifecycleRoutes(route, rideLifecycle);
 const resourceScope = new ResourceScope(persistence, fail, wakeOrderLive);
 registerResourceScopeRoutes(route, resourceScope);
@@ -1752,7 +1752,7 @@ async function emailAuthority({ user, body, req }: Ctx & { user: User }) {
 }
 async function limitEmailSend(purpose: 'verify' | 'reset', recipient: string, address: string) {
   await limit(identityKey(`recovery-${purpose}-recipient`, recipient.toLowerCase()), 5, 60 * 60_000);
-  await limit(identityKey(`recovery-${purpose}-address`, address), 20, 60 * 60_000);
+  await limit(identityKey(`recovery-${purpose}-address`, addressBlock(address)), 20, 60 * 60_000);
 }
 
 route('POST', '/api/me/email/code', async ctx => {
@@ -4551,6 +4551,18 @@ const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offe
   && order.driverId === driverId && activeStatuses.includes(order.status);
 /** The same for an offer: the customer may take it before the captain hears that it arrived. Once the job has moved on, a price is refused. */
 const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && order.status === 'assigned';
+const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
+  if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
+  const shopView = target.shop;
+  if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) fail(400, 'invalid_input');
+  const fee = rawFee as number;
+  const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
+  const currentShekels = currentAgorot / 100;
+  if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
+  // D-ShopFee (7 Dec 2026): captain may lower shop delivery to a whole shekel down to ₪7, never higher.
+  if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) fail(400, 'invalid_input');
+  return { effectivePrice: fee, loweredAgorot: fee * 100 };
+};
 route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
@@ -4559,18 +4571,6 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   const freshDriver = (await one('SELECT id, role, status, vehicle, approved_at FROM users WHERE id = ?', user.id));
   if (!freshDriver || freshDriver.role !== 'driver' || freshDriver.status !== 'active') fail(403, 'blocked');
   user.vehicle = freshDriver!.vehicle;
-  const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
-    if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
-    const shopView = target.shop;
-    if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) return fail(400, 'invalid_input');
-    const fee: number = rawFee;
-    const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
-    const currentShekels = currentAgorot / 100;
-    if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
-    // D-ShopFee (7 Dec 2026): captain may lower shop delivery to a whole shekel down to ₪7, never higher.
-    if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) return fail(400, 'invalid_input');
-    return { effectivePrice: fee, loweredAgorot: fee * 100 };
-  };
   if (body.offerId !== undefined || body.leaseNonce !== undefined) {
     const dispatched = await dispatch.acceptOffer({ driverId: user.id, orderId: Number(params[0]), offerId: body.offerId, leaseNonce: body.leaseNonce, capacityProtocol: body.capacityProtocol, expectedRequirementsRevision: body.expectedRequirementsRevision }, guardRideAssignment, async () => {
       const offered = (await getOrder(Number(params[0]), user));
@@ -4581,6 +4581,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       const offeredRate = await driverRate(user.id);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
+      if (shippingOrder(offered)) await recordAssignedFrom(offered.id, user.id, user.id, body.position);
       const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
       const changedOffer = (await run(
         offeredLowered !== null
@@ -6252,8 +6253,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       o.requeued = (o.status === 'assigned' || o.status === 'at_pickup') && !handedOver;
       // Recover the goods or finish the occupied ride before a sole administrator opens
       // a pay review that requires a different deciding administrator. This transaction rolls back the block.
-      if (privateAdminEnabled() && !o.requeued && !o.supportHolds
-          && (o.service !== 'ride' || persistence.backend === 'postgres')) fail(409, 'handover_before_block');
+      if (privateAdminEnabled() && !o.requeued && !o.supportHolds) fail(409, 'handover_before_block');
       if (o.requeued) { // not collected yet: back to the pool, never above the customer's agreed fare (7 Dec 2026)
         const backPrice = await restoredFare(Number(o.id), o.service as Service, Number(o.recommended_price ?? o.price), Number(o.price)); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
@@ -6265,7 +6265,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       else if (o.service === 'ride') {
         // SRS §2.1: the rider pays nothing; the captain's trip so far waits on the block review.
         // ponytail: trip so far = half the booked fare; measured distance comes with the active GPS route.
-        if (persistence.backend === 'postgres' && await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
+        if (await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
           VALUES (?, ?, ?, 'ride', ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING`, o.id, target.id, user.id, o.status,
           Math.floor(fareCents(o) / 2), now, twoWorkingDays(now)); // a promo is Wind's cost, never the captain's
         await run("UPDATE orders SET status = 'cancelled', commission = NULL, return_code = NULL, updated_at = ? WHERE id = ?", now, o.id);
@@ -6499,9 +6499,14 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
 route('POST', '/api/admin/users/:id/identity-code', async ({ user, params }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'support');
-  const target = (await supportTarget(params[0]));
-  if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
-  if (!await (await reserveEmailCode(target, 'support'))()) fail(409, 'user_changed');
+  const send = await emailTransaction(async () => {
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail, 'support');
+    const target = await supportTarget(params[0], true);
+    if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
+    return reserveEmailCode(target, 'support');
+  });
+  if (!await send()) fail(409, 'user_changed');
   return { sent: true };
 });
 route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body }) => {
@@ -6837,7 +6842,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           need(current, 'driver'); needActive(current);
           user = current;
           if (work.service === 'ride' && !work.shared && !canTake([], 'ride', work, current.vehicle)) fail(409, 'wrong_vehicle');
-          if (driverWork[2] === 'accept') await guardCashCap(current.id, work.price, await driverRate(current.id), undefined, work.id);
+          if (driverWork[2] === 'accept') {
+            const { effectivePrice } = resolveShopAcceptFee(work, body.deliveryFee);
+            await guardCashCap(current.id, effectivePrice, await driverRate(current.id), undefined, work.id);
+          }
         }
         if (legacyWork) await eligibility.guard(user!.id, Number(driverWork[1]), driverWork[2] as 'accept'|'offer', body.capacityProtocol, body.price, body.expectedRequirementsRevision);
       } else if (req.method === 'POST' && customerOffer) {
@@ -6896,7 +6904,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       // current authority. It owns short transactions and command results instead of an HTTP-long lock.
       payload = await invoke();
     } else if (['POST','PATCH','DELETE'].includes(req.method ?? '') &&
-      (/^\/api\/(?:auth\/(?:login|register|reset(?:\/(?:code|link(?:\/code)?))?|entra)|me\/(?:password|delete|email(?:\/(?:code|verify|link(?:\/confirm)?))?)|admin\/users\/\d+\/password)$/.test(url.pathname)
+      (/^\/api\/(?:auth\/(?:login|register|reset(?:\/(?:code|link(?:\/code)?))?|entra)|me\/(?:password|delete|email(?:\/(?:code|verify|link(?:\/confirm)?))?)|admin\/users\/\d+\/(?:password|identity-code))$/.test(url.pathname)
         || /^\/api\/partner\//.test(url.pathname))) {
       // These routes own short transactions. Hashing credentials or waiting for a mail provider
       // inside the envelope would hold a pooled connection for that external work.
