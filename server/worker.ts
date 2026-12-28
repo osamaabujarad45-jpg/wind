@@ -91,7 +91,7 @@ export class DurableWorker {
     if (!user || suppressAdminPush(user.role)) return;
     if (event.path?.startsWith('/admin') && user.role!=='admin') return;
     if (event.path?.startsWith('/driver') && user.role!=='driver') return;
-    const ttl=kind==='job' ? 300 : kind==='offer' ? 600 : 3600;
+    const ttl=(kind==='job' || kind==='location_silent') ? 300 : kind==='offer' ? 600 : 3600;
     const remaining=Math.floor((work.occurred_at+ttl*1000-Date.now())/1000);
     if (remaining<=0) return;
     if (work.order_id) {

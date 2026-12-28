@@ -86,6 +86,23 @@ try {
   await db.run("UPDATE users SET role='customer' WHERE id=?",admin.user.id);
   await other('/admin/cash/remittance',{token:admin.token,body:adminCommand,expect:403});
   await db.run("UPDATE users SET role='admin' WHERE id=?",admin.user.id);
+  // B-1: blocked admin or demoted staff cannot replay saved /api/admin/cash/:id/reverse or /api/admin/* commands.
+  const adj=await call('/admin/cash/adjustment',{token:admin.token,body:{commandId:randomUUID(),payload:{driverId:driver.user.id,amountCents:10,note:'Reversible charge',currency:'ILS'}}});
+  const revCommand={commandId:randomUUID(),payload:{reason:'Reversing test charge',currency:'ILS'}};
+  const revResult=await call(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand});
+  assert.deepEqual(await other(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand}),revResult);
+  await db.run("UPDATE users SET status='blocked' WHERE id=?",admin.user.id);
+  await other(`/admin/cash/${adj.id}/reverse`,{token:admin.token,body:revCommand,expect:403});
+  await other('/admin/cash/remittance',{token:admin.token,body:adminCommand,expect:403});
+  await db.run("UPDATE users SET status='active' WHERE id=?",admin.user.id);
+  const finance=await register('0599800009');
+  await db.run("UPDATE users SET role='admin' WHERE id=?",finance.user.id);
+  await db.run("INSERT INTO staff_roles(user_id,staff_role,granted_by,granted_at) VALUES(?,'finance',?,?)",finance.user.id,admin.user.id,Date.now());
+  const adj2=await call('/admin/cash/adjustment',{token:finance.token,body:{commandId:randomUUID(),payload:{driverId:driver.user.id,amountCents:10,note:'Finance charge',currency:'ILS'}}});
+  const rev2={commandId:randomUUID(),payload:{reason:'Finance reversal',currency:'ILS'}};
+  await call(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2});
+  await db.run("UPDATE staff_roles SET staff_role='support' WHERE user_id=?",finance.user.id);
+  await other(`/admin/cash/${adj2.id}/reverse`,{token:finance.token,body:rev2,expect:403});
   // Different money commands cannot reserve the same remaining driver cash balance twice.
   const cashRaces=await Promise.all([a,b].map(server=>fetch(server.base+'/admin/cash/remittance',{method:'POST',
     headers:{Authorization:`Bearer ${admin.token}`,'Content-Type':'application/json'},

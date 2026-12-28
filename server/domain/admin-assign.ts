@@ -81,7 +81,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
       // Same lock order as the driver accept: order (HTTP preflight), rider fence, captain, then policy (Sol R3-H2).
       if (deps.db.backend === 'postgres') {
         await deps.guardRideAssignment(orderId);
-        await one('SELECT id FROM users WHERE id = ? FOR UPDATE', driverId);
+        await one("SELECT id FROM users WHERE id = ? AND role = 'driver' FOR UPDATE", driverId);
         await one('SELECT id FROM orders WHERE id = ? FOR UPDATE', orderId);
       }
       const driver = (await one('SELECT id, role, status, vehicle, approved_at FROM users WHERE id = ?', driverId)) ?? fail(404, 'not_found');

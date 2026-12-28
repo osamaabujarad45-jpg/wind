@@ -29,6 +29,29 @@ try {
       WHEN OLD.status <> 'pending' OR NEW.amount_cents <> OLD.amount_cents OR NEW.driver_id <> OLD.driver_id OR NEW.kind <> OLD.kind
       BEGIN SELECT RAISE(ABORT, 'cash ledger is append-only'); END;`);
   db.prepare("UPDATE cash_entries SET note = 'legacy rewrite' WHERE id = ?").run(entry.id);
+  // Reproduce pre-PS-06 courier_block_reviews CHECK without 'ride' (with a preserved row) to verify upgrade widening.
+  db.exec(`DROP TABLE courier_block_reviews;
+    CREATE TABLE courier_block_reviews (
+      order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+      driver_id INTEGER NOT NULL REFERENCES users(id),
+      blocked_by INTEGER NOT NULL REFERENCES users(id),
+      service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),
+      from_status TEXT NOT NULL,
+      trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),
+      blocked_at INTEGER NOT NULL,
+      due_at INTEGER NOT NULL,
+      decided_at INTEGER,
+      decided_by INTEGER REFERENCES users(id),
+      cleared INTEGER CHECK (cleared IN (0,1)),
+      paid_cents INTEGER CHECK (paid_cents >= 0),
+      note TEXT NOT NULL DEFAULT '',
+      CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),
+      CHECK (decided_by IS NULL OR decided_by <> blocked_by)
+    );
+    INSERT INTO orders(id,customer_id,driver_id,service,pickup_city,pickup_address,pickup_lat,pickup_lng,dropoff_city,dropoff_address,dropoff_lat,dropoff_lng,price,commission,status,created_at,updated_at)
+      VALUES(99,1,1,'parcel','ramallah','A',31.9,35.2,'ramallah','B',31.91,35.21,20,2,'in_transit',1,1);
+    INSERT INTO courier_block_reviews(order_id,driver_id,blocked_by,service,from_status,trip_pay_cents,blocked_at,due_at,note)
+      VALUES(99,1,1,'parcel','in_transit',1000,1,2,'pre-upgrade');`);
   db.exec('DROP INDEX subscriptions_user_status; DROP INDEX sessions_user; DROP INDEX security_events_action_id;');
   db.close();
 
@@ -64,6 +87,13 @@ try {
   upgraded.exec("DELETE FROM sessions WHERE token_hash = 'two'");
   assert.deepEqual(upgraded.prepare('SELECT endpoint FROM push_subscriptions').all().map(row => row.endpoint), ['unbound'], 'an ended session takes its browser with it');
   assert.match(upgraded.prepare("SELECT sql FROM sqlite_master WHERE name = 'courier_block_reviews'").get().sql, /'ride','parcel','freight','shop'/);
+  assert.equal(upgraded.prepare('SELECT note FROM courier_block_reviews WHERE order_id = 99').get().note, 'pre-upgrade',
+    'widening courier_block_reviews preserves existing rows');
+  upgraded.exec(`INSERT INTO orders(id,customer_id,driver_id,service,pickup_city,pickup_address,pickup_lat,pickup_lng,dropoff_city,dropoff_address,dropoff_lat,dropoff_lng,price,commission,status,created_at,updated_at)
+    VALUES(100,2,1,'ride','ramallah','A',31.9,35.2,'ramallah','B',31.91,35.21,20,2,'in_transit',1,1);
+    INSERT INTO courier_block_reviews(order_id,driver_id,blocked_by,service,from_status,trip_pay_cents,blocked_at,due_at,note)
+    VALUES(100,1,3,'ride','in_transit',1000,1,2,'ride-review');`);
+  assert.equal(upgraded.prepare('SELECT service FROM courier_block_reviews WHERE order_id = 100').get().service, 'ride');
   // A blocked administrator has no authority in a locked mutation on this backend either.
   const persistence = new Persistence({ sqlite: upgraded });
   const staff = { id: 3, role: 'admin', status: 'active' };

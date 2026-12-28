@@ -43,13 +43,13 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
       policy.sessionHash, user.id, now - SESSION_DAYS * SESSION_DAY_MS, now - SESSION_IDLE_DAYS * SESSION_DAY_MS)) fail(401,'unauthorized');
     const driverAction = /^\/api\/jobs\//.test(path) || /^\/api\/orders\/\d+\/(?:advance|release|exception)$/.test(path);
     const customerAction = path === '/api/orders' || /^\/api\/orders\/\d+\/offers\/\d+\/accept$/.test(path);
-    if ((path.startsWith('/api/admin/') && actor.role !== 'admin')
+    if ((path.startsWith('/api/admin/') && (actor.role !== 'admin' || actor.status === 'blocked'))
       || ((driverAction || path.startsWith('/api/driver/cash')) && actor.role !== 'driver')
       || (customerAction && actor.role !== 'customer')) fail(403,'forbidden');
     if ((driverAction || customerAction) && actor.status !== 'active')
       fail(403,actor.status === 'pending' ? 'pending_approval' : 'blocked');
     if (driverAction && policy.requirePermanentDriverApproval && !actor.approved_at) fail(403,'pending_approval');
-    if (/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/resolve)$/.test(path)) needStaff(await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true), fail, 'finance');
+    if (/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/.test(path)) needStaff(await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true), fail, 'finance');
     if (proofResetActor) needStaff(proofResetActor, fail, 'support');
     if (saved.payload_hash !== hash) fail(409, 'idempotency_conflict');
     const response = JSON.parse(saved.response);

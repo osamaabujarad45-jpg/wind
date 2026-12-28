@@ -522,7 +522,7 @@ const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
 db.exec('BEGIN IMMEDIATE');
 try {
   const existing = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'courier_block_reviews'").get();
-  const widening = existing && !String(existing.sql).includes("'shop'");
+  const widening = existing && (!String(existing.sql).includes("'shop'") || !String(existing.sql).includes("'ride'"));
   if (widening) db.exec('ALTER TABLE courier_block_reviews RENAME TO legacy_courier_block_reviews');
   db.exec(createBlockReviews);
   if (widening) db.exec(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status,
