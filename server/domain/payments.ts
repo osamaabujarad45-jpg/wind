@@ -132,6 +132,7 @@ export class Payments {
       return existing;
     });
     if (prior) return prior;
+    this.db.clearTransactionGuard(); // reserved under their authority; the provider's answer is recorded whatever happens to it
     let result: Result; try { result = await provider.create(id, body.amountMinor); } catch { result = { outcome: 'timeout', providerRef: '' }; }
     await this.db.run('INSERT INTO payment_attempts(id,intent_id,provider_ref,outcome,created_at) VALUES(?::uuid,?::uuid,?,?,?)', randomUUID(), id, result.providerRef || null, result.outcome, Date.now());
     if (result.outcome === 'captured') {
@@ -228,6 +229,7 @@ export class Payments {
       return { id, businessRef };
     });
     if (reservation.prior) return reservation.prior;
+    this.db.clearTransactionGuard();
     let result: Result; try { result = await provider.refund(intentId, amount, reservation.businessRef!); } catch { result = { outcome: 'timeout', providerRef: '' }; }
     return this.recordRefund(intentId, reservation.id!, 'requested', result);
   }
@@ -289,7 +291,7 @@ export class Payments {
   /** Collection closes with the order, so a delivery cannot finish while its goods cash was never recorded. The caller holds the order row. */
   async needCodRecorded(orderId: number) {
     if (!(await paymentsAvailable(this.db))) return;
-    if (await this.db.one("SELECT 1 AS open FROM merchant_cod WHERE order_id=? AND status='expected'", orderId)) this.fail(409, 'cod_uncollected');
+    if (await this.db.one("SELECT 1 AS open FROM merchant_cod WHERE order_id=? AND status='expected' AND goods_minor>0", orderId)) this.fail(409, 'cod_uncollected');
   }
   async collectCod(actor: Actor, orderId: number, body: Row) {
     await this.gate(); return this.tx(async () => {

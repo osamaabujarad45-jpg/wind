@@ -298,7 +298,7 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       try {
         pendingRef.current = request;
         const state = stateTagRef.current;
-        const suffix = `${path.includes('?') ? '&' : '?'}since=${since}${state == null ? '' : `&state=${encodeURIComponent(state)}`}`;
+        const suffix = `${path.includes('?') ? '&' : '?'}since=${since}${state == null ? '' : `&stateV=2&state=${encodeURIComponent(state)}`}`;
         const answer = await api<{ driverLocation: T | null; driverChanged?: boolean; orderChanged?: boolean; driverKey?: string | null }>(
           `${path}${suffix}`, undefined, undefined, request.signal);
         if (!request.signal.aborted) {

@@ -143,6 +143,8 @@ export class Persistence {
     if (!owner || owner.active) throw new Error('A transaction guard is set in a request scope, before its first transaction');
     owner.guard = check;
   }
+  /** The guarded write has committed: what follows reads its result, or records money a provider already moved. */
+  clearTransactionGuard() { const owner = this.owner(); if (owner) owner.guard = undefined; }
   private owner() {
     const owner = this.owners.getStore();
     if (owner?.closed) throw new Error('Database request scope already closed');

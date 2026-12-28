@@ -188,6 +188,20 @@ try {
   assert.equal((await cashLedger.collect(asDriver, refunded.id, { amountMinor: r2.dueMinor })).status, 'collected');
   assert.equal((await pay.query(customer, refunded.id)).status, 'refunded', 'a stale provider capture cannot conflict with valid cash after refund');
 
+  // Authority lost while the provider moves the money refuses nothing: the outcome is still recorded.
+  const moved = await settleByCard(), movedIntent = String((await f.db.one('SELECT id FROM payment_intents WHERE order_id=?', moved.id)).id);
+  let live = true;
+  provider.refund = async id => { live = false; return { outcome: 'captured', providerRef: `fake:${id}` }; };
+  await f.db.scope(async () => {
+    f.db.guardTransactions(async () => { if (!live) fail(403, 'forbidden'); });
+    await pay.refund(admin, movedIntent, moved.priceMinor, 'Authority lost at the provider');
+  });
+  assert.equal((await f.db.one('SELECT status FROM payment_intents WHERE order_id=?', moved.id)).status, 'refunded');
+  // Goods worth nothing leave no cash to record, so they never hold a delivery open.
+  const free = await f.book();
+  await pay.createCod(admin, free.id, { ...goods, goodsMinor: 0 });
+  await pay.needCodRecorded(free.id);
+
   const secondPoll = await f.book();
   await f.db.run("UPDATE orders SET payment_method='card',driver_id=?,status='completed',completed_at=?,commission=1 WHERE id=?", f.d1.user.id, Date.now(), secondPoll.id);
   const secondPollPrice = Number((await f.db.one('SELECT price_minor FROM orders WHERE id=?', secondPoll.id)).price_minor);

@@ -42,6 +42,7 @@ try {
     ['a road', 'POST', '/admin/roads', { name: 'Synthetic road', cities: ['nablus'] }, () => db.prepare('SELECT COUNT(*) n FROM checkpoints').get()],
     ['a road moved', 'POST', `/admin/roads/${road}/place`, { point: { latitude: 32.22, longitude: 35.26 } }, () => row('checkpoints', road)],
     ['a road removed', 'POST', `/admin/roads/${road}/remove`, {}, () => row('checkpoints', road)],
+    ['a road report', 'POST', `/roads/${road}/report`, { status: 'slow' }, () => db.prepare('SELECT COUNT(*) n FROM checkpoint_reports').get()],
     ["a cancelled order of a customer's", 'POST', `/orders/${open.id}/cancel`, {}, () => row('orders', open.id)],
   ];
   db.prepare("UPDATE orders SET status = 'on_hold', exception_reason = 'recipient_unreachable' WHERE id = ?").run(order.id);

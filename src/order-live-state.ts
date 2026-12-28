@@ -23,7 +23,7 @@ type LiveOrderState = {
   myOffer?: { price?: number | null } | null;
   safetyHold?: boolean;
   shop?: unknown;
-  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean } | null;
+  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean; boardingLocked?: boolean; boardingCode?: string } | null;
   destinationChange?: unknown;
   pendingPickup?: unknown;
   dispute?: { status: string } | null;
@@ -39,7 +39,8 @@ const offerDigest = (offers: LiveOffer[] | null | undefined) => Array.isArray(of
   ? offers.map(o => `${o?.driverId ?? ''}:${o?.price ?? ''}`).join(',')
   : '';
 
-export function orderLiveStateTag(o: LiveOrderState): string {
+/** `rideState` false: the tag of apps from before stateV=2. Both sides build this string, so it changes only behind that version. */
+export function orderLiveStateTag(o: LiveOrderState, rideState = true): string {
   return JSON.stringify([
     o.status,
     o.updatedAt,
@@ -54,10 +55,7 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
     ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),
-    // Added only once the captain has arrived: installed apps build this tag themselves, and a field sent for every order
-    // would never match theirs, so their held read would answer at once and reload the order in a loop.
-    ...(o.ride?.arrivedAt != null || o.ride?.graceExtended
-      ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}`] : []),
+    ...(rideState && o.ride ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}:${o.ride.boardingLocked ? 1 : 0}:${o.ride.boardingCode ?? ''}`] : []),
   ]);
 }
 

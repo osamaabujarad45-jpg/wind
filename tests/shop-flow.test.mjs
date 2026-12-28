@@ -502,6 +502,15 @@ try {
   await call(`/driver/cash/${reserved.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } });
   await call(undoPath, undo);
   assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
+  // A payout taken back lowers the balance the same way, so it waits for the handover too.
+  const owe = amountCents => call('/admin/cash/adjustment', { token: admin.token, body: { driverId: captain.user.id, amountCents, intent: 'charge', reason: 'Synthetic charge', requestId: randomUUID() } });
+  const fee = await owe(5000), paid = Number((await persistence.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, source)
+    VALUES (?, 'adjustment', 700, 'Synthetic payout', 'confirmed', ?, ?, 'payout')`, captain.user.id, admin.user.id, Date.now())).lastInsertRowid);
+  const waiting = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: 5700, requestId: randomUUID() } });
+  await err(`/admin/cash/${paid}/reverse`, { token: admin.token, body: { reason: 'Never handed over', requestId: randomUUID() } }, 409, 'remittance_pending');
+  await call(`/driver/cash/${waiting.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } });
+  for (const id of [paid, fee.id]) await call(`/admin/cash/${id}/reverse`, { token: admin.token, body: { reason: 'Synthetic undo', requestId: randomUUID() } });
+  assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
   if (persistence.backend === 'sqlite') {
     assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
     const copyPath = join(dir, 'legacy-rollback.db');

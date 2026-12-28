@@ -90,10 +90,9 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
     if (saved) return Number(saved.id) === done && saved.recorded_by === user.id ? deps.cashEntry(saved) : deps.fail(409, 'idempotency_conflict');
     if (done !== null) deps.fail(409, 'cash_already_reversed');
     if (!(await deps.one("SELECT 1 FROM users WHERE id = ? AND role = 'driver' AND phone NOT LIKE 'deleted-%'", entry.driver_id))) deps.fail(404, 'not_found');
-    if (entry.source !== 'payout') {
-      const { owedCents, pendingCents } = await deps.balance(entry.driver_id);
-      if (pendingCents > 0 && owedCents - pendingCents < Number(entry.amount_cents)) deps.fail(409, 'remittance_pending');
-    }
+    // Taking back a charge or a payout both lower what the captain owes, so neither may fall below a handover still waiting.
+    const { owedCents, pendingCents } = await deps.balance(entry.driver_id);
+    if (pendingCents > 0 && owedCents - pendingCents < Number(entry.amount_cents)) deps.fail(409, 'remittance_pending');
     const now = Date.now();
     const id = Number((await deps.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, request_id)
       VALUES (?, 'adjustment', ?, ?, 'confirmed', ?, ?, ?)`, entry.driver_id, -Number(entry.amount_cents), reason, user.id, now, body.requestId)).lastInsertRowid);

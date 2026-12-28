@@ -3994,7 +3994,7 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
     const o = await getOrder(Number(params[0]), viewer, true);
     if (!limited) { await readRateLimit(identityKey('order-live', user.id), 2400, 10 * 60_000); limited = true; }
     return { orderId: o.id, driverId: o.driverId, driverKey: o.driverId == null || o.driverTrackingEnded ? null : String(o.driverId),
-      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), holdOpen: isLiveWatchableStatus(o.status) };
+      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), installedStateTag: orderLiveStateTag(o, false), holdOpen: isLiveWatchableStatus(o.status) };
   }, query, req, true));
 });
 
@@ -4402,7 +4402,7 @@ route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
   if (!(await one('SELECT id FROM checkpoints WHERE id = ? AND active = 1', id))) fail(404, 'not_found');
   if ((await one('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? AND reporter_id = ? AND created_at > ?', id, user.id, Date.now() - 10 * 60_000))) fail(429, 'already_reported');
   (await limit(identityKey('road', user.id), 30, 60 * 60_000)); // across all checkpoints
-  (await run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
+  await writeTransaction(() => run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
   corridorBoard.invalidate();
   return (await roads());
 });
@@ -5257,7 +5257,7 @@ function wakeOrderLive(orderId: number, wakeAll = false) {
   persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (wakeAll || waiter.stateAware) waiter.wake(); }); });
 }
 type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
-  stateTag?: string; holdOpen?: boolean };
+  stateTag?: string; installedStateTag?: string; holdOpen?: boolean };
 async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, req: IncomingMessage, authenticated = false) {
   const since = Number(query.get('since')) || 0;
   const want = query.get('driver'); // the driver the client already shows: a fix from another car is never returned
@@ -5265,7 +5265,9 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   const wantState = query.get('state');
   const changed = (snapshot: LiveRead) => (want != null && want !== snapshot.driverKey)
     || (assignment != null && assignment !== String(snapshot.assignmentEpoch));
-  const stateChanged = (snapshot: LiveRead) => snapshot.stateTag != null && wantState !== snapshot.stateTag;
+  // Apps from before stateV=2 build the tag without its ride part. Comparing them with it would answer every read at once.
+  const tagOf = (snapshot: LiveRead) => query.get('stateV') === '2' ? snapshot.stateTag : snapshot.installedStateTag ?? snapshot.stateTag;
+  const stateChanged = (snapshot: LiveRead) => tagOf(snapshot) != null && wantState !== tagOf(snapshot);
   const now = (await read());
   if (changed(now)) return { driverLocation: null, driverKey: now.driverKey, driverChanged: true,
     ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
@@ -6400,6 +6402,11 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
   try {
     const actor = await staffActor(persistence, user, true);
     needStaff(actor, fail, 'driver_reviewer');
+    // An administrator is refused before the row lock: a role grant takes administrators in id order, and this would cross it.
+    if ((await one('SELECT role FROM users WHERE id = ?', Number(params[0])))?.role === 'admin') {
+      if (!accountModes) needStaff(actor, fail);
+      fail(409, 'cannot_change_admin');
+    }
     const target = (await one(`SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
     if (!accountModes && (target.role !== 'driver' || target.status !== 'pending')) needStaff(actor, fail);
     if (target.role === 'admin') fail(409, 'cannot_change_admin');
@@ -6881,9 +6888,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
     // An administrator's authority was read before the write began. Read it again, locked, first in each transaction the write
-    // opens. A role grant, an account edit or deletion and the phone routes do so themselves, after the locks they need first.
+    // opens. A role grant, an account edit or deletion and the phone routes do so themselves, after the locks they need first. Their own
+    // account and native push take that same row for update, so a shared lock first would deadlock two requests of one administrator.
     if (user?.role === 'admin' && ['POST','PATCH','DELETE'].includes(req.method ?? '')
-      && !/^\/api\/(?:me|auth|partner|admin\/phone)\/|^\/api\/admin\/(?:staff\/\d+\/role|users\/\d+)$/.test(url.pathname)) {
+      && !/^\/api\/(?:(?:me|auth|partner|admin\/phone|push\/native)\/|me$|admin\/(?:staff\/\d+\/role|users\/\d+)$)/.test(url.pathname)) {
       const actor = user, before = await staffActor(persistence, actor);
       persistence.guardTransactions(async () => {
         const now = await staffActor(persistence, actor, true);
@@ -6954,6 +6962,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         return invoke();
       }, { commandId: randomUUID() });
     } else payload = await invoke();
+    persistence.clearTransactionGuard();
     if (user?.accountMode && req.method === 'GET' && /^\/api\/(?:orders|jobs|driver|merchant)(?:\/|$)/.test(url.pathname)) {
       const latest = await authenticate(req, false) ?? fail(401, 'unauthorized');
       if (latest.accountMode !== user.accountMode || latest.modeRevision !== user.modeRevision) fail(409, 'mode_changed');

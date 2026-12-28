@@ -10,6 +10,8 @@ const staffDuties: [RegExp, ...string[]][] = [
   [/^\/api\/admin\/orders\/\d+\/shop\/(?:refund|unsellable)$/, 'finance'],
   // Resolve: only reattempt and return travel as durable commands (the custody confirmations are refused below).
   [/^\/api\/admin\/orders\/\d+\/(?:shop\/cancel|resolve)$/, 'support', 'dispatcher'],
+  [/^\/api\/orders\/\d+\/(?:cancel|scope\/resolve)$/, 'support', 'dispatcher'],
+  [/^\/api\/orders\/\d+\/cod\/(?:remit|resolve)$/, 'finance'],
   [/^\/api\/admin\/orders\/\d+\/(?:proof-reset|boarding-reset|arrival\/override|shop\/(?:fault|reset-pickup))$/, 'support'],
   [/^\/api\/admin\/orders\/\d+\/assign$/, 'dispatcher'],
 ];
@@ -44,7 +46,8 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     // Idempotency preserves a completed decision, never a revoked permission to its private result.
     // Read after the advisory-lock wait so a role change during that wait is observed too.
     const actor = await db.one('SELECT role,status,approved_at FROM users WHERE id=?',user.id) ?? fail(401,'unauthorized');
-    const duty = staffDuties.find(([pattern]) => pattern.test(path));
+    // A customer cancels their own order without a staff duty.
+    const duty = actor.role !== 'admin' && path.endsWith('/cancel') ? undefined : staffDuties.find(([pattern]) => pattern.test(path));
     const staff = duty && await staffActor(db, { id: user.id, role: actor.role, status: actor.status }, true);
     // Check the session after both the advisory wait and any staff row wait.
     const now = Date.now();
