@@ -134,9 +134,15 @@ export default function RouteMap(props: RouteMapProps) {
       };
       s.ls.push(map.addListener('dragstart', stopFollow));
       el.addEventListener('wheel', stopFollow, { passive: true });
-      const pinch = (event: TouchEvent) => { if (event.touches.length >= 2) stopFollow(); };
-      el.addEventListener('touchstart', pinch, { passive: true });
-      s.ls.push({ remove: () => { el.removeEventListener('wheel', stopFollow); el.removeEventListener('touchstart', pinch); } });
+      el.addEventListener('dblclick', stopFollow);
+      // A pinch, or a double tap (it zooms without a drag). One tap leaves the camera following.
+      let tapped = -Infinity;
+      const touch = (event: TouchEvent) => {
+        if (event.touches.length >= 2 || event.timeStamp - tapped < 300) stopFollow();
+        tapped = event.timeStamp;
+      };
+      el.addEventListener('touchstart', touch, { passive: true });
+      s.ls.push({ remove: () => { el.removeEventListener('wheel', stopFollow); el.removeEventListener('dblclick', stopFollow); el.removeEventListener('touchstart', touch); } });
       // Tiles drawn, not map constructed, is the readiness signal: a revoked key or exhausted quota never
       // draws tiles, and the deadline below turns that into the labelled fallback.
       const tiles = map.addListener('tilesloaded', () => { if (disposed || terminal.current) return; tiles.remove(); setReady(true); });

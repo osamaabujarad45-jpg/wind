@@ -54,6 +54,11 @@ for (const expandable of [false, true]) {
     'PlaceSheet also reserves its name when the caller relies on the measured ScrollView');
   const keyboard = computeMapSheetLayout({ ...input, roomHeight: 268, open: true, expandable: true });
   assert.equal(keyboard.footerMax, 72, '48dp action with two 12dp padding edges');
+  for (const [viewportHeight, roomHeight] of [[640, 360], [568, 308]]) {
+    const typing = computeMapSheetLayout({ ...input, viewportHeight, roomHeight });
+    assert.equal(typing.footerMax, 72, 'a closed sheet keeps its code field above the keyboard');
+    assert.equal(typing.grip + typing.headerLimit + typing.footerMax, Math.floor(typing.available * SHEET_PEEK_MAX), 'the header takes what is left');
+  }
   const tiny = computeMapSheetLayout({ ...input, roomHeight: 110, open: true, expandable: true });
   assert.equal(tiny.footerMax, tiny.available - tiny.grip);
 }

@@ -729,7 +729,10 @@ for (const file of ['route-map.native.tsx', 'google-map.native.tsx']) {
     options: { animated: false, edgePadding: { top: 64, bottom: 224, left: 144, right: 24 } } });
   h.render(undefined, { ...props, driver: first, follow: true });
   const region = h.host.regions.at(-1);
-  assert.ok(Math.abs(region.latitude - (first.latitude - 0.0015)) < 1e-9);
+  // The square 0.012 degree region is drawn taller on a portrait phone, so the shift uses the visible latitude span.
+  const visible = 0.012 * 640 * Math.cos(first.latitude * Math.PI / 180) / 480;
+  assert.ok(visible > 0.012);
+  assert.ok(Math.abs(region.latitude - (first.latitude - visible * 160 / 1280)) < 1e-9, 'the car sits in the middle of the clear height');
   assert.ok(Math.abs(region.longitude - (first.longitude - 0.0015)) < 1e-9);
   map.onPanDrag(); h.render();
   const button = Object.assign({}, ...find(h.tree, 'Pressable').style.flat().filter(Boolean));

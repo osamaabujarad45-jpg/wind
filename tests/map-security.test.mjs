@@ -60,7 +60,7 @@ for (const reduced of [false, true]) {
   let labels = 0;
   const ctx = { state: { mode: 'route', driver: { latitude: 32, longitude: 35 }, follow: true, insets: {} },
     mapEl: { clientWidth: 375, clientHeight: 669 }, map: { easeTo: camera => eases.push(camera) },
-    recenter: { style: {} }, moved: true, shown: null, previousOverview: null, drawnDriver: '',
+    recenter: { style: {} }, moved: true, shown: { latitude: 31.99, longitude: 35.01 }, previousOverview: null, drawnDriver: '',
     still: () => reduced, updateJourney() {}, wantsJourney: () => false, followOffset: () => [0, 20],
     validLine: () => null, labelTop: () => 0, FOLLOW_ZOOM: 16, layLabels: () => labels++ };
   runInNewContext(page.slice(page.indexOf('  recenter.onclick ='), page.indexOf("  map.on('resize', () => {"))
@@ -68,6 +68,7 @@ for (const reduced of [false, true]) {
   ctx.recenter.onclick();
   ctx.drawDriver();
   assert.equal(labels, 1, 'recenter repositions labels even without a move event');
+  assert.deepEqual([...eases[0].center], [35, 32], 'mid-glide, the camera goes where the car will stop');
   assert.deepEqual(eases.map(camera => camera.duration), [reduced ? 0 : 800], 'same-fix redraw preserves the ease');
 }
 const deadline = page.slice(page.indexOf('const readyTimeout ='), page.indexOf('let timer ='));

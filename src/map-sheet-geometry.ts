@@ -105,10 +105,11 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
   const closedRoom = Math.max(0, Math.floor(available * SHEET_PEEK_MAX) - grip);
   // A peek-only place sheet has no expanded detent to recover a hidden name.
   const reserve = !side && (scrollHeader || !expandable);
-  const minHeader = reserve ? Math.min(closedRoom, expandable ? sizes.touchMin : 72) : 0;
+  // One padded action comes before the header's row: with the keyboard up a closed sheet may not have room for both.
+  const action = sizes.touchMin + 24;
+  const minHeader = reserve ? Math.min(Math.max(0, closedRoom - (hasFooter ? action : 0)), expandable ? sizes.touchMin : 72) : 0;
   const closedFooterMax = closedRoom - minHeader;
   // At full height a keyboard can leave less than one padded action in the usual 45% peek.
-  const action = sizes.touchMin + 24;
   const footerMax = open && !side
     ? Math.max(Math.min(action, Math.max(0, available - grip)), closedRoom)
     : closedFooterMax;

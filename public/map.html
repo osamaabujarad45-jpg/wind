@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-KSmuSdklo+u1UyQz+UXbC4/VlXfi06BPtZ4kXuUAuVk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aI3WRcq7ri4+ODYMOSXO4jY4Qon2uVdO2/PdY4eOnfE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
@@ -811,13 +811,13 @@ map.once('style.load', () => {
   recenter.onclick = () => {
     moved = false; recenter.style.display = 'none';
     updateJourney(wantsJourney());
-    const car = shown ?? state.driver;
     previousOverview = null;
-    if (car && state.follow) {
-      const offset = followOffset();
-      if (state.driver) drawnDriver = driverMeta(state.driver, offset).key;
-      map.easeTo({ center: [car.longitude, car.latitude], zoom: FOLLOW_ZOOM, offset, duration: still() ? 0 : 800 });
-    } else if (car) {
+    if (state.driver && state.follow) {
+      // Where the car is going, not where its glide is now: the same fix will not move the camera again.
+      const offset = followOffset(), { target, key } = driverMeta(state.driver, offset);
+      drawnDriver = key;
+      map.easeTo({ center: [target.longitude, target.latitude], zoom: FOLLOW_ZOOM, offset, duration: still() ? 0 : 800 });
+    } else if (state.driver) {
       drawnDriver = ''; drawDriver();
     } else refit(still() ? 0 : 800);
     layLabels();

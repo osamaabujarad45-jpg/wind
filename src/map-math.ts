@@ -114,13 +114,13 @@ export function nativeRouteFrame(points: Point[]) {
   } };
 }
 
-// Shift the camera opposite the desired screen displacement of the car.
+// Shift the camera opposite the desired screen displacement of the car. The map widens the shorter span to fill its shape.
 export function nativeFollowRegion(driver: Point, size: MapSize, insets: Insets = {}) {
   const { top = 0, bottom = 0, left = 0, right = 0 } = insets;
-  const delta = 0.012;
+  const delta = 0.012, wide = size.width / (size.height * Math.cos(driver.latitude * Math.PI / 180));
   return {
-    latitude: driver.latitude + delta * (top - bottom) / (2 * size.height),
-    longitude: driver.longitude + delta * (right - left) / (2 * size.width),
+    latitude: driver.latitude + Math.max(delta, delta / wide) * (top - bottom) / (2 * size.height),
+    longitude: driver.longitude + Math.max(delta, delta * wide) * (right - left) / (2 * size.width),
     latitudeDelta: delta, longitudeDelta: delta,
   };
 }
