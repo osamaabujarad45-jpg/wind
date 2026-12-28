@@ -582,7 +582,7 @@ export const ar = {
   problemCantFind: 'مش لاقي {name}',
   problemCantFindSub: 'ابعت رسالة في ويند أو اتصل',
   problemNotHere: '{name} مش موجود',
-  problemNotHereLocked: 'بتفتح بعد انتهاء 5 دقائق مجانية · بقي {t}',
+  problemNotHereLocked: 'بتفتح بعد انتهاء الانتظار المجاني · بقي {t}',
   problemNotHereReady: 'خلص الانتظار المجاني · بتقدر تمشي هلأ',
   problemRoadClosed: 'الطريق مسكر',
   problemRoadClosedSub: 'بلّغ عنه؛ بنلاقي طريق ثاني أو بنخبر {name}',

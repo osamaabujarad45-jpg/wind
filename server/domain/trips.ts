@@ -27,6 +27,7 @@ type Ctx = { user: User; params: string[]; body: Row; query: URLSearchParams };
 type Register = (method: string, path: string, handler: (ctx: Ctx) => Promise<unknown>) => unknown;
 export type TripDeps = {
   db: Persistence; enabled: boolean; fail: Fail; uuid: RegExp;
+  jobEnd: (order: Row, now: number) => number;
   need: (user: User, role: 'customer' | 'driver' | 'admin') => void; needActive: (user: User) => void;
   limit: (key: string, max: number, windowMs: number) => Promise<unknown>; identityKey: (kind: string, id: number) => string;
   text: (value: unknown, max: number, required?: boolean) => string; normalizePhone: (input: string) => string | null;
@@ -41,19 +42,27 @@ export type TripDeps = {
   documentRefusal: (driverId: number, at?: number) => Promise<string | null>; measured: (driverId: number) => Promise<boolean>;
   captainOnline: (driverId: number) => Promise<boolean>; safetyFree: (orderId: number) => Promise<void>;
   ensureAssignment: (orderId: number, driverId: number) => Promise<void>; clearAssignment: (orderId: number) => Promise<void>;
-  restoredFare: (orderId: number, recommended: number, current: number) => Promise<number>;
+  restoredFare: (orderId: number, service: Service, recommended: number, current: number) => Promise<number>;
   reoffer: (orderId: number, customerId: number, exceptDriver: number) => Promise<void>;
   queuePush: (users: (number | null)[], kind: 'assigned' | 'released' | 'offer_accepted', order: number, path?: string) => Promise<void>;
   wakeOrderLive: (orderId: number) => void;
 };
 
+class BookingsMoved extends Error {}
+/** One new booking costs one more try. A trip has at most seven seats, so this is never the limit in practice. */
+const LOCK_TRIES = 10;
+
 export function registerTrips(route: Register, deps: TripDeps) {
   const { db, fail, need, needActive } = deps;
-  const pg = db.backend === 'postgres', lock = pg ? ' FOR UPDATE' : '';
+  const pg = db.backend === 'postgres';
+  /** A trip's command that finds a booking made while it waited (lockTrip) lets every lock go and starts again. */
   const tx = async <T>(work: () => Promise<T>): Promise<T> => {
-    await db.exec('BEGIN IMMEDIATE');
-    try { const result = await work(); await db.exec('COMMIT'); return result; }
-    catch (error) { await db.exec('ROLLBACK'); throw error; }
+    for (let left = LOCK_TRIES; left > 0; left--) {
+      await db.exec('BEGIN IMMEDIATE');
+      try { const result = await work(); await db.exec('COMMIT'); return result; }
+      catch (error) { await db.exec('ROLLBACK'); if (!(error instanceof BookingsMoved)) throw error; }
+    }
+    return fail(503, 'service_unavailable'); // the app sends the same command again
   };
   const integer = (value: unknown, code = 'invalid_input') => Number.isSafeInteger(value) ? value as number : fail(400, code);
   const partySize = (value: unknown) => optionsFor('ride').includes(String(value)) && Number.isInteger(value) ? value as number : fail(400, 'invalid_option');
@@ -72,27 +81,28 @@ export function registerTrips(route: Register, deps: TripDeps) {
     tripId, tripId, now, exceptRider))!;
     return Number(row.booked) + Number(row.held);
   }
-  /** What the captain carries besides this trip. */
-  const otherLoad = async (captainId: number, tripId: number): Promise<Load[]> => (await db.all(`SELECT service, shared, option FROM orders
-    WHERE driver_id = ? AND status IN (${activeSql}) AND id NOT IN (SELECT order_id FROM trip_bookings WHERE trip_id = ?)`, captainId, tripId))
+  /** What the captain carries besides this trip and would still carry an hour before it leaves. */
+  const otherLoad = async (captainId: number, trip: Row, now: number): Promise<Load[]> => (await db.all(`SELECT * FROM orders
+    WHERE driver_id = ? AND status IN (${activeSql}) AND id NOT IN (SELECT order_id FROM trip_bookings WHERE trip_id = ?)`, captainId, trip.id))
+    .filter(r => deps.jobEnd(r, now) > Number(trip.depart_from) - TRIP_NEAR_MS)
     .map(r => ({ service: r.service as Service, shared: !!Number(r.shared ?? 0), option: r.option == null ? null : String(r.option) }));
   const vehicleOf = async (captainId: number) => ((await db.one('SELECT vehicle FROM users WHERE id = ?', captainId))?.vehicle ?? null) as Vehicle | null;
   async function free(trip: Row, now: number, exceptRider = 0): Promise<number> {
-    const captain = Number(trip.captain_id), vehicle = await vehicleOf(captain);
-    const car = now >= Number(trip.depart_from) - TRIP_NEAR_MS ? freeSeats(await otherLoad(captain, Number(trip.id)), vehicle) : seatsFor(vehicle);
+    const captain = Number(trip.captain_id), car = freeSeats(await otherLoad(captain, trip, now), await vehicleOf(captain));
     return Math.max(0, Math.min(Number(trip.seats), car) - await taken(Number(trip.id), now, exceptRider));
   }
-  /** Seats that near trips hold and that are not active orders yet, as shared riders for canTake: today's shared rides see one count. */
-  async function nearLoads(captainIds: number[], now = Date.now()): Promise<Map<number, Load[]>> {
-    const loads = new Map<number, Load[]>();
+  /** Seats that near trips hold and that are not active orders yet, as shared riders for canTake: today's shared rides see one count.
+   *  A trip is near in the hour before it leaves (`from`), and also for a job that would still run then (`until`, that job's end). */
+  async function nearLoads(captainIds: number[], now = Date.now(), until = now): Promise<Map<number, (Load & { from: number })[]>> {
+    const loads = new Map<number, (Load & { from: number })[]>();
     if (!deps.enabled || !captainIds.length) return loads;
-    const list = captainIds.map(() => '?').join(','), near = now + TRIP_NEAR_MS;
-    for (const r of await db.all(`SELECT t.captain_id, ${seatsSql} AS seats FROM trips t JOIN trip_bookings b ON b.trip_id = t.id JOIN orders o ON o.id = b.order_id
+    const list = captainIds.map(() => '?').join(','), near = Math.max(now, until - 1) + TRIP_NEAR_MS;
+    for (const r of await db.all(`SELECT t.captain_id, t.depart_from, ${seatsSql} AS seats FROM trips t JOIN trip_bookings b ON b.trip_id = t.id JOIN orders o ON o.id = b.order_id
         WHERE t.captain_id IN (${list}) AND t.state IN ${LIVE} AND t.depart_from <= ? AND o.status = 'requested'
-      UNION ALL SELECT t.captain_id, h.seats FROM trips t JOIN seat_holds h ON h.trip_id = t.id
+      UNION ALL SELECT t.captain_id, t.depart_from, h.seats FROM trips t JOIN seat_holds h ON h.trip_id = t.id
         WHERE t.captain_id IN (${list}) AND t.state IN ${LIVE} AND t.depart_from <= ? AND h.expires_at > ?`, ...captainIds, near, ...captainIds, near, now)) {
       const id = Number(r.captain_id);
-      loads.set(id, [...(loads.get(id) ?? []), { service: 'ride', shared: true, option: String(Number(r.seats)) }]);
+      loads.set(id, [...(loads.get(id) ?? []), { service: 'ride', shared: true, option: String(Number(r.seats)), from: Number(r.depart_from) - TRIP_NEAR_MS }]);
     }
     return loads;
   }
@@ -112,14 +122,17 @@ export function registerTrips(route: Register, deps: TripDeps) {
   }
 
   // ---- Locks: the trip's orders by id, then the captain, then the trip. A booking takes the rider's fence first. The same
-  // order as a driver accept (order, rider fence, captain), so neither can hold what the other waits for. ----
+  // order as a driver accept (order, rider fence, captain), so neither can hold what the other waits for. A booking can still
+  // commit between the first and the second lock. Its order is then not locked, and locking it now would be the wrong way round,
+  // so the command starts again. With the captain and the trip locked no further booking can come. ----
   async function lockTrip(id: number, withOrders = true): Promise<Row> {
     const peek = await db.one('SELECT captain_id FROM trips WHERE id = ?', id) ?? fail(404, 'not_found');
-    if (pg) {
-      if (withOrders) await db.all('SELECT id FROM orders WHERE id IN (SELECT order_id FROM trip_bookings WHERE trip_id = ?) ORDER BY id FOR UPDATE', id);
-      await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', peek.captain_id);
-    }
-    return (await db.one('SELECT * FROM trips WHERE id = ?' + lock, id))!;
+    if (!pg) return (await db.one('SELECT * FROM trips WHERE id = ?', id))!; // SQLite's writer lock already holds everything
+    const locked = new Set(withOrders ? (await db.all('SELECT id FROM orders WHERE id IN (SELECT order_id FROM trip_bookings WHERE trip_id = ?) ORDER BY id FOR UPDATE', id)).map(r => Number(r.id)) : []);
+    await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', peek.captain_id);
+    const trip = (await db.one('SELECT * FROM trips WHERE id = ? FOR UPDATE', id))!;
+    if (withOrders && (await db.all('SELECT order_id FROM trip_bookings WHERE trip_id = ?', id)).some(r => !locked.has(Number(r.order_id)))) throw new BookingsMoved();
+    return trip;
   }
   const ownTrip = async (user: User, id: number) => { const trip = await lockTrip(id); return Number(trip.captain_id) === user.id ? trip : fail(404, 'not_found'); };
   const openBookings = (tripId: number) => db.all(`SELECT o.*, b.seats_booked, b.seat_price_agorot FROM trip_bookings b JOIN orders o ON o.id = b.order_id JOIN trips t ON t.id = b.trip_id
@@ -186,7 +199,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
     for (const order of riders) {
       const id = Number(order.id), customer = Number(order.customer_id);
       if (await db.one("SELECT 1 FROM safety_incidents WHERE order_id = ? AND status = 'open'", id)) continue; // support decides that one
-      const price = Math.min(Number(order.price), await deps.restoredFare(id, Number(order.recommended_price ?? order.price), Number(order.price)));
+      const price = Math.min(Number(order.price), await deps.restoredFare(id, 'ride', Number(order.recommended_price ?? order.price), Number(order.price)));
       const due = Number(order.scheduled_for) <= now + PUBLISH_AHEAD_MS; // sooner than a scheduled ride's release: captains hear it now
       await db.run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, status = 'searching', job_alerted_at = ?, updated_at = ? WHERE id = ?`, price, due ? now : null, now, id);
       await db.run('INSERT OR IGNORE INTO order_releases (order_id, driver_id, released_at) VALUES (?, ?, ?)', id, captain, now);
@@ -201,12 +214,13 @@ export function registerTrips(route: Register, deps: TripDeps) {
   }
 
   // ---- Timers (section 9). Runs with the feature off too: that is how a switched-off trip gives its riders back. ----
-  async function sweep(now = Date.now()): Promise<number> {
+  // `own` runs each step in a transaction of its own, so no trip's locks are kept while the next trip's are taken.
+  async function sweep(now: number, own: <T>(work: () => Promise<T>) => Promise<T>): Promise<number> {
     let changed = 0;
-    const due = await db.all(`SELECT id FROM trips WHERE state IN ${LIVE} ${deps.enabled ? 'AND depart_from <= ?' : ''} ORDER BY depart_from, id LIMIT 50`, ...(deps.enabled ? [now + TRIP_NEAR_MS] : []));
+    const due = await own(() => db.all(`SELECT id FROM trips WHERE state IN ${LIVE} ${deps.enabled ? 'AND depart_from <= ?' : ''} ORDER BY depart_from, id LIMIT 50`, ...(deps.enabled ? [now + TRIP_NEAR_MS] : [])));
     // A captain who may no longer drive: their later trips go too, so nobody waits for one.
-    const gone = deps.enabled ? await db.all(`SELECT t.id FROM trips t JOIN users u ON u.id = t.captain_id WHERE t.state IN ${LIVE} AND (u.role <> 'driver' OR u.status <> 'active') LIMIT 50`) : [];
-    for (const id of new Set([...due, ...gone].map(r => Number(r.id)))) changed += await tx(async () => {
+    const gone = deps.enabled ? await own(() => db.all(`SELECT t.id FROM trips t JOIN users u ON u.id = t.captain_id WHERE t.state IN ${LIVE} AND (u.role <> 'driver' OR u.status <> 'active') LIMIT 50`)) : [];
+    for (const id of new Set([...due, ...gone].map(r => Number(r.id)))) changed += await own(() => tx(async () => {
       const trip = await lockTrip(id), depart = Number(trip.depart_from);
       if (!isLive(trip)) return 0;
       const captain = await db.one('SELECT role, status FROM users WHERE id = ?', trip.captain_id), onRoad = await boarded(id);
@@ -219,8 +233,8 @@ export function registerTrips(route: Register, deps: TripDeps) {
       }
       if (trip.state === 'confirmed' && now >= depart && !(await openBookings(id)).length) { await db.run("UPDATE trips SET state = 'ended', updated_at = ? WHERE id = ?", now, id); return 1; }
       return 0;
-    });
-    await db.run('DELETE FROM seat_holds WHERE expires_at <= ?', now);
+    }));
+    await own(() => db.run('DELETE FROM seat_holds WHERE expires_at <= ?', now));
     return changed;
   }
 
@@ -384,14 +398,18 @@ export function registerTrips(route: Register, deps: TripDeps) {
     return deps.getOrder(orderId, user);
   });
 
-  // ---- The captain's commands. Each states the wanted result, so a resend finds it done. ----
+  // ---- The captain's commands. Each states the wanted result, so a resend finds it done. An edit also names the seats and the
+  // time it was made from: one that comes late, after another edit, changes nothing. ----
+  const seenTrip = (body: Row) => ({ seats: partySize(body.expectedSeats), departFrom: integer(body.expectedDepartFrom, 'invalid_schedule') });
+  const guardSeen = (trip: Row, seen: { seats: number; departFrom: number }) => { if (Number(trip.seats) !== seen.seats || Number(trip.depart_from) !== seen.departFrom) fail(409, 'trip_changed'); };
   route('POST', '/api/trips/:id/seats', async ({ user, params, body }) => {
     need(user, 'driver'); needActive(user);
-    const seats = partySize(body.seats);
+    const seats = partySize(body.seats), seen = seenTrip(body);
     return tx(async () => {
       const trip = await ownTrip(user, rowId(params[0]));
       if (Number(trip.seats) === seats) return view(trip, user);
       if (!isLive(trip)) fail(409, 'trip_closed');
+      guardSeen(trip, seen);
       if (seats < await taken(Number(trip.id), Date.now())) fail(409, 'seats_unavailable');
       if (seats > seatsFor(await vehicleOf(user.id))) fail(409, 'wrong_vehicle');
       if (seats > Number(trip.seats)) { // more seats reserve more commission
@@ -413,7 +431,7 @@ export function registerTrips(route: Register, deps: TripDeps) {
       const refused = await captainRefusal(user.id, Math.max(1, booked), Number(trip.depart_to) + Number(trip.minutes) * MINUTE);
       if (refused) fail(409, refused);
       if (!await deps.captainOnline(user.id)) fail(409, 'captain_offline');
-      const others = await otherLoad(user.id, Number(trip.id));
+      const others = await otherLoad(user.id, trip, now);
       if (freeSeats(others, await vehicleOf(user.id)) < Math.max(1, booked)) fail(409, 'vehicle_busy');
       const rate = await deps.driverRate(user.id);
       if (!others.length) await db.run('DELETE FROM driver_locations WHERE driver_id = ?', user.id); // as an accept: an older job's fix is not this trip's
@@ -424,11 +442,12 @@ export function registerTrips(route: Register, deps: TripDeps) {
   });
   route('POST', '/api/trips/:id/delay', async ({ user, params, body }) => {
     need(user, 'driver'); needActive(user);
-    const departFrom = integer(body.departFrom, 'invalid_schedule');
+    const departFrom = integer(body.departFrom, 'invalid_schedule'), seen = seenTrip(body);
     return tx(async () => {
       const trip = await ownTrip(user, rowId(params[0])), now = Date.now(), was = Number(trip.depart_from);
       if (was === departFrom) return view(trip, user);
       if (!isLive(trip) || await boarded(Number(trip.id))) fail(409, 'trip_closed');
+      guardSeen(trip, seen);
       if (departFrom < was || departFrom < now || departFrom > Number(trip.first_depart_from) + DELAY_MAX_MS) fail(400, 'invalid_schedule');
       const departTo = Number(trip.depart_to) + departFrom - was;
       await db.run('UPDATE trips SET depart_from = ?, depart_to = ?, updated_at = ? WHERE id = ?', departFrom, departTo, now, trip.id);

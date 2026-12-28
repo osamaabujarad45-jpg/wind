@@ -119,7 +119,9 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(66, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'money index migration 67 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(67, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 67 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'shared trips migration 68 is required');
+  await setup.run('INSERT INTO schema_migrations VALUES(68, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 68 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

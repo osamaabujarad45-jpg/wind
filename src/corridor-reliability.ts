@@ -1,11 +1,13 @@
 // Phase 43: Manual Corridor Reliability Board.
 // Pure, deterministic aggregation over West Bank intercity corridors.
-import { CLOSED_MINUTES, SLOW_MINUTES, type CityId } from './model.ts';
+import { CLOSED_MINUTES, SLOW_MINUTES, type CityId, type Point } from './model.ts';
+import { nearLine, type LngLatTuple } from './map-math.ts';
 
 export type CorridorRoadCheckpoint = {
   id: number;
   name: string;
   cities: readonly CityId[];
+  point?: Point | null;
   status: 'open' | 'slow' | 'closed' | null;
   reportedAt: number | null;
   agreeing: number;
@@ -26,6 +28,8 @@ export type CorridorReliability = {
   lastConfirmedAt: number | null;
   affectedCheckpoints: string[];
 };
+
+export type CorridorRoadGeometry = ReadonlyMap<string, readonly LngLatTuple[]>;
 
 /** Baseline confidence means that an apparently open corridor has no complete fresh report. */
 export const isCorridorUnknown = (corridor: Pick<CorridorReliability, 'state' | 'confidence'>): boolean =>
@@ -52,10 +56,15 @@ export const WEST_BANK_CORRIDORS: readonly (readonly [CityId, CityId])[] = [
 export function buildCorridorBoard(
   checkpoints: readonly CorridorRoadCheckpoint[],
   corridors: readonly (readonly [CityId, CityId])[] = WEST_BANK_CORRIDORS,
+  roadGeometry?: CorridorRoadGeometry,
+  checkpointRadius = 200,
 ): CorridorReliability[] {
   return corridors.map(([from, to]) => {
-    // A checkpoint affects a corridor when it lists at least one endpoint city (or both for strict pairs).
-    const matching = checkpoints.filter(cp => cp.cities.includes(from) || cp.cities.includes(to));
+    const line = roadGeometry?.get(`${from}:${to}`);
+    // A checkpoint is on this road when its pin is, or when the operator named both ends. The pin may sit beside another
+    // way between the two towns, and a real closure is never dropped for that. Naming one end alone proves nothing.
+    const matching = checkpoints.filter(cp => cp.cities.includes(from) && cp.cities.includes(to)
+      || !!line && !!cp.point && nearLine(cp.point, line, checkpointRadius));
     let slowCheckpoints = 0;
     let closedCheckpoints = 0;
     let maxAgreeing = 0;

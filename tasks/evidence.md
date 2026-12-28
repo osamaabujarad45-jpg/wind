@@ -904,7 +904,7 @@ Base `65dd6702`, code head `b71fe3d4`. PR #382 remains **HOLD**. Checks ran on N
 - **Results.** The unit suite passed 321 of 322 files. `audit-gate` cannot run in the sandbox copy, because its `node_modules` is a link, so CI decides it. Lint, app and server typechecks and the design check pass. The D-1 offer cases also pass on PostgreSQL 18. No browser gate ran for this slice: it changes no screen.
 - **Review.** Cash report and D-1: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon. D-2: **APPROVED** by Neon.
 - **CI.** All checks on `65dd6702` passed, including `audit-gate`.
-- **Still open in W5-R1.** The new 711 px cut-text check can pass without measuring any label, so it is not merged and its result does not count. GPT 6.3 Astra is correcting it.
+- **W5-R1 at that time.** The new 711 px cut-text check could pass without measuring any label, so it was held back. It is corrected in the next slice but one.
 
 ### Wave 3 slice: honest road reports and arrival minutes · 27 December 2026
 
@@ -914,4 +914,46 @@ Base `304d9266` (all CI checks passed), code head `b360f732`. PR #382 remains **
 - **Arrival minutes.** `GET /api/route` could return minutes with no ETA when a cached route expired within the same request, and apps read those as current. It now routes again once, and answers `route_unavailable` rather than bare minutes. A first version sent `minutes: null`; it was dropped because the published apps would show "0-2 min".
 - **Results.** The unit suite gives the same result as the slice above: every file passes except `audit-gate`, which CI decides. Lint, app and server typechecks and the design check pass. The Roads screen passes the accessibility gate in both languages, Day and Night, with and without reports, and both screenshots were read.
 - **Review.** Gemini 4 Neon asked for changes, which were made. A second Neon review on another account returned **APPROVED**.
-- **Open.** A checkpoint is linked to a road when it lists either end town, so one closure near Ramallah marks every Ramallah road closed. This is older than Wind 5. GPT 6.3 Astra is fixing it.
+- **Open then, fixed in the next slice.** A checkpoint was linked to a road when it listed either end town, so one closure near Ramallah marked every Ramallah road closed. This is older than Wind 5.
+
+### Wave 3 slice: cut text, closures on their own road, and the cash ceiling · 27 December 2026
+
+Base `0f043e9f` (all CI checks passed), code head `ef8822b2`. PR #382 remains **HOLD**.
+
+- **Map paint and cut text (W5-R1, Claude Duet, GPT 6.3 Astra and the lead).** Each of the 32 resize paints is reported, with every failure in it. The 711 px check now fails when it measures no label, and finds text lost between edges, in nested text and under a partial cover. The earlier 258/258 included two captain stages whose text check could pass without measuring anything. This one does not: **258 of 258** stages, **32 of 32** paints, 0 errors at `3ba86844`. The later commits change no screen.
+- **Closures on their own road (GPT 6.3 Astra and the lead).** A checkpoint now affects a road when it lists both end towns, or when its pin lies within 200 m of the usual road between them. The usual roads load in the background one at a time and refresh after six hours. A reader never waits for the router.
+- **Limit.** Six of the 11 pilot checkpoints list one road end or none, so they depend on that line. Until it loads, or if the router's usual road goes another way, their closure does not appear on the town-to-town board. The road then reads "No recent reports", never "Open", and the checkpoint list still shows the closure. Listing both towns on a checkpoint removes the dependency. Which roads the live router picks was not checked.
+- **Offers above the cash ceiling (DOT-6, Dot).** When an operator lowers the ceiling, a captain's offer above it is hidden and no longer keeps the search quiet; accepting it was already refused. Raising the ceiling shows the same offer again. The offer cases pass on SQLite and PostgreSQL 18.
+- **Results.** The unit suite passed 321 of 322 files at `ef8822b2`; `audit-gate` cannot run in the sandbox copy, so CI decides it. A first run found that the ceiling took a full order page to 26 SQL statements against a limit of 25. The ceiling is now read with the offers, and the limit is unchanged. Lint, app and server typechecks and the design check pass.
+- **Review.** Cut text and closures: **APPROVED** by Gemini 4 Neon, closures after three requested changes. Cash ceiling: **APPROVED** by GPT 6.3 Astra and Gemini 4 Neon on two routes, including the last change. Two of Astra's first findings were disputed; a second Astra review agreed they were not faults.
+
+### Wave 3 slice: no early no-show, and the expected stop label · 27 December 2026
+
+Base `ded5d44a`, code head `c356a312`. PR #382 remains **HOLD**.
+
+- **No-show (G-1, Claude Duet).** The five free minutes, and the rider's one two-minute extension, now start at the later of the captain's arrival and the booked time. Before, a captain who came early could report a no-show before the rider was due. The published apps count down to the server's time, so they need no update. The captain's card says "free waiting" instead of "5 free minutes", because an early captain waits longer.
+- **Expected stop label (found by Dot).** The 711 px check accepted any stop label in view. It now needs the one it is looking for. A screen run that stops early keeps its partial report.
+- **Results.** The unit suite passed 321 of 322 files at `62229d0f`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The commits after that change only the screen check, its helper and their test, which pass on their own. The ride wait cases pass on SQLite and PostgreSQL 18, and fail when the fix is removed. Lint, app and server typechecks and the design check pass. The full screen gate passes at `3a56f1e9` with the stricter label check: **258 of 258** stages, **32 of 32** paints, 0 errors.
+- **Review.** No-show: **APPROVED** by Gemini 4 Neon after one test correction, and separately by Dot. Screen check: **APPROVED** by Gemini 4 Neon.
+- **Not proved.** Nothing in this slice ran on a phone. The partial report has not been tried with a run that really stops early.
+
+### Wave 3 slice: the captain's cash limit in offers, and the kept delivery fee · 27 December 2026
+
+Base `2f45c50a`, code head `4592ba8e`. PR #382 remains **HOLD**.
+
+- **Offers over the captain's cash limit (DOT-8, Dot).** A customer no longer sees an offer that would take its captain over the cash limit; accepting it was already refused. The offer list and the accept check use one shared calculation, and the order page needs no extra SQL statement.
+- **Limit, older than this slice.** The list considers the 20 cheapest offers on an order. If all 20 belong to captains over their limit, a 21st valid offer stays hidden.
+- **Kept delivery fee (DOT-8, Dot).** When a captain releases a shop order or is blocked, the order keeps the delivery fee the customer confirmed, even if the price ceiling was lowered since. Rides and parcels are unchanged.
+- **Screen check report (found by Dot).** A run that failed while starting left the last passing report in place. Each run now replaces it at once, with a run id, start time and revision. With a real passing report in place, a forced browser start failure exited 1 and left only the unfinished report.
+- **Results.** The unit suite passed 322 of 323 files at `4592ba8e`; `audit-gate` cannot run in the sandbox copy, so CI decides it. The offer cases pass on SQLite and PostgreSQL 18. Lint, app and server typechecks and the design check pass. The full screen gate was not repeated, because no screen changed.
+- **Review.** Cash limit and delivery fee: **APPROVED** by Ember 1.1 and Gemini 4 Neon on two routes. Screen check report: **APPROVED** by Ember 1.1.
+- **Not proved.** Nothing in this slice ran on a phone.
+- **Web build behind a screen result (found by Dot).** `--no-build` could reuse an older web build. The check now reuses one only when the app's files, build settings, API address and the built files all match the build's receipt; otherwise it rebuilds. At `b4fbb6d6` the full screen gate refused a build without a receipt, rebuilt it and passed: **258 of 258** stages, **32 of 32** paints, 0 errors. A second start on the same files reused that build. **APPROVED** by Ember 1.1 after three requested changes. The unit suite passed 322 of 323 files at that commit (`audit-gate` is decided by CI).
+
+### OPPO walk of the 1.1.21 test app, in progress · 27 December 2026
+
+Debug-signed customer test app from `bbcd32b2`, APK SHA-256 `04afadbf28fdd069ca0cfa7f7b3b8bc5b2cd818c7183042dd7602e31df4bf37d`, on the OPPO CPH2127 (Android 12, Arabic) against an isolated test server. The published 1.1.20 on the phone was not touched. This is not the release-signed app.
+
+- **Works:** update from 1.1.18 with the sign-in kept, home, map tiles, destination list, pin, price, booking a ride, the road line, the cancel step, roads, orders, account, and reopening an active ride after a forced stop.
+- **Found:** a one-pixel strip of map shows on both sides of the bottom sheet, and a town can read "0.0 km" away. Not fixed yet.
+- **Not tested yet:** captain and admin apps, a ride with both phones' roles, sending, shop, background location, lost connection, TalkBack, and 200% text on the phone (the OPPO refuses that setting over the cable).

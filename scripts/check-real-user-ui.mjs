@@ -2,7 +2,7 @@
 // Exercises critical customer, booking, pin, cancel, order-again, driver, shop, merchant, admin, and guest flows
 // in Arabic (RTL) and English (LTR), 390dp & 320dp, Day & Night, asserting zero overlaps, zero obstructions,
 // zero crushed maps, zero duplicate cancel actions, and zero runtime/5xx errors.
-// Run with --no-build to reuse the last web export in .expo/real-user-qa-web.
+// Run with --no-build to reuse the web export in .expo/real-user-qa-web. It is rebuilt anyway if the app's files changed since.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +16,9 @@ import { apiCaller } from '../tests/support/api.mjs';
 import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
-import { assertRemakeFrame, assertRemakeTransition, measureRemakeFrame } from './lib/remake-geometry.mjs';
+import { exportSources, forgetExport, savedExportMatches, startRunReport } from './lib/run-report.mjs';
+import { recordWebExport } from './phone-test-server.mjs';
+import { measureRemakeFrame, remakeFrameReport, remakeResizeSummary, remakeTransitionReport } from './lib/remake-geometry.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const apiPort = Number(process.env.QA_API_PORT ?? 4291);
@@ -26,6 +28,7 @@ const webBase = `http://127.0.0.1:${webPort}`;
 const webDir = join(root, '.expo/real-user-qa-web');
 const outDir = join(root, '.expo/real-user-qa');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
+const runReport = startRunReport(outDir, root);
 
 // Hermetic local SQLite database — never touches production or caller databases.
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-real-user-qa-')), 'qa.sqlite');
@@ -42,15 +45,19 @@ delete process.env.WIND_POSTGRES_TEST_SCHEMA;
 delete process.env.DATABASE_URL;
 delete process.env.NODE_ENV;
 
-if (!process.argv.includes('--no-build') || !existsSync(join(webDir, 'index.html'))) {
+const buildEnv = { ...process.env, EXPO_PUBLIC_API_URL: apiBase, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1' };
+const sources = runReport.run.exportSources = exportSources(root, buildEnv);
+if (!process.argv.includes('--no-build') || !savedExportMatches(webDir, sources, apiBase)) {
   console.log('Building web export for real-user QA...');
+  forgetExport(webDir);
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, EXPO_PUBLIC_API_URL: apiBase, EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1' },
+    env: buildEnv,
   });
   writeFileSync(join(outDir, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
+  recordWebExport(webDir, sources, apiBase);
 }
 
 // Keep the real Ramallah–Nablus geometry in the visual gate. A two-point mock
@@ -263,6 +270,7 @@ async function withSession(lang, token, { viewport = { width: 390, height: 844 }
   }
 }
 
+let finished = false;
 try {
   for (const lang of ['ar', 'en']) {
     const c = copy[lang];
@@ -565,7 +573,6 @@ try {
               const measured=await monitor;
               if(measured.error)throw measured.error;
               rotation=measured.value;
-              assertRemakeTransition(rotation,{width:711,height:1138,open:false},{width,height,open:false});
             } catch(error) {
               rotationFailure=String(error.message);
               await page.setViewportSize({width,height});
@@ -580,12 +587,18 @@ try {
           const grip = await page.getByRole('button', { name: open ? c.sheetCollapse : c.sheetExpand, exact: true }).elementHandle();
           try {
             report.remakeFrame = await request.evaluate(measureRemakeFrame, { grip, open, routeLabels });
-            assertRemakeFrame(report.remakeFrame, { width, height, open });
+            for (const failure of remakeFrameReport(report.remakeFrame, { width, height, open }).failures) report.findings.push({ kind: 'REMAKE_GEOMETRY', ...failure });
           } catch (error) {
             report.findings.push({ kind: 'REMAKE_GEOMETRY', message: String(error.message) });
           } finally { await grip?.dispose(); }
-          if(rotation)report.remakeResize=rotation;
-          if(rotationFailure)report.findings.push({kind:'REMAKE_RESIZE',message:rotationFailure});
+          if(width===375 && !open) {
+            // Every one of the eight paints answers for itself, passed or not.
+            report.remakeResize=rotation;
+            report.remakePaints=remakeTransitionReport(rotation,{width:711,height:1138,open:false},{width,height,open:false});
+            if(rotationFailure)report.findings.push({kind:'REMAKE_RESIZE',message:rotationFailure});
+            for(const {paint,...result} of [{paint:'before',...report.remakePaints.before},...report.remakePaints.paints])
+              if(!result.pass)report.findings.push({kind:'REMAKE_RESIZE',paint,...result});
+          }
           allReports.push(report);
           const visible = await request.evaluate(actionFullyReachable);
           assert.ok(visible, `[${lang}] ${stage} must expose the full action without scrolling`);
@@ -699,16 +712,26 @@ try {
 
     // Keep the portrait tablet separate from the phone flows so their sheet state cannot leak.
     const tablet = { width: 711, height: 1138 };
-    for (const [who, path, stage, minMapPct, theme] of [
+    for (const [who, path, stage, minMapPct, theme, checkReading] of [
       [customer2, '/order/' + orderInTransit.id, '06d-order-in-transit-711', 45, 'day'],
-      [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night'],
+      // DriverMap browses without route markers. The assigned order must show its active pickup.
+      [driver1, '/driver', '07d-driver-jobs-night-711', 35, 'night', { expectedText: c.captainLaunchOfflineNotice, expectStopLabel: false }],
+      [driver1, '/order/' + orderAssigned.id, '07e-driver-order-night-711', 35, 'night', { expectedText: orderAssigned.pickupNote, expectStopLabel: true }],
     ]) {
       await withSession(lang, who.token, { viewport: tablet, theme }, async page => {
         await page.goto(webBase + path, { waitUntil: 'domcontentloaded' });
         await page.getByRole('button', { name: c.sheetExpand, exact: true }).first().waitFor();
-        await page.waitForTimeout(900);
+        if (checkReading) {
+          await page.getByText(checkReading.expectedText).first().waitFor();
+          if (checkReading.expectStopLabel) {
+            await page.frameLocator('iframe[data-wind-map]').locator('.stop-label:visible')
+              .filter({ hasText: checkReading.expectedText }).first().waitFor();
+          }
+        } else {
+          await page.waitForTimeout(900); // unchanged customer 06d flow
+        }
         assert.equal(new URL(page.url()).pathname.replace(/\/$/, ''), path, stage + ' redirected');
-        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true }));
+        allReports.push(await auditPage(page, stage, lang, { outDir, minMapPct, alwaysShot: true, checkReading }));
       });
     }
 
@@ -771,7 +794,10 @@ try {
     });
   }
 
+  const resized = allReports.filter(r => r.remakePaints);
+  const remakeResize = remakeResizeSummary(resized.map(r => r.remakePaints), 2 * 2); // two languages, two text sizes
   const summary = {
+    remakeResize,
     totalStages: allReports.length,
     stagesWithFindings: allReports.filter(r => r.findings.length > 0).length,
     totalFindings: allReports.reduce((s, r) => s + r.findings.length, 0),
@@ -782,7 +808,8 @@ try {
     runtimeErrors,
     reports: allReports,
   };
-  writeFileSync(join(outDir, 'report.json'), JSON.stringify(summary, null, 2));
+  runReport.save(summary);
+  finished = true;
   console.log('REAL_USER_QA_SUMMARY:', JSON.stringify({
     totalStages: summary.totalStages,
     stagesWithFindings: summary.stagesWithFindings,
@@ -791,6 +818,10 @@ try {
     runtimeErrorsCount: summary.runtimeErrorsCount,
     byKind: summary.byKind,
   }));
+  console.log('REMAKE_RESIZE_PAINTS:', JSON.stringify(remakeResize));
+  for (const r of resized) for (const p of r.remakePaints.paints) {
+    console.log(`  [${r.lang}] ${r.stage} paint ${p.paint}: tiles ${p.tilesReady ? 'ready' : 'NOT READY'}, area ${p.areaCovered ? 'ok' : 'FAILED'}, controls ${p.controlsReachable ? 'reachable' : 'BLOCKED'}${p.pass ? '' : ` (${p.failures.map(f => f.message).join('; ')})`}`);
+  }
   for (const b of behavioralFailures) console.error('BEHAVIOR_FAIL:', b);
   for (const e of runtimeErrors) console.error('RUNTIME_ERROR:', JSON.stringify(e));
   for (const r of allReports) {
@@ -800,9 +831,16 @@ try {
     }
   }
   assert.equal(summary.totalFindings, 0, `Real-user UI audit found ${summary.totalFindings} geometry/overlap/map defects (see ${outDir}/report.json)`);
+  assert.equal(remakeResize.passed, remakeResize.expected, `Remake resize passed ${remakeResize.passed} of ${remakeResize.expected} paints`);
   assert.equal(summary.behavioralFailuresCount, 0, `Real-user UI audit found ${summary.behavioralFailuresCount} behavioral failures`);
   assert.equal(summary.runtimeErrorsCount, 0, `Real-user UI audit found ${summary.runtimeErrorsCount} runtime errors`);
   console.log(`PASS real-user UI QA gate: ${summary.totalStages} stages verified with 0 overlaps, 0 obstructions, 0 crushed maps, 0 errors`);
+} catch (error) {
+  // A run that stops early keeps what it measured. A finished report is written above and stays as it is.
+  try { if (!finished) runReport.save({ stoppedBy: error?.message ?? String(error), totalStages: allReports.length,
+    remakeResize: remakeResizeSummary(allReports.filter(r => r.remakePaints).map(r => r.remakePaints), 2 * 2), behavioralFailures, runtimeErrors, reports: allReports });
+  } catch (unsaved) { console.error('Partial report not saved:', unsaved.message); } // a full disk must not hide the real failure
+  throw error;
 } finally {
   await browser.close().catch(() => {});
   await new Promise(r => web.close(r));

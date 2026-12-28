@@ -126,6 +126,12 @@ sqlite.prepare(`INSERT INTO merchant_kds_state(merchant_id,busy_extra_minutes,bu
   VALUES(?,15,?,'["2027-03-20"]',?)`).run(merchant, now + 1800000, now);
 sqlite.prepare(`INSERT INTO user_pair_blocks(blocker_id,blocked_id,order_id,created_at)
   VALUES(?,?,?,?)`).run(user, driver, order, now);
+// Shared trips (migration 68): a published trip, a booked seat and a hold cross with their order.
+const sharedTrip = sqlite.prepare(`INSERT INTO trips(captain_id,request_id,payload_hash,from_city,to_city,meet_lat,meet_lng,meet_note,drop_lat,drop_lng,drop_note,depart_from,depart_to,first_depart_from,
+  minutes,seats,seat_price_agorot,state,created_at,updated_at) VALUES(?,'synthetic-trip','synthetic','tulkarm','nablus',32.31,35.03,'Gate',32.22,35.25,'Gate',?,?,?,60,3,1300,'withdrawn',?,?)`)
+  .run(driver, now + 1, now + 2, now + 1, now, now).lastInsertRowid;
+sqlite.prepare('INSERT INTO trip_bookings(order_id,trip_id,seats_booked,seat_price_agorot,created_at) VALUES(?,?,2,1300,?)').run(order, sharedTrip, now);
+sqlite.prepare('INSERT INTO seat_holds(rider_id,trip_id,seats,expires_at) VALUES(?,?,1,?)').run(user, sharedTrip, now + 180000);
 sqlite.prepare('INSERT OR IGNORE INTO referral_codes(user_id,code) VALUES(?,?)').run(user,'WTEST3');
 sqlite.prepare('INSERT OR IGNORE INTO referrals(referee_id,referrer_id,order_id,reward_promo_id,created_at) VALUES(?,?,?,?,?)').run(driver,user,order,promo,now);
 sqlite.prepare("INSERT INTO push_keys(id,private_jwk) VALUES(1,'{\"synthetic\":true}') ON CONFLICT(id) DO NOTHING").run();
@@ -146,12 +152,13 @@ let restored, sqliteApi, pgApi, restoredApi;
 try {
   // A pre-A12 SQLite v3 snapshot has no priority column and no rejection table: it imports, and every order reads as standard.
   const legacySnapshot=structuredClone(snapshot);
-  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches'].includes(table.name));
+  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches','trips','trip_bookings','seat_holds'].includes(table.name));
   delete legacySnapshot.rows.order_command_rejections;
   delete legacySnapshot.rows.place_code_shares;
   delete legacySnapshot.rows.merchant_kds_state;
   delete legacySnapshot.rows.user_pair_blocks;
   delete legacySnapshot.rows.merchant_media;
+  for (const name of ['trips','trip_bookings','seat_holds']) delete legacySnapshot.rows[name];
   delete legacySnapshot.rows.merchant_item_batches;
   const legacyShops = legacySnapshot.tables.find(table => table.name === 'merchants');
   legacyShops.columns = legacyShops.columns.filter(column => !['kind', 'cover'].includes(column.name));
@@ -234,6 +241,8 @@ try {
   assert.equal((await database.one('SELECT place_code, entrance_role FROM place_code_shares WHERE owner_user_id=?', user)).place_code, 'WD-RAM-507S-39WK');
   assert.equal((await database.one('SELECT busy_extra_minutes FROM merchant_kds_state WHERE merchant_id=?', merchant)).busy_extra_minutes, 15);
   assert.equal((await database.one('SELECT order_id FROM user_pair_blocks WHERE blocker_id=? AND blocked_id=?', user, driver)).order_id, order);
+  assert.deepEqual(await database.one('SELECT t.captain_id, t.seats, b.seats_booked, h.seats AS held FROM trips t JOIN trip_bookings b ON b.trip_id=t.id JOIN seat_holds h ON h.trip_id=t.id WHERE b.order_id=?', order),
+    { captain_id: driver, seats: 3, seats_booked: 2, held: 1 }, 'a trip, its seat and its hold survive the import');
   assert.equal((await database.one('SELECT variant_groups FROM merchant_items WHERE id=?', item)).variant_groups, sampleVariantsJson);
   const redemptions=report.reconciliation.tables.find(t=>t.table==='promo_redemptions');
   assert.deepEqual(redemptions.keyColumns,['order_id'],'PK-less table uses its non-null unique natural key');
