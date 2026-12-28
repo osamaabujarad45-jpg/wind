@@ -378,6 +378,8 @@ export class RideLifecycle {
       ON CONFLICT(order_id) DO UPDATE SET assignment_epoch=excluded.assignment_epoch,failures=0`, orderId, Number(order!.assignment_epoch));
     await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'BOARDING_RESET',?,?)",
       admin.id, orderId, JSON.stringify({ reason, ...(body.rotate === true ? { rotated: true, previousRevision: body.expectedPinRevision, assignmentEpoch: body.expectedAssignmentEpoch } : {}) }), Date.now());
+    // The live tag travels in the address, so it never carries the code: the order's own time tells the watchers to read it again.
+    await this.db.run('UPDATE orders SET updated_at=? WHERE id=?', Date.now(), orderId);
     this.wake?.(orderId);
     return { ok: true, orderId };
   }

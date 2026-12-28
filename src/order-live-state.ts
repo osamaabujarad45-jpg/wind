@@ -23,7 +23,7 @@ type LiveOrderState = {
   myOffer?: { price?: number | null } | null;
   safetyHold?: boolean;
   shop?: unknown;
-  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean; boardingLocked?: boolean; boardingCode?: string } | null;
+  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean } | null;
   destinationChange?: unknown;
   pendingPickup?: unknown;
   dispute?: { status: string } | null;
@@ -55,7 +55,7 @@ export function orderLiveStateTag(o: LiveOrderState, rideState = true): string {
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
     ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),
-    ...(rideState && o.ride ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}:${o.ride.boardingLocked ? 1 : 0}:${o.ride.boardingCode ?? ''}`] : []),
+    ...(rideState && o.ride ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}`] : []),
   ]);
 }
 
