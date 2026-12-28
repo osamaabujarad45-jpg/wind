@@ -11,7 +11,8 @@ import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller } from './support/api.mjs';
 
 const path = join(await mkdtemp(join(tmpdir(), 'wind-staff-race-')), 'synthetic.sqlite');
-const api = await startApiProcess({ DB_PATH: path });
+// The rollback-journal mode waits 5 s for a lock (WAL: 250 ms), so the request outlasts the held lock below.
+const api = await startApiProcess({ DB_PATH: path, SQLITE_JOURNAL: 'DELETE' });
 const db = new DatabaseSync(path), call = apiCaller(() => api.base);
 db.exec('PRAGMA busy_timeout = 5000');
 const password = 'Synthetic-password';
