@@ -102,6 +102,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const syncInFlight = useRef<{ revision: number; seq: number; run: Promise<void> } | null>(null);
   const accountReadSeq = useRef(0);
   const appliedAccountSeq = useRef(0);
+  const mutationSeq = useRef(0);
+  const appliedMutationSeq = useRef(0);
   const signedInUser = useRef<number | null>(null);
   useEffect(() => { meRef.current = me; if (me) signedInUser.current = me.user.id; }, [me]);
   const [onboarded, setOnboarded] = useState(false);
@@ -185,6 +187,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setShopCartUser(null);
     clearHomeDestination();
     appliedAccountSeq.current = ++accountReadSeq.current;
+    appliedMutationSeq.current = ++mutationSeq.current;
     setLocationCleanupRequired(locationStopPending.current);
     accountLoaded.current = false;
     accountReadAt.current = 0;
@@ -262,7 +265,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // The 401 carries no reason (it must not tell a stolen token whose account it was); sign-in does, once the password is right.
   const expired = useCallback(() => { setAuthNotice(copy[languageRef.current].sessionEndedNotice); void ended(); }, [ended]);
 
-  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision(), readSeq?: number) => {
+  const receiveAccount = useCallback(async (data: Me, requestRevision = apiSessionRevision(), readSeq?: number, mutSeq?: number) => {
     const credential = apiSessionCredential();
     const previous = appliedProfile.current;
     const profile = data.accountProfile;
@@ -283,6 +286,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       suspendPresence();
     }
     if (readSeq !== undefined && readSeq > appliedAccountSeq.current) appliedAccountSeq.current = readSeq;
+    // Before any await: an older write's reply settling in the same tick must already see this one as applied.
+    if (mutSeq !== undefined && mutSeq > appliedMutationSeq.current) appliedMutationSeq.current = mutSeq;
     // Fence old callbacks and secure the persisted scope first. A native stop can hang or fail; neither
     // may leave the former captain's saved order available on a later cold launch. DriverWork concurrently
     // drops its actor on the checking gate, so old tracking and foreground work cannot keep running here.
@@ -425,12 +430,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!offline) return;
     // One read at a time: on a slow link the account itself takes longer than the interval, and stacked reads slow each other.
     let reading = false;
-    const timer = setInterval(() => {
-      if (reading) return;
+    let active = AppState.currentState == null || AppState.currentState === 'active';
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const poll = () => {
+      if (!active || reading) return;
       reading = true;
       void refresh().finally(() => { reading = false; });
-    }, 6_000);
-    return () => clearInterval(timer);
+    };
+    const start = () => { timer ??= setInterval(poll, 6_000); };
+    const stop = () => { if (timer !== undefined) { clearInterval(timer); timer = undefined; } };
+    if (active) start();
+    const sub = AppState.addEventListener('change', state => {
+      const next = state === 'active';
+      if (next === active) return;
+      active = next;
+      if (active) { start(); poll(); } else stop();
+    });
+    return () => { stop(); sub.remove(); };
   }, [offline, refresh]);
 
   // The server refused a write because this session is in another profile now, as after a switch whose reply was lost: read which
@@ -495,6 +511,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setShopCartUser(null);
       clearHomeDestination();
       appliedAccountSeq.current = ++accountReadSeq.current;
+      appliedMutationSeq.current = ++mutationSeq.current;
       setLocationCleanupRequired(false);
       setMe(null); setOffline(false); setOfflineSummary(null); setRecoveryGate(null);
       void stopBackgroundLocation().catch(() => {}); void stopPresence().catch(() => {});
@@ -537,19 +554,29 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         applyRuntimeConfig(config, revision);
       }).catch(() => {});
     };
-    // A launch has just read both. A sign-in has not.
-    if (Date.now() - accountReadAt.current > 5_000) quiet();
-    const timer = setInterval(() => {
+    let active = AppState.currentState == null || AppState.currentState === 'active';
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const tick = () => {
+      if (!active) return;
       quiet();
       if (Date.now() - pushCheckedAt >= 10 * 60_000) { pushCheckedAt = Date.now(); void registerNativePush(language, false); }
-    }, 60_000);
+    };
+    const start = () => { timer ??= setInterval(tick, 60_000); };
+    const stop = () => { if (timer !== undefined) { clearInterval(timer); timer = undefined; } };
+    // A launch has just read both. A sign-in has not.
+    if (active && Date.now() - accountReadAt.current > 5_000) quiet();
+    if (active) start();
     const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') return;
+      const next = state === 'active';
+      if (next === active) return;
+      active = next;
+      if (!active) { stop(); return; }
+      start();
       quiet();
       pushCheckedAt = Date.now();
       void registerNativePush(language, false);
     });
-    return () => { stopDiagnostics(); clearInterval(timer); sub.remove(); };
+    return () => { stopDiagnostics(); stop(); sub.remove(); };
   }, [signedIn, language, askAtSignIn, receiveAccount, applyRuntimeConfig]);
 
   const updateProfile = useCallback(async (path: string, input: object, arrived: (profile: Me['accountProfile']) => boolean) => {
@@ -557,8 +584,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!activeProfile) throw new ApiError('profile_not_active');
     const credential = apiSessionCredential();
     const revision = apiSessionRevision();
+    const mutSeq = ++mutationSeq.current;
     syncInFlight.current = null;
-    const seq = ++accountReadSeq.current;
     let data: Me;
     try { data = await api<Me>(path, { ...input, expectedRevision: activeProfile.revision }); }
     catch (error) {
@@ -568,13 +595,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const recoveryRevision = apiSessionRevision();
       const recoverySeq = ++accountReadSeq.current;
       data = await api<Me>('/me');
-      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq)) throw new ApiError('session_changed');
+      if (credential !== apiSessionCredential() || !await receiveAccount(data, recoveryRevision, recoverySeq, mutSeq)) throw new ApiError('session_changed');
       if (!arrived(data.accountProfile)) {
         throw error;
       }
       return;
     }
-    if (credential !== apiSessionCredential() || !await receiveAccount(data, revision, seq)) throw new ApiError('session_changed');
+    if (credential !== apiSessionCredential() || revision !== apiSessionRevision() || mutSeq < appliedMutationSeq.current) throw new ApiError('session_changed');
+    const applySeq = ++accountReadSeq.current;
+    if (!await receiveAccount(data, revision, applySeq, mutSeq)) throw new ApiError('session_changed');
   }, [receiveAccount]);
 
   const switchMode = useCallback((mode: AccountMode) =>

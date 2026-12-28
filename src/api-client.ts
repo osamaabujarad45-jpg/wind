@@ -59,6 +59,22 @@ export async function recheckClientUpdate() {
   return true;
 }
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
+/** `refused` is the request the server refused. A native upload names none: it is a write, so nothing repeats it. */
+export function noteClientUpdateRequired(error: unknown = 'client_update_required', refused = 'POST') {
+  const code = typeof error === 'string'
+    ? error
+    : error instanceof ApiError
+      ? error.message
+      : error && typeof error === 'object' && 'error' in error
+        ? (error as { error?: unknown }).error
+        : undefined;
+  if (code !== 'client_update_required') return;
+  updateRefusals++;
+  if (!updateRefusal || !refused.startsWith('GET ')) updateRefusal = refused; // a refused write outranks a refused read
+  if (updateRequired) return;
+  updateRequired = true;
+  for (const listener of [...updateListeners]) listener();
+}
 
 let token: string | null = null;
 let ownerDeviceToken: string | null = null;
@@ -206,14 +222,7 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
-    if (res.status === 426 && data?.error === 'client_update_required') {
-      updateRefusals++;
-      if (!updateRefusal || verb !== 'GET') updateRefusal = `${verb} ${url}`; // a refused write outranks a refused read
-      if (!updateRequired) {
-        updateRequired = true;
-        for (const listener of updateListeners) listener();
-      }
-    }
+    if (res.status === 426) noteClientUpdateRequired(data?.error, `${verb} ${url}`);
     // The reply belongs to a session that is gone. Its status is kept (servedStatus) for a caller that must settle its own
     // device state, as a cash command refused for good (Sol R16-M1); nothing else reads it.
     if (requestToken !== token || requestRevision !== sessionRevision)

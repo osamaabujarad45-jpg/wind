@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
+import { CLIENT_BUILD, clientUpdateRequired, configureApiModeRevision, subscribeClientUpdate } from '../src/api-client.ts';
+import { subscribeModeChanged } from '../src/api-signals.ts';
 const state={store:new Map(),calls:[],id:0};globalThis.__presenceRuntimeTest=state;
 const originalFetch=globalThis.fetch;
 const modules={
@@ -45,6 +47,35 @@ try {
   globalThis.fetch=async()=>new Response(JSON.stringify({error:'server_error',reference}),{status:500,headers:{'Content-Type':'application/json'}});
   assert.equal(await runtime.heartbeatPresence(),false);globalThis.fetch=fetchOk;unsubscribe();
   const failure=seen.findLast(value=>value);assert.equal(failure?.message,'server_error');assert.equal(failure?.reference,reference,'a logged 5xx keeps its reference for the driver card');
+  // CL-02: raw presence fetch sends X-Wind-Client on all calls, X-Wind-Mode-Revision on POST only, and surfaces 409/426 signals.
+  configureApiModeRevision(4);
+  state.calls.length=0;
+  state.store.set('token','synthetic-account');
+  await runtime.stopPresence();
+  assert.equal(await runtime.startPresence(true),true);
+  const statusCall=state.calls.find(x=>x.url.endsWith('/driver/presence'));
+  const onlineCall=state.calls.find(x=>x.url.endsWith('/online'));
+  assert.equal(statusCall.options.headers['X-Wind-Client'],String(CLIENT_BUILD),'GET sends X-Wind-Client');
+  assert.equal(statusCall.options.headers['X-Wind-Mode-Revision'],undefined,'GET omits X-Wind-Mode-Revision');
+  assert.equal(onlineCall.options.headers['X-Wind-Client'],String(CLIENT_BUILD),'POST sends X-Wind-Client');
+  assert.equal(onlineCall.options.headers['X-Wind-Mode-Revision'],'4','POST sends X-Wind-Mode-Revision when configured');
+  let modeSignals=0;const unsubMode=subscribeModeChanged(()=>modeSignals++);
+  globalThis.fetch=async()=>new Response(JSON.stringify({error:'mode_changed'}),{status:409,headers:{'Content-Type':'application/json'}});
+  assert.equal(await runtime.heartbeatPresence(),false);
+  assert.equal(modeSignals,1,'409 mode_changed fires noteModeChanged');
+  unsubMode();
+  configureApiModeRevision(undefined);
+  globalThis.fetch=fetchOk;
+  state.calls.length=0;
+  assert.equal(await runtime.startPresence(true),true);
+  assert.equal(state.calls.find(x=>x.url.endsWith('/online')).options.headers['X-Wind-Mode-Revision'],undefined,'POST omits X-Wind-Mode-Revision when undefined');
+  let updateSignals=0;const unsubUpdate=subscribeClientUpdate(()=>updateSignals++);
+  globalThis.fetch=async()=>new Response(JSON.stringify({error:'client_update_required'}),{status:426,headers:{'Content-Type':'application/json'}});
+  assert.equal(await runtime.heartbeatPresence(),false);
+  assert.equal(clientUpdateRequired(),true,'426 client_update_required flips client update flag');
+  assert.equal(updateSignals,1);
+  unsubUpdate();
+  globalThis.fetch=fetchOk;
   state.store.delete('token');assert.equal(await runtime.stopPresence(),false);assert.equal(state.store.has('wind.presence.context'),false);
   console.log('WP07 presence runtime: cold-launch cleanup, account binding, secure envelope and logout passed');
-} finally {globalThis.fetch=originalFetch;hooks.deregister();delete globalThis.__presenceRuntimeTest;}
+} finally {configureApiModeRevision(undefined);globalThis.fetch=originalFetch;hooks.deregister();delete globalThis.__presenceRuntimeTest;}

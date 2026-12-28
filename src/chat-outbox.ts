@@ -52,20 +52,22 @@ export function delivered(list: Unsent[], orderId: number, messages: ChatMessage
 export type SendOutcome<T> = { state: 'sent'; list: Unsent[]; reply: T } | { state: 'full'; list: Unsent[] }
   | { state: 'refused' | 'unsent'; list: Unsent[]; error: unknown; durable: boolean };
 
-/** Save, then send. `save` reports whether the record reached storage; a failure keeps the text in memory only. */
+/** Save, then send. `save` reports whether the record reached storage; a failure keeps the text in memory only.
+ *  Pass `latest` so post-await updates apply against the live list instead of overwriting concurrent changes. */
 export async function sendText<T>(o: { list: Unsent[]; orderId: number; body: string; now?: number; afterId: number | null;
-  save: (list: Unsent[]) => Promise<boolean>; post: (entry: Unsent) => Promise<T> }): Promise<SendOutcome<T>> {
+  latest?: () => Unsent[]; save: (list: Unsent[]) => Promise<boolean>; post: (entry: Unsent) => Promise<T> }): Promise<SendOutcome<T>> {
   const queued = queue(o.list, o.orderId, o.body, o.now ?? Date.now(), o.afterId);
   if (!queued) return { state: 'full', list: o.list };
   const durable = await o.save(queued.list); // before the request: a reply lost after this point is still recoverable
+  const current = () => o.latest ? o.latest() : queued.list;
   try {
     const reply = await o.post(queued.entry);
-    const list = without(queued.list, queued.entry.requestId);
+    const list = without(current(), queued.entry.requestId);
     await o.save(list);
     return { state: 'sent', list, reply };
   } catch (error) {
-    if (!undeliverable(error)) return { state: 'unsent', list: queued.list, error, durable };
-    const list = without(queued.list, queued.entry.requestId);
+    if (!undeliverable(error)) return { state: 'unsent', list: current(), error, durable };
+    const list = without(current(), queued.entry.requestId);
     await o.save(list);
     return { state: 'refused', list, error, durable };
   }
