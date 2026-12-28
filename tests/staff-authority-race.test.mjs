@@ -11,8 +11,7 @@ import { startApiProcess } from './support/api-process.mjs';
 import { apiCaller } from './support/api.mjs';
 
 const path = join(await mkdtemp(join(tmpdir(), 'wind-staff-race-')), 'synthetic.sqlite');
-// The rollback-journal mode waits 5 s for a lock (WAL: 250 ms), so the request outlasts the held lock below.
-const api = await startApiProcess({ DB_PATH: path, SQLITE_JOURNAL: 'DELETE' });
+const api = await startApiProcess({ DB_PATH: path });
 const db = new DatabaseSync(path), call = apiCaller(() => api.base);
 db.exec('PRAGMA busy_timeout = 5000');
 const password = 'Synthetic-password';
@@ -48,15 +47,19 @@ try {
   db.prepare("UPDATE orders SET status = 'on_hold', exception_reason = 'recipient_unreachable' WHERE id = ?").run(order.id);
   for (const [what, method, url, body, state] of cases) {
     const before = state();
-
+    let answer;
     // Another connection holds the write lock. Reads still pass, so the request clears its first check and waits.
-    db.exec('BEGIN IMMEDIATE');
-    const pending = fetch(`${api.base}${url}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
-      ...(body && { body: JSON.stringify(body) }) }).then(async r => ({ status: r.status, data: await r.json() }));
-    await sleep(400); // a slow runner still needs the request past its first check; too early a change answers 401 and fails here
-    setAdmin('blocked');
-    db.exec('COMMIT');
-    const answer = await pending;
+    // 401: the change came before that first check. 503: the server stopped waiting for the lock. Neither tried the race, so try again.
+    for (let attempt = 0; attempt < 10 && (!answer || [401, 503].includes(answer.status)); attempt++) {
+      setAdmin('active');
+      db.exec('BEGIN IMMEDIATE');
+      const pending = fetch(`${api.base}${url}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+        ...(body && { body: JSON.stringify(body) }) }).then(async r => ({ status: r.status, data: await r.json() }));
+      await sleep(120);
+      setAdmin('blocked');
+      db.exec('COMMIT');
+      answer = await pending;
+    }
     assert.deepEqual([answer.status, answer.data.error], [403, 'forbidden'], `${what}: ${JSON.stringify(answer)}`);
     assert.deepEqual(state(), before, `${what} changes nothing once the authority is gone`);
     setAdmin('active');

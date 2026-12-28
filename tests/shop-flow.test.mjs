@@ -504,8 +504,8 @@ try {
   assert.equal((await call('/driver/cash', { token: captain.token })).owedCents, 0);
   // A payout taken back lowers the balance the same way, so it waits for the handover too.
   const owe = amountCents => call('/admin/cash/adjustment', { token: admin.token, body: { driverId: captain.user.id, amountCents, intent: 'charge', reason: 'Synthetic charge', requestId: randomUUID() } });
-  const fee = await owe(5000), paid = Number((await persistence.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, source)
-    VALUES (?, 'adjustment', 700, 'Synthetic payout', 'confirmed', ?, ?, 'payout')`, captain.user.id, admin.user.id, Date.now())).lastInsertRowid);
+  const fee = await owe(5000), paid = Number((await persistence.run(`INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, source, request_id)
+    VALUES (?, 'adjustment', 700, 'Synthetic payout', 'confirmed', ?, ?, 'payout', ?)`, captain.user.id, admin.user.id, Date.now(), randomUUID())).lastInsertRowid);
   const waiting = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: 5700, requestId: randomUUID() } });
   await err(`/admin/cash/${paid}/reverse`, { token: admin.token, body: { reason: 'Never handed over', requestId: randomUUID() } }, 409, 'remittance_pending');
   await call(`/driver/cash/${waiting.id}/confirm`, { token: captain.token, body: { decision: 'dispute' } });

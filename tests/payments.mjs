@@ -199,6 +199,7 @@ try {
   assert.equal((await f.db.one('SELECT status FROM payment_intents WHERE order_id=?', moved.id)).status, 'refunded');
   // Goods worth nothing leave no cash to record, so they never hold a delivery open.
   const free = await f.book();
+  await f.db.run("UPDATE orders SET driver_id=?,status='in_transit',assigned_at=? WHERE id=?", f.d1.user.id, Date.now(), free.id);
   await pay.createCod(admin, free.id, { ...goods, goodsMinor: 0 });
   await pay.needCodRecorded(free.id);
 

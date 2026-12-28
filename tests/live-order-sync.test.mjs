@@ -251,7 +251,7 @@ try {
     const cleanupFocus = focusCb();
     effects.forEach(e => e.fn());
     assert.equal(requests.length, 1);
-    assert.match(requests[0].url, /since=0&state=tag-1(?:&|$)/);
+    assert.match(requests[0].url, /since=0&stateV=2&state=tag-1(?:&|$)/);
 
     // Server returns fresh fix AND orderChanged: must record fix, bump orderChangeSeq, and schedule 2000ms pause (NOT 0ms tight loop)
     requests[0].resolve({ driverLocation: { latitude: 31.9, longitude: 35.2, updatedAt: 500 }, orderChanged: true });
