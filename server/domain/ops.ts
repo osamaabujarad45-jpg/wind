@@ -11,6 +11,8 @@ export function needStaff(actor: Actor, fail: Fail, ...scopes: string[]) {
   const role = staffRoleOf(actor);
   if (actor.role !== 'admin' || (role !== 'platform_admin' && !scopes.includes(role ?? ''))) fail(403, 'forbidden');
 }
+/** Any live administrator, whatever their scope. */
+export function needAdmin(actor: Actor, fail: Fail) { if (actor.role !== 'admin') fail(403, 'forbidden'); }
 export async function opsAvailable(db: Persistence) {
   if (db.backend !== 'postgres') return false;
   const tables = await db.one("SELECT to_regclass('support_cases') AS cases, to_regclass('schema_migrations') AS migrations");
@@ -28,6 +30,8 @@ export async function staffActor(db: Persistence, actor: Actor, lock = false): P
     ? { ...actor, role: row.role, status: row.status, staff_role: row.staff_role }
     : none;
 }
+/** PostgreSQL: pins an administrator's own row before an order row locks. The handler still decides what they may do. */
+export const lockStaffRow = (db: Persistence, id: number) => db.one("SELECT id FROM users WHERE id=? AND role='admin' FOR SHARE", id);
 export class Ops {
   private db: Persistence;
   private fail: Fail;
@@ -77,10 +81,11 @@ export class Ops {
     await this.gate(); actor = await staffActor(this.db, actor); needStaff(actor, this.fail); const purpose = this.purpose(body.purpose); targetId = this.id(targetId);
     if (body.staffRole !== null && !roles.includes(body.staffRole)) this.fail(400, 'invalid_input');
     return this.tx(async () => {
-      // Lock the shared set first, in one order: target-first locks deadlock on mutual demotions.
-      const admins = await this.db.all("SELECT id FROM users WHERE role='admin' AND COALESCE(staff_role,'platform_admin')='platform_admin' ORDER BY id FOR UPDATE");
+      // Lock the shared set first, in one order: target-first locks deadlock on mutual demotions. NO KEY: a role is not a key,
+      // so a support reply holding its staff row may still pin (KEY SHARE) a conversation owner this grant already locked.
+      const admins = await this.db.all("SELECT id FROM users WHERE role='admin' AND COALESCE(staff_role,'platform_admin')='platform_admin' ORDER BY id FOR NO KEY UPDATE");
       actor = await staffActor(this.db, actor, true); needStaff(actor, this.fail);
-      const target = await this.db.one('SELECT id,role,staff_role FROM users WHERE id=? FOR UPDATE', targetId) ?? this.fail(404, 'not_found');
+      const target = await this.db.one('SELECT id,role,staff_role FROM users WHERE id=? FOR NO KEY UPDATE', targetId) ?? this.fail(404, 'not_found');
       if (target.role !== 'admin') this.fail(400, 'invalid_target');
       if (staffRoleOf(target as Actor) === 'platform_admin' && body.staffRole !== null && body.staffRole !== 'platform_admin'
         && !admins.some(admin => admin.id !== targetId)) this.fail(409, 'last_platform_admin');

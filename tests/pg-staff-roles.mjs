@@ -1,5 +1,7 @@
 // Staff-role survival through real HTTP requests on two independent PostgreSQL API processes.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { copy } from '../src/copy.ts';
 import { fixture } from './eligibility-support.mjs';
 
@@ -56,6 +58,43 @@ try {
       || (refused.status === 403 && refused.data.error === 'forbidden'), JSON.stringify(results));
     assert.equal((await platformAdmins()).length, 1, 'concurrent mutual demotions retain one effective platform admin');
     assert.equal((await f.db.one("SELECT COUNT(*) n FROM staff_actions WHERE action='grant_role'")).n, before + 1, 'only the successful demotion is audited');
+  }
+  // Support replies to a conversation an administrator owns while a grant locks that administrator and then the replying staff
+  // row: neither waits on the other's lock in a circle (a grant takes NO KEY UPDATE, the owner is pinned with KEY SHARE).
+  const owner = (await role(f.admin)) === 'support' ? second : f.admin, helper = owner === second ? f.admin : second;
+  const thread = await f.db.one(`INSERT INTO support_threads(user_id,status,last_from,created_at,updated_at)
+    VALUES(?,'open','user',1,1) RETURNING id`, owner.user.id);
+  const post = async (base, path, account, body) => {
+    const response = await fetch(`${base}${path}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account.token}` }, body: JSON.stringify(body) });
+    return { status: response.status, data: await response.json() };
+  };
+  for (let round = 0; round < 12; round++) {
+    const outcomes = await Promise.all([
+      post(f.a.base, `/admin/support/${thread.id}/reply`, helper, { body: `Synthetic ${round}`, requestId: randomUUID() }),
+      grant(f.b.base, owner, helper, 'support')]);
+    assert.deepEqual(outcomes.map(r => r.status), [200, 200], JSON.stringify(outcomes));
+  }
+  // Forced overlap: a real grant succeeds while a reply's pin on the owner (KEY SHARE) is still held.
+  await f.db.transaction(async () => {
+    await f.db.one('SELECT id FROM users WHERE id=? FOR KEY SHARE', owner.user.id);
+    const granted = await grant(f.b.base, owner, helper, 'support');
+    assert.equal(granted.status, 200, JSON.stringify(granted));
+  }, { commandId: 'synthetic-owner-pin' });
+  // An administrator's order write waits for its own staff row before it holds the order, with and without a command envelope.
+  const customer = await f.account();
+  const order = await f.call('/orders', { token: customer.token, body: { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small',
+    shared: false, contact: '0599700191', detail: 'Synthetic box', pickupNote: 'Synthetic pickup', dropoffNote: 'Synthetic dropoff' } });
+  for (const envelope of [{}, { commandId: randomUUID(), expectedVersion: 1 }]) {
+    let pending;
+    await f.db.transaction(async () => {
+      await f.db.one('SELECT id FROM users WHERE id=? FOR NO KEY UPDATE', owner.user.id);
+      pending = post(f.a.base, `/admin/orders/${order.id}/resolve`, owner, { action: 'reattempt', reason: 'Synthetic reason', ...envelope });
+      await sleep(200);
+      assert.ok(await f.db.one('SELECT id FROM orders WHERE id=? FOR UPDATE NOWAIT', order.id), 'the waiting resolve holds no order lock');
+    }, { commandId: `synthetic-staff-first-${envelope.commandId ?? 'plain'}` });
+    const refused = await pending;
+    assert.deepEqual([refused.status, refused.data.error], [409, 'cannot_resolve'], JSON.stringify(refused));
   }
   console.log('pg-staff-roles: ok');
 } finally {

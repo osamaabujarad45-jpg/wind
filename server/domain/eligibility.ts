@@ -1,5 +1,5 @@
 import { orderPairBlocked } from './pair-blocks.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { needAdmin, needStaff, staffActor } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
@@ -809,7 +809,9 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
   route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(['support','dispatcher'],async({user,body,params})=>{
     admin(user); e.fields(body,['action','reason','evidenceRef','expectedVersion','carrier']);
     // Staff authority first, held to the end, before any order, captain or vehicle row.
-    if (body.action === 'return' || body.action === 'confirm_return') needStaff(await staffActor(db, user, true), fail, 'support');
+    const staff = await staffActor(db, user, true);
+    needAdmin(staff, fail);
+    if (body.action === 'return' || body.action === 'confirm_return') needStaff(staff, fail, 'support');
     const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     // The captain account before the policy row: a hold or return re-takes it in assignment_guard, and an accept holds it first.
     if (order.driver_id!=null) await db.one('SELECT id FROM users WHERE id=? FOR UPDATE',order.driver_id);
