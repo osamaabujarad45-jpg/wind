@@ -157,6 +157,7 @@ try {
   let interceptOldContext = true;
   native.store.set('token','current-driver');
   native.store.set('wind.tracking',JSON.stringify({id:'old-id',token:'current-driver',actor:2,orderId:3}));
+  now += 3_000;
   native.readHook = async (key, value) => {
     if (key === 'wind.tracking' && interceptOldContext) {
       interceptOldContext = false;

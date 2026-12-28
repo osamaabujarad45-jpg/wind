@@ -18,7 +18,7 @@ class ApiError extends Error { constructor(message, status) { super(message); th
 function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPromise, failKey, failure, token = 'saved-token', summary = null, platform = 'android', accounts = {}, initialAppState = undefined }) {
   const slots = [], timers = new Map(), intervals = new Map(), values = new Map(), listeners = new Map(), appStateListeners = new Set(), calls = [];
   if (token) values.set('token', token);
-  let cursor = 0, nextInterval = 1, appState = initialAppState, effects = [], revision = 0, modeRevision, credential = null, actor = null, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
+  let cursor = 0, nextInterval = 1, appState = initialAppState, effects = [], revision = 0, modeRevision, credential = null, actor = null, actorShop = false, failedRead = failKey, failedWrite = null, pauseRemoval = null, pauseRecord = null, pausePresence = null, pauseTokenRemoval = null, pauseBeforeDelete = null, pauseMe = null, meFailure = null, unauthorized = null, lockTail = Promise.resolve();
   let pauseTracking = null, trackingError = null, switchResponse = null, availabilityResponse = null, localPushDrops = 0, pausePushDrop = null;
   const pushBindings = [], retiredPush = [];
   const storage = {
@@ -87,7 +87,7 @@ function session({ reconcileRecovery, marketId = 'ps', marketsPromise, methodsPr
       apiSessionSigningOut: () => false, setApiSessionSigningOut() {},
       configureApiModeRevision(next) { if (modeRevision !== next) revision++; modeRevision = next; }, serverOffset: () => 0 },
     './api-signals': { subscribeModeChanged: () => () => {} },
-    './offline-recovery': { configureRecoveryActor(next) { if (actor && next !== actor) revision++; actor = next; return next && reconcileRecovery?.(); }, savedOfflineSummary: async () => summary },
+    './offline-recovery': { configureRecoveryActor(next, mode) { const shop = mode === 'shop'; if (actor && (next?.id !== actor.id || next?.role !== actor.role || next?.status !== actor.status || shop !== actorShop)) revision++; actor = next; actorShop = shop; return next && reconcileRecovery?.(); }, savedOfflineSummary: async () => summary },
     './recovery-storage': { recoveryStorage: recovery, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: async () => {} },
     './chat-outbox': chatOutbox,
     './shop-cart': {
