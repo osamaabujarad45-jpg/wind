@@ -4,15 +4,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
-import { auditTouchTargets, captureRun, displayFocus, dumpFailure, foregroundTestRole, nodes, ordinarySignIn, roleIdentityShown, sandboxActivity, selectPhone, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
+import { auditTouchTargets, captureRun, captureSmoke, checkBuildSet, displayFocus, dumpFailure, foregroundTestRole, nodes, ordinarySignIn, roleIdentityShown, sandboxActivity, selectPhone, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'wind-phone-evidence-'));
 const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
 {
-  const device = (model, qemu = '0') => (...args) => {
+  const device = (model, qemu = '0', api = '31', props = {}) => (...args) => {
     if (args[0] === 'devices') return 'List of devices attached\r\na\tdevice\r\nb\tdevice\r\nemulator-5554\tdevice\r\n';
     assert.deepEqual(args.slice(0, 4), ['-s', 'b', 'shell', 'getprop']);
-    return args.at(-1) === 'ro.kernel.qemu' ? qemu : model;
+    return { 'ro.kernel.qemu': qemu, 'ro.product.model': model, 'ro.build.version.sdk': api, 'ro.build.version.release': api === '31' ? '12' : '7', ...props }[args.at(-1)] ?? '';
   };
   assert.throws(() => selectPhone(device('CPH2127'), {}), /Select/);
   assert.throws(() => selectPhone(device('CPH2127'), { ANDROID_SERIAL: 'emulator-5554' }), /Select/);
@@ -20,6 +20,22 @@ const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
   assert.throws(() => selectPhone(device('other'), { WIND_PHONE_SERIAL: 'b' }), /CPH2127/);
   assert.equal(selectPhone(device('CPH2127'), { ANDROID_SERIAL: 'b' }).serial, 'b');
   assert.equal(selectPhone(device('CPH2127'), { WIND_PHONE_SERIAL: 'b', ANDROID_SERIAL: 'a' }).serial, 'b');
+  const envPhone = { WIND_PHONE_SERIAL: 'b' };
+  assert.deepEqual(selectPhone(device('CPH2127'), envPhone), { serial: 'b', model: 'CPH2127', android: '12', api: 31 });
+  for (const api of [24, 25]) {
+    const legacy = device('physical', '0', String(api));
+    for (const props of [{ 'ro.boot.qemu': '1' }, { 'ro.hardware': 'ranchu' }, { 'ro.hardware': 'goldfish' },
+      { 'ro.hardware': 'vbox86' }, { 'ro.hardware': 'cutf_cvm' }, { 'ro.build.characteristics': 'emulator' },
+      { 'ro.product.model': 'sdk_gphone' }]) {
+      assert.throws(() => selectPhone(device('other', '', String(api), props), envPhone, api), /Physical/);
+    }
+    assert.equal(selectPhone(legacy, envPhone, api).api, api);
+    assert.throws(() => selectPhone(legacy, envPhone), /CPH2127/);
+    assert.throws(() => selectPhone(legacy, { ANDROID_SERIAL: 'b' }, api), /explicitly/);
+    assert.throws(() => selectPhone(device('physical', '1', String(api)), envPhone, api), /Physical/);
+    assert.throws(() => selectPhone(device('CPH2127'), envPhone, api), /Wrong API/);
+  }
+  assert.throws(() => selectPhone(device('other'), envPhone, 31), /24 or 25/);
   const focus = name => () => `Display: mDisplayId=0\n mCurrentFocus=Window{1 u0 ${name}/.MainActivity}`;
   assert.equal(foregroundTestRole(focus(pkg)), 'customer');
   assert.throws(() => foregroundTestRole(focus('ps.wind.app')), /isolated Wind/);
@@ -225,6 +241,27 @@ try {
   }
   for (const [focus, page] of [[other, [ui(copy.en.signIn)]], [ordinary, [ui('Account')]], [ordinary, [ui(copy.en.welcomeTitle)]]])
     await assert.rejects(ordinarySignIn({ run: windowOf(focus), read: async () => page, press: () => assert.fail('unexpected tap') }), /BLOCKED/);
+  for (const api of ['api24', 'api25']) {
+    const folder = join(directory, api);
+    const run = (...args) => {
+      if (args.includes('cat')) return `<hierarchy><node package="${pkg}" /></hierarchy>`;
+      if (args.includes('dumpsys')) return `mCurrentFocus=Window{1 u0 ${pkg}/.MainActivity}`;
+      if (args.includes('screencap')) return Buffer.from(api);
+      return '';
+    };
+    for (const suffix of ['home', 'identity']) writeFileSync(join(directory, `customer-${suffix}.png`), 'primary');
+    await captureSmoke(folder, async read => {
+      await read('customer-home', 'customer');
+      await read('customer-identity', 'customer');
+      return {};
+    }, { run });
+    for (const suffix of ['home', 'identity']) {
+      assert.equal(readFileSync(join(directory, `customer-${suffix}.png`), 'utf8'), 'primary');
+      assert.equal(readFileSync(join(folder, `customer-${suffix}.png`), 'utf8'), api);
+      assert.ok(existsSync(join(folder, `customer-${suffix}.xml`)));
+    }
+    assert.ok(existsSync(join(folder, 'smoke-results.json')));
+  }
   for (const mode of ['ordinary', 'smoke']) {
     const result = () => JSON.parse(readFileSync(join(directory, mode + '-results.json'), 'utf8'));
     await captureRun(mode, async () => ({ results: [{ passed: true }] }), directory);
@@ -243,6 +280,12 @@ try {
   const inspect = () => ({ package: pkg, versionCode: 7, versionName: '1.1.14', signerSha256 });
   const check = row => verifyInstalled([row], 'customer', revision, installed, inspect, signerSha256);
   assert.equal(check(record).sha256, sha256);
+  const pair = change => ({ customer: record, driver: { ...record, ...change } });
+  checkBuildSet(pair({}), record.versionName);
+  assert.throws(() => checkBuildSet(pair({ runId: 'two' }), record.versionName), /build runs/);
+  assert.throws(() => checkBuildSet(pair({ versionCode: 8 }), record.versionName), /version codes/);
+  assert.throws(() => checkBuildSet(pair({ versionName: '1.1.21' }), record.versionName), /app.json/);
+  assert.throws(() => checkBuildSet(pair({}), '1.1.22'), /app.json/);
   for (const edit of [{ role: 'admin' }, { package: other }, { sha256: 'c'.repeat(64) }, { revision: 'old' }, { variant: 'Ordinary' }, { versionCode: 8 }, { versionName: '9.9.9' }, { signerSha256: 'cd'.repeat(32) }])
     assert.throws(() => check({ ...record, ...edit }));
   assert.throws(() => check({ ...record, versionCode: undefined }), /version code/);

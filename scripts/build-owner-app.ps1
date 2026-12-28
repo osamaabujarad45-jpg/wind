@@ -6,10 +6,14 @@
 #   adb -s <serial> shell am start -a android.intent.action.VIEW -d "wind-control://provision#token=<SECRET>" ps.wind.app.control
 param(
   [string]$ApiUrl = 'https://windapp-ps.israelcentral.cloudapp.azure.com',
-  [string]$DeviceSerial = 'R5CTB0FJP9Z',
+  [string]$DeviceSerial = $env:ANDROID_SERIAL,
   [switch]$Install
 )
 $ErrorActionPreference = 'Stop'
+
+if ($Install -and ([string]::IsNullOrWhiteSpace($DeviceSerial) -or $DeviceSerial -like 'emulator-*')) {
+  throw 'Select the connected physical phone with -DeviceSerial or ANDROID_SERIAL before installing.'
+}
 
 # Refuse incompatible environments BEFORE any filesystem operations (matches app.config.js truthiness rules).
 foreach ($truthyVar in @('EAS_BUILD', 'WIND_TEST_ROLE')) {

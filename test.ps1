@@ -1,10 +1,88 @@
-# T3 Code and CLI entry point for the Fastship Docker cloud test gate.
+#requires -Version 7.4
+# PowerShell 7.4 preserves the binary archive in the git -> ssh pipeline.
 [CmdletBinding()]
 param(
+    [ValidatePattern('^sbx_[a-z0-9]+$')]
+    [string]$SandboxId = 'sbx_001m7sknp49sr4g8bytx182r0z2',
+    [ValidateSet('typecheck','lint','unit','persistence','parity','contracts','export','browser','platform','native')]
+    [string[]]$Suite = @('typecheck','lint','unit','persistence','export'),
+    [switch]$WorkingTree,
+    [string[]]$Include = @(),
     [switch]$VerifyOnly,
     [switch]$RefreshDeps
 )
-
-$runner = Join-Path $env:USERPROFILE '.docker-sandbox\test-cloud.ps1'
-& $runner -ProjectRoot $PSScriptRoot @PSBoundParameters
-exit $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+if ($VerifyOnly) {
+    if ($PSBoundParameters.ContainsKey('Suite')) { throw 'Choose either -VerifyOnly (unit) or -Suite.' }
+    $Suite = @('unit')
+}
+if ($RefreshDeps) { throw 'Use prepared Linux dependencies matching package-lock.json. Windows modules cannot be uploaded.' }
+if (!$WorkingTree -and $Include) { throw '-Include needs -WorkingTree.' }
+if ($Suite -contains 'native' -and $Suite.Count -ne 1) { throw 'Run -Suite native separately because prebuild changes package.json.' }
+if ($Suite -contains 'browser') {
+    if ($Suite.Count -ne 1) { throw 'Run -Suite browser separately on the browser worker.' }
+    if (!$PSBoundParameters.ContainsKey('SandboxId')) { $SandboxId = 'sbx_001m9kqe602dv5zk91t84qqa8hh' }
+}
+$target = "$SandboxId@sbx_cloud"
+$previousIndex = $env:GIT_INDEX_FILE
+$index = Join-Path ([IO.Path]::GetTempPath()) "wind-$([guid]::NewGuid()).index"
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    $revision = git rev-parse --verify HEAD
+    $tree = $revision
+    $label = $revision
+    if ($WorkingTree) {
+        # Snapshot tracked changes and named new files without changing the real index.
+        $base = git write-tree
+        $env:GIT_INDEX_FILE = $index
+        git read-tree $base
+        git add -u -- .
+        foreach ($file in $Include) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Expected a source file: $file" }
+            git --literal-pathspecs add -- $file
+        }
+        $tree = git write-tree
+        $label = "$revision-uncommitted-$tree"
+    } elseif (git status --porcelain --untracked-files=no) {
+        throw 'Tracked changes present. Use -WorkingTree for a development check.'
+    }
+    $paths = git -c core.quotePath=false ls-tree -r --name-only $tree | Where-Object { $_ -notmatch '^(\.scratch|research_notes)/' }
+    $blocked = $paths | Where-Object {
+        $_ -ne '.env.example' -and $_ -match '(^|/)(\.env[^/]*|\.npmrc|\.netrc|\.git-credentials|\.ssh|\.scratch|\.expo|node_modules|id_rsa.*|id_ed25519.*|credentials.*|service-account.*|secrets.*)(/|$)|\.(pem|key|p8|p12|pfx|jks|keystore|mobileprovision|sqlite.*|db|db-wal|db-shm|apk|ipa|aab)$'
+    }
+    if ($blocked) { throw "Refusing to upload private or generated paths: $($blocked -join ', ')" }
+    $remote = @'
+set -euo pipefail
+umask 077
+work=$(mktemp -d /tmp/wind-check.XXXXXXXX)
+cleanup() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  # A hard timeout can kill the worker before it can remove its own sidecar.
+  ids=$(docker ps -aq --filter "label=wind.run=${work##*/}") || status=1
+  if [[ -n $ids ]]; then docker rm -fv $ids >/dev/null || status=1; fi
+  rm -rf -- "$work" || status=1
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+cd "$work"
+gzip -dc > source.tar
+if [[ REVISION != *-uncommitted-* ]]; then
+  [[ $(git get-tar-commit-id < source.tar) == REVISION ]]
+fi
+tar -xf source.tar
+mkdir -p "$HOME/gate-logs"
+log="$HOME/gate-logs/$(basename "$work").log"
+echo "Remote log $log"
+timeout -k 30s 110m bash scripts/test-device.sh REVISION SUITES 2>&1 | tee "$log"
+'@
+    $remote = $remote.Replace('REVISION',$label).Replace('SUITES',($Suite -join ' ')).Replace([string][char]13,'')
+    Write-Host "$target $label $Suite"
+    git archive --format=tar.gz $tree -- . ':(exclude).scratch' ':(exclude)research_notes' | ssh -T -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 $target $remote
+} finally {
+    Pop-Location
+    $env:GIT_INDEX_FILE = $previousIndex
+    if ($WorkingTree -and (Test-Path -LiteralPath $index)) { Remove-Item -LiteralPath $index }
+}

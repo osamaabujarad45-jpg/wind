@@ -1,6 +1,5 @@
-# Wind's test device image: the owner's sandbox-node:local with the runtime CI and production use (Node 24.12.0, verified
-# against a pinned SHA-256) and the PostgreSQL 16 and 18 client tools pg-import needs. Built by
-# scripts/test-device.sh from this file alone (no build context), tagged with this file's and the base image's hash.
+# Historical image recipe. The SSH runner uses prepared Linux dependencies, Node and PostgreSQL clients
+# on the remote Docker sandbox. It does not build this image or use the local Docker context.
 # (WIND_NODE, not NODE_VERSION: the base image sets ENV NODE_VERSION=22.x, and an ENV overrides an ARG of the same name.)
 FROM sandbox-node:local
 ARG WIND_NODE=24.12.0

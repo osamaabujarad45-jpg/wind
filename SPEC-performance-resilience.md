@@ -13,7 +13,7 @@ Bound work behind the existing screens so network loss and slow devices do not r
 ## Tech stack
 
 Node and Expo performance probes, disposable PostgreSQL fixtures, load scripts,
-timing instrumentation, structured logs and the physical SM-A5360.
+timing instrumentation, structured logs and the physical OPPO CPH2127.
 
 ## Commands
 

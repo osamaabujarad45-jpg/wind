@@ -15,13 +15,16 @@ import { privateControlProxy } from './support/control-proxy.mjs';
 {
   const root = new URL('../', import.meta.url), read = rel => readFileSync(new URL(rel, root), 'utf8');
   const pkg = JSON.parse(read('package.json')), docker = read('Dockerfile');
+  const node = JSON.parse(read('eas.json')).build.production.node;
+  const stages = [...docker.matchAll(/^FROM (\S+)/gm)].map(match => match[1]);
+  assert.deepEqual(stages, Array(2).fill(`node:${node}-slim`), 'EAS and both image stages use one Node patch');
   const build = docker.split(/^FROM /m)[1];
   assert.match(build, /^ARG EXPO_PUBLIC_API_URL$/m, 'Release origin must be supplied by the deployment');
   assert.match(build, /ENV EXPO_PUBLIC_API_URL=\$\{EXPO_PUBLIC_API_URL\}/);
   assert.doesNotMatch(build, /EXPO_PUBLIC_API_URL=https?:/, 'Docker cannot silently select an old deployment');
   assert.doesNotMatch(build, /^COPY .*\bexpo-env\.d\.ts\b/m, 'Docker must build from a clean checkout without generated Expo types');
-  for (const file of [pkg.main, 'scripts/runtime-sources.mjs', 'scripts/runtime-dependencies.mjs', ...Object.values(pkg.dependencies).filter(value => value.startsWith('file:')).map(value => value.slice(5).replace(/^\.\//, ''))]) {
-    const isDirectory = !/\.(?:js|mjs)$/.test(file);
+  for (const file of [pkg.main, 'scripts/retired-api-hosts.json', 'scripts/runtime-sources.mjs', 'scripts/runtime-dependencies.mjs', ...Object.values(pkg.dependencies).filter(value => value.startsWith('file:')).map(value => value.slice(5).replace(/^\.\//, ''))]) {
+    const isDirectory = !/\.(?:js|mjs|json)$/.test(file);
     for (const ignore of ['.dockerignore', '.railwayignore']) {
       const rules = read(ignore).split(/\r?\n/);
       assert.ok(rules.lastIndexOf('**/node_modules') > rules.lastIndexOf('!vendor/**'), `${ignore} excludes generated dependencies after including vendored packages`);

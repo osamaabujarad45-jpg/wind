@@ -47,6 +47,9 @@ try {
     page = browser.contexts()[0].pages().find(p => p.url().startsWith(base) && p.url().includes('expandedPhone='));
     return !!page;
   }, 'dedicated expandedPhone tab after backend startup');
+  const device = await page.evaluate(() => ({ platform: navigator.userAgentData?.platform ?? navigator.platform,
+    userAgent: navigator.userAgent }));
+  assert.match(device.userAgent, /Android/i, 'Expected the forwarded Android Chrome tab');
   await page.bringToFront();
   page.setDefaultTimeout(15_000);
   page.on('pageerror', e => errors.push(e.message));
@@ -93,17 +96,17 @@ try {
   await login(f.customer, `/order/${ride.id}`);
   await page.getByText(c.rideBoardingCode, { exact: true }).waitFor();
   await login(who.driver, `/order/${ride.id}`);
-  checks.push('A53 accepts a leased ride with nonce and capacity revision; driver never receives PIN');
+  checks.push('Android accepts a leased ride with nonce and capacity revision; driver never receives PIN');
   // Geofence-style cue: ~320 m out (a pace the server's 70 m/s filter accepts) the caption names the distance and
   // Arrive steps back; back on the pickup the caption goes and Arrive leads again.
   await page.evaluate(() => { window.__windFix = { latitude: 31.90288, longitude: 35.19 }; });
   await page.getByText(fill(c.rideArrivalFar, { km: '0.3', m: 300 }), { exact: true }).waitFor({ timeout: 30_000 });
   await page.getByText(c.rideArrivalHint, { exact: true }).waitFor(); // far or near, the captain reads what confirming starts
-  await page.screenshot({ path: join(output, 'a53-arrive-far.png') });
+  await page.screenshot({ path: join(output, 'android-arrive-far.png') });
   await page.evaluate(() => { window.__windFix = undefined; });
   await page.getByText(fill(c.rideArrivalFar, { km: '0.3', m: 300 }), { exact: true }).waitFor({ state: 'hidden', timeout: 30_000 });
   await page.getByText(c.rideArrivalHint, { exact: true }).waitFor(); // inside the fence: what confirming does
-  checks.push('A53 Arrive cue names the distance outside the 300 m fence and leads again at the pickup');
+  checks.push('Android Arrive cue names the distance outside the 300 m fence and leads again at the pickup');
   await click(c.rideArrive);
   await page.getByText(/Waiting time remaining/).waitFor();
   // Lost acknowledgement: the server applies the advance, the reply never reaches the phone, the app restarts.
@@ -120,7 +123,7 @@ try {
   await page.reload();
   await page.getByLabel(c.rideEnterCode, { exact: true }).waitFor();
   assert.equal(await actions(), actionsBefore + 1, 'recovery replays the saved command identity: exactly one recorded transition');
-  checks.push('A53 recovers a lost advance acknowledgement after restart with exactly one recorded transition');
+  checks.push('Android recovers a lost advance acknowledgement after restart with exactly one recorded transition');
   await page.getByLabel(c.rideEnterCode, { exact: true }).waitFor();
   const customerView = await f.call(`/orders/${ride.id}`, { token: f.customer.token });
   await page.getByLabel(c.rideEnterCode, { exact: true }).fill(customerView.ride.boardingCode === '0000' ? '0001' : '0000');
@@ -131,13 +134,13 @@ try {
   await page.getByLabel(c.rideEnterCode, { exact: true }).evaluate(input => input.blur());
   await click(c.advance_at_pickup_ride);
   await page.getByRole('button', { name: c.advance_in_transit_ride, exact: true }).waitFor();
-  await page.screenshot({ path: join(output, 'a53-ride-underway.png') });
+  await page.screenshot({ path: join(output, 'android-ride-underway.png') });
   const trip = await f.call(`/orders/${ride.id}`, { token: f.customer.token });
   await page.getByLabel(c.codeFromRider, { exact: true }).fill(trip.handoverCode);
   await page.getByLabel(c.codeFromRider, { exact: true }).evaluate(input => input.blur());
   await click(c.advance_in_transit_ride);
   await until(async () => (await f.call(`/orders/${ride.id}`, { token: f.customer.token })).status === 'completed', 'ride completion');
-  checks.push('A53 confirms arrival, displays grace clock, starts with passenger PIN and completes ride');
+  checks.push('Android confirms arrival, displays grace clock, starts with passenger PIN and completes ride');
 
   await login(f.customer, '/book?service=freight&from=ramallah&to=nablus');
   // Map-first booking: each trip row opens search, Set on map opens the pin over the same map.
@@ -167,8 +170,8 @@ try {
   assert.deepEqual(load.declaredScope.equipment, ['straps']);
   assert.equal(load.declaredScope.loadingBefore - load.declaredScope.loadingAfter, 7_200_000);
   await page.getByText(c.freightScopeTitle, { exact: true }).waitFor();
-  await page.screenshot({ path: join(output, 'a53-freight-contract.png') });
-  checks.push('A53 creates quote-bound freight with exact units, crew, equipment and loading window');
+  await page.screenshot({ path: join(output, 'android-freight-contract.png') });
+  checks.push('Android creates quote-bound freight with exact units, crew, equipment and loading window');
   await f.assess(load, { seats: 1, items: [{ count: 2, gramsEach: 1000, lengthMm: 100, widthMm: 200, heightMm: 300 }],
     route: { type: 'LineString', coordinates: [[load.pickupPoint.longitude, load.pickupPoint.latitude], [load.dropoffPoint.longitude, load.dropoffPoint.latitude]] } });
   await f.approach(load, { vehicleId: vehicle.id });
@@ -180,7 +183,7 @@ try {
   await login(f.customer, `/order/${freightId}`);
   await click(c.acceptOffer);
   await until(async () => (await f.call(`/orders/${freightId}`, { token: f.customer.token })).status === 'assigned', 'customer accepts freight offer');
-  checks.push('A53 driver reviews inspected load and offers price; customer accepts with reviewed capacity revision');
+  checks.push('Android driver reviews inspected load and offers price; customer accepts with reviewed capacity revision');
   // Timing diagnostics: one delivery inside the 60 s interval, durations only, no coordinates, ids or credentials.
   const batches = [];
   const onRequest = request => { if (request.url().endsWith('/api/runtime/diagnostics')) batches.push(request.postData() ?? ''); };
@@ -193,7 +196,7 @@ try {
   const batch = JSON.parse(batches[0]);
   assert.ok(batch.events.length && batch.events.every(event => Object.keys(event).every(key => ['id','category','at','durationMs','httpStatus','provider','outcome'].includes(key))));
   assert.ok(!/latitude|longitude|Bearer|W-\d{5}/.test(batches[0]), 'no coordinates, credentials or order codes in diagnostics');
-  checks.push(`A53 delivers a bounded diagnostics batch (${batch.events.map(event => event.category).join(', ')}) without coordinates or ids`);
+  checks.push(`Android delivers a bounded diagnostics batch (${batch.events.map(event => event.category).join(', ')}) without coordinates or ids`);
 
   // Offline launch: with the API unreachable, the reopened app shows the saved order read-only, not a dead end.
   await page.route('**/api/**', route => route.abort('internetdisconnected'));
@@ -201,11 +204,11 @@ try {
     await page.reload();
     await page.getByText(c.offline, { exact: true }).waitFor({ timeout: 30_000 });
     await page.getByText(`${orderCode(freightId)}, ${statusText(c, { service: 'freight', status: 'assigned' })}`, { exact: true }).waitFor();
-    await page.screenshot({ path: join(output, 'a53-offline-saved-order.png') });
+    await page.screenshot({ path: join(output, 'android-offline-saved-order.png') });
   } finally { await page.unroute('**/api/**'); }
   await click(c.retry);
   await page.getByText(c.offline, { exact: true }).waitFor({ state: 'detached' });
-  checks.push('A53 offline launch shows the saved order read-only, and Retry returns to the live app');
+  checks.push('Android offline launch shows the saved order read-only, and Retry returns to the live app');
 
   // Forced upgrade: the web build names its client build on every call; above the minimum, only the update screen shows.
   process.env.WIND_MIN_CLIENT_BUILD = '99999';
@@ -214,16 +217,16 @@ try {
     await page.getByText(c.updateRequired, { exact: true }).waitFor();
     // A trial click passes only once nothing covers the button (the launch intro replays on reload).
     await page.getByRole('button', { name: c.updateRequiredWeb, exact: true }).click({ trial: true });
-    await page.screenshot({ path: join(output, 'a53-update-required.png') });
+    await page.screenshot({ path: join(output, 'android-update-required.png') });
   } finally { delete process.env.WIND_MIN_CLIENT_BUILD; }
-  checks.push('A53 web build sends its client build; a raised server minimum shows only the update screen');
+  checks.push('Android web build sends its client build; a raised server minimum shows only the update screen');
   assert.deepEqual(errors, []);
-  await writeFile(join(output, 'results.json'), JSON.stringify({ host: process.env.COMPUTERNAME, device: 'physical SM-A5360 R5CTB0FJP9Z',
+  await writeFile(join(output, 'results.json'), JSON.stringify({ host: process.env.COMPUTERNAME, device,
     fixtures: 'Synthetic operating approvals and GPS; loopback-only isolated PostgreSQL', checks, errors }, null, 2));
   console.log(JSON.stringify({ checks, errors }, null, 2));
 } catch (e) {
   if (page) {
-    await page.screenshot({ path: join(output, 'a53-failure.png') }).catch(() => {});
+    await page.screenshot({ path: join(output, 'android-failure.png') }).catch(() => {});
     console.error('Physical test diagnostics:', page.url(), (await page.locator('body').innerText().catch(() => '')).slice(-6000), errors);
   }
   throw e;
