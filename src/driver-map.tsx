@@ -21,10 +21,8 @@ export function DriverMap({ active, preview, top = 60, bottom, label, onHere, on
     const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => sub.remove();
   }, []);
+  // Going offline clears the fix; going to the background only pauses the reads.
   useEffect(() => {
-    if (!active) {
-      setCenter(null); setDot(null); report.current(null); reportError.current?.(false);
-    }
     return () => { setCenter(null); setDot(null); report.current(null); reportError.current?.(false); };
   }, [active]);
   useEffect(() => {
