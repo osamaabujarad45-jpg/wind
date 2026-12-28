@@ -909,6 +909,17 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
   return offers;
 }
 
+/** Who ended a cancelled order: "The order was cancelled. Open Wind for details" has to find them there. A failed pickup says so by
+ * its exceptionReason. A partner's cancel, and a customer's from before every cancel was recorded, stay unnamed. */
+async function cancelledBy(r: Row): Promise<Order['cancelledBy']> {
+  const event = await one(`SELECT action FROM security_events WHERE order_id = ?
+    AND action IN ('ORDER_CANCELLED_BY_CUSTOMER', 'ORDER_CANCELLED_BY_ADMIN', 'RIDE_NO_SHOW') ORDER BY id DESC LIMIT 1`, r.id);
+  if (event) return event.action === 'RIDE_NO_SHOW' ? 'no_show' : event.action === 'ORDER_CANCELLED_BY_ADMIN' ? 'support' : 'customer';
+  // expireStaleDemand is the only other way off the board: nobody took it for the whole search.
+  const search = r.service === 'ride' ? Math.min(SEARCH_EXPIRY_MS, RIDE_SEARCH_MS) : SEARCH_EXPIRY_MS;
+  return r.driver_id == null && Number(r.updated_at) - Number(r.scheduled_for ?? r.created_at) >= search ? 'expired' : undefined;
+}
+
 async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
@@ -932,6 +943,10 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
   if ((personal || captain) && r.driver_id != null && r.status === 'completed')
     order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
+  if (r.status === 'cancelled' && r.service !== 'shop' && (viewer.role === 'admin' || personal || captain)) {
+    const by = await cancelledBy(r);
+    if (by) order.cancelledBy = by;
+  }
   return order;
 }
 
@@ -4017,7 +4032,7 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
     const changed = await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
     if (changed) {
       if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
-      else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
+      else (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify(typeof cancelReason === 'string' ? { reason: cancelReason } : {}), Date.now()));
     }
     const cancelled = (await getOrder(order.id, user));
     if (changed) {

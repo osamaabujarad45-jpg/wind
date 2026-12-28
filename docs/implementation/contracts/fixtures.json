@@ -3299,7 +3299,8 @@
         "pieceCount": 1,
         "sharedRun": false,
         "myOffer": null,
-        "customerRating": null
+        "customerRating": null,
+        "cancelledBy": "customer"
       }
     },
     {
@@ -3365,7 +3366,8 @@
         "sharedRun": false,
         "myOffer": null,
         "customerRating": null,
-        "driverRating": 4
+        "driverRating": 4,
+        "cancelledBy": "customer"
       }
     },
     {
@@ -3431,7 +3433,8 @@
         "sharedRun": false,
         "myOffer": null,
         "customerRating": null,
-        "driverRating": 4
+        "driverRating": 4,
+        "cancelledBy": "customer"
       }
     },
     {

@@ -20,6 +20,7 @@ import { shareableCode, shareMessage, sendToRecipient } from '../../share-messag
 import { cachedPostcode, PostcodeLine } from '../../postcode-line';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
+import { OrderEnded } from '../../order-ended';
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
 import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
@@ -802,7 +803,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
         onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
-        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
+        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.canGoBack() ? router.back() : router.replace('/')); }, c.release, c.no)}
         onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
     {!safetyOpen && rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
@@ -908,12 +909,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
           stale={!!location?.stale} height={220} />
       </View></Appear>}
-    {order.status === 'cancelled' && order.exceptionReason && <Card tone="warn" style={{ paddingVertical: 12 }}>
-      {/* only a failed pickup cancels with a reason; the status card is gone once cancelled */}
-      <Row gap={8}><Ionicons name="alert-circle-outline" size={18} color={palette.warn} />
-        <Txt variant="title" style={{ flex: 1, color: palette.warn }}>{reasonLine(c.pickupFailed, `pickup_${order.exceptionReason}`)}</Txt></Row>
-      {order.exceptionDetail && <Txt style={{ marginTop: 4 }}>{c[`refusal_${order.exceptionDetail}`]}</Txt>}
-    </Card>}
+    {cancelled && <OrderEnded order={order} mine={!!isCustomer} />}
     {live && showEta && eta && !etaLeads && !stopAhead && <View style={{ marginBottom: space[3] }}><EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} /></View>}
     {tripFacts.length > 0 && <Plate>{tripFacts}</Plate>}
 

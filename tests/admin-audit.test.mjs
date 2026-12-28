@@ -219,7 +219,8 @@ try {
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0, 'scrubbed target and audit actor retain valid references');
   for (const row of db.prepare('SELECT detail FROM security_events').all())
     for (const personal of [...phones, ...names, email]) assert.ok(!row.detail.includes(personal), 'audit details contain no personal data');
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM security_events WHERE actor_id=?').get(customer.user.id).n, 0, 'forbidden admin requests wrote no audits');
+  // Their own cancel is on record, so the order can say who ended it; nothing else of theirs is.
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM security_events WHERE actor_id=? AND NOT (action='ORDER_CANCELLED_BY_CUSTOMER' AND order_id=?)").get(customer.user.id, own.id).n, 0, 'forbidden admin requests wrote no audits');
   console.log('admin-audit: ok');
 } finally {
   await shutdown();

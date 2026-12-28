@@ -214,7 +214,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     await ok(captain, prepare(requests.ride.accept, { orderId: order.id }));
     await cancel('ride', order.id, requests.cancel, { security_events: 1 }); // the reason
     order = await book('parcel', requests.parcel.book, { price: parcelPrice });
-    await cancel('parcel', order.id, requests.cancelPlain, {});
+    await cancel('parcel', order.id, requests.cancelPlain, { security_events: 1 }); // who ended it
     order = await book('shop', requests.shop.book, { merchantId: shop.id, itemId: shop.item.id, unit: shop.item.priceAgorot, goods: shop.item.priceAgorot * 2,
       deliveryFee: view.merchant.deliveryFeeAgorot, serviceFee: view.merchant.serviceFeeAgorot });
     await cancel('shop', order.id, requests.cancelPlain, { security_events: 1 });
