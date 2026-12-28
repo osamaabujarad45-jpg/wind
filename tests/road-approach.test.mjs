@@ -91,6 +91,16 @@ const minutes = seconds => [Math.ceil(seconds / 60), Math.ceil(seconds / 60)];
 
 try {
   {
+    const { world, render, advance } = harness('google');
+    const issued = world.now;
+    world.answer = path => path.includes('/route/google') ? paid(180, issued) : free(600, issued);
+    assert.ok(shows(render(order(world), 'ar'), paidEnd));
+    advance(5_000);
+    const arrived = render(order(world, start, { status: 'at_pickup' }), 'ar');
+    assert.ok(shows(arrived, paidEnd), 'arriving at the same stop preserves the unexpired paid line');
+    assert.equal(paidPaths(world).length, 1);
+  }
+  {
     const { world, render } = harness('google');
     const issued = world.now;
     world.answer = path => path.includes('heading=') ? free(600, issued) : undefined;

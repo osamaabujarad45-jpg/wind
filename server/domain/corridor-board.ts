@@ -71,6 +71,7 @@ export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoard
   const invalidate = () => {
     generation++;
     cached = null;
+    inFlight = null;
   };
 
   const usual = deps.usualRoad && usualRoads(deps.usualRoad, invalidate);
@@ -81,12 +82,13 @@ export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoard
     if (cached && now - cached.generatedAt < cacheMs) return cached;
     if (!inFlight) {
       const startGen = generation;
-      inFlight = (async () => {
+      const current = (async () => {
         const checkpoints = await readRoads();
         const snapshot = { generatedAt: Date.now(), corridors: buildCorridorBoard(checkpoints, undefined, usual?.lines, deps.radius?.()) };
         if (generation === startGen) cached = snapshot;
         return snapshot;
-      })().finally(() => { inFlight = null; });
+      })().finally(() => { if (inFlight === current) inFlight = null; });
+      inFlight = current;
     }
     return inFlight;
   };

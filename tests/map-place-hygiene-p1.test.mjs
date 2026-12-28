@@ -2,11 +2,12 @@
 // 44px POI tap box, searchWider AbortController, guarded onLayout setters, and Arabic-first place hygiene.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
 import { fromDriver } from '../src/map-math.ts';
-import { city, foldPlace } from '../src/model.ts';
+import { city, foldPlace, servedCity } from '../src/model.ts';
 import { rerankLocalHits } from '../src/place-search.ts';
-import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
+import { pinLabel, registerPlaceIndexRoutes, suggestPlaces } from '../server/domain/place-index.ts';
 
 // 1. Keep the entire approach on road geometry even while the GPS marker is off route.
 {
@@ -81,6 +82,32 @@ import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
     assert.ok(!seenStreetKeys.has(k), `duplicate street segment returned in same town: ${h.name}`);
     seenStreetKeys.add(k);
   }
+}
+
+// A nearer OSM point without an Arabic name cannot suppress a usable Arabic contribution.
+{
+  const { places } = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))));
+  const latin = places.find(([ar, en, latitude, longitude, kind, , , , , , , id]) => {
+    if (!id || !en || /[\u0600-\u06FF]/.test(ar) || kind === 'town' || kind === 'area') return false;
+    const point = { latitude, longitude };
+    return servedCity(point) && servedCity(point) === servedCity({ latitude: latitude + 0.00001, longitude })
+      && pinLabel(point, 'en').placeKey === 'osm:' + id && pinLabel(point, 'ar').placeKey !== 'osm:' + id;
+  });
+  assert.ok(latin, 'fixture has a served Latin-only point of interest');
+  const [, , latitude, longitude] = latin;
+  const approved = { id: 44, name_ar: 'مخبز الحي', name_en: 'Bakery', city: servedCity({ latitude, longitude }),
+    lat: latitude + 0.00001, lng: longitude, phone: '', website: '', hours: '', note: '' };
+  const routes = new Map();
+  registerPlaceIndexRoutes((_, path, handler) => routes.set(path, handler), {
+    limit: async () => {}, limitKey: String, all: async () => [approved],
+    fail: (status, code) => { throw Object.assign(new Error(code), { status, code }); },
+  });
+  const reverse = (at, lang) => routes.get('/api/places/reverse')({ user: { id: 1 }, query: new URLSearchParams({ at, lang }) });
+  for (const at of [',', '31.9,', ' ,35.2', '31.9,35.2,0', '31.9,Infinity'])
+    await assert.rejects(reverse(at, 'ar'), { status: 400, code: 'invalid_location' });
+  const at = latitude + ',' + longitude;
+  assert.equal((await reverse(at, 'ar')).name, approved.name_ar);
+  assert.equal((await reverse(at, 'en')).placeKey, 'osm:' + latin[11], 'the closer English label is still eligible');
 }
 
 // 5. Guarded onLayout setters avoid redundant state updates.

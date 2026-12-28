@@ -3,6 +3,7 @@ import { mapReadyMs } from './runtime-config.ts';
 let pending: Promise<any> | null = null;
 
 export function loadGoogleMaps(key: string): Promise<any> {
+  if (!key.trim()) return Promise.reject(new Error('google maps missing key'));
   if (window.google?.maps?.Map) return Promise.resolve(window.google.maps);
   if (pending) return pending;
   pending = new Promise((resolve, reject) => {

@@ -67,7 +67,7 @@ export function buildCorridorBoard(
       || !!line && !!cp.point && nearLine(cp.point, line, checkpointRadius));
     let slowCheckpoints = 0;
     let closedCheckpoints = 0;
-    let maxAgreeing = 0;
+    const agreeing = { open: 0, slow: 0, closed: 0 };
     let lastConfirmedAt: number | null = null;
     const affectedCheckpoints: string[] = [];
     let hasUnreportedCheckpoint = false;
@@ -77,7 +77,7 @@ export function buildCorridorBoard(
       if (cp.reportedAt != null && (lastConfirmedAt == null || cp.reportedAt > lastConfirmedAt)) {
         lastConfirmedAt = cp.reportedAt;
       }
-      if (cp.agreeing > maxAgreeing) maxAgreeing = cp.agreeing;
+      if (cp.status) agreeing[cp.status] = Math.max(agreeing[cp.status], cp.agreeing);
       if (cp.status === 'closed') {
         closedCheckpoints++;
         affectedCheckpoints.push(cp.name);
@@ -97,6 +97,7 @@ export function buildCorridorBoard(
 
     const delayMinutes = closedCheckpoints * CLOSED_MINUTES + slowCheckpoints * SLOW_MINUTES;
     // Keep state='open' for old clients, while baseline marks no fresh report, including mixed open/unreported checkpoints.
+    const maxAgreeing = agreeing[state === 'delayed' ? 'slow' : state];
     const confidence: CorridorConfidence = state === 'open' && hasUnreportedCheckpoint || maxAgreeing < 1
       ? 'baseline'
       : maxAgreeing >= 3 ? 'high' : 'medium';

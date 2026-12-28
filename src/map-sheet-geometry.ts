@@ -102,10 +102,20 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
   const available = Math.max(0, sheetHeight - insetTop);
   const grip = expandable ? SHEET_GRIP_AREA : SHEET_NON_EXPANDABLE_GRIP;
   const padBottom = safeBottom ? insetBottom : 0;
-  const footerMax = Math.max(0, Math.floor(available * SHEET_PEEK_MAX) - grip);
-  const footerShare = hasFooter ? (scrollHeader && !side ? Math.min(rawFooterHeight, footerMax) : rawFooterHeight) : padBottom;
+  const closedRoom = Math.max(0, Math.floor(available * SHEET_PEEK_MAX) - grip);
+  // A peek-only place sheet has no expanded detent to recover a hidden name.
+  const reserve = !side && (scrollHeader || !expandable);
+  // One padded action comes before the header's row: with the keyboard up a closed sheet may not have room for both.
+  const action = sizes.touchMin + 24;
+  const minHeader = reserve ? Math.min(Math.max(0, closedRoom - (hasFooter ? action : 0)), expandable ? sizes.touchMin : 72) : 0;
+  const closedFooterMax = closedRoom - minHeader;
+  // At full height a keyboard can leave less than one padded action in the usual 45% peek.
+  const footerMax = open && !side
+    ? Math.max(Math.min(action, Math.max(0, available - grip)), closedRoom)
+    : closedFooterMax;
+  const footerShare = hasFooter ? (reserve ? Math.min(rawFooterHeight, footerMax) : rawFooterHeight) : padBottom;
 
-  const closedBudget = Math.floor(available * SHEET_PEEK_MAX) - grip - footerShare;
+  const closedBudget = closedRoom - (hasFooter && reserve ? Math.min(footerShare, closedFooterMax) : footerShare);
   const openBudget = Math.floor(available * 0.32) - grip;
   const sideBudget = Math.max(
     Math.floor(available * SHEET_PEEK_MAX) - grip - footerShare,
@@ -119,7 +129,7 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
       ? Math.max(0, Math.min(SHEET_HEADER_MIN, openBudget), Math.floor(openRoom / 2))
       : Math.max(0, closedBudget);
 
-  const clampedHeaderHeight = scrollHeader ? Math.min(rawHeaderHeight, headerLimit) : rawHeaderHeight;
+  const clampedHeaderHeight = scrollHeader || !expandable ? Math.min(rawHeaderHeight, headerLimit) : rawHeaderHeight;
   const peek = grip + clampedHeaderHeight + footerShare;
   const topBound = Math.max(insetTop, topClearance);
   const maxExpanded = side ? sheetHeight : Math.max(peek, sheetHeight - topBound);
@@ -171,4 +181,6 @@ export function computeMapSheetLayout(input: MapSheetGeometryInput): MapSheetGeo
 
 /** The peek this sheet rests at when closed. Open, a scrolling header may be taller than that; the map's padding stays on this one (MAP.md §1). */
 export const restingPeek = (layout: MapSheetGeometry, openScrollHeader: boolean) =>
-  openScrollHeader ? layout.peek - Math.max(0, layout.clampedHeaderHeight - Math.max(0, layout.closedBudget)) : layout.peek;
+  openScrollHeader && !layout.side
+    ? Math.min(Math.floor(layout.available * SHEET_PEEK_MAX), layout.peek - Math.max(0, layout.clampedHeaderHeight - Math.max(0, layout.closedBudget)))
+    : layout.peek;

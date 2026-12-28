@@ -4,6 +4,7 @@
 // Nominatim forbids. /api/places/search (Nominatim) remains the wider, slower fallback.
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { latLngQuery } from './google-routing.ts';
 import { city, crowKm, foldPlace, nearestCity, servedCity, serviceCities, withinCityRange, type CityId, type Point } from '../../src/model.ts';
 import { approvedPlaceSuggestions, contributionDetail } from './place-contributions.ts';
 import { applyPlaceWithdrawals, placeWithdrawalKey, withdrawalMatches, type PlaceWithdrawal } from './place-withdrawals.ts';
@@ -924,11 +925,6 @@ export function nearbyPlaces(point: Point, lang: Lang, limit = 6, withdrawals: r
 }
 
 export function registerPlaceIndexRoutes(route: Register, guards: Guards): void {
-  const point = (text: string | null) => {
-    const [latitude, longitude] = (text ?? '').split(',').map(Number);
-    return Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude!) <= 90 && Math.abs(longitude!) <= 180
-      ? { latitude: latitude!, longitude: longitude! } : null;
-  };
   const language = (query: URLSearchParams): Lang => query.get('lang') === 'en' ? 'en' : 'ar';
   const loadWithdrawals = async () => guards.withdrawals ? await guards.withdrawals() : [];
   const decorateContribution = (row: Awaited<ReturnType<typeof approvedPlaceSuggestions>>[number], lang: Lang): SuggestHit => {
@@ -947,7 +943,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     if (!q || q.length > 100) return guards.fail(400, 'invalid_input');
     if (foldPlace(q).length < 2) return { hits: [] }; // one letter matches nearly everything and helps nobody
     await guards.limit(`${guards.limitKey(user.id)}:suggest`, 600, 10 * 60_000);
-    const near = point(query.get('near'));
+    const near = latLngQuery(query.get('near'));
     const lang = language(query);
     const activeW = await loadWithdrawals();
     // Collect enough canonical candidates to merge the approved runtime overlay and apply withdrawals before the public eight-result cap.
@@ -973,7 +969,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     return { hits: hits.slice(0, 8) };
   });
   route('GET', '/api/places/nearby', async ({ user, query }) => {
-    const at = point(query.get('near')) ?? guards.fail(400, 'invalid_location');
+    const at = latLngQuery(query.get('near')) ?? guards.fail(400, 'invalid_location');
     await guards.limit(`${guards.limitKey(user.id)}:nearby`, 120, 10 * 60_000);
     const lang = language(query), served = servedCity(at);
     if (!served) return { hits: [] };
@@ -994,7 +990,7 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     return { hits: [...hits.slice(0, 4), ...fresh.slice(0, 2), ...hits.slice(4)].slice(0, 6) };
   });
   route('GET', '/api/places/reverse', async ({ user, query }) => {
-    const at = point(query.get('at')) ?? guards.fail(400, 'invalid_location');
+    const at = latLngQuery(query.get('at')) ?? guards.fail(400, 'invalid_location');
     await guards.limit(`${guards.limitKey(user.id)}:reverse`, 300, 10 * 60_000);
     const lang = language(query);
     const activeW = await loadWithdrawals();
@@ -1008,7 +1004,8 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
         .filter((item): item is { row: typeof item.row; hit: SuggestHit; km: number } => item.hit !== null && item.km < 0.04)
         .sort((a, b) => a.km - b.km)[0];
       // A mapped OSM place nearer to the pin keeps its name: the suggestion wins only when it is at least as close.
-      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at) && !rowRecordWithdrawn(row, row, activeW)), at);
+      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at)
+        && (lang !== 'ar' || ARABIC_SCRIPT.test(row.ar)) && !rowRecordWithdrawn(row, row, activeW)), at);
       if (nearest && (!osm || nearest.km <= osm.km)) {
         const { category: _category, phone: _phone, website: _website, hours: _hours, contactStatus: _cs, dataBuilt: _db, ...plain } = base;
         const { kind: _kind, ...hitRest } = nearest.hit;
