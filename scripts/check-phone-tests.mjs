@@ -16,7 +16,7 @@ const adbCommand = process.env.ADB_PATH || 'adb';
 const invokeAdb = (...args) => execFileSync(adbCommand, args, { timeout: 30_000, maxBuffer: 24 * 1024 * 1024 });
 export function selectPhone(run = invokeAdb, env = process.env, supplementalApi) {
   const devices = run('devices').toString().split(/\r?\n/)
-    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
+    .filter(line => line.endsWith('\tdevice') && !/^(?:emulator-|localhost:|127(?:\.\d+){3}:|\[?::1\]?:)/i.test(line))
     .map(line => line.split('\t')[0]);
   const serial = env.WIND_PHONE_SERIAL?.trim() || env.ANDROID_SERIAL?.trim() || (devices.length === 1 ? devices[0] : undefined);
   assert.ok(serial && devices.includes(serial), 'Select the connected physical OPPO with WIND_PHONE_SERIAL or ANDROID_SERIAL');
@@ -41,6 +41,37 @@ export function selectPhone(run = invokeAdb, env = process.env, supplementalApi)
 let selectedPhone;
 export const phone = () => selectedPhone ??= selectPhone();
 export const adb = (...args) => invokeAdb('-s', phone().serial, ...args);
+const expandedUrl = 'http://127.0.0.1:4188/?expandedPhone=qa';
+// Run on the USB host. Only the dedicated Chrome target id and non-identifying device facts go to the SSH worker.
+export async function expandedPhoneTarget(run = invokeAdb, env = process.env, request = fetch) {
+  const { serial, model, android, api } = selectPhone(run, env);
+  const forwards = run('forward', '--list').toString().trim().split(/\r?\n/);
+  assert.ok(forwards.some(line => {
+    const [owner, local, remote] = line.trim().split(/\s+/);
+    return owner === serial && local === 'tcp:9228' && remote === 'localabstract:chrome_devtools_remote';
+  }), 'Forward port 9228 from the selected OPPO Chrome socket');
+  const response = await request('http://127.0.0.1:9228/json/list', { signal: AbortSignal.timeout(5000), redirect: 'error' });
+  assert.ok(response.ok, 'Cannot list the selected phone’s Chrome tabs');
+  const tabs = (await response.json()).filter(tab => tab.type === 'page' && tab.url === expandedUrl);
+  assert.equal(tabs.length, 1, 'Open exactly one expandedPhone tab on the selected OPPO');
+  assert.match(tabs[0].id, /^[a-f0-9]{32}$/i, 'Expected an Android Chrome target ID');
+  return { model, android, api, targetId: tabs[0].id };
+}
+// On the SSH worker, identify the same page again before assigning it to the test or its cleanup.
+export async function expandedPhonePage(pages, targetId) {
+  const matches = pages.filter(p => p.url() === expandedUrl);
+  assert.ok(matches.length <= 1, 'Expected only one expandedPhone tab');
+  const [candidate] = matches;
+  if (!candidate) return null;
+  const session = await candidate.context().newCDPSession(candidate);
+  try {
+    const { targetInfo } = await session.send('Target.getTargetInfo');
+    assert.equal(targetInfo.targetId, targetId, 'Chrome target does not match the tab verified on the USB host');
+    assert.equal(targetInfo.url, expandedUrl, 'The dedicated tab navigated away');
+  } finally { await session.detach(); }
+  assert.equal(candidate.url(), expandedUrl, 'The dedicated tab navigated away');
+  return candidate;
+}
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const decode = text => text.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 export function nodes(xml) {
@@ -407,7 +438,12 @@ async function ordinary() {
   return { model, android, api, ...artifact };
 }
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  if (process.argv[2] === 'smoke') await captureSmoke();
+  if (process.argv[2] === 'identity') {
+    assert.ok(process.argv[3]?.trim(), 'Select a physical phone by serial');
+    selectPhone(invokeAdb, { WIND_PHONE_SERIAL: process.argv[3] });
+  } else if (process.argv[2] === 'expanded-target') {
+    console.log(JSON.stringify(await expandedPhoneTarget()));
+  } else if (process.argv[2] === 'smoke') await captureSmoke();
   else if (['api24', 'api25'].includes(process.argv[2])) {
     const target = process.argv[2], directory = join(output, target);
     await captureSmoke(directory, async read => {
@@ -416,5 +452,5 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     });
   } else if (process.argv[2] === 'ordinary') await captureRun('ordinary', ordinary);
   else if (process.argv[2] === 'snapshot') console.log((await snapshot(process.argv[3] || 'current', process.argv[4])).filter(n => n.text || n['content-desc']).map(n => ({ text: n.text, description: n['content-desc'], bounds: n.bounds, clickable: n.clickable })));
-  else throw new Error('Use smoke, api24, api25, ordinary or snapshot <name> <role>');
+  else throw new Error('Use identity <serial>, expanded-target, smoke, api24, api25, ordinary or snapshot <name> <role>');
 }

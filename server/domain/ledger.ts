@@ -1,4 +1,5 @@
 import { needStaff, staffActor } from './ops.ts';
+import { shopCollection } from './money.ts';
 import { randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 
@@ -66,6 +67,26 @@ export class Ledger {
       return created;
     });
   }
+  async shopJournal(orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }): Promise<Journal | undefined> {
+    const receivable = await this.ensureAccount(`driver:${driverId}:receivable`, 'driver_receivable', driverId);
+    if (kind === 'collection') {
+      const goods = amounts.goods ?? 0, service = amounts.service ?? 0, over = amounts.over ?? 0;
+      if (goods + service + over <= 0) return;
+      const shopPayable = await this.ensureAccount('platform:shop_goods_payable', 'merchant_cod_payable', null);
+      const revenue = await this.ensureAccount('platform:revenue', 'platform_revenue', null);
+      // ponytail: the customer overpay sits as a credit on a customer_receivable account; add its own kind if refunds of it get a flow.
+      const overpay = over ? await this.ensureAccount('platform:customer_overpay', 'customer_receivable', null) : null;
+      return { businessRef: `order:${orderId}:shop_collection`, kind: 'cash_collection', orderId,
+        entries: [{ accountId: receivable.id as number, debitMinor: goods + service + over },
+          ...(goods ? [{ accountId: shopPayable.id as number, creditMinor: goods }] : []), ...(service ? [{ accountId: revenue.id as number, creditMinor: service }] : []),
+          ...(overpay ? [{ accountId: overpay.id as number, creditMinor: over }] : [])] };
+    } else if (amounts.trip) {
+      const expense = await this.ensureAccount('platform:operating_expense', 'operating_expense', null);
+      // An adjustment journal must say why (ledger_journals CHECK): without it every PostgreSQL shop trip pay failed the request.
+      return { businessRef: `order:${orderId}:shop_trip`, kind: 'adjustment', orderId, reason: 'Captain trip pay, shop order not delivered',
+        entries: [{ accountId: expense.id as number, debitMinor: amounts.trip }, { accountId: receivable.id as number, creditMinor: amounts.trip }] };
+    }
+  }
   async cashJournal(entry: Row): Promise<Journal | undefined> {
     const amount = Number(entry.amount_cents);
     if (!amount || (entry.kind === 'remittance' && entry.status !== 'confirmed')) return;
@@ -73,8 +94,12 @@ export class Ledger {
     const pay = isCaptainPay(entry.source);
     const remittance = entry.kind === 'remittance';
     // A correction books against the account of the entry it takes back (cash-ops.ts writes the audit row before this runs).
+    const reversalId = this.db.backend === 'postgres'
+      ? "CASE WHEN detail IS JSON OBJECT THEN detail::jsonb ->> 'reversalId' END"
+      : "CASE WHEN json_valid(detail) THEN CAST(json_extract(detail, '$.reversalId') AS TEXT) END";
     const correction = !remittance && amount < 0 && entry.source == null && entry.order_id == null
-      ? await this.db.one("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED' AND detail LIKE ? LIMIT 1", `%"reversalId":${Number(entry.id)},%`) : undefined;
+      ? await this.db.one(`SELECT detail FROM security_events WHERE action = 'CASH_REVERSED'
+          AND ${reversalId} = ? LIMIT 1`, String(entry.id)) : undefined;
     const source = correction
       ? (await this.db.one('SELECT source FROM cash_entries WHERE id = ?', Number(JSON.parse(correction.detail).entryId)))?.source : entry.source;
     const other = pay
@@ -93,6 +118,7 @@ export class Ledger {
   async importLegacy(actor: Actor) {
     await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance');
     return this.tx(async () => {
+      needStaff(await staffActor(this.db, actor, true), this.fail, 'finance');
       const revenue = await this.ensureAccount('platform:revenue', 'platform_revenue', null);
       const promo = await this.ensureAccount('platform:promo_expense', 'promo_expense', null);
       let journals = 0;
@@ -105,6 +131,20 @@ export class Ledger {
         const commission = Number(order.commission_minor ?? 0), discount = Number(order.discount_minor ?? 0);
         if (commission > 0) await post({ businessRef: `order:${order.id}:commission`, kind: 'commission_accrual', orderId: Number(order.id), entries: [{ accountId: receivable.id, debitMinor: commission }, { accountId: revenue.id, creditMinor: commission }] });
         if (discount > 0 && !(order.status === 'returned' && noFare.has(Number(order.id)))) await post({ businessRef: `order:${order.id}:discount`, kind: 'discount_funding', orderId: Number(order.id), entries: [{ accountId: promo.id, debitMinor: discount }, { accountId: receivable.id, creditMinor: discount }] });
+      }
+      if ((await this.db.one("SELECT to_regclass('shop_orders') AS t"))?.t) {
+        for (const s of await this.db.all(`SELECT s.*, o.driver_id, o.collected_cents FROM shop_orders s JOIN orders o ON o.id=s.order_id
+          WHERE o.status='completed' AND o.driver_id IS NOT NULL ORDER BY s.order_id`)) {
+          const amounts = shopCollection(Number(s.collected_cents ?? 0), Number(s.delivery_fee_agorot),
+            Number(s.goods_agorot ?? 0), Number(s.service_fee_agorot));
+          const journal = await this.shopJournal(Number(s.order_id), Number(s.driver_id), 'collection', amounts);
+          if (journal) await post(journal);
+        }
+        // Include cancellations, block reviews and paid retries, even when the order never reached delivery.
+        for (const trip of await this.db.all("SELECT order_id, driver_id, amount_agorot FROM shop_ledger WHERE book='captain' AND kind='trip_pay' ORDER BY id")) {
+          const journal = await this.shopJournal(Number(trip.order_id), Number(trip.driver_id), 'trip', { trip: Number(trip.amount_agorot) });
+          if (journal) await post(journal);
+        }
       }
       const cash = await this.db.all("SELECT * FROM cash_entries WHERE kind='adjustment' OR (kind='remittance' AND status='confirmed') ORDER BY id");
       for (const entry of cash) {
@@ -152,7 +192,7 @@ export class Ledger {
       const order = await this.order(actor, orderId, true);
       if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.id !== Number(order.driver_id))) this.fail(403, 'forbidden');
       if (order.driver_id == null || !Number.isSafeInteger(order.price_minor) || order.price_minor <= 0) this.fail(409, 'receipt_unavailable');
-      if (['searching', 'cancelled'].includes(order.status)) this.fail(409, 'receipt_unavailable');
+      if (order.service === 'shop' || ['searching', 'cancelled'].includes(order.status)) this.fail(409, 'receipt_unavailable');
       const dueMinor = order.price_minor - Number(order.discount_minor ?? 0);
       if (!Number.isSafeInteger(dueMinor) || dueMinor <= 0) this.fail(409, 'receipt_unavailable');
       const created = await this.db.one("INSERT INTO cash_receipts(order_id,driver_id,customer_id,due_minor,receipt_ref,status,created_at) VALUES(?,?,?,?,?,'due',?) ON CONFLICT(order_id) DO NOTHING RETURNING *", orderId, order.driver_id, order.customer_id, dueMinor, `CR-${orderId}`, Date.now());
@@ -171,7 +211,7 @@ export class Ledger {
     await this.gate(); return this.tx(async () => {
       const order = await this.order(actor, orderId, true);
       if (actor.role !== 'admin' && (actor.role !== 'driver' || actor.id !== Number(order.driver_id))) this.fail(403, 'forbidden');
-      if (['cancelled', 'returned'].includes(order.status) && body?.action !== 'return') this.fail(409, 'receipt_unavailable'); // returning collected cash stays open: it is the safe direction
+      if ((order.service === 'shop' || ['cancelled', 'returned'].includes(order.status)) && body?.action !== 'return') this.fail(409, 'receipt_unavailable'); // returning collected cash stays open: it is the safe direction
       if (body?.action === 'return') {
         if (Object.keys(body).some(k => k !== 'action')) this.fail(400, 'invalid_input');
         const receipt = (await this.db.one('SELECT * FROM cash_receipts WHERE order_id=? FOR UPDATE', orderId)) ?? this.fail(404, 'not_found');

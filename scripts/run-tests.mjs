@@ -180,6 +180,7 @@ const suites = [
   "jobs-pagination.test.mjs",
   "subscription-migration.test.mjs",
   "schema-parity.test.mjs",
+  "staff-authority-race.test.mjs",
   "change-destination.test.mjs",
   "pickup-change.test.mjs",
   "order-payment-method.test.mjs",
@@ -267,6 +268,7 @@ const suites = [
   "dispatch-ranking.test.mjs",
   "dispatch-sqlite.mjs",
   "ride-lifecycle-sqlite.mjs",
+  "backend-parity-be11-be12.test.mjs",
   "resource-scope-sqlite.mjs",
   "sqlite-quotes.test.mjs",
   "ledger-sqlite.mjs",
@@ -327,7 +329,8 @@ const suites = [
   "driver-presence-stop-race.test.mjs",
   "run-tests-observability.test.mjs",
   "shop-reorder-choice.test.mjs",
-  "profile-receipt-interaction.test.mjs"
+  "profile-receipt-interaction.test.mjs",
+  "drill-owner.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

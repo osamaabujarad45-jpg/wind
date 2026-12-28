@@ -1,18 +1,15 @@
 // No ADB device needed: inject a failing dump, stale XML, a mismatched window and an installed hash.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copy } from '../src/copy.ts';
-import { auditTouchTargets, captureRun, captureSmoke, checkBuildSet, displayFocus, dumpFailure, foregroundTestRole, nodes, ordinarySignIn, roleIdentityShown, sandboxActivity, selectPhone, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
+import { auditTouchTargets, captureRun, captureSmoke, checkBuildSet, displayFocus, dumpFailure, expandedPhonePage, expandedPhoneTarget, foregroundTestRole, nodes, ordinarySignIn, roleIdentityShown, sandboxActivity, selectPhone, snapshot, SNAPSHOT_RETRY_DELAYS_MS, verifyInstalled } from '../scripts/check-phone-tests.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'wind-phone-evidence-'));
 const pkg = 'ps.wind.app.testcustomer', other = 'ps.wind.app.testdriver';
-for (const file of ['scripts/check-expanded-services.mjs', 'scripts/build-owner-app.ps1']) {
-  const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-  assert.match(source, /ro\.boot\.qemu/, `${file} must reject boot-level emulators`);
-  assert.match(source, /ro\.build\.characteristics/, `${file} must reject emulator characteristics`);
-}
 {
   const device = (model, qemu = '0', api = '31', props = {}) => (...args) => {
     if (args[0] === 'devices') return 'List of devices attached\r\na\tdevice\r\nb\tdevice\r\nemulator-5554\tdevice\r\n';
@@ -26,6 +23,35 @@ for (const file of ['scripts/check-expanded-services.mjs', 'scripts/build-owner-
   assert.equal(selectPhone(device('CPH2127'), { ANDROID_SERIAL: 'b' }).serial, 'b');
   assert.equal(selectPhone(device('CPH2127'), { WIND_PHONE_SERIAL: 'b', ANDROID_SERIAL: 'a' }).serial, 'b');
   const envPhone = { WIND_PHONE_SERIAL: 'b' };
+  for (const serial of ['localhost:5555', '127.0.0.1:5555', '[::1]:5555']) {
+    assert.throws(() => selectPhone(() => `${serial}\tdevice\n`, { ANDROID_SERIAL: serial }), /Select/);
+  }
+  const usb = owner => (...args) => args[0] === 'forward'
+    ? `${owner} tcp:9228 localabstract:chrome_devtools_remote\n` : device('CPH2127')(...args);
+  const tab = { type: 'page', id: 'B'.repeat(32), url: 'http://127.0.0.1:4188/?expandedPhone=qa' };
+  const list = (...tabs) => async () => ({ ok: true, json: async () => tabs });
+  assert.deepEqual(await expandedPhoneTarget(usb('b'), envPhone, list(tab)), { model: 'CPH2127', android: '12', api: 31, targetId: tab.id });
+  await assert.rejects(expandedPhoneTarget(usb('a'), envPhone, list(tab)), /selected OPPO/);
+  await assert.rejects(expandedPhoneTarget(usb('b'), envPhone, list(tab, tab)), /exactly one/);
+  await assert.rejects(expandedPhoneTarget(usb('b'), envPhone, list({ ...tab, url: tab.url.replace('4188', '41880') })), /exactly one/);
+  const other = tab.url.replace('=qa', '=unrelated');
+  await assert.rejects(expandedPhoneTarget(usb('b'), envPhone, list({ ...tab, url: other })), /exactly one/);
+  execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../scripts/check-expanded-services.mjs', import.meta.url))]);
+  let detached = 0;
+  const page = (targetId, url = tab.url) => ({
+    url: () => tab.url,
+    context: () => ({ newCDPSession: async () => ({
+      send: async method => { assert.equal(method, 'Target.getTargetInfo'); return { targetInfo: { targetId, url } }; },
+      detach: async () => { detached++; },
+    }) }),
+  });
+  const exact = page(tab.id);
+  assert.equal(await expandedPhonePage([{ url: () => other }], tab.id), null);
+  assert.equal(await expandedPhonePage([exact], tab.id), exact);
+  await assert.rejects(expandedPhonePage([exact, exact], tab.id), /only one/);
+  await assert.rejects(expandedPhonePage([page('A'.repeat(32))], tab.id), /does not match/);
+  await assert.rejects(expandedPhonePage([page(tab.id, other)], tab.id), /navigated away/);
+  assert.equal(detached, 3);
   assert.deepEqual(selectPhone(device('CPH2127'), envPhone), { serial: 'b', model: 'CPH2127', android: '12', api: 31 });
   for (const api of [24, 25]) {
     const legacy = device('physical', '0', String(api));

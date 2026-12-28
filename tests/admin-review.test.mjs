@@ -81,7 +81,7 @@ function screen(file, language, { data = {}, errors = {}, me = {}, store = new M
     screenContentStyle: {}, screenScrollStyle: {},
     usePullRefresh: onRefresh => ({ type: 'RefreshControl', props: { refreshing: false, onRefresh } }),
     confirm: (message, yes, yesLabel, noLabel) => dialogs.push({ message, yes, yesLabel, noLabel }),
-    useCopy: () => ({ c, rtl: language === 'ar', err: e => typeof e === 'string' ? e : e.message, money: file === 'settings' ? n => formatMoney(n, language, c.nis) : String, largeText: false }),
+    useCopy: () => ({ c, market: { currency: { symbol: { ar: '₪', en: '₪' } } }, rtl: language === 'ar', err: e => typeof e === 'string' ? e : e.message, money: file === 'settings' ? n => formatMoney(n, language, c.nis) : String, largeText: false }),
   }, { get: (target, name) => name in target ? target[name] : String(name) });
   const session = { me, refresh: async () => {}, signOut: async () => {}, language, setLanguage() {} };
   class ApiError extends Error {}

@@ -92,8 +92,10 @@ for (const service of ['parcel', 'ride']) test(`${service}: every step survives 
   await lostReply(second, 'destination answer', `${at}/destination/decision`, { id: quote.id, decision: 'accept' });
   assert.equal((await rider.api(`${at}/destination/propose`, { id: quote.id })).dropoffCity, 'ramallah', 'the accepted destination is a success, not "expired"');
   if (service === 'parcel') await lostReply(rider, 'recipient', `${at}/recipient`, { recipientName: 'Synthetic Neighbour', recipientPhone: '0599690099' });
-  await lostReply(rider, 'message', `${at}/messages`, { body: 'I am at the west door', requestId: randomUUID() });
-  await lostReply(second, 'message back', `${at}/messages`, { body: 'Two minutes', requestId: randomUUID() });
+  const activeAssignment = await rider.api(at);
+  const expectedAssignment = `${activeAssignment.driverId}:${activeAssignment.assignedAt}`;
+  await lostReply(rider, 'message', `${at}/messages`, { body: 'I am at the west door', requestId: randomUUID(), expectedAssignment });
+  await lostReply(second, 'message back', `${at}/messages`, { body: 'Two minutes', requestId: randomUUID(), expectedAssignment });
   net.next('drop-reply', '/share');
   await rider.say(() => rider.api(`${at}/share`, {}));
   assert.match((await rider.api(`${at}/share`, {})).path, /^\/track\//, 'a link nobody received is replaced by one that works');

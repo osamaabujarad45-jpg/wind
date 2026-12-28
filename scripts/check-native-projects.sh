@@ -15,7 +15,9 @@ grep -E 'PRODUCT_BUNDLE_IDENTIFIER[[:space:]]*=[[:space:]]*"?ps\.wind\.app"?;' i
 test -s ios/Wind/Info.plist
 echo 'PASS Android and iOS project generation (no iOS compilation or installation)'
 if [[ ${1:-} == --compile-android ]]; then
-  (cd android && GRADLE_OPTS="${GRADLE_OPTS:-} -Xmx1024m -XX:MaxMetaspaceSize=384m" ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=1 --no-daemon --no-parallel -Dorg.gradle.jvmargs="-Xmx1024m -XX:MaxMetaspaceSize=256m")
+  # A small worker sets WIND_GRADLE_JVMARGS. CI keeps the project's own memory settings.
+  (cd android && ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=1 --no-daemon --no-parallel \
+    ${WIND_GRADLE_JVMARGS:+"-Dorg.gradle.jvmargs=$WIND_GRADLE_JVMARGS" -Pkotlin.compiler.execution.strategy=in-process})
   apk=android/app/build/outputs/apk/debug/app-debug.apk
   test -s "$apk"
   unzip -tq "$apk"

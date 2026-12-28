@@ -91,9 +91,17 @@ const adminColumns = /export function useAdminColumns\(\) \{([\s\S]*?)\n}/.exec(
 assert.match(adminColumns, /const fontScale = useTextScale\(\);/);
 assert.match(adminColumns, /return wide && fontScale <= 1\.25;/);
 // A lowered delivery price must stay visible beside the original or wrap to the next line.
-const loweredFee = /s\.originalDeliveryFeeAgorot > s\.deliveryFeeAgorot \? ([\s\S]*?) : <Money/.exec(read('../src/shop-ui.tsx'))?.[1] ?? '';
-assert.match(loweredFee, /^<Row style=\{\{[^}]*flexWrap: 'wrap'/);
-assert.match(loweredFee, /<Row gap=\{6\} style=\{\{[^}]*flexWrap: 'wrap'[^}]*maxWidth: '100%'/);
+const shopUi = read('../src/shop-ui.tsx');
+const windKit = read('../src/wind-kit.tsx');
+assert.match(shopUi, /<MoneyLine\s+label=\{c\.shopDeliveryFeeLine\}[\s\S]*?strikeValue=\{s\.originalDeliveryFeeAgorot != null && s\.originalDeliveryFeeAgorot > s\.deliveryFeeAgorot/);
+const moneyLine = windKit.slice(windKit.indexOf('export function MoneyLine('), windKit.indexOf('export function Skeleton('));
+assert.ok(moneyLine.length > 0 && moneyLine.length < 2500, 'the slice holds MoneyLine alone');
+assert.match(moneyLine, /style=\{\[styles\.moneyLine,/);
+assert.match(windKit, /\n  moneyLine: \{[^}\n]*flexWrap: 'wrap'/, 'the amounts drop under a long label');
+assert.match(moneyLine, /<View style=\{\{ flexDirection: row, flexWrap: 'wrap',[^}]*maxWidth: '100%' \}\}>/, 'the old and new amounts wrap inside the card');
+assert.match(moneyLine, /strikeValue \? fill\(c\.moneyWas, \{ to: value, from: strikeValue \}\) : value/, 'a screen reader hears the old price');
+const rootLayout = read('../src/app/_layout.tsx');
+assert.match(rootLayout, /if \(mustUpdate\) return <ScrollView [^\n]*flexGrow: 1/, 'the update screen scrolls at 200% text');
 
 // Wrap whole admin tabs and shop facts, even when browser text zoom leaves the reported scale unchanged.
 const bar = ui.slice(ui.indexOf('export function TabBar('), ui.indexOf('export function SideRail('));

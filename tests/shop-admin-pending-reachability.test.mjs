@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { copy } from '../src/copy.ts';
-import { minorFromText } from '../src/model.ts';
+import { isolate, ltr, minorFromText, orderCode } from '../src/model.ts';
 
 const source = readFileSync(new URL('../src/shop-ui.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('shop-ui.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -17,14 +17,15 @@ const code = ts.transpileModule(panel.getText(ast).replace(/^export /, '') + '\n
 const script = new vm.Script(code);
 const kinds = ['Button','Field','Choices','Card','Txt','Section','ErrorText'];
 function fixture(language, status, fault) {
-  const c = copy[language], slots = [], requests = [], values = []; let cursor, complete, fail, changed = 0;
+  const c = copy[language], slots = [], requests = [], values = [], asked = []; let cursor, complete, fail, changed = 0;
   const args = { order: { id: 45, status, shop: { state: 'ready', handoverOverdue: true, fault,
     lines: [{id: 4, nameAr:'خبز', nameEn:'Bread'}] } }, onChange: () => { changed++; } };
   const mod = { exports: null };
   script.runInNewContext({ module: mod,
     ...Object.fromEntries(kinds.map(k => [k,k])),
     React: { Fragment:'Fragment', createElement: (type,props,...children) => ({type,props:props || {},children}) },
-    useCopy: () => ({c,language,err: () => 'retry'}), useOnce: () => fn => fn(),
+    useCopy: () => ({c,language,rtl: language === 'ar',money: n => `₪${n}`,err: () => 'retry'}), isolate, ltr, orderCode,
+    confirm: (message, yes, label, no) => { asked.push({ message, label, no }); return yes(); }, useOnce: () => fn => fn(),
     useState(initial) {
       const i = cursor++;
       if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
@@ -48,7 +49,7 @@ function fixture(language, status, fault) {
     assert.ok(el, key); return el.props;
   }
   render();
-  return { render, find, requests, values, changed: () => changed, settle(ok) { if (ok) complete(args.order); else fail(Error('offline')); } };
+  return { render, find, requests, values, asked, changed: () => changed, settle(ok) { if (ok) complete(args.order); else fail(Error('offline')); } };
 }
 const cases = [
   ['adminShopResetPickup','at_pickup'], ['adminShopRemoveLine','at_pickup'], ['adminShopCancel','at_pickup'],
@@ -63,6 +64,10 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
     job.render();
     assert.ok(!job.find('Button',action).disabled, 'preconditions allow action');
     const pending=job.find('Button',action).onPress(); job.render();
+    assert.equal(job.asked.length,1,'the action asks before it is sent');
+    assert.ok(job.asked[0].message.startsWith(copy[language][action]) && job.asked[0].message.includes(orderCode(45)),'the question names the action and the order');
+    if (action === 'adminShopRecordRefund') assert.ok(job.asked[0].message.includes('₪5'),'a refund names its amount');
+    assert.equal(job.asked[0].no,copy[language].cancel);
     assert.equal(job.requests.length,1); assert.equal(job.find('Button',action).loading,true);
     for (const el of job.values) {
       if (el.type === 'Button') assert.ok(el.props.loading || el.props.disabled, 'no available-looking silent action');

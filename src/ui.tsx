@@ -273,7 +273,7 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
     accessibilityState={{ disabled: !!disabled }} {...toggleProps} {...focusProps}
     style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
     <View testID="icon-button-face" style={[styles.iconButtonCompactFace, { backgroundColor: bg }, tone === 'card' && !disabled && shadow,
-      !disabled && { borderWidth: 1, borderColor: edge ? palette.field : palette.line }, ring && focusRing(colors.focus)]}>
+      !disabled && { borderWidth: 1, borderColor: palette.field }, ring && focusRing(colors.focus)]}>
       {glyph}
     </View>
   </Pressable>;
@@ -917,7 +917,7 @@ export function TabBar({ state, descriptors, navigation, wrapLabels }: BottomTab
   const current = state.routes[state.index];
   const marked = hidden(current.key) ? state.routes.find(route => route.name === 'more')?.key : current.key;
   // On the five-tab admin bar, wrap whole tabs at their natural widths, including a growing count.
-  return <SafeAreaView edges={['bottom']} style={styles.bar}><View style={[styles.barRow, { flexDirection: row }, wrapLabels && { flexWrap: 'wrap' }]}>
+  return <SafeAreaView edges={['bottom']} style={styles.bar}><View accessibilityRole="tablist" style={[styles.barRow, { flexDirection: row }, wrapLabels && { flexWrap: 'wrap' }]}>
     {state.routes.map((route, index) => {
       const { options } = descriptors[route.key];
       if (hidden(route.key)) return null;

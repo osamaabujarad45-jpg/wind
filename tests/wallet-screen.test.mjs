@@ -113,7 +113,7 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
     './model': require('../src/model.ts'),
     './booking': { dayKey: () => '2026-12-15', HEBRON: 'Asia/Hebron' },
     './map-math': {},
-    './copy': { statusText: () => '' },
+    './copy': { copy: { ar: { language: 'English' }, en: { language: 'العربية' } }, statusText: () => '' },
     './profile-switch': { openProfiles() {}, ProfileDot: 'ProfileDot', profilesLabel: () => '' },
     './session': { useSession: () => ({ me, signOut: async () => {}, forget: async () => {}, language, setLanguage() {} }) },
     './use-once': { useOnce: () => work => work() },

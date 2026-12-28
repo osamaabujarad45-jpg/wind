@@ -82,6 +82,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Chat · Chat with the driver
 - App bar: back, avatar, name, "Driver heading to pickup · 4 min", call. Caption once at the top: "Messages stay in this trip. Wind support can read them." Bubbles (theirs surface, mine forest), time and Read. Quick replies as chips above the input. Input field + send.
+- **As built:** on an active trip the chat is a focused panel, like Cancel and Safety: it has the sheet to itself, opens at the newest message, and its row or Back returns to the trip. The order's top bar stays. A finished trip shows its history as a section.
 
 ### P-TripExceptions · No driver · On hold · Cancelled
 - **No driver:** "No driver has accepted yet", one sentence of cause, footer: Keep looking (primary), Schedule for later (outline), Cancel request (danger text).
@@ -128,7 +129,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Title, `Choices` Current · Past (with count), service `FilterChips`, `OrderRow`s (line glyph, route, one caption with time or what's needed, money over the state word). Past grouped by day.
 
 ### P-Account · Account — `parts.tsx AccountScreen`
-- Profile header row (avatar with dot, name, phone LTR, "Personal", Switch button) → P-Switcher. Rows on the ground: Wind Plus, Wallet (balance when credits exist), Invite friends; Settings: Saved places, Language, Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
+- Profile header row (avatar with dot, name, phone LTR, "Personal", Switch button) → P-Switcher. Rows on the ground: Wind Plus, Wallet (balance when credits exist), Invite friends; Settings: Saved places, Language (the one in use, no chevron; the tap switches in place), Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
 - **Inventory:** the Wind Plus card, invite card with code, appearance segmented card, notification explanation paragraph → rows that open their own screens · "My shop" row → the switcher · "Handover by your code" → Help (it is a how-to) · Roads → Home map chip.
 
 ### P-Wallet · Wallet — `src/app/wallet.tsx`

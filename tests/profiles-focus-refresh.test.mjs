@@ -989,6 +989,7 @@ test('quiet() foreground sync invalidates older in-flight refreshAccount() so su
 
   // 2. App returns to foreground -> quiet() starts a newer sequenced /me read (held at v2).
   serverAccount = v2;
+  s.triggerAppState('background');
   s.triggerAppState('active');
   await s.flush();
   assert.equal(meCalls, baseCalls + 2, 'quiet() starts a newer sequenced /me');

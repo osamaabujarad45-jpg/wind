@@ -1,4 +1,6 @@
 import { API_URL, ApiError, storage } from './api';
+import { apiModeRevision, CLIENT_BUILD, noteClientUpdateRequired } from './api-client.ts';
+import { noteModeChanged } from './api-signals.ts';
 import { digest, keyValue, newUuid } from './phone/client';
 import { stableDeviceId } from './phone/command';
 import { createPresenceController, type PresenceRecord, type PresenceState } from './driver-presence';
@@ -39,11 +41,17 @@ const controller=createPresenceController({
   now:Date.now,monotonic:()=>globalThis.performance?.now?.()??Date.now(),every:(fn,ms)=>setInterval(fn,ms),cancel:timer=>clearInterval(timer as ReturnType<typeof setInterval>),state:emit,error:emitError,
   request:async(path,token,body)=>{
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+    const modeRevision=apiModeRevision();
     try {
       const response=await fetch(`${API_URL}/api${path}`,{method:body?'POST':'GET',signal:controller.signal,
-        headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},...(body&&{body:JSON.stringify(body)})});
+        headers:{'Content-Type':'application/json','X-Wind-Client':String(CLIENT_BUILD),Authorization:`Bearer ${token}`,
+          ...(body&&modeRevision!==undefined&&{'X-Wind-Mode-Revision':String(modeRevision)})},
+        ...(body&&{body:JSON.stringify(body)})});
       const result=await response.json().catch(()=>null);
-      return {status:response.status,body:result && typeof result==='object' && !Array.isArray(result)?result:undefined};
+      const payload=result && typeof result==='object' && !Array.isArray(result)?result:undefined;
+      if(response.status===426 && payload?.error==='client_update_required')noteClientUpdateRequired(payload.error);
+      if(response.status===409 && payload?.error==='mode_changed')noteModeChanged();
+      return {status:response.status,body:payload};
     } finally {clearTimeout(timer);}
   },
 });

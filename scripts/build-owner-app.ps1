@@ -11,26 +11,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-if ($Install) {
-  if ([string]::IsNullOrWhiteSpace($DeviceSerial) -or $DeviceSerial -match '^(?:emulator-\d+|localhost:\d+|127(?:\.\d+){3}:\d+)$') {
-    throw 'Select the connected physical phone with -DeviceSerial or ANDROID_SERIAL before installing.'
-  }
-  $preflightAdb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-  if (-not (Test-Path $preflightAdb)) { $preflightAdb = 'adb' }
-  $deviceRows = @(& $preflightAdb devices | Select-Object -Skip 1 | Where-Object { $_ -match '\S+\s+device\s*$' })
-  if (-not ($deviceRows | Where-Object { ($_ -split '\s+')[0] -eq $DeviceSerial })) {
-    throw "The requested physical device is not attached or not ready: $DeviceSerial"
-  }
-  $model = (& $preflightAdb -s $DeviceSerial shell getprop ro.product.model).Trim()
-  $qemu = (& $preflightAdb -s $DeviceSerial shell getprop ro.kernel.qemu).Trim()
-  $bootQemu = (& $preflightAdb -s $DeviceSerial shell getprop ro.boot.qemu).Trim()
-  $hardware = (& $preflightAdb -s $DeviceSerial shell getprop ro.hardware).Trim()
-  $characteristics = (& $preflightAdb -s $DeviceSerial shell getprop ro.build.characteristics).Trim()
-  if ($model -ne 'CPH2127' -or $qemu -eq '1' -or $bootQemu -eq '1' -or
-      $hardware -match '(?i)goldfish|ranchu|vbox86|cutf|cuttlefish' -or $characteristics -match '(?i)emulator') {
-    throw "Physical OPPO CPH2127 required for installation. Detected model=$model hardware=$hardware qemu=$qemu bootQemu=$bootQemu characteristics=$characteristics"
-  }
+function Confirm-WindInstallPhone {
+  if ([string]::IsNullOrWhiteSpace($DeviceSerial)) { throw 'Select the physical OPPO with -DeviceSerial or ANDROID_SERIAL.' }
+  & node (Join-Path $PSScriptRoot 'check-phone-tests.mjs') identity $DeviceSerial
+  if ($LASTEXITCODE -ne 0) { throw 'Could not verify the connected physical OPPO CPH2127.' }
 }
+if ($Install) { Confirm-WindInstallPhone }
 
 # Refuse incompatible environments BEFORE any filesystem operations (matches app.config.js truthiness rules).
 foreach ($truthyVar in @('EAS_BUILD', 'WIND_TEST_ROLE')) {
@@ -123,8 +109,9 @@ try {
     Write-Host "SHA256: $hash"
 
     if ($Install) {
-      $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-      if (-not (Test-Path $adb)) { $adb = 'adb' }
+      Confirm-WindInstallPhone
+      $sdkAdb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+      $adb = if ($env:ADB_PATH) { $env:ADB_PATH } elseif (Test-Path -LiteralPath $sdkAdb) { $sdkAdb } else { 'adb' }
       & $adb -s $DeviceSerial install -r $outApk
       if ($LASTEXITCODE -ne 0) { throw 'adb install failed' }
       Write-Host "Installed ps.wind.app.control on device $DeviceSerial"

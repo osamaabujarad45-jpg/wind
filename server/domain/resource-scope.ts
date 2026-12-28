@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { openToDriver } from './eligibility.ts';
+import { needStaff, staffActor } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string; vehicle?: string | null };
@@ -448,6 +449,7 @@ export class ResourceScope {
   async resolveScope(actor: Actor, orderId: number, body: Row) {
     await this.requireAvailable();
     if (actor.role !== 'admin') this.fail(403, 'forbidden');
+    needStaff(await staffActor(this.db, actor, true), this.fail, 'support', 'dispatcher');
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['action', 'reason'].includes(k))) this.fail(400, 'invalid_input');
     if (!['inspect', 'support'].includes(body.action as string)) this.fail(400, 'invalid_input');
     const order = await this.orderFor(orderId);

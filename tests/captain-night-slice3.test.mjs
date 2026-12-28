@@ -55,7 +55,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../captain-availability': { AvailabilitySign: 'AvailabilitySign' }, '../../order-plates': { FactRow: 'FactRow', Plate: 'Plate', PlateRow: 'PlateRow' }, '../../use-text-scale': { useTextScale: () => 1 },
     '../../captain-next-stop': { CaptainNextStop: 'CaptainNextStop', nextCaptainStop: orders => orders.length ? { order: orders[0], stage: orders[0].status === 'returning' ? 'return' : 'deliver' } : undefined },
     '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
-    '../../parts': { RouteLine: 'RouteLine', ServiceIcon: 'ServiceIcon', tripEnds: () => ['A', 'B'], tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
+    '../../parts': { RouteLine: 'RouteLine', StarText: 'StarText', ServiceIcon: 'ServiceIcon', tripEnds: () => ['A', 'B'], tripTitle: () => 'Route', useFormat: () => ({ time: String }), VerifyEmailNudge: 'VerifyEmailNudge' },
     '../../use-second-tick': { useSecondTick: () => ({ now: 1_000_000, current: true }) },
     '../../local-alert': { localAlert() {}, useNewIds() {} },
     '../../use-once': { useOnce: () => work => work() },
@@ -67,7 +67,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../ride-pricing-views': { CaptainSharedJobCard: 'CaptainSharedJobCard' },
     '../../shop-pricing-views': { CaptainShopFeePanel: 'CaptainShopFeePanel' },
     '../../profile-switch': { ProfileButton: 'ProfileButton', openProfiles() {}, profilesLabel: (_c, n) => n ? `Updates ${n}` : 'Profiles', useProfileUpdates: () => 0 },
-    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
+    '../../ui': { BoundedFooter: 'BoundedFooter', Button: 'Button', ErrorText: 'ErrorText', Field: 'Field', FilterChips: 'FilterChips', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), haptic: { success() {}, error() {} }, IconButton: 'IconButton', iconSize: { sm: 16, md: 20, lg: 22 }, ListRow: 'ListRow', Loading: 'Loading', Press: 'Press', Pulse: 'Pulse', Reason: 'Reason', Row: 'Row', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c, market: { currency: { symbol: { ar: '₪', en: '₪' } } }, money: n => `₪ ${n}`, err: String, language, rtl: language === 'ar' }) },
     '../../wind-kit': { Banner: 'Banner', MapChip: 'MapChip', MapControls: 'MapControls', ProfileChip: 'ProfileChip', SignPanel: 'SignPanel', SkeletonList: 'SkeletonList', StopMark: 'StopMark' },
     ...themeModules('../../'),
   };
@@ -206,11 +206,36 @@ test('DRV-01: previously granted permission is not consent for offline GPS polli
 
 test('DRV-01: the real driver map never polls for an idle preview; leaving stops the interval and fences a late fix', async () => {
   const point = { latitude: 32.3116, longitude: 35.0279 };
-  const requests = [], reports = [], effects = [];
+  const requests = [], reports = [];
   const timers = new Set();
+  const appListeners = new Set();
+  let appState = 'active';
+  let slots = [], cursor = 0, effectSlots = [], pendingEffects = [], dirty = false;
+  const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const modules = {
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    react: { useState: x => [x, () => {}], useRef: current => ({ current }), useEffect: fn => effects.push(fn) },
+    'react-native': {
+      AppState: {
+        get currentState() { return appState; },
+        addEventListener: (_e, fn) => { appListeners.add(fn); return { remove: () => appListeners.delete(fn) }; },
+      },
+    },
+    react: {
+      useState: initial => {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+        return [slots[i], next => {
+          const v = typeof next === 'function' ? next(slots[i]) : next;
+          if (!Object.is(v, slots[i])) { slots[i] = v; dirty = true; }
+        }];
+      },
+      useRef: current => { const i = cursor++; return slots[i] ??= { current }; },
+      useEffect: (fn, deps) => {
+        const i = cursor++;
+        const prev = effectSlots[i];
+        if (!prev || !deps || !same(prev.deps, deps)) pendingEffects.push(() => { prev?.cleanup?.(); effectSlots[i] = { deps, cleanup: fn() }; });
+      },
+    },
     './model': model, './map-sheet': { useSideSheet: () => false }, './ui': { useCopy: () => ({ rtl: false }) },
     './scene-map': { SceneMap: 'SceneMap' },
     './pickup-location': { pickupLocation: (signal, prompt) => new Promise(resolve => requests.push({ signal, prompt, resolve })) },
@@ -221,15 +246,30 @@ test('DRV-01: the real driver map never polls for an idle preview; leaving stops
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText, sandbox);
   const mount = (active, preview = null) => {
-    const tree = sandbox.exports.DriverMap({ active, preview, bottom: 0, label: 'Test', onHere: p => reports.push(p) });
-    const cleanup = effects.splice(0).map(run => run());
-    return { user: tree.props.user, leave: () => cleanup.forEach(fn => fn?.()) };
+    slots = []; effectSlots = [];
+    const render = () => {
+      let tree;
+      for (let pass = 0; pass < 4; pass++) {
+        cursor = 0; dirty = false; pendingEffects = [];
+        tree = sandbox.exports.DriverMap({ active, preview, bottom: 0, label: 'Test', onHere: p => reports.push(p) });
+        for (const run of pendingEffects) run();
+        if (!dirty) return tree;
+      }
+      assert.fail('DriverMap did not settle');
+    };
+    const tree = render();
+    return {
+      user: tree.props.user,
+      setAppState: next => { appState = next; for (const fn of [...appListeners]) fn(next); render(); },
+      leave: () => effectSlots.forEach(s => s?.cleanup?.()),
+    };
   };
   const offline = mount(false, point);
   assert.equal(offline.user, point);
   assert.equal(requests.length, 0);
   assert.equal(timers.size, 0);
   offline.leave();
+  assert.equal(appListeners.size, 0, 'AppState listener removed on unmount');
   const live = mount(true);
   assert.equal(timers.size, 1);
   assert.equal(requests[0].prompt, false);
@@ -237,10 +277,21 @@ test('DRV-01: the real driver map never polls for an idle preview; leaving stops
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reports.at(-1), point);
   [...timers][0]();
+  // CL-05: backgrounding aborts in-flight pickupLocation and pauses the 45s interval; returning to active resumes.
+  live.setAppState('background');
+  assert.equal(timers.size, 0, 'background pauses DriverMap 45s interval');
+  assert.ok(requests[1].signal.aborted, 'background aborts in-flight pickupLocation');
+  requests[1].resolve({ point: { latitude: 31.9, longitude: 35.2 } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports.at(-1), point, 'aborted fix is ignored while preserving last known position across brief inactive/background');
+  live.setAppState('active');
+  assert.equal(timers.size, 1, 'returning to active resumes DriverMap 45s interval');
+  assert.equal(requests.length, 3, 'returning to active requests a fresh fix');
   live.leave();
   assert.equal(timers.size, 0);
-  assert.ok(requests[1].signal.aborted);
-  requests[1].resolve({ point });
+  assert.equal(appListeners.size, 0);
+  assert.ok(requests[2].signal.aborted);
+  requests[2].resolve({ point });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reports.at(-1), null);
 });

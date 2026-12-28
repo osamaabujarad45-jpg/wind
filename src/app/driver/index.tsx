@@ -20,7 +20,7 @@ import { CaptainNextStop, nextCaptainStop } from '../../captain-next-stop';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { AvailabilitySign } from '../../captain-availability';
 import { FactRow, Plate, PlateRow } from '../../order-plates';
-import { RouteLine, tripEnds, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
+import { RouteLine, StarText, tripEnds, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { useSecondTick } from '../../use-second-tick';
 import { localAlert, useNewIds } from '../../local-alert';
 import { useOnce } from '../../use-once';
@@ -51,7 +51,7 @@ export default function Jobs() {
   const textScale = useTextScale();
   const styles = useStyles();
   const { me, refresh, setCaptainOnline } = useSession();
-  const { c, money, err, language, rtl, openLink } = useCopy();
+  const { c, money, err, language, rtl, market, openLink } = useCopy();
   const profileUpdates = useProfileUpdates();
   const side = useSideSheet();
   const { time } = useFormat();
@@ -593,7 +593,7 @@ export default function Jobs() {
                 {offerChips.length > 0 && <FilterChips label={c.offerPrice} value={priceForm.text} disabled={busy !== null}
                   items={offerChips.map(n => ({ key: String(n), label: money(n) }))}
                   onChange={key => setOffering({ id: priceForm.order.id, text: key, blurred: false })} />}
-                <Field label={`${c.offerPrice} (₪)`} keyboardType="number-pad" value={priceForm.text} maxLength={4} disabled={busy !== null}
+                <Field label={`${c.offerPrice} (${market.currency.symbol[language]})`} keyboardType="number-pad" value={priceForm.text} maxLength={4} disabled={busy !== null}
                   onChangeText={text => setOffering({ id: priceForm.order.id, text: latinDigits(text).replace(/\D/g, ''), blurred: false })}
                   onBlur={() => setOffering(cur => cur ? { ...cur, blurred: true } : cur)}
                   error={priceForm.text && !priceOK && (priceForm.blurred || priceForm.text.length >= String(hi).length) ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined} />
@@ -620,8 +620,8 @@ export default function Jobs() {
             <CaptainDisclosure icon="information-circle-outline" label={c.details} expanded={detailsFor === selected.id} onPress={() => setDetailsFor(detailsFor === selected.id ? null : selected.id)} />
             {detailsFor === selected.id && <>
               {!!selected.detail && <Txt>{isolate(selected.detail)}</Txt>}
-              {selected.customerStats && <Txt variant="caption">{selected.customerStats.trips ? [selected.customerStats.rating != null && fill(c.customerStars, { r: selected.customerStats.rating }),
-                fill(c.tripsCount, { n: selected.customerStats.trips })].filter(Boolean).join(' · ') : c.newCustomer}</Txt>}
+              {selected.customerStats && <StarText style={{ color: palette.secondary }}>{selected.customerStats.trips ? [selected.customerStats.rating != null && fill(c.customerStars, { r: selected.customerStats.rating }),
+                fill(c.tripsCount, { n: selected.customerStats.trips })].filter(Boolean).join(' · ') : c.newCustomer}</StarText>}
             </>}
           </PlateRow></Plate>}
           {selected.dispatch?.myOffer && <Button title={c.dispatchDecline} variant="ghost" disabled={busy !== null || !clock.current || dispatchAcceptance(selected, now) === null}

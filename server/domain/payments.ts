@@ -116,13 +116,13 @@ export class Payments {
       if (!await this.db.one("SELECT id FROM users WHERE id=? AND status <> 'blocked' FOR KEY SHARE", actor.id)) this.fail(401, 'unauthorized');
       const order = await this.order(actor, orderId, true);
       this.owner(actor, order);
-      if (['cancelled', 'returned'].includes(order.status)) this.fail(409, 'order_not_payable');
+      if (order.service === 'shop' || order.payment_method === 'cash' || ['cancelled', 'returned'].includes(order.status)) this.fail(409, 'order_not_payable');
       const market = activeMarket(this.configuredMarket);
       const amountCheck = validatePaymentAmountMinor(body.amountMinor, market);
       if (!amountCheck.ok) this.fail(400, 'invalid_amount');
       const orderCurrency = typeof order.currency === 'string' && order.currency ? order.currency : 'ILS';
       if (orderCurrency !== amountCheck.currency) this.fail(409, 'currency_mismatch');
-      if (Number(order.price_minor) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
+      if (Number(order.price_minor) - Number(order.discount_minor ?? 0) !== amountCheck.amountMinor) this.fail(409, 'amount_mismatch');
       // Refuse before the provider can charge. Recheck on capture as well, after the external call.
       await this.settlementGate(orderId, 'card');
       const created = await this.db.one("INSERT INTO payment_intents(id,business_ref,order_id,quote_id,amount_minor,currency,status,provider,actor_id,created_at,updated_at) VALUES(?::uuid,?,?,?::uuid,?,?,'pending','fake',?,?,?) ON CONFLICT(business_ref) DO NOTHING RETURNING *", id, ref, orderId, order.quote_id ?? null, amountCheck.amountMinor, amountCheck.currency, actor.id, now, now);
@@ -132,6 +132,7 @@ export class Payments {
       return existing;
     });
     if (prior) return prior;
+    this.db.clearTransactionGuard(); // reserved under their authority; the provider's answer is recorded whatever happens to it
     let result: Result; try { result = await provider.create(id, body.amountMinor); } catch { result = { outcome: 'timeout', providerRef: '' }; }
     await this.db.run('INSERT INTO payment_attempts(id,intent_id,provider_ref,outcome,created_at) VALUES(?::uuid,?::uuid,?,?,?)', randomUUID(), id, result.providerRef || null, result.outcome, Date.now());
     if (result.outcome === 'captured') {
@@ -215,6 +216,7 @@ export class Payments {
     if (requestId !== undefined && (typeof requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(requestId))) this.fail(400, 'invalid_input');
     if (this.db.inTransaction) this.fail(409, 'refund_in_transaction');
     const reservation: { prior?: Row; id?: string; businessRef?: string } = await this.tx(async () => {
+      needStaff(await staffActor(this.db, actor, true), this.fail, 'finance');
       if (requestId) { const prior = await this.db.one('SELECT * FROM refunds WHERE business_ref=?', `refund:${requestId}`); if (prior) { if (String(prior.intent_id) !== intentId || Number(prior.amount_minor) !== amount) this.fail(409, 'idempotency_conflict'); return { prior }; } }
       const intent = await this.db.one('SELECT * FROM payment_intents WHERE id=?::uuid FOR UPDATE', intentId) ?? this.fail(404, 'not_found');
       if (requestId) { const prior = await this.db.one('SELECT * FROM refunds WHERE business_ref=?', `refund:${requestId}`); if (prior) { if (String(prior.intent_id) !== intentId || Number(prior.amount_minor) !== amount) this.fail(409, 'idempotency_conflict'); return { prior }; } }
@@ -227,6 +229,7 @@ export class Payments {
       return { id, businessRef };
     });
     if (reservation.prior) return reservation.prior;
+    this.db.clearTransactionGuard();
     let result: Result; try { result = await provider.refund(intentId, amount, reservation.businessRef!); } catch { result = { outcome: 'timeout', providerRef: '' }; }
     return this.recordRefund(intentId, reservation.id!, 'requested', result);
   }
@@ -274,7 +277,7 @@ export class Payments {
     return this.tx(async () => {
       const order = await this.order(actor, orderId, true); this.owner(actor, order);
       // A shop order collects its goods through the shop ledger; a second COD would be a second collection at the door.
-      if (['searching', 'cancelled'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
+      if (['searching', 'cancelled', 'completed', 'returned'].includes(order.status) || order.service === 'shop') this.fail(409, 'cod_unavailable');
       if (typeof body.beneficiary !== 'string' || !body.beneficiary.trim() || !Number.isSafeInteger(body.goodsMinor) || body.goodsMinor < 0 || body.goodsMinor > COD_LIMIT_MINOR || !Number.isSafeInteger(body.remittanceDueAt) || body.remittanceDueAt <= 0) this.fail(400, 'invalid_input');
       const ceiling = Number((await this.db.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'"))?.value ?? defaultSettings.orderCashCeiling);
       // ADM-12: goods COD collects the fare plus the goods at the door, under the per-order cash ceiling.
@@ -285,6 +288,11 @@ export class Payments {
   }
   private async codEvent(id: string, action: string, actor: number, amount: number | null) { await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), id, action, actor, amount, Date.now()); }
   async getCod(actor: Actor, orderId: number) { await this.gate(); await this.order(actor, orderId); return await this.db.one('SELECT * FROM merchant_cod WHERE order_id=?', orderId) ?? null; }
+  /** Collection closes with the order, so a delivery cannot finish while its goods cash was never recorded. The caller holds the order row. */
+  async needCodRecorded(orderId: number) {
+    if (!(await paymentsAvailable(this.db))) return;
+    if (await this.db.one("SELECT 1 AS open FROM merchant_cod WHERE order_id=? AND status='expected' AND goods_minor>0", orderId)) this.fail(409, 'cod_uncollected');
+  }
   async collectCod(actor: Actor, orderId: number, body: Row) {
     await this.gate(); return this.tx(async () => {
       const order = await this.order(actor, orderId, true); this.driver(actor, order); if (order.service === 'shop') this.fail(409, 'cod_unavailable');
@@ -296,7 +304,7 @@ export class Payments {
         if (Number(prior.amount_minor) !== body.amountMinor || Number(prior.actor_id) !== actor.id) this.fail(409, 'idempotency_conflict');
         return row;
       }
-      if (['searching', 'cancelled'].includes(order.status) || !['expected','partial'].includes(row.status)) this.fail(409, 'cod_unavailable');
+      if (['searching', 'cancelled', 'completed', 'returned'].includes(order.status) || !['expected','partial'].includes(row.status)) this.fail(409, 'cod_unavailable');
       const total = Number(row.collected_minor) + body.amountMinor;
       if (total > Number(row.goods_minor) || total > COD_LIMIT_MINOR) this.fail(400, 'invalid_amount');
       await this.settlementGate(orderId, 'cash');
@@ -316,6 +324,7 @@ export class Payments {
     if (body.requestId != null && (typeof body.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.requestId))) this.fail(400, 'invalid_input');
     const payoutRef = body.payoutRef.trim();
     return this.tx(async () => {
+      needStaff(await staffActor(this.db, actor, true), this.fail, 'finance');
       const row = await this.db.one('SELECT * FROM merchant_cod WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found');
       if (body.requestId) {
         const prior = await this.db.one("SELECT id FROM merchant_cod_events WHERE cod_id=?::uuid AND action='remitted' AND request_id=?",
@@ -345,7 +354,7 @@ export class Payments {
   }
   // T32: the exception authority — finance marks goods returned (or a dispute resolved) with a reason; the
   // outstanding is explicitly closed and the row reaches a terminal state instead of waiting forever.
-  async resolveCod(actor: Actor, orderId: number, body: Row) { await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance'); if (body.decision !== 'returned' || typeof body.reason !== 'string' || body.reason.trim().length < 5 || body.reason.trim().length > 500) this.fail(400, 'invalid_input'); return this.tx(async () => { const row = await this.db.one('SELECT * FROM merchant_cod WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found'); if (['returned', 'remitted'].includes(row.status)) this.fail(409, 'cod_unavailable'); if (Number(row.collected_minor) > Number(row.remitted_minor)) this.fail(409, 'cod_outstanding'); await this.db.run("UPDATE merchant_cod SET status='returned' WHERE id=?::uuid", row.id); await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), row.id, 'returned', actor.id, Number(row.goods_minor) - Number(row.collected_minor), Date.now()); await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'COD_RETURNED',?,?)", actor.id, orderId, JSON.stringify({ reason: body.reason.trim() }), Date.now()); return (await this.db.one('SELECT * FROM merchant_cod WHERE id=?::uuid', row.id))!; }); }
+  async resolveCod(actor: Actor, orderId: number, body: Row) { await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance'); if (body.decision !== 'returned' || typeof body.reason !== 'string' || body.reason.trim().length < 5 || body.reason.trim().length > 500) this.fail(400, 'invalid_input'); return this.tx(async () => { needStaff(await staffActor(this.db, actor, true), this.fail, 'finance'); const row = await this.db.one('SELECT * FROM merchant_cod WHERE order_id=? FOR UPDATE', orderId) ?? this.fail(404, 'not_found'); if (['returned', 'remitted'].includes(row.status)) this.fail(409, 'cod_unavailable'); if (Number(row.collected_minor) > Number(row.remitted_minor)) this.fail(409, 'cod_outstanding'); await this.db.run("UPDATE merchant_cod SET status='returned' WHERE id=?::uuid", row.id); await this.db.run('INSERT INTO merchant_cod_events(id,cod_id,action,actor_id,amount_minor,created_at) VALUES(?::uuid,?::uuid,?,?,?,?)', randomUUID(), row.id, 'returned', actor.id, Number(row.goods_minor) - Number(row.collected_minor), Date.now()); await this.db.run("INSERT INTO security_events(actor_id,order_id,action,detail,created_at) VALUES(?,?,'COD_RETURNED',?,?)", actor.id, orderId, JSON.stringify({ reason: body.reason.trim() }), Date.now()); return (await this.db.one('SELECT * FROM merchant_cod WHERE id=?::uuid', row.id))!; }); }
 }
 export function createPayments(db: Persistence, fail: Fail, env: NodeJS.ProcessEnv = process.env) { const config = paymentsConfig(env); return config.testFake ? new Payments(db, fail, new FakePaymentsProvider(), (_event, signature) => signature === 'test-signature', env.WIND_MARKET) : new Payments(db, fail, null, () => false, env.WIND_MARKET); }
 export function registerPaymentsRoutes(route: Register, service: Payments) {

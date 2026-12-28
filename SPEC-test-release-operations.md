@@ -43,6 +43,16 @@ The old WSL/shared-workspace runner and Windows dependency uploads are retired.
 In the remote sandbox, run `npm run test:scenarios` before `npm run test:readiness`
 in the same private workspace. They exercise Chromium role journeys separately.
 
+For the expanded phone check, select the USB OPPO with `WIND_PHONE_SERIAL`.
+Forward Chrome's `localabstract:chrome_devtools_remote` on port 9228 and reverse
+the fixture port 4188. Tunnel both over SSH on loopback. Open one dedicated
+`http://127.0.0.1:4188/?expandedPhone=qa` tab on the phone. Run
+`node scripts/check-phone-tests.mjs expanded-target` on the USB host. Pass its
+JSON as `WIND_EXPANDED_TARGET` to the worker with
+`WIND_PHYSICAL_CDP=http://127.0.0.1:9228`. The worker runs `npm run test:expanded-phone`
+against isolated fixtures and checks the exact Chrome target before using the tab.
+This covers Android Chrome. It does not certify a native app or field GPS.
+
 ## Project structure
 
 CI and runners are under `.github/`, `scripts/`, `infra/` and `test.ps1`.
@@ -61,7 +71,7 @@ provider is unavailable.
 | Platform suite | Native runtime fingerprint, phone evidence checks, navigation guards, image inputs and PWA contracts | No device is driven by this suite. |
 | Browser suite | Bilingual install guide, RTL/LTR, language persistence, manifest and icon in Chromium, Firefox and WebKit | Test Safari Add to Home Screen, launch and permissions on an iPhone. |
 | Expo export | Android, iOS and web bundles in CI | Bundles cannot establish binary installation or startup. |
-| Native projects | Generate both consumer projects in a fresh archive. CI also compiles and hashes an arm64 Android debug APK. | A debug APK cannot establish release signing or installation. iOS compilation still requires a signed build workflow. |
+| Native projects | Generate both consumer projects in a fresh archive, then compile and hash an arm64 Android debug APK on the Android worker (`./test.ps1 -Suite native`). | A debug APK cannot establish release signing or installation. iOS compilation still requires a signed build workflow. |
 | Android | Inspect the compiled APK and verify installed package, signer, version and digest against one candidate | Use the physical OPPO CPH2127. Record OS and API level. API 24–25 need separate physical evidence. |
 | Native iOS | Keep the generated project, signed build and device evidence separate | Follow [iPhone access](docs/IOS-ACCESS.md) for a signed build and real iPhone checks. |
 

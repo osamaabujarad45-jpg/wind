@@ -2,7 +2,6 @@
 // (4188) and the attached phone's CDP (9228). Never launches a desktop browser.
 // Operating approvals and geolocation below are synthetic test fixtures, not field evidence.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,28 +11,14 @@ import { addDriver, assessRide, bookRide, myOffer } from '../tests/dispatch-supp
 import { connectionString } from '../tests/pg-support.mjs';
 import { copy, fill, statusText } from '../src/copy.ts';
 import { city, orderCode } from '../src/model.ts';
+import { expandedPhonePage } from './check-phone-tests.mjs';
 
 const cdp = process.env.WIND_PHYSICAL_CDP;
 if (cdp !== 'http://127.0.0.1:9228') throw new Error('Requires the explicitly forwarded physical-phone CDP on loopback 9228');
-const adbCommand = process.env.ADB_PATH?.trim() || 'adb';
-const phoneSerial = process.env.WIND_PHONE_SERIAL?.trim() || process.env.ANDROID_SERIAL?.trim();
-if (!phoneSerial) throw new Error('Requires WIND_PHONE_SERIAL or ANDROID_SERIAL for the attached physical OPPO');
-const adb = (...args) => execFileSync(adbCommand, args, { encoding: 'utf8', timeout: 30_000 });
-const devices = adb('devices').split(/\r?\n/)
-  .filter(line => line.endsWith('\tdevice'))
-  .map(line => line.split('\t')[0]);
-if (!devices.includes(phoneSerial) || /^emulator-/i.test(phoneSerial))
-  throw new Error(`The requested physical phone is not attached or is an emulator: ${phoneSerial}`);
-const prop = name => adb('-s', phoneSerial, 'shell', 'getprop', name).trim();
-const physical = { serial: phoneSerial, model: prop('ro.product.model'), android: prop('ro.build.version.release'),
-  api: Number(prop('ro.build.version.sdk')), qemu: prop('ro.kernel.qemu'), bootQemu: prop('ro.boot.qemu'),
-  hardware: prop('ro.hardware'), characteristics: prop('ro.build.characteristics') };
-assert.equal(physical.model, 'CPH2127', 'Physical OPPO CPH2127 required');
-assert.notEqual(physical.qemu, '1', 'Physical phone required');
-assert.notEqual(physical.bootQemu, '1', 'Physical phone required');
-assert.doesNotMatch(physical.hardware, /goldfish|ranchu|vbox86|cutf|cuttlefish/i, 'Physical phone required');
-assert.doesNotMatch(physical.characteristics, /emulator/i, 'Physical phone required');
-assert.ok(physical.android && Number.isInteger(physical.api) && physical.api >= 24, 'Missing Android device identity');
+// ADB lives on the USB host. Match its selected tab across the loopback SSH tunnel before driving Chrome.
+const { model, android, api, targetId } = JSON.parse(process.env.WIND_EXPANDED_TARGET || '{}');
+assert.ok(model === 'CPH2127' && typeof android === 'string' && android && Number.isInteger(api) && api >= 24 &&
+  typeof targetId === 'string' && /^[a-f0-9]{32}$/i.test(targetId), 'Run check-phone-tests.mjs expanded-target on the USB host');
 const output = resolve('.artifacts/study-expanded-phone');
 await mkdir(output, { recursive: true });
 const f = await fixture('expandedphone', { WIND_DISPATCH_TEST_ONLY: '1', WIND_BOARDING_TEST_ONLY: '1' });
@@ -63,14 +48,13 @@ try {
   await new Promise((yes, no) => { app.server.once('error', no); app.server.listen(4188, '127.0.0.1', yes); });
   console.log('PHONE_BACKEND_READY');
   browser = await chromium.connectOverCDP(cdp);
-  await until(() => {
-    page = browser.contexts()[0].pages().find(p => p.url().startsWith(base) && p.url().includes('expandedPhone='));
+  await until(async () => {
+    page = await expandedPhonePage(browser.contexts().flatMap(context => context.pages()), targetId);
     return !!page;
   }, 'dedicated expandedPhone tab after backend startup');
-  const browserDevice = await page.evaluate(() => ({ platform: navigator.userAgentData?.platform ?? navigator.platform,
-    userAgent: navigator.userAgent }));
-  assert.match(browserDevice.userAgent, /Android/i, 'Expected the forwarded Android Chrome tab');
-  const device = { ...physical, browser: browserDevice };
+  const device = { model, android, api, ...await page.evaluate(() => ({ platform: navigator.userAgentData?.platform ?? navigator.platform,
+    userAgent: navigator.userAgent })) };
+  assert.match(device.userAgent, /Android/i, 'Expected the forwarded Android Chrome tab');
   await page.bringToFront();
   page.setDefaultTimeout(15_000);
   page.on('pageerror', e => errors.push(e.message));
@@ -108,8 +92,8 @@ try {
   const issued = await myOffer(f, ride.id, who.driver);
   assert.ok(issued, JSON.stringify({ presence: await f.call('/driver/presence', { token: who.driver.token }),
     rounds: await f.db.all('SELECT state,close_reason FROM dispatch_rounds WHERE order_id=?', ride.id) }));
-  // Read the clock prefix from copy: the UI pass reworded it, and a stale literal only matched stale bundles.
-  await page.getByText(c.dispatchOfferClock.split('{n}')[0]).waitFor({ timeout: 14_000 });
+  // Read the clock's label from copy: the UI pass reworded it, and a stale literal only matched stale bundles.
+  await page.getByText(c.dispatchOfferSettings, { exact: true }).waitFor({ timeout: 14_000 });
   assert.equal(await page.getByRole('button', { name: c.offerPrice, exact: true }).count(), 0, 'leased rides cannot solicit a competing price');
   await page.getByRole('button', { name: /^(Accept at|Accept job)/ }).first().click();
   await page.waitForURL(new RegExp(`/order/${ride.id}$`));

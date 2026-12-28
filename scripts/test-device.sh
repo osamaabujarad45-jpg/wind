@@ -225,15 +225,26 @@ for suite in "$@"; do
         node node_modules/expo/bin/cli export --platform web --max-workers 1 --output-dir .expo/web
       run node scripts/check-retired-hosts.mjs .expo/web ;;
     native)
-      if docker image inspect wind-c74-android:node24 >/dev/null 2>&1; then
-        run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5g --user "$(id -u):$(id -g)" --tmpfs /gradle:rw,size=2g \
-          -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
-          -v "$PWD:/app" -w /app wind-c74-android:node24 \
-          bash scripts/check-native-projects.sh --compile-android
-      else
-        run env EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com \
-          bash scripts/check-native-projects.sh --compile-android
-      fi ;;
+      # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
+      hand_back() {
+        local status=$? ids
+        trap - EXIT
+        if ! ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}"); then
+          status=1
+          ids=
+        fi
+        if [[ -n $ids ]]; then docker rm -f $ids >/dev/null || status=1; fi
+        docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=1 --memory=512m -v "$PWD:/app" --entrypoint find wind-c74-android:node24 \
+          /app -xdev -uid 0 -exec chown -h "$(id -u):$(id -g)" {} + || status=1
+        exit "$status"
+      }
+      trap hand_back EXIT
+      trap 'exit 143' HUP INT TERM
+      run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
+        -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
+        -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
+        -v "$PWD:/app" -v "$gradle:/gradle" -w /app --entrypoint bash wind-c74-android:node24 \
+        scripts/check-native-projects.sh --compile-android ;;
     platform)
       for test in native-runtime phone-evidence theme-context deployment perf-and-ios-pwa; do
         run node "tests/$test.test.mjs"

@@ -17,7 +17,7 @@ import { ItemPicture, KindRail, MediaPhoto, OpenSign, ShopCover, ShopFacts } fro
 import { ShopCartBar } from '../../shop-cart-bar';
 import { ShopSearch } from '../../shop-search';
 import { itemPrice, todayHours } from '../../shop-ui';
-import { Empty, ErrorText, fill, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, Empty, ErrorText, fill, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Section, Txt, useCopy, usePullRefresh } from '../../ui';
 import { radius, space } from '../../theme';
 import { useTheme } from '../../theme-context';
 import { wrapAbove } from '../../text-scale';
@@ -34,7 +34,7 @@ function ShopCard({ shop, onPress }: { shop: Merchant; onPress: () => void }) {
   const hours = todayHours(shop, c, listSep(language)), town = isCity(shop.city) ? city(shop.city)[language] : '';
   const fee = fill(c.shopDeliveryFee, { r: money(shop.deliveryFeeAgorot / 100) }), least = fill(c.shopMinimum, { r: money(shop.minOrderAgorot / 100) }), prep = fill(c.shopPrepTime, { n: shop.prepMinutes });
   const label = [shop.name, title, shop.open ? c.shopOpen : c.shopClosed, town, hours, least, fee, prep].filter(Boolean).join(listSep(language));
-  if (!shop.open) return <Press onPress={onPress} accessibilityLabel={label} style={[styles.card, styles.closed, { borderColor: palette.line }]}>
+  if (!shop.open) return <Press onPress={onPress} accessibilityLabel={label} style={[styles.card, styles.closed, { borderColor: palette.field }]}>
     <Row gap={space[3]}>
       <View style={[styles.closedPicture, { backgroundColor: palette.muted }]}>
         <View style={{ opacity: 0.6 }}><Art name={kind.art} size={52} /></View>
@@ -78,6 +78,7 @@ export default function ShopList() {
   const listed = useMemo(() => [...shops].sort((a, b) => Number(b.open) - Number(a.open)), [shops]);
   const present = useMemo(() => { const keys = new Set((all ?? []).map(shop => kindOf(shop).key)); return shopKinds.filter(item => keys.has(item.key)); }, [all]);
   const items = asked.length >= 2 ? found.data?.items ?? [] : [];
+  const narrowed = !!kind || !!query.trim();
   const refreshControl = usePullRefresh(reload);
   if (!data) return <Screen><Header title={c.shop} back />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
   const town = isCity(data.town) ? city(data.town) : null;
@@ -114,7 +115,8 @@ export default function ShopList() {
       renderItem={({ item: shop }) => <ShopCard shop={shop} onPress={() => open(shop.id)} />}
       ItemSeparatorComponent={Gap}
       ListHeaderComponent={header}
-      ListEmptyComponent={items.length || (asked.length >= 2 && !found.data && !found.error) ? null : <Empty icon="storefront-outline" title={c.shopNone} body={!kind && !query.trim() ? c.shopNoneBody : undefined} />}
+      ListEmptyComponent={items.length || (asked.length >= 2 && !found.data && !found.error) ? null : <Empty icon="storefront-outline" title={c.shopNone} body={!narrowed ? c.shopNoneBody : undefined}
+        action={narrowed ? <Button title={c.seeAll} variant="soft" onPress={() => { setKind(null); setQuery(''); }} /> : <Button title={c.home} variant="soft" onPress={() => router.navigate('/')} />} />}
       refreshControl={refreshControl}
       style={screenScrollStyle}
       contentContainerStyle={screenContentStyle}

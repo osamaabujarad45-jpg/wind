@@ -43,6 +43,26 @@ const phone320TallFooter = computeMapSheetLayout({
 });
 assert.ok(phone320TallFooter.peek <= Math.floor(phone320TallFooter.available * SHEET_PEEK_MAX), 'oversized portrait footer still clamps closed peek within 45%');
 
+for (const expandable of [false, true]) {
+  const input = { viewportWidth: 320, viewportHeight: 568, insetTop: 24, headerHeight: 320,
+    hasFooter: true, footerHeight: 300, expandable, scrollHeader: true };
+  const sheet = computeMapSheetLayout(input);
+  assert.equal(sheet.headerLimit, expandable ? 48 : 72);
+  assert.equal(sheet.peek, Math.floor(sheet.available * SHEET_PEEK_MAX));
+  assert.equal(sheet.footerMax + sheet.grip + sheet.headerLimit, sheet.peek);
+  if (!expandable) assert.equal(computeMapSheetLayout({ ...input, scrollHeader: false }).headerLimit, 72,
+    'PlaceSheet also reserves its name when the caller relies on the measured ScrollView');
+  const keyboard = computeMapSheetLayout({ ...input, roomHeight: 268, open: true, expandable: true });
+  assert.equal(keyboard.footerMax, 72, '48dp action with two 12dp padding edges');
+  for (const [viewportHeight, roomHeight] of [[640, 360], [568, 308]]) {
+    const typing = computeMapSheetLayout({ ...input, viewportHeight, roomHeight });
+    assert.equal(typing.footerMax, 72, 'a closed sheet keeps its code field above the keyboard');
+    assert.equal(typing.grip + typing.headerLimit + typing.footerMax, Math.floor(typing.available * SHEET_PEEK_MAX), 'the header takes what is left');
+  }
+  const tiny = computeMapSheetLayout({ ...input, roomHeight: 110, open: true, expandable: true });
+  assert.equal(tiny.footerMax, tiny.available - tiny.grip);
+}
+
 // 2. Standard 390x844 phone.
 const phone390 = computeMapSheetLayout({
   viewportWidth: 390,

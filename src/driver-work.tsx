@@ -292,7 +292,10 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     }).catch(()=>{if(!stopped){void stopPresence().catch(()=>{});updatePresenceResult(actor,lifecycleRef.current.revision,'unavailable');}});
     const timer=setInterval(()=>{
       if(stopped||refreshing||Date.now()-lastObservedAt<15000)return;
-      refreshing=true;void Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High}).then(publish,()=>{}).finally(()=>{refreshing=false;});
+      refreshing=true;
+      void boundedPermission(() => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), 10_000)
+        .then(fix => { if (fix) publish(fix); }, () => {})
+        .finally(() => { refreshing = false; });
     },15000);
     return ()=>{stopped=true;clearInterval(timer);subscription?.remove();};
   },[actor,foreground,presenceOrdersKnown,activeOrderId,permission,servicesEnabled,presenceState,updatePresenceResult]);

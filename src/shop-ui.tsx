@@ -8,7 +8,7 @@ import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
+import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, orderCode, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftNote, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
@@ -20,6 +20,7 @@ import { resolveBatchedConsentOutcome } from './shop-variants';
 import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
+import { MoneyLine } from './wind-kit';
 
 const WEIGHT_STEP = 250; // grams
 
@@ -136,25 +137,14 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
     <View style={{ borderTopWidth: totalsOnly ? 0 : 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: totalsOnly ? 0 : 8, gap: 4 }}>
-      <Money label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
-      {s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Txt variant="body">{c.shopDeliveryFeeLine}</Txt>
-        <Row gap={6} style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
-          <Txt variant="caption" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'], textDecorationLine: 'line-through', color: palette.secondary }}>{money(s.originalDeliveryFeeAgorot / 100)}</Txt>
-          <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(s.deliveryFeeAgorot / 100)}</Txt>
-        </Row>
-      </Row> : <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />}
-      {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
-      <Money label={c.shopCashAtDoor} value={money(order.status === 'returned' ? 0 : s.cashAgorot / 100)} strong />
+      <MoneyLine label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
+      <MoneyLine label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)}
+        strikeValue={s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? money(s.originalDeliveryFeeAgorot / 100) : undefined} />
+      {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
+      <MoneyLine label={c.shopCashAtDoor} value={money(order.status === 'returned' ? 0 : s.cashAgorot / 100)} strong />
       {s.state !== 'handed_over' && order.status !== 'completed' && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
     </View>
   </>;
-}
-function Money({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
-  return <Row style={{ justifyContent: 'space-between' }}>
-    <Txt variant={strong ? 'label' : 'body'}>{label}</Txt>
-    <Txt variant={strong ? 'label' : 'body'} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{value}</Txt>
-  </Row>;
 }
 
 /** "Order again" (DLV-18) from the order screen and the receipt: rebuild the basket from today's items, ask before replacing another
@@ -233,6 +223,7 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
     : null;
   const consentPath = `/orders/${order.id}/shop/consent`;
+  const lateHint = consent.left === 0 ? c.shopConsentExpired : undefined; // shown above the answers, spoken on each one
   return <>
     {loweredKey && dismissedLowered !== loweredKey && <ShopDriverLoweredCard order={order} onDismiss={() => setDismissedLowered(loweredKey)} />}
     {change && <Card tone="warn" style={{ gap: 12, marginBottom: 20 }}>
@@ -257,18 +248,18 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
             <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goodsAfter / 100)}</Txt>
           </Row>
           {answerEnds ? <Txt variant="label">{c.shopConsentCancels}</Txt> : <>
-            <Money label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
-            {s.serviceFeeAgorot > 0 && <Money label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
-            <Money label={c.shopCashAtDoor} value={money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
+            <MoneyLine label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
+            {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
+            <MoneyLine label={c.shopCashAtDoor} value={money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
           </>}
         </>}
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
-        <Txt variant="caption">{consent.left === 0 ? c.shopConsentExpired : fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
+        <Txt variant="caption">{lateHint ?? fill(c.shopConsentTimer, { t: ltr(consent.text) })}</Txt>
         <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
           {!change.extended && consent.left > 0 && <Button title={shopExtensionLabel(c, change.extensionMinutes)} variant="ghost" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', consentPath, { changeId: change.id, extend: true })} />}
-          {!batchItems && <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy}
+          {!batchItems && <Button title={c.shopDecline} variant="outline" loading={busy === 'decline'} disabled={consent.left === 0 || !!busy} hint={lateHint}
             onPress={() => {
               const decline = () => act('decline', consentPath, { changeId: change.id, decision: 'decline' });
               if (ends(s.goodsAgorot - change.fromAgorot)) confirm(c.shopConsentCancels, decline, c.shopDecline, c.cancel);
@@ -278,9 +269,10 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       </View>
       <ErrorText>{error}</ErrorText>
       {batchItems
-        ? <Button title={c.shopConsentSend} loading={busy === 'batch-consent'} disabled={consent.left === 0 || !!busy || !decisionsReady}
+        ? <Button title={c.shopConsentSend} loading={busy === 'batch-consent'} disabled={consent.left === 0 || !!busy || !decisionsReady} hint={lateHint}
+          reason={consent.left > 0 && !decisionsReady ? fill(c.shopChoose, { group: `${c.shopApprove} / ${c.shopConsentWithout}` }) : undefined}
           onPress={() => batchDecision && act('batch-consent', consentPath, { changeId: change.id, decision: batchDecision, ...(batchDecision === 'partial' && { lineDecisions }) })} />
-        : <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy}
+        : <Button title={c.shopApprove} loading={busy === 'approve'} disabled={consent.left === 0 || !!busy} hint={lateHint}
           onPress={() => act('approve', consentPath, { changeId: change.id, decision: 'approve' })} />}
     </Card>}
     <View style={{ marginBottom: 20 }}>
@@ -497,7 +489,7 @@ export const sealsReady = (order: Order, value: Record<number, boolean>) => (ord
 /** Support's shop actions on one order (DLV-13, DLV-22, DLV-23, DLV-25): a typed cancel with a note, the fault result,
  * unsellable credit, a refund, and the audited pickup-code reset. The server enforces when each is allowed. */
 export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
-  const { c, language, err } = useCopy();
+  const { c, language, money, rtl, err } = useCopy();
   const s = order.shop!;
   const [cancel, setCancel] = useState<{ orderId: number; reason: string; exceptionAt?: number | null }>();
   const [note, setNote] = useState('');
@@ -518,6 +510,12 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
     });
   }
   const noteOk = note.trim().length >= 5;
+  // The note rule shows once, under the note itself; each action that waits for it says it too.
+  const noteNeeded = noteOk ? undefined : c.adminNoteNeeded;
+  const waits = busy ? c.wait_busy : noteNeeded;
+  const code = ltr(orderCode(order.id)), qm = rtl ? '\u061F' : '?';
+  const chosen = s.lines.find(l => String(l.id) === line);
+  const chosenName = chosen ? isolate(lineName(chosen, language)) : '';
   const refundMinor = minorFromText(refund), refundOk = refundMinor > 0;
   // The reasons the server allows at this stage (DLV-23), so support is never offered a cancel it will refuse.
   const cancels = (['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'] as const).filter(k =>
@@ -533,44 +531,45 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
   return <Card>
     <Section title={c.adminShopActions} />
     <Txt variant="caption">{`${c.shopPickupCode}: ${s.pickupCode ?? '—'}`}</Txt>
-    <Field disabled={!!busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
+    <Field disabled={!!busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} hint={noteNeeded} />
     {before && <>
       <Txt variant="label">{c.adminShopCancelWhy}</Txt>
       <Choices label={c.adminShopCancelWhy} value={cancelReason ?? ''} disabled={!!busy}
         onChange={reason => setCancel({ orderId: order.id, reason, exceptionAt: s.handoverExceptionAt })}
         items={cancels.map(k => ({ key: k, label: c[`adminCancel_${k}`] }))} />
       <Button title={c.adminShopCancel} variant="danger" size="sm" disabled={!!busy || !noteOk || !cancelReason}
-        reason={busy ? c.wait_busy : !cancelReason ? c.adminShopCancelWhy : c.adminNoteNeeded} loading={busy === 'cancel'}
-        onPress={() => cancelReason && act('cancel', `/admin/orders/${order.id}/shop/cancel`, {
+        reason={busy ? c.wait_busy : !cancelReason ? c.adminShopCancelWhy : noteNeeded} loading={busy === 'cancel'}
+        onPress={() => cancelReason && confirm(`${c.adminShopCancel}: ${code} · ${c[`adminCancel_${cancelReason}`]}${qm}`, () => act('cancel', `/admin/orders/${order.id}/shop/cancel`, {
           ...(cancelReason === 'handover_exception_unresolved'
             ? { action: 'cancel_handover_exception', exceptionAt: cancel?.exceptionAt } : { reason: cancelReason }), note: note.trim(),
-        })} />
-      <Button title={c.adminShopResetPickup} variant="outline" size="sm" disabled={!!busy || !noteOk} loading={busy === 'reset'}
-        onPress={() => act('reset', `/admin/orders/${order.id}/shop/reset-pickup`, { reason: note.trim() })} />
+        }), c.adminShopCancel, c.cancel)} />
+      <Button title={c.adminShopResetPickup} variant="outline" size="sm" disabled={!!busy || !noteOk} hint={waits} loading={busy === 'reset'}
+        onPress={() => confirm(`${c.adminShopResetPickup}: ${code}${qm}`, () => act('reset', `/admin/orders/${order.id}/shop/reset-pickup`, { reason: note.trim() }), c.adminShopResetPickup, c.cancel)} />
       {/* DLV-13: past the shop's minutes, support removes the line at fault (DLV-06 re-runs) or cancels above. */}
       {s.handoverOverdue && <>
         <Txt variant="label">{c.adminShopHandoverOverdue}</Txt>
         <Choices disabled={!!busy} label={c.adminShopRemoveLine} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
-        <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!!busy || !line || !noteOk} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'remove'}
-          onPress={() => act('remove', `/admin/orders/${order.id}/shop/lines/${line}/remove`, { exceptionAt: s.handoverExceptionAt, note: note.trim() })} />
+        <Button title={c.adminShopRemoveLine} size="sm" variant="outline" disabled={!!busy || !line || !noteOk} hint={waits} loading={busy === 'remove'}
+          onPress={() => confirm(`${c.adminShopRemoveLine}: ${chosenName} · ${code}${qm}`, () => act('remove', `/admin/orders/${order.id}/shop/lines/${line}/remove`, { exceptionAt: s.handoverExceptionAt, note: note.trim() }), c.adminShopRemoveLine, c.cancel)} />
       </>}
     </>}
     {after && <>
       <Txt variant="label">{s.fault ? fill(c.adminShopFaultIs, { f: c[`adminFault_${s.fault}`] }) : c.adminShopFault}</Txt>
       {!s.fault && <>
         <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
-        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} loading={busy === 'fault'} onPress={() => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() })} />
+        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} hint={waits} loading={busy === 'fault'}
+          onPress={() => confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() }), c.adminShopRecordFault, c.cancel)} />
       </>}
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
         <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
-        <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!!busy || !noteOk || !line} loading={busy === 'unsellable'}
-          onPress={() => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() })} />
+        <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!!busy || !noteOk || !line} hint={waits} loading={busy === 'unsellable'}
+          onPress={() => confirm(`${c.adminShopUnsellable}: ${chosenName} · ${code}${qm}`, () => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() }), c.adminShopUnsellable, c.cancel)} />
       </>}
       {s.fault && s.fault !== 'none' && order.status === 'completed' && <>
         <Field disabled={!!busy} label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
         <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!!busy || !noteOk || !refundOk}
-          reason={!noteOk ? c.adminNoteNeeded : refund && !refundOk ? c.err_invalid_amount : undefined} loading={busy === 'refund'}
-          onPress={() => act('refund', `/admin/orders/${order.id}/shop/refund`, { amountAgorot: refundMinor, reason: note.trim(), requestId: refundId })} />
+          reason={!noteOk ? noteNeeded : !refund ? c.adminShopRefund : refundOk ? undefined : c.err_invalid_amount} loading={busy === 'refund'}
+          onPress={() => confirm(`${c.adminShopRecordRefund}: ${money(refundMinor / 100)} · ${code}${qm}`, () => act('refund', `/admin/orders/${order.id}/shop/refund`, { amountAgorot: refundMinor, reason: note.trim(), requestId: refundId }), c.adminShopRecordRefund, c.cancel, false)} />
       </>}
     </>}
     <ErrorText>{error}</ErrorText>

@@ -206,7 +206,8 @@ try {
   assert.equal(notices(released.id, 'job').length, 1, 'a resend repeats nothing');
 
   const talk = await call(`/jobs/${released.id}/accept`, { token: second.token, body: {} });
-  const message = { path: `/orders/${talk.id}/messages`, token: customer.token, body: { body: 'At the gate', requestId: randomUUID() } };
+  const message = { path: `/orders/${talk.id}/messages`, token: customer.token,
+    body: { body: 'At the gate', requestId: randomUUID(), expectedAssignment: `${talk.driverId}:${talk.assignedAt}` } };
   await failThenRetry(message, () => assert.equal(db.prepare('SELECT COUNT(*) n FROM order_messages WHERE order_id = ?').get(talk.id).n, 0));
   assert.deepEqual(notices(talk.id, 'message'), [second.user.id]);
   await call(message.path, message);

@@ -3,7 +3,7 @@ import { durableProtocolAvailable } from './events.ts';
 import { randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { CityId, Order, Plan, Point, Role, Settings, User } from '../../src/model.ts';
-import { isServiceCity, overCashCeiling } from '../../src/model.ts';
+import { isServiceCity, overCashCeiling, sharedRideAllowed } from '../../src/model.ts';
 import { codGoodsMinor } from './payments.ts';
 import { tariffSnapshotFor } from './quotes.ts';
 
@@ -90,7 +90,8 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
   const { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid, db, settings, tariffVersionFor,
     activePlan, safetyFree, queuePush, wakeOrderLive, getOrder, recommend, restoredDiscount, commissionOn } = deps;
   const available = async () => { if (!(await destinationAvailable(db))) fail(409, 'destination_unavailable'); };
-  const checkStoredStop = (p: Row) => {
+  const checkStoredStop = (p: Row, order: Row) => {
+    if (order.shared && !sharedRideAllowed(order.pickup_city, p.dropoff_city)) fail(409, 'pooling_unavailable');
     if (!isServiceCity(p.dropoff_city)) fail(400, 'invalid_city');
     bookedPoint(p.dropoff_lat == null ? null : { latitude: p.dropoff_lat, longitude: p.dropoff_lng }, p.dropoff_city);
   };
@@ -157,7 +158,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (p.state !== 'quote' || p.expires_at <= Date.now()) fail(409, 'destination_expired');
       if (!destinationEligible(r) || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
       if (await destinationPaymentActive(db, id)) fail(409, 'payment_in_progress');
-      checkStoredStop(p);
+      checkStoredStop(p, r);
       if (await pendingDestination(db, r)) fail(409, 'destination_pending');
       if (tariffVersionFor(tariffSnapshotFor(await settings(), r.service)) !== p.tariff_version || await activePlan(user.id) !== p.customer_plan) fail(409, 'price_changed');
       await safetyFree(id);
@@ -182,7 +183,7 @@ export function registerDestinationRoutes(route: Register, deps: DestinationDeps
       if (!destinationEligible(r) || r.driver_id !== user.id || p.original !== destinationOriginal(r)) fail(409, 'order_changed');
       // The captain is not told why: whether the customer has a payment open is the customer's business.
       if (desired === 'accepted' && await destinationPaymentActive(db, id)) fail(409, 'destination_unavailable');
-      if (desired === 'accepted') checkStoredStop(p);
+      if (desired === 'accepted') checkStoredStop(p, r);
       await safetyFree(id);
       const now = Date.now();
       let fareChange;

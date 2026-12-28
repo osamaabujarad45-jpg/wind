@@ -1,6 +1,7 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useTextScale } from '../../use-text-scale';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
@@ -24,6 +25,7 @@ import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
 import { Banner, LiveStrip, MapChip, MapControls, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
+import { liveStripForm } from '../../map-sheet-geometry';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
@@ -47,7 +49,7 @@ export default function Home() {
   const styles = useStyles();
   const { me } = useSession();
   const { c, row, rtl, language, err, openLink } = useCopy();
-  const { height, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions(), fontScale = useTextScale();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
@@ -234,6 +236,8 @@ export default function Home() {
   const pairHeight = 2 * stripHeight + space[2] + (active.length > 2 ? sizes.touchMin : 0);
   const stripCount = compact && ((peekSpace ?? 0) < pairHeight || fontScale > wrapAbove) ? 1 : 2;
   const strips = active.slice(0, stripCount);
+  // A short phone can leave less than a card beside the services: the first order then takes a shorter form, never a cut card.
+  const form = liveStripForm(peekSpace, fontScale, space[compact ? 1 : 3]);
   const primaryDriver = strips[0] && !strips[0].driverTrackingEnded && strips[0].driverLocation ? strips[0].driverLocation : null;
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
@@ -259,7 +263,7 @@ export default function Home() {
   const liveOrders = <>
     {strips.length > 0 && <View style={[styles.strips, compact && { marginBottom: linkGap }]}
       onLayout={compact ? e => { const h = Math.ceil(e.nativeEvent.layout.height); setStripContent(prev => prev === h ? prev : h); } : undefined}>
-      {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} />)}
+      {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} form={open || form === 'none' ? 'card' : form} />)}
     </View>}
     {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
       <Txt variant="label" style={{ textDecorationLine: 'underline' }}>{moreLabel}</Txt>
@@ -293,8 +297,8 @@ export default function Home() {
     : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
       header={!sheetOpen && <View style={{ paddingBottom: compact ? 0 : space[1] }}>
-        {/* An enlarged service footer may leave less than one card. The grip opens the full list. */}
-        {(peekSpace === null || peekSpace >= sizes.rowTall) && liveOrders}
+        {/* An enlarged service footer may leave less than one line. The grip opens the full list. */}
+        {form !== 'none' && liveOrders}
         {!!error && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
         {renderPlaces(0, peekPlaces)}
       </View>}>
@@ -335,7 +339,7 @@ export default function Home() {
 }
 
 /** One live order as a strip: the state word, then who · plate · where (or the route before a captain is assigned). */
-function LiveOrderStrip({ order, compact }: { order: Order; compact: boolean }) {
+function LiveOrderStrip({ order, compact, form }: { order: Order; compact: boolean; form: 'card' | 'short' | 'line' }) {
   const { c, language, rtl } = useCopy();
   const { time } = useFormat();
   const route = tripTitle(order, language, rtl);
@@ -344,7 +348,7 @@ function LiveOrderStrip({ order, compact }: { order: Order; compact: boolean }) 
   const subtitle = who.filter(Boolean).join(' · ');
   const title = statusText(c, order);
   // The shop asked about a change: the order waits on the customer, so the strip asks for attention, not patience.
-  return <LiveStrip compact={compact} status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
+  return <LiveStrip compact={compact} form={form} status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
     accessibilityLabel={[orderCode(order.id), c[order.service], title, subtitle].join(', ')} onPress={() => router.push(`/order/${order.id}`)} />;
 }
 

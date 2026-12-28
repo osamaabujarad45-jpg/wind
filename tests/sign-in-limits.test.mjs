@@ -61,12 +61,18 @@ try {
   assert.equal((await guesses(racer, '198.51.100.31', 6)).at(-1), 429);
   const { id } = await persistence.one('SELECT id FROM users WHERE phone = ?', racer);
   const reset = await wind.call(`/admin/users/${id}/password`, admin, { attestation: 'Called back and confirmed the last two trips' });
-  assert.equal((await signIn(racer, reset.password, '198.51.100.31')).status, 200, 'the temporary password signs in straight away');
+  const { createHash } = await import('node:crypto');
+  const known = () => persistence.all('SELECT key FROM request_limits WHERE key LIKE ?', `login-known:${createHash('sha256').update(racer).digest('hex')}:%`);
+  assert.equal((await known()).length, 0, 'a support reset forgets previous addresses');
+  const temporary = await signIn(racer, reset.password, '198.51.100.31');
+  assert.equal(temporary.status, 200, 'the temporary password signs in straight away');
+  assert.equal((await known()).length, 1);
+  await wind.call('/me/password', { token: temporary.body.token, revision: temporary.body.accountProfile?.revision }, { current: reset.password, password: 'New-Synthetic-Password1' });
+  assert.equal((await known()).length, 0, 'changing the password forgets previous addresses');
 
   // 8. A deleted account leaves none of these marks behind.
   await wind.call('/me/delete', { token }, { password });
   const marks = await persistence.all("SELECT key FROM request_limits WHERE key LIKE 'login%'");
-  const { createHash } = await import('node:crypto');
   assert.ok(!marks.some(row => row.key.includes(createHash('sha256').update(victim).digest('hex'))));
   console.log('sign-in limits: strangers cannot lock an owner out, and spread guessing still stops');
 } finally { await wind.close(); }

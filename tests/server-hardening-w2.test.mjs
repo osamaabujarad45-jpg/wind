@@ -26,6 +26,7 @@ async function checkPayments() {
   const prepare = query => sql.prepare(query.replaceAll('::uuid', '').replace(/ FOR (KEY SHARE|UPDATE)$/, ''));
   let locks = 0;
   const db = {
+    clearTransactionGuard() {},
     backend: 'postgres', get inTransaction() { return sql.isTransaction; },
     scope: work => work(), exec: query => sql.exec(query),
     rollbackAfterError(error) { sql.exec('ROLLBACK'); throw error; },
