@@ -85,8 +85,8 @@ export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onS
 }
 
 /** O-PickupCode: sender parcel pickup handoff card with warm clay pickup code (when present), Safety Sky custody note, waiting timer, and Message / Call. */
-export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, onCall }: {
-  order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; onCall?: () => void;
+export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, newMessages = 0, onCall }: {
+  order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; newMessages?: number; onCall?: () => void;
 }) {
   const styles = useStyles();
   const { c, money, language } = useCopy();
@@ -138,7 +138,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
       </View>
     </Row>}
     {(onMessage || onCall) && <Row gap={8} style={styles.actions}>
-      {onMessage && <View style={styles.actionBtn}><Button title={c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
+      {onMessage && <View style={styles.actionBtn}><Button title={newMessages ? `${c.pickupMessage} (${fill(c.chatNew, { n: newMessages })})` : c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
       {onCall && <View style={styles.actionBtn}><Button title={c.call} variant="outline" onPress={onCall} /></View>}
     </Row>}
   </View>;

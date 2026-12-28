@@ -1,5 +1,6 @@
 // The plates an order is read from: grouped rows on one surface, the captain's card with a real number plate, and the tools a
 // captain reaches for while driving. Presentation only; the screens pass the state and the actions.
+import { fill } from './copy';
 import { useTextScale } from './use-text-scale';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -52,8 +53,8 @@ export function NumberPlate({ value }: { value: string }) {
 }
 
 /** Who is driving: name and approval, rating and vehicle, the plate to look for, then Message and Call. */
-export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, onCall }: {
-  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; onCall?: () => void;
+export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, newMessages, onCall }: {
+  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; newMessages?: number; onCall?: () => void;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -72,24 +73,26 @@ export function CaptainCard({ title, name, rating, vehicle, plate, approved, onM
         {!!vehicle && <Txt variant="caption">{vehicle}</Txt>}
       </View>
     </View>
-    {onMessage && <Tool icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
+    {onMessage && <Tool icon="chatbubble-ellipses-outline" label={c.messages} count={newMessages} onPress={onMessage} />}
     {onCall && <Tool icon="call-outline" label={`${c.call} ${name}`} onPress={onCall} />}
   </View>;
 }
 
-/** A square control on the sheet's ground: `big` is the driving size. */
-export function Tool({ icon, label, onPress, big }: { icon: IconName; label: string; onPress: () => void; big?: boolean }) {
+/** A square control on the sheet's ground: `big` is the driving size. `count`: what is new behind it, as a number and in the spoken name. */
+export function Tool({ icon, label, count = 0, onPress, big }: { icon: IconName; label: string; count?: number; onPress: () => void; big?: boolean }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.tool, big && styles.toolBig]}>
+  const { c } = useCopy();
+  return <Press onPress={onPress} accessibilityLabel={count ? aloud(`${label}: ${fill(c.chatNew, { n: count })}`) : label} style={[styles.tool, big && styles.toolBig]}>
     <Ionicons name={icon} size={big ? 24 : iconSize.lg} color={palette.ink} />
+    {count > 0 && <View style={styles.count}><Txt variant="micro" clamp={1} style={styles.countText}>{count > 9 ? '9+' : String(count)}</Txt></View>}
   </Press>;
 }
 
 /** What a captain needs at the wheel, on one line: the way there, then the person. Navigate is the filled one while driving is
  *  the job; once the captain has arrived the sheet's own button takes over and Navigate steps back. */
-export function DrivingTools({ lead, onNavigate, onMessage, onCall, callName }: {
-  lead: boolean; onNavigate?: () => void; onMessage?: () => void; onCall?: () => void; callName: string;
+export function DrivingTools({ lead, onNavigate, onMessage, newMessages, onCall, callName }: {
+  lead: boolean; onNavigate?: () => void; onMessage?: () => void; newMessages?: number; onCall?: () => void; callName: string;
 }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
@@ -101,7 +104,7 @@ export function DrivingTools({ lead, onNavigate, onMessage, onCall, callName }: 
       <Ionicons name="navigate" size={iconSize.xl} color={fg} style={rtl && { transform: [{ scaleX: -1 }] }} />
       <Txt variant="title" center style={{ color: fg, flexShrink: 1 }}>{c.navigate}</Txt>
     </Press>}
-    {onMessage && <Tool big icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
+    {onMessage && <Tool big icon="chatbubble-ellipses-outline" label={c.messages} count={newMessages} onPress={onMessage} />}
     {onCall && <Tool big icon="call-outline" label={`${c.call} ${callName}`} onPress={onCall} />}
   </View>;
 }
@@ -135,6 +138,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   captainText: { flex: 1, minWidth: 0, gap: 2 },
   captainFacts: { alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], rowGap: 2 },
   tool: { width: sizes.control, height: sizes.control, borderRadius: radius.md, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' },
+  count: { position: 'absolute', top: -space[1], right: -space[1], minWidth: 20, minHeight: 20, borderRadius: radius.sm, paddingHorizontal: space[1], backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  countText: { color: palette.onFill, fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   toolBig: { width: sizes.controlLg, height: sizes.controlLg },
   tools: { alignItems: 'stretch', gap: space[2] },
   navigateWrap: { flex: 1, minWidth: 0 },

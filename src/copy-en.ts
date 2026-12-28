@@ -627,7 +627,7 @@ export const en: Copy = {
   cancelRideFree: 'Cancel ride · free',
   cancelOrderFree: 'Cancel order · free',
   chatPrivacyNote: 'Messages stay in this trip. Wind support can read them.',
-  chatMessagesOnly: 'Messages only',
+  chatNew: '{n} new',
   chatMessagesOnlySub: 'Messages only, no calls',
   chatQuickReplies: 'Quick replies',
   qrHere: "I'm here",

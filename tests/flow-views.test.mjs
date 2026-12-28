@@ -32,7 +32,7 @@ const group6Keys = [
   'cancelCaptainOnWay', 'cancelCaptainKm', 'cancelWhyTitle',
   'cancelReason_plans', 'cancelReason_far', 'cancelReason_other', 'cancelReason_mistake',
   'cancelPolicyNote', 'keepMyRide', 'keepMyOrder', 'cancelRideFree', 'cancelOrderFree',
-  'chatPrivacyNote', 'chatMessagesOnly', 'chatMessagesOnlySub', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
+  'chatPrivacyNote', 'chatNew', 'chatMessagesOnlySub', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
   'callThroughWind', 'callPrivacyNote', 'callNow', 'callNoAnswerMsg',
   'earningsAfterCut', 'earningsTripsAgreed', 'earningsHandInOffice', 'earningsTipsNote',
 ];

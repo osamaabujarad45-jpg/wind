@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { delivered, MAX_UNSENT, outboxKey, outboxStore, queue, readOutbox, sendText, undeliverable, UNSENT_TTL_MS, without } from '../src/chat-outbox.ts';
+import { lastTheirs, newFromThem, readUpTo } from '../src/chat-unread.ts';
 import { copy } from '../src/copy.ts';
 
 // Unsent chat texts survive a lost reply and a restart with the id they were first sent with, so a resend is replayed
@@ -165,4 +166,24 @@ assert.match(screen, /openChatKey !== null && openChatKey !== chatKey\) setOpenC
 assert.match(screen, /confirm\(c\.chatDiscardConfirm/);
 assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard stay reachable by screen readers');
 assert.match(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'), /if \(revoke && endedUser\) await storage\.set\(outboxKey\(endedUser\)/);
+// A closed chat says how many messages wait: before, a captain's "I'm at the other gate" made no visible mark on the order screen.
+{
+  const theirs = (...ids) => ids.map(id => ({ id, mine: false }));
+  assert.equal(newFromThem('7:a', []), 0);
+  assert.equal(newFromThem('7:a', theirs(3, 5)), 2, 'nothing opened yet: all of theirs are new');
+  assert.equal(newFromThem('7:a', [...theirs(3), { id: 4, mine: true }, ...theirs(6)]), 1, 'an answered message was read');
+  readUpTo('7:a', lastTheirs(theirs(3, 5)));
+  assert.equal(newFromThem('7:a', theirs(3, 5)), 0, 'opened: read');
+  assert.equal(newFromThem('7:a', theirs(3, 5, 8)), 1, 'only what came after');
+  assert.equal(newFromThem('7:a', [...theirs(3, 5, 6), { id: 7, mine: true }]), 1, 'their message landed just before my answer and was never on screen');
+  readUpTo('7:a', 3);
+  assert.equal(newFromThem('7:a', theirs(3, 5)), 0, 'an older page never makes read messages new again');
+  assert.equal(newFromThem('7:b', theirs(5)), 1, "another captain's chat on the same order counts by itself");
+  assert.equal(lastTheirs([{ id: 9, mine: true }, ...theirs(2)]), 2);
+  const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
+  for (const card of ['<DrivingTools', '<CaptainCard', '<SenderPickupCodeCard', '<Chat key'])
+    assert.match(order.slice(order.lastIndexOf(card), order.lastIndexOf(card) + 700), /newMessages={newMessages}/, `${card} shows the count`);
+  assert.match(order, /const readKey = `\$\{accountId\}:\$\{id\}:\$\{chatAssignment\}`;[^\n]*\n.*unread\?\.chat === readKey \? unread\.count : 0/, "one order's count never shows on another");
+}
+
 console.log('PASS: unsent chat texts survive a restart, resend with their first id, and are never dropped silently');

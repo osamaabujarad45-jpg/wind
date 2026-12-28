@@ -625,7 +625,7 @@ export const ar = {
   cancelRideFree: 'ألغِ المشوار · ببلاش',
   cancelOrderFree: 'ألغِ الطلب · ببلاش',
   chatPrivacyNote: 'الرسائل بتضل داخل هذا المشوار. دعم ويند بيقدر يقرأها.',
-  chatMessagesOnly: 'رسائل فقط',
+  chatNew: '{n} جديدة',
   chatMessagesOnlySub: 'رسائل فقط بدون مكالمات',
   chatQuickReplies: 'ردود سريعة',
   qrHere: 'أنا هنا',

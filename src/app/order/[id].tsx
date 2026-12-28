@@ -8,6 +8,7 @@ import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo
 import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
 import { delivered, outboxKey, outboxStore, sendText, without, type Unsent } from '../../chat-outbox';
+import { lastTheirs, newFromThem, readUpTo } from '../../chat-unread';
 import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
@@ -169,6 +170,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
   const [callAttempts, setCallAttempts] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
+  const [unread, setUnread] = useState<{ chat: string; count: number } | null>(null); // the other side's messages this person has not opened
   const [extraWait, setExtraWait] = useState<{ id: string; until: number } | null>(null);
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const messagesTouched = useRef<string | null>(null); // a toggle wins over a slower stored read
@@ -271,6 +273,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const chatAssignment = `${order?.driverId}:${order?.assignedAt ?? ''}`;
   const chatKey = canChat ? chatAssignment : 'history';
   const chatActive = canChat && openChatKey === chatKey;
+  const readKey = `${accountId}:${id}:${chatAssignment}`; // two accounts can share this phone
+  const newMessages = canChat && !chatActive && unread?.chat === readKey ? unread.count : 0;
   const chatPanel = chatActive && !cancelOpen && !problemOpen && !safetyOpen;
   // It opens at the newest message and stays there, until the reader scrolls up to older ones.
   const chatFollow = useRef({ on: true, since: 0 });
@@ -946,7 +950,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     <Plate style={focusedPanel && !chatPanel && styles.away}>
     {(isAdmin || ((isCustomer || mine) && contactVisible && !pushed.driverChanged)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}:${chatAssignment}`} orderId={order.id} assignment={chatAssignment} queueState={chatOutbox} canWrite={canChat} live={activeStatuses.includes(order.status)}
-        open={openChatKey === chatKey} onHeight={chatEnd}
+        open={openChatKey === chatKey} onHeight={chatEnd} newMessages={newMessages} readKey={readKey} onUnread={setUnread}
         onOpenChange={open => { if (!canChat) setOpenChatKey(open ? chatKey : null); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
@@ -1254,7 +1258,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
-            onMessage={openChat} onCall={!hearingMode && order.contact ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} callName={order.customerName ?? ''} />
+            onMessage={openChat} newMessages={newMessages} onCall={!hearingMode && order.contact ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} callName={order.customerName ?? ''} />
           {!goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
         </View> : <>
           <SignPanel style={styles.liveHead}>
@@ -1266,10 +1270,10 @@ function OrderDetail({ me }: { me: Me | null }) {
           </SignPanel>
           {holdLines}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
-            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
+            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
           {isCustomer && order.driverName && !showParcelPickupCard && <CaptainCard name={order.driverName} rating={order.driverRating}
-            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat}
+            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {waitingClock}
           {codeSoon && <View>{codes}</View>}
@@ -1416,7 +1420,8 @@ function useChatOutbox(userId?: number) {
 }
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, newMessages = 0, readKey, onUnread }: {
+  newMessages?: number; readKey: string; onUnread?: (unread: { chat: string; count: number }) => void;
   queueState: ReturnType<typeof useChatOutbox>;
   assignment: string;
   orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
@@ -1442,6 +1447,12 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
     if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
+  // Told in words and a number on the row and the message button: until now only a screen reader heard a new message while the chat was closed.
+  useEffect(() => {
+    if (!data || !onUnread) return;
+    if (open) readUpTo(readKey, lastTheirs(data));
+    onUnread({ chat: readKey, count: open ? 0 : newFromThem(readKey, data) });
+  }, [readKey, data, open, onUnread]);
   const [draft, setDraft] = useState('');
   const [sending, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -1477,15 +1488,14 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   const recent = (data ?? []).slice(-20);
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
+  return <OrderSection label={c.messages} value={newMessages ? fill(c.chatNew, { n: newMessages }) : undefined} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
     <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
-    {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-      <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
-      <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
-        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.forest }]}>
-        <Txt variant="label" style={{ color: messagesOnly ? palette.onFill : palette.forest }}>{c.chatMessagesOnly}</Txt>
-      </Press>
-    </Row>}
+    {/* one box that says what it does: a label beside a button with the same words read as said twice and never as on or off */}
+    {canWrite && onToggleMessagesOnly && <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnlySub)} accessibilityState={{ checked: !!messagesOnly }}
+      onPress={onToggleMessagesOnly} style={[styles.toggle, { flexDirection: row }]}>
+      <Ionicons name={messagesOnly ? 'checkbox' : 'square-outline'} size={iconSize.lg} color={palette.forest} />
+      <Txt style={{ flex: 1 }}>{c.chatMessagesOnlySub}</Txt>
+    </Press>}
     {error && !data ? <Loading failed onRetry={reload} error={error} /> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
@@ -1537,8 +1547,8 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   </OrderSection>;
 }
 
-function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
-  label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
+function OrderSection({ label, value, icon, children, open, onOpenChange, onHeight }: {
+  label: string; value?: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
   open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
 }) {
   const styles = useStyles();
@@ -1550,7 +1560,7 @@ function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
     else setLocalOpen(next);
   };
   return <PlateRow onLayout={onHeight}>
-    <ListRow label={label} icon={icon} expanded={expanded} onPress={toggle} />
+    <ListRow label={label} value={value} icon={icon} expanded={expanded} onPress={toggle} />
     {expanded && <View style={styles.sectionBody}>{children}</View>}
   </PlateRow>;
 }
@@ -1682,6 +1692,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
   send: { width: 48, height: 48, borderRadius: 24, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
+  toggle: { minHeight: 48, alignItems: 'center', gap: space[3], marginBottom: space[2] },
   quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.actionSoft },
 }));
 
