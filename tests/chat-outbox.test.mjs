@@ -25,6 +25,17 @@ let many = [];
 for (let i = 0; i < MAX_UNSENT; i++) many = queue(many, order, `m${i}`, i, null).list;
 assert.equal(queue(many, order, 'one more', 9, null), null);
 assert.equal(outboxKey(4), 'chatOutbox.4');
+{
+  const before = queue([], order, 'Gate', 1000, 40, '11:100').entry;
+  const restored = readOutbox(JSON.parse(JSON.stringify([before])), 2000);
+  assert.equal(queue(restored, order, 'Gate', 2100, 40, '11:100').entry.requestId, before.requestId);
+  for (const next of ['12:200', '11:300']) {
+    const replacement = queue(restored, order, 'Gate', 2200, 40, next);
+    assert.notEqual(replacement.entry.requestId, before.requestId);
+    assert.deepEqual(delivered(replacement.list, order, [{ id: 41, mine: true, body: 'Gate' }], next), [replacement.entry]);
+  }
+  assert.notEqual(queue([a], order, a.body, 2200, 40, '11:100').entry.requestId, a.requestId, 'never infer a legacy recipient');
+}
 
 // Delivery is inferred only from a message newer than everything on screen when the text was queued.
 const sentEarlier = { id: 40, mine: true, body: 'On my way' };
@@ -58,6 +69,24 @@ const run = async (post, { durable = true, start = [] } = {}) => {
   assert.equal(outcome.state, 'refused'); assert.deepEqual(outcome.list, []); assert.deepEqual(saves, [['Hello'], []]); }
 { const { outcome } = await run(async () => [], { start: many });
   assert.equal(outcome.state, 'full'); }
+
+// A late response from the old assignment must not wipe a message saved by its replacement.
+for (const refused of [true, false]) {
+  let saved = null;
+  const store = outboxStore({ read: async () => saved, write: async raw => { saved = raw; } }, () => 5_000);
+  await store.load();
+  const result = await sendText({
+    list: store.list, latest: () => store.list, save: next => store.save(next),
+    orderId: order, body: 'Gate', now: 1000, afterId: 40, assignment: '11:100',
+    post: async () => {
+      await store.save(queue(store.list, order, 'Gate', 2000, 0, '12:200').list);
+      if (refused) throw Object.assign(new Error('assignment changed'), { status: 409 });
+      return [];
+    },
+  });
+  assert.equal(result.state, refused ? 'refused' : 'sent');
+  assert.deepEqual((await store.load()).map(u => u.assignment), ['12:200']);
+}
 
 // CL-06: sendText with latest() never overwrites concurrent updates or resurrects delivered entries.
 {
@@ -123,13 +152,16 @@ const run = async (post, { durable = true, start = [] } = {}) => {
   assert.deepEqual(writes.map(w => w && JSON.parse(w).length), [2, null], 'the later write lands last');
   assert.deepEqual(without(list, a.requestId).map(u => u.body), ['Gate 2']); }
 
-for (const language of ['ar', 'en']) for (const key of ['chatNotSent', 'chatResend', 'chatDiscard', 'chatDiscardConfirm', 'chatOutboxFull'])
+for (const language of ['ar', 'en']) for (const key of ['chatNotSent', 'chatResend', 'chatDiscard', 'chatDiscardConfirm', 'chatDiscardPrevious', 'chatOutboxFull'])
   assert.ok(copy[language][key]?.trim(), `${language} ${key}`);
 // The screen wires the module: one slot per account (cleared on chosen sign-out), confirmed discard, no grouped bubble.
 const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
 assert.match(screen, /sendText\(\{ list: outbox\.current/);
 assert.match(screen, /latest: \(\) => outbox\.current/, 'a text queued or discarded during a send is kept');
-assert.match(screen, /<Chat key=\{`\$\{me\.user\.id\}:\$\{order\.id\}`\}/); // another account or order starts its own chat
+assert.ok(screen.includes('queueState={chatOutbox}') && !screen.includes('outbox.current = outcome.list'), 'remounting the composer cannot replace the queue with an old snapshot');
+assert.ok(screen.includes('<Chat key={`${me.user.id}:${order.id}:${chatAssignment}`}'), 'another account, order or assignment starts its own chat');
+assert.ok(screen.includes('expectedAssignment: entry.assignment') && screen.includes('u.assignment !== assignment'), 'retry and display stay scoped to the original assignment');
+assert.match(screen, /openChatKey !== null && openChatKey !== chatKey\) setOpenChatKey\(null\)/, 'a released assignment cannot reopen a stale chat');
 assert.match(screen, /confirm\(c\.chatDiscardConfirm/);
 assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard stay reachable by screen readers');
 assert.match(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'), /if \(revoke && endedUser\) await storage\.set\(outboxKey\(endedUser\)/);

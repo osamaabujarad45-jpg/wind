@@ -6,7 +6,7 @@ Module of [CAPABILITY-MAP.md](CAPABILITY-MAP.md). Approved under the standing go
 
 Careem/Uber let rider and captain message inside the trip ("I'm at the gate", "2 minutes") without
 calling — cheaper on Palestinian mobile plans, usable at checkpoints, and kept on record for support.
-Wind only offers phone calls.
+The active order offers both chat and calls.
 
 1. **Who:** the order's customer and its assigned driver. Administrators can read (support/disputes),
    not write.
@@ -22,8 +22,14 @@ Wind only offers phone calls.
 
 | Method + path | Who | Result |
 |---|---|---|
-| `GET /api/orders/:id/messages` | parties (≤24 h after finish), admin | `[{ id, mine, role, body, createdAt }]` oldest first (≤200) |
-| `POST /api/orders/:id/messages` `{body}` | parties, active order | the list; 409 `chat_closed` otherwise |
+| `GET /api/orders/:id/messages` | parties (≤24 h after finish), admin | Latest 50 messages as `[{ id, mine, role, body, createdAt }]` oldest first |
+| `POST /api/orders/:id/messages` `{body, requestId, expectedAssignment}` | parties, active order | Returns the list or 409 `chat_closed` for a closed or changed assignment |
+
+New clients send the driver's ID and assignment timestamp joined by a colon as `expectedAssignment`.
+Keep the same request ID on retry. Older clients may omit the assignment only on the first assignment
+because a later send could deliver directions to a replacement. The server rechecks the assignment
+inside the write transaction. On reassignment, clear the draft and close chat. Offer only confirmed
+discard for unsent messages from a different or unknown assignment, without displaying their text.
 
 Table `order_messages` (additive; `user_version` stays 3).
 
@@ -37,7 +43,8 @@ while focused. Admin order view shows the thread read-only.
 
 `tests/chat.test.mjs`: customer↔driver exchange; stranger/other driver 404; searching order 409; admin
 read-only (POST 403); length/empty 400; rate limit 429; closed after finish; read window 24 h; deletion
-placeholder; not exposed on /api/track.
+placeholder; not exposed on /api/track. Cover stale and legacy retries after a real reassignment.
+Check PostgreSQL replay in `tests/pg-contracts.mjs` and delayed responses in `tests/chat-outbox.test.mjs`.
 
 ## Success criteria
 

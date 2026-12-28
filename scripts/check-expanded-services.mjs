@@ -11,9 +11,14 @@ import { addDriver, assessRide, bookRide, myOffer } from '../tests/dispatch-supp
 import { connectionString } from '../tests/pg-support.mjs';
 import { copy, fill, statusText } from '../src/copy.ts';
 import { city, orderCode } from '../src/model.ts';
+import { expandedPhonePage } from './check-phone-tests.mjs';
 
 const cdp = process.env.WIND_PHYSICAL_CDP;
 if (cdp !== 'http://127.0.0.1:9228') throw new Error('Requires the explicitly forwarded physical-phone CDP on loopback 9228');
+// ADB lives on the USB host. Match its selected tab across the loopback SSH tunnel before driving Chrome.
+const { model, android, api, targetId } = JSON.parse(process.env.WIND_EXPANDED_TARGET || '{}');
+assert.ok(model === 'CPH2127' && typeof android === 'string' && android && Number.isInteger(api) && api >= 24 &&
+  typeof targetId === 'string' && /^[a-f0-9]{32}$/i.test(targetId), 'Run check-phone-tests.mjs expanded-target on the USB host');
 const output = resolve('.artifacts/study-expanded-phone');
 await mkdir(output, { recursive: true });
 const f = await fixture('expandedphone', { WIND_DISPATCH_TEST_ONLY: '1', WIND_BOARDING_TEST_ONLY: '1' });
@@ -43,12 +48,12 @@ try {
   await new Promise((yes, no) => { app.server.once('error', no); app.server.listen(4188, '127.0.0.1', yes); });
   console.log('PHONE_BACKEND_READY');
   browser = await chromium.connectOverCDP(cdp);
-  await until(() => {
-    page = browser.contexts()[0].pages().find(p => p.url().startsWith(base) && p.url().includes('expandedPhone='));
+  await until(async () => {
+    page = await expandedPhonePage(browser.contexts().flatMap(context => context.pages()), targetId);
     return !!page;
   }, 'dedicated expandedPhone tab after backend startup');
-  const device = await page.evaluate(() => ({ platform: navigator.userAgentData?.platform ?? navigator.platform,
-    userAgent: navigator.userAgent }));
+  const device = { model, android, api, ...await page.evaluate(() => ({ platform: navigator.userAgentData?.platform ?? navigator.platform,
+    userAgent: navigator.userAgent })) };
   assert.match(device.userAgent, /Android/i, 'Expected the forwarded Android Chrome tab');
   await page.bringToFront();
   page.setDefaultTimeout(15_000);

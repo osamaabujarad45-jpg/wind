@@ -1420,6 +1420,7 @@ export const ar = {
   chatNotSent: 'لم تُرسل بعد',
   chatResend: 'أعد الإرسال',
   chatDiscard: 'تجاهلها',
+  chatDiscardPrevious: 'تجاهل رسالة لم تُرسل من محادثة سابقة',
   chatDiscardConfirm: 'تجاهل هذه الرسالة غير المرسلة؟',
   chatOutboxFull: 'أعد إرسال الرسائل غير المرسلة أو تجاهلها أولاً.',
   routeDiagram: 'مسار توضيحي',

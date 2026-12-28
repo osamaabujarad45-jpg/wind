@@ -473,6 +473,14 @@ try {
     const destBooked = await call('/orders', { token: customer.token, body: { ...priced, requestId: randomUUID() } });
     assert.equal(destBooked.canChangeDestination, false, 'searching orders cannot change destination yet');
     const destAssigned = await call(`/jobs/${destBooked.id}/accept`, { token: spare.token, body: {} });
+    const messages = `/orders/${destAssigned.id}/messages`;
+    const previous = await call(messages, { token: customer.token, expect: 409,
+      body: { body: 'Earlier directions', expectedAssignment: `${driver.user.id}:${destAssigned.assignedAt}` } });
+    assert.equal(previous.error, 'chat_closed');
+    const directions = { body: 'Current directions', requestId: randomUUID(), expectedAssignment: `${spare.user.id}:${destAssigned.assignedAt}` };
+    await call(messages, { token: customer.token, body: directions });
+    await call(messages, { token: customer.token, body: directions });
+    assert.deepEqual((await call(messages, { token: spare.token })).map(m => m.body), ['Current directions']);
     assert.equal((await call(`/orders/${destAssigned.id}`, { token: customer.token })).canChangeDestination, true,
       'PostgreSQL customer view exposes canChangeDestination when destination_changes exists');
     assert.equal('canChangeDestination' in destAssigned, false, 'driver view never receives customer-only canChangeDestination');

@@ -11,9 +11,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-if ($Install -and ([string]::IsNullOrWhiteSpace($DeviceSerial) -or $DeviceSerial -like 'emulator-*')) {
-  throw 'Select the connected physical phone with -DeviceSerial or ANDROID_SERIAL before installing.'
+function Confirm-WindInstallPhone {
+  if ([string]::IsNullOrWhiteSpace($DeviceSerial)) { throw 'Select the physical OPPO with -DeviceSerial or ANDROID_SERIAL.' }
+  & node (Join-Path $PSScriptRoot 'check-phone-tests.mjs') identity $DeviceSerial
+  if ($LASTEXITCODE -ne 0) { throw 'Could not verify the connected physical OPPO CPH2127.' }
 }
+if ($Install) { Confirm-WindInstallPhone }
 
 # Refuse incompatible environments BEFORE any filesystem operations (matches app.config.js truthiness rules).
 foreach ($truthyVar in @('EAS_BUILD', 'WIND_TEST_ROLE')) {
@@ -106,8 +109,9 @@ try {
     Write-Host "SHA256: $hash"
 
     if ($Install) {
-      $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
-      if (-not (Test-Path $adb)) { $adb = 'adb' }
+      Confirm-WindInstallPhone
+      $sdkAdb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+      $adb = if ($env:ADB_PATH) { $env:ADB_PATH } elseif (Test-Path -LiteralPath $sdkAdb) { $sdkAdb } else { 'adb' }
       & $adb -s $DeviceSerial install -r $outApk
       if ($LASTEXITCODE -ne 0) { throw 'adb install failed' }
       Write-Host "Installed ps.wind.app.control on device $DeviceSerial"

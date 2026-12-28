@@ -423,7 +423,7 @@ export function PinMap({ center, onChange, onGesture, onMoving, onLoading, onFai
     if (!map) return;
     const p = map.getCenter();
     if (Math.abs(p.lat() - center.latitude) + Math.abs(p.lng() - center.longitude) > 0.000001) {
-      pendingCenter.current = center;
+      pendingCenter.current = { latitude: center.latitude, longitude: center.longitude };
       map.setCenter({ lat: center.latitude, lng: center.longitude });
     } else pendingCenter.current = null;
   }, [center.latitude, center.longitude]);

@@ -2,7 +2,7 @@
 # Remote half of test.ps1. Only run in its private Docker cloud sandbox archive.
 set -euo pipefail
 die() { echo "Wind setup failed: $*" >&2; exit 2; }
-[[ -n ${SSH_CONNECTION:-} && $PWD == /tmp/wind-check.???????? && -f source.tar ]] || die 'use test.ps1 over SSH'
+[[ -n ${SSH_CONNECTION:-} && -f source.tar && ( $PWD == /tmp/wind-check.???????? || $PWD == "$HOME"/workspace/wind-check.???????? ) ]] || die 'use test.ps1 over SSH'
 revision=$1; shift
 (( $# )) || die 'no suites requested'
 if (( $# > 1 )) && [[ " $* " == *" native "* || " $* " == *" browser "* ]]; then
@@ -10,6 +10,8 @@ if (( $# > 1 )) && [[ " $* " == *" native "* || " $* " == *" browser "* ]]; then
 fi
 exec 9>"$HOME/.wind-test-device.lock"
 flock -n 9 || die 'another Wind check owns this sandbox'
+# The caller already verified and unpacked this job's archive. Keep the media suite's free-space reserve intact.
+rm -- source.tar
 echo "revision $revision | workspace $PWD | suites $*"
 docker info --format 'Docker {{.ServerVersion}} | CPUs {{.NCPU}} | memory {{.MemTotal}}'
 docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
@@ -63,7 +65,21 @@ if [[ $# == 1 && $1 == browser ]]; then
     timeout -k 10s 5m /node24/bin/node scripts/check-install-browsers.mjs
   exit
 fi
-[[ $("$BICEP_COMMAND" --version) == *'0.48.1'* ]] || die 'expected Bicep 0.48.1'
+if [[ " $* " == *' unit '* ]]; then
+  [[ $("$BICEP_COMMAND" --version) == *'0.48.1'* ]] || die 'expected Bicep 0.48.1'
+fi
+if [[ " $* " == *' native '* ]]; then
+  docker image inspect wind-c74-android:node24 >/dev/null 2>&1 || die 'this worker has no wind-c74-android:node24 image'
+  # Wind's own Gradle cache on this worker: a fresh one fills its disk, and one in memory gets the build killed.
+  # Every Wind Android build uses it from a root container, one at a time.
+  gradle=${WIND_GRADLE_CACHE:-$HOME/workspace/wind-apk-b606ac66-gradle}
+  [[ -d $gradle/caches ]] || die "no Gradle cache at $gradle"
+  # A long-lived QA API can share the image without touching Gradle. Only builders mount the cache.
+  others=$(docker ps --format '{{.Names}}' --filter volume=/gradle)
+  [[ -z $others ]] || die "another Android build is running: $others"
+  free_kib=$(df --output=avail -k . | tail -n 1)
+  (( free_kib >= 6 * 1024 * 1024 )) || die "the Android build needs 6 GiB free at $PWD, found $free_kib KiB"
+fi
 deps=$(find_prepared_root)
 mkdir node_modules
 # Android builds leave root-owned output inside packages; none of it is a dependency.
@@ -156,20 +172,14 @@ for suite in "$@"; do
         node node_modules/expo/bin/cli export --platform web --max-workers 1 --output-dir .expo/web
       run node scripts/check-retired-hosts.mjs .expo/web ;;
     native)
-      docker image inspect wind-c74-android:node24 >/dev/null 2>&1 || die 'this worker has no wind-c74-android:node24 image'
-      # Wind's own Gradle cache on this worker: a fresh one fills its disk, and one in memory gets the build killed.
-      # Every Wind Android build uses it from a root container, one at a time.
-      gradle=${WIND_GRADLE_CACHE:-$HOME/workspace/wind-apk-b606ac66-gradle}
-      [[ -d $gradle/caches ]] || die "no Gradle cache at $gradle"
-      free_gb=$(df --output=avail -BG . | tail -n 1 | tr -dc 0-9)
-      (( free_gb >= 6 )) || die "the Android build needs 6 GB free at $PWD, found $free_gb GB"
-      others=$(docker ps --format '{{.Names}}' --filter ancestor=wind-c74-android:node24)
-      [[ -z $others ]] || die "another Android build is running: $others"
       # Root owns what the build writes. Hand it back even after a kill, or the workspace cannot be deleted.
       hand_back() {
         local status=$? ids
         trap - EXIT
-        ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}")
+        if ! ids=$(docker ps -aq --filter "label=wind.run=${PWD##*/}"); then
+          status=1
+          ids=
+        fi
         if [[ -n $ids ]]; then docker rm -f $ids >/dev/null || status=1; fi
         docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=1 --memory=512m -v "$PWD:/app" --entrypoint find wind-c74-android:node24 \
           /app -xdev -uid 0 -exec chown -h "$(id -u):$(id -g)" {} + || status=1

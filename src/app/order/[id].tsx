@@ -173,7 +173,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const messagesTouched = useRef<string | null>(null); // a toggle wins over a slower stored read
   const accountId = me?.user.id ?? null;
-  const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
+  const [openChatKey, setOpenChatKey] = useState<string | null>(null);
+  const chatOutbox = useChatOutbox(me?.user.id);
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [pickupEditor, setPickupEditor] = useState<number | null>(null);
   const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
@@ -265,8 +266,12 @@ function OrderDetail({ me }: { me: Me | null }) {
   const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
   // P-Chat: on an active trip an open chat has the sheet to itself, so the newest message, the field and Send stay above the keyboard.
   // Safety, Problem or Cancel opened from it comes first; the chat is back when that one closes.
-  const chatPanel = !cancelOpen && !problemOpen && !safetyOpen && !!order && !!order.driverId && activeStatuses.includes(order.status)
-    && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && chatOpen.id === id && chatOpen.open;
+  const canChat = !pushed.driverChanged && !!order && !!order.driverId && activeStatuses.includes(order.status)
+    && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id));
+  const chatAssignment = `${order?.driverId}:${order?.assignedAt ?? ''}`;
+  const chatKey = canChat ? chatAssignment : 'history';
+  const chatActive = canChat && openChatKey === chatKey;
+  const chatPanel = chatActive && !cancelOpen && !problemOpen && !safetyOpen;
   // It opens at the newest message and stays there, until the reader scrolls up to older ones.
   const chatFollow = useRef({ on: true, since: 0 });
   const chatEnd = () => { if (chatPanel && chatFollow.current.on) sheetScroll.current?.scrollToEnd({ animated: false }); };
@@ -278,15 +283,20 @@ function OrderDetail({ me }: { me: Me | null }) {
     if (problemSheet?.id === id && !problemOpen) setProblemSheet(null);
     if (cancelSheet.id === id && cancelSheet.open && !cancelOpen) setCancelSheet({ id, open: false });
     if (safety?.id === id && safety.open && !safetyOpen) setSafety({ id, open: false });
+    if (openChatKey !== null && openChatKey !== chatKey) setOpenChatKey(null);
   }
   // A focused panel closed by an order-state change (not through its exit handler) still releases the saved sheet state.
   useEffect(() => {
-    if (focusedPanel || openPanels.current.size === 0) return;
-    openPanels.current.clear();
+    // A release or a grace extension can also dismiss a panel underneath Safety.
+    if (!chatActive) openPanels.current.delete('chat');
+    if (!problemOpen) openPanels.current.delete('problem');
+    if (!cancelOpen) openPanels.current.delete('cancel');
+    if (!safetyOpen) openPanels.current.delete('safety');
+    if (focusedPanel) return;
     const prior = sheetBeforePanel.current;
     sheetBeforePanel.current = null;
     if (prior !== null) setSheetOpen(prior);
-  }, [focusedPanel]);
+  }, [focusedPanel, chatActive, problemOpen, cancelOpen, safetyOpen]);
 
   // Android hardware Back closes focused panels before leaving the order screen.
   useEffect(() => {
@@ -295,7 +305,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
       else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
       else if (cancelOpen) { setCancelSheet({ id, open: false }); openPanels.current.delete('cancel'); }
-      else if (chatPanel) { setChatOpen({ id, open: false }); openPanels.current.delete('chat'); }
+      else if (chatPanel) { setOpenChatKey(null); openPanels.current.delete('chat'); }
       else return false;
       if (openPanels.current.size === 0 && sheetBeforePanel.current !== null) {
         const prior = sheetBeforePanel.current;
@@ -566,14 +576,13 @@ function OrderDetail({ me }: { me: Me | null }) {
       setCancelSheet({ id, open: false });
       setProblemSheet(null);
       setSafety({ id, open: false });
-      setChatOpen({ id, open: false });
+      setOpenChatKey(null);
     }
   };
   const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
   const openSafety = () => openPanel('safety', () => setSafety({ id, open: true }));
-  const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
-  const openChat = canChat ? () => openPanel('chat', () => { chatFollow.current = { on: true, since: Date.now() }; setChatOpen({ id, open: true }); }) : undefined;
-  const closeChat = () => closePanel('chat', () => setChatOpen({ id, open: false }));
+  const openChat = canChat ? () => openPanel('chat', () => { chatFollow.current = { on: true, since: Date.now() }; setOpenChatKey(chatKey); }) : undefined;
+  const closeChat = () => closePanel('chat', () => setOpenChatKey(null));
   const openDoor = () => {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
@@ -779,7 +788,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safetyOpen} onClose={() => closePanel('safety', () => setSafety({ id, open: false }))} />}
-    {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
+    {!safetyOpen && problemOpen && problemSheet?.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
         canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
@@ -795,7 +804,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
         onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
         onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
-    {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
+    {!safetyOpen && rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
         waitedSeconds={order.ride?.graceUntil && order.ride.arrivedAt ? (order.ride.graceUntil - order.ride.arrivedAt) / 1000 : 5 * 60}
         callsTried={callAttempts.id === id ? callAttempts.count : 0}
@@ -803,7 +812,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         busy={busy === 'no-show'}
         onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { closePanel('problem', () => setProblemSheet(null)); setExtraWait(null); void work.reload(); }); }}
         onWaitMore={() => { setExtraWait({ id, until: Date.now() + 5 * 60_000 }); closePanel('problem', () => setProblemSheet(null)); }} />}
-    {cancelOpen &&
+    {cancelOpen && !safetyOpen &&
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
         onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
@@ -935,10 +944,10 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {/* Codes sit above the chat: they are what the customer needs at the door. One mounted chat keeps its draft and announces while a panel is open. */}
     <Plate style={focusedPanel && !chatPanel && styles.away}>
-    {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
-      <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
-        open={chatOpen.id === id && chatOpen.open} onHeight={chatEnd}
-        onOpenChange={open => { if (!canChat) setChatOpen({ id, open }); else if (open) openChat?.(); else closeChat(); }}
+    {(isAdmin || ((isCustomer || mine) && contactVisible && !pushed.driverChanged)) && order.driverId &&
+      <Chat key={`${me.user.id}:${order.id}:${chatAssignment}`} orderId={order.id} assignment={chatAssignment} queueState={chatOutbox} canWrite={canChat} live={activeStatuses.includes(order.status)}
+        open={openChatKey === chatKey} onHeight={chatEnd}
+        onOpenChange={open => { if (!canChat) setOpenChatKey(open ? chatKey : null); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
           messagesTouched.current = id;
@@ -1388,8 +1397,28 @@ function Safety({ order, viewerId, driver, onChange, open, onClose }: {
 type Message = { id: number; mine: boolean; role: 'customer' | 'driver'; body: string; createdAt: number };
 const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
+// OrderDetail is keyed by account and order. Keep the queue alive when a driver change resets the
+// composer so a late response removes only its own entry, even after the new chat has queued a text.
+function useChatOutbox(userId?: number) {
+  const [store] = useState(() => userId ? outboxStore({ read: () => storage.get(outboxKey(userId)), write: value => storage.set(outboxKey(userId), value) }, Date.now) : null);
+  const [unsent, setUnsent] = useState<Unsent[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const outbox = useRef<Unsent[]>([]);
+  const keep = (list: Unsent[]) => { outbox.current = list; setUnsent(list); return store?.save(list) ?? Promise.resolve(false); };
+  useEffect(() => {
+    let mounted = true;
+    void store?.load().then(list => {
+      if (mounted) { outbox.current = list; setUnsent(list); setLoaded(true); }
+    });
+    return () => { mounted = false; };
+  }, [store]);
+  return { outbox, unsent, keep, loaded };
+}
+
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+  queueState: ReturnType<typeof useChatOutbox>;
+  assignment: string;
   orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
   messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
 }) {
@@ -1414,23 +1443,12 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesO
     seen.current = last.id;
   }, [data, c, revision]);
   const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  // Unsent texts keep the id they were first sent with, saved in the account's own slot before the request leaves: a
-  // resend after a lost reply or an app restart is replayed by the server, never posted twice. The parent keys this
-  // component by account, so another account's texts never show here.
-  const userId = useSession().me?.user.id;
-  const [store] = useState(() => userId ? outboxStore({ read: () => storage.get(outboxKey(userId)), write: value => storage.set(outboxKey(userId), value) }, Date.now) : null);
-  const [unsent, setUnsent] = useState<Unsent[]>([]);
-  const outbox = useRef<Unsent[]>([]); // the current list for sends started from an older render
-  const keep = (list: Unsent[]) => { outbox.current = list; setUnsent(list); return store?.save(list) ?? Promise.resolve(false); };
-  useEffect(() => {
-    let mounted = true;
-    void store?.load().then(list => { if (mounted) { outbox.current = list; setUnsent(list); } });
-    return () => { mounted = false; };
-  }, [store]);
+  const { outbox, unsent, keep, loaded } = queueState;
+  const busy = sending || !loaded;
   // A text the server lists as mine, newer than what was on screen when it was queued, landed although its reply was lost.
-  const landed = data ? delivered(unsent, orderId, data).map(u => u.requestId).join() : '';
+  const landed = data ? delivered(unsent, orderId, data, assignment).map(u => u.requestId).join() : '';
   useEffect(() => {
     if (!landed) return;
     const ids = landed.split(',');
@@ -1441,9 +1459,8 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesO
     if (!text || busy) return;
     setBusy(true); setFailure('');
     const newest = data?.at(-1)?.id ?? (data ? 0 : null); // null: the history is not loaded, so delivery cannot be inferred
-    const outcome = await sendText({ list: outbox.current, orderId, body: text, afterId: newest,
-      latest: () => outbox.current, save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId }) });
-    outbox.current = outcome.list; setUnsent(outcome.list);
+    const outcome = await sendText({ list: outbox.current, orderId, assignment, body: text, afterId: newest,
+      latest: () => outbox.current, save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId, expectedAssignment: entry.assignment }) });
     if (outcome.state === 'sent') {
       setData(outcome.reply);
       if (body === draft) setDraft('');
@@ -1479,7 +1496,11 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, onHeight, messagesO
           <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
         </View>)}
       </View>}
-    {mineUnsent.map(u => <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
+    {/* Unknown legacy recipients and previous assignments are discard-only. Never display their text in a new chat. */}
+    {mineUnsent.map(u => u.assignment !== assignment
+      ? <Button key={u.requestId} variant="ghost" size="sm" title={c.chatDiscardPrevious} disabled={busy}
+          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(outbox.current, u.requestId)); }, c.chatDiscard, c.cancel)} />
+      : <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
       <Txt accessibilityLabel={`${c.you}: ${u.body}${comma(language)}${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>

@@ -4304,7 +4304,7 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
 // In-trip chat (SPEC-in-app-chat.md): the two parties write while the order is active and read for a day after;
 // administrators read for support. Never part of the public tracking view.
 async function chatAccess(user: User, id: number) {
-  const r = (await one('SELECT id, status, customer_id, driver_id, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
+  const r = (await one('SELECT id, status, customer_id, driver_id, assigned_at, assignment_epoch, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
   const role = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
     : r.driver_id === user.id && (!user.accountMode || user.accountMode === 'captain') ? 'driver'
     : user.role === 'admin' ? 'admin' : fail(404, 'not_found');
@@ -4333,11 +4333,20 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     if (saved.order_id !== r.id || saved.body !== message) fail(409, 'idempotency_conflict');
     return (await chat(user, r.id, r.driver_id));
   }
+  // Older apps cannot identify the recipient of a new send after reassignment. A retry with a saved request ID
+  // was handled above, so only a genuinely new legacy send is limited to the first assignment.
+  if (body.expectedAssignment === undefined
+    ? Number(r.assignment_epoch) !== 1
+    : body.expectedAssignment !== `${r.driver_id}:${r.assigned_at ?? ''}`) fail(409, 'chat_closed');
   if (!active) fail(409, 'chat_closed');
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
   const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
     r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
   await writeTransaction(async () => {
+    // The job may have changed while checking the retry id or the rate limit.
+    const current = await one(`SELECT driver_id, assigned_at, assignment_epoch, status FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
+    if (!current || !activeStatuses.includes(current.status) || current.driver_id !== r.driver_id
+      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) fail(409, 'chat_closed');
     try {
       await persistence.savepoint(insertMessage);
     } catch (error) {

@@ -43,6 +43,16 @@ The old WSL/shared-workspace runner and Windows dependency uploads are retired.
 In the remote sandbox, run `npm run test:scenarios` before `npm run test:readiness`
 in the same private workspace. They exercise Chromium role journeys separately.
 
+For the expanded phone check, select the USB OPPO with `WIND_PHONE_SERIAL`.
+Forward Chrome's `localabstract:chrome_devtools_remote` on port 9228 and reverse
+the fixture port 4188. Tunnel both over SSH on loopback. Open one dedicated
+`http://127.0.0.1:4188/?expandedPhone=qa` tab on the phone. Run
+`node scripts/check-phone-tests.mjs expanded-target` on the USB host. Pass its
+JSON as `WIND_EXPANDED_TARGET` to the worker with
+`WIND_PHYSICAL_CDP=http://127.0.0.1:9228`. The worker runs `npm run test:expanded-phone`
+against isolated fixtures and checks the exact Chrome target before using the tab.
+This covers Android Chrome. It does not certify a native app or field GPS.
+
 ## Project structure
 
 CI and runners are under `.github/`, `scripts/`, `infra/` and `test.ps1`.

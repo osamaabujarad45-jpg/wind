@@ -1419,6 +1419,7 @@ export const en: Copy = {
   chatNotSent: 'Not sent yet',
   chatResend: 'Resend',
   chatDiscard: 'Discard',
+  chatDiscardPrevious: 'Discard unsent message from earlier chat',
   chatDiscardConfirm: 'Discard this unsent message?',
   chatOutboxFull: 'Resend or discard the unsent messages first.',
   routeDiagram: 'Route diagram',

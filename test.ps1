@@ -53,10 +53,19 @@ try {
         $_ -ne '.env.example' -and $_ -match '(^|/)(\.env[^/]*|\.npmrc|\.netrc|\.git-credentials|\.ssh|\.scratch|\.expo|node_modules|id_rsa.*|id_ed25519.*|credentials.*|service-account.*|secrets.*)(/|$)|\.(pem|key|p8|p12|pfx|jks|keystore|mobileprovision|sqlite.*|db|db-wal|db-shm|apk|ipa|aab)$'
     }
     if ($blocked) { throw "Refusing to upload private or generated paths: $($blocked -join ', ')" }
+    $trackedIgnored = @(git -c core.quotePath=false ls-files -c -i --exclude-standard | Where-Object { $_ })
+    # No tracked ignored files are currently harmless enough to upload. Add each exception with its reason.
+    $harmlessTrackedIgnored = @{}
+    $unexpectedIgnored = @($trackedIgnored | Where-Object { !$harmlessTrackedIgnored.ContainsKey($_) })
+    if ($unexpectedIgnored) { throw "Refusing to upload tracked files covered by .gitignore: $($unexpectedIgnored -join ', ')" }
     $remote = @'
 set -euo pipefail
 umask 077
-work=$(mktemp -d /tmp/wind-check.XXXXXXXX)
+if [[ "SUITES" == native ]]; then
+  work=$(mktemp -d "$HOME/workspace/wind-check.XXXXXXXX")
+else
+  work=$(mktemp -d /tmp/wind-check.XXXXXXXX)
+fi
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
@@ -83,7 +92,7 @@ log="$HOME/gate-logs/$(basename "$work").log"
 echo "Remote log $log"
 timeout -k 2m 110m bash scripts/test-device.sh REVISION SUITES 2>&1 | tee "$log"
 '@
-    $remote = $remote.Replace('REVISION',$label).Replace('SUITES',($Suite -join ' ')).Replace([string][char]13,'')
+    $remote = $remote.Replace('REVISION',$label).Replace('SUITES',($Suite -join ' ').ToLowerInvariant()).Replace([string][char]13,'')
     Write-Host "$target $label $Suite"
     git archive --format=tar.gz $tree -- . ':(exclude).scratch' ':(exclude)research_notes' | ssh -T -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 $target $remote
 } finally {
