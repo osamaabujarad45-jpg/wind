@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cancelReasonsFor } from '../src/cancel-reasons.ts';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -18,6 +19,12 @@ assert.equal(formatMmSs(9), '0:09');
 assert.equal(formatMmSs(0), '0:00');
 assert.equal(formatMmSs(-15), '0:00');
 assert.equal(formatMmSs(Number.NaN), '0:00');
+
+// "Captain is too far" is offered only once a captain has the order; the card shows and sends nothing else.
+assert.deepEqual(cancelReasonsFor({ driverId: null }), ['plans', 'other', 'mistake']);
+assert.deepEqual(cancelReasonsFor({ driverId: 7 }), ['plans', 'far', 'other', 'mistake']);
+assert.match(flowSource, /const reasons = cancelReasonsFor\(order\);/);
+assert.match(flowSource, /\{reasons\.map\(key => \{\s+const label = c\[`cancelReason_\$\{key\}`\];/);
 
 // 2. Copy parity across Arabic and English for all Group 6 keys
 const group6Keys = [
