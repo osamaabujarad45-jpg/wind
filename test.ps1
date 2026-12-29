@@ -86,6 +86,10 @@ gzip -dc > source.tar
 if [[ REVISION != *-uncommitted-* ]]; then
   [[ $(git get-tar-commit-id < source.tar) == REVISION ]]
 fi
+if [[ "SUITES" == native ]]; then
+  free_kb=$(df -Pk "$HOME/workspace" | awk 'NR == 2 { print $4 }')
+  (( free_kb >= 6 * 1024 * 1024 )) || { echo "Wind setup failed: native workspace needs at least 6 GiB free, found ${free_kb} KiB" >&2; exit 2; }
+fi
 tar -xf source.tar
 mkdir -p "$HOME/gate-logs"
 log="$HOME/gate-logs/$(basename "$work").log"

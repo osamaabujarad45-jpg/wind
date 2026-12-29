@@ -134,6 +134,7 @@ const sha512 = path => {
   return hash.digest('base64');
 };
 const registry = Object.entries(packages).filter(([path, entry]) => path.startsWith('node_modules/') && !entry.link && entry.integrity && applicable(entry));
+let optionalAbsent = 0;
 if (reference) {
   execFileSync('diff', ['-qr', '--exclude=.package-lock.json', '--exclude=.bin', join(deps, 'node_modules'), join(reference, 'node_modules')], { stdio: 'inherit' });
 }
@@ -144,7 +145,7 @@ try {
   for (const [path, entry] of registry) {
     const actual = join(deps, path);
     if (!existsSync(actual)) {
-      if (entry.optional) continue;
+      if (entry.optional) { optionalAbsent++; continue; }
       throw new Error(`prepared dependency is missing ${path}`);
     }
     const cached = cachePath(entry.integrity);
@@ -178,10 +179,13 @@ for (const [path, entry] of links) {
   assert.equal(digest(actual), digest(expected), `prepared vendor bytes differ ${path}`);
   assert.equal(resolve(target).startsWith(resolve('vendor') + '/'), true, `unsafe vendor link ${path}`);
 }
-console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| cached tarballs:', cachedCount,
-  '| independent dependency tree:', reference || 'hidden npm lock', '| dependency symlink farm:', deps);
+const requiredRegistry = registry.length - optionalAbsent;
+console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| required packages:', requiredRegistry, '| cached tarballs:', cachedCount,
+  '| uncached tarballs:', uncached.length, '| optional packages absent:', optionalAbsent,
+  '| accounted:', cachedCount + uncached.length + optionalAbsent, '| independent dependency tree:', reference || 'hidden npm lock',
+  '| dependency symlink farm:', deps);
 if (uncached.length) {
-  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${registry.length} packages were not independently byte-verified`,
+  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${requiredRegistry} packages were not independently byte-verified`,
     uncached.slice(0, 12).join(', '), uncached.length > 12 ? '…' : '');
 }
 NODE

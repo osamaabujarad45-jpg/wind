@@ -214,6 +214,10 @@ try {
       $phoneBadging = Get-Content -LiteralPath $phoneBadgingLog
       $phonePackageMatch = [regex]::Match(($phoneBadging -join "`n"), "package: name='$phoneExpectedPackage' versionCode='(?<versionCode>[^']+)' versionName='(?<versionName>[^']*)'")
       if ($LASTEXITCODE -ne 0 -or !$phonePackageMatch.Success) { throw 'The APK package, version code or version name does not match the expected badging format.' }
+      $phoneVersionCodeText = $phonePackageMatch.Groups['versionCode'].Value
+      if ($phoneVersionCodeText -notmatch '^[1-9][0-9]{0,9}$' -or [int64]$phoneVersionCodeText -gt 2100000000) {
+        throw 'The APK must carry a positive Android versionCode no greater than 2100000000.'
+      }
       if (!(Test-Path -LiteralPath $phoneApksigner)) { throw 'The Android SDK apksigner tool is required to record the QA signer.' }
       $phoneSignerLog = Join-Path $phoneLogs "$phoneRole-signer.log"
       Invoke-Logged $phoneSignerLog { & $phoneApksigner verify --print-certs $phoneApk }
@@ -231,7 +235,7 @@ try {
       $phoneChanged = & git -C $phoneSource status --porcelain --untracked-files=all -- package.json package-lock.json app.json app.config.js metro.config.js index.js tsconfig.json src assets plugins modules vendor public
       if ($LASTEXITCODE -ne 0 -or $phoneChanged) { throw 'APK build inputs changed during the build.' }
       $phoneArtifacts += [pscustomobject]@{ revision = $phoneRevision; variant = $SignIn; runId = $phoneRunId; architecture = $Architecture;
-        role = $phoneRole; package = $phonePackage; versionCode = [int64]$phonePackageMatch.Groups['versionCode'].Value;
+        role = $phoneRole; package = $phonePackage; versionCode = [int64]$phoneVersionCodeText;
         versionName = $phonePackageMatch.Groups['versionName'].Value; signerSha256 = $phoneSignerDigest;
         apk = $phoneArtifact; sha256 = (Get-FileHash -LiteralPath $phoneArtifact -Algorithm SHA256).Hash }
       ConvertTo-Json -InputObject @($phoneArtifacts) -Depth 4 | Set-Content -LiteralPath $phoneArtifactsPath -Encoding utf8

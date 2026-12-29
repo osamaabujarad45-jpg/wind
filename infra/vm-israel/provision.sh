@@ -87,7 +87,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 apt-get update -q
-apt-get install -y -q curl ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg unattended-upgrades xz-utils
+apt-get install -y -q curl ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg unattended-upgrades xz-utils aapt
+command -v aapt >/dev/null 2>&1 || { echo "aapt is required for signed APK publish and rollback" >&2; exit 1; }
 
 install_node
 
