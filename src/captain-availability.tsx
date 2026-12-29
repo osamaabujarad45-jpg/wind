@@ -1,4 +1,4 @@
-// Whether the captain is working, readable from across the car: lit cobalt with the live dot while Wind sends jobs, a plain
+// Whether the captain is working, readable from across the car: white hero sign with the live dot while Wind sends jobs, a plain
 // plate when it does not. Anything in between (connecting, blocked, stale) keeps the plain plate and its own colour.
 import { View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';

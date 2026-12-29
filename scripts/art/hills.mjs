@@ -8,9 +8,9 @@ import { C, clip, fill, line, move, oval, poly, rect, resetIds, seeded, vol } fr
 import { vehicles } from './objects-vehicles.mjs';
 
 const W = 1170, H = 1380;
-const P = { sky: '#C9DAFF', skyLow: '#E6EEFF', cloud: '#F6F9FF', far: '#A8BDF1', farD: '#93ABE8', near: '#7F9ADD', nearD: '#6C88CF',
+const P = { sky: '#E6E9EE', skyLow: '#F5F6F8', cloud: '#FFFFFF', far: '#D2D7E0', farD: '#BFC6D2', near: '#A4ACB9', nearD: '#8D96A6',
   grass: '#A9BE78', grassD: '#8AA35C', field: '#8DAA5E', fieldD: '#6E8C45', soil: '#DDB87F', soilD: '#C39A5E', wall: '#F7EAD2', wallD: '#CDB48A',
-  stone: '#FBEFD8', stoneD: '#DFC59B', stone2: '#F2DDB8', stone2D: '#CFAF80', pane: '#3A4C80', crown: '#6F9158', crownD: '#4C6E40', cypress: '#3F6B4A', cypressD: '#2C5038', road: '#3A4870' };
+  stone: '#FBEFD8', stoneD: '#DFC59B', stone2: '#F2DDB8', stone2D: '#CFAF80', pane: '#2F3542', crown: '#6F9158', crownD: '#4C6E40', cypress: '#3F6B4A', cypressD: '#2C5038', road: '#373D4A' };
 
 // ---------- the land ----------
 /** A smooth line through points, sampled: [[x, y, width?], ...]. */
@@ -89,7 +89,7 @@ export function hills() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`
     + fill(rect(0, 0, W, H), P.sky) + fill(hill([[-40, 470], [260, 440], [640, 452], [900, 420], [1230, 440]]), P.skyLow)
     + fill(rect(70, 372, 250, 26, 13) + rect(130, 346, 130, 40, 20), P.cloud) + fill(rect(930, 300, 200, 24, 12) + rect(970, 276, 96, 36, 18), P.cloud)
-    // Three ridges, bluer with distance.
+    // Three ridges, softer with distance.
     + fill(hill([[-40, 590], [120, 540], [290, 566], [470, 512], [660, 560], [860, 506], [1040, 548], [1230, 500]]), P.far) + clip(hill([[-40, 590], [120, 540], [290, 566], [470, 512], [660, 560], [860, 506], [1040, 548], [1230, 500]]), fill('M120 520L240 700H700L470 500L560 760H1000L860 490L1230 800V480H1100L1040 560Z', P.farD))
     + fill(hill([[-40, 660], [150, 640], [340, 600], [520, 650], [760, 640], [960, 590], [1230, 640]]), P.near) + clip(hill([[-40, 660], [150, 640], [340, 600], [520, 650], [760, 640], [960, 590], [1230, 640]]), fill('M340 590L470 800H1000L960 580L1230 900V600Z', P.nearD))
     // The town's hill.
@@ -109,9 +109,9 @@ export function hills() {
     + fill(ribbon(near, 9), P.wall) + fill(ribbon(near), P.road) + dashes(near, 0, .93)
     + trees([[610, 1092], [760, 1070]], 1.15) + trees([[1120, 1190]], 1.5) + trees([[250, 1130]], 1.2)
     + trees([[60, 1386], [520, 1400], [930, 1356]], 1.9)
-    + fill('M300 1268L620 1226L650 1244L330 1290Z', '#27345A') + car(316, 1075, 1.16, -7)
+    + fill('M300 1268L620 1226L650 1244L330 1290Z', '#23272F') + car(316, 1075, 1.16, -7)
     // The place it is going.
-    + fill(oval(716, 750, 40, 11), P.wallD) + move(716, 750, fill(PIN(0), C.pale) + clip(PIN(0), fill('M0-420H200V40H0Z', C.paleD)) + fill(PIN(14), C.cobalt) + clip(PIN(14), fill('M34-420H240V60H-10Q60-120 34-420Z', C.cobaltD)) + vol(oval(0, -238, 38), C.yellow, C.yellowD, 14, 10))
+    + fill(oval(716, 750, 40, 11), P.wallD) + move(716, 750, fill(PIN(0), C.pale) + clip(PIN(0), fill('M0-420H200V40H0Z', C.paleD)) + fill(PIN(14), C.slateD) + clip(PIN(14), fill('M34-420H240V60H-10Q60-120 34-420Z', C.ink)) + vol(oval(0, -238, 38), C.yellow, C.yellowD, 14, 10))
     + '</svg>\n';
 }
 /** The end mark of the map, tall: its tip at 0,0; `inset` draws it inside its own rim. */

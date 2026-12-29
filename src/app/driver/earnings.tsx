@@ -22,7 +22,7 @@ type Cash = CashBalance & { pendingCents: number; capCents?: number; exposureCen
 const entryTone = { pending: 'warn', confirmed: 'olive', disputed: 'error' } as const;
 
 export default function Earnings() {
-  const { colors, name, palette, tones } = useTheme();
+  const { colors, palette, tones } = useTheme();
   const styles = useStyles();
   const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
@@ -104,8 +104,8 @@ export default function Earnings() {
                 const on = p.key === period;
                 return <Press key={p.key} accessibilityRole="radio" accessibilityLabel={p.label} accessibilityState={{ checked: on }} focusColor={colors.onSign}
                   onPress={() => setPeriod(p.key)} containerStyle={{ flex: 1 }}
-                  style={[styles.periodTab, on && { backgroundColor: name === 'night' ? colors.onSignSoft : colors.onSign }]}>
-                  <Txt variant="label" style={{ color: on ? colors.signDeep : colors.onSign }}>{p.label}</Txt>
+                  style={[styles.periodTab, on && { backgroundColor: colors.onSign }]}>
+                  <Txt variant="label" style={{ color: on ? colors.sign : colors.onSign }}>{p.label}</Txt>
                 </Press>;
               })}
             </Row>
