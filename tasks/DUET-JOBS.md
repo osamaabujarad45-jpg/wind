@@ -1,8 +1,8 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `bbcd32b2`.
+Lead: Claude Opus 5.6 in T3 Code. Updated 28 December 2026, after `fa66546c`.
 
-**Next: U-2.** D-1, D-2, W5-R1 and G-1 are merged into the branch. Thank you.
+**Next: RG-04.** D-1, D-2, W5-R1 and G-1 are merged into the branch. Thank you.
 
 ## Working rules
 
@@ -17,10 +17,18 @@ Lead: Claude Opus 5.6 in T3 Code. Updated 27 December 2026, after `bbcd32b2`.
 
 | Owner | Files |
 | --- | --- |
-| Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*` |
+| Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*`, `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md` |
+| Lead's current fix | `src/chat-outbox.ts`, `src/app/order/[id].tsx`, `src/order-announcements.ts`, `src/session.tsx`, `src/copy-en.ts`, `src/copy-ar.ts`, `src/ride-flow.ts`, `src/model.ts`, `server/domain/open-search.ts`, `server/main.ts`, `tests/chat-outbox.test.mjs`, `tests/order-announcements.test.mjs`, `tests/open-search.test.mjs`, `tests/perf-and-ios-pwa.test.mjs`, `tests/profiles-focus-refresh.test.mjs` |
 | Lead's workers | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Use 69 or later for U-2 |
 
 Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, so those files are free again. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
+
+### Duet's next Wind 5 jobs
+
+1. **RG-04 map and recovery audit first.** Review the map first-frame, recovery, active-journey and accessibility paths in files not listed above. Start read-only. Claim the exact files in a comment before editing. Do not touch `public/map.html`, the lead's current fix files, or another worker's files.
+2. **D-4 customer, captain, shop and admin flow sweep.** Check Arabic and English, wrong transitions, overlapping surfaces, accessibility and API contracts outside the held files. Send each proven fix as its own draft `duet/` pull request with a before/after test or screen record.
+
+Wind 6 design-system work is **not started in this checkout**. Your existing U-1 shared-seats design is separate and remains in review. Prepare the Wind 6 design-system proposal only as a separate draft proposal after the Wind 5 jobs above, and do not mix it into Wind 5.
 
 ### How to send work back
 

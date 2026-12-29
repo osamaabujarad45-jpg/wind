@@ -6,6 +6,18 @@ Run all tests, builds and Docker workloads on an existing remote Docker sandbox 
 
 Verify the remote engine and available resources before starting. Use a separate remote workspace for each checkout. Run one job at a time, set a timeout, and cap workers, CPU and memory for the job and its sidecars. Clean up only that job's transient resources. Do not globally prune, restart Docker or WSL, change machine settings or provision resources without the owner's approval. This rule supersedes older local-runner instructions.
 
+## Anti-churn & workspace hygiene — owner-approved, 29 December 2026
+
+Follow these operating limits to keep work fast, clean and reviewable:
+
+1. **One narrow scope per commit and PR.** Never mix unrelated persistence, UI, release-script, and coordination edits into one large uncommitted working tree. Commit and push `tasks/DUET-JOBS.md` promptly so parallel sessions are never blocked.
+2. **Keep threads short and single-milestone.** Retire or settle a thread after one milestone (~15–20 runs) and start a fresh thread from the single canonical status doc rather than letting one thread accumulate dozens of compactions.
+3. **Use `test.ps1` for remote sandbox gates.** Always run cloud checks via `pwsh -File test.ps1` (pinned Node `v24.12.0`, automatic temp-dir cleanup). Never create ad-hoc `/home/agent/workspace/wind-*` or `/tmp/wind-*` copies that leak disk space, and keep each sandbox's lockfile-matching prepared dependency tree intact.
+4. **Keep `.scratch/` empty of disposable archives.** Delete temporary `.tar`, `.tar.gz`, and superseded `.apk` files immediately after a run; store durable private evidence (screenshots, authoritative QA APKs, logs) outside OneDrive under `C:\w\wind-private-evidence\`.
+5. **Single live status pointer.** Record live `codex/wind5-quality-1226` status only in `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md` and executed gate records in `tasks/evidence.md`. Do not duplicate live candidate SHAs in `tasks/plan.md` or `docs/operations/WIND5-DOT-MEMORY.md`.
+6. **Stop repeating failing infrastructure loops.** After two identical disk/OOM/sandbox build failures, stop retrying the same command and either clean verified Wind bloat (with owner approval) or use EAS Build (`eas build`) for signed Android APKs.
+7. **Prune finished worktrees and merged branches.** Remove a worktree once its branch merges (and keep GitHub auto-delete-branch-on-merge enabled) so stale checkouts do not accumulate on disk or inside OneDrive.
+
 ## Standing delivery approval — owner instruction, 26 November 2026
 
 The owner authorizes automatic commits, normal pushes, pull requests, merges and deployments for completed work in the requested Fastship scope, after the review and verification gates below pass. Proceed without another permission question for these covered actions. This replaces older repository/handoff requirements to ask separately for each routine commit, push or deployment; newer task-specific instructions still take precedence.
