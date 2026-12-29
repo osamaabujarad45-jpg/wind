@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, apiSessionRevision } from './api';
+import { deadlineSeconds } from './api-clock';
 import { announce } from './announcements';
 import { statusText, type Copy } from './copy';
 import type { Order, SafetyKind, User } from './model';
@@ -20,7 +21,7 @@ function reportReceipt(order: Order, viewerId: number, c: Copy, revision: number
 }
 
 export function useOrderAnnouncements(order: Order | undefined, viewer: Viewer | undefined, c: Copy) {
-  const previous = useRef<{ orderId: number; viewerId: number; phase: string; held: boolean; proposal?: string } | null>(null);
+  const previous = useRef<{ orderId: number; viewerId: number; phase: string; held: boolean; proposal?: string; pickup?: string } | null>(null);
   // The order screen remounts on a profile change. Until then this observer only speaks for its original session.
   const [revision] = useState(apiSessionRevision);
   useEffect(() => {
@@ -28,15 +29,20 @@ export function useOrderAnnouncements(order: Order | undefined, viewer: Viewer |
     const driver = viewer.role === 'driver' && order.driverId === viewer.id;
     const party = viewer.role === 'customer' && order.customerId === viewer.id || driver;
     const proposal = party && ['assigned', 'at_pickup', 'in_transit'].includes(order.status) ? order.destinationChange?.id : undefined;
+    const pickup = party && order.status === 'assigned' && !order.safetyHold && order.pickupPoint != null
+      && order.ride?.arrivedAt == null && order.journey?.waiting?.waitingEndsAt == null && order.ride?.graceUntil == null
+      && order.pendingPickup && deadlineSeconds(order.pendingPickup.expiresAt, order.journey, Date.now()) > 0
+      ? String(order.pendingPickup.id) : undefined;
     const phase = `${order.status}${order.ride?.arrivedAt != null ? ':arrived' : ''}${order.supportHasGoods || order.driverTrackingEnded ? ':support' : ''}`;
     const held = !!order.safetyHold;
     const before = previous.current;
-    previous.current = { orderId: order.id, viewerId: viewer.id, phase, held, proposal };
+    previous.current = { orderId: order.id, viewerId: viewer.id, phase, held, proposal, pickup };
     const same = before?.orderId === order.id && before.viewerId === viewer.id;
     const status = same && before.phase !== phase ? statusText(c, order, driver) : '';
     const pause = held && (!same || !before.held) && order.safetyReport?.status !== 'open' ? c.safetyPaused : '';
     const destination = same && proposal && before.proposal !== proposal ? driver ? c.destinationDriverRequest : c.destinationWaiting : '';
-    announce([status, pause, destination].filter(Boolean).join(' '), { revision });
+    const pickupChange = same && pickup && before.pickup !== pickup ? driver ? c.pickupDriverRequest : c.pickupWaiting : '';
+    announce([status, pause, destination, pickupChange].filter(Boolean).join(' '), { revision });
     // A fresh signed-in order read can confirm a report even after the sender signs out or support resolves it.
     if (party) reportReceipt(order, viewer.id, c, revision);
   }, [order, viewer, c, revision]);

@@ -95,6 +95,8 @@ export const ar = {
   destinationRequest: 'اطلب تغيير الوجهة',
   destinationWaiting: 'الوجهة والسعر كما هما بانتظار موافقة الكابتن.',
   destinationDriverRequest: 'طلب الزبون تغيير الوجهة. هل توافق؟',
+  pickupWaiting: 'بانتظار موافقة الكابتن على تغيير مكان الاستلام.',
+  pickupDriverRequest: 'طلب الزبون تغيير مكان الاستلام. هل توافق؟',
   destinationCash: 'إذا دُفع نقد مسبقاً، سوّوا الفرق بينكم مباشرة.',
   destinationGross: 'سعر الرحلة: {old} ← {next}',
   destinationEarnings: 'أرباحك الجديدة بعد العمولة: {amount}',

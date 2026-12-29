@@ -56,6 +56,7 @@ function harness(platform = 'web') {
     'react-native': { View: 'View', Text: 'Text', Platform: { OS: platform }, AccessibilityInfo: screenReader, StyleSheet: { create: value => value } },
     './api-client': bridge,
     './api': { ...bridge, ApiError: class extends Error {}, api: (path, body) => { requests.push({ path, body }); return request(path, body); } },
+    './api-clock': { deadlineSeconds: (deadline, _journey, now = Date.now()) => Math.ceil(Math.max(0, deadline - now) / 1000) },
     './copy': { statusText },
     './text-scale': { maxScale: 2 },
     './model': { aloud },
@@ -289,4 +290,34 @@ test('status, arrival, takeover and proposal speak once with the viewer’s word
   const takeover = { ...returned, supportHasGoods: true };
   m.observe(takeover, captain);
   assert.equal(m.notices.at(-1), c.returning_support, 'custody changes even while the trip status stays returning');
+});
+
+test('pickup proposals announce the driver who must decide and a pickup-specific waiting state', () => {
+  const pickupPoint = { latitude: 31.9, longitude: 35.2 };
+  const proposal = { id: 'pickup-1', point: { latitude: 31.9, longitude: 35.2 }, note: 'Side gate', expiresAt: Date.now() + 60_000 };
+  const displayable = { ...order, pickupPoint };
+  const customerRun = harness('android');
+  customerRun.observe(displayable, customer);
+  customerRun.observe({ ...displayable, pendingPickup: proposal }, customer);
+  assert.equal(customerRun.notices.at(-1), c.pickupWaiting);
+
+  const driverRun = harness('android');
+  driverRun.observe(displayable, captain);
+  driverRun.observe({ ...displayable, pendingPickup: proposal }, captain);
+  assert.equal(driverRun.notices.at(-1), c.pickupDriverRequest);
+
+  const combined = harness('android');
+  combined.observe(displayable, captain);
+  combined.observe({ ...displayable, destinationChange: { id: 'destination-1' }, pendingPickup: proposal }, captain);
+  assert.equal(combined.notices.at(-1), `${c.destinationDriverRequest} ${c.pickupDriverRequest}`);
+
+  const expired = harness('android');
+  expired.observe(displayable, customer);
+  expired.observe({ ...displayable, pendingPickup: { ...proposal, expiresAt: Date.now() - 1 } }, customer);
+  assert.deepEqual(expired.notices, [], 'expired pickup proposals are not announced');
+
+  const unpinned = harness('android');
+  unpinned.observe(order, customer);
+  unpinned.observe({ ...order, pendingPickup: proposal }, customer);
+  assert.deepEqual(unpinned.notices, [], 'pickup proposals without a visible pickup pin are not announced');
 });

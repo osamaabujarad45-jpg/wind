@@ -263,7 +263,7 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
       export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
       export const request=async ()=>{s.calls++;return s.response();};
-      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+      export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
     './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
     './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
     './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
@@ -392,7 +392,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
-    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './chat-outbox': { outboxKey: id => `outbox.${id}`, clearAccountOutboxStore: noop, dropAccountOutboxStore: noop },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './home-places-cache': { clearHomePlacesCache: noop },
     './personal-services': { clearHomeDestination() {} },

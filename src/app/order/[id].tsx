@@ -1,19 +1,19 @@
 // Live map and order details for the customer, assigned captain and support.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
+import { api, API_URL, ApiError, apiSessionCredential, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
-import { delivered, outboxKey, outboxStore, sendText, without, type Unsent } from '../../chat-outbox';
+import { accountOutboxStore, delivered, outboxKey, sendText, without, type Unsent } from '../../chat-outbox';
 import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
@@ -27,7 +27,7 @@ import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, comma,
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
 import PinSheet from '../../pin-sheet';
-import { DestinationChangeCard } from '../../destination-change';
+import { DestinationChangeCard, type DestinationChangeDraft } from '../../destination-change';
 import { CaptainCard, DrivingTools, FactRow, Plate, PlateRow } from '../../order-plates';
 import { FreightDetails } from '../../freight-details';
 import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, searchUnanswered, secondsUntil } from '../../ride-flow';
@@ -80,6 +80,13 @@ const tapTime = () => Date.now();
 /** The A11 reasons that fit this amount, in the owner's order. */
 const allowedReasons = (collected: number, due: number) => varianceReasons.filter(reason => varianceAllowed(collected, due, reason));
 
+const emptyDestinationDraft = (order: Pick<Order, 'id' | 'dropoffCity'> | null | undefined): DestinationChangeDraft => ({
+  orderId: order?.id ?? null,
+  editing: false,
+  selected: (order && isServiceCity(order.dropoffCity) ? order.dropoffCity : serviceCities[0]!.id) as CityId,
+  note: '', point: null, preview: null, pin: false, busy: '', error: '',
+});
+
 export default function OrderScreen() {
   const { me } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -121,6 +128,23 @@ function OrderDetail({ me }: { me: Me | null }) {
   const order = useMemo(() => polled && { ...polled, ...(pushed.driverChanged
     ? { driverName: undefined, driverPhone: undefined, driverLocation: null }
     : { driverLocation: shown }) }, [polled, shown, pushed.driverChanged]);
+  // Destination editing appears in the order details and above the chat composer. Keep the draft in this stable
+  // order screen so moving the card between those parents cannot discard a landmark, pin or quoted preview.
+  const [destinationDraft, setDestinationDraft] = useState<DestinationChangeDraft>(() => emptyDestinationDraft(order));
+  const destinationOrderId = order?.id;
+  const destinationDropoffCity = order?.dropoffCity;
+  const destinationSeed = useMemo(
+    () => (destinationOrderId === undefined ? null : { id: destinationOrderId, dropoffCity: destinationDropoffCity! }),
+    [destinationOrderId, destinationDropoffCity],
+  );
+  const visibleDestinationDraft = destinationDraft.orderId === (destinationOrderId ?? null) ? destinationDraft : emptyDestinationDraft(destinationSeed);
+  const updateDestinationDraft = useCallback<Dispatch<SetStateAction<DestinationChangeDraft>>>(update => {
+    setDestinationDraft(previous => {
+      const base = destinationSeed && previous.orderId !== destinationSeed.id ? emptyDestinationDraft(destinationSeed) : previous;
+      const next = typeof update === 'function' ? update(base) : update;
+      return destinationSeed ? { ...next, orderId: destinationSeed.id } : next;
+    });
+  }, [destinationSeed]);
   // The server's attempt ceiling wins over the reason's suggestion (SHIP-08, Sol R2-M6): one recommendation, one primary action.
   const suggested = order?.reattemptAllowed === false ? 'return' : suggestedNextAction(order ? order.exceptionReason : null);
   useOrderAnnouncements(polled, me?.user, c);
@@ -294,8 +318,15 @@ function OrderDetail({ me }: { me: Me | null }) {
     if (!safetyOpen) openPanels.current.delete('safety');
     if (focusedPanel) return;
     const prior = sheetBeforePanel.current;
-    sheetBeforePanel.current = null;
-    if (prior !== null) setSheetOpen(prior);
+    if (prior === null) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (!cancelled && openPanels.current.size === 0 && sheetBeforePanel.current === prior) {
+        setSheetOpen(prior);
+        sheetBeforePanel.current = null;
+      }
+    }, 0);
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [focusedPanel, chatActive, problemOpen, cancelOpen, safetyOpen]);
 
   // Android hardware Back closes focused panels before leaving the order screen.
@@ -735,6 +766,29 @@ function OrderDetail({ me }: { me: Me | null }) {
     {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
       disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
   </View>;
+  const pickupProposalContent = mine && proposal && pickupPin && <View style={{ gap: space[2] }}>
+    <Txt variant="title">{c.routeChangePickup}</Txt>
+    <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
+    {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
+    <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
+      onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
+    <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
+    <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
+  </View>;
+  const pickupProposalCard = pickupProposalContent && <Card>{pickupProposalContent}</Card>;
+  const pickupProposalInline = pickupProposalContent && <View style={{ gap: space[2], borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] }}>{pickupProposalContent}</View>;
+  const destinationCard = <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now}
+    draft={visibleDestinationDraft} onDraftChange={updateDestinationDraft} onChange={next => {
+      setData(next); if (isDriver) work.update(next);
+    }} />;
+  const destinationContext = order.destinationChange ? destinationCard : null;
+  // Chat occupies the sheet, but timed actions remain immediately above the composer so a proposal or grace expiry cannot
+  // pass unnoticed while the user is messaging.
+  const chatContext = chatPanel && (pickupProposalInline || destinationContext || waitingClock) ? <View style={{ gap: space[2], marginBottom: space[2] }}>
+    {pickupProposalInline}
+    {destinationContext}
+    {waitingClock}
+  </View> : null;
   // A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov).
   // Not on hold: the item is kept safe while support decides, so there is no stop to head for yet.
   const stopAhead = !!mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold;
@@ -762,17 +816,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   ].filter(Boolean);
   const body = <>
     {!dockAccept && !focusedPanel && accept}
-    {mine && !focusedPanel && proposal && pickupPin && <Card>
-      <View style={{ gap: space[2] }}>
-        <Txt variant="title">{c.routeChangePickup}</Txt>
-        <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
-        {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
-        <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
-          onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
-        <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
-        <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
-      </View>
-    </Card>}
+    {!focusedPanel && pickupProposalCard}
     {canFixPickup && !focusedPanel && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
       {!!proposal && <Txt variant="caption">{c.entry_pending}</Txt>}
       <Button title={c.fixPickup} icon="location-outline" variant="outline" size="sm" disabled={!!busy} loading={busy === 'pickup'}
@@ -954,12 +998,11 @@ function OrderDetail({ me }: { me: Me | null }) {
           setMessagesOnly({ id, on });
           if (accountId !== null) void saveMessagesOnly(accountId, on).catch(() => undefined);
         }}
-        onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
+        onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })}
+        context={chatContext} />}
 
     {!focusedPanel && <>
-    <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
-      setData(next); if (isDriver) work.update(next);
-    }} />
+    {destinationCard}
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
@@ -1400,27 +1443,50 @@ const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 // OrderDetail is keyed by account and order. Keep the queue alive when a driver change resets the
 // composer so a late response removes only its own entry, even after the new chat has queued a text.
 function useChatOutbox(userId?: number) {
-  const [store] = useState(() => userId ? outboxStore({ read: () => storage.get(outboxKey(userId)), write: value => storage.set(outboxKey(userId), value) }, Date.now) : null);
-  const [unsent, setUnsent] = useState<Unsent[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const outbox = useRef<Unsent[]>([]);
-  const keep = (list: Unsent[]) => { outbox.current = list; setUnsent(list); return store?.save(list) ?? Promise.resolve(false); };
+  const sessionRevision = apiSessionRevision();
+  const [store] = useState(() => {
+    if (userId == null) return null;
+    const credential = apiSessionCredential();
+    return accountOutboxStore(userId, {
+      read: () => storage.get(outboxKey(userId), true),
+      write: value => storage.set(outboxKey(userId), value, true),
+      exclusive: (run, lock) => storage.exclusive(run, lock),
+      canWrite: async () => credential !== null && credential === apiSessionCredential()
+        && sessionRevision === apiSessionRevision() && (await storage.get('token', true)) === credential,
+    }, Date.now, sessionRevision);
+  });
+  const [unsent, setUnsent] = useState<Unsent[]>(() => store?.list ?? []);
+  const [loaded, setLoaded] = useState(!store);
+  const keep = (list: Unsent[]) => store?.save(list) ?? Promise.resolve(false);
   useEffect(() => {
     let mounted = true;
-    void store?.load().then(list => {
-      if (mounted) { outbox.current = list; setUnsent(list); setLoaded(true); }
-    });
-    return () => { mounted = false; };
+    if (!store) return () => { mounted = false; };
+    const unsubscribe = store.subscribe(() => { if (mounted) setUnsent(store.list); });
+    let refreshTimer: ReturnType<typeof setInterval> | null = null;
+    const syncTimer = () => {
+      if (!mounted) return;
+      const shouldPoll = Platform.OS === 'web' || store.readFailed;
+      if (shouldPoll && refreshTimer === null) refreshTimer = setInterval(load, 5_000);
+      if (!shouldPoll && refreshTimer !== null) { clearInterval(refreshTimer); refreshTimer = null; }
+    };
+    const load = () => {
+      void store.load().then(() => {
+        if (!mounted) return;
+        setUnsent(store.list); setLoaded(true);
+      }).then(syncTimer);
+    };
+    load();
+    return () => { mounted = false; unsubscribe(); if (refreshTimer !== null) clearInterval(refreshTimer); };
   }, [store]);
-  return { outbox, unsent, keep, loaded };
+  return { store, unsent, keep, loaded };
 }
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
+function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context }: {
   queueState: ReturnType<typeof useChatOutbox>;
   assignment: string;
   orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
-  messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
+  messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void; context?: ReactNode;
 }) {
   const { colors, palette } = useTheme();
   const styles = useStyles();
@@ -1445,22 +1511,22 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   const [draft, setDraft] = useState('');
   const [sending, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const { outbox, unsent, keep, loaded } = queueState;
+  const { store, unsent, keep, loaded } = queueState;
   const busy = sending || !loaded;
   // A text the server lists as mine, newer than what was on screen when it was queued, landed although its reply was lost.
   const landed = data ? delivered(unsent, orderId, data, assignment).map(u => u.requestId).join() : '';
   useEffect(() => {
     if (!landed) return;
     const ids = landed.split(',');
-    void keep(outbox.current.filter(u => !ids.includes(u.requestId)));
+    void keep(store?.list.filter(u => !ids.includes(u.requestId)) ?? []);
   }, [landed]); // eslint-disable-line react-hooks/exhaustive-deps -- keep only writes the outbox; `landed` is the whole input
   async function send(body: string) {
     const text = body.trim();
     if (!text || busy) return;
     setBusy(true); setFailure('');
     const newest = data?.at(-1)?.id ?? (data ? 0 : null); // null: the history is not loaded, so delivery cannot be inferred
-    const outcome = await sendText({ list: outbox.current, orderId, assignment, body: text, afterId: newest,
-      latest: () => outbox.current, save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId, expectedAssignment: entry.assignment }) });
+    const outcome = await sendText({ list: store?.list ?? [], orderId, assignment, body: text, afterId: newest,
+      latest: () => store?.list ?? [], save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId, expectedAssignment: entry.assignment }) });
     if (outcome.state === 'sent') {
       setData(outcome.reply);
       if (body === draft) setDraft('');
@@ -1499,7 +1565,7 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
     {/* Unknown legacy recipients and previous assignments are discard-only. Never display their text in a new chat. */}
     {mineUnsent.map(u => u.assignment !== assignment
       ? <Button key={u.requestId} variant="ghost" size="sm" title={c.chatDiscardPrevious} disabled={busy}
-          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(outbox.current, u.requestId)); }, c.chatDiscard, c.cancel)} />
+          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(store?.list ?? [], u.requestId)); }, c.chatDiscard, c.cancel)} />
       : <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
       <Txt accessibilityLabel={`${c.you}: ${u.body}${comma(language)}${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1508,7 +1574,7 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
           <Txt variant="label" style={{ color: palette.forest }}>{c.chatResend}</Txt>
         </Press>}
         <Press accessibilityLabel={`${c.chatDiscard}: ${u.body}`} disabled={busy} style={styles.unsentAction}
-          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(outbox.current, u.requestId)); }, c.chatDiscard, c.cancel)}>
+          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(store?.list ?? [], u.requestId)); }, c.chatDiscard, c.cancel)}>
           <Txt variant="label" style={{ color: palette.secondary }}>{c.chatDiscard}</Txt>
         </Press>
       </Row>
@@ -1517,6 +1583,7 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
       <ErrorText>{c.chatPaused}</ErrorText>
       <Button title={c.retry} icon="refresh" variant="ghost" size="sm" onPress={reload} />
     </>}
+    {context}
     {canWrite && <>
       <Txt variant="micro" style={{ marginBottom: 4 }}>{c.chatQuickReplies}</Txt>
       <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
@@ -1681,7 +1748,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   unsent: { backgroundColor: colors.actionSoft, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
-  send: { width: 48, height: 48, borderRadius: 24, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
+  send: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
   quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.actionSoft },
 }));
 

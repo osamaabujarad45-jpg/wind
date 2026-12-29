@@ -13,7 +13,7 @@ import {
 import { storage } from './storage';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
-export { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
+export { ApiError, apiSessionCredential, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
 
 // Dev: the API runs next to Metro on port 4000 (npm run server). Production: EXPO_PUBLIC_API_URL.
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0];

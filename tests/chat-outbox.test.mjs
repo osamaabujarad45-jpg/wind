@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { delivered, MAX_UNSENT, outboxKey, outboxStore, queue, readOutbox, sendText, undeliverable, UNSENT_TTL_MS, without } from '../src/chat-outbox.ts';
+import { accountOutboxStore, clearAccountOutboxStore, delivered, dropAccountOutboxStore, MAX_UNSENT, outboxKey, outboxStore, queue, readOutbox, sendText, undeliverable, UNSENT_TTL_MS, without } from '../src/chat-outbox.ts';
 import { copy } from '../src/copy.ts';
 
 // Unsent chat texts survive a lost reply and a restart with the id they were first sent with, so a resend is replayed
@@ -25,6 +25,79 @@ let many = [];
 for (let i = 0; i < MAX_UNSENT; i++) many = queue(many, order, `m${i}`, i, null).list;
 assert.equal(queue(many, order, 'one more', 9, null), null);
 assert.equal(outboxKey(4), 'chatOutbox.4');
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const firstScreen = accountOutboxStore(9001, io, () => 2_000);
+  const secondScreen = accountOutboxStore(9001, io, () => 2_000);
+  assert.strictEqual(firstScreen, secondScreen, 'all mounted orders for an account share one outbox store');
+  await firstScreen.load();
+  const pending = queue([], 701, 'Gate code', 1_000, null).list;
+  await firstScreen.save(pending);
+  await secondScreen.save(queue(secondScreen.list, 702, 'Front door', 1_001, null).list);
+  assert.deepEqual(JSON.parse(saved).map(u => u.orderId), [701, 702], 'one order cannot overwrite another order pending in the same account');
+}
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const firstTab = outboxStore(io, () => 2_000);
+  const secondTab = outboxStore(io, () => 2_000);
+  await firstTab.load(); await secondTab.load();
+  const fromSecondTab = queue([], 708, 'Other tab', 1_500, null).list;
+  await secondTab.save(fromSecondTab);
+  assert.deepEqual((await firstTab.load()).map(entry => entry.body), ['Other tab'], 'a mounted tab refreshes entries saved by another tab');
+}
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const firstTab = outboxStore(io, () => 2_000);
+  const secondTab = outboxStore(io, () => 2_000);
+  await firstTab.load(); await secondTab.load();
+  const entry = queue([], 711, 'Discarded in another tab', 1_500, null).list;
+  await secondTab.save(entry);
+  await firstTab.load();
+  await secondTab.save([]);
+  assert.deepEqual(await firstTab.load(), [], 'a mounted tab drops an entry discarded by another tab');
+  assert.deepEqual(await outboxStore(io, () => 2_000).load(), [], 'a discarded entry is not resurrected for a fresh tab');
+}
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const firstTab = outboxStore(io, () => 2_000);
+  const secondTab = outboxStore(io, () => 2_000);
+  await firstTab.load(); await secondTab.load();
+  const old = queue([], 714, 'Stale tab text', 1_500, null).list;
+  await secondTab.save(old);
+  await firstTab.load();
+  await secondTab.save([]);
+  const fresh = queue(firstTab.list, 715, 'New text', 1_501, null).list;
+  await firstTab.save(fresh);
+  assert.deepEqual(JSON.parse(saved).map(entry => entry.body), ['New text'], 'a stale tab save cannot resurrect a cross-tab discard');
+}
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const firstTab = outboxStore(io, () => 2_000);
+  const secondTab = outboxStore(io, () => 2_000);
+  await firstTab.load(); await secondTab.load();
+  const first = queue([], 712, 'First concurrent save', 1_500, null).list;
+  const second = queue([], 713, 'Second concurrent save', 1_501, null).list;
+  await Promise.all([firstTab.save(first), secondTab.save(second)]);
+  assert.deepEqual(JSON.parse(saved).map(entry => entry.orderId).sort(), [712, 713], 'concurrent tab saves merge under the outbox lock');
+}
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const store = accountOutboxStore(9002, io, () => 2_000);
+  await store.load();
+  const entry = queue([], 703, 'Private gate', 1_000, null).list;
+  const pendingWrite = store.save(entry);
+  await clearAccountOutboxStore(9002);
+  await pendingWrite;
+  assert.equal(saved, null, 'a late write from a signed-out screen cannot resurrect private text');
+  const fresh = accountOutboxStore(9002, io, () => 2_000);
+  assert.deepEqual(await fresh.load(), [], 'the next session starts with a clean account outbox');
+}
 {
   const before = queue([], order, 'Gate', 1000, 40, '11:100').entry;
   const restored = readOutbox(JSON.parse(JSON.stringify([before])), 2000);
@@ -145,24 +218,237 @@ for (const refused of [true, false]) {
   await broken.load();
   assert.equal(await broken.save([a]), false, 'unread record: memory only');
   assert.deepEqual(writes, []);
-  const store = outboxStore({ read: async () => JSON.stringify([a]), write: async v => { await new Promise(r => setTimeout(r, v ? 5 : 0)); writes.push(v); } }, () => 2_000);
+   let durable = JSON.stringify([a]);
+   const store = outboxStore({ read: async () => durable, write: async v => { await new Promise(r => setTimeout(r, v ? 5 : 0)); durable = v; writes.push(v); } }, () => 2_000);
   assert.deepEqual((await store.load()).map(u => u.body), ['On my way']);
   const first = store.save([a, list[1]]), second = store.save([]);
   assert.deepEqual([await first, await second], [true, true]);
   assert.deepEqual(writes.map(w => w && JSON.parse(w).length), [2, null], 'the later write lands last');
   assert.deepEqual(without(list, a.requestId).map(u => u.body), ['Gate 2']); }
 
+// A broken read leaves the chat usable in memory, and a later successful read merges the disk and memory queues by request ID.
+{
+  let readable = false;
+  const disk = JSON.stringify([a]);
+  const memory = { ...a, body: 'Memory override' };
+  const memoryOnly = queue([], 704, 'Memory-only', 1_500, null).entry;
+  let durable = disk;
+  const store = outboxStore({ read: async () => { if (!readable) throw new Error('damaged'); return durable; }, write: async value => { durable = value; } }, () => 2_000);
+  await store.load();
+  assert.equal(store.ready, true, 'an unreadable record still completes the load for the chat UI');
+  assert.equal(await store.save([memory, memoryOnly]), false, 'memory queued while storage is unreadable is marked non-durable');
+  readable = true;
+  assert.deepEqual((await store.load()).map(u => u.body), ['Memory override', 'Memory-only'], 'a recovery read merges entries and live data wins for a duplicate request ID');
+  const afterRecovery = outboxStore({ read: async () => durable, write: async value => { durable = value; } }, () => 2_000);
+  assert.deepEqual((await afterRecovery.load()).map(u => u.body), ['Memory override', 'Memory-only'], 'a recovery merge is durable for the next session');
+}
+
+// A legacy record can exceed the current queue cap, but valid unexpired entries are never silently dropped on read.
+{
+  const legacy = Array.from({ length: MAX_UNSENT + 2 }, (_, i) => ({ ...a, requestId: `${String(i + 1).padStart(8, '0')}-0000-0000-0000-000000000000`, body: `legacy-${i}`, at: i }));
+  assert.equal(readOutbox(legacy, 2_000).length, MAX_UNSENT + 2, 'reading a legacy full outbox preserves every unexpired entry');
+}
+
+// A mounted account store reapplies the 24-hour expiry and queue() also filters a stale in-memory list before counting slots.
+{
+  let now = 1_000;
+  const old = { ...a, at: now };
+  let saved = JSON.stringify([old]);
+  const store = outboxStore({ read: async () => saved, write: async value => { saved = value; } }, () => now);
+  await store.load();
+  now += UNSENT_TTL_MS;
+  assert.deepEqual(await store.load(), [], 'expired entries disappear without remounting the process');
+  assert.equal(saved, null, 'refresh persists expiry cleanup instead of leaving private text on disk');
+  assert.equal(queue([old], 705, 'Fresh', now, null).list.length, 1, 'an expired slot does not make the outbox appear full');
+}
+
+// Sign-out fences an in-flight write before a replacement store is allowed to read or write the same account key.
+{
+  let saved = null;
+  let enterWrite;
+  let releaseWrite;
+  const entered = new Promise(resolve => { enterWrite = resolve; });
+  const release = new Promise(resolve => { releaseWrite = resolve; });
+  let reads = 0;
+  const io = {
+    read: async () => { reads++; return saved; },
+    write: async value => { if (value) { enterWrite(); await release; } saved = value; },
+  };
+  const oldStore = accountOutboxStore(9100, io, () => 2_000);
+  await oldStore.load();
+  const pending = oldStore.save(queue([], 706, 'Old private text', 1_000, null).list);
+  await entered;
+  const clearing = clearAccountOutboxStore(9100);
+  const fresh = accountOutboxStore(9100, io, () => 2_000);
+  const freshLoad = fresh.load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2, 'the replacement store cannot read while the old write and purge are fenced');
+  releaseWrite();
+  await Promise.all([pending, clearing, freshLoad]);
+  assert.deepEqual(fresh.list, [], 'the replacement store waits for the old purge and starts empty');
+  const replacement = queue([], 707, 'New session text', 1_001, null).list;
+  assert.equal(await fresh.save(replacement), true);
+  assert.deepEqual(JSON.parse(saved).map(u => u.body), ['New session text'], 'the old purge cannot erase a replacement write');
+}
+
+// A replacement store cannot start its read until the old store's in-flight read and purge both release.
+{
+  let saved = null;
+  let reads = 0;
+  let startRead;
+  let releaseRead;
+  const readStarted = new Promise(resolve => { startRead = resolve; });
+  const readRelease = new Promise(resolve => { releaseRead = resolve; });
+  const io = {
+    read: async () => { reads++; startRead(); await readRelease; return saved; },
+    write: async value => { saved = value; },
+  };
+  const oldStore = accountOutboxStore(9102, io, () => 2_000);
+  const oldLoad = oldStore.load();
+  await readStarted;
+  const clearing = clearAccountOutboxStore(9102);
+  const fresh = accountOutboxStore(9102, io, () => 2_000);
+  const freshLoad = fresh.load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1, 'a replacement store cannot read before the old in-flight read is released');
+  releaseRead();
+  await Promise.all([oldLoad, clearing, freshLoad]);
+  assert.equal(reads, 2, 'the replacement read starts only after the old purge releases');
+}
+
+// A cross-tab sign-out drops this tab's memory but leaves the durable key for the replacement session.
+{
+  let saved = null;
+  const io = { read: async () => saved, write: async value => { saved = value; } };
+  const oldStore = accountOutboxStore(9101, io, () => 2_000);
+  await oldStore.load();
+  const entry = queue([], 709, 'Keep for replacement tab', 1_000, null).list;
+  await oldStore.save(entry);
+  await dropAccountOutboxStore(9101);
+  const fresh = accountOutboxStore(9101, io, () => 2_000);
+  assert.deepEqual((await fresh.load()).map(item => item.body), ['Keep for replacement tab'], 'cross-tab sign-out leaves the saved account key intact');
+}
+{
+  let saved = JSON.stringify([queue([], 910, 'Before sign-out', 1_000, null).entry]);
+  let allowWrite = true;
+  let blockRead = false, releaseRead;
+  const readRelease = new Promise(resolve => { releaseRead = resolve; });
+  let readStartedResolve;
+  const started = new Promise(resolve => { readStartedResolve = resolve; });
+  const io = {
+    read: async () => { if (blockRead) { readStartedResolve(); await readRelease; } return saved; },
+    write: async value => { saved = value; },
+    canWrite: () => allowWrite,
+  };
+  const store = outboxStore(io, () => 2_000);
+  await store.load();
+  blockRead = true;
+  const pending = store.save(queue(store.list, 911, 'After sign-out', 1_001, null).list);
+  await started;
+  allowWrite = false;
+  releaseRead();
+  await pending;
+  assert.deepEqual(JSON.parse(saved).map(item => item.body), ['Before sign-out'], 'a revoked session cannot resurrect an outbox entry after its storage token changes');
+}
+// A retirement that wins while canWrite is awaiting must fence both load and persist writes.
+{
+  const initial = JSON.stringify([{ ...queue([], 915, 'Expired', 2_000 - UNSENT_TTL_MS, null).entry }]);
+  let saved = initial, enterCanWrite, release;
+  const entered = new Promise(resolve => { enterCanWrite = resolve; });
+  const canWrite = new Promise(resolve => { release = resolve; });
+  const io = { read: async () => saved, write: async value => { saved = value; }, canWrite: () => { enterCanWrite(); return canWrite; } };
+  const store = outboxStore(io, () => 2_000);
+  const loading = store.load();
+  await entered;
+  const clearing = store.clear(false);
+  release(true);
+  await Promise.all([loading, clearing]);
+  assert.equal(saved, initial, 'a load retired during canWrite cannot overwrite storage with its merged snapshot');
+}
+{
+  let saved = null, allow = true, enterCanWrite, release;
+  const entered = new Promise(resolve => { enterCanWrite = resolve; });
+  const canWrite = new Promise(resolve => { release = resolve; });
+  const io = {
+    read: async () => saved,
+    write: async value => { saved = value; },
+    canWrite: () => { if (allow) return true; enterCanWrite(); return canWrite; },
+  };
+  const store = outboxStore(io, () => 2_000);
+  await store.load();
+  allow = false;
+  const pending = store.save(queue([], 912, 'Retired before persist', 1_000, null).list);
+  await entered;
+  const clearing = store.clear(false);
+  release(true);
+  await Promise.all([pending, clearing]);
+  assert.equal(saved, null, 'a persist retired during canWrite cannot write private text');
+}
+// If a read cannot write, keep the known-on-disk set tied to the actual disk so a later retry persists memory-only text.
+{
+  let saved = JSON.stringify([queue([], 913, 'On disk', 1_000, null).entry]), allow = false;
+  const io = { read: async () => saved, write: async value => { saved = value; }, canWrite: () => allow };
+  const store = outboxStore(io, () => 2_000);
+  await store.load();
+  const memory = queue(store.list, 914, 'Memory only', 1_001, null).list;
+  await store.save(memory);
+  await store.load();
+  allow = true;
+  assert.equal(await store.save(store.list), true);
+  assert.deepEqual(JSON.parse(saved).map(item => item.body), ['On disk', 'Memory only'], 'a blocked load does not mark unwritten memory as on disk');
+}
+{
+  let saved = JSON.stringify([queue([], 710, 'Private stale text', 1_000, null).entry]);
+  await dropAccountOutboxStore(9103, async () => { saved = null; });
+  assert.equal(saved, null, 'a cross-tab sign-out purges a durable key when no local store is mounted');
+}
+{
+  let saved = JSON.stringify([queue([], 716, 'Keep durable text', 1_000, null).entry]);
+  await dropAccountOutboxStore(9104);
+  assert.notEqual(saved, null, 'an unmounted forced-expiry drop without a purge callback leaves durable text intact');
+}
+// Overlapping retirements chain onto the in-flight barrier and wait for it before running purgeStored.
+{
+  let saved = null, enterRead, releaseRead, purged = false;
+  const readStarted = new Promise(resolve => { enterRead = resolve; });
+  const readRelease = new Promise(resolve => { releaseRead = resolve; });
+  const io = {
+    read: async () => { enterRead(); await readRelease; return saved; },
+    write: async value => { saved = value; },
+  };
+  const first = accountOutboxStore(9105, io, () => 2_000);
+  const loading = first.load();
+  await readStarted;
+  const retire1 = clearAccountOutboxStore(9105, false);
+  const retire2 = dropAccountOutboxStore(9105, async () => { purged = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(purged, false, 'an overlapping drop waits behind the in-flight retirement barrier before running purgeStored');
+  releaseRead();
+  await Promise.all([loading, retire1, retire2]);
+  assert.equal(purged, true, 'purgeStored runs once the chained retirement finishes');
+}
+
 for (const language of ['ar', 'en']) for (const key of ['chatNotSent', 'chatResend', 'chatDiscard', 'chatDiscardConfirm', 'chatDiscardPrevious', 'chatOutboxFull'])
   assert.ok(copy[language][key]?.trim(), `${language} ${key}`);
 // The screen wires the module: one slot per account (cleared on chosen sign-out), confirmed discard, no grouped bubble.
 const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
-assert.match(screen, /sendText\(\{ list: outbox\.current/);
-assert.match(screen, /latest: \(\) => outbox\.current/, 'a text queued or discarded during a send is kept');
+assert.match(screen, /sendText\(\{ list: store\?\.list \?\? \[\]/);
+assert.match(screen, /latest: \(\) => store\?\.list \?\? \[\]/, 'a text queued or discarded during a send is kept');
 assert.ok(screen.includes('queueState={chatOutbox}') && !screen.includes('outbox.current = outcome.list'), 'remounting the composer cannot replace the queue with an old snapshot');
+assert.match(screen, /<Chat key=\{\`\$\{me\.user\.id\}:\$\{order\.id\}:\$\{chatAssignment\}\`\}[\s\S]*?context=\{chatContext\}/, 'the order screen wires timed context into Chat');
+assert.match(screen, /refreshTimer = setInterval\(load, 5_000\)/, 'a mounted web chat, or a failed native read, refreshes and retries its outbox read');
+assert.match(screen, /const syncTimer = \(\) => \{\s*if \(!mounted\) return;/, 'an outbox retry timer cannot be created after the screen unmounts');
+assert.match(screen, /write: value => storage\.set\(outboxKey\(userId\), value, true\)/, 'outbox writes fail closed when web storage rejects a write');
+assert.ok(screen.indexOf('{context}') > screen.indexOf('{error && data &&') && screen.indexOf('{context}') < screen.indexOf('{canWrite && <>'), 'timed actions stay beside the composer');
 assert.ok(screen.includes('<Chat key={`${me.user.id}:${order.id}:${chatAssignment}`}'), 'another account, order or assignment starts its own chat');
 assert.ok(screen.includes('expectedAssignment: entry.assignment') && screen.includes('u.assignment !== assignment'), 'retry and display stay scoped to the original assignment');
 assert.match(screen, /openChatKey !== null && openChatKey !== chatKey\) setOpenChatKey\(null\)/, 'a released assignment cannot reopen a stale chat');
 assert.match(screen, /confirm\(c\.chatDiscardConfirm/);
 assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard stay reachable by screen readers');
-assert.match(readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8'), /if \(revoke && endedUser\) await storage\.set\(outboxKey\(endedUser\)/);
+const sessionSource = readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8');
+assert.match(sessionSource, /if \(revoke && endedUser\) await storage\.exclusive\(async \(\) => \{[\s\S]*?if \(await storage\.get\('token', true\) === null\) await storage\.set\(outboxKey\(endedUser\), null, true\)/, 'chosen sign-out purges the durable outbox only while no replacement token exists');
+assert.match(sessionSource, /if \(revoke\) await clearAccountOutboxStore\(endedUser, false\)/, 'chosen sign-out retires the mounted outbox before the guarded key purge');
+assert.match(screen, /const credential = apiSessionCredential\(\);[\s\S]*?credential !== null && credential === apiSessionCredential\(\)[\s\S]*?sessionRevision === apiSessionRevision\(\)/, 'outbox writes are fenced to the original non-null session credential and revision');
+assert.match(sessionSource, /if \(endedUser\) void dropAccountOutboxStore\(endedUser\)\.catch\(\(\) => \{\}\)/, 'a generic token event only retires this tab memory');
+assert.doesNotMatch(sessionSource, /if \(endedUser\) void dropAccountOutboxStore\(endedUser,[\s\S]*outboxKey\(endedUser\)/, 'forced expiry and replacement sessions never purge the shared durable key');
 console.log('PASS: unsent chat texts survive a restart, resend with their first id, and are never dropped silently');

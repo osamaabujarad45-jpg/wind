@@ -372,7 +372,7 @@ function createSessionHarness({
     './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
-    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './chat-outbox': { outboxKey: id => `outbox.${id}`, clearAccountOutboxStore: noop, dropAccountOutboxStore: noop },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './home-places-cache': { clearHomePlacesCache: noop },
     './personal-services': { clearHomeDestination() {} },

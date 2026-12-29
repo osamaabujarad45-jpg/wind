@@ -97,6 +97,8 @@ export const en: Copy = {
   destinationRequest: 'Request destination change',
   destinationWaiting: 'Waiting for the driver to agree; the current destination and fare still apply.',
   destinationDriverRequest: 'The customer requested a new destination. Do you agree?',
+  pickupWaiting: 'Waiting for the driver to agree to the pickup change.',
+  pickupDriverRequest: 'The customer requested a different pickup point. Do you agree?',
   destinationCash: 'If any cash has already changed hands, settle the difference directly.',
   destinationGross: 'Fare: {old} → {next}',
   destinationEarnings: 'Your new earnings after commission: {amount}',
