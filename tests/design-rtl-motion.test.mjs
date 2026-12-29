@@ -430,6 +430,8 @@ assert.ok(
   kitSource.includes('accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(\', \')}'),
   'OptionRow accepts an optional accessibilityLabel override without breaking existing callers',
 );
+// A choice's caption is what tells it apart ("Fits a bag, or a box up to 10 kg"): on a 360 px phone one line cut the number off.
+assert.ok(kitSource.includes('{!!subtitle && <Txt variant="caption">{subtitle}</Txt>}\n      {large && amount}'), 'OptionRow never cuts its caption');
 assert.ok(
   adminAssignSource.includes('<OptionRow') &&
   adminAssignSource.includes('<SkeletonList rows={3} />') &&
