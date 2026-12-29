@@ -8,6 +8,7 @@ import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo
 import { api, API_URL, ApiError, apiSessionCredential, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
 import { accountOutboxStore, delivered, outboxKey, sendText, without, type Unsent } from '../../chat-outbox';
+import { lastTheirs, newFromThem, readUpTo } from '../../chat-unread';
 import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
@@ -20,6 +21,7 @@ import { shareableCode, shareMessage, sendToRecipient } from '../../share-messag
 import { cachedPostcode, PostcodeLine } from '../../postcode-line';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
+import { OrderEnded } from '../../order-ended';
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
 import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
@@ -39,6 +41,7 @@ import { useDriverRecovery } from '../../use-driver-recovery';
 import { useSecondTick } from '../../use-second-tick';
 import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
+import { offerFitsPeek, openForDecision } from '../../map-sheet-geometry';
 import { maneuverDistance, maneuverIcon, maneuverText, nextManeuver } from '../../nav-steps';
 import RouteMap from '../../route-map';
 import { mapHostActive } from '../../map-host-state';
@@ -50,7 +53,7 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy, useViewportHeight,
+  Appear, Badge, BoundedFooter, Button, Card, Check, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy, useViewportHeight,
 } from '../../ui';
 import { DoneArt } from '../../art-scene';
 import { face, layers, motion, radius, sheet, space } from '../../theme';
@@ -193,6 +196,9 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
   const [callAttempts, setCallAttempts] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
+  const [unread, setUnread] = useState<{ chat: string; count: number } | null>(null); // the other side's messages this person has not opened
+  const handleUnread = useCallback((next: { chat: string; count: number }) =>
+    setUnread(prev => prev?.chat === next.chat && prev.count === next.count ? prev : next), []);
   const [extraWait, setExtraWait] = useState<{ id: string; until: number } | null>(null);
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const messagesTouched = useRef<string | null>(null); // a toggle wins over a slower stored read
@@ -218,8 +224,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
-  const sheetBeforePanel = useRef<boolean | null>(null);
-  const openPanels = useRef<Set<'safety' | 'problem' | 'cancel' | 'chat'>>(new Set()); // focused panels on screen; only the last close restores the sheet
+  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | null>(null); // the last decision that could open the sheet by itself
+  const [sheetBeforePanel, setSheetBeforePanel] = useState<{ open: boolean | null } | null>(null);
   const focused = useIsFocused();
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
@@ -295,6 +301,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const chatAssignment = `${order?.driverId}:${order?.assignedAt ?? ''}`;
   const chatKey = canChat ? chatAssignment : 'history';
   const chatActive = canChat && openChatKey === chatKey;
+  const readKey = `${accountId}:${apiSessionRevision()}:${id}:${chatAssignment}`; // two accounts or sessions can share this phone
+  const newMessages = canChat && !chatActive && unread?.chat === readKey ? unread.count : 0;
   const chatPanel = chatActive && !cancelOpen && !problemOpen && !safetyOpen;
   // It opens at the newest message and stays there, until the reader scrolls up to older ones.
   const chatFollow = useRef({ on: true, since: 0 });
@@ -303,51 +311,38 @@ function OrderDetail({ me }: { me: Me | null }) {
   const focusedPanel = cancelOpen || problemOpen || safetyOpen || chatPanel;
   // Clear stale panel state during render once an order-state or grace-window change makes it ineligible,
   // so a later expiry (e.g. extended ride grace ending) cannot silently re-enter focusedPanel while closed.
+  // Restore the saved sheet detent in the same render pass so reassignment never flashes an open sheet or races a tap.
+  const restoringSheet = !!order && !!me && !focusedPanel && sheetBeforePanel !== null;
   if (order && me) {
     if (problemSheet?.id === id && !problemOpen) setProblemSheet(null);
     if (cancelSheet.id === id && cancelSheet.open && !cancelOpen) setCancelSheet({ id, open: false });
     if (safety?.id === id && safety.open && !safetyOpen) setSafety({ id, open: false });
     if (openChatKey !== null && openChatKey !== chatKey) setOpenChatKey(null);
+    if (restoringSheet) {
+      setSheetOpen(sheetBeforePanel.open);
+      setSheetBeforePanel(null);
+    }
   }
-  // A focused panel closed by an order-state change (not through its exit handler) still releases the saved sheet state.
-  useEffect(() => {
-    // A release or a grace extension can also dismiss a panel underneath Safety.
-    if (!chatActive) openPanels.current.delete('chat');
-    if (!problemOpen) openPanels.current.delete('problem');
-    if (!cancelOpen) openPanels.current.delete('cancel');
-    if (!safetyOpen) openPanels.current.delete('safety');
-    if (focusedPanel) return;
-    const prior = sheetBeforePanel.current;
-    if (prior === null) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      if (!cancelled && openPanels.current.size === 0 && sheetBeforePanel.current === prior) {
-        setSheetOpen(prior);
-        sheetBeforePanel.current = null;
-      }
-    }, 0);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [focusedPanel, chatActive, problemOpen, cancelOpen, safetyOpen]);
 
   // Android hardware Back closes focused panels before leaving the order screen.
   useEffect(() => {
     if (!focusedPanel || !focused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
-      else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
-      else if (cancelOpen) { setCancelSheet({ id, open: false }); openPanels.current.delete('cancel'); }
-      else if (chatPanel) { setOpenChatKey(null); openPanels.current.delete('chat'); }
+      let othersOpen = false;
+      if (safetyOpen) { setSafety({ id, open: false }); othersOpen = problemOpen || cancelOpen || chatActive; }
+      else if (problemOpen) { setProblemSheet(null); othersOpen = cancelOpen || chatActive; }
+      else if (cancelOpen) { setCancelSheet({ id, open: false }); othersOpen = chatActive; }
+      else if (chatPanel) { setOpenChatKey(null); }
       else return false;
-      if (openPanels.current.size === 0 && sheetBeforePanel.current !== null) {
-        const prior = sheetBeforePanel.current;
-        sheetBeforePanel.current = null;
-        setSheetOpen(prior);
+      if (!othersOpen && sheetBeforePanel !== null) {
+        setSheetOpen(sheetBeforePanel.open);
+        setSheetBeforePanel(null);
       }
       sheetScroll.current?.scrollTo({ y: 0, animated: false });
       return true;
     });
     return () => sub.remove();
-  }, [focused, focusedPanel, safetyOpen, problemOpen, cancelOpen, chatPanel, id]);
+  }, [focused, focusedPanel, safetyOpen, problemOpen, cancelOpen, chatActive, chatPanel, sheetBeforePanel, id]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) {
@@ -569,21 +564,38 @@ function OrderDetail({ me }: { me: Me | null }) {
   const atDoor = driving && (doorSeen === doorKey || !!order.dropoffPoint && !!order.driverLocation && !location?.stale
     && crowKm(order.dropoffPoint, order.driverLocation) * 1000 <= RIDE_ARRIVAL_RADIUS_METERS);
   if (atDoor && doorSeen !== doorKey) setDoorSeen(doorKey);
+  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
+  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
+    ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
+    : null;
+  // Something the customer must act on opens the sheet by itself when the closed one would cut it: an offer whose Accept would sit
+  // under Cancel (or a reassigned higher-offer card), or the code and the captain at the parcel's door. A sheet closed before it
+  // arrived opens once; closed after, it stays.
+  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup' : null;
+  const decided = openForDecision(decisionSeen, customerDecision, sheetOpen, focusedPanel || restoringSheet);
+  if (decided) {
+    setDecisionSeen(customerDecision);
+    if (decided.open) setSheetOpen(null);
+  }
   // The sheet's effective shown state, including the defaults that pin it open before the viewer ever moves it: a
-  // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step once the captain is there. Panel open/close
-  // saves and restores this value, so Keep returns to the sheet exactly as it stood (15 Dec review).
+  // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step once the captain is there,
+  // or a customer decision that peek would cut. Panel open/close saves and restores sheetOpen so Keep returns to the sheet
+  // as it stood without pinning it open after the decision ends.
   const sheetShown = sheetOpen ?? (isDriver && order.status === 'searching' && shortUpright
-    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || (doorStep || digitalDoor || showRideTripCode) && (!driving || atDoor));
+    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || (doorStep || digitalDoor || showRideTripCode) && (!driving || atDoor)
+    || !!customerDecision);
   const doorLater = driving && !atDoor && !sheetShown && code === '' && advanceShown; // the road first: one button, which opens the door steps
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
+  const panelActive = (key: 'safety' | 'problem' | 'cancel' | 'chat') =>
+    key === 'safety' ? safetyOpen : key === 'problem' ? problemOpen : key === 'cancel' ? cancelOpen : chatActive;
   const openPanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', openFn: () => void) => {
-    // A repeated tap on the same panel is a no-op, so the saved sheet state and the open set stay exact.
-    if (openPanels.current.has(key)) return;
-    // Save the sheet state as it is actually shown, including the docked defaults a short window falls back to when the
-    // viewer never moved the sheet: Keep on a fresh short-window order must return to that open sheet, not the map peek.
-    if (openPanels.current.size === 0) sheetBeforePanel.current = sheetShown;
-    openPanels.current.add(key);
+    // A repeated tap on the same panel is a no-op, so the saved sheet state stays exact.
+    if (panelActive(key)) return;
+    // Save sheetOpen itself (including null when following a default like an auto-opened decision or short-window job):
+    // Keep restores the same detent, and accepting an offer afterwards lets null collapse back to the live map.
+    if (!focusedPanel && sheetBeforePanel === null) setSheetBeforePanel({ open: sheetOpen });
     openFn();
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
@@ -591,19 +603,21 @@ function OrderDetail({ me }: { me: Me | null }) {
   const closePanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', closeFn: () => void) => {
     closeFn();
     // An inner panel closing must not consume the state the outer panel still needs; only the last close restores it.
-    openPanels.current.delete(key);
-    if (openPanels.current.size > 0) return;
-    const prior = sheetBeforePanel.current;
-    sheetBeforePanel.current = null;
-    if (prior !== null) setSheetOpen(prior);
+    const othersOpen = (key !== 'safety' && safetyOpen) || (key !== 'problem' && problemOpen)
+      || (key !== 'cancel' && cancelOpen) || (key !== 'chat' && chatActive);
+    if (othersOpen) return;
+    if (sheetBeforePanel !== null) {
+      setSheetOpen(sheetBeforePanel.open);
+      setSheetBeforePanel(null);
+    }
     // Reset while the restored body is mounted so the next panel opens at its top, not at a stale scroll offset.
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
   const handleSheetOpenChange = (next: boolean) => {
     setSheetOpen(next);
     if (!next) {
-      sheetBeforePanel.current = null;
-      openPanels.current.clear();
+      setDecisionSeen(customerDecision);
+      setSheetBeforePanel(null);
       setCancelSheet({ id, open: false });
       setProblemSheet(null);
       setSafety({ id, open: false });
@@ -711,16 +725,11 @@ function OrderDetail({ me }: { me: Me | null }) {
     : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
     : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
       : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned'];
-  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
-  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
   const tightSearch = compactSearch && viewportHeight < 440;
   // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
   const unanswered = finding && (order.dispatch ? order.dispatch.state === 'exhausted' : searchUnanswered(order, now));
   const waitLabel = isCustomer && searchMinutes >= 1 && !unanswered && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
-  const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
-    ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
-    : null;
   const acceptCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
     act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price, expectedRevision: offer.revision });
   const declineCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
@@ -846,7 +855,7 @@ function OrderDetail({ me }: { me: Me | null }) {
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
         onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
-        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
+        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.canGoBack() ? router.back() : router.replace('/')); }, c.release, c.no)}
         onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
     {!safetyOpen && rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
@@ -859,7 +868,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {cancelOpen && !safetyOpen &&
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
-        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
+        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { setSheetBeforePanel(null); setCancelSheet({ id, open: false }); }); }} />}
     {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
@@ -952,12 +961,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
           stale={!!location?.stale} height={220} />
       </View></Appear>}
-    {order.status === 'cancelled' && order.exceptionReason && <Card tone="warn" style={{ paddingVertical: 12 }}>
-      {/* only a failed pickup cancels with a reason; the status card is gone once cancelled */}
-      <Row gap={8}><Ionicons name="alert-circle-outline" size={18} color={palette.warn} />
-        <Txt variant="title" style={{ flex: 1, color: palette.warn }}>{reasonLine(c.pickupFailed, `pickup_${order.exceptionReason}`)}</Txt></Row>
-      {order.exceptionDetail && <Txt style={{ marginTop: 4 }}>{c[`refusal_${order.exceptionDetail}`]}</Txt>}
-    </Card>}
+    {cancelled && <OrderEnded order={order} mine={!!isCustomer} />}
     {live && showEta && eta && !etaLeads && !stopAhead && <View style={{ marginBottom: space[3] }}><EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} /></View>}
     {tripFacts.length > 0 && <Plate>{tripFacts}</Plate>}
 
@@ -990,7 +994,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     <Plate style={focusedPanel && !chatPanel && styles.away}>
     {(isAdmin || ((isCustomer || mine) && contactVisible && !pushed.driverChanged)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}:${chatAssignment}`} orderId={order.id} assignment={chatAssignment} queueState={chatOutbox} canWrite={canChat} live={activeStatuses.includes(order.status)}
-        open={openChatKey === chatKey} onHeight={chatEnd}
+        open={openChatKey === chatKey} onHeight={chatEnd} newMessages={newMessages} readKey={readKey} onUnread={handleUnread}
         onOpenChange={open => { if (!canChat) setOpenChatKey(open ? chatKey : null); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
@@ -1253,8 +1257,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       </ControlStrip>}
     </SafeAreaView>
     <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd} onBodyScroll={chatScrolled}
-      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
-      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
+      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch} openHeaderScrolls
+      notices={<>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
@@ -1265,6 +1269,8 @@ function OrderDetail({ me }: { me: Me | null }) {
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
+      </>}
+      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!focusedPanel && !!booked && <Row gap={8} style={{ marginBottom: 4 }}>
       <Ionicons name="calendar-outline" size={18} color={palette.forest} />
@@ -1297,7 +1303,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
-            onMessage={openChat} onCall={!hearingMode && order.contact ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} callName={order.customerName ?? ''} />
+            onMessage={openChat} newMessages={newMessages} onCall={!hearingMode && order.contact ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} callName={order.customerName ?? ''} />
           {!goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
         </View> : <>
           <SignPanel style={styles.liveHead}>
@@ -1309,10 +1315,10 @@ function OrderDetail({ me }: { me: Me | null }) {
           </SignPanel>
           {holdLines}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
-            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
+            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
           {isCustomer && order.driverName && !showParcelPickupCard && <CaptainCard name={order.driverName} rating={order.driverRating}
-            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat}
+            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
           {waitingClock}
           {codeSoon && <View>{codes}</View>}
@@ -1482,7 +1488,8 @@ function useChatOutbox(userId?: number) {
 }
 
 // In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context }: {
+function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context, newMessages = 0, readKey, onUnread }: {
+  newMessages?: number; readKey: string; onUnread?: (unread: { chat: string; count: number }) => void;
   queueState: ReturnType<typeof useChatOutbox>;
   assignment: string;
   orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
@@ -1508,6 +1515,12 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
     if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
+  // Told in words and a number on the row and the message button: until now only a screen reader heard a new message while the chat was closed.
+  useEffect(() => {
+    if (!data || !onUnread) return;
+    if (open) readUpTo(readKey, lastTheirs(data));
+    onUnread({ chat: readKey, count: open ? 0 : newFromThem(readKey, data) });
+  }, [readKey, data, open, onUnread]);
   const [draft, setDraft] = useState('');
   const [sending, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -1543,15 +1556,9 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   const recent = (data ?? []).slice(-20);
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
+  return <OrderSection label={c.messages} value={newMessages ? fill(c.chatNew, { n: newMessages }) : undefined} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
     <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
-    {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-      <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
-      <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
-        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.forest }]}>
-        <Txt variant="label" style={{ color: messagesOnly ? palette.onFill : palette.forest }}>{c.chatMessagesOnly}</Txt>
-      </Press>
-    </Row>}
+    {canWrite && onToggleMessagesOnly && <View style={{ marginBottom: space[2] }}><Check checked={!!messagesOnly} onChange={() => onToggleMessagesOnly()} label={c.chatMessagesOnlySub} /></View>}
     {error && !data ? <Loading failed onRetry={reload} error={error} /> : recent.length === 0
       ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
       : <View style={{ gap: 6, marginBottom: 8 }}>
@@ -1604,8 +1611,8 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   </OrderSection>;
 }
 
-function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
-  label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
+function OrderSection({ label, value, icon, children, open, onOpenChange, onHeight }: {
+  label: string; value?: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
   open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
 }) {
   const styles = useStyles();
@@ -1617,7 +1624,7 @@ function OrderSection({ label, icon, children, open, onOpenChange, onHeight }: {
     else setLocalOpen(next);
   };
   return <PlateRow onLayout={onHeight}>
-    <ListRow label={label} icon={icon} expanded={expanded} onPress={toggle} />
+    <ListRow label={label} value={value} icon={icon} expanded={expanded} onPress={toggle} />
     {expanded && <View style={styles.sectionBody}>{children}</View>}
   </PlateRow>;
 }

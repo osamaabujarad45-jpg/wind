@@ -53,7 +53,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Searching · Finding a driver — `src/app/order/[id].tsx`
 - **Job:** wait, or pick a captain's offer. **Hero:** the state line and, when there are offers, "2 captains offered a price". **Primary:** none until an offer exists; each offer has Accept (first is primary, others secondary).
-- **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34."
+- **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34." Offers stay at peek only when the first Accept fits above the footer; otherwise (including reassigned higher-offer cards) the sheet opens once and scrolls as one so Accept is never cut by Cancel.
 - In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable. Under 440 dp of visible height, the heading is `caption` in semibold ink beside a bare 16 dp hourglass (no rings) and Cancel is the 48 dp `sm` button, so state, wait and Cancel fit at 200% text.
 - **States:** no offers → "Asking drivers near you" `h1` + `JourneyRail` step 0 · offers expire → row disappears with a toast · search window passed → P-TripExceptions (No driver).
 - **Inventory:** the centred car tile in rings in the sheet → rings on the map at the pickup · "Help with this order" outline button → Help chip in the top bar.
@@ -65,6 +65,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-AtPickup · Driver at pickup
 - **Hero:** "Ahmad is at the green gate" (`h1`). `Countdown` "Free waiting · 2:19 left" with the shipped outcome `rideGrace` ("No waiting fee applies"); at zero the captain may end the ride as a no-show, with no fare (`rideNoShowConfirm`). There is no waiting fee (SRS RIDE-06: a 5-minute grace only; A11Y-08). Footer secondary "I'm coming" (sends the quick message).
+- **Parcel sender at pickup:** when the captain arrives at the sender's door (`SenderPickupCodeCard`), the sheet opens once and scrolls as one so the pickup code, cash instruction, waiting timer, Message and Call are all visible without an inner scroll; closing it afterwards keeps it closed.
 
 ### P-OnTheWay · On the way
 - **Hero:** minutes to destination; "Arrives 15:52" at the end of the badge row. Trip code with "Pay ₪ 34 cash, then give it" (required: who acts and what next). `PersonRow`. Footer: Share trip, Change destination (SPEC-change-destination). End corner: Safety (SPEC-safety-sos opens the SOS sheet).

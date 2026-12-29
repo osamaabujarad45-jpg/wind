@@ -85,11 +85,12 @@ export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onS
 }
 
 /** O-PickupCode: sender parcel pickup handoff card with warm clay pickup code (when present), Safety Sky custody note, waiting timer, and Message / Call. */
-export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, onCall }: {
-  order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; onCall?: () => void;
+export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, newMessages = 0, onCall }: {
+  order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; newMessages?: number; onCall?: () => void;
 }) {
   const styles = useStyles();
-  const { c, money, language } = useCopy();
+  const { c, money, language, rtl } = useCopy();
+  const dir = rtl ? '\u200f' : '\u200e';
   const captainName = order.driverName ?? c.driver;
   const captain = isolate(captainName);
   const hasPickupCode = !!order.pickupCode;
@@ -105,24 +106,24 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
   return <View style={styles.stack} testID="sender-pickup-code-card">
     {hasPickupCode ? <>
       <View style={styles.heading}>
-        <Txt variant="h1" header>{fill(c.pickupCodeGiveTitle, { captain })}</Txt>
+        <Txt variant="h1" header>{`${dir}${fill(c.pickupCodeGiveTitle, { captain })}`}</Txt>
         <Txt variant="body">{c.pickupCodeGiveDesc}</Txt>
       </View>
       <CodeCells code={order.pickupCode!} label={c.pickupCodeLabel} size="lg" tone="clay" />
       {digital && <Txt variant="label">{digital}</Txt>}
       <SafetyRow icon="shield-checkmark-outline">
         {order.recipientName
-          ? fill(c.pickupCodeNotRecipientNamed, { recipient: isolate(order.recipientName) })
+          ? `${dir}${fill(c.pickupCodeNotRecipientNamed, { recipient: isolate(order.recipientName) })}`
           : c.pickupCodeNotRecipient}
       </SafetyRow>
     </> : <>
       <View style={styles.heading}>
-        <Txt variant="h1" header>{fill(c.pickupAtDoorTitle, { captain })}</Txt>
+        <Txt variant="h1" header>{`${dir}${fill(c.pickupAtDoorTitle, { captain })}`}</Txt>
         <Txt variant="body">{digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}</Txt>
       </View>
       <SafetyRow icon="shield-checkmark-outline">
         {order.recipientName
-          ? fill(c.pickupDeliveryCodeNamed, { recipient: isolate(order.recipientName) })
+          ? `${dir}${fill(c.pickupDeliveryCodeNamed, { recipient: isolate(order.recipientName) })}`
           : c.pickupDeliveryCodeOnly}
       </SafetyRow>
     </>}
@@ -138,7 +139,7 @@ export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, 
       </View>
     </Row>}
     {(onMessage || onCall) && <Row gap={8} style={styles.actions}>
-      {onMessage && <View style={styles.actionBtn}><Button title={c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
+      {onMessage && <View style={styles.actionBtn}><Button title={newMessages ? `${c.pickupMessage} (${fill(c.chatNew, { n: newMessages })})` : c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
       {onCall && <View style={styles.actionBtn}><Button title={c.call} variant="outline" onPress={onCall} /></View>}
     </Row>}
   </View>;
@@ -166,6 +167,6 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   waitRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 10, justifyContent: 'space-between' },
   grow: { flex: 1, minWidth: 0 },
   tabular: { fontVariant: ['tabular-nums'] },
-  actions: { flexWrap: 'wrap', paddingTop: 2 },
+  actions: { flexWrap: 'wrap', paddingTop: 2, alignItems: 'stretch' },
   actionBtn: { flex: 1, minWidth: 132 },
 }));

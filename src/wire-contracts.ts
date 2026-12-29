@@ -53,6 +53,7 @@ export function readOrder(value: unknown): Order {
   requireContract(object(value)); const o = value as RecordValue;
   requireContract(validParcelPriority(o.service, o.priority));
   requireContract(o.paymentMethod === undefined || isPaymentRailId(o.paymentMethod)); // absent (older server) reads as cash
+  requireContract(o.cancelledBy === undefined || ['customer', 'support', 'no_show', 'expired'].includes(o.cancelledBy));
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));

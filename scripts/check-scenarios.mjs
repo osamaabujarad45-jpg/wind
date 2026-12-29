@@ -1125,9 +1125,14 @@ async function fullScenario() {
   // column height does not predict the new gap. Enlarged text on a short portrait
   // viewport leaves about 72px, enough for Retry only after scrolling past the stops.
   await short.setViewportSize({ width: 320, height: 360 });
+  await until(between, state => placed(state) && state.height < first.height - 100,
+    `The fallback column did not resize for 320x360 from ${first.height}px`);
   await doubleText(short);
-  await until(between, state => placed(state) && Math.abs(state.height - 72) <= 4,
-    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`);
+  let lastBetween = null;
+  await until(async () => (lastBetween = await between()), state => placed(state) && Math.abs(state.height - 72) <= 4,
+    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`).catch(err => {
+      throw new Error(`${err.message} (last: ${JSON.stringify(lastBetween)})`);
+    });
   const title = short.getByText(c.findingTitle, { exact: true });
   const cancel = button(short, c.cancelOrder);
   const grip = await button(short, c.sheetExpand).boundingBox();

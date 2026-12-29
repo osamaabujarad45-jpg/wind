@@ -909,6 +909,19 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
   return offers;
 }
 
+/** Who ended a cancelled order: "The order was cancelled. Open Wind for details" has to find them there. A failed pickup says so by
+ * its exceptionReason. Partner cancels and older cancels without an event stay unnamed rather than guessing from order age. */
+async function cancelledBy(r: Row): Promise<Order['cancelledBy']> {
+  if (r.exception_reason != null) return undefined;
+  const event = await one(`SELECT action FROM security_events WHERE order_id = ?
+    AND action IN ('ORDER_CANCELLED_BY_CUSTOMER', 'ORDER_CANCELLED_BY_ADMIN', 'RIDE_NO_SHOW', 'ORDER_EXPIRED') ORDER BY id DESC LIMIT 1`, r.id);
+  if (!event) return undefined;
+  return event.action === 'RIDE_NO_SHOW' ? 'no_show'
+    : event.action === 'ORDER_CANCELLED_BY_ADMIN' ? 'support'
+    : event.action === 'ORDER_EXPIRED' ? 'expired'
+    : 'customer';
+}
+
 async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
@@ -932,6 +945,10 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
   if ((personal || captain) && r.driver_id != null && r.status === 'completed')
     order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
+  if (r.status === 'cancelled' && r.service !== 'shop' && (viewer.role === 'admin' || personal || captain)) {
+    const by = await cancelledBy(r);
+    if (by) order.cancelledBy = by;
+  }
   return order;
 }
 
@@ -3120,6 +3137,9 @@ export async function expireStaleDemand(now = Date.now()) {
     for (const o of stale) {
       // CAS: only still searching, unassigned and stale (not rescheduled or released since) at the moment of the update.
       if (!(await run(`UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND ${staleWhere}`, now, o.id)).changes) continue;
+      if (o.customer_id != null) {
+        await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_EXPIRED', '{}', ?)`, o.customer_id, o.id, now);
+      }
       await dispatch.cancelForOrder(o.id, now);
       expired++;
       await queuePush([o.customer_id as number], 'cancelled', o.id as number); // the sender learns why their order left the board
@@ -4017,7 +4037,7 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
     const changed = await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
     if (changed) {
       if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
-      else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
+      else (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify(typeof cancelReason === 'string' ? { reason: cancelReason } : {}), Date.now()));
     }
     const cancelled = (await getOrder(order.id, user));
     if (changed) {

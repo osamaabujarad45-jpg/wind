@@ -674,7 +674,7 @@ for (const { language, theme } of variants) {
       await audit.check(page, screen, language, theme);
       if (screen.id === 'merchant-account') {
         await page.reload();
-        await audit.activate(page, page.getByRole('button', { name: `${words.profiles},` }));
+        await audit.activate(page, page.getByRole('button', { name: new RegExp(`^${words.profiles}[,،]`) }));
         await audit.activate(page, page.getByRole('button', { name: new RegExp(`^${words.profilePersonal}: `) }));
         await page.locator('[aria-live=polite]').filter({ hasText: words.profilePersonal }).first().waitFor({ timeout: 5000 });
         const confirm = page.getByRole('button', { name: words.profileSwitch, exact: true });
@@ -1297,7 +1297,7 @@ for (const { language, theme } of variants) {
       });
     },
     run: async page => {
-      if (audit) await audit.activate(page, page.getByRole('button', { name: `${t.profiles},` }));
+      if (audit) await audit.activate(page, page.getByRole('button', { name: new RegExp(`^${t.profiles}[,،]`) }));
       await page.getByRole('button', { name: new RegExp(`^${t.profilePersonal}: .+[,،] ${t.profileInUse}$`) }).waitFor();
       const captain = page.getByRole('button', { name: `${t.profileCaptain}: ${t.profileState_under_review}`, exact: true });
       assert.equal(await captain.getAttribute('aria-expanded'), 'false');

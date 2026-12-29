@@ -198,3 +198,13 @@ export function liveStripForm(room: number | null, fontScale: number, padding: n
   if (room >= height(title.line + caption.line, space[1], sizes.rowTall)) return 'short';
   return room >= height(title.line, 0, sizes.touchMin) ? 'line' : 'none';
 }
+
+/** Whether the closed sheet shows the first driver offer down to its Accept, above the pinned Cancel. The offer grows with the text. */
+export const offerFitsPeek = (viewportHeight: number, fontScale: number): boolean =>
+  Math.floor(viewportHeight * SHEET_PEEK_MAX) - SHEET_GRIP_AREA - (sizes.touchMin + space[6]) >= Math.ceil(330 * Math.max(1, fontScale));
+
+/** A new decision opens a sheet that was closed before it came, once. While a panel (chat, cancel, safety) is open it waits: the
+ * panel hands back the closed sheet it found, and the decision must not count as shown. Null: nothing changed. */
+export function openForDecision(seen: string | null, decision: string | null, sheetOpen: boolean | null, panelOpen: boolean): { open: boolean } | null {
+  return panelOpen || seen === decision ? null : { open: !!decision && sheetOpen === false };
+}

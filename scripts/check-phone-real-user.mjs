@@ -430,18 +430,36 @@ try {
     reports.push(await auditPage(page, 'pin-open-credits', lang, { outDir, alwaysShot: true }));
     await credits.click();
 
-    // 3. Searching Ride (WITH driver offer) -> Cancel -> Keep -> Cancel -> Confirm -> Cancelled -> Order Again!
+    // 3. Searching Ride (WITH driver offer) -> Auto-open decision -> Cancel -> Keep (stays open) -> Collapse peek -> Cancel -> Keep (collapses!) -> Cancel -> Confirm -> Cancelled -> Order Again!
     await page.goto(`${base}/order/${seed.rides[lang].id}`, { waitUntil: 'domcontentloaded' });
     await page.getByText(c.findingTitle, { exact: true }).waitFor();
     await waitForMap();
-    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 800 }));
+    await page.getByRole('button', { name: c.sheetCollapse, exact: true }).waitFor();
     const cancelBtn = page.getByRole('button', { name: c.offerCancelFree, exact: true }).or(page.getByRole('button', { name: c.cancelOrder, exact: true }));
+    const firstAccept = page.getByRole('button', { name: new RegExp(c.offerAcceptCash.split('{p}').join('.+')) }).first();
+    await firstAccept.waitFor();
+    const acceptBox = await firstAccept.boundingBox(), cancelBox = await cancelBtn.first().boundingBox();
+    if (!acceptBox || !cancelBox || acceptBox.y + acceptBox.height > cancelBox.y) {
+      behavioralFailures.push(`[${lang}] ${model}: First offer Accept is not fully visible above Cancel on auto-opened sheet`);
+    }
+    reports.push(await auditPage(page, 'a53-03a-order-searching-offers-open', lang, { outDir, expectMapOpen: true, alwaysShot: true, settleMs: 800 }));
     await cancelBtn.first().click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.offerCancelFree, exact: true }).count() > 0) {
       behavioralFailures.push(`[${lang}] ${model}: Duplicate footer Cancel visible while CancelOrderCard is open`);
     }
     reports.push(await auditPage(page, 'a53-03b-order-cancel-open', lang, { outDir, expectMapOpen: true, alwaysShot: true, settleMs: 450 }));
+    await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
+    await page.waitForTimeout(450);
+    if (await page.getByRole('button', { name: c.sheetCollapse, exact: true }).count() === 0) {
+      behavioralFailures.push(`[${lang}] ${model}: Keep did not return to open offers sheet`);
+    }
+    await page.getByRole('button', { name: c.sheetCollapse, exact: true }).click();
+    await page.waitForTimeout(450);
+    await page.getByRole('button', { name: c.sheetExpand, exact: true }).waitFor();
+    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 600 }));
+    await cancelBtn.first().click();
+    await page.waitForTimeout(450);
     await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.sheetExpand, exact: true }).count() === 0) {

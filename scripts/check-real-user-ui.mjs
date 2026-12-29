@@ -495,9 +495,11 @@ try {
       });
     }
 
-    // FLOW 3A: Searching Ride (WITH offers) -> Cancel -> Keep (verifies sheet collapses!) -> Cancel -> Confirm -> Cancelled -> Order Again (verifies map >= 32%!)
+    // FLOW 3A: Searching Ride (WITH offers) -> Auto-open decision -> Cancel -> Keep (stays open) -> Collapse peek (minMapPct >= 35) -> Cancel -> Keep (collapses!) -> 711x1138 peek -> Confirm -> Cancelled -> Order Again (map >= 34%)
+    let offersRideId;
     await withSession(lang, customer.token, { observeRequests: true }, async (page) => {
       const freshRide = lang === 'ar' ? orderSearchingOffers : await makeOrder(customer, { service: 'ride', option: '1', pricing: 'smart', detail: '' });
+      offersRideId = freshRide.id;
       if (lang !== 'ar') {
         const offerBase = freshRide.recommendedPrice ?? freshRide.price;
         await modeCall(`/jobs/${freshRide.id}/offer`, { who: driver3, body: { price: offerBase } });
@@ -505,8 +507,16 @@ try {
       }
       await page.goto(`${webBase}/order/${freshRide.id}`, { waitUntil: 'domcontentloaded' });
       await page.getByText(c.findingTitle, { exact: true }).waitFor();
-      allReports.push(await auditPage(page, '03a-order-searching-offers-peek', lang, { outDir, minMapPct: 35, alwaysShot: lang === 'ar', saveShot: true }));
+      // On 390x844 an offer's Accept would be cut at peek, so the sheet opens itself once with Accept visible above Cancel.
+      await page.getByRole('button', { name: c.sheetCollapse, exact: true }).waitFor();
       const cancelFooter = page.getByRole('button', { name: c.offerCancelFree, exact: true }).or(page.getByRole('button', { name: c.cancelOrder, exact: true }));
+      const firstAccept = page.getByRole('button', { name: new RegExp(c.offerAcceptCash.split('{p}').join('.+')) }).first();
+      await firstAccept.waitFor();
+      const acceptBox = await firstAccept.boundingBox(), cancelBox = await cancelFooter.first().boundingBox();
+      if (!acceptBox || !cancelBox || acceptBox.y + acceptBox.height > cancelBox.y) {
+        behavioralFailures.push(`[${lang}] First offer Accept is not fully visible above Cancel on auto-opened sheet: accept=${JSON.stringify(acceptBox)} cancel=${JSON.stringify(cancelBox)}`);
+      }
+      allReports.push(await auditPage(page, '03a-order-searching-offers-open', lang, { outDir, expectMapOpen: true, alwaysShot: lang === 'ar', saveShot: true }));
       await cancelFooter.first().click();
       await page.waitForTimeout(350);
       // Verify focused cancel decision: no duplicate footer cancel and no offers header behind it!
@@ -517,18 +527,47 @@ try {
         behavioralFailures.push(`[${lang}] Competing driver offers header remained visible while CancelOrderCard was open`);
       }
       allReports.push(await auditPage(page, '03b-order-cancel-card-open-offers', lang, { outDir, expectMapOpen: true, alwaysShot: true, saveShot: true }));
-      // Tap Keep -> verify sheet collapses back to peek (Expand button returns)!
+      // Tap Keep from an auto-opened decision sheet -> sheet returns open (Collapse present).
+      await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
+      await page.waitForTimeout(350);
+      if (await page.getByRole('button', { name: c.sheetCollapse, exact: true }).count() === 0) {
+        behavioralFailures.push(`[${lang}] Tapping Keep did not return to the open offers sheet`);
+      }
+      // Collapse the offers sheet -> stays collapsed at peek with >= 35% map visible.
+      await page.getByRole('button', { name: c.sheetCollapse, exact: true }).click();
+      await page.waitForTimeout(350);
+      await page.getByRole('button', { name: c.sheetExpand, exact: true }).waitFor();
+      allReports.push(await auditPage(page, '03a-order-searching-offers-peek', lang, { outDir, minMapPct: 35, alwaysShot: lang === 'ar', saveShot: true }));
+      // Open Cancel from collapsed peek -> tap Keep -> verify sheet collapses back to peek (Expand returns)!
+      await cancelFooter.first().click();
+      await page.waitForTimeout(300);
       await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
       await page.waitForTimeout(350);
       if (await page.getByRole('button', { name: c.sheetExpand, exact: true }).count() === 0) {
         behavioralFailures.push(`[${lang}] Tapping Keep did not restore sheet back to collapsed map peek`);
       }
+      // Tall window (711x1138 at 100% text): offers fit at peek with Accept visible above Cancel.
+      await withSession(lang, customer.token, { viewport: { width: 711, height: 1138 } }, async (tallPage) => {
+        await tallPage.goto(`${webBase}/order/${offersRideId}`, { waitUntil: 'domcontentloaded' });
+        await tallPage.getByText(c.findingTitle, { exact: true }).waitFor();
+        await tallPage.getByRole('button', { name: c.sheetExpand, exact: true }).waitFor();
+        const tallAccept = tallPage.getByRole('button', { name: new RegExp(c.offerAcceptCash.split('{p}').join('.+')) }).first();
+        const tallCancel = tallPage.getByRole('button', { name: c.offerCancelFree, exact: true }).or(tallPage.getByRole('button', { name: c.cancelOrder, exact: true })).first();
+        await tallAccept.waitFor();
+        const ta = await tallAccept.boundingBox(), tc = await tallCancel.boundingBox();
+        if (!ta || !tc || ta.y + ta.height > tc.y) {
+          behavioralFailures.push(`[${lang}] 711x1138 offer Accept cut at peek: accept=${JSON.stringify(ta)} cancel=${JSON.stringify(tc)}`);
+        }
+        allReports.push(await auditPage(tallPage, '03a-order-searching-offers-711-peek', lang, { outDir, minMapPct: 35, alwaysShot: lang === 'ar', saveShot: true }));
+      });
       // Open Cancel again -> select reason -> confirm cancel!
       await cancelFooter.first().click();
       await page.waitForTimeout(300);
       await page.getByRole('radio', { name: c.cancelReason_plans, exact: true }).click();
       await page.getByRole('button', { name: c.cancelRideFree, exact: true }).click();
       await page.waitForTimeout(900);
+      await page.getByText(c.endedByYou, { exact: true }).waitFor();
+      await page.getByText(c.notCharged, { exact: true }).waitFor();
       allReports.push(await auditPage(page, '03c-order-after-cancelled-ride', lang, { outDir, saveShot: true }));
       // Selecting, resizing and reopening a remake are read-only until the customer confirms.
       const beforeRemake = () => db.prepare('SELECT id FROM orders WHERE customer_id = ? ORDER BY id').all(customer.user.id).map(row => row.id);

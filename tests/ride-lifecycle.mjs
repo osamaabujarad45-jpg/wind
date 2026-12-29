@@ -226,6 +226,7 @@ try {
   assert.equal((await noShow(who.driver.token, missed)).ok, true);
   const ended = await h.call(`/orders/${missedOrder.id}`, { token: h.customer.token });
   assert.equal(ended.status, 'cancelled');
+  assert.equal(ended.cancelledBy, 'no_show', 'the rider learns why the ride ended');
   const replayed = await extend(h.customer.token);
   assert.equal(replayed.ride.graceExtended, true, 'the previously accepted extension can still be acknowledged after no-show');
   assert.equal(replayed.ride.graceUntil, ended.ride.graceUntil);
