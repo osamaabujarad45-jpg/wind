@@ -359,6 +359,27 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   ctx.state.cars = []; ctx.draw();
   assert.equal(sets, 2, 'an empty answer clears them');
   assert.match(segment('function updateJourney(', 'const framePoints ='), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  {
+    const opacity = [];
+    const ctx = {
+      state: { driver: { latitude: 31.9, longitude: 35.2 }, stale: false, approach: null },
+      validLine: line => Array.isArray(line) && line.length >= 2 ? line : null,
+      mapEl: { classList: { toggle() {} } },
+      map: { getStyle: () => ({ layers: [] }), getLayer: () => false, setPaintProperty: (id, prop, val) => { if (id === 'road' && prop === 'line-opacity') opacity.push(val); } },
+    };
+    runInNewContext(`let journeyFocus = false, drawnRoadOpacity = null; const hiddenPois = new Map(); ${segment('function updateJourney(', 'const framePoints =')} globalThis.update = updateJourney;`, ctx);
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a driver without a live approach line keeps the planned route at full contrast');
+    ctx.state.approach = [[35.2, 31.9], [35.21, 31.91]];
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 0.35, 'the planned route fades only when a fresh approach line is drawn');
+    ctx.state.stale = true;
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a stale driver fix restores full route opacity');
+    ctx.state.stale = false;
+    ctx.update(true);
+    assert.equal(opacity.at(-1), 0, 'journey focus hides the planned route');
+  }
   assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /updateJourney\(wantsJourney\(\)\)/);
   assert.match(segment('function drawUser()', 'function drawDriver()'), /if \(userKey === drawnUser\) return;/);
 }

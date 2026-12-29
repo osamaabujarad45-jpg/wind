@@ -9,7 +9,7 @@ A Wind screen reads like a **road sign**: glanced at in sunlight, by a captain a
 
 Behaviour comes from the SRS (`docs/requirements/`) and `docs/design/FLOWS-2026-11-26-one-app-profiles.md`. The Wind design system is the source of truth for the UI (owner rule, 6 December 2026). Code that differs from it is a bug, unless the same PR changes the system. Colour, type scale, journey states and map style come from `src/theme.ts`. Components come from `src/ui.tsx` and the kit `src/wind-kit.tsx`; use a kit component where one exists, and never draw a local copy. Where an older design system (claude.ai/artifact/RStqwTQ9eqkKgo5k5i7Y6u) asks for more text or more boxes than this skill, this skill wins. The reasons are in `docs/design/DIRECTION-2026-11-27.md`.
 
-The look is **Wind 5, "the sign"** (23 December 2026, `docs/design/SYSTEM.md`): cobalt (`#143FC4`) for the action and the route, taxi yellow (`#FFC72C`) for the vehicle and what is live, cool white ground (`#F3F5FA`), blue-black ink (`#0D1730`), rounded-square controls joined in strips over the map, IBM Plex Sans Arabic. The waw mark keeps its geometry.
+The look is **Wind 6 Monochrome** (29 December 2026, `docs/design/SYSTEM.md`): high-contrast obsidian (`#111318` Day / `#F4F6FA` Night) for the primary action, current selection and route; crisp white hero cards (`#FFFFFF` / `#16191F`) on cool-light ground (`#F5F6F8` / `#0C0E12`); taxi yellow (`#FFC72C`) strictly for the vehicle, live marks and the waw logo head; graphite Ride line (`#2F3542`); rounded-square controls joined in strips over the map; IBM Plex Sans Arabic. The waw mark keeps its geometry on an obsidian tile.
 
 Check for another active session or worktree editing the same UI files before you start; one writer per file.
 
@@ -70,7 +70,7 @@ Done when you can name the reason for every sentence left on screen, in Arabic a
 - **Lists are rows on the ground** separated by hairlines. A **card** marks the single live or decision object. Never a card inside a card, or a gray panel on a gray ground.
 - **Shape means something.** Pill: the primary button and controls floating on the map. Underline tabs: switching a view. Rounded 12: fields and selectable values. A state is a dot or icon plus its word; a filled badge is reserved for live and problem.
 - **Icons stand alone.** A tinted tile behind an icon marks a service line (Ride, Send, Shop) and nothing else.
-- **Colour is information.** Service hues only on service glyphs; yellow only on the vehicle, the live state and the logo head, always with ink on it; amber waits on a person; solid red is a real problem.
+- **Colour is information.** Black means tap (primary button, current selection, route, and the turn-by-turn driving banner — hero cards stay white); yellow means live (vehicle, live pill/mark and waw head only, always with ink on it); service hues only on service glyphs; amber waits on a person; solid red is a real problem.
 - **Spacing does the grouping** on the 4px scale: 8 within a group, 16 to 24 between groups. Touch targets are 48px with 8px between them (44px minimum on compact web map credits).
 - **A row names its field.** A settings or booking row's label is the thing it controls ("Pickup time"); its value slot holds the current choice — never the service or screen name.
 - **No dead ends.** The screen scrolls; the primary button stays reachable with the keyboard up and any sheet open; every empty list says the next step; every error page keeps a labelled way back. A screen with zero controls is a bug.

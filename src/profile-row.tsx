@@ -9,23 +9,21 @@ import { iconSize, Press, Row, Txt, useCopy, type IconName } from './ui';
 export function ProfileRow({ icon, label, name, value, current, expanded, disabled, onPress }: {
   icon: IconName; label: string; name?: string /* whose profile it is, under the label */; value?: string; current: boolean; expanded?: boolean; disabled?: boolean; onPress: () => void;
 }) {
-  const { colors, name: themeName, palette, shadow } = useTheme();
+  const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { language, rtl } = useCopy();
   const detail = [name, value].filter(Boolean).join(listSep(language));
-  const ink = current ? colors.onSign : palette.ink, soft = current ? colors.onSignSoft : palette.secondary;
-  const tileBg = current ? (themeName === 'night' ? colors.onSignSoft : colors.onSign) : palette.muted;
   return <Press accessibilityLabel={aloud(detail ? `${label}: ${detail}` : label)} accessibilityState={expanded === undefined ? undefined : { expanded }} disabled={disabled} onPress={onPress}
-    containerStyle={{ marginBottom: space[3] }} style={[styles.plate, current ? { backgroundColor: colors.sign, minHeight: 104 } : shadow, disabled && !current && { opacity: 0.6 }]}>
+    containerStyle={{ marginBottom: space[3] }} style={[styles.plate, shadow, current && { borderWidth: 2, borderColor: palette.forest, minHeight: 96 }, disabled && !current && { opacity: 0.6 }]}>
     <Row gap={space[4]}>
-      <View style={[styles.tile, { backgroundColor: tileBg }]}><Ionicons name={icon} size={24} color={current ? colors.signDeep : palette.ink} /></View>
+      <View style={[styles.tile, { backgroundColor: palette.muted }]}><Ionicons name={icon} size={24} color={palette.ink} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Txt variant={current ? 'h2' : 'title'} style={{ color: ink }}>{isolate(label)}</Txt>
-        {!!name && <Txt variant="caption" style={{ color: soft }}>{isolate(name)}</Txt>}
-        {!!value && <Txt variant="label" style={{ color: soft }}>{value}</Txt>}
+        <Txt variant={current ? 'h2' : 'title'} style={{ color: palette.ink }}>{isolate(label)}</Txt>
+        {!!name && <Txt variant="caption" style={{ color: palette.secondary }}>{isolate(name)}</Txt>}
+        {!!value && <Txt variant="label" style={{ color: palette.secondary }}>{value}</Txt>}
       </View>
       <Ionicons name={expanded !== undefined ? expanded ? 'chevron-up' : 'chevron-down' : current ? 'checkmark-circle' : rtl ? 'chevron-back' : 'chevron-forward'}
-        size={current ? 26 : iconSize.md} color={current ? colors.onSign : palette.secondary} />
+        size={current ? 26 : iconSize.md} color={current ? palette.forest : palette.secondary} />
     </Row>
   </Press>;
 }

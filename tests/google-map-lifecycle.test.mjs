@@ -920,7 +920,7 @@ for (const kind of ['route', 'pin']) for (const insets of [landscape, { top: 80,
   h.tree.props.onFail(); h.render(); h.tree.props.onFail(); h.render();
   const flatten = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
   const frame = flatten(h.tree.props.style);
-  if (fill) assert.deepEqual(plain(frame), { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#E3E8F1' }, 'exhausted maps must still fill the screen');
+  if (fill) assert.deepEqual(plain(frame), { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#E9EAED' }, 'exhausted maps must still fill the screen');
   else { assert.equal(frame.height, 280); assert.equal(frame.width, '100%'); }
   if (kind === 'route' && fill) {
     assert.equal(find(h.tree, 'Pressable'), undefined, 'the full-screen route fallback keeps Retry in the preview column');

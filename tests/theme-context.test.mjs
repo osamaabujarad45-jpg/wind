@@ -84,7 +84,7 @@ for (const [OS, Version] of [['android', '35'], ['ios', '18.0'], ['web', undefin
   const updated = addNavigationButtons(template);
   assert.match(updated, /super\.onCreate\(null\)\s+syncWindNavigationButtons\(\)/);
   assert.match(updated, /super\.onNightModeChanged\(mode\)\s+syncWindNavigationButtons\(\)/);
-  assert.match(updated, /navigationBarColor = .*#0A1022.*#F3F5FA/);
+  assert.match(updated, /navigationBarColor = .*#0C0E12.*#F5F6F8/);
   assert.match(updated, /isNavigationBarContrastEnforced = false/);
   assert.match(updated, /val preO = .*VERSION_CODES\.O/);
   assert.match(updated, /val darkBar = dark \|\| preO/);

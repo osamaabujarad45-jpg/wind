@@ -376,9 +376,9 @@ test('iPhone and touch iPad browsers show installation once per entry, installed
 });
 
 test('float shadow and sheet depth tokens, in Day and Night, reach every screen through useTheme()', () => {
-  assert.match(shadows.day.float, /rgba\(13,23,48,/);
+  assert.match(shadows.day.float, /rgba\(17,19,24,/);
   assert.ok(shadows.night.float.includes(colors.night.line), 'Night floats with the line edge, as cards do');
-  assert.equal(sheetDepth.dim, 'rgba(13,23,48,0.24)');
+  assert.equal(sheetDepth.dim, 'rgba(17,19,24,0.24)');
   assert.equal(sheetDepth.rim.night, colors.night.line);
   const context = read('../src/theme-context.tsx');
   assert.match(context, /floatShadow: ViewStyle;/);

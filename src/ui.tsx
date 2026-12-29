@@ -177,7 +177,7 @@ export function Logo({ size: s = 36, decorative }: { size?: number; decorative?:
   </View>;
 }
 
-// The brand tile is cobalt in both themes (the Night action is lighter, but the logo never changes colour).
+// The brand tile is obsidian in both themes (the Night action is off-white, but the logo never changes colour).
 const logoTile: ViewStyle = { backgroundColor: palette.forest, overflow: 'hidden' };
 
 // ---------- layout ----------
@@ -389,9 +389,9 @@ export function Appear({ index = 0, children, style }: { index?: number; childre
   return <Animated.View entering={reduced ? undefined : entering} style={style}>{children}</Animated.View>;
 }
 
-export function Avatar({ name, size: s = 44, tone = 'forest' }: { name: string; size?: number; tone?: 'forest' | 'olive' | 'blue' }) {
+export function Avatar({ name, size: s = 44, tone = 'muted' }: { name: string; size?: number; tone?: 'muted' | 'forest' | 'olive' | 'blue' }) {
   const { palette } = useTheme();
-  const t = { forest: [palette.forest, palette.onFill], olive: [palette.olivePale, palette.olive], blue: [palette.bluePale, palette.blue] }[tone];
+  const t = { muted: [palette.muted, palette.ink], forest: [palette.muted, palette.ink], olive: [palette.olivePale, palette.olive], blue: [palette.muted, palette.ink] }[tone];
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
     style={{ width: s, height: s, borderRadius: s * 0.3, backgroundColor: t[0], alignItems: 'center', justifyContent: 'center' }}>
     {/* A contact known only by phone number gets a person, not its first digit. */}
@@ -476,7 +476,7 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
         style={row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} /* point the way Arabic reads */ />}
       <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, !trailing && { textAlign: 'center' }, { color: look.fg, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
     </View>
-    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: variant === 'primary' && !off ? palette.lime : look.fg, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
+    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color: look.fg, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
   </Press>;
   // The gap under the reason ties it to this button, not to a control stacked below (phone-code screens).
   return off && reason ? <View style={{ marginBottom: 6 }}>{press}<Reason>{reason}</Reason></View> : press;
@@ -1005,10 +1005,10 @@ function ProfileMark() {
   const mode = profile?.mode ?? 'personal';
   const initial = Array.from(me?.user.name?.trim() ?? '')[0] || '•';
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-    style={{ minWidth: 26, minHeight: 26, paddingHorizontal: space[1], borderRadius: 8, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' }}>
-    {mode === 'personal' && <Text allowFontScaling={false} style={[text.label, { color: palette.onFill, fontFamily: face.bold }]}>{initial}</Text>}
-    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.onFill} />}
-    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.onFill} />}
+    style={{ minWidth: 26, minHeight: 26, paddingHorizontal: space[1], borderRadius: 8, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' }}>
+    {mode === 'personal' && <Text allowFontScaling={false} style={[text.label, { color: palette.ink, fontFamily: face.bold }]}>{initial}</Text>}
+    {mode === 'captain' && <Ionicons name="car-sport" size={16} color={palette.ink} />}
+    {mode === 'shop' && <Ionicons name="storefront" size={16} color={palette.ink} />}
   </View>;
 }
 
@@ -1047,7 +1047,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   button: { minHeight: size.control, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[4], gap: space[2] },
   buttonSmall: { minHeight: size.control, borderRadius: radius.md, paddingHorizontal: space[3] },
   buttonLarge: { minHeight: size.large, borderRadius: radius.lg, paddingHorizontal: space[5] },
-  outline: { borderWidth: 1, borderColor: palette.field },
+  outline: { borderWidth: 1.5, borderColor: palette.field },
   dangerEdge: { borderWidth: 1, borderColor: palette.error },
   buttonOff: { borderWidth: 1, borderColor: palette.muted },
   buttonText: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold },

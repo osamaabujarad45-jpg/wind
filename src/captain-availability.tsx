@@ -8,10 +8,10 @@ import { iconSize, Pulse, Row, Txt, type IconName } from './ui';
 import { SignPanel } from './wind-kit';
 
 export function AvailabilitySign({ on, title, detail, icon = 'power-outline', tone }: { on: boolean; title: string; detail?: string; icon?: IconName; tone?: string }) {
-  const { colors, palette, shadow } = useTheme();
+  const { colors, palette, shadow, stateLook } = useTheme();
   if (on) return <SignPanel style={{ paddingVertical: space[3], gap: 0 }}>
     <Row gap={space[3]}>
-      <Pulse color={palette.clay} size={14} />
+      <Pulse color={stateLook.live.mark} size={14} />
       <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{title}</Txt>
     </Row>
     {!!detail && <Txt variant="label" style={{ color: colors.onSignSoft }}>{detail}</Txt>}

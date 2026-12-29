@@ -117,7 +117,7 @@ export default function TrackScreen() {
       {showEta && <EtaLine sign hero eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
         now={now} slow={delayed} toPickup={toPickup} />}
       {data.shopState && shopStepOpen(data.status) && <Txt variant="label" style={{ color: colors.onSign }}>{c[trackShopKey(data.shopState)]}</Txt>}
-      {showEta && delayed && <Txt variant="label" style={{ color: palette.clay }}>{c.trackDelayed}</Txt>}
+      {showEta && delayed && <Txt variant="label" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
     </SignPanel>
     <View style={styles.map}>
       {/* Anonymous tracking draws the free baseline only: a Google-keyed build still makes zero paid calls here (T15). */}

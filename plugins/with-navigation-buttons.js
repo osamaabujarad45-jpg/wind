@@ -22,7 +22,7 @@ function addNavigationButtons(source) {
     val dark = night == android.content.res.Configuration.UI_MODE_NIGHT_YES
     val preO = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O
     val darkBar = dark || preO
-    window.navigationBarColor = android.graphics.Color.parseColor(if (darkBar) "#0A1022" else "#F3F5FA")
+    window.navigationBarColor = android.graphics.Color.parseColor(if (darkBar) "#0C0E12" else "#F5F6F8")
     if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
     if (!preO) {
       androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)

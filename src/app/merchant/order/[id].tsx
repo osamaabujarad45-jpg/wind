@@ -257,7 +257,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
       {requestOpen && <SignPanel style={{ gap: space[1], paddingVertical: space[3] }}>
         <Txt variant="label" style={{ color: colors.onSignSoft }}>{`${step} · ${c.merchantAcceptLeft}`}</Txt>
         <Row gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <Txt variant="display" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
+          <Txt variant="display" style={{ color: clock.left < 60 ? palette.error : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
           {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="soft" size="sm" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>

@@ -189,7 +189,7 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
       <Txt variant="label" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{code}</Txt>
     </Row>
     <Txt variant="label" style={{ color: colors.onSign, fontVariant: ['tabular-nums'] }}>{lines}</Txt>
-    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
+    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.error : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
   </Press>;
   return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label}
     style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1] }}>

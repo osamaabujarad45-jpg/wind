@@ -357,7 +357,7 @@ check('an open portrait sheet dims the map behind it, a tap there collapses it, 
   assert.equal(sheet.borderTopColor, 'rgba(255,255,255,0.9)', 'the Day rim is a translucent highlight');
   tree = view.render(view.exports.MapSheet, { ...props, open: true });
   const scrim = dim(tree);
-  assert.equal(flatten(scrim.props.style).backgroundColor, 'rgba(13,23,48,0.24)');
+  assert.equal(flatten(scrim.props.style).backgroundColor, 'rgba(17,19,24,0.24)');
   assert.equal(scrim.props.accessible, false, 'the grip names the collapse; the dim stays out of the accessibility tree');
   assert.equal(scrim.props.importantForAccessibility, 'no-hide-descendants');
   scrim.props.onPress();

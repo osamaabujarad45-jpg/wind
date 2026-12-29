@@ -20,7 +20,7 @@ function tile(x,y,empty){
     field(3,Buffer.from('fixture_rgb')),field(4,field(1,Buffer.from(hex(colors(x,y))))),field(5,4096)]));
 }
 const style=origin=>({version:8,sources:{openmaptiles:{type:'vector',minzoom:Z,maxzoom:Z,tiles:[origin+'/fixture/'+Z+'/{x}/{y}.pbf']}},layers:[
-  {id:'fixture-ground',type:'background',paint:{'background-color':'#e6eaf1'}},
+  {id:'fixture-ground',type:'background',paint:{'background-color':'#e9eaed'}},
   {id:'fixture-polygons',type:'fill',source:'openmaptiles','source-layer':'area',paint:{'fill-color':['get','fixture_rgb'],'fill-antialias':false,'fill-opacity':1}}]});
 const tpms=()=>Math.round(performance.timeOrigin+performance.now());
 const cases=[['cached',[711,1138],[375,669]],['horizontal',[320,568],[568,320]],['vertical',[568,320],[320,568]]];
@@ -70,7 +70,7 @@ function observe({old,goal,kind,z}) {
   const inOld=(u,v)=>{const q=map.unproject([u,v]),[[w,s],[e,n]]=state.initial;return q.lng>=w&&q.lng<=e&&q.lat>=s&&q.lat<=n;};
   const tileRGB=([x,y])=>[16+(x%24)*8,30+(y%24)*7,199];
   const color=(data,off,t)=>[0,1,2].every(k=>Math.abs(data[off+k]-t[k])<=2)&&data[off+3]>=254;
-  const ground=[230,234,241];
+  const ground=[233,234,237];
   // These rectangles lie fully in the newly exposed geographic strips on the clean rotation
   // fixture. Check all four corners, not a stale tile ID or just the canvas background.
   // For the shrinking cached viewport, 'newWorld' must be false and is reported as such.
@@ -150,7 +150,7 @@ function composite(raw, rows, goal) {
     const counts=r.areas.map(({rect:[x,y,w,h],rgb})=>{
       let yes=0,no=0,other=0;for(let v=y+1;v<y+h-1;v++)for(let u=x+1;u<x+w-1;u++){
         const p=pix(u+.5,v+.5),match=q=>q.every((n,k)=>Math.abs(p[k]-n)<=3);
-        if(match(rgb))yes++;else if(match([230,234,241]))no++;else other++;}
+        if(match(rgb))yes++;else if(match([233,234,237]))no++;else other++;}
       return {yes,no,other};
     });
     frames.push({id,paint:counts.every(a=>a.yes>0&&!a.no&&!a.other)?'covered':counts.some(a=>a.no)?'hole':'unknown'});

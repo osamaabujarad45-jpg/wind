@@ -1223,8 +1223,8 @@ function OrderDetail({ me }: { me: Me | null }) {
   const turnBelow = largeText || width - 208 < 110 * textScale;
   // clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map
   const turn = maneuver && <>
-    <Txt variant="h2" clamp={1} style={{ color: colors.onSign }}>{maneuverDistance(maneuver.metres, c)}</Txt>
-    <Txt variant="label" clamp={turnBelow ? 2 : 3} style={{ color: colors.onSign }}>{maneuverText(maneuver.step, c)}</Txt>
+    <Txt variant="h2" clamp={1} style={{ color: colors.onBanner }}>{maneuverDistance(maneuver.metres, c)}</Txt>
+    <Txt variant="label" clamp={turnBelow ? 2 : 3} style={{ color: colors.onBanner }}>{maneuverText(maneuver.step, c)}</Txt>
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
@@ -1602,8 +1602,8 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
       <Row gap={8} style={{ alignItems: 'flex-end' }}>
         <View style={{ flex: 1 }}><Field label={c.chatMessage} value={draft} onChangeText={setDraft} maxLength={500} multiline disabled={busy} /></View>
         <Press accessibilityLabel={c.send} accessibilityState={{ busy }} disabled={busy || !draft.trim()} onPress={() => send(draft)} style={styles.send}>
-          {busy ? <ActivityIndicator size="small" color={palette.lime} />
-            : <Ionicons name="send" size={iconSize.lg} color={palette.lime} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
+          {busy ? <ActivityIndicator size="small" color={palette.onFill} />
+            : <Ionicons name="send" size={iconSize.lg} color={palette.onFill} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
         </Press>
       </Row>
     </>}
@@ -1737,7 +1737,7 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
 const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
   topPill: { flex: 1, minWidth: 0, minHeight: 56, justifyContent: 'center', paddingHorizontal: space[1], paddingVertical: space[1] },
-  nav: { gap: space[1], backgroundColor: colors.sign, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
+  nav: { gap: space[1], backgroundColor: colors.banner, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
   liveHead: { gap: space[2], marginBottom: space[2] },
   drive: { gap: space[3] },
   away: { display: 'none' },

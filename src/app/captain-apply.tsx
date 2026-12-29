@@ -111,7 +111,7 @@ export default function CaptainApply() {
       {step === 'review' && <>
         <SignPanel style={{ gap: space[1] }}>
           <Row gap={space[2]}>
-            <Ionicons name="time-outline" size={24} color={palette.clay} />
+            <Ionicons name="time-outline" size={24} color={palette.warn} />
             <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{c.captainReviewTitle}</Txt>
           </Row>
           <Txt style={{ color: colors.onSign }}>{c.captainReviewBody}</Txt>

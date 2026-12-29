@@ -246,8 +246,8 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
         <Avatar name={name || c.customer} size={84} />
         <Txt variant="h1" center style={{ color: night.ink, marginTop: 12 }}>{party}</Txt>
         <Txt variant="body" center style={{ color: night.secondary }}>{c.callThroughWind}</Txt>
-        <View style={[styles.callSkyBox, { flexDirection: row, backgroundColor: night.bluePale }]}>
-          <Ionicons name="shield-outline" size={20} color={night.blue} style={{ marginTop: 2 }} />
+        <View style={[styles.callSkyBox, { flexDirection: row, backgroundColor: night.muted }]}>
+          <Ionicons name="shield-outline" size={20} color={night.secondary} style={{ marginTop: 2 }} />
           <Txt variant="caption" style={{ flex: 1, color: night.ink }}>{c.callPrivacyNote}</Txt>
         </View>
         <View style={{ flex: 1 }} />

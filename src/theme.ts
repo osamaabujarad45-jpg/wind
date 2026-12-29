@@ -1,44 +1,45 @@
-// Wind 5, "the sign" (23 December 2026). The tokens of the design system, as code.
+// Wind 6 Monochrome (29 December 2026). The tokens of the design system, as code.
 // One app, three service lines (ride, send, shop), one journey with five states, Day and Night themes.
 // Screens read the active theme through useTheme() (./theme-context); `palette` in ./ui is the Day palette, kept for code
 // outside React (the logo, icons).
-// The colours come from the road here: the deep cobalt of Hebron glass is the action and the route, the yellow of the shared
-// taxis is the vehicle and whatever is moving now, on a cool white ground with blue-black ink. Yellow is only ever a fill under
-// ink, or a mark on cobalt; it is never text on white.
-// The v1 key names stay (`forest` is the cobalt action, `lime` the yellow on it, `clay` the yellow of the mark and the vehicle)
+// Three rules: black means tap (primary action and current selection; plus the turn-by-turn driving banner), yellow means live
+// (vehicles, live marks and the waw head; never text or icons on white), and hero surfaces stay white with clean type hierarchy.
+// The v1 key names stay (`forest` is the monochrome action, `lime` the accent on it, `clay` the yellow of the mark and vehicle)
 // so screens keep their meaning.
 
 import type { OrderStatus, Service } from './model';
 
 export type ThemeName = 'day' | 'night';
 
-export const brand = { forest: '#143FC4' /* cobalt */, lime: '#FFC72C' /* taxi yellow on cobalt */, clay: '#FFC72C' } as const;
-export const brandInk = '#0D1730'; // what is written or drawn on taxi yellow, by day and by night
+export const brand = { forest: '#111318' /* obsidian */, lime: '#FFC72C' /* taxi yellow on obsidian */, clay: '#FFC72C' } as const;
+export const brandInk = '#111318'; // what is written or drawn on taxi yellow, by day and by night
 
 export const colors = {
   day: {
     ...brand,
-    ground: '#F3F5FA', surface: '#FFFFFF', surfaceSunken: '#E6EAF3', surfaceHover: '#F8F9FC',
-    inverse: '#0D1730', onInverse: '#FFFFFF',
-    ink: '#0D1730', inkSecondary: '#46526C', inkFaint: '#56617B',
-    line: '#D5DBE8', hairline: '#E6EAF3', lineStrong: '#737E96', cardEdge: 'rgba(13,23,48,0)', focus: '#0A5F9E',
-    action: brand.forest, onAction: '#FFFFFF', actionAccent: brand.lime, actionPressed: '#0D2E96',
-    actionSoft: '#E1E8FC', onActionSoft: '#143FC4', accent: brand.lime, onAccent: '#0D1730',
+    ground: '#F5F6F8', surface: '#FFFFFF', surfaceSunken: '#ECEEF2', surfaceHover: '#F8F9FB',
+    inverse: '#111318', onInverse: '#FFFFFF',
+    ink: '#111318', inkSecondary: '#4A505C', inkFaint: '#5C6370',
+    line: '#D5D9E2', hairline: '#E6E8ED', lineStrong: '#767D8A', cardEdge: 'rgba(17,19,24,0)', focus: '#0A5F9E',
+    action: brand.forest, onAction: '#FFFFFF', actionAccent: brand.lime, actionPressed: '#2B2F38',
+    actionSoft: '#ECEEF2', onActionSoft: '#111318', accent: brand.lime, onAccent: '#111318',
     danger: '#BE1E2D', dangerTint: '#FCE4E5',
-    route: brand.forest, routeCasing: '#FFFFFF', routeAlt: '#737E96', markerMe: '#0A5F9E',
-    sign: '#143FC4', signDeep: '#0D2E96', onSign: '#FFFFFF', onSignSoft: '#D5DFFB', // the sign panel: the one fact of a journey, white on cobalt
+    route: brand.forest, routeCasing: '#FFFFFF', routeAlt: '#767D8A', markerMe: '#0A84E0',
+    sign: '#FFFFFF', signDeep: '#ECEEF2', onSign: '#111318', onSignSoft: '#4A505C', // white hero card; hierarchy comes from type size
+    banner: '#111318', onBanner: '#FFFFFF', // turn-by-turn driving navigation banner
   },
   night: {
     ...brand,
-    ground: '#0A1022', surface: '#141C33', surfaceSunken: '#1F2944', surfaceHover: '#1A233D',
-    inverse: '#EEF2FC', onInverse: '#0A1022',
-    ink: '#EEF2FC', inkSecondary: '#AEB9D2', inkFaint: '#97A3BF',
-    line: '#2B3654', hairline: '#232D49', lineStrong: '#75829F', cardEdge: '#232D49', focus: '#7CC4F5',
-    action: '#8FB0FF', onAction: '#0A1022', actionAccent: '#0A1022', actionPressed: '#6F97F7',
-    actionSoft: '#1C2C5C', onActionSoft: '#B7CBFF', accent: brand.lime, onAccent: '#0A1022',
+    ground: '#0C0E12', surface: '#16191F', surfaceSunken: '#23272F', surfaceHover: '#1C2027',
+    inverse: '#F4F6FA', onInverse: '#0C0E12',
+    ink: '#F4F6FA', inkSecondary: '#B4BAC6', inkFaint: '#9DA4B1',
+    line: '#2B303A', hairline: '#23272F', lineStrong: '#7B8290', cardEdge: '#23272F', focus: '#7CC4F5',
+    action: '#F4F6FA', onAction: '#0C0E12', actionAccent: '#0C0E12', actionPressed: '#D5D9E2',
+    actionSoft: '#2B303A', onActionSoft: '#F4F6FA', accent: brand.lime, onAccent: '#0C0E12',
     danger: '#FF8E8E', dangerTint: '#401A20',
-    route: '#8FB0FF', routeCasing: '#0A1022', routeAlt: '#75829F', markerMe: '#7CC4F5',
-    sign: '#1B3694', signDeep: '#132A78', onSign: '#FFFFFF', onSignSoft: '#CBD8FF',
+    route: '#F4F6FA', routeCasing: '#0C0E12', routeAlt: '#7B8290', markerMe: '#7CC4F5',
+    sign: '#16191F', signDeep: '#23272F', onSign: '#F4F6FA', onSignSoft: '#B4BAC6',
+    banner: '#23272F', onBanner: '#F4F6FA',
   },
 } as const;
 export type Colors = { [K in keyof typeof colors.day]: string };
@@ -47,8 +48,8 @@ export type Colors = { [K in keyof typeof colors.day]: string };
 export type Line = 'ride' | 'send' | 'shop';
 export const lineOf: Record<Service, Line> = { ride: 'ride', parcel: 'send', freight: 'send', shop: 'shop' };
 export const lines: Record<ThemeName, Record<Line, { color: string; tint: string }>> = {
-  day: { ride: { color: '#0A5F9E', tint: '#DDEEFA' }, send: { color: '#17703F', tint: '#DDF2E5' }, shop: { color: '#94286A', tint: '#FAE4F0' } },
-  night: { ride: { color: '#7CC4F5', tint: '#0E2C44' }, send: { color: '#7FD6A2', tint: '#10301F' }, shop: { color: '#F0A3CF', tint: '#3A1530' } },
+  day: { ride: { color: '#2F3542', tint: '#ECEEF2' }, send: { color: '#17703F', tint: '#DDF2E5' }, shop: { color: '#94286A', tint: '#FAE4F0' } },
+  night: { ride: { color: '#C9CED8', tint: '#23272F' }, send: { color: '#7FD6A2', tint: '#10301F' }, shop: { color: '#F0A3CF', tint: '#3A1530' } },
 };
 
 // ---------- journey states: every order status is one of five, told apart by a word and an icon, never colour alone ----------
@@ -64,56 +65,56 @@ export const journeyState: Record<OrderStatus, JourneyState> = {
 export interface StateLook { bg: string; fg: string; edge?: string; mark: string }
 export const stateLook: Record<ThemeName, Record<JourneyState, StateLook>> = {
   day: {
-    wait: { bg: '#FFFFFF', fg: '#46526C', edge: '#737E96', mark: '#46526C' },
-    live: { bg: brand.lime, fg: '#0D1730', mark: brand.forest },
+    wait: { bg: '#FFFFFF', fg: '#4A505C', edge: '#767D8A', mark: '#4A505C' },
+    live: { bg: brand.lime, fg: '#111318', mark: brand.forest },
     attention: { bg: '#FFE8CC', fg: '#8A4600', mark: '#8A4600' },
     problem: { bg: '#BE1E2D', fg: '#FFFFFF', mark: '#BE1E2D' },
-    done: { bg: '#E6EAF3', fg: '#46526C', mark: '#46526C' },
+    done: { bg: '#ECEEF2', fg: '#4A505C', mark: '#4A505C' },
   },
   night: {
-    wait: { bg: '#141C33', fg: '#AEB9D2', edge: '#75829F', mark: '#AEB9D2' },
-    live: { bg: brand.lime, fg: '#0A1022', mark: brand.lime },
+    wait: { bg: '#16191F', fg: '#B4BAC6', edge: '#7B8290', mark: '#B4BAC6' },
+    live: { bg: brand.lime, fg: '#0C0E12', mark: brand.lime },
     attention: { bg: '#3B2608', fg: '#FFB866', mark: '#FFB866' },
     problem: { bg: '#A81C2A', fg: '#FFFFFF', mark: '#FF8E8E' },
-    done: { bg: '#1F2944', fg: '#AEB9D2', mark: '#AEB9D2' },
+    done: { bg: '#23272F', fg: '#B4BAC6', mark: '#B4BAC6' },
   },
 };
 
 // ---------- the v1 palette, in Day and Night ----------
 // Screens name colours by these v1 keys (`palette.olive`); useTheme() hands them the active theme's values. Night keeps every
-// key's job: `forest` is the action (lime at night, like `colors.night.action`), `lime` is what sits on it, the accents
+// key's job: `forest` is the action (off-white at night, like `colors.night.action`), `lime` is what sits on it, the accents
 // (olive, blue, warn, error, shop, clayInk) turn light so they read as text on the dark surfaces, and `onFill`, the text on
 // those accents used as fills, turns dark. Every text pair here is checked for WCAG AA in tests/design-theme.test.mjs.
 export const palettes = {
   day: {
-    paper: '#F3F5FA', // cool white ground
+    paper: '#F5F6F8', // cool-neutral ground
     card: '#FFFFFF',
-    ink: '#0D1730',
-    secondary: '#46526C',
-    faint: '#56617B', // the lightest grey allowed for text: 5.1:1 on muted, 5.7:1 on paper
+    ink: '#111318',
+    secondary: '#4A505C',
+    faint: '#5C6370', // the lightest grey allowed for text: 5.2:1 on muted, 5.6:1 on paper
     olive: '#17703F', // success, money earned, the send line
     olivePale: '#DDF2E5',
-    forest: '#143FC4', // cobalt: primary button, selected choice, route (the key keeps its v1 name)
-    lime: '#FFC72C', // taxi yellow: only ever on cobalt (5.3:1) or under ink
+    forest: '#111318', // obsidian: primary button, selected choice, route (the key keeps its v1 name)
+    lime: '#FFC72C', // taxi yellow: only ever on obsidian (11.9:1) or under ink
     clay: '#FFC72C', // the mark's head and the vehicle; never text
     clayInk: '#8A4600',
     clayPale: '#FFF1CF',
-    blue: '#0A5F9E', // ride line and the safety moments
-    bluePale: '#DDEEFA',
+    blue: '#2F3542', // ride line graphite and neutral safety mark
+    bluePale: '#ECEEF2',
     shop: '#94286A', // Shop line accent: icon and badge only, never a state or an action
     shopPale: '#FAE4F0',
-    line: '#D5DBE8', // dividers only: too faint to mark a control's edge
-    field: '#737E96', // control edges (inputs, outline buttons, unselected choices): 3:1 or more on paper, white and muted
-    hair: '#E6EAF3',
-    mapWash: '#E3E8F1', // map placeholder and failure ground, before tiles draw
-    dash: '#B6BFD1', // non-text marks: disabled button edge
-    muted: '#E6EAF3',
+    line: '#D5D9E2', // dividers only: too faint to mark a control's edge
+    field: '#767D8A', // control edges (inputs, outline buttons, unselected choices): 3:1 or more on paper, white and muted
+    hair: '#E6E8ED',
+    mapWash: '#E9EAED', // map placeholder and failure ground, before tiles draw
+    dash: '#B6BAC4', // non-text marks: disabled button edge
+    muted: '#ECEEF2',
     error: '#BE1E2D',
-    onFill: '#FFFFFF', // text and icons on cobalt, olive, blue, error and clayInk fills
+    onFill: '#FFFFFF', // text and icons on obsidian, olive, graphite, error and clayInk fills
     errorPale: '#FCE4E5',
     warn: '#8A4600', // waiting on a person: burnt orange, apart from the yellow of the vehicle and from error red
     warnPale: '#FFE8CC',
-    shade: '#0D173080', // modal scrim over full-screen sheets
+    shade: '#11131880', // modal scrim over full-screen sheets
   },
   night: {
     paper: colors.night.ground,
@@ -123,8 +124,8 @@ export const palettes = {
     faint: colors.night.inkFaint,
     olive: lines.night.send.color,
     olivePale: lines.night.send.tint,
-    forest: colors.night.action, // light cobalt: the Night action colour
-    lime: colors.night.actionAccent, // ink, on the light action
+    forest: colors.night.action, // crisp off-white: the Night action colour
+    lime: colors.night.actionAccent, // obsidian ink, on the off-white action
     clay: brand.clay,
     clayInk: '#FFB866',
     clayPale: '#3A2E08',
@@ -135,8 +136,8 @@ export const palettes = {
     line: colors.night.line,
     field: colors.night.lineStrong,
     hair: colors.night.hairline,
-    mapWash: '#111930',
-    dash: '#3D4967',
+    mapWash: '#111419',
+    dash: '#3E4451',
     muted: colors.night.surfaceSunken,
     error: '#FF8E8E',
     onFill: colors.night.onAction,
@@ -153,16 +154,16 @@ export type Palette = { [K in keyof typeof palettes.day]: string };
 // `float` lifts what floats over the map (44 px controls, coach pills): a tighter contact shadow under a wide soft one by day,
 // and at night the same 1 px edge as a card plus a deep shadow that still reads on the dark map.
 export const shadows = {
-  day: { card: '0px 1px 2px rgba(13,23,48,0.06)', sheet: '0px -1px 0px rgba(13,23,48,0.06), 0px -6px 24px rgba(13,23,48,0.14)',
-    float: '0px 0px 0px 1px rgba(13,23,48,0.08), 0px 3px 10px rgba(13,23,48,0.16)' },
+  day: { card: '0px 1px 2px rgba(17,19,24,0.06)', sheet: '0px -1px 0px rgba(17,19,24,0.06), 0px -6px 24px rgba(17,19,24,0.14)',
+    float: '0px 0px 0px 1px rgba(17,19,24,0.08), 0px 3px 10px rgba(17,19,24,0.16)' },
   night: { card: `0px 0px 0px 1px ${colors.night.cardEdge}`, sheet: `0px -1px 0px 0px ${colors.night.line}, 0px -2px 16px rgba(0,0,0,0.5)`,
     float: `0px 0px 0px 1px ${colors.night.line}, 0px 8px 24px rgba(0,0,0,0.55)` },
 } as const;
 
 // An open map sheet sits a layer above the map: a 1 px rim catches the light on its top edge, and the map behind it dims a
-// little (design system 3, COMPONENTS §4: tapping the dim collapses the sheet). The dim is the same blue-black wash in both themes.
+// little (design system 3, COMPONENTS §4: tapping the dim collapses the sheet). The dim is the same ink wash in both themes.
 export const sheetDepth = {
-  dim: 'rgba(13,23,48,0.24)',
+  dim: 'rgba(17,19,24,0.24)',
   rim: { day: 'rgba(255,255,255,0.9)', night: colors.night.line },
 } as const;
 
@@ -197,7 +198,7 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 /** Colours public/map.html paints itself (its inline script is CSP-hashed, so it keeps literals): the land before tiles and the
  *  "you are here" dot, a conventional location blue kept apart from the brand blue. tests/map-ground-parity.test.mjs holds the
  *  page, src/map-page.tsx and src/map-page.native.tsx to these values. */
-export const mapColors = { land: { day: '#E6EAF1', night: '#0E1529' }, user: '#0A84E0' } as const;
+export const mapColors = { land: { day: '#E9EAED', night: '#111419' }, user: '#0A84E0' } as const;
 
 // ---------- Night for captains: after sunset, before sunrise (design system v2) ----------
 // The standard sunrise equation; Ramallah by default. Accurate to a few minutes, which is all a map colour needs.

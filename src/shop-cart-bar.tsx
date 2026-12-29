@@ -20,7 +20,7 @@ export function ShopCartBar({ cart, title, onPress }: { cart: Cart; title: strin
     <Press onPress={onPress} accessibilityLabel={fill(c.shopViewCart, { shop: cart.merchantName, total })} style={[styles.bar, { flexDirection: row, backgroundColor: palette.forest }]}>
       <View style={[styles.count, { backgroundColor: palette.onFill }]}><Txt variant="label" center style={{ color: palette.forest, fontVariant: ['tabular-nums'] }}>{cartCount(cart)}</Txt></View>
       <Txt variant="title" numberOfLines={large ? 2 : 1} style={{ flex: 1, color: palette.onFill }}>{title}</Txt>
-      <Txt variant="title" style={{ color: palette.lime, fontVariant: ['tabular-nums'] }}>{total}</Txt>
+      <Txt variant="title" style={{ color: palette.onFill, fontVariant: ['tabular-nums'] }}>{total}</Txt>
     </Press>
   </View>;
 }

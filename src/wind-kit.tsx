@@ -40,11 +40,11 @@ export function ControlStrip({ children, across = false, style }: { children: Re
   </RailContext.Provider>;
 }
 
-/** The one panel of a journey: white on cobalt, like the road signs. It holds a single fact (the arrival, the price, the day's
- *  earnings) and whatever explains it; a screen has at most one. */
+/** The white hero card of a journey: holds a single fact (the arrival, the price, the day's earnings) with clean type hierarchy
+ *  and subtle shadow (hairline at Night). No filled hero blocks. */
 export function SignPanel({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  const { colors } = useTheme();
-  return <View style={[{ borderRadius: radius.xl, backgroundColor: colors.sign, paddingHorizontal: space[4], paddingVertical: space[4], gap: space[3] }, style]}>{children}</View>;
+  const { colors, shadow } = useTheme();
+  return <View style={[{ borderRadius: radius.lg, backgroundColor: colors.sign, paddingHorizontal: space[4], paddingVertical: space[4], gap: space[3] }, shadow, style]}>{children}</View>;
 }
 
 /** Where a trip starts (an open ring) and where it ends (a solid pin): the same two marks on the map, in lists and in forms. */
@@ -83,8 +83,8 @@ const arrival = {
 } as const;
 const { lift } = css.create({ lift: { transitionProperty: 'transform', transitionDuration: '260ms', transitionTimingFunction: cubicBezier(0.34, 1.45, 0.64, 1) } });
 
-/** The three lines on Home as a radio group of tiles (only enabled lines). The chosen one turns to the sign colour, dark under
- *  white words, and its object stands taller, so the choice never depends on hue. `compact` keeps one short row beside live orders and on short windows. */
+/** The three lines on Home as a radio group of tiles (only enabled lines). The chosen one uses actionSoft fill with a 2 px ink
+ *  border and its object stands taller, so the choice never depends on hue. `compact` keeps one short row beside live orders and on short windows. */
 export function ServiceTiles({ value, onChange, items, label: groupLabel, compact = false }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; compact?: boolean }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
@@ -101,14 +101,16 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, compac
       return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
         onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
         style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
-          { backgroundColor: on ? colors.sign : palette.card, borderColor: on ? colors.sign : palette.field }, focused === line && focusRing(colors.focus),
+          { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? palette.forest : palette.line, borderWidth: on ? 2 : 1 },
+          !on && (flat ? { paddingHorizontal: space[1] + 1, paddingVertical: space[1] + 1 } : { paddingHorizontal: space[1] + 1, paddingBottom: space[1] + 1 }),
+          focused === line && focusRing(colors.focus),
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
           <Moving.View style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
             <Art name={lineArt[line]} service={!flat} size={flat ? 34 : 76} rtl={rtl} />
           </Moving.View>
         </Moving.View>
-        <Txt variant={flat ? 'label' : 'title'} center style={{ color: on ? colors.onSign : palette.ink }}>{label}</Txt>
+        <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
       </Pressable>;
     })}
   </View>;
@@ -233,7 +235,7 @@ export function JourneyRail({ step, label, live = false, sign = false }: { step:
   const { row, rtl } = useCopy();
   const still = useReducedMotion();
   const done = step === 4;
-  const road = sign ? colors.onSign : palette.forest, ahead = sign ? colors.onSignSoft : palette.field, ground = sign ? colors.sign : palette.card;
+  const road = palette.forest, ahead = palette.line, ground = sign ? colors.sign : palette.card;
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={[styles.road, { flexDirection: row }]}>
     {step > 0 && <StopMark size={14} color={road} hole={ground} />}
     <Moving.View style={[styles.roadDone, { backgroundColor: road }, !still && roadEase, { flexGrow: step }]} />
@@ -297,7 +299,7 @@ export function Note({ icon, children, tone }: { icon: IconName; children: strin
   </View>;
 }
 
-/** Safety surface (safety, trust, cash certainty, privacy, custody): sky tint + sky icon + ink copy. */
+/** Safety surface (safety, trust, cash certainty, privacy, custody): calm neutral fill + ink copy; amber only for attention. */
 export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 'safety' }: {
   icon?: IconName; children: string; tone?: 'safety' | 'warn' | 'muted';
 }) {
@@ -306,7 +308,7 @@ export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 
   const { row } = useCopy();
   const look = tone === 'warn' ? { bg: palette.warnPale, fg: palette.warn }
     : tone === 'muted' ? { bg: palette.muted, fg: palette.secondary }
-    : { bg: palette.bluePale, fg: palette.blue };
+    : { bg: palette.muted, fg: palette.ink };
   return <View style={[styles.safetyRow, { backgroundColor: look.bg, flexDirection: row }]}>
     <Ionicons name={icon} size={iconSize.md} color={look.fg} style={{ marginTop: 2 }} />
     <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>{children}</Txt>

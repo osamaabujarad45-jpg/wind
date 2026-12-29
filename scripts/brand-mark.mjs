@@ -1,13 +1,13 @@
 // The Wind mark, as data and as SVG. One source for the app icons (make_icon.mjs) and the posters (make_promo.mjs);
 // <Logo /> in src/ui.tsx draws the same numbers with views, and tests/brand-mark.test.mjs keeps the two equal.
 //
-// Wind 5 (23 December 2026): the mark is the Arabic letter و (waw), the first letter of ويند, written as a gust on a road sign. Its
-// head is a taxi-yellow ring, the place you are going, with a cobalt hole; its tail is a white gust that drops out of the head,
-// turns and runs out as a road. It reads as و, as a pin at the end of a road and as a sun over a road. Geometry lives in a
-// 0..100 box; the turn starts inside the head, so the line leaves the ring unbroken.
+// Wind 6 Monochrome (29 December 2026): the mark is the Arabic letter و (waw), the first letter of ويند, written as a gust on an
+// obsidian tile. Its head is a taxi-yellow ring, the place you are going, with an ink hole; its tail is an off-white gust that drops
+// out of the head, turns and runs out as a road. It reads as و, as a pin at the end of a road and as a sun over a road. Geometry
+// lives in a 0..100 box; the turn starts inside the head, so the line leaves the ring unbroken.
 
-export const BRAND = { paper: '#F3F5FA', tile: '#143FC4' /* cobalt */, tileDeep: '#0D2E96', stone: '#FDFEFF' /* the gust: one tone off white, see src/ui.tsx LOGO_GUST */,
-  head: '#FFC72C' /* taxi yellow */, ink: '#0D1730', white: '#FFFFFF' };
+export const BRAND = { paper: '#F5F6F8', tile: '#111318' /* obsidian */, tileDeep: '#2B2F38', stone: '#FDFEFF' /* the gust: one tone off white, see src/ui.tsx LOGO_GUST */,
+  head: '#FFC72C' /* taxi yellow */, ink: '#111318', white: '#FFFFFF' };
 
 export const MARK = {
   stroke: 10.5, // the gust

@@ -336,7 +336,7 @@ export default function Jobs() {
       icon={SUPPORT_URL.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} onPress={() => openLink(SUPPORT_URL!)} />
   </BoundedFooter> : undefined}>
     <SignPanel style={styles.approval}>
-      <Ionicons name="time-outline" size={32} color={palette.clay} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
+      <Ionicons name="time-outline" size={32} color={palette.warn} style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }} />
       <Txt variant="h1" header style={{ color: colors.onSign }}>{c.pendingTitle}</Txt>
       <Txt style={{ color: colors.onSign }}>{SUPPORT_URL ? c.pendingDesc : fill(c.pendingCallBack, { phone: ltr(me?.user.phone ?? '') })}</Txt>
     </SignPanel>
