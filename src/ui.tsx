@@ -482,11 +482,22 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   return off && reason ? <View style={{ marginBottom: 6 }}>{press}<Reason>{reason}</Reason></View> : press;
 }
 
-/** A labelled checkbox: the whole row is the target, and a refusal reason sits under it in the error colour. */
-export function Check({ checked, onChange, label, disabled, error }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; error?: string }) {
-  const { palette } = useTheme();
+/** A labelled checkbox: the whole row is the target, and a refusal reason sits under it in the error colour. `pill` renders a compact toggle pill. */
+export function Check({ checked, onChange, label, accessibilityLabel, disabled, error, pill }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; accessibilityLabel?: string; disabled?: boolean; error?: string; pill?: boolean;
+}) {
+  const { palette, colors } = useTheme();
+  const styles = useStyles();
+  const { row } = useCopy();
+  if (pill) {
+    return <Press accessibilityRole="checkbox" accessibilityLabel={aloud(accessibilityLabel ?? label)} accessibilityState={{ checked }} disabled={disabled}
+      onPress={() => onChange(!checked)} style={[styles.checkPill, { flexDirection: row }, checked && { backgroundColor: colors.actionSoft, borderColor: palette.forest }]}>
+      <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={18} color={error ? palette.error : checked ? palette.forest : palette.secondary} />
+      <Txt variant="micro" numberOfLines={1} style={{ color: palette.ink, flexShrink: 1 }}>{label}</Txt>
+    </Press>;
+  }
   return <View>
-    <Press accessibilityRole="checkbox" accessibilityLabel={aloud(label)} accessibilityState={{ checked }} disabled={disabled}
+    <Press accessibilityRole="checkbox" accessibilityLabel={aloud(accessibilityLabel ?? label)} accessibilityState={{ checked }} disabled={disabled}
       onPress={() => onChange(!checked)} style={{ minHeight: size.control, justifyContent: 'center' }}>
       <Row gap={8}>
         <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={26} color={error ? palette.error : checked ? palette.forest : palette.secondary} />
@@ -571,7 +582,7 @@ export function Stepper({ value, min = 1, max = 99, step = 1, onChange, label, d
 
 // Horizontal scroller that starts at the reading start: in Arabic the first item sits at the right edge. `reveal` (a child's
 // layout) scrolls just far enough to show that child when the start would leave it off-screen.
-export function Rail({ children, gap = 8, style, contentStyle, reveal }: { children: React.ReactNode; gap?: number; style?: StyleProp<ViewStyle>; contentStyle?: StyleProp<ViewStyle>; reveal?: LayoutRectangle }) {
+export function Rail({ children, gap = 8, style, contentStyle, reveal, label }: { children: React.ReactNode; gap?: number; style?: StyleProp<ViewStyle>; contentStyle?: StyleProp<ViewStyle>; reveal?: LayoutRectangle; label?: string }) {
   const { row, rtl } = useCopy();
   const ref = React.useRef<ScrollView>(null);
   const size = React.useRef({ view: 0, content: 0 });
@@ -588,6 +599,7 @@ export function Rail({ children, gap = 8, style, contentStyle, reveal }: { child
   // Only a new reveal scrolls, and leaves a scrolled rail alone when the chosen chip is already in view.
   React.useEffect(() => { if (reveal) place(true); }, [place, reveal]);
   return <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0 }, style]}
+    role={label ? 'region' : undefined} accessibilityLabel={aloud(label)}
     contentContainerStyle={[{ flexDirection: row, gap, flexGrow: 1 }, contentStyle]}
     scrollEventThrottle={16}
     onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; }}
@@ -651,12 +663,13 @@ export function CodeField({ label, value, onChangeText, length = 6, disabled, on
 }
 
 // error: shown under the field it belongs to (SYSTEM.md: error text near fields), with a red edge.
-export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, revealable, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength, inline }: {
+export function Field({ label, value, onChangeText, onBlur, placeholder, hint, multiline, keyboardType, secureTextEntry, revealable, autoComplete, autoCorrect, onSubmitEditing, returnKeyType, inputRef, icon, error, disabled, maxLength, inline, bare }: {
   label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; multiline?: boolean;
   hint?: string; // a rule the value must meet, shown under the field while typing (a placeholder vanishes at the first letter)
   keyboardType?: 'default' | 'phone-pad' | 'decimal-pad' | 'number-pad' | 'email-address'; secureTextEntry?: boolean; revealable?: boolean; autoCorrect?: boolean; autoComplete?: 'tel' | 'password' | 'new-password' | 'name' | 'email' | 'username' | 'one-time-code';
   onSubmitEditing?: () => void; onBlur?: () => void; returnKeyType?: 'go' | 'next'; inputRef?: React.RefObject<TextInput | null>; icon?: IconName; error?: string; disabled?: boolean; maxLength?: number;
   inline?: boolean; // a short number beside its label, for a long form of settings; large text puts the label back on top
+  bare?: boolean; // hides the visible label while keeping accessibilityLabel; compact pill composer for chat
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -685,22 +698,25 @@ export function Field({ label, value, onChangeText, onBlur, placeholder, hint, m
     const sub = Keyboard.addListener('keyboardDidHide', () => ref.current?.blur());
     return () => sub.remove();
   }, [focused, ref]);
-  const beside = inline && scale <= wrapAbove;
-  return <View style={styles.field}>
+  const beside = inline && !bare && scale <= wrapAbove;
+  const bareMin = Math.max(size.control, Math.ceil(28 * scale) + 20);
+  const bareEmpty = bare && scale > wrapAbove ? Math.max(bareMin, Math.ceil(28 * scale * 2) + 20) : bareMin;
+  const bareMax = Math.max(112, Math.ceil(28 * scale * 3) + 20);
+  return <View style={[styles.field, bare && styles.fieldBare]}>
     <View style={beside && { flexDirection: row, alignItems: 'center', gap: space[3] }}>
     {/* Tapping the label focuses its field, as on the web (A53 walk, 22 Nov). Screen readers already hear the label on the input,
         so the label and its text are hidden from them, and it is no keyboard stop on the web (Haiku PR #105 M1, M2). */}
-    <Pressable accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden tabIndex={-1} style={beside && { flex: 1 }}
+    {!bare && <Pressable accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden aria-hidden tabIndex={-1} style={beside && { flex: 1 }}
       disabled={disabled} onPress={() => ref.current?.focus()}>
       <Txt variant="label" style={{ marginBottom: beside ? 0 : 6 }}>{label}</Txt>
-    </Pressable>
-    <View style={[styles.inputWrap, { flexDirection: row }, focused && styles.inputFocused, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && { alignItems: 'flex-start' }, beside && { width: 112 }]}>
+    </Pressable>}
+    <View style={[styles.inputWrap, bare && styles.inputWrapBare, { flexDirection: row }, focused && styles.inputFocused, bare && focused && { paddingHorizontal: space[4] - 1 }, disabled && styles.inputDisabled, !!error && styles.inputError, multiline && !bare && { alignItems: 'flex-start' }, beside && { width: 112 }]}>
       {icon && <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />}
       <TextInput ref={ref} maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(label)} accessibilityHint={aloud(error || hint)} aria-disabled={disabled} editable={!disabled} maxLength={maxLength} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={disabled ? palette.secondary : palette.faint}
-        multiline={multiline} keyboardType={keyboardType} secureTextEntry={secureTextEntry && !visible} autoComplete={autoComplete === 'password' ? 'current-password' : autoComplete} autoCorrect={secureTextEntry ? false : autoCorrect} textAlign={inputAlign}
+        multiline={multiline} numberOfLines={bare ? (scale > wrapAbove ? 2 : 1) : undefined} keyboardType={keyboardType} secureTextEntry={secureTextEntry && !visible} autoComplete={autoComplete === 'password' ? 'current-password' : autoComplete} autoCorrect={secureTextEntry ? false : autoCorrect} textAlign={inputAlign}
         onSubmitEditing={onSubmitEditing} returnKeyType={returnKeyType ?? (onSubmitEditing ? 'go' : undefined)} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }}
         onContentSizeChange={multiline ? e => setTextHeight(Math.ceil(e.nativeEvent.contentSize.height)) : undefined}
-        autoCapitalize="none" /* measured: onContentSizeChange re-reads the height on every font change, and maxHeight caps it */ style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, { textAlign: inputAlign }, disabled && { color: palette.secondary }, (keyboardType === 'phone-pad' || autoComplete === 'username' || keyboardType === 'email-address') && { writingDirection: 'ltr' }, multiline && { minHeight: 70, maxHeight: 160, textAlignVertical: 'top', paddingTop: 12 }, multiline && textHeight > 0 && { height: textHeight }]} />
+        autoCapitalize="none" /* measured: onContentSizeChange re-reads the height on every font change, and maxHeight caps it */ style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, { textAlign: inputAlign }, disabled && { color: palette.secondary }, (keyboardType === 'phone-pad' || autoComplete === 'username' || keyboardType === 'email-address') && { writingDirection: 'ltr' }, bare ? [styles.inputBare, { minHeight: bareEmpty, maxHeight: bareMax }] : multiline && { minHeight: 70, maxHeight: 160, textAlignVertical: 'top', paddingTop: 12 }, bare && !value.length ? { height: bareEmpty } : multiline && textHeight > 0 && { height: Math.min(bare ? bareMax : 160, Math.max(bare ? bareMin : 70, textHeight)) }]} />
       {/* Android: a drag that starts on an unfocused field never reaches the page ScrollView, because ReactEditText keeps
           the touch whenever the field reports any scroll range (right-aligned text, or a line taller than the box at a large
           font scale; A53). Until focus this layer takes the touch, so the page scrolls; a tap focuses with the cursor at the end. */}
@@ -780,23 +796,27 @@ export function ListGroup({ children, bare }: { children: React.ReactNode; bare?
   </View>;
 }
 
-export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline, disabled }: {
+export function ListRow({ icon, label, value, onPress, danger, action, below, expanded, multiline, disabled, loading }: {
   icon: IconName; label: string; value?: string; onPress: () => void; tone?: keyof typeof tones; danger?: boolean;
   action?: boolean; // does something here (sign out) instead of opening a page: no chevron
   below?: boolean; // the value is a state line ("Current · Online · Open orders: 3"): it sits under the label
   expanded?: boolean; // the row opens and closes something under the list
   multiline?: boolean;
   disabled?: boolean; // a row whose action is already running (a profile switch in flight): shown dimmed and inert
+  loading?: boolean; // shows a busy indicator in place of the leading icon
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { row, rtl, align, language } = useCopy();
   const fontScale = useTextScale();
   const stacked = !!value && (!!below || fontScale > wrapAbove);
-  const a11yState = expanded !== undefined || disabled ? { ...(expanded !== undefined ? { expanded } : {}), ...(disabled ? { disabled } : {}) } : undefined;
-  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={a11yState} disabled={disabled} onPress={onPress} style={[styles.listRow, { flexDirection: row }, disabled && { opacity: 0.5 }]}>
+  const off = !!disabled || !!loading;
+  const a11yState = expanded !== undefined || off || loading ? { ...(expanded !== undefined ? { expanded } : {}), ...(off ? { disabled: true } : {}), ...(loading ? { busy: true } : {}) } : undefined;
+  return <Press accessibilityLabel={aloud(value ? `${label}: ${value}` : label)} accessibilityState={a11yState} disabled={off} onPress={onPress} style={[styles.listRow, { flexDirection: row }, off && !loading && { opacity: 0.5 }]}>
     {/* no tile behind the icon: tiles mark a service line only (wind-design §3) */}
-    <View style={styles.listIcon}><Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary} /></View>
+    <View style={styles.listIcon}>{loading ? <ActivityIndicator size="small" color={danger ? palette.error : palette.secondary} />
+      : <Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary}
+          style={rtl && /^(arrow-(forward|back)|return-up-back|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} />}</View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
       <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
         style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
@@ -1066,16 +1086,20 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   chipOn: { backgroundColor: palette.forest, borderColor: palette.forest },
   chipText: { fontSize: 15, lineHeight: 26, fontFamily: face.semibold, color: palette.ink },
   field: { marginBottom: space[3], minWidth: 0 },
+  fieldBare: { marginBottom: 0 },
+  checkPill: { minHeight: size.control, borderRadius: radius.pill, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.card, alignItems: 'center', gap: space[1], paddingHorizontal: space[3], paddingVertical: space[1] },
   codeCell: { flex: 1, minHeight: sizes.controlLg, maxWidth: sizes.controlLg, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   codeCellActive: { borderColor: palette.forest, borderWidth: 2 },
   codeDigit: { fontSize: 26, fontFamily: headingFont.bold, color: palette.ink, fontVariant: ['tabular-nums'] },
   codeInput: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: 0.02, color: 'transparent' },
   inputWrap: { alignItems: 'center', gap: space[2], borderWidth: 1, borderColor: palette.field, borderRadius: radius.md, paddingHorizontal: space[3], paddingVertical: 1, backgroundColor: palette.card, minWidth: 0 },
+  inputWrapBare: { borderRadius: 24, paddingHorizontal: space[4] },
   inputFocused: { borderColor: palette.forest, borderWidth: 2, paddingHorizontal: space[3] - 1, paddingVertical: 0 }, // 2px focus ring; the padding keeps the text and the height still
   inputError: { borderColor: palette.error, backgroundColor: palette.errorPale },
   inputDisabled: { borderColor: palette.dash, backgroundColor: palette.muted }, // a locked field must not look typeable (A53 walk, 18 Nov)
   fieldError: { flex: 1, color: palette.error, fontSize: 14, lineHeight: 24, fontFamily: face.semibold },
   input: { fontFamily: face.regular, flex: 1, minWidth: 0, width: '100%', minHeight: size.control, paddingVertical: space[3], color: palette.ink, fontSize: 16 },
+  inputBare: { minHeight: size.control, maxHeight: 112, paddingVertical: 10, textAlignVertical: 'center' },
   errorBox: { gap: space[2], alignItems: 'flex-start', backgroundColor: palette.errorPale, padding: space[3], borderRadius: radius.md, marginBottom: space[3] },
   errorMark: { marginTop: 3 },
   error: { flex: 1, color: palette.error, fontSize: 14, lineHeight: 24, fontFamily: face.semibold },

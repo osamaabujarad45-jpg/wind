@@ -160,8 +160,9 @@ test('the order screen and captain views wire the cash gate; cash wording stays 
   assert.ok(views.includes('export function CaptainDigitalPaymentCard'));
   assert.ok(views.includes("{`${railStatusLine(c, order, language, fill)} · ${c.railNoCash}`}"), 'the captain is told not to take cash');
   assert.ok(views.includes("? fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })\n      : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`"));
-  assert.ok(views.includes('!digital && senderPays && fill(c.pickupCashToCaptainNow'), 'no cash-to-captain phrase for a digital sender');
-  assert.ok(views.includes('{digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}'));
+  assert.ok(!views.includes('pickupCashToCaptainNow'), 'no duplicate cash-to-captain phrase in the focus card');
+  assert.ok(views.includes('const cashLine = digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) });'), 'digital settlement replaces every cash phrase for a digital sender');
+  assert.ok(views.includes("icon={digital ? 'card-outline' : 'cash-outline'}"), 'digital sender shows a card icon instead of cash');
 
   const receipt = read('app/receipt/[id].tsx');
   assert.ok(receipt.includes('const payment = receiptPaymentSummary(c, role, order, money, fill, language);'));

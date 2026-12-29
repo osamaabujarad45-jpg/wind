@@ -467,7 +467,7 @@ assert.doesNotMatch(sessionSource, /if \(endedUser\) void dropAccountOutboxStore
   assert.equal(newFromThem('7:2:a', theirs(3, 5)), 2, 'a new session revision starts its own unread state');
   assert.equal(newFromThem('7:1:b', theirs(5)), 1, "another captain's chat on the same order counts by itself");
   assert.equal(lastTheirs([{ id: 9, mine: true }, ...theirs(2)]), 2);
-  for (const card of ['<DrivingTools', '<CaptainCard', '<SenderPickupCodeCard', '<Chat key'])
+  for (const card of ['<DrivingTools', '<CaptainCard', '<Chat key'])
     assert.match(screen.slice(screen.lastIndexOf(card), screen.lastIndexOf(card) + 700), /newMessages=\{newMessages\}/, `${card} shows the count`);
   assert.match(screen, /const readKey = `\$\{accountId\}:\$\{apiSessionRevision\(\)\}:\$\{id\}:\$\{chatAssignment\}`;[^\n]*\n.*unread\?\.chat === readKey \? unread\.count : 0/, "one order's or session's count never shows on another");
   assert.match(screen, /<Check checked=\{!!messagesOnly\}/, 'Messages only uses the kit Check component');

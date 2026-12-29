@@ -155,7 +155,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   countText: { color: palette.onFill, fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
   toolBig: { minWidth: sizes.controlLg, minHeight: sizes.controlLg },
   tools: { alignItems: 'stretch', flexWrap: 'wrap', gap: space[2] },
-  navigateWrap: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 160 },
+  navigateWrap: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140 },
   navigate: { minHeight: sizes.controlLg, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[3] },
   money: { minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'space-between', gap: space[3] },
   moneyStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },

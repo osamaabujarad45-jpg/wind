@@ -285,7 +285,7 @@ export function MapSheet({ header, notices, footer, children, open, onOpenChange
           {headerInBody && notices && <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{notices}</ScrollView>}
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
-        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} scrollEventThrottle={100}
+        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} onContentSizeChange={onBodyHeight} scrollEventThrottle={100}
           onScroll={onBodyScroll && (({ nativeEvent: { contentSize, contentOffset, layoutMeasurement } }) => onBodyScroll(contentSize.height - contentOffset.y - layoutMeasurement.height))} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
           refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}

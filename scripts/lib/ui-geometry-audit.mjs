@@ -43,11 +43,15 @@ export async function checkInstallIcons(page) {
 export async function applyFontScale200(page) {
   await page.evaluate(() => {
     for (const el of document.querySelectorAll('body *')) {
-      if (el.dataset.windQaScaled || ![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim())) continue;
+      const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+      if (el.dataset.windQaScaled || (!isInput && ![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))) continue;
       el.dataset.windQaScaled = '1';
       const computed = getComputedStyle(el);
-      el.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
-      if (computed.lineHeight !== 'normal') el.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
+      // Read both computed values before writing either: getComputedStyle is live, so mutating fontSize first can double unitless/em line-height.
+      const fontSize = parseFloat(computed.fontSize);
+      const lineHeight = computed.lineHeight === 'normal' ? null : parseFloat(computed.lineHeight);
+      el.style.fontSize = `${fontSize * 2}px`;
+      if (lineHeight !== null && Number.isFinite(lineHeight)) el.style.lineHeight = `${lineHeight * 2}px`;
     }
   });
   await page.waitForTimeout(350);

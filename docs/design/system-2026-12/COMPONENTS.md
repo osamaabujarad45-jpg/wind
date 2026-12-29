@@ -147,7 +147,8 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 - **`Plate` and `PlateRow`** (`src/order-plates.tsx`): every other list or group of facts. Rows are split by a one pixel gap, never by lines a screen draws itself. `pad` for text rows, `paddingHorizontal: 16` around a `ListRow`.
 - **`LightFilter`** (`src/light-filter.tsx`): filters over a list. `FilterChips` stays for choosing a value in a form.
 - **`AdminLine`** (`src/admin-layout.tsx`): one surface per row of an operator's list, two pixels apart. A count that waits for the operator stands on yellow.
-- **`Field inline`** (`src/ui.tsx`): a short number beside its label, for a long settings form. Large text puts the label back on top.
+- **`Field inline` and `Field bare`** (`src/ui.tsx`): `inline` puts a short number beside its label for settings forms (large text puts the label back on top); `bare` hides the visible label while keeping `accessibilityLabel` and draws a 24-radius single-to-multi-line (48–112 dp) pill composer for Chat.
+- **`Check pill`** (`src/ui.tsx`): compact 48 dp pill toggle with `role="checkbox"` and optional separate `accessibilityLabel` (used for Chat's `Messages only` control).
 - **`Loading failed error={error}`** (`src/ui.tsx`): nothing arrived. It says why and offers Retry on one plate; a screen shows no second message. `ErrorText` is for something the person must correct, or a refresh that failed over data still on screen.
 - **`Card tone="warn"`**: a decision that waits on the person, a plate with a warn edge.
 - **Rows that wrap**: for the growing child use `flex: 1` with a `minWidth`. On a phone, Yoga ignores `flexBasis` when a wrapping row has exactly one child that both grows and shrinks, so the row never wraps and the text falls to one letter a line. A short figure (a clock, an order code) takes `flexGrow: 1, flexShrink: 0`.

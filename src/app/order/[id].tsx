@@ -53,10 +53,10 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Badge, BoundedFooter, Button, Card, Check, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy, useViewportHeight,
+  Appear, Avatar, Badge, BoundedFooter, Button, Card, Check, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Rail, Row, Screen, Txt, useCopy, useViewportHeight,
 } from '../../ui';
 import { DoneArt } from '../../art-scene';
-import { face, layers, motion, radius, sheet, space } from '../../theme';
+import { face, layers, motion, radius, sheet, sizes, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
 import { useOnce } from '../../use-once';
 import { useTextScale } from '../../use-text-scale';
@@ -654,19 +654,30 @@ function OrderDetail({ me }: { me: Me | null }) {
   const codeAtDoor = live && ['in_transit', 'on_hold', 'returning'].includes(order.status);
   const showBoarding = isCustomer && !!boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status);
   const hideParcelDeliveryCode = order.service === 'parcel' && (order.status === 'at_pickup' || (!!order.pickupCode && ['searching', 'assigned'].includes(order.status)));
+  const hasDeliveryCode = isCustomer && !!order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold';
+  const hasReturnCode = isCustomer && !!order.returnCode && !goodsTaken && !order.safetyHold;
+  const hasLiveCode = hasDeliveryCode || hasReturnCode;
   const codes = <>
     {/* P-Searching (G2): no code before a captain is assigned; parcel delivery code stays hidden until pickup completes (SHIP-04 / O-PickupCode). */}
-    {isCustomer && order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
-      <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
+    {hasDeliveryCode &&
+      <OrderCode digits={order.handoverCode!} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
         hint={order.service === 'ride' ? cashOrder ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : railStatusLine(c, order, language, fill) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
-    {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
-      <OrderCode digits={order.returnCode} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
+    {hasReturnCode &&
+      <OrderCode digits={order.returnCode!} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
   </>;
   const showEta = !!eta && !!location && !location.stale && !atPickup && !arrived; // the captain said they arrived: no minutes left to that stop
   // P-OnTheWay (G5): the minutes lead the peek and the code follows as one row, so the map keeps its share of the screen.
   const etaLeads = showEta && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
   // The code is asked for at the door: it joins the closed sheet when the arrival is near (or cannot be estimated), and leads the open one before that.
   const codeSoon = codeAtDoor && (!etaLeads || !eta || eta[1] <= 10);
+  const hasFocusCard = showParcelPickupCard || showBoarding || (codeSoon && hasLiveCode) || order.status === 'on_hold';
+  const dirMark = rtl ? '\u200f' : '\u200e';
+  const pickupHeadline = showParcelPickupCard
+    ? `${dirMark}${fill(order.pickupCode ? c.pickupCodeGiveTitle : c.pickupAtDoorTitle, { captain: isolate(order.driverName ?? c.driver) })}`
+    : '';
+  const hasMessageTool = live && canChat && activeStatuses.includes(order.status) && (mine || (isCustomer && !!order.driverName));
+  const parcelManageable = isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
+  const showCancelRow = ((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding);
   // The vehicle as the customer looks for it at the kerb: its kind, then the car itself when the captain gave it.
   const vehicleLine = [order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar)].filter(Boolean).join(' · ') || undefined;
   const isWaiting = (isCustomer || mine) && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status);
@@ -803,9 +814,13 @@ function OrderDetail({ me }: { me: Me | null }) {
   const stopAhead = !!mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold;
   const stopLabel = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) // returning goes back to the sender
     : order.status === 'in_transit' ? (order.service === 'ride' ? c.dropoff_ride : c.dropoff) : (order.service === 'ride' ? c.pickup_ride : c.pickup);
-  // What is true of the trip right now, most urgent first, on one plate: the next step, the road, the clock, then the car's own signal.
+  // What is true of the trip right now, most urgent first, on one plate: only facts that add something (C4).
   const tripFacts = [
-    next && !nearby && order.status !== 'on_hold' && <FactRow key="next" icon="arrow-forward-circle-outline" strong>{next}</FactRow>,
+    next && !nearby && !hasFocusCard && order.status !== 'on_hold' && <FactRow key="next" icon="arrow-forward-circle-outline" strong>{next}</FactRow>,
+    parcelManageable && !!order.returnRequestedAt && <FactRow key="return-requested" icon="checkmark-circle-outline">{c.returnRequested}</FactRow>,
+    parcelManageable && order.status === 'on_hold' && (order.resendHold?.allowed === false
+      ? <FactRow key="reattempt-limit" icon="alert-circle-outline" tone="attention">{c.err_reattempt_limit}</FactRow>
+      : !!order.resendRequestedAt && <FactRow key="resend-requested" icon="checkmark-circle-outline">{c.resendRequested}</FactRow>),
     order.exceptionReason && order.status === 'returning' &&
       <FactRow key="reason" icon="alert-circle-outline" tone="attention">{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</FactRow>,
     nearby && <FactRow key="nearby" icon="walk-outline" strong>{fill(c.driverNearby, { m: 500 })}</FactRow>,
@@ -817,8 +832,8 @@ function OrderDetail({ me }: { me: Me | null }) {
       && <FactRow key="booked" icon="calendar-outline" strong>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</FactRow>,
     // Tells the people following the courier why there is no ETA; the courier's own screen does not need it.
     live && order.sharedRun && !mine && location && !location.stale && <FactRow key="run" icon="layers-outline">{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</FactRow>,
-    // The icon follows the fix, not the poll: a dropped request must not make a live car look stale.
-    live && order.driverId && !order.driverTrackingEnded && <FactRow key="signal" icon={!location || location.stale || location.reconnecting ? 'time-outline' : 'locate-outline'}
+    // The icon follows the fix, not the poll: hidden at at_pickup when no fix exists yet; stale and weak-signal stay shown.
+    live && order.driverId && !order.driverTrackingEnded && (!!location || !atPickup) && <FactRow key="signal" icon={!location || location.stale || location.reconnecting ? 'time-outline' : 'locate-outline'}
       tone={location?.stale || location?.reconnecting ? 'attention' : undefined}>{location
         ? fill(location.stale ? c.lastDriver : location.reconnecting ? c.driverSignalWeak : mine ? c.liveYou : c.liveDriver, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })
         : mine ? c.noYourLocation : c.noDriverLocation}</FactRow>,
@@ -911,30 +926,9 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
         </View>)}
     </PlateRow></Plate>}
-    {isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning' && <Plate>
-      {!!order.returnRequestedAt && <FactRow icon="checkmark-circle-outline">{c.returnRequested}</FactRow>}
-      {order.status === 'on_hold' && (order.resendHold?.allowed === false
-        ? <FactRow icon="alert-circle-outline" tone="attention">{c.err_reattempt_limit}</FactRow>
-        : !!order.resendRequestedAt && <FactRow icon="checkmark-circle-outline">{c.resendRequested}</FactRow>)}
-      {recipientOpen ? <PlateRow pad style={{ gap: space[2] }}>
-        <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
-        <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
-        <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <Button title={c.save} size="sm" loading={busy === 'recipient'} disabled={!!busy}
-            onPress={() => act('recipient', `/orders/${order.id}/recipient`, { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }, () => setRecipientOpen(false))} />
-          <Button title={c.cancel} variant="ghost" size="sm" disabled={!!busy} onPress={() => setRecipientOpen(false)} />
-        </Row>
-      </PlateRow> : <>
-        <PlateRow><ListRow label={c.editRecipient} icon="person-outline" expanded={false}
-          onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} /></PlateRow>
-        {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <PlateRow pad><Button title={c.reattempt} variant="outline" icon="refresh-outline"
-          loading={busy === 'resend'} disabled={!!busy}
-          onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} /></PlateRow>}
-        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <PlateRow pad><Button title={c.returnRequest} variant="outline" icon="arrow-back-outline"
-          loading={busy === 'return'} disabled={!!busy}
-          onPress={() => act('return', `/orders/${order.id}/return-request`, {})} /></PlateRow>}
-      </>}
-    </Plate>}
+    {parcelManageable && !order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' &&
+      <View style={{ marginBottom: space[3] }}><Button title={c.reattempt} icon="refresh-outline" loading={busy === 'resend'} disabled={!!busy}
+        onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} /></View>}
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onReload={reload} />}
     {order.shop && mine && atPickup && !order.safetyHold &&
       <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
@@ -991,10 +985,12 @@ function OrderDetail({ me }: { me: Me | null }) {
     </>}
 
     {/* Codes sit above the chat: they are what the customer needs at the door. One mounted chat keeps its draft and announces while a panel is open. */}
-    <Plate style={focusedPanel && !chatPanel && styles.away}>
+    <Plate style={[focusedPanel && !chatPanel && styles.away, chatPanel && styles.chatPlate]}>
     {(isAdmin || ((isCustomer || mine) && contactVisible && !pushed.driverChanged)) && order.driverId &&
       <Chat key={`${me.user.id}:${order.id}:${chatAssignment}`} orderId={order.id} assignment={chatAssignment} queueState={chatOutbox} canWrite={canChat} live={activeStatuses.includes(order.status)}
-        open={openChatKey === chatKey} onHeight={chatEnd} newMessages={newMessages} readKey={readKey} onUnread={handleUnread}
+        open={openChatKey === chatKey} hideClosedRow={hasMessageTool} peerName={mine ? (order.customerName ?? c.customer) : (order.driverName ?? c.driver)}
+        minThreadHeight={Math.max(200, Math.round(viewportHeight * 0.42))}
+        onHeight={chatEnd} newMessages={newMessages} readKey={readKey} onUnread={handleUnread}
         onOpenChange={open => { if (!canChat) setOpenChatKey(open ? chatKey : null); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
@@ -1041,6 +1037,16 @@ function OrderDetail({ me }: { me: Me | null }) {
           {order.collected?.reason && (isAdmin || isDriver) && <Detail label={c.doorReasonShort} value={c[`variance_${order.collected.reason}`]} />}
       </View>
     </OrderSection>
+    {parcelManageable && (recipientOpen ? <PlateRow pad style={{ gap: space[2] }}>
+      <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
+      <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
+      <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <Button title={c.save} size="sm" loading={busy === 'recipient'} disabled={!!busy}
+          onPress={() => act('recipient', `/orders/${order.id}/recipient`, { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }, () => setRecipientOpen(false))} />
+        <Button title={c.cancel} variant="ghost" size="sm" disabled={!!busy} onPress={() => setRecipientOpen(false)} />
+      </Row>
+    </PlateRow> : <PlateRow><ListRow label={c.editRecipient} icon="person-outline" expanded={false}
+      onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} /></PlateRow>)}
     {isCustomer && (live || order.sharing) && <OrderSection key={`sharing-${order.id}`} label={c.trackingLink} icon="link-outline">
       <View style={{ gap: 8 }}>
       <Txt variant="caption">{c.shareHint}</Txt>
@@ -1056,12 +1062,18 @@ function OrderDetail({ me }: { me: Me | null }) {
       </View>
     </OrderSection>}
     {(isCustomer || isAdmin) && (order.service === 'parcel' || order.service === 'freight') && <CustodyChain orderId={order.id} />}
+    {parcelManageable && !order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <PlateRow>
+      <ListRow label={c.returnRequest} icon="arrow-back-outline" action loading={busy === 'return'} disabled={!!busy}
+        onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />
+    </PlateRow>}
     {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
       <PlateRow><ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} /></PlateRow>}
     {canSendAnother(order, role) && <PlateRow><ListRow label={c.sendAnother} icon="add-circle-outline"
       onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} /></PlateRow>}
     {maneuver && <PlateRow><ListRow label={c.helpWithOrder} icon="help-circle-outline"
       onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} /></PlateRow>}
+    {showCancelRow && <PlateRow><ListRow label={c.cancelOrder} danger icon="close-circle-outline" disabled={!!busy}
+      onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} /></PlateRow>}
     </>}
     </Plate>
     {!focusedPanel && <>
@@ -1213,9 +1225,6 @@ function OrderDetail({ me }: { me: Me | null }) {
         </PlateRow>
       </Plate>}
 
-      {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && !focusedPanel && // the searching card and an open focused panel already carry it
-        <Plate style={styles.lone}><PlateRow><ListRow label={c.cancelOrder} danger icon="close-circle-outline" disabled={!!busy}
-          onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} /></PlateRow></Plate>}
     </View>
     </>}
   </>;
@@ -1307,22 +1316,32 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
         </View> : <>
           <SignPanel style={styles.liveHead}>
-            <Row gap={8} style={{ flexWrap: 'wrap' }}>
-              {statusBadge}
-            </Row>
-            {etaLeads && eta && <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero sign />}
+            {etaLeads && eta ? <>
+              <Row gap={8} style={{ flexWrap: 'wrap' }}>
+                {statusBadge}
+              </Row>
+              <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero sign />
+            </> : showParcelPickupCard ? (
+              <Txt variant="h1" header style={{ color: colors.onSign }}>{pickupHeadline}</Txt>
+            ) : order.status === 'on_hold' ? (
+              <Row gap={space[2]} style={{ alignItems: 'center' }}>
+                <Ionicons name="alert-circle-outline" size={22} color={stateLook.attention.mark} />
+                <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{statusText(c, order, mine, now)}</Txt>
+              </Row>
+            ) : (
+              <Txt variant="h1" header style={{ color: colors.onSign }}>{statusText(c, order, mine, now)}</Txt>
+            )}
             <JourneyRail step={railStep} label={c.tripProgress} live={railLive} sign />
           </SignPanel>
           {holdLines}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
-            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat} newMessages={newMessages}
-            onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
-          {isCustomer && order.driverName && !showParcelPickupCard && <CaptainCard name={order.driverName} rating={order.driverRating}
+            waitingLeft={isWaiting ? waitingLeft : null} />}
+          {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
+          {!showParcelPickupCard && waitingClock}
+          {codeSoon && <View>{codes}</View>}
+          {isCustomer && order.driverName && <CaptainCard name={order.driverName} rating={order.driverRating}
             vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
-          {waitingClock}
-          {codeSoon && <View>{codes}</View>}
-          {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
         </>)}
       </View>}
       footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : doorLater ? <BoundedFooter>
@@ -1487,18 +1506,21 @@ function useChatOutbox(userId?: number) {
   return { store, unsent, keep, loaded };
 }
 
-// In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context, newMessages = 0, readKey, onUnread }: {
+// In-trip chat: Uber/Careem/WhatsApp-style conversation when active, collapsible history section for admin/finished trips.
+function Chat({ orderId, assignment, queueState, canWrite, live, open, hideClosedRow, peerName, minThreadHeight, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context, newMessages = 0, readKey, onUnread }: {
   newMessages?: number; readKey: string; onUnread?: (unread: { chat: string; count: number }) => void;
   queueState: ReturnType<typeof useChatOutbox>;
   assignment: string;
-  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
+  orderId: number; canWrite: boolean; live: boolean; open?: boolean; hideClosedRow?: boolean; peerName?: string; minThreadHeight?: number;
+  onOpenChange?: (open: boolean) => void; onHeight?: () => void;
   messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void; context?: ReactNode;
 }) {
-  const { colors, palette } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
-  const { c, err, language, row, rtl } = useCopy();
+  const { c, err, language, rtl } = useCopy();
   const { stamp } = useFormat();
+  const { width } = useWindowDimensions();
+  const textScale = useTextScale();
   const { data, error, reload, setData } = useApi<Message[]>(`/orders/${orderId}/messages`, live ? 5000 : undefined);
   // Announce only new messages from the other side; a live region around the list would re-read it every poll.
   const seen = useRef<number | null>(null);
@@ -1554,20 +1576,28 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
   }
   const mineUnsent = unsent.filter(u => u.orderId === orderId);
   const recent = (data ?? []).slice(-20);
+  // Keep Chat mounted when hidden behind the CaptainCard/DrivingTools button so draft, outbox and unread polling stay live.
+  if (hideClosedRow && !open) return null;
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <OrderSection label={c.messages} value={newMessages ? fill(c.chatNew, { n: newMessages }) : undefined} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
-    <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
-    {canWrite && onToggleMessagesOnly && <View style={{ marginBottom: space[2] }}><Check checked={!!messagesOnly} onChange={() => onToggleMessagesOnly()} label={c.chatMessagesOnlySub} /></View>}
+  const compactHeader = width < 400 || textScale > wrapAbove;
+  const canSend = !busy && !!draft.trim();
+  const messagesOnlyControl = canWrite && onToggleMessagesOnly && (
+    <Check checked={!!messagesOnly} pill onChange={() => onToggleMessagesOnly()} label={c.chatMessagesOnlyShort} accessibilityLabel={c.chatMessagesOnlySub} />
+  );
+  const thread = <>
     {error && !data ? <Loading failed onRetry={reload} error={error} /> : recent.length === 0
-      ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
-      : <View style={{ gap: 6, marginBottom: 8 }}>
-        {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}
-          accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}${comma(language)}${stamp(m.createdAt)}`)}>
-          {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
-          <Txt>{isolate(m.body)}</Txt>
-          <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
-        </View>)}
+      ? <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.chatEmpty}</Txt>
+      : <View style={styles.chatList}>
+        {recent.map((m, i) => {
+          const showRole = !m.mine && (i === 0 || recent[i - 1].mine || recent[i - 1].role !== m.role);
+          return <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.forest : palette.muted }]}
+            accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}${comma(language)}${stamp(m.createdAt)}`)}>
+            {showRole && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
+            <Txt style={{ color: m.mine ? palette.onFill : palette.ink }}>{isolate(m.body)}</Txt>
+            <Txt variant="micro" style={m.mine ? styles.bubbleMetaMine : styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
+          </View>;
+        })}
       </View>}
     {/* Unknown legacy recipients and previous assignments are discard-only. Never display their text in a new chat. */}
     {mineUnsent.map(u => u.assignment !== assignment
@@ -1592,22 +1622,48 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, onOpenCha
     </>}
     {context}
     {canWrite && <>
-      <Txt variant="micro" style={{ marginBottom: 4 }}>{c.chatQuickReplies}</Txt>
-      <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
-          <Txt variant="label" style={{ color: palette.forest }}>{c[key]}</Txt>
-        </Press>)}
+      <View style={styles.chatComposerArea}>
+        <View style={styles.quickRail}>
+          <Rail label={c.chatQuickReplies} gap={space[2]} contentStyle={{ paddingVertical: 2 }}>
+            {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
+              <Txt variant="label" numberOfLines={1} style={{ color: palette.ink }}>{c[key]}</Txt>
+            </Press>)}
+          </Rail>
+        </View>
+        {/* Send sits beside the pill field, as in messaging apps: below it, the keyboard would cover it while typing. */}
+        <Row gap={space[2]} style={{ alignItems: 'flex-end' }}>
+          <View style={{ flex: 1 }}><Field bare label={c.chatMessage} placeholder={c.chatMessage} value={draft} onChangeText={setDraft} maxLength={500} multiline disabled={busy} /></View>
+          <Press accessibilityLabel={c.send} accessibilityState={{ busy }} disabled={!canSend} dim={false} onPress={() => send(draft)}
+            style={[styles.send, !canSend && { backgroundColor: palette.muted }]}>
+            {busy ? <ActivityIndicator size="small" color={palette.secondary} />
+              : <Ionicons name="send" size={iconSize.lg} color={canSend ? palette.onFill : palette.secondary} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
+          </Press>
+        </Row>
       </View>
-      {/* Send sits beside the field, as in messaging apps: below it, the keyboard would cover it while typing. */}
-      <Row gap={8} style={{ alignItems: 'flex-end' }}>
-        <View style={{ flex: 1 }}><Field label={c.chatMessage} value={draft} onChangeText={setDraft} maxLength={500} multiline disabled={busy} /></View>
-        <Press accessibilityLabel={c.send} accessibilityState={{ busy }} disabled={busy || !draft.trim()} onPress={() => send(draft)} style={styles.send}>
-          {busy ? <ActivityIndicator size="small" color={palette.onFill} />
-            : <Ionicons name="send" size={iconSize.lg} color={palette.onFill} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
-        </Press>
-      </Row>
     </>}
     <ErrorText>{failure}</ErrorText>
+  </>;
+  if (canWrite && open) {
+    return <PlateRow onLayout={onHeight} style={styles.chatFocused}>
+      <View style={styles.chatHeaderWrap}>
+        <Row gap={space[2]} style={styles.chatHeaderRow}>
+          <Avatar name={peerName || c.messages} size={32} />
+          <Txt variant="title" numberOfLines={1} style={{ flex: 1 }}>{isolate(peerName || c.messages)}</Txt>
+          {!compactHeader && messagesOnlyControl}
+          <IconButton icon="close" label={c.close} tone="muted" onPress={() => onOpenChange?.(false)} />
+        </Row>
+        {compactHeader && messagesOnlyControl && <View style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }}>{messagesOnlyControl}</View>}
+        <Txt variant="caption" style={styles.chatPrivacy}>{c.chatPrivacyNote}</Txt>
+      </View>
+      <View style={[styles.chatThreadWrap, !!minThreadHeight && { minHeight: minThreadHeight }]}>
+        {thread}
+      </View>
+    </PlateRow>;
+  }
+  return <OrderSection label={c.messages} value={newMessages ? fill(c.chatNew, { n: newMessages }) : undefined} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
+    <Txt variant="caption" style={[styles.chatPrivacy, { marginBottom: space[2] }]}>{c.chatPrivacyNote}</Txt>
+    {messagesOnlyControl && <View style={{ marginBottom: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }}>{messagesOnlyControl}</View>}
+    {thread}
   </OrderSection>;
 }
 
@@ -1741,7 +1797,7 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   liveHead: { gap: space[2], marginBottom: space[2] },
   drive: { gap: space[3] },
   away: { display: 'none' },
-  waiting: { gap: space[1] },
+  waiting: { gap: space[1], marginBottom: space[2] },
   done: { marginBottom: space[3] },
   lone: { marginBottom: 0 },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
@@ -1755,8 +1811,18 @@ const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   unsent: { backgroundColor: colors.actionSoft, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
-  send: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
-  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.actionSoft },
+  bubbleMetaMine: { color: palette.onFill },
+  chatPlate: { marginBottom: 0 },
+  chatFocused: { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[3] },
+  chatHeaderWrap: { gap: space[2], paddingBottom: space[2], borderBottomWidth: 1, borderBottomColor: palette.hair },
+  chatHeaderRow: { minHeight: sizes.control, alignItems: 'center' },
+  chatPrivacy: { color: palette.secondary },
+  chatThreadWrap: { justifyContent: 'flex-end', gap: space[2] },
+  chatList: { gap: space[2], marginBottom: space[1] },
+  chatComposerArea: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], gap: space[2] },
+  quickRail: { marginHorizontal: -space[1] },
+  send: { width: 48, height: 48, borderRadius: radius.pill, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: palette.card },
 }));
 
 function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: number; fareCents: number; review: NonNullable<Order['pickupPayReview']>; onDone: () => unknown }) {
