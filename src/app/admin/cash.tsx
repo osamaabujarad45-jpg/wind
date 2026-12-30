@@ -339,7 +339,7 @@ export default function AdminCash() {
               <Row style={{ flex: 1, minWidth: 0, alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
                 <View style={{ flex: 1, minWidth: 118 }}>
                   <Txt variant="title">{isolate(row.name)}</Txt>
-                  <Txt variant="caption">{ltr(row.phone)}</Txt>
+                  {!expanded && <Txt variant="caption">{ltr(row.phone)}</Txt>}
                 </View>
                 <View style={{ flex: columns ? 0.85 : undefined, flexShrink: 1 }}>
                   <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: row.owedCents === 0 ? palette.secondary : palette.ink }}>{money(Math.abs(row.owedCents) / 100)}</Txt>
@@ -354,6 +354,7 @@ export default function AdminCash() {
             </Row>
           </Press>
           {expanded && <View style={{ gap: 8 }}>
+            <Txt variant="caption" selectable>{ltr(row.phone)}</Txt>
             {!columns && row.lastRemittanceAt != null && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
             {!formHere && <View style={{ width: '100%' }}>
               <AdminActions>

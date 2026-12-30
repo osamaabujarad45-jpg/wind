@@ -115,6 +115,12 @@ test('copy parity and screen wiring across merchant and customer store screens',
 
   const settings = read('src/merchant-settings.tsx');
   assert.match(settings, /HOURS_PRESETS\.map/);
+  assert.match(settings, /export function MerchantHours[\s\S]*?const shopProfile = me\?\.accountProfile\?\.mode === 'shop'/);
+  assert.match(settings, /!merchant\.hours\.length \? \(shopProfile \? c\.merchantBusyNone : c\.merchantHours24\)/);
+  assert.equal(copy.ar.merchantBusyNone, 'بدون');
+  assert.equal(copy.en.merchantBusyNone, 'None');
+  assert.equal(copy.ar.merchantHours24, '24 ساعة');
+  assert.equal(copy.en.merchantHours24, '24 hours');
   assert.match(settings, /export function MerchantPrep/);
   assert.match(settings, /min=\{1\} max=\{180\} step=\{5\}/, 'prep stepper preserves full server range 1..180');
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);

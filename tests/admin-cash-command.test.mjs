@@ -447,6 +447,9 @@ assert.equal(parseCashSlot(null), null);
 assert.deepEqual(parseCashSlot(JSON.stringify(command)), command);
 assert.match(screen, /setOpen\(o => formAfter\(o, outcome\)\)/);
 assert.match(screen, /open\?\.id === row\.driverId && !open\.uncertain && <Card[\s\S]*?<Button title=\{c\.cancel\}[^\n]*setOpen\(null\)/);
+assert.match(screen, /\{!expanded && <Txt variant="caption">\{ltr\(row\.phone\)\}<\/Txt>\}/);
+assert.match(screen, /\{expanded && <View style=\{\{ gap: 8 \}\}>\s*<Txt variant="caption" selectable>\{ltr\(row\.phone\)\}<\/Txt>\s*\{!columns && row\.lastRemittanceAt/);
+assert.match(screen, /<Press accessibilityLabel=\{\[row\.name, ltr\(row\.phone\)/);
 // A53 walk 18 Nov: resolving a waiting handover is an action (Confirm/Dispute handover), not a status word, and the form
 // names its decision, driver and amount; the save button is not a question.
 assert.doesNotMatch(screen, /title=\{c\.entry_(confirmed|disputed)\}/);

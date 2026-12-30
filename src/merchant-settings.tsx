@@ -63,15 +63,17 @@ const clockText = (value: string) => {
 type DisclosureProps = { open?: boolean; onToggle?: () => void };
 
 export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle }: MerchantSettingsProps & DisclosureProps) {
+  const { me } = useSession();
   const { c } = useCopy();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const toggle = onToggle ?? (() => setInternalOpen(value => !value));
+  const shopProfile = me?.accountProfile?.mode === 'shop';
   const [saved, setSaved] = useState(false);
   const first = merchant.hours[0];
   const uniform = !merchant.hours.length || (merchant.hours.length === 7 && new Set(merchant.hours.map(h => h.weekday)).size === 7
     && merchant.hours.every(h => h.openMinute === first.openMinute && h.closeMinute === first.closeMinute));
-  const summary = !merchant.hours.length ? c.merchantBusyNone : !uniform ? c.merchantHoursVary
+  const summary = !merchant.hours.length ? (shopProfile ? c.merchantBusyNone : c.merchantHours24) : !uniform ? c.merchantHoursVary
     : first.openMinute === 0 && first.closeMinute === 1440 ? c.merchantHours24 : ltr(`${hhmm(first.openMinute)}\u2013${hhmm(first.closeMinute)}`);
   return <PlateRow style={{ paddingHorizontal: space[4] }}>
     <CaptainDisclosure icon="time-outline" label={c.merchantHours} value={summary} expanded={open} onPress={toggle} />

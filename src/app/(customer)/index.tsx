@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useTextScale } from '../../use-text-scale';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
@@ -50,6 +50,7 @@ export default function Home() {
   const { me } = useSession();
   const { c, row, rtl, language, err, openLink } = useCopy();
   const { height } = useWindowDimensions(), fontScale = useTextScale();
+  const insets = useSafeAreaInsets();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
@@ -247,8 +248,11 @@ export default function Home() {
   const remaining = (peekSpace ?? 0) - stripContent;
   const linkGap = compact && remaining > 0 && remaining < MORE_LINK ? remaining : 0;
   // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
+  // The tall tiles and the pill need 201 dp of the closed sheet's 45% (map-sheet-geometry.ts); larger text adds to the tile name.
+  const sheetRoom = (sceneHeight || height - sizes.tabbar - insets.bottom) - insets.top;
+  const shortHome = sheetRoom < 660 + 65 * Math.max(0, fontScale - 1);
   const services = choice && <View style={styles.services}>
-    <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
+    <ServiceTiles compact={active.length > 0 || shortHome} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
     <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
@@ -273,7 +277,7 @@ export default function Home() {
     || (!!service && service !== 'shop' && (quickPlaces.length > 0 || !!here));
   const sheetOpen = hasHomeBody && open;
   if (!hasHomeBody && open) setOpen(false);
-  return <View onLayout={mapHostActive() ? e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height) : undefined}
+  return <View onLayout={e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height)}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     {focused && <SceneMap fill shared sceneHeight={sceneHeight} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
