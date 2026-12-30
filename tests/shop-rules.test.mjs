@@ -67,6 +67,33 @@ try {
       dropoffNote: 'Gate', contact: '0599520003', requestId: randomUUID() } });
   const row = id => db.prepare('SELECT o.status, s.* FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?').get(id);
 
+  // ---- an order keeps the minimum it was placed under, and a customer's yes keeps the order (DLV-06) ----
+  const tomato = await call('/merchant/items', { token: owner.token, body: { section: 'Veg', nameAr: 'بندورة', nameEn: 'Tomato', priceAgorot: 1500, byWeight: true } });
+  const smallMilk = await call('/merchant/items', { token: owner.token, body: { section: 'Dairy', nameAr: 'حليب صغير', nameEn: 'Small milk', priceAgorot: 400 } });
+  const minimum = minOrderAgorot => call(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { minOrderAgorot } });
+  const preparing = async lines => {
+    const { id } = await place(lines);
+    await call(`/merchant/orders/${id}/accept`, { token: owner.token, body: {} });
+    return call(`/merchant/orders/${id}/preparing`, { token: owner.token, body: {} });
+  };
+  const weigh = (order, weightGrams) => call(`/merchant/orders/${order.id}/lines/${order.shop.lines.find(l => l.byWeight).id}`, { token: owner.token, body: { weightGrams } });
+  const swapMilk = async order => call(`/merchant/orders/${order.id}/lines/${order.shop.lines.find(l => l.nameEn === 'Milk').id}`, { token: owner.token, body: { substituteItemId: smallMilk.id } });
+  const answer = async (order, decision) => call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: (await call(`/orders/${order.id}`, { token: customer.token })).shop.change.id, decision } });
+  const kilos = [{ itemId: tomato.id, qtyMilli: 2000, policy: 'remove' }];
+  let early = await preparing(kilos);
+  await minimum(5000);
+  assert.equal((await call(`/orders/${early.id}`, { token: owner.token })).shop.minimumAgorot, 2000, 'the shop is warned by the same minimum');
+  early = await weigh(early, 2000);
+  assert.deepEqual([early.status, early.shop.state], ['requested', 'preparing'], 'a later, higher minimum never ends an order already placed');
+  assert.equal((await weigh(early, 1000)).shop.cancelReason, 'below_minimum', 'its own minimum still does');
+  await minimum(2000);
+  let agreed = await swapMilk(await preparing([...kilos.map(l => ({ ...l, qtyMilli: 1000 })), { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' }]));
+  assert.equal(agreed.shop.state, 'awaiting_approval');
+  agreed = await answer(agreed, 'approve');
+  assert.deepEqual([agreed.status, agreed.shop.state, agreed.shop.goodsAgorot], ['requested', 'preparing', 1900], 'approve returns the order to preparing');
+  assert.equal((await weigh(agreed, 990)).shop.state, 'preparing', 'and the next weight does not end what the customer agreed to');
+  assert.equal((await answer(await swapMilk(await preparing()), 'decline')).shop.cancelReason, 'below_minimum', 'a decline still follows the minimum');
+
   // ---- the merchant declines with a typed reason (DLV-07) ----
   let o = await place();
   await err(`/merchant/orders/${o.id}/reject`, { token: owner.token, body: { reason: 'bored' } }, 400, 'invalid_input');

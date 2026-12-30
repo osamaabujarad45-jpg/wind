@@ -402,7 +402,7 @@ try {
       lineDecisions: { [String(smallLine(milk.id))]: 'approve', [String(smallLine(oil.id))]: 'decline' } } });
     assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
   }
-  // The same for a full approval when the shop's minimum rose while the customer was deciding.
+  // A full approval keeps the order, also when the shop's minimum rose while the customer was deciding (DLV-06).
   const raised = await placeOrder([
     { itemId: bread.id, qtyMilli: 1000, policy: 'remove' },
     { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' },
@@ -412,11 +412,12 @@ try {
   await persistence.run('UPDATE merchants SET min_order_agorot = 5000');
   for (let sent = 0; sent < 2; sent++) {
     const ended = await call(`/orders/${raised.id}/shop/consent`, { token: buyer.token, body: { changeId: raisedPaused.shop.change.id, decision: 'approve' } });
-    assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
+    assert.deepEqual([ended.status, ended.shop.state, ended.shop.cancelReason], ['requested', 'preparing', null]);
   }
   await persistence.run('UPDATE merchants SET min_order_agorot = 3000');
-  for (const id of [small.id, raised.id])
-    assert.equal(Number((await persistence.one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CANCELLED'", id)).n), 1);
+  for (const [id, action] of [[small.id, 'SHOP_CANCELLED'], [raised.id, 'SHOP_CHANGE_APPROVED']])
+    assert.equal(Number((await persistence.one('SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = ?', id, action)).n), 1);
+  await call(`/admin/orders/${raised.id}/shop/cancel`, { token: admin.token, body: { reason: 'merchant_request', note: 'Frees the customer for the next orders' } });
 
   // 5. Auto-apply batch when policies are 'similar' and combined total stays within cap (0 pause).
   const order3 = await placeOrder([
