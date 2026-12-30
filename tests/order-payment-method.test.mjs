@@ -75,12 +75,12 @@ if (postgres) {
   assert.match(book, /<PaymentMethodSelector paymentMethods=\{paymentMethods\} value=\{selectedRail\}/);
   assert.match(book, /pending \? pending\.payload\.paymentMethod \?\? 'cash'/, 'a saved command keeps the rail it was sent with');
   assert.match(cart, /\{payCash \? c\.shopCashAtDoor : c\.total\}/);
-  assert.match(cart, /\{payCash \? <>\{c\.shopCashOnly\} \{c\.noChangeBook\}<\/> : fill\(c\.payByRail,/);
+  assert.match(cart, /\{payCash \? c\.noChangeBook : fill\(c\.payByRail,/);
   assert.match(cart, /\.\.\.\(!payCash && \{ paymentMethod: selectedRail \}\)/);
   assert.match(cart, /<PaymentMethodSelector paymentMethods=\{paymentMethods\} value=\{selectedRail\}/);
   for (const language of ['en', 'ar']) {
     const c = copy[language];
-    for (const key of ['parcelRequestCash', 'rideRequestCash', 'bookingCashTerms', 'shopCashOnly', 'noChangeBook', 'shopCashAtDoor']) assert.ok(c[key], key);
+    for (const key of ['parcelRequestCash', 'rideRequestCash', 'bookingCashTerms', 'noChangeBook', 'shopCashAtDoor']) assert.ok(c[key], key);
     for (const key of ['parcelRequestPay', 'rideRequestPay', 'rideRuleRail']) {
       if (key !== 'rideRuleRail') { assert.match(c[key], /\{p\}/); assert.match(c[key], /\{m\}/); }
       assert.doesNotMatch(c[key], /cash|كاش|نقد/i, `${language}.${key} never says cash`);
@@ -89,7 +89,7 @@ if (postgres) {
       assert.match(c[key], language === 'ar' ? /كاش فقط/ : /cash only/i, key);
     }
     assert.match(c.payByRail, /\{m\}/);
-    for (const term of [c.bookingCashTerms, c.shopCashOnly, c.noChangeBook]) assert.ok(!c.payByRail.includes(term));
+    for (const term of [c.bookingCashTerms, c.noChangeBook]) assert.ok(!c.payByRail.includes(term));
   }
 
   // The selector renders nothing in a cash-only market (Palestine: no change on screen) and the active rails elsewhere.

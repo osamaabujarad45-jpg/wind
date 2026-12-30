@@ -297,8 +297,8 @@ assert.ok(receiptSource.includes('<ReceiptCashHeader') && receiptSource.includes
 const shopPricingViewsSource = fs.readFileSync(path.join(srcDir, 'shop-pricing-views.tsx'), 'utf8');
 const cartSource = fs.readFileSync(path.join(srcDir, 'app/shop/cart.tsx'), 'utf8');
 const shopUiSource = fs.readFileSync(path.join(srcDir, 'shop-ui.tsx'), 'utf8');
-assert.ok(shopPricingViewsSource.includes('export function ShopCartLowerNote') && shopPricingViewsSource.includes('export function CaptainShopFeePanel') && shopPricingViewsSource.includes('export function ShopDriverLoweredCard'), 'shop-pricing-views exports P-CartPrice, D-ShopFee, and P-DriverLowered components');
-assert.ok(cartSource.includes('<ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx wires P-CartPrice SafetyRow, olive ₪0 service fee, and total-labeled Place order CTA');
+assert.ok(!shopPricingViewsSource.includes('ShopCartLowerNote') && shopPricingViewsSource.includes('export function CaptainShopFeePanel') && shopPricingViewsSource.includes('export function ShopDriverLoweredCard'), 'shop-pricing-views drops P-CartPrice prose and keeps D-ShopFee and P-DriverLowered components');
+assert.ok(!cartSource.includes('ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx drops repeated fee prose and keeps olive ₪0 service fee and total-labeled Place order CTA');
 assert.ok(driverIndexSource.includes('<CaptainShopFeePanel') && driverIndexSource.includes('deliveryFee: chosenFee'), 'driver/index.tsx wires D-ShopFee downward-only fee chips and accept payload');
 assert.ok(shopUiSource.includes('<ShopDriverLoweredCard') && shopUiSource.includes('originalDeliveryFeeAgorot'), 'shop-ui.tsx wires P-DriverLowered informational notice and strikethrough lowered fee');
 // Cash pricing Group 6: D-Problem, D-NoShow, O-Cancel, D-Chat, D-Call, D-Earnings and month-plan removal.
@@ -466,8 +466,7 @@ assert.ok(
   earningsSource.includes('cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
-assert.match(earningsSource, /periodBar: \{ borderRadius: radius\.md, padding: space\[1\] \}/, 'earnings period bar on tokens');
-assert.match(earningsSource, /periodTab: \{ minHeight: sizes\.touchMin, borderRadius: radius\.sm/, 'earnings period tab keeps the 48 touch floor via sizes.touchMin');
+assert.match(earningsSource, /<Choices tabs label=\{c\.earnings\}/, 'earnings uses the shared tab choices');
 assert.match(earningsSource, /capAlert: \{ marginVertical: space\[2\] \}/, 'cash-limit alert spacing on tokens (the Banner draws the surface)');
 assert.ok(
   officeUiSource.includes('<Countdown') &&

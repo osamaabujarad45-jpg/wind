@@ -16,8 +16,8 @@ export const things = {
     const front = 'M34 92H178V238H48Q40 238 39 230Z';
     return turn(12, 150, 70, vol(rect(128, 14, 40, 120, 20), C.crust, C.crustD, 12, 0, [34, 58].map(y => fill(`M126 ${y + 12}L170 ${y}V${y + 10}L126 ${y + 22}Z`, C.cream)).join('')))
       + leaf(84, 100, 1.05, -112) + leaf(78, 100, 1, -64, '#6DB35F', C.leaf) + leaf(66, 100, .8, -140, C.leafD, C.leafD)
-      + fill('M178 92L214 80V220Q214 226 209 228L178 238Z', C.tomatoD) + fill('M34 92L70 80H214L178 92Z', '#8A2115') + fill(front, C.tomato)
-      + fill('M36.7 170H178V200H38.7Z', C.white) + fill('M178 170L214 158V188L178 200Z', C.paleD) + line('M76 112C76 146 136 146 136 112', C.tomatoD, 9);
+      + fill('M178 92L214 80V220Q214 226 209 228L178 238Z', C.plumD) + fill('M34 92L70 80H214L178 92Z', '#551239') + fill(front, C.plum)
+      + fill('M36.7 170H178V200H38.7Z', C.white) + fill('M178 170L214 158V188L178 200Z', C.paleD) + line('M76 112C76 146 136 146 136 112', C.plumD, 9);
   },
   basket: () => { // the grocer's basket
     const body = 'M22 124H234L214 226Q212 238 200 238H56Q44 238 42 226Z';

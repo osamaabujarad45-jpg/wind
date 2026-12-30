@@ -27,6 +27,14 @@ export function clampParcelPieceCount(value: number): number {
   if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
   return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
 }
+
+export function tripCountKey(n: number): 'zero' | 'one' | 'two' | 'few' | 'many' {
+  if (n === 0) return 'zero';
+  if (n === 1) return 'one';
+  if (n === 2) return 'two';
+  const mod = n % 100;
+  return mod >= 3 && mod <= 10 ? 'few' : 'many';
+}
 /** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
 export function parcelPieceCountText(template: string, count?: number | null): string | null {
   if (typeof count !== 'number' || !Number.isFinite(count) || count <= PARCEL_PIECE_MIN) return null;

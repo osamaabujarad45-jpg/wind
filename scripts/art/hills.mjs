@@ -82,7 +82,7 @@ export function hills() {
   const leftCrest = [[-60, 800], [90, 812], [260, 880], [440, 960], [640, 1010], [860, 1030], [1230, 1060]];
   const frontCrest = [[-60, 1130], [160, 1096], [420, 1060], [700, 1010], [960, 940], [1230, 890]];
   const climb = [[985, 1010, 74], [840, 972, 60], [640, 944, 50], [520, 905, 42], [560, 862, 34], [690, 834, 28], [770, 800, 23], [742, 768, 18], [716, 748, 15]];
-  const near = [[-120, 1262, 190], [120, 1246, 182], [420, 1214, 168], [700, 1176, 150], [930, 1122, 122], [1050, 1070, 98], [1040, 1032, 82], [985, 1010, 74]];
+  const near = [[-120,1262,190],[120,1246,182],[420,1214,168],[700,1176,150],[930,1122,126],[1130,1060,104],[1290,1000,86]];
   const next = seeded(41), trees = (list, s) => list.map(([x, y]) => olive(x, y, s * (.92 + next() * .2))).join('');
   const car = (x, y, scale, tilt) => move(x, y, vehicles.van(), tilt, scale);
   const inside = hill(townCrest);
@@ -106,10 +106,10 @@ export function hills() {
     + trees([[872, 900], [1000, 912], [1112, 934]], .8)
     // The near slope and the road the taxi is on.
     + fill(hill(frontCrest), P.grass) + clip(hill(frontCrest), terraces(frontCrest, [64, 150, 90], [P.soil, P.grassD, P.soil], 9))
-    + fill(ribbon(near, 9), P.wall) + fill(ribbon(near), P.road) + dashes(near, 0, .93)
-    + trees([[610, 1092], [760, 1070]], 1.15) + trees([[1120, 1190]], 1.5) + trees([[250, 1130]], 1.2)
-    + trees([[60, 1386], [520, 1400], [930, 1356]], 1.9)
-    + fill('M300 1268L620 1226L650 1244L330 1290Z', '#23272F') + car(316, 1075, 1.16, -7)
+    + fill(ribbon(near, 9), P.wall) + fill(ribbon(near), P.road) + dashes(near, 0, 1)
+    + trees([[610, 1092], [760, 1070]], 1.15) + trees([[1120, 1250]], 1.5) + trees([[250, 1130]], 1.2)
+    + trees([[60, 1386], [640, 1452], [930, 1356]], 1.9)
+    + move(482, 1240, fill(oval(0, 0, 142, 12), C.slateD), -7) + car(316, 1075, 1.16, -7)
     // The place it is going.
     + fill(oval(716, 750, 40, 11), P.wallD) + move(716, 750, fill(PIN(0), C.pale) + clip(PIN(0), fill('M0-420H200V40H0Z', C.paleD)) + fill(PIN(14), C.slateD) + clip(PIN(14), fill('M34-420H240V60H-10Q60-120 34-420Z', C.ink)) + vol(oval(0, -238, 38), C.yellow, C.yellowD, 14, 10))
     + '</svg>\n';

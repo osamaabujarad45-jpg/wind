@@ -56,7 +56,7 @@ type OutboxReviewItem = {
 };
 
 // Validated with the dataviz palette checker (CVD-safe on Day #FFFFFF and Night #16191F cards):
-// commission follows palette.blue (#2F3542 Day / #C9CED8 Night, >=11:1); subscriptions keeps #C77420 (>=3.7:1 in both themes).
+// 3.53:1 Day, 4.99:1 Night against the card; 3.48:1 Day, 2.24:1 Night against commission, so the gap and legend carry the difference.
 const SUBSCRIPTION_SERIES = '#C77420';
 
 export default function Dashboard() {

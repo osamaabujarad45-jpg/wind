@@ -5,7 +5,7 @@ import { cashLines } from '../src/cash-lines.ts';
 // Earnings truth (research priority #9): the driver sees how the cash balance with Wind is made from the server's totals.
 for (const language of ['ar', 'en']) {
   const c = copy[language];
-  for (const key of ['cashFromCommission', 'cashFromShop', 'promoCredits', 'cashAdjustments', 'cashHandedOver', 'cashPendingTotal', 'cashBreakdownHint', 'cashOwedHint'])
+  for (const key of ['cashFromCommission', 'cashFromShop', 'promoCredits', 'cashAdjustments', 'cashHandedOver', 'cashPendingTotal', 'cashOwedHint'])
     assert.ok(c[key]?.trim(), `${language}: ${key}`);
   // Every part, signed in the "owed to Wind" direction, adds up to the balance.
   const all = { owedCents: 1500 - 300 + 200 - 1000 + 450, commissionCents: 1500, discountsCents: 300, adjustmentsCents: 200, remittedCents: 1000, shopCents: 450 };

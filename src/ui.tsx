@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View,
-  type ColorValue, type GestureResponderEvent, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
+  type ColorValue, type DimensionValue, type GestureResponderEvent, type LayoutRectangle, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Art, type ArtName } from './art';
@@ -515,10 +515,10 @@ export function Reason({ children }: { children: string }) {
 
 // A row of mutually exclusive options. `label` names the group for a screen reader (pass a translated word,
 // never an English literal); without it the group stays unnamed, as it was.
-export function Choices<K extends string>({ items, value, onChange, disabled, label, tabs }: {
+export function Choices<K extends string>({ items, value, onChange, disabled, label, tabs, columns }: {
   items: { key: K; label: string; disabled?: boolean }[]; value: K; onChange: (key: K) => void; disabled?: boolean; label?: string;
   /** Use an underline for view tabs on the page. Legacy segmented controls keep the recessed track. */
-  tabs?: boolean | 'underline';
+  tabs?: boolean | 'underline'; columns?: 2;
 }) {
   const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
@@ -526,10 +526,11 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   const choiceMotion = useChoiceMotion();
   const still = useReducedMotion();
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
-  const wraps = items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
+  const wraps = !!columns || items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
   // Large text: three answers side by side break their words, so they stand one under the other.
-  const large = useTextScale() > wrapAbove, stacks = large && !tabs && items.length === 3;
+  const large = useTextScale() > wrapAbove, stacks = large && !underline && !columns && items.length === 3;
+  const choiceLayout = columns ? { flexGrow: 1, flexBasis: (large ? '100%' : '45%') as DimensionValue } : wraps ? { flexGrow: 1, flexBasis: (large ? '45%' : '30%') as DimensionValue } : { flex: 1 };
   return <View style={[styles.choices, { flexDirection: stacks ? 'column' : row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
     accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}>
     {items.map(item => {
@@ -537,7 +538,7 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
       return <Pressable key={item.key} accessibilityRole="radio" accessibilityLabel={aloud(item.label)} accessibilityState={{ checked: on, disabled: off }} disabled={off} aria-checked={on}
         onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
-        style={[webNoOutline, stacks ? null : wraps ? { flexGrow: 1, flexBasis: large ? '45%' : '30%' } : { flex: 1 }]}>
+        style={[webNoOutline, stacks ? null : choiceLayout]}>
         <Animated.View style={[!still && !underline && choiceMotion.transition,
           underline ? [styles.underlineChoice, on && { borderBottomColor: palette.forest }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
@@ -904,7 +905,7 @@ export function Loading({ failed, onRetry, error }: { failed?: boolean; onRetry?
 /** A held tab: no text selection, no callout, no browser scroll while the finger slides up to a profile. */
 const webHold = Platform.OS === 'web' ? { touchAction: 'none', userSelect: 'none', WebkitTouchCallout: 'none' } as unknown as ViewStyle : undefined;
 
-// Docked bar: a glyph over its word; the current tab is filled, cobalt and carries a bar on the bar's top edge.
+// Docked bar: a glyph over its word; the current tab is filled with the action colour and carries a bar on the bar's top edge.
 // Custom so tab order follows the in-app language (OS RTL flipping is off).
 export function TabBar({ state, descriptors, navigation, wrapLabels }: BottomTabBarProps & { wrapLabels?: boolean }) {
   const { palette, colors } = useTheme();

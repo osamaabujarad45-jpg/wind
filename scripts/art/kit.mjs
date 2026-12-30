@@ -5,7 +5,7 @@
 export const C = {
   cobalt: '#2F3542', cobaltD: '#1B1F27', blue: '#4B5364', yellow: '#FFC72C', yellowD: '#E3A200', ink: '#111318', slate: '#373D4A', slateD: '#23272F',
   white: '#FFFFFF', pale: '#EEF0F4', paleD: '#C5CBD6', paleM: '#DDE1E9',
-  tomato: '#DE4B35', tomatoD: '#B0301F', leaf: '#4F9A4B', leafD: '#33743A', olive: '#7E8F35', oliveD: '#5D6D22', herb: '#5F7330', herbD: '#47581F',
+  tomato: '#DE4B35', tomatoD: '#B0301F', plum: '#94286A', plumD: '#6E1B4E', leaf: '#4F9A4B', leafD: '#33743A', olive: '#7E8F35', oliveD: '#5D6D22', herb: '#5F7330', herbD: '#47581F',
   crust: '#DB9A45', crustD: '#B87326', bread: '#F2CF96', breadD: '#DDAC66', toast: '#C98338', cream: '#FFF0D2', creamD: '#EBD3A2',
   brown: '#8A5230', brownD: '#643618', choc: '#5E3822', chocD: '#43250F', kraft: '#DFA763', kraftL: '#F2CB91', kraftD: '#B97F40',
   orange: '#F0892B', orangeD: '#CC6714', butter: '#FFD873', pink: '#F0A6A0', pinkD: '#D97F7B', meat: '#C94841', meatD: '#9F2E2E', steel: '#C5CBD6', steelD: '#8A92A1',

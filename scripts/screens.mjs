@@ -667,8 +667,14 @@ for (const { language, theme } of variants) {
     }
     if (screen.id === 'merchant-settings') {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
-      await page.getByRole('button', { name: words.merchantSaveHours, exact: true }).waitFor();
+      const hoursBtn = page.getByRole('button', { name: new RegExp(words.merchantHours) });
+      await hoursBtn.waitFor();
       await page.getByText(words.merchantBalance, { exact: true }).waitFor();
+      await hoursBtn.click();
+      const saveHours = page.getByRole('button', { name: words.merchantSaveHours, exact: true });
+      await saveHours.waitFor();
+      await hoursBtn.click();
+      await saveHours.waitFor({ state: 'hidden' });
     }
     if (audit) {
       await audit.check(page, screen, language, theme);
@@ -755,7 +761,7 @@ for (const { language, theme } of variants) {
     }
     if (screen.theme === 'night') {
       // Compare actual surfaces with the current generated Wind palette.
-      // Tiny (<32px) white glyphs (StopMark, JourneyRail line) use colors.night.onSign (#FFFFFF) on cobalt SignPanels, not a Day surface.
+      // Tiny (<32px) white glyphs (StopMark, JourneyRail line) use colors.night.onSign (#FFFFFF) on SignPanels, not a Day surface.
       const { all, surfaces } = await page.evaluate(() => {
         const all = new Set(), surfaces = new Set();
         for (const el of document.querySelectorAll('div')) {
