@@ -8,6 +8,7 @@ import { api, useApi } from '../../../api';
 import { serverNow } from '../../../api-clock';
 import { prepNow } from '../../../merchant-schedule';
 import { assessWeight } from '../../../merchant-input';
+import { merchantOrderOver, merchantStep } from '../../../merchant-orders';
 import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
@@ -53,7 +54,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   // A weight, substitute or remove failure belongs to the line editor that sent it (w12, s12, r12), not to the Ready area.
   const lineFailure = (action: string) => failure?.action === action ? failure.message : undefined;
   const actionError = requestFailure || /^[wsr]\d+$/.test(failure?.action ?? '') ? undefined : failure?.message;
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editingLine, setEditing] = useState<number | null>(null);
   const [grams, setGrams] = useState('');
   const [substitute, setSubstitute] = useState<string>('');
   const [substituteVariants, setSubstituteVariants] = useState<VariantSelection[]>([]);
@@ -123,13 +124,14 @@ function MerchantOrderDetail({ id }: { id: string }) {
     ? [{ lineId: line.id, substituteItemId: ready.itemId, qtyMilli: ready.qtyMilli, expectedAgorot: ready.toAgorot, ...(ready.variants.length ? { variants: ready.variants } : {}) }] : []);
   const packingOk = cleanPacking.length > 0 && (cleanPacking.some(p => p.sealed) || live.every(l => cleanPacking.some(p => !p.sealed && p.lineIds.includes(l.id))));
   const readyReason = s.change ? c.err_change_pending : missingWeight.length ? fill(c.merchantWeighFirst, { items: missingWeight.map(name).join(language === 'ar' ? '، ' : ', ') }) : !packingOk ? c.err_packing_required : '';
-  const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
-    : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
-    : s.change ? c.merchantWaitingCustomer : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
+  // The shop's step stays as it was when the order ended ("preparing", "ready"), so every step below asks `over` first.
+  const over = merchantOrderOver(order), preparing = s.state === 'preparing' && !over;
+  const editing = preparing ? editingLine : null;
+  const step = s.change && !over ? c.merchantWaitingCustomer : merchantStep(c, order);
   const requested = acceptDeadline !== null;
   const acceptable = shopAcceptable(order, clock.now);
   const requestOpen = requested && clock.left > 0;
-  const footer = s.state === 'accepted' && <>
+  const footer = s.state === 'accepted' && !over && <>
     <Txt variant="label">{ltr(code)}</Txt>
     <Button title={c.merchantStartPreparing} icon="construct-outline" loading={busy === 'prep'} disabled={!!busy} onPress={() => act('prep', `/merchant/orders/${order.id}/preparing`)} />
   </>;
@@ -141,7 +143,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
     : `${g} ${c.merchantGramsUnit}`;
-  const code4 = s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
+  const code4 = !over && s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
     : s.returnCode && !order.driverTrackingEnded ? { label: c.merchantReturnCode, digits: s.returnCode } : null;
   // The code is what the counter needs now, so it is the sign: read across the counter, digit by digit.
   const codeSign = code4 && <SignPanel style={{ marginBottom: space[4], gap: 0 }}>
@@ -153,7 +155,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const itemsLead = requestOpen && live.length <= 6;
   const items = <View style={{ marginBottom: itemsLead ? 0 : space[5] }}>
     {!itemsLead && <Section title={c.shopItems} />}
-    {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
+    {preparing && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
       <Txt variant="label">{c.merchantQuestion}</Txt>
       {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
         <View style={{ flex: 1, minWidth: 180 }}>
@@ -177,7 +179,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
         <Txt variant="title" style={{ flex: 1 }}>{`${rtl ? '\u200f' : '\u200e'}${isolate(name(l))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`}</Txt>
         <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
       </Row>
-      {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
+      {preparing && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
         <Button title={l.byWeight ? c.merchantEditLine : c.merchantLineMissing} size="sm" variant="soft" icon="create-outline" label={fill(l.byWeight ? c.merchantEditLineOf : c.merchantLineMissingOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
       </View>}
       {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
@@ -245,7 +247,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
     {!requestOpen && <Row style={{ marginBottom: space[4] }}><Badge label={step} status={order.status} /></Row>}
     {codeSign}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-    {!footer && !requested && s.state !== 'preparing' && <ErrorText>{actionError}</ErrorText>}
+    {!footer && !requested && !preparing && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>
       <Section title={c.officeTitle} />
       <Txt>{s.office.closed
@@ -294,11 +296,11 @@ function MerchantOrderDetail({ id }: { id: string }) {
         {requestFailure?.action === 'reject' && <ErrorText>{requestFailure.message}</ErrorText>}
       </View>}
     </View>}
-    {s.handoverException && s.state === 'preparing' && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
+    {s.handoverException && preparing && <Card tone="warn"><Txt>{fill(c.merchantFixHandover, { problem: c[`handover_${s.handoverException}`] })}</Txt></Card>}
     {!itemsLead && items}
     {substituteSheet && <ShopItemSheet item={substituteSheet} canAdd={!busy} action={c.merchantChoose} initialQtyMilli={substituteQty}
       onAdd={(variants, qty) => { setSubstituteVariants(variants); setSubstituteQty(qty); setSubstituteSheet(null); }} onClose={() => setSubstituteSheet(null)} />}
-    {s.state === 'preparing' && <View style={{ marginBottom: space[5] }}>
+    {preparing && <View style={{ marginBottom: space[5] }}>
       <Section title={c.merchantPacking} />
       {cleanPacking.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'} disabled={!!busy}

@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { copy, fill } from '../src/copy.ts';
-import { city } from '../src/model.ts';
-import { bucketCounts, filterOrders, merchantBucket, merchantFilters, merchantSnapshot, readMerchantSnapshot, MERCHANT_SNAPSHOT_ROWS } from '../src/merchant-orders.ts';
+import { adminShopCancels, city, merchantRejects } from '../src/model.ts';
+import { bucketCounts, filterOrders, merchantBucket, merchantFilters, merchantOrderOver, merchantSnapshot, merchantStep, readMerchantSnapshot, MERCHANT_SNAPSHOT_ROWS } from '../src/merchant-orders.ts';
 import { receiptActions } from '../src/receipt-actions.ts';
 import { sendToRecipient, shareMessage, shareableCode, whatsappLink } from '../src/share-message.ts';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
@@ -178,6 +178,22 @@ const shopOrder = (id, status, state, extra = {}) => ({ id, status, service: 'sh
 const inbox = [shopOrder(1, 'requested', null), shopOrder(2, 'requested', 'accepted'), shopOrder(3, 'requested', 'preparing'), shopOrder(4, 'requested', 'awaiting_approval'),
   shopOrder(5, 'searching', 'ready'), shopOrder(6, 'assigned', 'ready'), shopOrder(7, 'in_transit', 'handed_over'), shopOrder(8, 'completed', 'handed_over'), shopOrder(9, 'cancelled', null)];
 assert.deepEqual(inbox.map(merchantBucket), ['new', 'preparing', 'preparing', 'preparing', 'ready', 'ready', 'done', 'done', 'done']);
+// An order that ended keeps its last shop step ("ready", "preparing"): the shop reads the ending, in its own words, and is offered no step.
+const endedStep = (status, state, cancelReason, words = copy.en) => merchantStep(words, { status, shop: { state, cancelReason } });
+assert.equal(endedStep('completed', 'handed_over'), copy.en.completed, 'a delivered order does not stay "With the captain"');
+assert.equal(endedStep('at_pickup', 'ready'), copy.en.merchantState_ready);
+assert.equal(endedStep('cancelled', null, 'customer_before_accept'), 'Customer cancelled');
+assert.equal(endedStep('cancelled', null, 'out_of_stock', copy.ar), `${copy.ar.cancelled} · ${copy.ar.merchantReject_out_of_stock}`);
+for (const reason of ['customer_before_accept', 'accept_expired', 'below_minimum', ...adminShopCancels, ...merchantRejects]) for (const words of [copy.ar, copy.en]) {
+  const said = endedStep('cancelled', 'preparing', reason, words);
+  assert.ok(said && !said.includes('undefined') && said !== words.cancelled, reason);
+  assert.notEqual(said, words[`shopCancel_${reason}`], `${reason}: the customer's sentence is not the shop's`);
+}
+assert.ok(merchantOrderOver({ status: 'cancelled' }) && !merchantOrderOver({ status: 'returning' }));
+const shopOrderScreen = source('src/app/merchant/order/[id].tsx');
+assert.match(shopOrderScreen, /preparing = s\.state === 'preparing' && !over/);
+assert.match(shopOrderScreen, /const footer = s\.state === 'accepted' && !over &&/, 'no "Start preparing" on an order that ended');
+assert.match(shopOrderScreen, /const code4 = !over && s\.pickupCode/, 'no pickup code to hand out for an order that ended');
 assert.deepEqual(merchantFilters, ['all', 'new', 'preparing', 'ready', 'done']);
 assert.deepEqual(bucketCounts(inbox), { all: 9, new: 1, preparing: 3, ready: 2, done: 3 });
 assert.deepEqual(filterOrders(inbox, 'ready').map(o => o.id), [5, 6]);

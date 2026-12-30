@@ -1,6 +1,7 @@
 // The shop inbox, sorted for a busy counter: new orders (the 5-minute clock) apart from preparing, ready and finished.
 // Also the small offline copy of the active ones, so a shop that loses Wi-Fi mid-preparation still sees what is on its counter.
-import type { Order } from './model.ts';
+import type { Copy, CopyKey } from './copy.ts';
+import type { Order, ShopCancelReason } from './model.ts';
 
 export type MerchantBucket = 'new' | 'preparing' | 'ready' | 'done';
 export type MerchantFilter = 'all' | MerchantBucket;
@@ -14,6 +15,26 @@ export function merchantBucket(order: Pick<Order, 'status' | 'shop'>): MerchantB
   if (state === 'ready') return 'ready';
   if (state === 'accepted' || state === 'preparing' || state === 'awaiting_approval') return 'preparing';
   return order.status === 'requested' || order.status === 'searching' ? 'new' : 'done';
+}
+
+/** Nothing is left to do: the shop keeps the order's record, but no step, no packing and no code for a captain. */
+export const merchantOrderOver = (order: Pick<Order, 'status'>) => ['completed', 'cancelled', 'returned'].includes(order.status);
+
+/** What the order's state is called for the shop, in the inbox and on the order. How a cancelled one ended is said about the
+ *  customer or the shop: `shopCancel_*` speaks to the customer ("You cancelled..."). */
+const cancelledBy: Record<ShopCancelReason, CopyKey[]> = {
+  customer_before_accept: ['pickup_customer_cancelled'], customer_via_support_accepted: ['pickup_customer_cancelled'],
+  operational: ['pickup_support_cancelled'], merchant_request: ['pickup_support_cancelled'], handover_exception_unresolved: ['pickup_support_cancelled'],
+  accept_expired: ['cancelled', 'err_accept_expired'], below_minimum: ['cancelled', 'err_below_minimum'], no_captain: ['cancelled', 'endedNoCaptain'],
+  merchant_closed: ['cancelled', 'merchantReject_merchant_closed'], out_of_stock: ['cancelled', 'merchantReject_out_of_stock'],
+  merchant_rejected: ['cancelled', 'merchantReject_merchant_rejected'],
+};
+export function merchantStep(c: Copy, order: Pick<Order, 'status' | 'shop'>): string {
+  const s = order.shop;
+  if (order.status === 'cancelled') return ((s?.cancelReason && cancelledBy[s.cancelReason]) || ['cancelled' as const]).map(key => c[key]).join(' · ');
+  if (order.status === 'completed' || order.status === 'returned') return c[order.status];
+  if (order.status === 'returning') return c.merchantReturning;
+  return s?.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
 }
 
 export function bucketCounts(orders: readonly Pick<Order, 'status' | 'shop'>[]): Record<MerchantFilter, number> {

@@ -6,7 +6,7 @@ import { serverNow } from '../../api-clock';
 import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../../api-client';
 import { cacheMerchantOrders, merchantSnapshotRemainingMs, savedMerchantOrders, watchSavedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
-import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
+import { bucketCounts, filterOrders, merchantFilters, merchantStep, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, type CityId, type Merchant, type Order, type Point } from '../../model';
@@ -177,9 +177,7 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
   const acceptDeadline = shopAcceptDeadline(order);
   const requested = acceptDeadline !== null;
   const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired);
-  const step = order.status === 'cancelled' ? (s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled)
-    : order.status === 'completed' ? c.completed : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
-    : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
+  const step = merchantStep(c, order);
   const code = ltr(`W-${String(order.id).padStart(5, '0')}`);
   const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
   const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
