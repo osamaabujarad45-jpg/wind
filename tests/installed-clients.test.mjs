@@ -206,7 +206,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     const shelf = await ok(shop.owner, { method: 'GET', path: '/merchant/orders' });
     order = await step('pickup', 'shop', order, { code: shelf.orders.find(o => o.id === order.id).shop.pickupCode, snapshotId: order.shop.readySnapshotId }, 'in_transit', { ...stepped, shop_handover_checks: 1 });
     const door = await read(customer, order.id);
-    order = await step('finish', 'shop', await read(captain, order.id), { code: door.handoverCode, cents: door.shop.cashAgorot }, 'completed', { ...stepped, shop_ledger: 3, shop_seals: 1 });
+    order = await step('finish', 'shop', await read(captain, order.id), { code: door.handoverCode, cents: door.shop.cashAgorot }, 'completed', { ...stepped, shop_ledger: 3, shop_seals: 1, security_events: 1 });
 
     // ---- cancelling: a ride with a captain on the way, a parcel nobody took, a basket the shop has not answered ----
     const cancel = (what, id, request, expect) => once(`${what} cancel`, customer, prepare(request, { orderId: id }), { expect, strangers: [stranger, rival], done: ended => assert.equal(ended.status, 'cancelled') });
@@ -214,7 +214,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     await ok(captain, prepare(requests.ride.accept, { orderId: order.id }));
     await cancel('ride', order.id, requests.cancel, { security_events: 1 }); // the reason
     order = await book('parcel', requests.parcel.book, { price: parcelPrice });
-    await cancel('parcel', order.id, requests.cancelPlain, {});
+    await cancel('parcel', order.id, requests.cancelPlain, { security_events: 1 }); // who ended it
     order = await book('shop', requests.shop.book, { merchantId: shop.id, itemId: shop.item.id, unit: shop.item.priceAgorot, goods: shop.item.priceAgorot * 2,
       deliveryFee: view.merchant.deliveryFeeAgorot, serviceFee: view.merchant.serviceFeeAgorot });
     await cancel('shop', order.id, requests.cancelPlain, { security_events: 1 });

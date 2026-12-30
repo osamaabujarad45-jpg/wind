@@ -143,10 +143,12 @@ export default function MerchantHome() {
         <PlateRow style={{ paddingHorizontal: space[4] }}><ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} /></PlateRow>
         <PlateRow pad><MerchantControls merchant={merchant} reload={mine.reload} /></PlateRow>
       </Plate>
-      <MerchantHours merchant={merchant} reload={mine.reload} />
-      <MerchantDaysOff merchant={merchant} reload={mine.reload} />
-      <MerchantPrep merchant={merchant} reload={mine.reload} />
-      <MerchantStatement {...statement} />
+      <Plate>
+        <MerchantHours merchant={merchant} reload={mine.reload} />
+        <MerchantDaysOff merchant={merchant} reload={mine.reload} />
+        <MerchantPrep merchant={merchant} reload={mine.reload} />
+      </Plate>
+      <Plate><MerchantStatement {...statement} /></Plate>
     </>}
   </Screen>;
 }
@@ -189,7 +191,7 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
       <Txt variant="label" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{code}</Txt>
     </Row>
     <Txt variant="label" style={{ color: colors.onSign, fontVariant: ['tabular-nums'] }}>{lines}</Txt>
-    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
+    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.error : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
   </Press>;
   return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label}
     style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1] }}>

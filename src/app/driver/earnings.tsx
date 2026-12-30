@@ -5,11 +5,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, useApi } from '../../api';
 import { type CashBalance, cashLines } from '../../cash-lines';
 import { CaptainDisclosure } from '../../captain-disclosure';
-import { cashMeter, isolate, ltr } from '../../model';
+import { cashMeter, isolate, ltr, tripCountKey } from '../../model';
 import { useOnce } from '../../use-once';
 import { useFormat } from '../../parts';
-import { BoundedFooter, Button, confirm, ErrorText, fill, haptic, Header, iconSize, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
-import { radius, sizes, space } from '../../theme';
+import { BoundedFooter, Button, Choices, confirm, ErrorText, fill, haptic, Header, iconSize, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Plate, PlateRow } from '../../order-plates';
 import { Banner, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
@@ -22,7 +22,7 @@ type Cash = CashBalance & { pendingCents: number; capCents?: number; exposureCen
 const entryTone = { pending: 'warn', confirmed: 'olive', disputed: 'error' } as const;
 
 export default function Earnings() {
-  const { colors, name, palette, tones } = useTheme();
+  const { colors, palette, tones } = useTheme();
   const styles = useStyles();
   const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
@@ -49,6 +49,23 @@ export default function Earnings() {
   const handover = pending.find(entry => entry.id === (busy ?? effectiveSelected));
   const reference = (entry: CashEntry) => entry.reference ? ltr(entry.reference) : undefined;
   const handoverValue = (entry: CashEntry) => [money(entry.amountCents / 100), reference(entry)].filter(Boolean).join(' · ');
+  const periods: { key: PeriodKey; label: string }[] = [
+    { key: 'today', label: c.today },
+    { key: 'week', label: c.week },
+    { key: 'all', label: c.allTime },
+  ];
+  const bucket = data?.[period];
+  const periodLabel = periods.find(p => p.key === period)?.label ?? c.today;
+  const ledgerRows: [string, number][] = bucket ? [
+    [c.gross, bucket.gross],
+    ...(bucket.commission > 0 ? [[c.commission, -bucket.commission] as [string, number]]
+      : bucket.commission < 0 ? [[c.cashAdjustments, -bucket.commission] as [string, number]] : []),
+    ...((bucket.tripPayCents ?? 0) !== 0 ? [[c.tripPay, (bucket.tripPayCents ?? 0) / 100] as [string, number]] : []),
+  ] : [];
+  const limitRow = remaining !== undefined && remaining > 0 ? <LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)}>
+    {meter && <CapMeter meter={meter} />}
+    {meter?.warn && <Txt variant="label" style={{ color: palette.warn }}>{c.cashCapNear}</Txt>}
+  </LedgerLine> : null;
 
   async function decide(entry: CashEntry, decision: 'confirm' | 'dispute') {
     await once(async () => {
@@ -81,45 +98,19 @@ export default function Earnings() {
     <Header title={c.earnings} />
     <ErrorText>{data && error && err(error)}</ErrorText>
     {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={3} decorative /></View>) : (() => {
-      const periods: { key: PeriodKey; label: string }[] = [
-        { key: 'today', label: c.today },
-        { key: 'week', label: c.week },
-        { key: 'all', label: c.allTime },
-      ];
       const bucket = data[period];
-      const periodLabel = periods.find(p => p.key === period)?.label ?? c.today;
       const pct = bucket.gross > 0 && bucket.commission > 0 ? Math.round((bucket.commission / bucket.gross) * 100) : null;
-      const heroLabel = pct !== null ? fill(c.earningsAfterCut, { period: periodLabel, pct }) : `${periodLabel} · ${c.earnedPay}`;
-      const ledgerRows: [string, number][] = [
-        [c.gross, bucket.gross],
-        ...(bucket.commission > 0 ? [[c.commission, -bucket.commission] as [string, number]]
-          : bucket.commission < 0 ? [[c.cashAdjustments, -bucket.commission] as [string, number]] : []),
-        ...((bucket.tripPayCents ?? 0) !== 0 ? [[c.tripPay, (bucket.tripPayCents ?? 0) / 100] as [string, number]] : []),
-      ];
+      const trips = fill(c[`earningsTrips_${tripCountKey(bucket.jobs)}`], { n: bucket.jobs });
+      const subtitle = [trips, pct !== null && fill(c.earningsAfterCut, { pct })].filter(Boolean).join(' · ');
       return <>
         <SignPanel style={styles.sign}>
-          <View accessibilityRole="radiogroup" accessibilityLabel={c.earnings}>
-            <Row gap={space[1]} style={[styles.periodBar, { backgroundColor: colors.signDeep }]}>
-              {periods.map(p => {
-                const on = p.key === period;
-                return <Press key={p.key} accessibilityRole="radio" accessibilityLabel={p.label} accessibilityState={{ checked: on }} focusColor={colors.onSign}
-                  onPress={() => setPeriod(p.key)} containerStyle={{ flex: 1 }}
-                  style={[styles.periodTab, on && { backgroundColor: name === 'night' ? colors.onSignSoft : colors.onSign }]}>
-                  <Txt variant="label" style={{ color: on ? colors.signDeep : colors.onSign }}>{p.label}</Txt>
-                </Press>;
-              })}
-            </Row>
-          </View>
+          <Choices tabs label={c.earnings} value={period} onChange={setPeriod}
+            items={periods.map(p => ({ key: p.key, label: p.label }))} />
           <View>
-            <Txt variant="label" style={{ color: colors.onSignSoft }}>{heroLabel}</Txt>
-            <Txt variant="display" header style={[styles.figure, { color: colors.onSign }]}>{money(bucket.earnedNet ?? bucket.net)}</Txt>
-            <Txt variant="caption" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{fill(c.earningsTripsAgreed, { n: bucket.jobs, p: money(bucket.gross) })}</Txt>
+            <Txt variant="display" header accessibilityLabel={`${periodLabel}: ${money(bucket.earnedNet ?? bucket.net)}`} style={[styles.figure, { color: colors.onSign }]}>{money(bucket.earnedNet ?? bucket.net)}</Txt>
+            <Txt variant="caption" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{subtitle}</Txt>
           </View>
         </SignPanel>
-        <Plate style={styles.plate}>
-          {ledgerRows.map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
-        </Plate>
-        <Txt variant="caption" style={styles.under}>{c.earningsNote}</Txt>
       </>;
     })()}
 
@@ -129,13 +120,8 @@ export default function Earnings() {
       {!balance ? (cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />) : <>
         {remaining !== undefined && remaining <= 0 && <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push('/help')} /></View>}
         <Plate style={styles.plate}>
-          <LedgerLine strong label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} detail={c.earningsTipsNote} />
-          {balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
-          {remaining !== undefined && remaining > 0 && <LedgerLine label={c.cashCapLeft} amount={money(remaining / 100)}>
-            {meter && <CapMeter meter={meter} />}
-            {meter?.warn && <Txt variant="label" style={{ color: palette.warn }}>{c.cashCapNear}</Txt>}
-            <Txt variant="caption">{c.cashCapRule}</Txt>
-          </LedgerLine>}
+          <LedgerLine strong label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} />
+          {meter?.warn && limitRow}
         </Plate>
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
         {pending.length > 1 || (!handover && pending.length > 0) ? <View accessibilityRole="radiogroup" accessibilityLabel={c.cashAwaitingYou} style={styles.group}>
@@ -153,32 +139,41 @@ export default function Earnings() {
             })}
           </Plate>
         </View> : null}
-        {(lines.length > 0 || balance.entries.length > 0) && <Plate style={[styles.plate, styles.group]}>
-          {lines.length > 0 && <>
-            <PlateRow style={styles.opens}><CaptainDisclosure icon="list-outline" label={c.details} value={c.cashBreakdownHint} expanded={breakdownOpen} onPress={() => setBreakdownOpen(value => !value)} /></PlateRow>
-            {breakdownOpen && lines.map(([label, cents]) => <LedgerLine key={label} label={label} amount={money(cents / 100)} />)}
-          </>}
-          {balance.entries.length > 0 && <>
-            <PlateRow style={styles.opens}><CaptainDisclosure icon="time-outline" label={c.cashEntries} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} /></PlateRow>
-            {entriesOpen && balance.entries.slice(0, shown).map(entry => {
-              const note = entry.source === 'trip_pay' ? c.tripPayEntry
-                : entry.source === 'pickup_pay' ? c.pickupTripPayEntry
-                : entry.source === 'payout' ? c.officePayoutEntry : entry.note && isolate(entry.note); // staff-written: keep its own direction
-              return <LedgerLine key={entry.id} label={[c[`entry_${entry.kind}`], reference(entry)].filter(Boolean).join(' · ')}
-                detail={note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}
-                amount={money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}
-                status={{ label: entry.status === 'pending' ? c.cashAwaitingYou : (c[`entry_${entry.status}` as keyof typeof c] ?? c.cashAwaitingYou), color: (tones[entryTone[entry.status]] ?? tones.warn).fg }} />;
-            })}
-            {entriesOpen && balance.entries.length > shown && <PlateRow><Button title={c.showMore} variant="ghost" onPress={() => setShown(n => n + 20)} /></PlateRow>}
-          </>}
-        </Plate>}
       </>}
+    {(data || balance) && <Plate style={[styles.plate, styles.group]}>
+      <PlateRow style={styles.opens}><CaptainDisclosure icon="list-outline" label={c.details} expanded={breakdownOpen} onPress={() => setBreakdownOpen(value => !value)} /></PlateRow>
+      {breakdownOpen && <>
+        {data && <>
+          <PlateRow pad><Txt variant="label">{periodLabel}</Txt></PlateRow>
+          {ledgerRows.map(([label, value]) => <LedgerLine key={label} label={label} amount={money(value)} />)}
+        </>}
+        {balance && lines.length > 0 && <>
+          <PlateRow pad><Txt variant="label">{c.cashOwed}</Txt></PlateRow>
+          {lines.map(([label, cents]) => <LedgerLine key={label} label={label} amount={money(cents / 100)} />)}
+        </>}
+        {balance && balance.pendingCents > 0 && <LedgerLine label={c.cashPendingTotal} amount={money(balance.pendingCents / 100)} />}
+        {!meter?.warn && limitRow}
+        <PlateRow pad><Txt variant="caption">{c.earningsTipsNote}</Txt></PlateRow>
+      </>}
+      {balance && balance.entries.length > 0 && <>
+        <PlateRow style={styles.opens}><CaptainDisclosure icon="time-outline" label={c.cashEntries} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} /></PlateRow>
+        {entriesOpen && balance.entries.slice(0, shown).map(entry => {
+          const note = entry.source === 'trip_pay' ? c.tripPayEntry
+            : entry.source === 'pickup_pay' ? c.pickupTripPayEntry
+            : entry.source === 'payout' ? c.officePayoutEntry : entry.note && isolate(entry.note);
+          return <LedgerLine key={entry.id} label={[c[`entry_${entry.kind}`], reference(entry)].filter(Boolean).join(' · ')}
+            detail={note ? `${time(entry.createdAt)} · ${note}` : time(entry.createdAt)}
+            amount={money((entry.kind === 'remittance' ? -entry.amountCents : entry.amountCents) / 100)}
+            status={{ label: entry.status === 'pending' ? c.cashAwaitingYou : (c[`entry_${entry.status}` as keyof typeof c] ?? c.cashAwaitingYou), color: (tones[entryTone[entry.status]] ?? tones.warn).fg }} />;
+        })}
+        {entriesOpen && balance.entries.length > shown && <PlateRow><Button title={c.showMore} variant="ghost" onPress={() => setShown(n => n + 20)} /></PlateRow>}
+      </>}
+    </Plate>}
     </View>
   </Screen>;
 }
 
-// The cash-limit meter (design system 3.2, CashLimitMeter): the bar fills with the share of the limit used and turns amber from 75%.
-// The words stay on the ledger line above it and the rule line below; reaching the limit replaces all three with the error alert.
+// The cash-limit meter: the bar fills with the share of the limit used and turns amber from 75%; reaching the limit replaces it with the alert.
 function CapMeter({ meter }: { meter: NonNullable<ReturnType<typeof cashMeter>> }) {
   const styles = useStyles();
   const { palette } = useTheme();
@@ -209,12 +204,9 @@ function LedgerLine({ label, amount, detail, status, strong, children }: { label
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   sign: { marginBottom: space[3], paddingTop: space[3] },
-  periodBar: { borderRadius: radius.md, padding: space[1] },
-  periodTab: { minHeight: sizes.touchMin, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space[2] },
   figure: { fontVariant: ['tabular-nums'], fontSize: 36, lineHeight: 62 },
   plate: { marginBottom: 0 },
   opens: { paddingHorizontal: space[4] },
-  under: { marginTop: space[2], marginHorizontal: space[1] },
   actions: { gap: space[2] },
   capAlert: { marginVertical: space[2] },
   section: { marginTop: space[6] },

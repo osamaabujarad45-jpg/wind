@@ -173,7 +173,7 @@ export function startBackgroundLocation(actor: number, orderId: number, orderIds
         foregroundService: {
           notificationTitle: resolvedLang === 'en' ? 'Wind' : 'ويند',
           notificationBody: resolvedLang === 'en' ? 'Sharing location during delivery' : 'مشاركة الموقع أثناء التوصيل',
-          notificationColor: '#143FC4', killServiceOnDestroy: false,
+          notificationColor: '#111318', killServiceOnDestroy: false,
         },
       });
       return true;
@@ -243,7 +243,8 @@ const deliveryIO = {
         const receipt = await response.json().catch(() => null) as { accepted?: boolean; reason?: string; error?: unknown } | null;
         if (response.status === 426 && receipt?.error === 'client_update_required') noteClientUpdateRequired(receipt.error);
         if (response.status === 409 && receipt?.error === 'mode_changed') noteModeChanged();
-        return { status: response.ok && !receipt ? 502 : response.status, accepted: receipt?.accepted, reason: receipt?.reason };
+        // Only Wind's own refusal, which names its error, ends sharing. A page from anything in between is passing trouble (MR-3).
+        return { status: response.ok ? receipt ? response.status : 502 : typeof receipt?.error === 'string' ? response.status : 502, accepted: receipt?.accepted, reason: receipt?.reason };
       } finally { clearTimeout(timer); }
     },
   } satisfies Parameters<typeof deliverDriverFix>[1];

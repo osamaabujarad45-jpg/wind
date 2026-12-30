@@ -69,6 +69,7 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options
     './map-sheet-geometry': mapSheetGeometry,
     './ui': { maxScale: 2, useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }), useViewportHeight: () => options.viewportHeight ?? dims.height },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
+    './map-recovery': { useMapRecovery() {} }, // its own rule is proven in map-host-3d
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
     'expo-router': { useIsFocused: () => state.focused },
     './route-preview': { default: 'RoutePreview' },
@@ -357,7 +358,7 @@ check('an open portrait sheet dims the map behind it, a tap there collapses it, 
   assert.equal(sheet.borderTopColor, 'rgba(255,255,255,0.9)', 'the Day rim is a translucent highlight');
   tree = view.render(view.exports.MapSheet, { ...props, open: true });
   const scrim = dim(tree);
-  assert.equal(flatten(scrim.props.style).backgroundColor, 'rgba(13,23,48,0.24)');
+  assert.equal(flatten(scrim.props.style).backgroundColor, 'rgba(17,19,24,0.24)');
   assert.equal(scrim.props.accessible, false, 'the grip names the collapse; the dim stays out of the accessibility tree');
   assert.equal(scrim.props.importantForAccessibility, 'no-hide-descendants');
   scrim.props.onPress();

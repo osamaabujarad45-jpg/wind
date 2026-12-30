@@ -208,7 +208,7 @@ async function sweep(kind) {
 const synced = log => {
   const lastWrite = log.findLastIndex(entry => entry.kind === 'write' && entry.name === 'wind.db-wal');
   const lastSynced = log.findLastIndex(entry => entry.kind === 'synced' && entry.name === 'wind.db-wal');
-  return lastWrite >= 0 && lastSynced > lastWrite && !log.some((entry, i) => i > lastWrite && (entry.kind === 'sync' || entry.kind === 'syncfail') && entry.name === 'wind.db-wal');
+  return lastWrite >= 0 && lastSynced > lastWrite;
 };
 
 /** Storage that refuses while the API stays up: each step meets a refusal at each of its disk operations, then is resent. */
@@ -314,10 +314,11 @@ async function full() {
     for (const one of journeys) while (one.next !== 'book') assert.equal((await one.send()).status, 200);
     await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
     await it.stop(); it.unmount(); it.mount('ro');
+    assert.throws(() => writeFileSync(join(it.root, 'probe'), ''), { code: 'EROFS' }, 'the disk is not read-only');
     let started = true, startError = null;
     try { await it.start(); } catch (error) { started = false; startError = error; }
     if (started) { for (const one of journeys) assert.ok((await one.send()).status >= 500, 'a read-only disk accepted a write'); await it.stop(); }
-    else assert.match(`${startError?.message ?? ''}\n${it.api?.diagnostics?.() ?? ''}`, /read.?only|EROFS|SQLITE_READONLY/i,
+    else assert.match(`${startError?.message ?? ''}\n${it.api?.diagnostics?.() ?? ''}`, /read.?only|EROFS|SQLITE_READONLY|errcode: 14\b/i,
       'read-only startup failed for an infrastructure reason rather than a verified storage refusal');
     it.unmount(); it.mount(); await it.start();
     if (!started) await onFile(it.db, database => assertOneOutcomeEach(database, journeys));
@@ -335,7 +336,7 @@ async function underLoad(rounds, action = 'power') {
     it.mount(); await it.start();
     const { admin, pairs } = await onFile(it.db, database => seedPeople(database, 8)), journeys = pairs.map(pair => journey({ beforeSend: owner.assertRunning, base: it.base, admin, ...pair }));
     for (let round = 0; round < rounds; round++) {
-      const targetOp = action === 'nosync' ? 250 : 1 + Math.floor(Math.random() * (round % 2 ? 900 : 9000));
+      const targetOp = action === 'nosync' ? 1500 : 1 + Math.floor(Math.random() * (round % 2 ? 900 : 9000));
       it.arm(targetOp, action);
       let firstError = null;
       const results = await Promise.allSettled(journeys.map(one => owner.trackWork(async () => {

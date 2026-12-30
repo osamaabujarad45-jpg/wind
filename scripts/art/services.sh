@@ -16,7 +16,7 @@ fi
 tar -xf "$1" -C "$work" scripts/art
 ln -s "$root/node_modules" "$work/node_modules"
 cd "$work/scripts/art"
-# Wind 5 materials and a roof sign for the shared taxi. Keep the source models intact.
-sed -i "s/#E05A2B/#143FC4/g;s/#F7C53C/#FFC72C/g;s/#2A2420/#0D1730/g;s/#332D29/#1C2747/g;s/#A3457A/#A03779/g;s/#F6ECDC/#F3F5FA/g" kit.js
+# Wind 6 Monochrome materials and a roof sign for the shared taxi. Keep the source models intact.
+sed -i "s/#E05A2B/#2F3542/g;s/#F7C53C/#FFC72C/g;s/#2A2420/#111318/g;s/#332D29/#23272F/g;s/#A3457A/#94286A/g;s/#F6ECDC/#F5F6F8/g" kit.js
 sed -i "s/export function car(paint = C.clay)/export function car(paint = C.yellow)/; /mesh(cabin(cab), body),/a\    mesh(rbox(0.54, 0.2, 0.48, 0.065), mat(C.white), [-0.12,1.61,0])," models-vehicles.js
 node render.mjs --out "$root/assets/art/service" --size 256 --samples 48 --jobs 1 car parcel bag

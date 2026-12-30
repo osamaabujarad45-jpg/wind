@@ -55,9 +55,10 @@ type OutboxReviewItem = {
   lastError: string | null;
 };
 
-// Validated with the dataviz palette checker (CVD-safe on the paper surface);
-// both series hold ≥3:1 against the white Day card and the Night card (#141C33), so they stay fixed in both themes.
-const SERIES = { commission: '#2F6DB5', subscriptions: '#C77420' };
+// WCAG 2.x ratios on the card and between series. Day (#FFFFFF): commission #111318 18.58:1,
+// subscriptions #C77420 3.53:1, between series 5.26:1. Night (#16191F): commission #F4F6FA 16.27:1,
+// subscriptions #C77420 4.99:1, between series 3.26:1.
+const SUBSCRIPTION_SERIES = '#C77420';
 
 export default function Dashboard() {
   const shopOn = !!useSession().me?.capabilities?.enabledServices?.includes('shop'); // the shop shortcut only with the shop service
@@ -362,6 +363,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   if (!daily.length) return <AdminLine><Txt variant="title">{c.last14}</Txt><Empty icon="stats-chart-outline" title={c.noOrders} /></AdminLine>;
   const stepDay = (delta: -1 | 1) => setSelected(cur => Math.min(Math.max((cur ?? daily.length - 1) + delta, 0), daily.length - 1));
   const max = Math.max(1, ...daily.map(d => d.commission + d.subscriptions));
+  const series = { commission: palette.ink, subscriptions: SUBSCRIPTION_SERIES };
   const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   const pick = daily[safeSelected];
 
@@ -370,7 +372,7 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
     <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
       <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
         {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
-          <Row key={key} gap={space[1]}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
+          <Row key={key} gap={space[1]}><View style={[styles.swatch, { backgroundColor: series[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
       </Row>
       <Txt variant="caption">{money(Math.round(max))} ↑</Txt>
     </Row>
@@ -397,9 +399,9 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
             return <Pressable key={d.date} style={[styles.hit, i === safeSelected && styles.hitSelected]} onPress={() => setSelected(i)}
               onLayout={e => { barRects.current[i] = { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width }; if (i === safeSelected) reveal(i, false); }}
               accessibilityRole="button" accessibilityLabel={aloud(`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`)} accessibilityState={{ selected: i === safeSelected }}>
-              <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%`, opacity: i === safeSelected ? 1 : 0.75 }]}>
-                {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: SERIES.subscriptions }]} />}
-                {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: SERIES.commission }]} />}
+              <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%` }]}>
+                {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: series.subscriptions }]} />}
+                {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: series.commission }]} />}
               </View>
             </Pressable>;
           })}

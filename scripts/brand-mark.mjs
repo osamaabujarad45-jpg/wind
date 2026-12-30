@@ -1,18 +1,18 @@
 // The Wind mark, as data and as SVG. One source for the app icons (make_icon.mjs) and the posters (make_promo.mjs);
 // <Logo /> in src/ui.tsx draws the same numbers with views, and tests/brand-mark.test.mjs keeps the two equal.
 //
-// Wind 5 (23 December 2026): the mark is the Arabic letter و (waw), the first letter of ويند, written as a gust on a road sign. Its
-// head is a taxi-yellow ring, the place you are going, with a cobalt hole; its tail is a white gust that drops out of the head,
-// turns and runs out as a road. It reads as و, as a pin at the end of a road and as a sun over a road. Geometry lives in a
-// 0..100 box; the turn starts inside the head, so the line leaves the ring unbroken.
+// Wind 6 Monochrome (29 December 2026): the mark is the Arabic letter و (waw), the first letter of ويند, written as a gust on an
+// obsidian tile. Its head is a taxi-yellow ring, the place you are going, with an ink hole; its tail is an off-white gust that drops
+// out of the head, turns and runs out as a road. It reads as و, as a pin at the end of a road and as a sun over a road. Geometry
+// lives in a 0..100 box; the turn starts inside the head, so the line leaves the ring unbroken.
 
-export const BRAND = { paper: '#F3F5FA', tile: '#143FC4' /* cobalt */, tileDeep: '#0D2E96', stone: '#FDFEFF' /* the gust: one tone off white, see src/ui.tsx LOGO_GUST */,
-  head: '#FFC72C' /* taxi yellow */, ink: '#0D1730', white: '#FFFFFF' };
+export const BRAND = { paper: '#F5F6F8', tile: '#111318' /* obsidian */, tileDeep: '#2B2F38', stone: '#FDFEFF' /* the gust: one tone off white, see src/ui.tsx LOGO_GUST */,
+  head: '#FFC72C' /* taxi yellow */, ink: '#111318', white: '#FFFFFF' };
 
 export const MARK = {
   stroke: 10.5, // the gust
   head: { cx: 63.6, cy: 43.4, r: 18 }, // the yellow ring, filled
-  hole: 6.5, // radius of the cobalt hole at the head's centre
+  hole: 6.5, // radius of the obsidian hole at the head's centre
   turn: { cx: 47.6, cy: 43.4, r: 26 }, // a quarter of this circle, from 6 o'clock up to 3 o'clock, which is inside the head
   streakX: 23.6, // the gust runs left from the bottom of the turn to here (round end)
   radius: 0.29, // tile corner, of the tile width
@@ -37,7 +37,7 @@ export function markShapes({ monochrome = false, hole = BRAND.tile, gust = BRAND
   ].join('');
 }
 
-/** A square SVG of the mark. tile: the cobalt rounded tile behind it. inset: margin as a share of the size. */
+/** A square SVG of the mark. tile: the obsidian rounded tile behind it. inset: margin as a share of the size. */
 export function markSvg(size, { tile = true, monochrome = false, background = null, inset = 0 } = {}) {
   const pad = size * inset, box = size - 2 * pad;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`

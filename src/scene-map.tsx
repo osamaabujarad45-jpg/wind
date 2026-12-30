@@ -13,6 +13,7 @@ import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also the 
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
 import { aloud } from './model';
+import { useMapRecovery } from './map-recovery';
 
 export type SceneMapInsets = MapInsets;
 
@@ -101,6 +102,7 @@ export function SceneMapView(props: SceneMapProps) {
   // A failure belongs to the page that failed: a Retry or a new language boots a new page, which loads before it is ready.
   const [failedRun, setFailedRun] = useState<string | null>(null);
   const failed = failedRun === run;
+  useMapRecovery(failed, () => setAttempt(n => n + 1));
   const loading = useRef(props.onLoading);
   useEffect(() => { loading.current = props.onLoading; });
   useEffect(() => { loading.current?.(); }, [run]);

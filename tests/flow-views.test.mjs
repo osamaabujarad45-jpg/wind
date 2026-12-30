@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cancelReasonsFor } from '../src/cancel-reasons.ts';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -19,6 +20,16 @@ assert.equal(formatMmSs(0), '0:00');
 assert.equal(formatMmSs(-15), '0:00');
 assert.equal(formatMmSs(Number.NaN), '0:00');
 
+// "Captain is too far" is offered only once a captain has the order; the card shows and sends nothing else.
+assert.deepEqual(cancelReasonsFor({ driverId: null }), ['plans', 'other', 'mistake']);
+assert.deepEqual(cancelReasonsFor({ driverId: 7 }), ['plans', 'far', 'other', 'mistake']);
+assert.match(flowSource, /const reasons = cancelReasonsFor\(order\);/);
+assert.match(flowSource, /\{reasons\.map\(key => \{\s+const label = c\[`cancelReason_\$\{key\}`\];/);
+
+const modelSource = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
+const tripCountKey = new Function('n', modelSource.match(/export function tripCountKey\(n: number\):[^\{]+\{([\s\S]*?)\n\}/)[1]);
+for (const [n, expected] of [[0, 'zero'], [1, 'one'], [2, 'two'], [3, 'few'], [10, 'few'], [11, 'many'], [100, 'many'], [103, 'few'], [111, 'many']]) assert.equal(tripCountKey(n), expected);
+
 // 2. Copy parity across Arabic and English for all Group 6 keys
 const group6Keys = [
   'problemButton', 'problemTitle', 'problemCantFind', 'problemCantFindSub',
@@ -32,9 +43,9 @@ const group6Keys = [
   'cancelCaptainOnWay', 'cancelCaptainKm', 'cancelWhyTitle',
   'cancelReason_plans', 'cancelReason_far', 'cancelReason_other', 'cancelReason_mistake',
   'cancelPolicyNote', 'keepMyRide', 'keepMyOrder', 'cancelRideFree', 'cancelOrderFree',
-  'chatPrivacyNote', 'chatMessagesOnly', 'chatMessagesOnlySub', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
+  'chatPrivacyNote', 'chatNew', 'chatMessagesOnlySub', 'chatMessagesOnlyShort', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
   'callThroughWind', 'callPrivacyNote', 'callNow', 'callNoAnswerMsg',
-  'earningsAfterCut', 'earningsTripsAgreed', 'earningsHandInOffice', 'earningsTipsNote',
+  'earningsAfterCut', 'earningsTrips_zero', 'earningsTrips_one', 'earningsTrips_two', 'earningsTrips_few', 'earningsTrips_many', 'earningsHandInOffice', 'earningsTipsNote',
 ];
 for (const key of group6Keys) {
   assert.ok(copy.ar[key] && copy.ar[key].trim().length > 0, `ar.${key} present`);
@@ -62,12 +73,15 @@ assert.match(adminLayout, /name="subscriptions".*href: null/, 'A-Subscriptions t
 assert.ok(adminLayout.includes('(data?.pendingSubscriptions ?? 0)'), 'Approvals badge still counts legacy pending subscriptions while Approvals screen lists them');
 assert.ok(!adminMore.includes('/admin/subscriptions'), 'A-Subscriptions link dropped from admin More');
 
+assert.doesNotMatch(orderSource, /\(\) => router\.back\(\)/, 'a job opened from a link or a notification has no page behind it: giving it up goes home, not to "no longer available"');
+assert.match(orderSource, /\{cancelled && <OrderEnded order=\{order\}/, 'a cancelled order says how it ended');
+
 // 4. End-to-end API test: release reason & customer cancel reason validation and audit persistence
 const dir = mkdtempSync(join(tmpdir(), 'wind-flow-views-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'ride,parcel';
 delete process.env.OSRM_URL;
-const { db, shutdown, server, promote } = await import('../server/main.ts');
+const { db, shutdown, server, promote, expireStaleDemand } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
 try {
@@ -78,10 +92,8 @@ try {
   const captain = await call('/auth/register', { body: { name: 'Ahmad', phone: '0599660002', password: 'password1234', consent: true, role: 'driver', vehicle: 'car', plate: '9-4410-91' } });
   await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
 
-  const order = await call('/orders', {
-    token: customer.token,
-    body: { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: 'small', shared: false, pickupNote: 'Gate', dropoffNote: 'University', contact: '0599660001', detail: 'Box', quotedPrice: 20 },
-  });
+  const booking = { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: 'small', shared: false, pickupNote: 'Gate', dropoffNote: 'University', contact: '0599660001', detail: 'Box', quotedPrice: 20 };
+  const order = await call('/orders', { token: customer.token, body: booking });
   await call(`/jobs/${order.id}/accept`, { token: captain.token, body: {} });
 
   // Invalid release reason is rejected with 400
@@ -103,6 +115,44 @@ try {
   assert.equal(cancelled.status, 'cancelled');
   const cancelAudit = db.prepare("SELECT detail FROM security_events WHERE order_id = ? AND action = 'ORDER_CANCELLED_BY_CUSTOMER'").get(order.id);
   assert.deepEqual(JSON.parse(cancelAudit.detail), { reason: 'far' });
+
+  // "The order was cancelled. Open Wind for details": the order names who ended it, with or without a reason, and never charged cash.
+  const { endedLine, notCharged } = await import('../src/ended-line.ts');
+  const book = () => call('/orders', { token: customer.token, body: booking });
+  const seen = async (id, who, line) => {
+    const read = await call(`/orders/${id}`, { token: who.token });
+    assert.equal(read.status, 'cancelled');
+    assert.equal(endedLine(read, who === customer), line);
+    assert.equal(notCharged(read, who === customer), who === customer);
+    if (line) for (const words of [copy.ar, copy.en]) assert.ok(words[line] && words.notCharged);
+  };
+  await seen(order.id, customer, 'endedByYou');
+  const silent = await book();
+  await call(`/orders/${silent.id}/cancel`, { token: customer.token, body: {} });
+  await seen(silent.id, customer, 'endedByYou');
+  const stopped = await book();
+  await call(`/orders/${stopped.id}/cancel`, { token: admin.token, body: {} });
+  await seen(stopped.id, customer, 'pickup_support_cancelled');
+  await seen(silent.id, admin, 'pickup_customer_cancelled');
+  const lapsed = await book();
+  db.prepare('UPDATE orders SET created_at = created_at - 172800000, job_alerted_at = job_alerted_at - 172800000 WHERE id = ?').run(lapsed.id);
+  await expireStaleDemand();
+  await seen(lapsed.id, customer, 'endedNoCaptain');
+  // An old cancelled order without an ORDER_EXPIRED event (e.g., partner cancel or legacy pre-audit cancel) stays unnamed rather than misreporting 'expired'.
+  const legacyOld = await book();
+  db.prepare("UPDATE orders SET status = 'cancelled', driver_id = NULL, created_at = created_at - 172800000, updated_at = ? WHERE id = ?").run(Date.now(), legacyOld.id);
+  assert.equal((await call(`/orders/${legacyOld.id}`, { token: customer.token })).cancelledBy, undefined);
+  // A failed pickup never reports cancelledBy even if driver_id is null on a historical row.
+  const failedPickup = await book();
+  db.prepare("UPDATE orders SET status = 'cancelled', driver_id = NULL, exception_reason = 'absent', created_at = created_at - 172800000, updated_at = ? WHERE id = ?").run(Date.now(), failedPickup.id);
+  assert.equal((await call(`/orders/${failedPickup.id}`, { token: customer.token })).cancelledBy, undefined);
+  assert.equal(endedLine({ cancelledBy: 'no_show' }, true), 'endedYouMissed');
+  assert.equal(endedLine({ cancelledBy: 'no_show' }, false), 'endedRiderMissed');
+  assert.equal(endedLine({}, true), null, 'an older cancel nobody recorded names nobody');
+  assert.equal(notCharged({ paymentMethod: 'card', shop: undefined }, true), false, 'a paid rail is never called free here');
+  assert.equal(notCharged({ paymentMethod: 'cash', cashPayer: 'sender', driverId: 4 }, true), false, 'the sender may already have paid at the door');
+  assert.equal(notCharged({ paymentMethod: 'cash', cashPayer: 'sender', driverId: null, assignedAt: 1000 }, true), false, 'a previously assigned captain may have collected at pickup before releasing');
+  assert.equal(notCharged({ paymentMethod: 'cash', cashPayer: 'sender', driverId: null, assignedAt: null }, true), true);
 
   console.log('flow views group 6: ok');
 } finally {

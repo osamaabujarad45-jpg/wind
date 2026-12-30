@@ -963,6 +963,20 @@
     "session": "admin"
   },
   {
+    "id": "admin-cash-captain",
+    "group": "Admin",
+    "name": "Cash · expanded captain row",
+    "route": "/admin/cash",
+    "file": "src/app/admin/cash.tsx",
+    "ar": [
+      "ar/admin-cash-captain.png"
+    ],
+    "en": [
+      "en/admin-cash-captain.png"
+    ],
+    "session": "admin"
+  },
+  {
     "id": "admin-approvals",
     "group": "Admin",
     "name": "Approvals: captains, plan requests and shops waiting for a decision",

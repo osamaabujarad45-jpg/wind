@@ -142,6 +142,12 @@ const nodeSwap = ['/opt/node/bin/node', node];
 const hold = join(root, 'wind-ingress-hold');
 const swapMarker = join(root, 'wind-db-swap');
 const provisionText = readFileSync(new URL('../infra/vm-israel/provision.sh', import.meta.url), 'utf8');
+const publishText = readFileSync(new URL('../infra/vm-israel/publish-apk.sh', import.meta.url), 'utf8');
+assert.match(provisionText, /apt-get install -y -q[^\n]*\baapt\b/, 'production provisioning installs aapt for APK publish and rollback');
+assert.match(provisionText, /command -v aapt/, 'production provisioning verifies aapt');
+assert.match(publishText, /MANIFEST_RE=.*versionCode='\(\[1-9\]\[0-9\]\{0,9\}\)'/, 'APK publish rejects empty and leading-zero version codes');
+assert.match(publishText, /MANIFEST_PACKAGE.*BASH_REMATCH/, 'APK publish parses and compares the manifest package literally');
+assert.match(publishText, /\[\[ \"\$LIVE\" =~ \^\[1-9\]\[0-9\]\{0,9\}\$/, 'APK rollback rejects malformed leading-zero live version codes');
 const restoreGuard = /^ExecStartPre=:\/bin\/sh -c '([^'\n]+Wind restore: Firebase email links must be off[^'\n]+)'$/m
   .exec(provisionText)?.[1].replaceAll('/etc/wind-ingress-hold', hold);
 assert.ok(restoreGuard, 'the unit checks the effective Firebase switches without pre-expanding shell variables');

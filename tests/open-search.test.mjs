@@ -265,6 +265,9 @@ try {
   await sweepOpenSearches(); await sweepOpenSearches();
   assert.equal(await rings(driver, 'job', ride), 2, 'captains hear it once more');
   assert.equal(await rings(customer, 'unaccepted', ride), 0);
+  const afterRing = await call(`/orders/${ride.id}`, customer);
+  assert.equal(searchUnanswered(afterRing, Date.now()), false, 'the customer does not see Search again during the ring-again cooldown');
+  assert.ok(afterRing.updatedAt > quiet.updatedAt, 'an automatic re-ring resets the shared search and stale-demand clock');
 
   await age(ride, UNANSWERED_NOTICE_MS - SEARCH_QUIET_MS);
   await sweepOpenSearches(); await sweepOpenSearches();

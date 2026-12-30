@@ -40,10 +40,36 @@ function load(file, modules, extra = {}) {
   return module.exports;
 }
 
+// Bridge diagnostics use the initial mount as their clock, reset only for a real reload, and never report after unmount.
+{
+  let now = 1_000;
+  const timers = [], diagnostics = [];
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => diagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let api, failed = 0, ready = 0;
+  const render = () => h.run(() => { api = bridge.useMapBridge(undefined, () => {}, { onFail: () => failed++, onReady: () => ready++ }); });
+  render(); now = 1_100; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_400; api.receive(JSON.stringify({ type: 'ready' })); render();
+  assert.equal(ready, 1); assert.deepEqual(diagnostics[0], { category: 'map_ready', durationMs: 400, provider: 'maplibre', outcome: 'ok' });
+  now = 1_500; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_700; api.receive(JSON.stringify({ type: 'ready' }));
+  assert.equal(diagnostics.filter(item => item.category === 'map_ready').length, 2); assert.equal(diagnostics[1].durationMs, 200);
+  const late = timers.at(-1); h.unmount(); now = 2_000; late.fn();
+  assert.equal(diagnostics.length, 2, 'unmount suppresses late diagnostics');
+  const timeoutTimers = [], timeoutDiagnostics = [], timeoutHooks = hooks();
+  const timeoutBridge = load('map-bridge.ts', { react: timeoutHooks.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => timeoutDiagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timeoutTimers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let timeoutFailed = 0; timeoutHooks.run(() => timeoutBridge.useMapBridge(undefined, () => {}, { onFail: () => timeoutFailed++ })); now = 2_100; timeoutTimers[0].fn();
+  assert.equal(timeoutFailed, 1); assert.deepEqual(timeoutDiagnostics[0], { category: 'map_failed', durationMs: 100, provider: 'maplibre', outcome: 'error' });
+}
+
+
+
 // 1. The bridge sends only the fields that changed; a large unchanged road never crosses again.
 {
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const { changed, seen } = bridge.changedFields({ a: 1, road: [[1, 2]] }, null);
   assert.deepEqual(Object.keys(changed), ['a', 'road'], 'the first crossing is the whole snapshot');
   assert.deepEqual(Object.keys(bridge.changedFields({ a: 2, road: [[1, 2]] }, seen).changed), ['a'], 'an unchanged field stays behind');
@@ -88,7 +114,7 @@ function load(file, modules, extra = {}) {
 }
 { // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [];
   let moving = false, api;
   const render = update => h.run(() => {
@@ -318,10 +344,10 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(tilt.hidden, true, 'tilt hides when the loaded style has no building extrusion layers');
 }
 { // Day after Night gives every layer back the style's own paint and visibility.
-  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' };
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
+  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' }, layoutCalls = [];
+  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'poi_pharmacy', type: 'symbol', layout: { 'text-field': ['get', 'name'] } }, { id: 'cars', type: 'symbol' }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
   const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: (id, k) => props[`${id}.${k}`], setPaintProperty: (id, k, v) => { props[`${id}.${k}`] = v; },
-    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { vis[`${id}.${k}`] = v; } };
+    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { layoutCalls.push([id, k, v]); vis[`${id}.${k}`] = v; } };
   const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', resid: '#132019', blockLine: '#0A1411' }, labelField: () => 'name' };
   runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.buildings = () => buildingLayers;`, ctx);
   ctx.restyle();
@@ -332,6 +358,9 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(props['water.fill-color'], '#CBDBE4', 'Day water takes the Day palette');
   assert.equal(props['aeroway.fill-color'], '#e0e0e0', 'a layer only Night painted gets the style colour back');
   assert.equal(vis['texture.visibility'], 'visible', 'Day restores the texture');
+  assert.deepEqual(layoutCalls.find(([id, property]) => id === 'poi_pharmacy' && property === 'icon-image'), ['poi_pharmacy', 'icon-image', null]);
+  assert.equal(layoutCalls.some(([id, property]) => id === 'cars' && property === 'icon-image'), false, 'cars keep their icon image');
+  assert.ok(layoutCalls.some(([id, property]) => id === 'poi_pharmacy' && property === 'text-field'), 'POI labels remain language fields');
 }
 { // A tap on a mapped place names it as its label reads (the reader's language first, never a Hebrew-only name); roads and land are not places.
   const sent = [];
@@ -347,6 +376,19 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   features[0] = { properties: { name: 'בית מרקחת' }, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
   ctx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
   assert.equal(sent.length, 1, 'a Hebrew-only name is not offered');
+  const tappedName = (language, properties) => {
+    const out = [];
+    const feature = { properties, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
+    const tapMap = { getStyle: () => ({ layers: [{ id: 'poi_r1', type: 'symbol' }] }), queryRenderedFeatures: () => [feature] };
+    const tapCtx = { map: tapMap, config: { language }, send: message => out.push(message), validPoint: p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) };
+    runInNewContext(`${segment('const HEBREW =', 'const followOffset =')} globalThis.tap = placeTap;`, tapCtx);
+    tapCtx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
+    return out[0]?.name;
+  };
+  assert.equal(tappedName('ar', { name: 'صيدلية', 'name:en': 'Pharmacy' }), 'صيدلية');
+  assert.equal(tappedName('ar', { name: 'RESHIT' }), 'RESHIT');
+  assert.equal(tappedName('ar', { name: 'בית', 'name:en': 'Beit' }), 'Beit');
+  assert.equal(tappedName('en', { 'name:ar': 'حوارة', 'name:latin': 'Huwara' }), 'Huwara');
   const click = segment("  map.on('click', e => {", "  map.on('moveend',");
   assert.match(click, /if \(!pinning\(\)\) \{ if \(state\.mode === 'browse'\) placeTap\(e\); return; \}/, 'browse taps open a place and never move the map');
 }
@@ -359,17 +401,42 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   ctx.state.cars = []; ctx.draw();
   assert.equal(sets, 2, 'an empty answer clears them');
   assert.match(segment('function updateJourney(', 'const framePoints ='), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  {
+    const opacity = [];
+    const ctx = {
+      state: { driver: { latitude: 31.9, longitude: 35.2 }, stale: false, approach: null },
+      validLine: line => Array.isArray(line) && line.length >= 2 ? line : null,
+      mapEl: { classList: { toggle() {} } },
+      map: { getStyle: () => ({ layers: [] }), getLayer: () => false, setPaintProperty: (id, prop, val) => { if (id === 'road' && prop === 'line-opacity') opacity.push(val); } },
+    };
+    runInNewContext(`let journeyFocus = false, drawnRoadOpacity = null; const hiddenPois = new Map(); ${segment('function updateJourney(', 'const framePoints =')} globalThis.update = updateJourney;`, ctx);
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a driver without a live approach line keeps the planned route at full contrast');
+    ctx.state.approach = [[35.2, 31.9], [35.21, 31.91]];
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 0.35, 'the planned route fades only when a fresh approach line is drawn');
+    ctx.state.stale = true;
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a stale driver fix restores full route opacity');
+    ctx.state.stale = false;
+    ctx.update(true);
+    assert.equal(opacity.at(-1), 0, 'journey focus hides the planned route');
+  }
   assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /updateJourney\(wantsJourney\(\)\)/);
   assert.match(segment('function drawUser()', 'function drawDriver()'), /if \(userKey === drawnUser\) return;/);
 }
 // 8. Wave 1B review fixes. Finding 1: a screen owns the shared page only while focused; anything pushed over it takes it away.
 const tag = (type, props, key) => ({ type, key, props });
 const jsx = { jsx: tag, jsxs: tag, Fragment: 'Fragment' };
+const signals = await import('../src/api-signals.ts');
+// The real recovery hook; the app's return is told by hand through h.app.
+const recovery = h => load('map-recovery.ts', { react: h.react, './api-signals.ts': signals,
+  'react-native': { AppState: { addEventListener: (_event, fn) => { h.app = fn; return { remove() { h.app = undefined; } }; } } } });
 const sceneModules = (h, extra) => ({
   react: h.react, 'react/jsx-runtime': jsx,
   'react-native': { ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } } },
   './map-page': { MAP_GROUND: 'ground', MAP_GROUND_NIGHT: 'night', MapPage: 'MapPage' }, './motion': { useReducedMotion: () => false },
-  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, ...themeModules('./'), ...extra,
+  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, './map-recovery': recovery(h), ...themeModules('./'), ...extra,
 });
 const walk = (node, out = []) => { if (!node || typeof node !== 'object') return out; out.push(node); for (const child of [node.props?.children].flat(Infinity)) walk(child, out); return out; };
 {
@@ -475,6 +542,15 @@ function hostHarness() {
   assert.equal(walk(tree).find(n => n.type === 'MapPage')?.key, 'ar:0', 'the new page is drawn, not the old failure');
   render();
   assert.equal(loads, 2, 'an ordinary render is not a new page');
+  // MR-1: a failed page boots again by itself once the network or the person comes back, and only then.
+  const page = () => walk(tree).find(n => n.type === 'MapPage');
+  assert.equal(h.app, undefined, 'a page that works listens for nothing');
+  for (const back of [() => { signals.noteUnreachable(); signals.noteReached(); }, () => h.app('active')]) {
+    page().props.onFail(); render(); tree = render();
+    assert.ok(!page(), 'a failure alone starts no loop');
+    h.app('background'); tree = render(); assert.ok(!page());
+    back(); tree = render(); assert.ok(page(), 'one more try without a tap');
+  }
   h.unmount();
 }
 
@@ -555,7 +631,7 @@ function hostHarness() {
 }
 { // A reloaded page re-arms the centre guard: its old viewport is not reported over the centre the bridge sends it.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [], at = { latitude: 31.9, longitude: 35.2 };
   let api;
   const render = () => h.run(() => { api = bridge.useMapBridge({ mode: 'pin', center: at }, () => {}, { onFail() {}, onCenter: p => centers.push(plain(p)) }); });

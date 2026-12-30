@@ -6,7 +6,7 @@ import { api, API_URL, ApiError, configureApi, errorCode, invalidateApiSessionAc
 import { apiSessionCredential, apiSessionRevision, configureApiModeRevision, serverOffset, setApiSessionSigningOut } from './api-client';
 import { configureRecoveryActor, savedOfflineSummary } from './offline-recovery';
 import { acknowledgeRecoveryWake, pendingRecoveryWake, recoveryStorage } from './recovery-storage';
-import { outboxKey } from './chat-outbox';
+import { clearAccountOutboxStore, dropAccountOutboxStore, outboxKey } from './chat-outbox';
 import { clearShopCartForSignOut, setShopCartUser } from './shop-cart';
 import { clearHomePlacesCache } from './home-places-cache';
 import { clearHomeDestination } from './personal-services';
@@ -206,26 +206,39 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (Platform.OS !== 'web') setLocationCleanupRequired(true);
     void finishLocationCleanup().catch(() => {});
     if (!current()) return;
-    const removed = await storage.exclusive(async () => {
-      let stored = await storage.get('token', true);
-      if (!current() || (stored !== null && stored !== endedCredential)) return false;
-      // A sign-in and browser push cleanup share the token lock.
-      if (Platform.OS === 'web') {
-        await dropLocalPush().catch(() => {});
+    let removed: boolean;
+    try {
+      removed = await storage.exclusive(async () => {
+        let stored = await storage.get('token', true);
+        if (!current() || (stored !== null && stored !== endedCredential)) return false;
+        // A sign-in and browser push cleanup share the token lock.
+        if (Platform.OS === 'web') {
+          await dropLocalPush().catch(() => {});
+          if (!current()) return false;
+        }
+        if (stored === null) return true;
+        await storage.set('token', null, true);
         if (!current()) return false;
-      }
-      if (stored === null) return true;
-      await storage.set('token', null, true);
-      if (!current()) return false;
-      stored = await storage.get('token', true);
-      return current() && stored === null;
-    }).catch(() => { throw new ApiError('session_remove_failed'); });
+        stored = await storage.get('token', true);
+        return current() && stored === null;
+      });
+    } catch { throw new ApiError('session_remove_failed'); }
     if (!removed) return;
     // Only now: until the token is gone this session is still open, and a failed sign-out must leave its records readable.
     if (endedCredential) await recoveryStorage.clear(endedCredential).catch(() => {});
     if (!current()) return;
-    // Choosing to sign out also removes this account's unsent chat texts and shop cart from the device (a forced sign-out keeps them).
-    if (revoke && endedUser) await storage.set(outboxKey(endedUser), null).catch(() => {});
+    // Retire the in-memory outbox before durable cleanup. Forced expiry keeps the durable key for recovery,
+    // while a chosen sign-out fences and purges both the mounted store and any unmounted key.
+    if (endedUser) {
+      if (revoke) await clearAccountOutboxStore(endedUser, false).catch(() => {});
+      else await dropAccountOutboxStore(endedUser).catch(() => {});
+    }
+    if (!current()) return;
+    if (revoke && endedUser) await storage.exclusive(async () => {
+      // A same-account replacement tab may have signed in after this tab removed its token. Never purge the
+      // replacement's newly written outbox record.
+      if (await storage.get('token', true) === null) await storage.set(outboxKey(endedUser), null, true);
+    }, outboxKey(endedUser)).catch(() => {});
     if (!current()) return;
     if (revoke && endedUser) await clearShopCartForSignOut(endedUser).catch(() => {});
     if (!current()) return;
@@ -239,6 +252,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // must not leave a dead session on screen; it stays harmless on disk, and the next launch gets a 401 and tries again.
   const ended = useCallback(async () => {
     const dead = apiSessionCredential();
+    const deadUser = signedInUser.current;
     if (!dead || revokedCredential.current === dead) return;
     revokedCredential.current = dead;
     // Native cleanup can finish before SecureStore deletes the token. Remove the account before either operation starts.
@@ -252,7 +266,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     try { await forget(); }
     catch { /* The server already rejects the token. The next launch can retry deletion. */ }
     finally {
-      if (dead === apiSessionCredential()) endLocally();
+      if (dead === apiSessionCredential()) {
+        if (deadUser) await dropAccountOutboxStore(deadUser).catch(() => {});
+        if (dead === apiSessionCredential()) endLocally();
+      }
       if (revokedCredential.current === dead) {
         revokedCredential.current = null;
         setApiSessionSigningOut(false);
@@ -498,6 +515,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (Platform.OS !== 'web') return;
     const changed = (event: StorageEvent) => {
       if (event.key !== 'token' || event.newValue === apiSessionCredential()) return;
+      const endedUser = signedInUser.current;
+      // A token event cannot distinguish chosen sign-out from forced expiry or a replacement same-account session.
+      // Chosen sign-out already purges the durable key in forget(true); this event only retires this tab's memory.
+      if (endedUser) void dropAccountOutboxStore(endedUser).catch(() => {});
       invalidateApiSessionActions(); configureRecoveryActor(null); resetRuntime(); retryMapProviders(); clientDiagnostics.clear();
       accountLoaded.current = false;
       appliedProfile.current = null;
@@ -632,7 +653,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signIn = useCallback(async ({ token, ...data }: Me & { token: string }) => {
+    const previousCredential = apiSessionCredential();
+    const previousUser = signedInUser.current;
     try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
+    if (previousUser !== null && (previousCredential !== token || previousUser !== data.user.id)) {
+      await dropAccountOutboxStore(previousUser).catch(() => {});
+    }
     // A confirmed replacement can wait on the old captain's native cleanup. Never expose that captain's
     // state or let new cache writes inherit the old actor while the API already uses the new credential.
     if (apiSessionCredential() && (apiSessionCredential() !== token || (signedInUser.current !== null && signedInUser.current !== data.user.id))) {

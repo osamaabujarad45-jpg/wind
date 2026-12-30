@@ -28,7 +28,7 @@
         "android.permission.READ_MEDIA_AUDIO"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#143FC4",
+        "backgroundColor": "#111318",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -64,7 +64,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F3F5FA"
+          "backgroundColor": "#F5F6F8"
         }
       ]
     ],
@@ -74,15 +74,15 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "4da8c458-3a4f-4c04-9cd6-1ed15afb962a"
+        "projectId": "57c67fa8-8917-4d4d-b282-26f5a4ade2ff"
       }
     },
-    "owner": "osamaabujarad236s-organization",
+    "owner": "osama2362000s-team",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/4da8c458-3a4f-4c04-9cd6-1ed15afb962a",
+      "url": "https://u.expo.dev/57c67fa8-8917-4d4d-b282-26f5a4ade2ff",
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0
     }

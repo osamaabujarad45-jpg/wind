@@ -5,9 +5,17 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { copy } from '../src/copy.ts';
+import { colors } from '../src/theme.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const rgb = hex => hex.slice(1).match(/../g).map(value => parseInt(value, 16) / 255);
+const luminance = hex => rgb(hex).map(value => value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+  .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+const contrast = (first, second) => {
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+};
 
 test('A9/A20/A21 copy parity and short non-explanatory wording in Arabic and English', () => {
   for (const key of ['mapLoadFailed', 'chartPrevDay', 'chartNextDay', 'pendingPlaces']) {
@@ -38,6 +46,15 @@ test('A9: ProfitChart provides 44dp scrollable bars, >=3:1 selected highlight, s
   assert.match(admin, /hit:\s*\{[^}]*minWidth:\s*sizes\.touchMin/);
   assert.match(admin, /hitSelected:\s*\{[^}]*backgroundColor:\s*palette\.card[^}]*borderColor:\s*palette\.forest/);
   assert.doesNotMatch(admin, /i === safeSelected && \{ backgroundColor: palette\.muted \}/, 'selected bar never uses palette.muted (<3:1 WCAG 1.4.11 contrast)');
+  assert.match(admin, /commission: palette\.ink/);
+  assert.doesNotMatch(admin, /styles\.column[^\n]*opacity/);
+  const subscription = admin.match(/const SUBSCRIPTION_SERIES = '([^']+)'/)?.[1];
+  assert.ok(subscription, 'subscription series is explicit');
+  for (const theme of ['day', 'night']) {
+    assert.ok(contrast(colors[theme].surface, colors[theme].ink) >= 3, `${theme} commission contrast against card`);
+    assert.ok(contrast(colors[theme].surface, subscription) >= 3, `${theme} subscription contrast against card`);
+    assert.ok(contrast(colors[theme].ink, subscription) >= 3, `${theme} series contrast`);
+  }
   assert.match(admin, /<ScrollView[\s\S]*?contentContainerStyle=\{styles\.track\}[\s\S]*?testID="chart-day"[\s\S]*?<\/ScrollView>/, 'X-axis days scroll with their bars');
   assert.match(admin, /track: \{[^}]*flexDirection: 'column'/, 'the day line sits under the bars, not beside them (measured in scripts/screens.mjs)');
 

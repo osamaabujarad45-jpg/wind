@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1bGMTABz9wqm6wmFZbPfI08TKUP/E/bh/dmwdfT/q9E='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BkjqHc+z5nUCGZCGIH+b2RIS7fm3h8mv1rKZQlKZMgs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
@@ -15,20 +15,20 @@
 <style>
 @font-face { font-family: "Wind Sans"; font-weight: 600; font-display: swap; src: url("/vendor/wind-sans-v1/WindSans-SemiBold.woff2") format("woff2"); }
 :root { --inset-top: 0px; --inset-bottom: 0px; --inset-left: 0px; --inset-right: 0px; --pin-top: 0px; --pin-bottom: 0px; --pin-left: 0px; --pin-right: 0px; }
-html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E6EAF1; touch-action: none; overscroll-behavior: contain; user-select: none; }
+html, body, #map { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E9EAED; touch-action: none; overscroll-behavior: contain; user-select: none; }
 #map canvas { cursor: grab; }
 #map canvas:active { cursor: grabbing; }
 #pin { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 52px; height: 52px; margin: -50px 0 0 -26px; pointer-events: none; transform-origin: 50% 50px; transition: transform .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
 #pin[hidden], #pin-base[hidden], .stop-label[hidden], #tilt[hidden], #map.credits-hidden .maplibregl-ctrl-attrib, #map.narrow-route .stop-label.other-stop, #map.journey .stop-label.other-stop { display: none; }
 #pin svg { width: 100%; height: 100%; }
 #pin.lift { transform: translateY(-14px) scale(1.04); }
-#pin-base { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px; border-radius: 50%; background: rgba(13,23,48,.4); pointer-events: none; transition: transform .16s ease-out, opacity .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
+#pin-base { position: absolute; left: calc(50% + (var(--pin-left) - var(--pin-right)) / 2); top: calc(50% + (var(--pin-top) - var(--pin-bottom)) / 2); width: 10px; height: 4px; margin: -2px 0 0 -5px; border-radius: 50%; background: rgba(17,19,24,.4); pointer-events: none; transition: transform .16s ease-out, opacity .16s ease-out, top .24s cubic-bezier(.33,1,.68,1), left .24s cubic-bezier(.33,1,.68,1); }
 #pin-base:has(+ #pin.lift) { transform: scale(.7); opacity: .55; box-shadow: 0 0 3px rgba(0,0,0,.4); }
 html.pin-snap #pin { transition: transform .16s ease-out; }
 html.pin-snap #pin-base { transition-property: transform, opacity; }
-#rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px); display: flex; flex-direction: column; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 3px 10px rgba(13,23,48,.16); }
+#rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px); display: flex; flex-direction: column; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(17,19,24,.08), 0 3px 10px rgba(17,19,24,.16); }
 #recenter { width: 48px; height: 48px; border-radius: 14px; border: 0; background: transparent; display: none; align-items: center; justify-content: center; padding: 0; }
-#tilt:not([hidden]) + #recenter { border-top: 1px solid #E6EAF3; }
+#tilt:not([hidden]) + #recenter { border-top: 1px solid #E6E8ED; }
 .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--inset-bottom); }
 .maplibregl-ctrl-bottom-right { right: var(--inset-right); }
 #map.driver-controls-right .maplibregl-ctrl-bottom-right, #map.rail-right .maplibregl-ctrl-bottom-right { left: var(--inset-left); right: auto; width: 44px; }
@@ -37,13 +37,13 @@ html.pin-snap #pin-base { transition-property: transform, opacity; }
 .maplibregl-ctrl-bottom-left { left: var(--inset-left); }
 #map .maplibregl-ctrl-attrib.maplibregl-compact { transform: none; margin: 0; padding: 0; width: 44px; height: 44px; background: transparent; }
 #map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; border: 10px solid transparent; border-radius: 16px; background-color: rgba(255,255,255,.86); background-clip: padding-box; background-repeat: no-repeat; background-position: center; }
-#map .maplibregl-ctrl-attrib-inner { position: fixed; top: calc(var(--inset-top) + 12px); left: var(--inset-left); right: var(--inset-right); width: min(320px, max(120px, calc(100% - var(--inset-left) - var(--inset-right) - var(--credits-gutters, 128px)))); max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 64px)); box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; margin: 0 auto; padding: 6px 8px; background: #fff; color: #0D1730; border-radius: 12px; box-shadow: 0 3px 10px rgba(13,23,48,.16); font: 600 13px/1.7 system-ui, sans-serif; text-align: center; }
+#map .maplibregl-ctrl-attrib-inner { position: fixed; top: calc(var(--inset-top) + 12px); left: var(--inset-left); right: var(--inset-right); width: min(320px, max(120px, calc(100% - var(--inset-left) - var(--inset-right) - var(--credits-gutters, 128px)))); max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 64px)); box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; margin: 0 auto; padding: 6px 8px; background: #fff; color: #111318; border-radius: 12px; box-shadow: 0 3px 10px rgba(17,19,24,.16); font: 600 13px/1.7 system-ui, sans-serif; text-align: center; }
 #map.placing-pin { --credits-gutters: 144px; }
 #map.placing-pin .maplibregl-ctrl-attrib-inner { top: calc((100% + var(--inset-top) - var(--inset-bottom)) / 2 + 8px); max-height: max(44px, calc((100% - var(--inset-top) - var(--inset-bottom)) / 2 - 16px)); }
 @media (max-height: 519px) and (orientation: landscape) { #map.placing-pin.rail-right .maplibregl-ctrl-bottom-right { left: auto; right: var(--inset-right); } }
 @media (max-height: 519px) and (min-width: 480px) { #map.placing-pin .maplibregl-ctrl-attrib-inner { top: calc(var(--inset-top) + 12px); left: auto; right: calc(var(--inset-right) + 52px); width: calc((100% - var(--inset-left) - var(--inset-right)) / 2 - 80px); max-height: max(44px, calc(100% - var(--inset-top) - var(--inset-bottom) - 52px)); } }
 #map .maplibregl-ctrl-attrib-inner a { display: inline-block; min-width: 44px; min-height: 44px; line-height: 44px; color: inherit; text-decoration: underline; }
-.stop-label { position: absolute; bottom: 27px; left: 50%; transform: translateX(calc(-50% + var(--nudge, 0px))); box-sizing: border-box; max-width: var(--stop-chip-width, 220px); display: flex; align-items: center; gap: 8px; white-space: nowrap; background: #fff; color: #0D1730; font: 600 13px/1.7 "Wind Sans", system-ui, sans-serif; padding: 4px 10px; border-radius: 10px; box-shadow: 0 0 0 1px rgba(13,23,48,.08), 0 2px 8px rgba(13,23,48,.18); pointer-events: none; }
+.stop-label { position: absolute; bottom: 27px; left: 50%; transform: translateX(calc(-50% + var(--nudge, 0px))); box-sizing: border-box; max-width: var(--stop-chip-width, 220px); display: flex; align-items: center; gap: 8px; white-space: nowrap; background: #fff; color: #111318; font: 600 13px/1.7 "Wind Sans", system-ui, sans-serif; padding: 4px 10px; border-radius: 10px; box-shadow: 0 0 0 1px rgba(17,19,24,.08), 0 2px 8px rgba(17,19,24,.18); pointer-events: none; }
 .stop.below .stop-label { bottom: auto; top: 27px; }
 .stop.end .stop-label { bottom: 55px; }
 .stop.end.below .stop-label { bottom: auto; top: 18px; }
@@ -51,16 +51,16 @@ html.pin-snap #pin-base { transition-property: transform, opacity; }
 #map.narrow-route .stop-label b { box-sizing: border-box; max-width: 100%; white-space: normal; text-align: center; }
 #map.narrow-route .stop-label b + span { min-width: 0; }
 #map.narrow-route .stop-label span.too-short { visibility: hidden; }
-.stop-label b { flex: none; background: #143FC4; color: #fff; border-radius: 6px; padding: 0 8px; margin: 0 -5px; font-weight: 600; }
+.stop-label b { flex: none; background: #111318; color: #fff; border-radius: 6px; padding: 0 8px; margin: 0 -5px; font-weight: 600; }
 .stop-label b + span { margin-inline-start: 5px; }
-.night #rail, .night .stop-label, .night #map .maplibregl-ctrl-attrib-inner { background: #141C33; color: #EEF2FC; }
-.night #rail { box-shadow: 0 0 0 1px #2B3654, 0 8px 24px rgba(0,0,0,.55); }
-.night #tilt:not([hidden]) + #recenter { border-top-color: #2B3654; }
-.night .stop-label { box-shadow: 0 0 0 1px #2B3654, 0 2px 10px rgba(0,0,0,.5); }
-.night .stop-label b, .night #tilt[aria-pressed="true"] { background: #8FB0FF; color: #0A1022; }
-#tilt { width: 48px; height: 48px; border-radius: 14px; border: 0; padding: 0; background: transparent; color: #0D1730; font: 600 14px/1.7 "Wind Sans", system-ui, sans-serif; }
-.night #tilt { color: #EEF2FC; }
-#tilt[aria-pressed="true"] { background: #143FC4; color: #fff; }
+.night #rail, .night .stop-label, .night #map .maplibregl-ctrl-attrib-inner { background: #16191F; color: #F4F6FA; }
+.night #rail { box-shadow: 0 0 0 1px #2B303A, 0 8px 24px rgba(0,0,0,.55); }
+.night #tilt:not([hidden]) + #recenter { border-top-color: #2B303A; }
+.night .stop-label { box-shadow: 0 0 0 1px #2B303A, 0 2px 10px rgba(0,0,0,.5); }
+.night .stop-label b, .night #tilt[aria-pressed="true"] { background: #F4F6FA; color: #0C0E12; }
+#tilt { width: 48px; height: 48px; border-radius: 14px; border: 0; padding: 0; background: transparent; color: #111318; font: 600 14px/1.7 "Wind Sans", system-ui, sans-serif; }
+.night #tilt { color: #F4F6FA; }
+#tilt[aria-pressed="true"] { background: #111318; color: #fff; }
 #recenter:active, #tilt:active { opacity: .7; }
 @media (prefers-reduced-motion: no-preference) { html:not(.still) :is(#recenter, #tilt) { transition: transform .12s cubic-bezier(.23,1,.32,1); } html:not(.still) #recenter:active, html:not(.still) #tilt:active { transform: scale(.97); } }
 #recenter:focus-visible, #tilt:focus-visible { outline: 2px solid #0A5F9E; outline-offset: 2px; }
@@ -85,14 +85,14 @@ try { config = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch {
 if (!config || typeof config !== 'object') { send({ type: 'failed' }); throw new Error('bad config'); }
 document.documentElement.lang = config.language === 'ar' ? 'ar' : 'en';
 document.documentElement.dir = config.language === 'ar' ? 'rtl' : 'ltr';
-const defaultColors = { forest: '#143FC4', olive: '#17703F', clay: '#FFC72C', blue: '#0A5F9E' };
+const defaultColors = { forest: '#111318', olive: '#17703F', clay: '#FFC72C', blue: '#2F3542' };
 const incomingColors = config.colors && typeof config.colors === 'object' && !Array.isArray(config.colors) ? config.colors : {};
 const C = Object.fromEntries(Object.entries(defaultColors).map(([key, fallback]) => [key,
   typeof incomingColors[key] === 'string' && incomingColors[key].length === 7 && /^#[0-9a-f]{6}$/i.test(incomingColors[key]) ? incomingColors[key] : fallback]));
 const NIGHT = config.theme === 'night';
 const THEMES = {
-  night: { land: '#0E1529', block: '#1C2643', blockLine: '#141C33', resid: '#131B33', park: '#12291F', water: '#0B2747', road: '#2C385A', minor: '#232E4C', major: '#48567F', casing: '#0A1022', majorCasing: '#0A1022', label: '#AEB9D2', city: '#EEF2FC', route: '#8FB0FF', routeCasing: '#0A1022', approach: '#8FB0FF', ring: '#8FB0FF', markFill: '#0A1022', control: '#8FB0FF', building: '#1C2643', buildingLow: '#1A233D', buildingHigh: '#33406A', buildingOpacity: 0.68 },
-  day: { land: '#E6EAF1', block: '#D3D9E5', blockLine: '#C3CBDA', resid: '#DCE1EB', park: '#D3E7D2', water: '#A9CDEB', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#BCC6D8', majorCasing: '#93A1BC', label: '#46526C', city: '#0D1730', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#DCE1EB', buildingLow: '#F3F5FA', buildingHigh: '#B9C4DA', buildingOpacity: 0.72 },
+  night: { land: '#111419', block: '#1D2129', blockLine: '#16191F', resid: '#161A21', park: '#13261E', water: '#112538', road: '#2A2F38', minor: '#22262E', major: '#3F4652', casing: '#0C0E12', majorCasing: '#0C0E12', label: '#B4BAC6', city: '#F4F6FA', route: '#F4F6FA', routeCasing: '#0C0E12', approach: '#F4F6FA', ring: '#F4F6FA', markFill: '#0C0E12', control: '#F4F6FA', building: '#1D2129', buildingLow: '#181C23', buildingHigh: '#323844', buildingOpacity: 0.68 },
+  day: { land: '#E9EAED', block: '#DCDFE5', blockLine: '#CFD3DC', resid: '#E2E4E9', park: '#D3E7D2', water: '#AFCDE3', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#C8CCD4', majorCasing: '#A3A8B3', label: '#4A505C', city: '#111318', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#E2E4E9', buildingLow: '#F5F6F8', buildingHigh: '#C6CBD4', buildingOpacity: 0.72 },
 };
 let night = NIGHT;
 const M = { ...THEMES[night ? 'night' : 'day'] };
@@ -160,10 +160,16 @@ function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
     ...safeLine.map(([longitude, latitude]) => ({ latitude, longitude })),
   ];
 }
+const charRange = (a, n) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
+const HEBREW_LETTERS = charRange(0x5d0, 27);
+const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
+const hasLetter = letters => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
+  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
+const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
+  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 const labelField = language => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], '']
+  ? ['coalesce', ['get', 'name:ar'], arabicName]
   : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 function onRoad(p, line, metres = 40) {
   if (!line?.length) return { latitude: p.latitude, longitude: p.longitude };
@@ -437,8 +443,8 @@ function stopMarker(color, square) {
   el.className = square ? 'stop end' : 'stop';
   el.style.cssText = 'width:22px;height:22px;z-index:2';
   el.innerHTML = square
-    ? `<svg width="34" height="42" viewBox="0 0 34 42" style="position:absolute;left:-6px;bottom:9px;filter:drop-shadow(0 2px 3px rgba(13,23,48,.35))" aria-hidden="true"><path fill="${color}" stroke="${M.markFill}" stroke-width="2.5" d="M17 2C8.7 2 2 8.5 2 16.6 2 27.4 17 40 17 40s15-12.6 15-23.4C32 8.5 25.3 2 17 2z"/><circle cx="17" cy="16.5" r="5.5" fill="${M.markFill}"/></svg><div class="stop-label" hidden></div>`
-    : `<div style="width:22px;height:22px;box-sizing:border-box;border-radius:11px;background:${M.markFill};border:6px solid ${color};box-shadow:0 0 0 2.5px ${M.markFill},0 2px 6px rgba(13,23,48,.4)"></div><div class="stop-label" hidden></div>`;
+    ? `<svg width="34" height="42" viewBox="0 0 34 42" style="position:absolute;left:-6px;bottom:9px;filter:drop-shadow(0 2px 3px rgba(17,19,24,.35))" aria-hidden="true"><path fill="${color}" stroke="${M.markFill}" stroke-width="2.5" d="M17 2C8.7 2 2 8.5 2 16.6 2 27.4 17 40 17 40s15-12.6 15-23.4C32 8.5 25.3 2 17 2z"/><circle cx="17" cy="16.5" r="5.5" fill="${M.markFill}"/></svg><div class="stop-label" hidden></div>`
+    : `<div style="width:22px;height:22px;box-sizing:border-box;border-radius:11px;background:${M.markFill};border:6px solid ${color};box-shadow:0 0 0 2.5px ${M.markFill},0 2px 6px rgba(17,19,24,.4)"></div><div class="stop-label" hidden></div>`;
   return el;
 }
 function noEntry() {
@@ -469,8 +475,8 @@ function driverIcon(withArrow) {
   const el = document.createElement('div');
   el.classList.add('driver-marker');
   el.innerHTML = withArrow
-    ? `<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect x="12" y="4" width="16" height="32" rx="7" fill="${C.clay}" stroke="#0D1730" stroke-width="2"/><path d="M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z" fill="#0D1730"/><path d="M15.5 28.5c2.6 1.2 6.4 1.2 9 0l1-5.5c-3 1-8 1-11 0z" fill="#0D1730" opacity=".8"/></svg>`
-    : `<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><circle cx="19" cy="19" r="14" fill="${C.clay}" stroke="#0D1730" stroke-width="3"/><circle cx="19" cy="19" r="5" fill="#0D1730"/></svg>`;
+    ? `<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect x="12" y="4" width="16" height="32" rx="7" fill="${C.clay}" stroke="#111318" stroke-width="2"/><path d="M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z" fill="#111318"/><path d="M15.5 28.5c2.6 1.2 6.4 1.2 9 0l1-5.5c-3 1-8 1-11 0z" fill="#111318" opacity=".8"/></svg>`
+    : `<svg width="38" height="38" viewBox="0 0 38 38" aria-hidden="true"><circle cx="19" cy="19" r="14" fill="${C.clay}" stroke="#111318" stroke-width="3"/><circle cx="19" cy="19" r="5" fill="#111318"/></svg>`;
   el.style.cssText = `width:${withArrow ? 40 : 38}px;height:${withArrow ? 40 : 38}px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.4))`;
   return el;
 }
@@ -511,6 +517,7 @@ function restyle() {
   for (const layer of map.getStyle().layers) {
     const { id, type } = layer;
     if (OWN_LAYERS.has(id)) continue;
+    if (!labelsDone && type === 'symbol' && id.startsWith('poi')) { try { map.setLayoutProperty(id, 'icon-image', null); } catch {} }
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', labelField(config.language));
     if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
@@ -525,7 +532,7 @@ function restyle() {
       paint(id, 'line-color', casing ? main ? M.majorCasing : M.casing : main ? M.major : small ? M.minor : M.road);
     } else if (type === 'line' && /waterway/.test(id)) paint(id, 'line-color', M.water);
     else if (type === 'line' && id.startsWith('boundary')) { paint(id, 'line-color', M.majorCasing); paint(id, 'line-width', 1); }
-    else if (type === 'symbol' && id.startsWith('poi')) { ink(id, M.label); paint(id, 'icon-opacity', night ? 0.55 : 0.75); }
+    else if (type === 'symbol' && id.startsWith('poi')) ink(id, M.label);
     else if (type === 'symbol' && id.startsWith('highway-name')) ink(id, M.label);
     else if (type === 'symbol' && /^label_(city|town)/.test(id)) ink(id, M.city, 1.6);
     else if (type === 'symbol' && id.startsWith('label')) ink(id, M.label, 1.4);
@@ -605,7 +612,7 @@ function styleAerialOverlays() {
     if (OWN_LAYERS.has(id)) continue;
     if (type === 'symbol') {
       set(id, 'text-color', '#FFFFFF');
-      set(id, 'text-halo-color', '#0D1730');
+      set(id, 'text-halo-color', '#111318');
       set(id, 'text-halo-width', 2);
     } else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
       const casing = /casing/.test(id);
@@ -843,8 +850,11 @@ map.once('style.load', () => {
   if (pinning()) { const p = map.getCenter(); send({ type: 'center', latitude: p.lat, longitude: p.lng }); }
   draw(); drawUser(); fade();
 });
-const HEBREW = /[֐-׿]/;
-const placeName = p => p && [config.language === 'ar' ? p['name:ar'] : p['name:en'], p['name:en'], p['name:ar'], p['name:latin'], p.name]
+const HEBREW = /[\u0590-\u05FF]/;
+const ARABIC = /[\u0621-\u063A\u0641-\u064A]/;
+const placeName = p => p && (config.language === 'ar'
+  ? [p['name:ar'], typeof p.name === 'string' && ARABIC.test(p.name) && p.name, p['name:en'], p['name:latin'], p.name]
+  : [p['name:en'], p['name:latin'], p.name, p['name:ar']])
   .find(n => typeof n === 'string' && n.trim() && !HEBREW.test(n));
 function placeTap(e) {
   const layers = map.getStyle().layers.filter(l => l.type === 'symbol' && /^(poi|airport)/.test(l.id)).map(l => l.id);
@@ -904,7 +914,7 @@ function updateJourney(active) {
       hiddenPois.clear();
     }
   }
-  const roadOpacity = active ? 0 : state.driver ? 0.35 : 1;
+  const roadOpacity = active ? 0 : state.driver && !state.stale && validLine(state.approach) ? 0.35 : 1;
   if (roadOpacity !== drawnRoadOpacity) {
     drawnRoadOpacity = roadOpacity;
     map.setPaintProperty('road', 'line-opacity', roadOpacity);
@@ -974,8 +984,8 @@ function carImage() {
     g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.shadowOffsetY = 1;
     const body = new Path2D('M19 4h2a7 7 0 0 1 7 7v18a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7V11a7 7 0 0 1 7-7z');
     g.fillStyle = C.clay; g.fill(body);
-    g.shadowColor = 'transparent'; g.strokeStyle = '#0D1730'; g.lineWidth = 2.5; g.stroke(body);
-    g.fillStyle = '#0D1730'; g.fill(new Path2D('M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z'));
+    g.shadowColor = 'transparent'; g.strokeStyle = '#111318'; g.lineWidth = 2.5; g.stroke(body);
+    g.fillStyle = '#111318'; g.fill(new Path2D('M14.5 13.5c3-2 8-2 11 0l-1.2 5h-8.6z'));
     return g.getImageData(0, 0, size, size);
   } catch { return null; }
 }

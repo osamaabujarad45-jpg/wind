@@ -31,7 +31,7 @@ assert.ok(box.left > 10 && box.right < 90 && box.top > 10 && box.bottom < 90, `m
 assert.ok(Math.abs((box.left + box.right) / 2 - 50) <= 1 && Math.abs((box.top + box.bottom) / 2 - 50) <= 1, `mark centred: ${JSON.stringify(box)}`);
 
 assert.match(markSvg(64), /^<svg[^>]+width="64"/);
-assert.doesNotMatch(markSvg(64, { monochrome: true, tile: false }), /#FFC72C|#FDFEFF|#143FC4|#0D1730/, 'monochrome uses white only');
+assert.doesNotMatch(markSvg(64, { monochrome: true, tile: false }), /#FFC72C|#FDFEFF|#111318|#143FC4|#0D1730/, 'monochrome uses white only');
 assert.match(markSvg(64, { monochrome: true }), /fill-rule="evenodd"/, 'monochrome punches a real hole');
 
 // The web app paints the same 120 px tile before its JavaScript arrives (public/index.html); the old pin mark lingered there and

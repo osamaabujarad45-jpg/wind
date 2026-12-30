@@ -1,7 +1,7 @@
 // The sheet over a full-screen map: a summary and its action stay on screen, drag up (or tap the grip) for everything else.
 // Height comes from what the summary needs, so large text and a pending-booking card grow it instead of clipping it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, BackHandler, KeyboardAvoidingView, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from 'expo-router';
 import { useReducedMotion } from './motion';
@@ -59,8 +59,10 @@ function SheetDim({ y, travel }: { y: Animated.Value; travel: number }) {
     style={[StyleSheet.absoluteFill, { backgroundColor: sheetDepth.dim, zIndex: layers.mapOverlay, opacity }]} />;
 }
 
-export function MapSheet({ header, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, onBodyHeight, onBodyScroll, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, compactFooter = false, expandable = true, synchronousClosedWeb = false }: {
+export function MapSheet({ header, notices, footer, children, open, onOpenChange, onPeek, onPeekSpace, safeBottom = true, scrollRef, onBodyHeight, onBodyScroll, expandedRatio = sheet.full, topClearance = 0, onRefresh, scrollHeader = false, openHeaderScrolls = false, compactFooter = false, expandable = true, synchronousClosedWeb = false }: {
   header: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode;
+  /** Failures and warnings that lead the summary. With openHeaderScrolls they stay above the scrolling part, so a refused action always says why. */
+  notices?: React.ReactNode;
   open: boolean; onOpenChange: (open: boolean) => void;
   /** The closed height: the map keeps its camera and pin clear of it. */
   onPeek?: (height: number) => void;
@@ -79,6 +81,8 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   onRefresh?: () => Promise<unknown>;
   /** Keep a growing summary reachable without covering the map or moving the drag handle off-screen. */
   scrollHeader?: boolean;
+  /** Open, the summary leads the body and the whole sheet scrolls as one: nothing in it is cut to a third of the screen. */
+  openHeaderScrolls?: boolean;
   /** In short windows reclaim padding for a status line, preserving the full action and safe inset. */
   compactFooter?: boolean;
   /** False: a peek-only sheet (no body to open into): no grip, no drag, never a tall empty sheet. */
@@ -135,6 +139,7 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
   });
   const { grip, footerMax, headerLimit, expanded, travel } = geometry;
   const rest = restingPeek(geometry, open && scrollHeader);
+  const headerInBody = openHeaderScrolls && open && scrollHeader && expandable && !side;
   const peekMeasured = !open && room > 0 && (!footer || footerHeight > 0);
   useEffect(() => {
     if (peekMeasured) onPeekSpace?.(headerLimit);
@@ -182,6 +187,13 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
     at.current = nextTravel;
     y.setValue(nextTravel);
   };
+  const measureHeader = (e: LayoutChangeEvent) => {
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (h === latest.current.headerHeight) return;
+    latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h);
+  };
+  // The summary starts at the top of the body it just joined, wherever that was left.
+  useEffect(() => { if (headerInBody) scrollRef?.current?.scrollTo({ y: 0, animated: false }); }, [headerInBody, scrollRef]);
   const settleRef = useRef(settle);
   useEffect(() => { settleRef.current = settle; });
   const [refreshing, setRefreshing] = useState(false);
@@ -266,17 +278,19 @@ export function MapSheet({ header, footer, children, open, onOpenChange, onPeek,
             </Pressable>
           </View> : <View style={{ height: grip }} />}
           {/* The closed summary also opens the sheet. Its controls answer first and keep their own actions. */}
-          <View onStartShouldSetResponder={() => expandable && !open} onResponderRelease={() => onOpenChange(true)}
-            onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); if (h === latest.current.headerHeight) return; latest.current.headerHeight = h; snapClosedFromLayout(); setHeaderHeight(h); }} style={open && scrollHeader && styles.scrolledHeaderDivider}>
-            {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{header}</ScrollView> : header}
-          </View>
+          {!headerInBody && <View onStartShouldSetResponder={() => expandable && !open} onResponderRelease={() => onOpenChange(true)}
+            onLayout={measureHeader} style={open && scrollHeader && styles.scrolledHeaderDivider}>
+            {scrollHeader ? <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{notices}{header}</ScrollView> : <>{notices}{header}</>}
+          </View>}
+          {headerInBody && notices && <ScrollView style={{ maxHeight: headerLimit, flexGrow: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{notices}</ScrollView>}
           {!footer && !open && <View style={{ height: padBottom }} />}{/* the closed sheet's content stays above the system navigation bar; open, the same space would be a dead band mid-sheet */}
         </View>
-        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} scrollEventThrottle={100}
+        {expandable && <ScrollView ref={scrollRef} onLayout={onBodyHeight} onContentSizeChange={onBodyHeight} scrollEventThrottle={100}
           onScroll={onBodyScroll && (({ nativeEvent: { contentSize, contentOffset, layoutMeasurement } }) => onBodyScroll(contentSize.height - contentOffset.y - layoutMeasurement.height))} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space[4], paddingBottom: space[4] + (footer ? 0 : padBottom) }} keyboardShouldPersistTaps="handled"
           refreshControl={refresh && <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={palette.forest} />}
           showsVerticalScrollIndicator={false} aria-hidden={!open} accessibilityElementsHidden={!open} importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
           {...webBody}>
+          {headerInBody && <View onLayout={measureHeader} style={styles.bodyHeader}>{header}</View>}
           {children}
         </ScrollView>}
         {/* React Native Web also applies the scroll style to its refresh wrapper. Reserve the footer height only once. */}
@@ -301,6 +315,7 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   handleArea: { paddingHorizontal: space[4], cursor: 'grab', touchAction: 'none' } as object,
   scrollableHandleArea: { cursor: 'auto', touchAction: 'auto' } as object,
   scrolledHeaderDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.hair, marginBottom: space[2] },
+  bodyHeader: { marginBottom: space[2] },
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, minHeight: sheet.grip.touch, justifyContent: 'center', alignItems: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.field },

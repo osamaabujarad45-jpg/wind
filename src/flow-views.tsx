@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { cancelReasonsFor, type CancelReasonKey } from './cancel-reasons';
 import { aloud, crowKm, isolate, ltr, orderCode, type Order } from './model';
 import { kmLabel } from './map-math';
 import { useReducedMotion } from './motion';
@@ -10,9 +11,6 @@ import { colors, palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Avatar, Button, Card, fill, Press, Row, Txt, useCopy } from './ui';
 import { MoneyLine, SafetyRow } from './wind-kit';
-
-export const CANCEL_REASONS = ['plans', 'far', 'other', 'mistake'] as const;
-export type CancelReasonKey = (typeof CANCEL_REASONS)[number];
 
 export const CAPTAIN_RELEASE_REASONS = ['traffic', 'emergency', 'too_far', 'other'] as const;
 export type CaptainReleaseReasonKey = 'car_breakdown' | (typeof CAPTAIN_RELEASE_REASONS)[number];
@@ -177,7 +175,9 @@ export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row } = useCopy();
-  const [reason, setReason] = useState<CancelReasonKey | null>(null);
+  const [picked, setReason] = useState<CancelReasonKey | null>(null);
+  const reasons = cancelReasonsFor(order);
+  const reason = picked && reasons.includes(picked) ? picked : null; // the captain can leave while this card is open
   const isRide = order.service === 'ride';
   const captain = order.driverName ? isolate(order.driverName) : '';
   const kmAway = order.driverId && order.driverLocation && order.pickupPoint
@@ -194,7 +194,7 @@ export function CancelOrderCard({ order, busy, onKeep, onConfirmCancel }: {
     </Txt>
     <Txt variant="title">{c.cancelWhyTitle}</Txt>
     <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.cancelWhyTitle)} style={[styles.chipsWrap, { flexDirection: row }]}>
-      {CANCEL_REASONS.map(key => {
+      {reasons.map(key => {
         const label = c[`cancelReason_${key}`];
         const on = reason === key;
         return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
@@ -246,8 +246,8 @@ export function TripCallModal({ visible, name, phone, onDial, onMessage, onClose
         <Avatar name={name || c.customer} size={84} />
         <Txt variant="h1" center style={{ color: night.ink, marginTop: 12 }}>{party}</Txt>
         <Txt variant="body" center style={{ color: night.secondary }}>{c.callThroughWind}</Txt>
-        <View style={[styles.callSkyBox, { flexDirection: row, backgroundColor: night.bluePale }]}>
-          <Ionicons name="shield-outline" size={20} color={night.blue} style={{ marginTop: 2 }} />
+        <View style={[styles.callSkyBox, { flexDirection: row, backgroundColor: night.muted }]}>
+          <Ionicons name="shield-outline" size={20} color={night.secondary} style={{ marginTop: 2 }} />
           <Txt variant="caption" style={{ flex: 1, color: night.ink }}>{c.callPrivacyNote}</Txt>
         </View>
         <View style={{ flex: 1 }} />

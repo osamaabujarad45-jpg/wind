@@ -37,7 +37,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - See `MAP.md §3`. Keep the address and Search at the top, locate and zoom at the edge, and Confirm with the applicable quote at the bottom. Parcel customers can also ask Wind to check the pin. Keep area comparisons in the booking review.
 
 ### P-Review · Review and request — `src/app/book.tsx` (trip step)
-- **Job:** confirm the trip and its price. **Hero:** the selected option's price. **Primary:** "Request ride ₪ 34" (`controlLg`, price trailing in lime).
+- **Job:** confirm the trip and its price. **Hero:** the selected option's price. **Primary:** "Request ride ₪ 34" (`controlLg`, price trailing in `onAction`).
 - **Layout** — fit the route in the clear part of the map. The floating route card has Back, two editable single-line stops and Swap. Read each stop’s role and full name aloud. Keep the closed sheet within `MAP.md §1` (45%). Show the service and time in one row when space allows. Stack them at compact widths. When expanded, the schedule, price, payment terms and service choices scroll together. Repeat the route only for pending recovery. Pin only the primary action above the bottom safe area.
 - **States:** quoting → price slot keeps its width with a skeleton, primary disabled "Calculating price" · quote failed → "—" and the primary becomes "Try again" · `price_changed` 409 → the new price in the button and a toast "The price changed to ₪ 36" · service unavailable → `Banner` neutral with Retry · pending booking (recovery) → card in the header with Retry / Edit / Discard (existing logic, restyled as a card: it is the decision object) · locked while sending → whole sheet disabled with the primary "Sending…".
 - **Inventory:** the two big service blocks with tinted tiles → `OptionRow`s · "Request" + "Calculating price…" under it → the primary's own label · promo, schedule, recipient, notes, contact → P-ReviewMore · `swapNotice` sentence → a toast with Undo.
@@ -53,7 +53,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Searching · Finding a driver — `src/app/order/[id].tsx`
 - **Job:** wait, or pick a captain's offer. **Hero:** the state line and, when there are offers, "2 captains offered a price". **Primary:** none until an offer exists; each offer has Accept (first is primary, others secondary).
-- **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34."
+- **Layout:** map: route, three rings from the pickup (`Radar`; one static ring with reduced motion) · back + Help chip · sheet: state (hourglass + "Finding a driver · 1 min") with the order code at the end; offers as rows: avatar, name ★, "Fair price ★ 4.6 · 312 trips · vehicle", price, Accept · footer: outline "Cancel request" and the caption "Free until you accept a captain. Others may still accept ₪ 34." Offers stay at peek only when the first Accept fits above the footer; otherwise (including reassigned higher-offer cards) the sheet opens once and scrolls as one so Accept is never cut by Cancel.
 - In short portrait windows, the collapsed customer sheet without offers uses a `label` heading and 4 dp vertical footer padding. The wait time follows the heading in the scrollable area. Keep the 48 dp grip, Cancel target and bottom safe inset. The sheet stays within 45% so map recovery remains reachable. Under 440 dp of visible height, the heading is `caption` in semibold ink beside a bare 16 dp hourglass (no rings) and Cancel is the 48 dp `sm` button, so state, wait and Cancel fit at 200% text.
 - **States:** no offers → "Asking drivers near you" `h1` + `JourneyRail` step 0 · offers expire → row disappears with a toast · search window passed → P-TripExceptions (No driver).
 - **Inventory:** the centred car tile in rings in the sheet → rings on the map at the pickup · "Help with this order" outline button → Help chip in the top bar.
@@ -65,6 +65,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-AtPickup · Driver at pickup
 - **Hero:** "Ahmad is at the green gate" (`h1`). `Countdown` "Free waiting · 2:19 left" with the shipped outcome `rideGrace` ("No waiting fee applies"); at zero the captain may end the ride as a no-show, with no fare (`rideNoShowConfirm`). There is no waiting fee (SRS RIDE-06: a 5-minute grace only; A11Y-08). Footer secondary "I'm coming" (sends the quick message).
+- **Parcel sender at pickup:** when the captain arrives at the sender's door, the top status card says the headline once (`pickupAtDoorTitle` or `pickupCodeGiveTitle`) with `JourneyRail`, the focus card (`SenderPickupCodeCard`) shows only the handoff rows (without code: Check the driver → cash line → delivery-code line; with code: description → large muted `CodeCells` → not-recipient warning → cash line; plus waiting countdown when active), and `CaptainCard` underneath owns Message and Call. Open-sheet management (`Details`, `Edit recipient`, `Tracking link`, `Custody`, quiet `Request return` row, `Cancel` danger row last) lives in one bottom `Plate`; the closed `Messages` row is hidden when `CaptainCard` / `DrivingTools` carries the message tool, and "Waiting for the driver's location" is hidden at `at_pickup` when no fix exists yet.
 
 ### P-OnTheWay · On the way
 - **Hero:** minutes to destination; "Arrives 15:52" at the end of the badge row. Trip code with "Pay ₪ 34 cash, then give it" (required: who acts and what next). `PersonRow`. Footer: Share trip, Change destination (SPEC-change-destination). End corner: Safety (SPEC-safety-sos opens the SOS sheet).
@@ -81,8 +82,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Badge "On the way", "Small parcel" with the send glyph, hero minutes, "to Sami · Nablus, Rafidia St", delivery code with "Sami gives it to the driver at delivery", `PersonRow` for the captain, footer secondary "Send Sami the code and tracking" (share sheet: view-only link, code sent separately — S4).
 
 ### P-Chat · Chat with the driver
-- App bar: back, avatar, name, "Driver heading to pickup · 4 min", call. Caption once at the top: "Messages stay in this trip. Wind support can read them." Bubbles (theirs surface, mine forest), time and Read. Quick replies as chips above the input. Input field + send.
-- **As built:** on an active trip the chat is a focused panel, like Cancel and Safety: it has the sheet to itself, opens at the newest message, and its row or Back returns to the trip. The order's top bar stays. A finished trip shows its history as a section.
+- **As built (Wind 6 Monochrome):** on an active trip, tapping the Message tool opens a dedicated conversation layout inside the sheet (no collapsed accordion row in Manage when `CaptainCard`/`DrivingTools` already has a message button, while `<Chat>` stays mounted for draft, outbox and unread counts). Header: 48 dp row with 32 dp avatar, 1-line peer name, compact `<Check pill>` (`chatMessagesOnlyShort`, speaking `chatMessagesOnlySub`; wraps onto its own row under 400 dp or >1.35× text), and `×` close button (`c.close`). Below: `c.chatPrivacyNote` (wraps naturally at narrow widths and large text, never truncated), hairline divider, incoming `muted` / outgoing obsidian `forest` bubbles (role shown once per incoming run), hairline divider, single horizontal `Rail` (`role="region"`, labelled `c.chatQuickReplies`) of crisp white 48 dp quick-reply chips, and a `Field bare` 24-radius pill composer (minimum height scales with text size, 48 dp at 1×) beside a 48 dp circular monochrome Send button. Timed context (`pickupProposal`, `destinationChange`, `waitingClock`) and `mineUnsent` stay directly above the composer. Admin and finished-trip views keep the expandable `OrderSection` history. Note: moving Offers to a preselected list with a single footer Accept is scheduled for Slice 3.
 
 ### P-TripExceptions · No driver · On hold · Cancelled
 - **No driver:** "No driver has accepted yet", one sentence of cause, footer: Keep looking (primary), Schedule for later (outline), Cancel request (danger text).
@@ -110,8 +110,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - `ShopCover` across the top (its `Awning` is the shop's state), name `h1`, open state with today's hours, then prep time, delivery and minimum with their icons. Search appears from 12 items. A shop with more than one section keeps its section chips pinned while the list scrolls. Items as rows led by their `ItemPicture` (name, price, "From ₪ 6" when choices add to it) with an add button or a `Stepper` when in the cart; sold out dimmed. An item with choices opens `ShopItemSheet` and its row shows how many are in the cart. Footer "View cart · 3 items ₪ 17".
 
 ### P-Cart · Cart and checkout — `src/app/shop/cart.tsx`
-- Items with quantities, Add more, delivery address row (pin set · landmark; when the pin is missing the primary becomes "Set the delivery pin" — DIRECTION 28 Nov), "If an item runs out" Ask me / Remove it, breakdown (Items, Delivery, Service, total "Cash at delivery"), footer `Note` (cash, change, "The shop has 5 min to accept; no charge if it doesn't") + "Place order ₪ 25".
-- A second shop's item asks before replacing the basket (existing).
+- Header names the shop once. Items are rows with quantity, price and the per-item out-of-stock choice. Weighed carts open `If it weighs more` to choose the limit, with the goods maximum shown only when positive.
+- Deliver to is one plate with the last-address action, landmark field and a closed Contact number disclosure. The contact field stays open while it is being edited.
+- The receipt shows goods, delivery, service, cash at the door and the exact-cash rule once. The footer keeps the pinned recovery and Place order actions.
 
 ### P-Consent · The shop asks about a change — `src/shop-ui.tsx`
 - Modal sheet over the order with a scrim. A batched question lists each missing item → replacement with its price difference and an explicit keep or leave-out choice, then one send action shows the resulting goods and cash totals. A result below minimum says the order is cancelled at no charge before sending. A single change keeps the quick card and server-clock timer (finding §7.1).
@@ -188,8 +189,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### C-Trips · Trips
 - "Now · in this order": the run sheet as numbered rows (current step filled), then today's history rows with pay.
 
-### C-Earnings · Earnings
-- Today / This week; take-home 40/60; trips and online time; Cash you hold; Due to Wind; cash limit meter with the rule sentence; Trips and payouts row; footer secondary "Pay Wind ₪ 37.40".
+### C-Earnings · Earnings — `src/app/driver/earnings.tsx`
+- A SignPanel contains Today, 7 days and All time tabs, the take-home figure and one caption with the trip count and Wind's cut.
+- Cash settlement has the hand-in amount and pending handovers. The cash-limit warning moves into this card near the limit. Details opens period earnings, cash lines, the low-limit meter and the tips note in that order. Pending handover radio rows and the docked confirm/dispute footer remain available.
 
 ### C-Apply · Become a captain (S6) — `src/app/captain-apply.tsx`
 - **Now (owner, 22 Dec 2026):** no papers. Steps You · Car · Review; the car step's primary is "Send for review" and shows a send error above it.
@@ -205,14 +207,16 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
-- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path.
+- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path. The request wrapper uses the parent spacing when the short item list leads the Accept decision. Preparing rows say "Out of stock?" for count items and keep the weight editor for weighed items. The packing caption is omitted.
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
 - "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1). "Choices" in the form holds up to the server's limit of groups (size, extras): name, one or several, required, and per choice a name, an extra price and in stock (21 Dec 2026).
 - **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
-- Taking new orders toggle, Opening hours, Days off (the next 14 days as checkboxes; the weekly hours stay as they are, and customers read "Closed today"), Licence (expiry), Pickup point and phone; Money: Owed to you, Next payout, Statement; More: "Send a parcel from the shop" (switches to Personal with this pickup, FLOWS §4.2).
+- The shop name appears once with its status in the header. One plate holds closed disclosures for Opening hours, Days off, Minutes to prepare and Shop photo, each showing its saved value.
+- Opening hours opens a two-column preset choice, Opens and Closes fields, a next-day warning when needed and Save hours. Days off keeps the next 14 checkboxes. Minutes to prepare keeps its stepper and save action. Shop photo keeps add, change and remove.
+- A second plate shows Balance owed and Statement when entries exist. The pinned footer contains only Pause new orders, with its hint shown in the non-pinned layout.
 
 ### S-Open · Open a shop (S7)
 - `JourneyRail` + step; names, kind chips, pickup point (full-screen pin), phone; primary names what is missing; caption on what comes next.
@@ -232,7 +236,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Tabs Captains · Shops · Places · Plans. Places: Waiting / Approved / Hidden (finding H1: approved places can be hidden), detail with fields, duplicate warning, map with the suggestion and nearby places, reject reason, Approve / Edit then approve / Reject.
 
 ### A-Cash · Cash — `src/app/admin/cash.tsx`
-- KPIs (due, overdue, received today); table of captains holding cash with masked phones (finding §6.2), cap meter, last handover; side panel "Record a handover" (finance only, receipt number, irreversible note). Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved, Wind income, proportional line-colour bars and a formula-safe CSV export. Staff without finance duty receive no block.
+- KPIs (due, overdue, received today); collapsed captain rows with phone, balance, status and chevron. Expanding a row reveals the last handover, Record cash handover, Pay driver, Record adjustment, the form and correction history while preserving any draft. Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved and Wind income. Bars and the Total block appear with two or more lines. Download CSV follows the lines at the bottom. Staff without finance duty receive no block.
 
 ### A-Phone · Wind Control on the phone
 - Five tabs (Dashboard, Orders, Approvals, Support, More). Dashboard = Needs you rows, Orders now, Today.

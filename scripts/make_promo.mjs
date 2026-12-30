@@ -51,7 +51,7 @@ body { font-family: Readex, sans-serif; color: ${BRAND.paper}; position: relativ
 h1 { font-size: ${head}px; line-height: ${lang === 'ar' ? 1.2 : 1.04}; font-weight: 700; }
 h1 span:nth-child(1) { color: ${BRAND.paper}; } h1 span:nth-child(2) { color: ${BRAND.head}; } h1 span:nth-child(3) { color: ${BRAND.paper}; }
 h1 span { display: ${isWide ? 'inline' : 'block'}; } h1 span + span { margin-inline-start: ${isWide ? '14px' : 0}; }
-p.tag { margin-top: ${isWide ? 16 : 30}px; font-size: ${isWide ? 22 : isStory ? 40 : 34}px; font-weight: 600; color: #D5DFFB; max-width: ${isWide ? 520 : 760}px; line-height: 1.35; }
+p.tag { margin-top: ${isWide ? 16 : 30}px; font-size: ${isWide ? 22 : isStory ? 40 : 34}px; font-weight: 600; color: #B4BAC6; max-width: ${isWide ? 520 : 760}px; line-height: 1.35; }
 .stage { position: absolute; ${isWide ? `right: ${t.dir === 'rtl' ? 'auto' : '90px'}; left: ${t.dir === 'rtl' ? '90px' : 'auto'}; top: 30px;` : `inset-inline-end: ${isStory ? 340 : 70}px; bottom: ${isStory ? 220 : 170}px;`} }
 .phone { width: ${phoneW}px; aspect-ratio: 780 / 1688; border-radius: ${phoneW * 0.13}px; padding: ${phoneW * 0.035}px; background: ${BRAND.ink}; }
 .phone img { width: 100%; height: 100%; border-radius: ${phoneW * 0.1}px; display: block; object-fit: cover; object-position: top; }

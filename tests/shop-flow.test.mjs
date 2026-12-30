@@ -187,6 +187,7 @@ try {
     registerShop((method, route, fn) => { if (method === 'POST' && route === '/api/orders/:id/shop/edit') handler = fn; }, {
       db: persistence, enabled: () => true, settings: async () => defaultSettings, text: v => v.trim(),
       need: (actor, role) => assert.equal(actor.role, role), fail: (_status, code) => assert.fail(code),
+      owedCents: async () => 0, lockCashDriver: async () => {}, cashSnapshot: async () => ({ owedCents: 0, settledCents: 0, cashSeq: 0 }),
       wakeOrderLive: () => persistence.defer(() => effects.push('wake')),
       queuePush: async () => persistence.defer(() => effects.push('push')),
       getOrder: async () => {
@@ -641,6 +642,89 @@ try {
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');
   await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
   await call(...refundOf(over.id, over.value));
+
+  // ---- MER-07 FIFO settlement: every shop order keeps its own cash snapshot ----
+  const captainCash = () => call('/driver/cash', { token: captain.token });
+  const zeroCaptainBalance = async () => {
+    const current = (await captainCash()).owedCents;
+    if (current > 0) {
+      const handover = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: current, requestId: randomUUID() } });
+      await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+    } else if (current < 0) await owe(-current);
+    assert.equal((await captainCash()).owedCents, 0, 'the FIFO scenario starts with a zero captain balance');
+  };
+  const finishHeldShop = async () => {
+    const inTransit = await shopInTransit();
+    const row = await one('SELECT delivery_fee_agorot f, service_fee_agorot s FROM shop_orders WHERE order_id = ?', inTransit.id);
+    const lines = (await call(`/orders/${inTransit.id}`, { token: owner.token })).shop.lines.filter(line => !line.removed);
+    const goods = lines.reduce((sum, line) => sum + Number(line.finalAgorot ?? line.estimateAgorot), 0);
+    const door = await call(`/orders/${inTransit.id}`, { token: customer.token });
+    await call(`/orders/${inTransit.id}/advance`, { token: captain.token, body: {
+      expectedStatus: 'in_transit', expectedProofVersion: door.proofVersion, requestId: randomUUID(), code: door.handoverCode,
+      seals: [{ no: 1, intact: true }], collectedCents: goods + Number(row.f) + Number(row.s),
+    } });
+    return { id: inTransit.id, orderDue: (await captainCash()).owedCents, held: await call('/merchant/statement', { token: owner.token }) };
+  };
+  const reverseSynthetic = id => call(`/admin/cash/${id}/reverse`, { token: admin.token, body: { reason: 'MER-07 cleanup', requestId: randomUUID() } });
+
+  // A newer cash job must not release goods until the last agora of this order is handed over.
+  await zeroCaptainBalance();
+  const fifo = await finishHeldShop();
+  const newer = await owe(2000);
+  const fifoDue = (await captainCash()).owedCents - 2000;
+  let handover = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: fifoDue - 1, requestId: randomUUID() } });
+  await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+  assert.ok(await payable() < fifo.held.balanceAgorot, 'one agora short keeps FIFO goods held');
+  handover = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: 1, requestId: randomUUID() } });
+  await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+  assert.equal((await captainCash()).owedCents, 2000);
+  assert.equal(await payable(), fifo.held.balanceAgorot);
+  await reverseSynthetic(newer.id);
+
+  // Reversing a post-order charge cannot manufacture settlement for the order that was already held.
+  await zeroCaptainBalance();
+  const postOrder = await finishHeldShop();
+  const postCharge = await owe(5000);
+  await reverseSynthetic(postCharge.id);
+  assert.ok(await payable() < postOrder.held.balanceAgorot, 'a reversed post-order charge does not release goods');
+  assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", postOrder.id)).n), 0,
+    'post-order charge plus reverse writes no clear event');
+  handover = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: (await captainCash()).owedCents, requestId: randomUUID() } });
+  await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+
+  // A pre-order charge reversal counts, while a newer job remains owed after the order clears.
+  await zeroCaptainBalance();
+  const preCharge = await owe(5000);
+  const preOrder = await finishHeldShop();
+  const orderDebt = preOrder.orderDue - 5000;
+  await reverseSynthetic(preCharge.id);
+  const newerPre = await owe(2000);
+  handover = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: orderDebt, requestId: randomUUID() } });
+  await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+  assert.equal((await captainCash()).owedCents, 2000);
+  assert.equal(await payable(), preOrder.held.balanceAgorot, 'pre-order reversal plus the order remittance clears its goods');
+  assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_GOODS_CASH_CLEARED'", preOrder.id)).n), 1);
+  await reverseSynthetic(newerPre.id);
+
+  // Wind trip pay from a later cancelled shop job settles the earlier order without touching newer cash.
+  await zeroCaptainBalance();
+  const opexOrder = await finishHeldShop();
+  const newerOpex = await owe(2000);
+  const beforeCancel = (await captainCash()).owedCents;
+  const cancelledAtShop = await stuckAtHandover();
+  await call(`/admin/orders/${cancelledAtShop.id}/shop/cancel`, { token: admin.token, body: { reason: 'operational', note: 'Wind operational stop' } });
+  const tripPay = Number((await one("SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE order_id = ? AND kind = 'trip_pay'", cancelledAtShop.id)).n);
+  assert.ok(tripPay > 0, 'the cancelled shop job paid the captain trip pay');
+  const orderDueBeforeTripPay = beforeCancel - 2000;
+  handover = await call('/admin/cash/remittance', { token: admin.token, body: {
+    driverId: captain.user.id, amountCents: orderDueBeforeTripPay - tripPay, requestId: randomUUID(),
+  } });
+  await call(`/driver/cash/${handover.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+  assert.equal((await captainCash()).owedCents, 2000);
+  assert.equal(await payable(), opexOrder.held.balanceAgorot, 'post-order trip pay clears the earlier goods');
+  for (const action of ['SHOP_GOODS_CASH_OWED', 'SHOP_GOODS_CASH_CLEARED'])
+    assert.equal(Number((await one('SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = ?', opexOrder.id, action)).n), 1, `${action} is recorded once`);
+  await reverseSynthetic(newerOpex.id);
 
   const officeOrder = await shopInTransit();
   const officeId = officeOrder.id;

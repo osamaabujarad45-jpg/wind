@@ -22,7 +22,7 @@ assert.deepEqual(at8, { goods: 40, delivery: 8, serviceFee: 0, collect: 48, fee:
 const at7 = shopDeliveryBreakdown(4000, 7, 0, defaultSettings.commission);
 assert.deepEqual(at7, { goods: 40, delivery: 7, serviceFee: 0, collect: 47, fee: 1.05, earn: 5.95, pct: 15 });
 
-for (const key of ['shopCartLowerNote', 'shopFeeTitle', 'shopFeeSubtitle', 'shopFeeGoodsLabel', 'shopFeeCollectFrom',
+for (const key of ['shopFeeTitle', 'shopFeeSubtitle', 'shopFeeGoodsLabel', 'shopFeeCollectFrom',
   'shopFeeCommission', 'shopFeeGoodsWarn', 'shopFeeAcceptAt', 'shopLoweredTag', 'shopLoweredTitle', 'shopLoweredBody',
   'shopLoweredFootnote', 'shopLoweredOk']) {
   assert.ok(copy.en[key] && copy.ar[key], `both EN and AR define ${key}`);

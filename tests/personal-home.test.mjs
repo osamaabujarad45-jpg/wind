@@ -48,9 +48,12 @@ function harness(opts = {}) {
         return element('FlatList', { refreshControl, children: [part(ListHeaderComponent), ...rows, part(ListFooterComponent)] });
       } }),
       StyleSheet: { create: x => x, hairlineWidth: 1, absoluteFill: {} },
-      PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
+      PanResponder: { create: config => ({ panHandlers: {}, config }) }, useWindowDimensions: () => opts.dims ?? { width: 390, height: 844, fontScale: 1 } },
     'expo-router': { router: { push: arg => pushes.push(arg), navigate: arg => pushes.push(arg) }, useFocusEffect: run => opts.focus?.push(run) },
-    'react-native-safe-area-context': passthrough,
+    'react-native-safe-area-context': new Proxy(
+      { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => opts.insets ?? { top: 0, right: 0, bottom: 0, left: 0 } },
+      { get: (target, key) => (key in target ? target[key] : key) },
+    ),
     'expo-status-bar': passthrough,
     '@expo/vector-icons': passthrough, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'src/light-filter.tsx': { LightFilter: 'LightFilter' },
@@ -78,14 +81,14 @@ function harness(opts = {}) {
     'src/profile-switch.tsx': { openProfiles: () => pushes.push('/profiles'), useProfileUpdates: () => updates,
       profilesLabel: (c, n) => n ? `${c.profiles}, ${n} waiting` : c.profiles },
     'src/pickup-location.ts': opts.pickup ?? { pickupLocation: async () => { throw Error('permission'); }, rememberedHere: () => null },
-    'src/use-text-scale.ts': { useTextScale: () => 1 },
+    'src/use-text-scale.ts': { useTextScale: () => opts.fontScale ?? 1 },
     'src/motion.tsx': { default: { View: 'Animated' }, useReducedMotion: () => true },
     // The kit drawn one level deep with the semantics wind-kit.tsx gives it (checked against the source at the end of this file).
     'src/wind-kit.tsx': kit({
       lineArt: { ride: 'car', send: 'parcel', shop: 'basket' },
       Banner: ({ text, action, onAction }) => element('Banner', { text, action, onAction }),
       LiveStrip: 'LiveStrip',
-      ServiceTiles: ({ label, value, onChange, items }) => element('View', { accessibilityRole: 'radiogroup', accessibilityLabel: label,
+      ServiceTiles: ({ label, value, onChange, items, compact }) => element('View', { compact, accessibilityRole: 'radiogroup', accessibilityLabel: label,
         children: items.map(item => element('Pressable', { accessibilityRole: 'radio', accessibilityLabel: item.label, accessibilityState: { checked: item.line === value }, 'aria-checked': item.line === value, onPress: () => onChange(item.line) })) }),
       SearchPill: ({ label, accessibilityLabel, onPress }) => element('Press', { accessibilityLabel: accessibilityLabel ?? label, onPress, children: element('Txt', { children: label }) }),
       MapChip: ({ label, accessibilityLabel, onPress, leading }) => onPress
@@ -294,7 +297,7 @@ test('Personal home leads with the order that needs the customer, then a live ri
   sheet.props.onPeekSpace(110); // OPPO CPH2127, 360dp wide, measured after the service footer
   const peek = await phone.render(home);
   assert.deepEqual(stripIds(peek), [2], 'only the urgent order fits above the tabs');
-  const stripGroup = tree => nodes(tree).find(n => n.props.onLayout && stripIds(n).length && n.type === 'View');
+  const stripGroup = tree => nodes(nodes(tree).find(n => n.type === 'MapSheet').props.header).find(n => n.props.onLayout && stripIds(n).length && n.type === 'View');
   stripGroup(peek).props.onLayout({ nativeEvent: { layout: { height: 64 } } });
   assert.equal(stripGroup(await phone.render(home)).props.style[1].marginBottom, 0);
   sheet.props.onPeekSpace(85);
@@ -570,4 +573,24 @@ test('Home sheet stays non-expandable when body is empty and never offers a 3D v
   tree = await withPlaces.render(home);
   assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.expandable, false, 'Shop tab with empty body is not expandable');
   assert.equal(nodes(tree).find(n => n.type === 'MapSheet')?.props.open, false, 'switching to empty Shop tab closes open sheet');
+});
+
+
+test('Home compacts service tiles only when the measured closed-sheet room is short', async () => {
+  const cases = [
+    [{ height: 800, width: 360, fontScale: 1 }, { top: 36, bottom: 0 }, 692, true, 'OPPO 360x800'],
+    [{ height: 844, width: 390, fontScale: 1 }, { top: 0, bottom: 0 }, 780, false, '390x844 web'],
+    [{ height: 844, width: 390, fontScale: 1 }, { top: 47, bottom: 0 }, 746, false, '390x844 iOS'],
+    [{ height: 740, width: 360, fontScale: 1 }, { top: 0, bottom: 0 }, 676, false, '360x740 web'],
+    [{ height: 740, width: 360, fontScale: 1.3 }, { top: 0, bottom: 0 }, 676, true, '360x740 web at 1.3x text'],
+    [{ height: 620, width: 360, fontScale: 1 }, { top: 0, bottom: 0 }, 556, true, '360x620 web'],
+  ];
+  for (const [dims, insets, containerHeight, expected, label] of cases) {
+    const h = harness({ dims, insets, fontScale: dims.fontScale });
+    let tree = await h.render(home);
+    tree.props.onLayout({ nativeEvent: { layout: { height: containerHeight } } });
+    tree = await h.render(home);
+    const tiles = nodes(tree).find(node => node.props.accessibilityRole === 'radiogroup');
+    assert.equal(tiles?.props.compact, expected, label);
+  }
 });

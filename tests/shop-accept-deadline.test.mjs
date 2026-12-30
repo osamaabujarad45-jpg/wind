@@ -226,7 +226,7 @@ test('the shop is told before a weight, a swap or a removal takes the order belo
   const items = [{ id: 9, nameAr: 'بديل', nameEn: 'Cheap', priceAgorot: 100, byWeight: false, available: true }];
   const h = harness([order], order, async (path, body) => { sent.push(body); throw new Error('Request failed'); }, { merchant: { minOrderAgorot: 3400 }, items });
   const find = predicate => elements(h.render('order/[id]')).find(n => n.props && predicate(n.props))?.props;
-  const edit = id => { find(p => p.title === c.cancel)?.onPress(); find(p => p.label === phrases.fill(c.merchantEditLineOf, { item: 'Item ' + id })).onPress(); };
+  const edit = id => { find(p => p.title === c.cancel)?.onPress(); find(p => p.label === phrases.fill(id === 1 ? c.merchantEditLineOf : c.merchantLineMissingOf, { item: 'Item ' + id })).onPress(); };
   const weigh = async grams => { edit(1); find(p => p.keyboardType === 'number-pad').onChangeText(grams); await find(p => p.title === c.merchantSaveWeight).onPress(); };
   await weigh('980');
   assert.deepEqual([h.asked.length, sent.at(-1).weightGrams], [0, 980], 'a little under, still above the minimum: saved without a question');
@@ -240,6 +240,27 @@ test('the shop is told before a weight, a swap or a removal takes the order belo
   assert.match(h.asked.at(-1), new RegExp('Item 2.*\\n' + c.shopConsentCancels));
 });
 
+test('merchant totals hide the agreed goods limit unless a weighed line is present', () => {
+  const limitPrefix = c.shopAgreedLimit.split('{r}')[0];
+  const hasLimit = props => elements(props.type(props.props)).some(n => typeof n.props?.children === 'string' && n.props.children.startsWith(limitPrefix));
+  const renderShopLines = (order, totalsOnly) => {
+    const h = harness([order], order);
+    const shopLines = elements(h.render('order/[id]')).find(n => typeof n.type === 'function' && n.props?.totalsOnly === totalsOnly);
+    assert.ok(shopLines);
+    return shopLines;
+  };
+  const plainOrder = preparing([line(1, 2000), line(2, 1500)]);
+  plainOrder.shop.goodsCapAgorot = 4000;
+  assert.equal(hasLimit(renderShopLines(plainOrder, true)), false);
+  const weighedOrder = preparing([line(1, 2000, { byWeight: true }), line(2, 1500)]);
+  weighedOrder.shop.goodsCapAgorot = 4000;
+  assert.equal(hasLimit(renderShopLines(weighedOrder, true)), true);
+  weighedOrder.shop.lines[0].removed = true;
+  assert.equal(hasLimit(renderShopLines(weighedOrder, true)), false);
+  const merchantShopLines = renderShopLines(plainOrder, true);
+  assert.equal(elements(merchantShopLines.type({ order: plainOrder, totalsOnly: false })).some(n => typeof n.props?.children === 'string' && n.props.children.startsWith(limitPrefix)), true);
+});
+
 test('after a failed step the shop reads the order again, and an order that has moved on drops the old error', async () => {
   const order = preparing([line(1, 2000)]), h = harness([order], order);
   const errors = () => elements(h.render('order/[id]')).filter(n => n.type === 'ErrorText' && n.props.children === 'Request failed').length;
@@ -249,15 +270,15 @@ test('after a failed step the shop reads the order again, and an order that has 
   assert.equal(errors(), 0);
 });
 
-test('the customer hears that an answer ends the order before giving it, also when only one item is in question', () => {
+test('the customer hears that declining ends the order before doing it, also when only one item is in question', () => {
   const ask = (goodsAfterAgorot, fromAgorot) => ({ id: 1, status: 'requested', shop: { state: 'awaiting_approval', role: 'customer', merchantName: 'Shop', lines: [line(1, 2500), line(2, 1000)], goodsAgorot: 3500,
     deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, goodsCapAgorot: 4000, change: { id: 5, lineId: 1, kind: 'substitution', nameAr: 'ب', nameEn: 'B', fromNameAr: 'أ', fromNameEn: 'A', fromAgorot, toAgorot: 500, goodsAfterAgorot, minimumAgorot: 3000, expiresAt: 100_000, extended: true } } });
   const warned = h => elements(h.panel()).some(n => n.props?.children === c.shopConsentCancels);
   const decline = h => elements(h.panel()).find(n => n.props?.title === c.shopDecline).props.onPress();
   const cheap = harness([], ask(1500, 2500));
-  assert.equal(warned(cheap), true, 'approving it cancels');
+  assert.equal(warned(cheap), false, 'approving it keeps the order (DLV-06)');
   decline(cheap);
-  assert.deepEqual(cheap.asked, [c.shopConsentCancels], 'so does declining it, and that is asked once more');
+  assert.deepEqual(cheap.asked, [c.shopConsentCancels], 'declining it ends the order, and that is asked once more');
   const fine = harness([], ask(3200, 300));
   assert.equal(warned(fine), false);
   decline(fine);

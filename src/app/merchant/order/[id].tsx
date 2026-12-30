@@ -136,7 +136,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   /** The change the shop is about to save takes the goods below its minimum, which ends the order (DLV-06): said before, not after. */
   const ends = (line: ShopLine, toAgorot: number) => {
     const goods = s.goodsAgorot - (line.finalAgorot ?? line.estimateAgorot) + toAgorot;
-    return goods === 0 || goods < (shop?.minOrderAgorot ?? 0);
+    return goods === 0 || goods < (s.minimumAgorot ?? shop?.minOrderAgorot ?? 0);
   };
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
@@ -151,7 +151,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   </SignPanel>;
   // Before the shop answers, what was asked for stands right under the clock; a long list goes under the answer, so Accept stays near the clock.
   const itemsLead = requestOpen && live.length <= 6;
-  const items = <View style={{ marginBottom: space[5] }}>
+  const items = <View style={{ marginBottom: itemsLead ? 0 : space[5] }}>
     {!itemsLead && <Section title={c.shopItems} />}
     {s.state === 'preparing' && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
       <Txt variant="label">{c.merchantQuestion}</Txt>
@@ -178,7 +178,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
         <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money((l.finalAgorot ?? l.estimateAgorot) / 100)}</Txt>
       </Row>
       {s.state === 'preparing' && !s.change && editing !== l.id && <View style={{ alignItems: rtl ? 'flex-end' : 'flex-start', marginTop: space[1] }}>
-        <Button title={c.merchantEditLine} size="sm" variant="soft" icon="create-outline" label={fill(c.merchantEditLineOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
+        <Button title={l.byWeight ? c.merchantEditLine : c.merchantLineMissing} size="sm" variant="soft" icon="create-outline" label={fill(l.byWeight ? c.merchantEditLineOf : c.merchantLineMissingOf, { item: name(l) })} disabled={!!busy} onPress={() => { setEditing(l.id); setGrams(''); setSubstitute(''); setSubstituteVariants([]); setSubstituteQty(1000); setFailure(null); }} />
       </View>}
       {editing === l.id && <View style={{ marginTop: 8, gap: 8 }}>
         {/* The customer's own rule for a missing item. Beside the item it read as an order to the shop. */}
@@ -257,7 +257,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
       {requestOpen && <SignPanel style={{ gap: space[1], paddingVertical: space[3] }}>
         <Txt variant="label" style={{ color: colors.onSignSoft }}>{`${step} · ${c.merchantAcceptLeft}`}</Txt>
         <Row gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <Txt variant="display" style={{ color: clock.left < 60 ? palette.clay : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
+          <Txt variant="display" style={{ color: clock.left < 60 ? palette.error : colors.onSign, flexGrow: 1, flexShrink: 0, fontSize: 36, lineHeight: 62, fontVariant: ['tabular-nums'] }}>{ltr(clock.text)}</Txt>
           {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="soft" size="sm" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>
@@ -300,7 +300,6 @@ function MerchantOrderDetail({ id }: { id: string }) {
       onAdd={(variants, qty) => { setSubstituteVariants(variants); setSubstituteQty(qty); setSubstituteSheet(null); }} onClose={() => setSubstituteSheet(null)} />}
     {s.state === 'preparing' && <View style={{ marginBottom: space[5] }}>
       <Section title={c.merchantPacking} />
-      <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.merchantPackingHint}</Txt>
       {cleanPacking.map((p, i) => <View key={i} style={{ marginTop: 8 }}>
         <Choices label={fill(c.merchantPackageN, { n: i + 1 })} value={p.sealed ? 'sealed' : 'open'} disabled={!!busy}
           onChange={k => setPacking(cleanPacking.map((x, j) => j === i ? { sealed: k === 'sealed', lineIds: k === 'sealed' ? [] : x.lineIds } : x))}

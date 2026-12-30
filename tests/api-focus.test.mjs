@@ -20,7 +20,7 @@ const modules = {
   './api-client': `const s=globalThis.__apiFocusTest;export const request=async (url,body,method,signal)=>{s.calls.push(url);
     if(s.liveRequest)return s.liveRequest(url,signal);if(s.gate)await s.gate;return new URL(url).pathname==='/api/orders'?[]:{};};
     export const errorCode=error=>error.message;export class ApiError extends Error{};
-    export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
   './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
   './web-storage': `export const webGet=()=>null;export const webSet=()=>{};`,
   './offline-recovery': `export const cacheOrderSummaries=(orders,replace)=>{globalThis.__apiFocusTest.summaries.push({orders,replace});return Promise.resolve();};`,

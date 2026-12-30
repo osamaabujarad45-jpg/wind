@@ -79,6 +79,10 @@ export type ShopDeps = {
   identityKey: (kind: string, value: string | number) => string;
   /** What a captain owes Wind in cash now (main.ts cash balances), in agorot. */
   owedCents: (driverId: number) => Promise<number>;
+  /** Serialize cash and shop-settlement updates for this captain. */
+  lockCashDriver: (driverId: number) => Promise<void>;
+  /** One atomic cash snapshot used by FIFO shop-goods settlement. */
+  cashSnapshot: (driverId: number) => Promise<{ owedCents: number; settledCents: number; cashSeq: number }>;
   flushPush: () => Promise<unknown>;
   /** PostgreSQL ledger: door cash owed to the shop and to Wind (goods, service fee), and failed-trip pay. No-op on SQLite. */
   journal: (orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }) => Promise<unknown>;
@@ -506,6 +510,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
 
   // ---------- order reads ----------
+  /** The minimum an order is held to: the one it was placed under, and none once its customer approved less. Older orders keep the shop's. */
+  const minimumOf = (s: Row, m: Row) => Number(s.min_order_agorot ?? m.min_order_agorot);
+  const liftMinimum = async (orderId: number, goods: number, minimum: number) => { if (goods < minimum) await db.run('UPDATE shop_orders SET min_order_agorot = 0 WHERE order_id = ?', orderId); };
   const shopRow = (orderId: number) => db.one(`SELECT s.*, (SELECT MAX(id) FROM shop_snapshots WHERE order_id = s.order_id) AS basket_revision, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
     ORDER BY id DESC LIMIT 1) AS ready_snapshot_id FROM shop_orders s WHERE s.order_id = ?`, orderId);
   const linesOf = async (orderId: number) => (await db.all('SELECT * FROM shop_lines WHERE order_id = ? ORDER BY id', orderId)).map(lineView);
@@ -591,7 +598,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
           }))
         : undefined;
       change = { id: Number(c.id), lineId: Number(c.line_id), kind: c.kind, nameAr: p.nameAr, nameEn: p.nameEn, fromAgorot: p.fromAgorot, toAgorot: p.toAgorot,
-        minimumAgorot: Number(m.min_order_agorot),
+        minimumAgorot: minimumOf(s, m),
         ...(p.fromNameAr != null && { fromNameAr: String(p.fromNameAr), fromNameEn: String(p.fromNameEn) }),
         goodsAfterAgorot: p.goodsAfter, expiresAt: Number(c.expires_at), extended: !!c.extended,
         ...(batchItems && { batchItems }),
@@ -614,6 +621,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(r.recommended_price != null && Math.round(Number(r.recommended_price) * 100) > Number(s.delivery_fee_agorot)
         ? { originalDeliveryFeeAgorot: Math.round(Number(r.recommended_price) * 100) } : {}),
       cashAgorot: goods + Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot),
+      ...(role === 'merchant' && { minimumAgorot: minimumOf(s, m) }),
       // The captain sees what to collect and how many packages, not the basket's names until they hold it.
       lines: role === 'driver' && viewer.id !== r.driver_id ? [] : lines,
       change: role === 'driver' ? null : change, cancelReason: s.cancel_reason ?? null, handoverException: s.handover_exception ?? null,
@@ -789,9 +797,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now, paymentMethod)).lastInsertRowid);
     const acceptMs = s.shopAcceptMinutes * MINUTE;
     await db.run(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, accept_extended, goods_estimate_agorot, goods_cap_agorot,
-      delivery_fee_agorot, service_fee_agorot, commission_bps, agree_limit, pickup_code, pickup_failures, paused_ms)
-      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap,
-    Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), Number(m.commission_bps), agree, code4());
+      delivery_fee_agorot, service_fee_agorot, commission_bps, min_order_agorot, agree_limit, pickup_code, pickup_failures, paused_ms)
+      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`, id, m.id, now + acceptMs, estimate, cap,
+    Number(m.delivery_fee_agorot), Number(m.service_fee_agorot), Number(m.commission_bps), Number(m.min_order_agorot), agree, code4());
     for (const l of lines) await db.run(`INSERT INTO shop_lines (order_id, item_id, name_ar, name_en, policy, by_weight, qty_milli, unit_agorot, estimate_agorot, removed)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`, id, l.itemId, l.nameAr, l.nameEn, l.policy, l.byWeight ? 1 : 0, l.qtyMilli, l.unit, l.estimate);
     await snapshot(id, 'placement');
@@ -838,7 +846,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         if (body.dropoffNote !== undefined && String(body.dropoffNote).trim() !== r.dropoff_note) fail(409, 'order_changed');
         return getOrder(r.id, user);
       }
-      if (estimate < Number(m.min_order_agorot)) fail(409, 'below_minimum');
+      if (estimate < minimumOf(s, m)) fail(409, 'below_minimum');
       const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
       const ceiling = await ceilingAgorot();
       if (estimate + fees > ceiling) fail(409, 'over_cash_ceiling');
@@ -921,7 +929,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const goods = goodsOf(await linesOf(r.id));
     const m = (await db.one('SELECT min_order_agorot FROM merchants WHERE id = ?', s.merchant_id))!;
     const paused = Math.max(0, now - Number(s.paused_at ?? now));
-    if (goods < Number(m.min_order_agorot) || goods === 0) {
+    if (goods < minimumOf(s, m) || goods === 0) {
       await snapshot(r.id, 'consent');
       await cancelWith(r, s, 'below_minimum', actor);
       return;
@@ -996,7 +1004,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         currentGoodsAgorot: liveGoods,
         feesAgorot: fees,
         ceilingAgorot: ceiling,
-        minimumAgorot: Number(m.min_order_agorot),
+        minimumAgorot: minimumOf(s, m),
         items: proposedItems,
         decisions: body.lineDecisions as Record<string, unknown>,
       });
@@ -1015,7 +1023,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (goods + fees > ceiling) fail(409, 'over_cash_ceiling');
       const paused = Math.max(0, now - Number(s.paused_at ?? now));
       await audit(user.id, r.id, 'SHOP_CHANGE_PARTIAL', { changeId: c.id, approvedIds: resolved.approvedIds, declinedIds: resolved.declinedIds, goods });
-      if (goods < Number(m.min_order_agorot) || goods === 0) {
+      const agreed = resolved.declinedIds.length === 0; // every item approved is an approval, as below
+      if ((!agreed && goods < minimumOf(s, m)) || goods === 0) {
         await snapshot(r.id, 'consent');
         await cancelWith(r, s, 'below_minimum', user.id);
         return getOrder(r.id, user);
@@ -1024,6 +1033,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const cap = Math.max(Number(s.goods_cap_agorot), Math.min(goods, ceiling - fees));
       await db.run(`UPDATE shop_orders SET merchant_state = 'preparing', goods_cap_agorot = ?, paused_at = NULL, paused_ms = paused_ms + ?,
         dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
+      if (agreed) await liftMinimum(r.id, goods, minimumOf(s, m));
       await snapshot(r.id, 'consent');
       await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
       await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
@@ -1051,7 +1061,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const m = (await db.one('SELECT min_order_agorot, owner_user_id FROM merchants WHERE id = ?', s.merchant_id))!;
     const paused = Math.max(0, now - Number(s.paused_at ?? now));
     await audit(user.id, r.id, 'SHOP_CHANGE_APPROVED', { changeId: c.id, goods });
-    if (goods < Number(m.min_order_agorot) || goods === 0) {
+    if (goods === 0) { // an approval returns the order to preparing, whatever it leaves of the minimum (DLV-06)
       await snapshot(r.id, 'consent');
       await cancelWith(r, s, 'below_minimum', user.id);
       return getOrder(r.id, user);
@@ -1060,6 +1070,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const cap = Math.max(Number(s.goods_cap_agorot), Math.min(goods, ceiling - fees));
     await db.run(`UPDATE shop_orders SET merchant_state = 'preparing', goods_cap_agorot = ?, paused_at = NULL, paused_ms = paused_ms + ?,
       dispatch_at = CASE WHEN dispatch_at IS NULL THEN NULL ELSE dispatch_at + ? END WHERE order_id = ?`, cap, paused, paused, r.id);
+    await liftMinimum(r.id, goods, minimumOf(s, m));
     await snapshot(r.id, 'consent');
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
     await push([m.owner_user_id], 'shop_update', r.id, `/merchant/order/${r.id}`);
@@ -1269,7 +1280,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       currentGoodsAgorot: goodsOf(lines),
       feesAgorot: fees,
       ceilingAgorot: await ceilingAgorot(),
-      minimumAgorot: Number(m.min_order_agorot),
+      minimumAgorot: minimumOf(s, m),
       capAgorot: Number(s.goods_cap_agorot),
       items: specs,
     });
@@ -1362,7 +1373,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     p!.goodsAfter = goodsAfter;
     const fees = Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot);
     const outcome = evaluateChange({ goodsAfter, fees, ceiling: await ceilingAgorot(), askFirst: p!.kind === 'substitution' && line.policy === 'ask_first',
-      minimum: Number(m.min_order_agorot), cap: Number(s.goods_cap_agorot) });
+      minimum: minimumOf(s, m), cap: Number(s.goods_cap_agorot) });
     const now = Date.now();
     if (outcome === 'refuse_ceiling') fail(409, 'over_cash_ceiling'); // the order does not pause: remove or substitute within the ceiling
     if (outcome === 'pause') {
@@ -1429,14 +1440,64 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await releaseSettledGoodsForDriver(entry.driver_id, actor, detail);
   }
   async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
-    const owed = await deps.owedCents(driverId);
-    if (!Number.isSafeInteger(owed) || owed > 0) return;
-    await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
-      SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
+    await deps.lockCashDriver(driverId);
+    const { owedCents: owed, settledCents: settled, cashSeq } = await deps.cashSnapshot(driverId);
+    if (!Number.isSafeInteger(owed) || !Number.isSafeInteger(settled) || !Number.isSafeInteger(cashSeq)) return;
+    const rows = await db.all(`SELECT o.id, (SELECT e.detail FROM security_events e WHERE e.order_id = o.id
+        AND e.action = 'SHOP_GOODS_CASH_OWED' ORDER BY e.id LIMIT 1) AS owed
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
       WHERE o.driver_id = ? AND o.status = 'completed'
-        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    actor, JSON.stringify(detail), Date.now(), driverId);
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
+      ORDER BY o.id`, driverId);
+    if (!rows.length) return;
+
+    const snapshotOf = (value: unknown): { owedCents: number; settledCents: number; cashSeq: number } | null => {
+      try {
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!parsed || typeof parsed !== 'object') return null;
+        const snapshot = parsed as Row;
+        const result = { owedCents: snapshot.owedCents, settledCents: snapshot.settledCents, cashSeq: snapshot.cashSeq };
+        return Object.values(result).every(value => typeof value === 'number' && Number.isSafeInteger(value)) ? result as { owedCents: number; settledCents: number; cashSeq: number } : null;
+      } catch { return null; }
+    };
+    const validThens = rows.map(row => snapshotOf(row.owed)).filter((then): then is { owedCents: number; settledCents: number; cashSeq: number } => then !== null);
+    let manualNegatives: Row[] = [];
+    let reversedOrigin = new Map<number, number>();
+    if (owed > 0 && validThens.length) {
+      const minSeq = Math.min(...validThens.map(then => then.cashSeq));
+      manualNegatives = await db.all(`SELECT id, -amount_cents AS credit FROM cash_entries
+        WHERE driver_id = ? AND kind = 'adjustment' AND amount_cents < 0 AND source IS NULL AND id > ?`, driverId, minSeq);
+      if (manualNegatives.length) {
+        reversedOrigin = new Map<number, number>();
+        for (const event of await db.all("SELECT detail FROM security_events WHERE order_id IS NULL AND action = 'CASH_REVERSED'")) {
+          try {
+            const parsed = JSON.parse(String(event.detail));
+            const reversalId = Number(parsed?.reversalId), entryId = Number(parsed?.entryId);
+            if (Number.isSafeInteger(reversalId) && Number.isSafeInteger(entryId)) reversedOrigin.set(reversalId, entryId);
+          } catch { /* malformed audit detail cannot affect settlement */ }
+        }
+      }
+    }
+    for (const row of rows) {
+      const then = snapshotOf(row.owed);
+      let manualCredit = 0;
+      if (owed > 0 && then) {
+        for (const adjustment of manualNegatives) {
+          const id = Number(adjustment.id), credit = Number(adjustment.credit);
+          if (!Number.isSafeInteger(id) || !Number.isSafeInteger(credit) || id <= then.cashSeq) continue;
+          const reversedEntryId = reversedOrigin.get(id);
+          if (reversedEntryId !== undefined && reversedEntryId > then.cashSeq) continue;
+          manualCredit += credit;
+        }
+      }
+      if (owed <= 0 || (then !== null && (settled - then.settledCents) + manualCredit >= then.owedCents)) {
+        await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
+          VALUES (?, ?, 'SHOP_GOODS_CASH_CLEARED', ?, ?)`, actor, Number(row.id), JSON.stringify(detail), Date.now());
+      } else if (then === null) {
+        await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
+          VALUES (?, ?, 'SHOP_GOODS_CASH_OWED', ?, ?)`, actor, Number(row.id), JSON.stringify({ owedCents: owed, settledCents: settled, cashSeq }), Date.now());
+      }
+    }
   }
 
   /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */

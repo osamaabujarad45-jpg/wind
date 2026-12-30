@@ -177,8 +177,10 @@ const doubleText = async page => {
     for (const element of document.querySelectorAll('body *')) {
       if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent.trim())) continue;
       const computed = getComputedStyle(element);
-      element.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
-      if (computed.lineHeight !== 'normal') element.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
+      const fontSize = parseFloat(computed.fontSize);
+      const lineHeight = computed.lineHeight === 'normal' ? null : parseFloat(computed.lineHeight);
+      element.style.fontSize = `${fontSize * 2}px`;
+      if (lineHeight !== null && Number.isFinite(lineHeight)) element.style.lineHeight = `${lineHeight * 2}px`;
     }
   });
   await page.waitForTimeout(400);
@@ -564,8 +566,10 @@ async function fullScenario() {
       await adminPage.mouse.wheel(0, 600);
       return false;
     }, Boolean, 'Cash list never reached the last captain');
-    await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).scrollIntoViewIfNeeded();
+    const captain = button(adminPage, /^QA Cash Driver 18 · /);
+    await captain.scrollIntoViewIfNeeded();
     assert.ok((await firstDriver.boundingBox()).y < 0, 'Cash list must be scrolled down');
+    await captain.click();
     await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).click();
@@ -673,8 +677,7 @@ async function fullScenario() {
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
   await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
     'The chat button left the message field out of view');
-  await button(driverPage, c.sheetExpand).click();
-  await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
+  await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
   await driverPage.getByText(visibleText('Please use the shop entrance.')).waitFor();
@@ -684,21 +687,22 @@ async function fullScenario() {
   // A long chat opens at its end: the newest message and the field, not the first message.
   for (let n = 1; n <= 12; n++) await call(`/orders/${id}/messages`, { token: driverToken, body: { body: `Update ${n}` } });
   await customerPage.getByText(visibleText('Update 12')).waitFor();
-  const openRow = page => button(page, c.messages).and(page.locator('[aria-expanded="true"]'));
+  const closeChat = page => button(page, c.close);
   await field(customerPage, c.chatMessage).fill('Unsent draft');
   await button(customerPage, c.safety).click();
+  await until(() => field(customerPage, c.chatMessage).isVisible(), v => !v, 'Safety has the sheet to itself');
   await button(customerPage, c.close).waitFor();
-  assert.equal(await field(customerPage, c.chatMessage).isVisible(), false, 'Safety has the sheet to itself');
   await button(customerPage, c.close).click();
+  await field(customerPage, c.chatMessage).waitFor();
   assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'Safety preserves the chat draft');
-  await openRow(customerPage).click();
+  await closeChat(customerPage).click();
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
   await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
     'A long chat left the message field out of view');
   assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'closing chat preserves the draft on this assignment');
   // Leaving the chat brings the trip back, on both sides.
-  await openRow(customerPage).click();
-  await openRow(driverPage).click();
+  await closeChat(customerPage).click();
+  await closeChat(driverPage).click();
   await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().waitFor();
   await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
@@ -738,11 +742,14 @@ async function fullScenario() {
   // A lost reply holds the typed code so it can replay, and says why the field is locked; the server's answer then frees it.
   const advancePath = apiRoute(`/api/orders/${id}/advance`);
   await driverPage.route(advancePath, route => route.abort());
+  // Leaving the focused chat restored the collapsed road view (`doorLater`), so tap the delivery button once to open the door steps.
+  const deliverBtn = button(driverPage, c.advance_in_transit).or(button(driverPage, priceLabel(c.collectGotCash)));
+  if (await field(driverPage, c.codeFromRecipient).count() === 0) await deliverBtn.click();
   await field(driverPage, c.codeFromRecipient).fill(order.handoverCode === '0000' ? '1111' : '0000');
-  await button(driverPage, c.advance_in_transit).click();
+  await deliverBtn.click();
   await driverPage.getByText(c.codeHeldForRetry).waitFor();
   await driverPage.unroute(advancePath);
-  await button(driverPage, c.advance_in_transit).click();
+  await deliverBtn.click();
   await driverPage.getByText(c.err_wrong_code, { exact: true }).waitFor();
   assert.equal(state(id).status, 'in_transit');
   await advance(driverPage, id, 'in_transit', 'completed', order.handoverCode);
@@ -763,6 +770,7 @@ async function fullScenario() {
   const beforeCash = await call('/driver/cash', { token: driverToken });
   assert.ok(beforeCash.owedCents > 0);
   await adminPage.goto(base + '/admin/cash');
+  await button(adminPage, /^QA Driver · /).click();
   await button(adminPage, `${c.cashRecord}: QA Driver`).click();
   await field(adminPage, c.cashAmount).fill(String(beforeCash.owedCents / 100));
   await field(adminPage, c.problemNote).fill('QA cash handover at office.');
@@ -914,10 +922,21 @@ async function fullScenario() {
   await until(() => liveWatcherCount(swapId), n => n >= 2, 'Both live trackers did not subscribe');
   const swapMessages = apiRoute(`/api/orders/${swapId}/messages`);
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
-  await customerPage.route(swapMessages, route => route.request().method() === 'POST' ? route.abort() : route.continue());
+  // Return a stable transport failure. Aborting a repeatable POST can be retried by the client and turn into a 409,
+  // which removes the queued message before the reassignment check can exercise its discard-only path.
+  // Wait for the intercepted 503 POST and settled error before unrouting: outbox.save() paints chatNotSent before POST fires.
+  let postFailed;
+  const swapPostFailed = new Promise(resolve => { postFailed = resolve; });
+  await customerPage.route(swapMessages, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'network' }) });
+    postFailed();
+  });
   await field(customerPage, c.chatMessage).fill('Old pickup directions');
   await button(customerPage, c.send).click();
+  await swapPostFailed;
   await customerPage.getByText(c.chatNotSent, { exact: true }).waitFor();
+  await customerPage.getByText(c.err_network, { exact: true }).waitFor();
   await customerPage.unroute(swapMessages);
   await customerPage.route(apiRoute(`/api/orders/${swapId}`), route => route.abort());
   await swapRecipient.route(`**/api/track/${swapShare.token}`, route => route.abort());
@@ -933,11 +952,12 @@ async function fullScenario() {
   await swapRecipient.getByText(/Baker/).first().waitFor({ timeout: 35_000 });
   assert.equal(await field(customerPage, c.chatMessage).count(), 0, 'reassignment closes the old focused chat');
   await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await field(customerPage, c.chatMessage).waitFor();
   await button(customerPage, c.chatDiscardPrevious).waitFor();
   assert.equal(await field(customerPage, c.chatMessage).inputValue(), '');
   assert.equal(await customerPage.getByText(/Old pickup directions/).count(), 0);
   assert.equal(await button(customerPage, `${c.chatResend}: Old pickup directions`).count(), 0);
-  await openRow(customerPage).click();
+  await closeChat(customerPage).click();
   await call(`/orders/${swapId}/release`, { token: replacement.token, body: {} });
   await call(`/orders/${swapId}/cancel`, { token: customerToken, body: {} });
   pass('reassignment hides the old driver during failed refresh and shows the replacement after recovery');
@@ -1120,11 +1140,19 @@ async function fullScenario() {
   // The sheet shrinks with the viewport (45% cap), so subtracting the original
   // column height does not predict the new gap. Enlarged text on a short portrait
   // viewport leaves about 72px, enough for Retry only after scrolling past the stops.
-  await short.setViewportSize({ width: 320, height: 360 });
-  await doubleText(short);
-  await until(between, state => placed(state) && Math.abs(state.height - 72) <= 4,
-    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`);
   const title = short.getByText(c.findingTitle, { exact: true });
+  await short.setViewportSize({ width: 320, height: 360 });
+  await until(between, state => placed(state) && state.height < first.height - 100,
+    `The fallback column did not resize for 320x360 from ${first.height}px`);
+  // Wait for OrderDetail's tightSearch (viewportHeight < 440 -> caption 14px vs label 15px) to commit before doubleText mutates inline styles.
+  await until(() => title.evaluate(el => parseFloat(getComputedStyle(el).fontSize)), size => size <= 14.5,
+    'The compact searching title did not settle before doubling text');
+  await doubleText(short);
+  let lastBetween = null;
+  await until(async () => (lastBetween = await between()), state => placed(state) && Math.abs(state.height - 72) <= 4,
+    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`).catch(err => {
+      throw new Error(`${err.message} (last: ${JSON.stringify(lastBetween)})`);
+    });
   const cancel = button(short, c.cancelOrder);
   const grip = await button(short, c.sheetExpand).boundingBox();
   assert.ok(grip.y >= 360 * 0.55 - 1, 'The collapsed sheet must leave at least 55% above the grip');

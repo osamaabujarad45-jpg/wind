@@ -101,11 +101,12 @@ try {
   assert.equal(foregroundPosts,1,'foreground fallback reaches the server through the shared delivery path');
   assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,7);
   assert.equal(foregroundBody.latitude,32);
-  const answer=async status=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response('{}',{status});};
+  const answer=async(status,body='{}')=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response(body,{status});};
     await location.deliverForegroundDriverFix({timestamp:now,coords:{latitude:32,longitude:35,accuracy:10}});return location.backgroundLocationState();};
   assert.equal(await answer(0),'starting','a send that never left keeps the authority');
   assert.equal(await answer(503),'starting','so does a server fault');
-  assert.equal(await answer(403),'off','a refusal by the server ends it');
+  for(const status of [401,403,409])assert.equal(await answer(status,'<html>Sign in to this network</html>'),'starting','a page from anything in between never ends it');
+  assert.equal(await answer(403,'{"error":"forbidden"}'),'off','a refusal by the server ends it');
   // One effect closes and the next opens in the same tick: the old stop must not take the new authority with it.
   await location.startBackgroundLocation(2,7);
   const closing=location.stopBackgroundLocation(),opening=location.startBackgroundLocation(2,8);

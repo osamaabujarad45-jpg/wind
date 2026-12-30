@@ -17,7 +17,7 @@ mkdirSync(new URL('../public/icons/', import.meta.url), { recursive: true });
 const jobs = [
   // App icon (iOS, web manifest): the tile on paper, like the splash.
   ['icon.png', markSvg(1024, { background: BRAND.paper, inset: 0.1 }), false],
-  // Android adaptive icon: cobalt background layer; the gust and dot inside the 66% safe zone on the foreground layer.
+  // Android adaptive icon: obsidian background layer; the gust and dot inside the 66% safe zone on the foreground layer.
   ['android-icon-background.png', `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="1024" height="1024" fill="${BRAND.tile}"/></svg>`, false],
   ['android-icon-foreground.png', markSvg(1024, { tile: false, inset: 0.15 }), true],
   ['android-icon-monochrome.png', markSvg(1024, { tile: false, monochrome: true, inset: 0.15 }), true],

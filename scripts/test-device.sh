@@ -20,6 +20,7 @@ docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
 df -h .; free -h
 export PATH="$HOME/node24/bin:$PATH" BICEP_COMMAND="$HOME/bicep/bicep"
 export CI=1 EXPO_NO_TELEMETRY=1 NODE_OPTIONS=--max-old-space-size=3072
+[[ -x "$HOME/node24/bin/node" ]] || die "expected prepared Node 24.12.0 runtime at $HOME/node24/bin/node"
 [[ $(node -v) == v24.12.0 ]] || die 'expected Node 24.12.0'
 # Reuse an approved prepared tree only if its lockfile, registry tarball integrity and vendored overrides match. Build a
 # symlink farm instead of copying node_modules, because prepared Expo trees include native build output that can exhaust
@@ -133,6 +134,7 @@ const sha512 = path => {
   return hash.digest('base64');
 };
 const registry = Object.entries(packages).filter(([path, entry]) => path.startsWith('node_modules/') && !entry.link && entry.integrity && applicable(entry));
+let optionalAbsent = 0;
 if (reference) {
   execFileSync('diff', ['-qr', '--exclude=.package-lock.json', '--exclude=.bin', join(deps, 'node_modules'), join(reference, 'node_modules')], { stdio: 'inherit' });
 }
@@ -143,7 +145,7 @@ try {
   for (const [path, entry] of registry) {
     const actual = join(deps, path);
     if (!existsSync(actual)) {
-      if (entry.optional) continue;
+      if (entry.optional) { optionalAbsent++; continue; }
       throw new Error(`prepared dependency is missing ${path}`);
     }
     const cached = cachePath(entry.integrity);
@@ -177,10 +179,13 @@ for (const [path, entry] of links) {
   assert.equal(digest(actual), digest(expected), `prepared vendor bytes differ ${path}`);
   assert.equal(resolve(target).startsWith(resolve('vendor') + '/'), true, `unsafe vendor link ${path}`);
 }
-console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| cached tarballs:', cachedCount,
-  '| independent dependency tree:', reference || 'hidden npm lock', '| dependency symlink farm:', deps);
+const requiredRegistry = registry.length - optionalAbsent;
+console.log('Verified vendor links:', links.length, '| registry packages:', registry.length, '| required packages:', requiredRegistry, '| cached tarballs:', cachedCount,
+  '| uncached tarballs:', uncached.length, '| optional packages absent:', optionalAbsent,
+  '| accounted:', cachedCount + uncached.length + optionalAbsent, '| independent dependency tree:', reference || 'hidden npm lock',
+  '| dependency symlink farm:', deps);
 if (uncached.length) {
-  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${registry.length} packages were not independently byte-verified`,
+  console.warn(`WARNING dependency tarball cache incomplete: ${uncached.length}/${requiredRegistry} packages were not independently byte-verified`,
     uncached.slice(0, 12).join(', '), uncached.length > 12 ? '…' : '');
 }
 NODE
@@ -275,7 +280,8 @@ for suite in "$@"; do
       run docker run --rm --pull=never --label "wind.run=${PWD##*/}" --cpus=3 --memory=5600m \
         -e EXPO_PUBLIC_API_URL=https://windapp-ps.israelcentral.cloudapp.azure.com -e GRADLE_USER_HOME=/gradle \
         -e WIND_GRADLE_JVMARGS='-Xmx1670m -XX:MaxMetaspaceSize=640m -XX:+UseSerialGC' \
-        -v "$PWD:/app" "${native_dependency_mounts[@]}" "${native_gradle_mount[@]}" -w /app --entrypoint bash wind-c74-android:node24 \
+        -e PATH=/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        -v "$PWD:/app" -v "$HOME/node24:/node24:ro" "${native_dependency_mounts[@]}" "${native_gradle_mount[@]}" -w /app --entrypoint bash wind-c74-android:node24 \
         scripts/check-native-projects.sh --compile-android ;;
     platform)
       for test in native-runtime phone-evidence theme-context deployment perf-and-ios-pwa; do

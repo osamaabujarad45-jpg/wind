@@ -155,14 +155,17 @@ export function routeFramePoints({ pickup, dropoff, driver, focus, road, approac
   ];
 }
 
-/** Map label expression for the app language (OpenMapTiles name fields). */
-// Arabic labels stay Arabic-first. A Latin fallback made regional villages appear in English beside Arabic labels.
-// Features without an Arabic name stay unlabeled until the source supplies one. English keeps the local fallback.
-// ponytail: letter probe, not a script test; a Hebrew name with none of these twelve letters would still show.
+/** Map labels by UI language. Arabic uses name:ar, else a name with an Arabic letter and no Hebrew letter, else blank. English uses name:en -> name:latin -> non-Hebrew name. */
+const charRange = (a: number, n: number) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
+const HEBREW_LETTERS = charRange(0x5d0, 27);
+const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
+const hasLetter = (letters: readonly string[]) => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
+  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
+const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
+  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], '']
+  ? ['coalesce', ['get', 'name:ar'], arabicName]
   : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 
 /** "Less than N minutes" wording for a short estimate: N from the upper bound (3, 5 or 10), else null. Missing, negative or non-finite input gets no bucket. */

@@ -12,7 +12,7 @@ test('merchant Accept follows prep time and Ready follows the packing controls',
 
 test('the current total, fees and cash terms precede Place order in the cart body', () => {
   const cart = read('src/app/shop/cart.tsx').split('<Screen footer={footer} scrollRef={scroll}>')[1];
-  assert.match(cart, /shopDeliverTo[\s\S]*?shopGoodsEstimate[\s\S]*?shopDeliveryFeeLine[\s\S]*?shopServiceFee[\s\S]*?shopCashAtDoor[\s\S]*?money\(\(goods \+ fees\) \/ 100\)[\s\S]*?shopAgreedLimit[\s\S]*?shopCashOnly[\s\S]*?noChangeBook[\s\S]*?title=\{c.shopPlace\}/);
+  assert.match(cart, /shopDeliverTo[\s\S]*?shopGoodsEstimate[\s\S]*?shopDeliveryFeeLine[\s\S]*?shopServiceFee[\s\S]*?shopCashAtDoor[\s\S]*?money\(\(goods \+ fees\) \/ 100\)[\s\S]*?shopGoodsUpTo[\s\S]*?noChangeBook[\s\S]*?title=\{c.shopPlace\}/);
 });
 
 test('the captain accepts and sends a price from the selected job after its details', () => {

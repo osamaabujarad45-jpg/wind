@@ -70,7 +70,13 @@ export async function remindOpenSearches(deps: Pick<Deps, 'db' | 'tx' | 'ring' |
         // An offer may have arrived since the page was read. PostgreSQL holds the row, which a new offer has to reference.
         const order = await db.one(`SELECT * FROM orders WHERE id = ? AND ${where}${db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id, ...times);
         if (!order || (await answered([order])).size) return 0;
-        if (!(await db.run(`UPDATE orders SET ${column} = ? WHERE id = ? AND ${where}`, now, id, ...times)).changes) return 0;
+        // Both automatic re-rings and explicit Search again reset the last-search clock. This keeps the client cooldown,
+        // stale-demand expiry and the server's next sweep on the same timestamp.
+        const update = column === 'job_alerted_at'
+          ? `UPDATE orders SET ${column} = ?, updated_at = ? WHERE id = ? AND ${where}`
+          : `UPDATE orders SET ${column} = ? WHERE id = ? AND ${where}`;
+        const params = column === 'job_alerted_at' ? [now, now, id, ...times] : [now, id, ...times];
+        if (!(await db.run(update, ...params)).changes) return 0;
         await act(order);
         return 1;
       });

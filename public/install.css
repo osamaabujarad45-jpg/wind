@@ -2,9 +2,9 @@
 @font-face { font-family:Wind; src:url('/fonts/WindSans-Regular.woff2') format('woff2'); font-weight:400; font-display:swap; }
 @font-face { font-family:Wind; src:url('/fonts/WindSans-SemiBold.woff2') format('woff2'); font-weight:600; font-display:swap; }
 @font-face { font-family:Wind; src:url('/fonts/WindSans-Bold.woff2') format('woff2'); font-weight:700; font-display:swap; }
-:root { --paper:#F3F5FA; --surface:#FFFFFF; --sunken:#E6EAF3; --action:#143FC4; --on-action:#FFFFFF; --ink:#0D1730; --muted:#46526C; --line:#D5DBE8; --edge:#737E96; color-scheme:light dark; }
+:root { --paper:#F5F6F8; --surface:#FFFFFF; --sunken:#ECEEF2; --action:#111318; --on-action:#FFFFFF; --ink:#111318; --muted:#4A505C; --line:#D5D9E2; --edge:#767D8A; color-scheme:light dark; }
 @media (prefers-color-scheme: dark) {
-  :root { --paper:#0A1022; --surface:#141C33; --sunken:#1F2944; --action:#8FB0FF; --on-action:#0A1022; --ink:#EEF2FC; --muted:#AEB9D2; --line:#2B3654; --edge:#75829F; }
+  :root { --paper:#0C0E12; --surface:#16191F; --sunken:#23272F; --action:#F4F6FA; --on-action:#0C0E12; --ink:#F4F6FA; --muted:#B4BAC6; --line:#2B303A; --edge:#7B8290; }
 }
 * { box-sizing:border-box; }
 body { margin:0; min-height:100vh; min-height:100dvh; overscroll-behavior-y:none; background:var(--paper); color:var(--ink); font:16px/1.75 Wind,system-ui,-apple-system,sans-serif; }

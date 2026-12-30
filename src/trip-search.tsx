@@ -349,7 +349,7 @@ const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   column: { flex: 1, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center' },
   top: { gap: space[2], paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[3] },
   bar: { alignItems: 'center', gap: space[3] },
-  // The route card: the ring and the pin joined by the road, a field beside each; the field being answered is white in a cobalt edge.
+  // The route card: the ring and the pin joined by the road, a field beside each; the field being answered is white with an action-colour edge.
   route: { alignItems: 'stretch', padding: space[2], borderRadius: radius.xl, backgroundColor: palette.card, ...shadow },
   fields: { flex: 1, minWidth: 0, gap: space[1] },
   // Let the input scroll its own text, never the whole page, on a narrow phone.

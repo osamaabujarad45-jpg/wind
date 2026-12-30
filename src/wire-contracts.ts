@@ -53,6 +53,7 @@ export function readOrder(value: unknown): Order {
   requireContract(object(value)); const o = value as RecordValue;
   requireContract(validParcelPriority(o.service, o.priority));
   requireContract(o.paymentMethod === undefined || isPaymentRailId(o.paymentMethod)); // absent (older server) reads as cash
+  requireContract(o.cancelledBy === undefined || ['customer', 'support', 'no_show', 'expired'].includes(o.cancelledBy));
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));
@@ -101,7 +102,7 @@ export function readOrder(value: unknown): Order {
 
 export function readPriceQuote(value: unknown): PriceQuote {
   requireContract(object(value)); const q = value as RecordValue;
-  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
+  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && (q.pricingMinutes === undefined || finite(q.pricingMinutes)) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
   requireContract(q.priority === undefined || parcelPriorities.includes(q.priority));
   if (q.quoteId !== undefined) requireContract(uuid(q.quoteId) && integer(q.quoteExpiresAt) && q.currency === 'ILS' && integer(q.priceMinor) && (q.commissionMinor === null || integer(q.commissionMinor)));
   for (const key of ['slow','closed','avoids']) requireContract(Array.isArray(q[key]) && q[key].every((item: unknown) => typeof item === 'string'));

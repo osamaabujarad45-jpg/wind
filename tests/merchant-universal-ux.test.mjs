@@ -115,12 +115,23 @@ test('copy parity and screen wiring across merchant and customer store screens',
 
   const settings = read('src/merchant-settings.tsx');
   assert.match(settings, /HOURS_PRESETS\.map/);
+  assert.match(settings, /export function MerchantHours[\s\S]*?const shopProfile = me\?\.accountProfile\?\.mode === 'shop'/);
+  assert.match(settings, /!merchant\.hours\.length \? \(shopProfile \? c\.merchantBusyNone : c\.merchantHours24\)/);
+  assert.equal(copy.ar.merchantBusyNone, 'بدون');
+  assert.equal(copy.en.merchantBusyNone, 'None');
+  assert.equal(copy.ar.merchantHours24, '24 ساعة');
+  assert.equal(copy.en.merchantHours24, '24 hours');
   assert.match(settings, /export function MerchantPrep/);
   assert.match(settings, /min=\{1\} max=\{180\} step=\{5\}/, 'prep stepper preserves full server range 1..180');
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
-  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} \/>/);
+  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
+  assert.match(settings, /<Choices columns=\{2\}/);
+  assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);
+  for (const key of ['hours', 'days', 'prep', 'photo']) assert.match(merchantShop, new RegExp(`${key}: false`), `${key} is closed at rest`);
+  assert.match(merchantShop, /<View style=\{open\.photo \? undefined : \{ display: 'none' \}\}><PhotoField/, 'shop photo field stays mounted while collapsed');
+  assert.doesNotMatch(merchantShop, /\{open\.photo && <PhotoField/, 'shop photo field is not conditionally mounted');
 
   const merchantIndex = read('src/app/merchant/index.tsx');
   assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);

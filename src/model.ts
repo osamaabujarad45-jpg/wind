@@ -27,6 +27,14 @@ export function clampParcelPieceCount(value: number): number {
   if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
   return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
 }
+
+export function tripCountKey(n: number): 'zero' | 'one' | 'two' | 'few' | 'many' {
+  if (n === 0) return 'zero';
+  if (n === 1) return 'one';
+  if (n === 2) return 'two';
+  const mod = n % 100;
+  return mod >= 3 && mod <= 10 ? 'few' : 'many';
+}
 /** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
 export function parcelPieceCountText(template: string, count?: number | null): string | null {
   if (typeof count !== 'number' || !Number.isFinite(count) || count <= PARCEL_PIECE_MIN) return null;
@@ -329,6 +337,7 @@ export type Order = {
   assignmentEpoch?: number; // negotiated live tracking
   blockReview?: { dueAt: number; tripPayCents: number; decidedAt: number | null; cleared: boolean | null; paidCents: number | null; blockedBy: number }; // DRV-17, admin only
   safetyHold: boolean; safetyReport: { status: 'open' | 'resolved'; kind: SafetyKind; resolution: string | null; filedAt?: number } | null;
+  cancelledBy?: 'customer' | 'support' | 'no_show' | 'expired'; // a cancelled order opened on its own: who ended it
   proofVersion?: number; // assigned Captain's proof version after a safety hold resolves
   createdAt: number; updatedAt: number;
   assignedAt?: number | null; pickedUpAt?: number | null; completedAt?: number | null; // status timeline
@@ -363,7 +372,7 @@ export type Order = {
 export type DriverStats = { rating: number | null; priceRating: number | null; trips: number };
 export type Offer = DriverStats & { driverId: number; name: string; vehicle: Vehicle | null; price: number; createdAt: number; revision: string };
 /** What booking shows next to the recommended price. */
-export type PriceQuote = { price: number; km: number; minutes: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
+export type PriceQuote = { price: number; km: number; minutes: number; pricingMinutes?: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
   priority?: ParcelPriority; // parcels only: the quote carries the attribute it commits
   eta?: import('./journey-contracts.ts').JourneyEta; standard?: boolean; parts?: PricePart[]; quoteId?: string; quoteExpiresAt?: number }; // a parcel: one standard price, no breakdown; quoteId only when the server locked the quote
 
@@ -884,6 +893,7 @@ export type ShopView = {
   originalDeliveryFeeAgorot?: number;
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;
+  minimumAgorot?: number; // the owning shop only: goods below this end the order
   lines: ShopLine[]; change: ShopChange | null; cancelReason: ShopCancelReason | null; handoverException: HandoverException | null;
   handoverOverdue?: boolean; // DLV-13, admin view: the exception is past the owner-set minutes
   handoverExceptionAt?: number | null; // admin view: the open exception episode a support decision binds to

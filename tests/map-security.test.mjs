@@ -25,7 +25,7 @@ function render(colors) {
       marker: stopMarker(C.forest, false).innerHTML };`, context);
   return JSON.parse(JSON.stringify(context.result));
 }
-const defaults = { forest: '#143FC4', olive: '#17703F', clay: '#FFC72C', blue: '#0A5F9E' }; // Wind 5
+const defaults = { forest: '#111318', olive: '#17703F', clay: '#FFC72C', blue: '#2F3542' }; // Wind 6 Monochrome
 assert.deepEqual(render(undefined).colors, defaults);
 const valid = { forest: '#112233', olive: '#aAbBcC', clay: '#ABCDEF', blue: '#123abc', ignored: 'not a palette key' };
 const accepted = render(valid);

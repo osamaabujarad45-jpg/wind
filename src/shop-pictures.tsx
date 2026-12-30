@@ -70,14 +70,13 @@ export function ItemPicture({ item, kind, size, faded, style }: { item: Pick<Mer
   </View>;
 }
 
-/** The striped cloth over an open shop's window, in the sign colour. A closed shop has rolled it up. */
+/** The striped cloth over an open shop's window, in ink and white stripes. A closed shop has rolled it up. */
 export function ShopAwning({ stripes = 15, drop = 18 }: { stripes?: number; drop?: number }) {
-  const { colors, name } = useTheme();
+  const { palette } = useTheme();
   const { row } = useCopy();
-  const stripe = name === 'night' ? colors.onSignSoft : colors.onSign;
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: row, height: drop, overflow: 'hidden' }}>
     {/* each strip starts above the edge, so only its round hem shows */}
-    {Array.from({ length: stripes }, (_, i) => <View key={i} style={{ flex: 1, height: drop * 2, marginTop: -drop, borderRadius: drop / 2, backgroundColor: i % 2 ? stripe : colors.sign }} />)}
+    {Array.from({ length: stripes }, (_, i) => <View key={i} style={{ flex: 1, height: drop * 2, marginTop: -drop, borderRadius: drop / 2, backgroundColor: i % 2 ? palette.card : palette.ink }} />)}
   </View>;
 }
 

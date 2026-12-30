@@ -15,7 +15,7 @@ import { entraConfigured, prepareEntraRequest, signInWithEntra, type EntraReques
 import { copy, statusText, type Copy } from './copy';
 import { openProfiles, ProfileDot, profilesLabel } from './profile-switch';
 import {
-  Appear, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, touchTarget, Txt, useCopy, type IconName,
+  Appear, Avatar, Badge, Button, Card, Choices, confirm, ErrorText, Field, FilterChips, fill, Header, haptic, iconSize, ListGroup, ListRow, Press, Row, Screen, touchTarget, Txt, useCopy, type IconName,
 } from './ui';
 import { themeChoices, themedStyles, useTheme } from './theme-context';
 import { face, journeyState, lineOf, radius, sizes, space } from './theme';
@@ -636,7 +636,7 @@ function ThemeRow({ captain }: { captain: boolean }) {
 }
 
 export function AccountScreen() {
-  const { colors, name, shadow } = useTheme();
+  const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { me, signOut, forget, language, setLanguage } = useSession();
   const { c, err, openLink, rtl } = useCopy();
@@ -674,33 +674,31 @@ export function AccountScreen() {
     user.role === 'driver' && !!user.trips && fill(c.tripsCount, { n: user.trips }),
   ].filter((fact): fact is string => !!fact);
   const details = [user.role === 'admin' && c[user.role], ...facts].filter(Boolean).join(' · ');
-  // Who is signed in, on the sign: name, number, and with several profiles which one is in use and the way to the others.
-  const identity = <Row gap={space[4]} style={{ alignItems: 'flex-start' }}>
+  // Who is signed in: plain identity row on the white card, with the profile switcher underneath when several profiles exist.
+  const identity = <Row gap={space[4]} style={{ alignItems: 'center' }}>
     <View>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.idTile, { backgroundColor: name === 'night' ? colors.onSignSoft : colors.onSign }]}>
-        <Txt variant="h1" center style={{ color: colors.signDeep }}>{Array.from(user.name.trim())[0] || '•'}</Txt>
-      </View>
+      <Avatar name={user.name} size={56} />
       {updates > 0 && <ProfileDot />}
     </View>
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="h1" header style={{ color: colors.onSign }}>{isolate(user.name)}</Txt>
-      <Txt variant="label" style={[styles.figure, { color: colors.onSignSoft }]}>{ltr(user.phone)}</Txt>
-      {user.role === 'admin' && <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c[user.role]}</Txt>}
+      <Txt variant="h1" header>{isolate(user.name)}</Txt>
+      <Txt variant="label" style={[styles.figure, { color: palette.secondary }]}>{ltr(user.phone)}</Txt>
+      {user.role === 'admin' && <Txt variant="caption">{c[user.role]}</Txt>}
     </View>
   </Row>;
   const reauth = c.deleteReauth; // shown over the password, spoken on the button that waits for it
   const customer = profile?.mode !== 'shop' && user.role === 'customer';
-  const sign = [styles.idSign, { backgroundColor: colors.sign }, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
+  const sign = [styles.idSign, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
   return <Screen>
     <Header title={c.account} />
     <View style={[styles.idPlate, shadow]}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(comma(language))}
         onPress={openProfiles} style={sign}>
         {identity}
-        <Row gap={space[2]} style={[styles.idMode, { borderTopColor: colors.onSignSoft }]}>
-          <Txt variant="label" style={{ flex: 1, color: colors.onSign }}>{isolate(mode)}</Txt>
-          <Ionicons name="swap-horizontal" size={iconSize.md} color={colors.onSign} />
-          <Txt variant="label" style={{ color: colors.onSign }}>{c.profileSwitch}</Txt>
+        <Row gap={space[2]} style={styles.idMode}>
+          <Txt variant="label" style={{ flex: 1 }}>{isolate(mode)}</Txt>
+          <Ionicons name="swap-horizontal" size={iconSize.md} color={palette.ink} />
+          <Txt variant="label">{c.profileSwitch}</Txt>
         </Row>
       </Press> : <View style={sign}>{identity}</View>}
       {facts.length > 0 && <Row gap={0} style={styles.idFacts}>
@@ -769,8 +767,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   figure: { fontVariant: ['tabular-nums'] },
   idPlate: { backgroundColor: palette.card, borderRadius: radius.xl, marginBottom: space[4] },
   idSign: { borderRadius: radius.xl, padding: space[4], gap: space[3] },
-  idTile: { minWidth: 56, minHeight: 56, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  idMode: { minHeight: sizes.touchMin, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space[2] },
+  idMode: { minHeight: sizes.touchMin, borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] },
   idFacts: { flexWrap: 'wrap', paddingVertical: space[2] },
   factRow: { minHeight: sizes.row, paddingHorizontal: space[4], paddingVertical: space[2] },
   factIcon: { width: space[8], height: space[8], alignItems: 'center', justifyContent: 'center' },

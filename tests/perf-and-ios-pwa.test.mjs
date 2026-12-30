@@ -18,9 +18,9 @@ const compile = rel => ts.transpileModule(read(rel), {
 test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-area vars and touch polish', () => {
   const html = read('../public/index.html');
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F5FA"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0A1022"\s*\/>/);
-  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark5"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5F6F8"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0C0E12"\s*\/>/);
+  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark6"\s*\/>/);
   assert.match(html, /--sat:\s*env\(safe-area-inset-top,\s*0px\)/);
   assert.match(html, /--sab:\s*env\(safe-area-inset-bottom,\s*0px\)/);
   assert.match(html, /--sal:\s*env\(safe-area-inset-left,\s*0px\)/);
@@ -34,9 +34,9 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
 test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
   const html = read('../public/install.html');
   const css = read('../public/install.css');
-  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind5">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F3F5FA">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0A1022">/);
+  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind6">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5F6F8">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0C0E12">/);
   const iphoneSection = html.slice(html.indexOf('<section id="iphone"'), html.indexOf('</section>', html.indexOf('<section id="iphone"')));
   assert.match(iphoneSection, /id="ios-push-guide"/);
   assert.match(iphoneSection, /iOS 16\.4/);
@@ -46,7 +46,7 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /min-height:\s*100dvh;/);
   assert.match(css, /overscroll-behavior-y:\s*none;/);
   assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
-  assert.match(css, /--paper:#0A1022/);
+  assert.match(css, /--paper:#0C0E12/);
 });
 
 test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
@@ -263,7 +263,7 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
       export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
       export const request=async ()=>{s.calls++;return s.response();};
-      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+      export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
     './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
     './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
     './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
@@ -392,7 +392,7 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
     './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
-    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './chat-outbox': { outboxKey: id => `outbox.${id}`, clearAccountOutboxStore: noop, dropAccountOutboxStore: noop },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './home-places-cache': { clearHomePlacesCache: noop },
     './personal-services': { clearHomeDestination() {} },

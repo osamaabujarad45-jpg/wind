@@ -7,7 +7,7 @@ import { aloud, isolate, ltr } from './model';
 import { wrapAbove } from './text-scale';
 import { palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Avatar, type IconName, iconSize, Press, Txt, useCopy } from './ui';
+import { Avatar, fill, type IconName, iconSize, Press, Txt, useCopy } from './ui';
 
 /** Rows that belong together on one surface. The hairlines are the gaps between the rows that are really drawn, so a row that
  *  renders nothing leaves no line behind. Every direct child is a PlateRow (or renders one). */
@@ -52,57 +52,69 @@ export function NumberPlate({ value }: { value: string }) {
 }
 
 /** Who is driving: name and approval, rating and vehicle, the plate to look for, then Message and Call. */
-export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, onCall }: {
-  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; onCall?: () => void;
+export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, newMessages, onCall }: {
+  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; newMessages?: number; onCall?: () => void;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, row } = useCopy();
+  const stacked = useTextScale() > wrapAbove;
+  const tools = (onMessage || onCall) ? <View style={[styles.captainTools, { flexDirection: row }, stacked && styles.captainToolsStacked]}>
+    {onMessage && <Tool icon="chatbubble-ellipses-outline" label={c.messages} count={newMessages} onPress={onMessage} />}
+    {onCall && <Tool icon="call-outline" label={`${c.call} ${name}`} onPress={onCall} />}
+  </View> : null;
   return <View style={[styles.captain, { flexDirection: row }]}>
-    <Avatar name={name} size={sizes.control} />
-    <View style={styles.captainText}>
-      {!!title && <Txt variant="caption">{title}</Txt>}
-      <View style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
-        <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
-        {approved && <Ionicons name="shield-checkmark" size={iconSize.sm} color={palette.blue} accessibilityLabel={aloud(c.driverApproved)} accessibilityRole="image" />}
-      </View>
-      <View style={[styles.captainFacts, { flexDirection: row }]}>
-        {!!plate && <NumberPlate value={plate} />}
-        {rating != null && <Stars value={rating} />}
-        {!!vehicle && <Txt variant="caption">{vehicle}</Txt>}
+    <View style={[styles.captainMain, { flexDirection: row }]}>
+      <Avatar name={name} size={sizes.control} />
+      <View style={styles.captainText}>
+        {!!title && <Txt variant="caption">{title}</Txt>}
+        <View style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+          <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
+          {approved && <Ionicons name="shield-checkmark" size={iconSize.sm} color={palette.blue} accessibilityLabel={aloud(c.driverApproved)} accessibilityRole="image" />}
+        </View>
+        <View style={[styles.captainFacts, { flexDirection: row }]}>
+          {!!plate && <NumberPlate value={plate} />}
+          {rating != null && <Stars value={rating} />}
+          {!!vehicle && <Txt variant="caption">{vehicle}</Txt>}
+        </View>
       </View>
     </View>
-    {onMessage && <Tool icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
-    {onCall && <Tool icon="call-outline" label={`${c.call} ${name}`} onPress={onCall} />}
+    {tools}
   </View>;
 }
 
-/** A square control on the sheet's ground: `big` is the driving size. */
-export function Tool({ icon, label, onPress, big }: { icon: IconName; label: string; onPress: () => void; big?: boolean }) {
+/** A square control on the sheet's ground: `big` is the driving size. `count`: what is new behind it, beside the icon so large text never covers it, and in the spoken name. */
+export function Tool({ icon, label, count = 0, onPress, big }: { icon: IconName; label: string; count?: number; onPress: () => void; big?: boolean }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  return <Press onPress={onPress} accessibilityLabel={label} style={[styles.tool, big && styles.toolBig]}>
+  const { c, row } = useCopy();
+  return <Press onPress={onPress} accessibilityLabel={count ? aloud(`${label}: ${fill(c.chatNew, { n: count })}`) : label}
+    style={[styles.tool, big && styles.toolBig, count > 0 && [styles.toolCounted, { flexDirection: row }]]}>
     <Ionicons name={icon} size={big ? 24 : iconSize.lg} color={palette.ink} />
+    {count > 0 && <View style={styles.count}><Txt variant="micro" clamp={1} style={styles.countText}>{count > 9 ? '9+' : String(count)}</Txt></View>}
   </Press>;
 }
 
 /** What a captain needs at the wheel, on one line: the way there, then the person. Navigate is the filled one while driving is
  *  the job; once the captain has arrived the sheet's own button takes over and Navigate steps back. */
-export function DrivingTools({ lead, onNavigate, onMessage, onCall, callName }: {
-  lead: boolean; onNavigate?: () => void; onMessage?: () => void; onCall?: () => void; callName: string;
+export function DrivingTools({ lead, onNavigate, onMessage, newMessages, onCall, callName }: {
+  lead: boolean; onNavigate?: () => void; onMessage?: () => void; newMessages?: number; onCall?: () => void; callName: string;
 }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { c, row, rtl } = useCopy();
   const fg = lead ? palette.onFill : colors.onActionSoft;
+  const stacked = useTextScale() > wrapAbove;
   return <View style={[styles.tools, { flexDirection: row }]}>
-    {onNavigate && <Press onPress={onNavigate} accessibilityLabel={c.navigate} containerStyle={styles.navigateWrap}
+    {onNavigate && <Press onPress={onNavigate} accessibilityLabel={c.navigate} containerStyle={[styles.navigateWrap, stacked && styles.captainToolsStacked]}
       style={[styles.navigate, { flexDirection: row, backgroundColor: lead ? palette.forest : colors.actionSoft }]}>
       <Ionicons name="navigate" size={iconSize.xl} color={fg} style={rtl && { transform: [{ scaleX: -1 }] }} />
       <Txt variant="title" center style={{ color: fg, flexShrink: 1 }}>{c.navigate}</Txt>
     </Press>}
-    {onMessage && <Tool big icon="chatbubble-ellipses-outline" label={c.messages} onPress={onMessage} />}
-    {onCall && <Tool big icon="call-outline" label={`${c.call} ${callName}`} onPress={onCall} />}
+    {(onMessage || onCall) && <View style={[styles.captainTools, { flexDirection: row }, stacked && styles.captainToolsStacked]}>
+      {onMessage && <Tool big icon="chatbubble-ellipses-outline" label={c.messages} count={newMessages} onPress={onMessage} />}
+      {onCall && <Tool big icon="call-outline" label={`${c.call} ${callName}`} onPress={onCall} />}
+    </View>}
   </View>;
 }
 
@@ -129,15 +141,21 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   fact: { alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3], minHeight: sizes.control },
   factIcon: { width: space[8], height: space[6], alignItems: 'center', justifyContent: 'center' },
   factText: { flex: 1 },
-  numberPlate: { minHeight: 30, borderRadius: 6, borderWidth: 2, borderColor: palettes.day.ink, backgroundColor: palettes.day.card, paddingHorizontal: space[2], justifyContent: 'center' },
+  numberPlate: { minHeight: 30, maxWidth: '100%', borderRadius: 6, borderWidth: 2, borderColor: palettes.day.ink, backgroundColor: palettes.day.card, paddingHorizontal: space[2], justifyContent: 'center' },
   numberPlateText: { writingDirection: 'ltr', letterSpacing: 1.5, fontVariant: ['tabular-nums'], color: palettes.day.ink },
-  captain: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
+  captain: { minHeight: sizes.rowTall, alignItems: 'center', flexWrap: 'wrap', rowGap: space[2], columnGap: space[3] },
+  captainMain: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, alignItems: 'center', gap: space[3] },
+  captainTools: { alignItems: 'center', gap: space[2], flexShrink: 0 },
+  captainToolsStacked: { flexBasis: '100%' },
   captainText: { flex: 1, minWidth: 0, gap: 2 },
   captainFacts: { alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], rowGap: 2 },
-  tool: { width: sizes.control, height: sizes.control, borderRadius: radius.md, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' },
-  toolBig: { width: sizes.controlLg, height: sizes.controlLg },
-  tools: { alignItems: 'stretch', gap: space[2] },
-  navigateWrap: { flex: 1, minWidth: 0 },
+  tool: { minWidth: sizes.control, minHeight: sizes.control, borderRadius: radius.md, backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'center' },
+  toolCounted: { paddingHorizontal: space[2], paddingVertical: space[1], gap: space[1] },
+  count: { minWidth: 23, minHeight: 23, borderRadius: radius.sm, paddingHorizontal: space[1], backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  countText: { color: palette.onFill, fontVariant: ['tabular-nums'], writingDirection: 'ltr' },
+  toolBig: { minWidth: sizes.controlLg, minHeight: sizes.controlLg },
+  tools: { alignItems: 'stretch', flexWrap: 'wrap', gap: space[2] },
+  navigateWrap: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140 },
   navigate: { minHeight: sizes.controlLg, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: space[2], paddingHorizontal: space[3] },
   money: { minHeight: sizes.touchMin, alignItems: 'center', justifyContent: 'space-between', gap: space[3] },
   moneyStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },

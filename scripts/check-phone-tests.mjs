@@ -122,6 +122,11 @@ export function auditTouchTargets(ui, role, { width, height, density }) {
   return { screen: { width, height, density, minTouchPx }, clickableCount: targets.length, overlaps, undersized, clipped, disabled };
 }
 const signerDigestPattern = /^[0-9a-f]{64}$/i;
+const maxAndroidVersionCode = 2_100_000_000;
+const validAndroidVersionCode = value => {
+  const text = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : typeof value === 'string' ? value : '';
+  return /^[1-9][0-9]{0,9}$/.test(text) && Number(text) <= maxAndroidVersionCode;
+};
 const normalizeSignerDigest = value => typeof value === 'string' ? value.replaceAll(':', '').trim().toLowerCase() : value;
 const expectedSignerFromEnvironment = () => normalizeSignerDigest(process.env.WIND_EXPECTED_QA_SIGNER_SHA256);
 const namesPackage = (line, pkg) => line.split(/\s+/).some(part => part.startsWith(pkg + '/'));
@@ -263,7 +268,9 @@ function inspectInstalledApk(run, path) {
     const signer = execFileSync(sdkTool('apksigner'), ['verify', '--print-certs', temp], { encoding: 'utf8', shell: process.platform === 'win32' });
     const signerMatch = signer.match(/Signer #1 certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)/);
     assert.ok(signerMatch, 'Installed APK has no readable signer certificate digest');
-    return { package: packageMatch[1], versionCode: Number(packageMatch[2]), versionName: packageMatch[3], signerSha256: normalizeSignerDigest(signerMatch[1]) };
+    assert.ok(validAndroidVersionCode(packageMatch[2]), 'Installed APK has an invalid positive version code');
+    const versionCode = Number(packageMatch[2]);
+    return { package: packageMatch[1], versionCode, versionName: packageMatch[3], signerSha256: normalizeSignerDigest(signerMatch[1]) };
   } finally { rmSync(temp, { force: true }); }
 }
 export function verifyInstalled(entries, role, revision, run = adb, inspect = inspectInstalledApk, expectedSignerSha256 = expectedSignerFromEnvironment()) {
@@ -275,7 +282,7 @@ export function verifyInstalled(entries, role, revision, run = adb, inspect = in
   assert.equal(entry.package, pkg);
   assert.equal(entry.revision, revision, 'Artifact is not from the candidate revision');
   assert.equal(entry.variant, role === 'ordinary' ? 'Ordinary' : 'Scripted');
-  assert.ok(Number.isInteger(entry.versionCode) && entry.versionCode >= 0, 'Missing APK version code');
+  assert.ok(validAndroidVersionCode(entry.versionCode), 'Missing APK version code');
   assert.equal(typeof entry.versionName, 'string', 'Missing APK version name');
   const entrySignerSha256 = normalizeSignerDigest(entry.signerSha256);
   const trustedSignerSha256 = normalizeSignerDigest(expectedSignerSha256);

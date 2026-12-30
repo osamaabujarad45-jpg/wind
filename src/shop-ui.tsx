@@ -142,7 +142,7 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
         strikeValue={s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? money(s.originalDeliveryFeeAgorot / 100) : undefined} />
       {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
       <MoneyLine label={c.shopCashAtDoor} value={money(order.status === 'returned' ? 0 : s.cashAgorot / 100)} strong />
-      {s.state !== 'handed_over' && order.status !== 'completed' && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
+      {s.state !== 'handed_over' && order.status !== 'completed' && (!totalsOnly || s.lines.some(l => !l.removed && l.byWeight)) && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
     </View>
   </>;
 }
@@ -215,13 +215,13 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
     : null;
   // Until every item is answered there is no total to promise.
   const goodsAfter = !change ? null : !batchItems ? change.goodsAfterAgorot : batchPreview?.ok ? batchPreview.goodsAfterAgorot : null;
-  // One question at a time gets the same warning as several: either answer may leave less than the shop's minimum, which ends the order.
+  // Declining may leave less than the shop's minimum, which ends the order; approving everything keeps it, unless nothing is left (DLV-06).
   const ends = (goods: number) => goods === 0 || goods < (change?.minimumAgorot ?? 0);
-  const answerEnds = batchPreview?.ok ? batchPreview.belowMinimum : goodsAfter !== null && ends(goodsAfter);
   const batchDecision = batchItems && decisionsReady
     ? (batchItems.every(item => lineDecisions[String(item.lineId)] === 'approve') ? 'approve'
       : batchItems.every(item => lineDecisions[String(item.lineId)] === 'decline') ? 'decline' : 'partial') as 'approve' | 'decline' | 'partial'
     : null;
+  const answerEnds = !batchItems || batchDecision === 'approve' ? goodsAfter === 0 : !!batchPreview?.ok && batchPreview.belowMinimum;
   const consentPath = `/orders/${order.id}/shop/consent`;
   const lateHint = consent.left === 0 ? c.shopConsentExpired : undefined; // shown above the answers, spoken on each one
   return <>

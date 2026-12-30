@@ -4,7 +4,7 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 
 - Machine-readable tokens: [`design/tokens.json`](../../design/tokens.json) (generated from `src/theme.ts` by `node scripts/export-design-tokens.mjs`; `tests/design-tokens.test.mjs` fails if it drifts).
 - Visual boards: Design canvas "Wind Design System 4 (canonical)" on claude.ai (artifact `AGVVwx6eJTXJJRV7hwrL8R`, private to the owner account). Older boards: design system `RStqwTQ9eqkKgo5k5i7Y6u`, canvas `WnPQQhPMucVDXmipsSCuhJ`.
-- Look is **Wind 5, "the sign"** (23 December 2026): the road signs, the cobalt of Hebron glass and the yellow of the shared taxis, on a cool white ground, in IBM Plex Sans Arabic. The waw mark keeps its Wind 4 geometry in the new colours. It replaces the limestone and clay look; [`brand-4/README.md`](brand-4/README.md) is history. The visual boards above show Wind 4 and are out of date.
+- Look is **Wind 6 Monochrome** (29 December 2026): high-contrast monochrome (obsidian `#111318` action and route on cool-light ground `#F5F6F8`, white hero cards with type hierarchy, taxi yellow `#FFC72C` reserved strictly for live vehicles, live marks and the waw logo head, graphite `#2F3542` Ride line, IBM Plex Sans Arabic). The waw mark keeps its geometry on an obsidian tile. It replaces Wind 5 cobalt blocks and Wind 4 limestone/clay ([`brand-4/README.md`](brand-4/README.md) is history). The visual boards above show Wind 4 and are out of date.
 
 ## 1. Quick start for an agent
 
@@ -23,21 +23,30 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 6. **Nothing floats alone.** Buttons over a map live in one joined strip (`ControlStrip`, `MapControls`) placed from the sheet's real top edge; a screen adds a button to the strip, never beside it.
 7. **Feels good.** Crisp plates, one calm motion language, skeletons instead of spinners, immediate press feedback, no animation just to be seen.
 
+### App-wide anti-clutter rules
+
+1. One main thing per screen means one figure or one task, with one filled button.
+2. Settings show their value and open on tap. No editor is open at rest.
+3. No paragraph at rest. Allow one short sentence only for money, safety or something that cannot be undone.
+4. Never show the same fact twice, and never put examples in a label.
+5. Nothing is clipped. A short fixed set of choices wraps, and only long lists scroll sideways.
+
 ## 3. Colour
 
 Source: `src/theme.ts` (`colors` v2 roles, `palettes` v1 keys screens use, `lines`, `stateLook`). Day and Night; Night is automatic for captains after sunset (`resolveTheme`).
 
 | Role | Day | Use |
 | --- | --- | --- |
-| ground / surface | `#F3F5FA` / `#FFFFFF` | page and sheet / cards, fields, lists |
-| ink / inkSecondary / inkFaint | `#0D1730` / `#46526C` / `#56617B` | text (all AA on ground, surface and muted) |
-| action (`forest`) | cobalt `#143FC4` fill, white label (Night: `#8FB0FF` fill, ink label) | the one primary button, links, selected choices, the route, both stop marks |
-| sign, onSign, onSignSoft | `#143FC4`, `#FFFFFF`, `#D5DFFB` (Night sign `#1B3694`) | `SignPanel`: the one fact of a journey |
-| yellow (`lime`, `clay`) | `#FFC72C` | the vehicle and whatever is live now: a fill under ink, or a mark on cobalt; never text, never a button |
-| lines | Ride `#0A5F9E`, Send `#17703F`, Shop `#94286A` | service icons and badges only; Ride blue also marks safety (`SafetyRow`, verified) |
+| ground / surface | `#F5F6F8` / `#FFFFFF` | page and sheet / cards, fields, lists (Night: `#0C0E12` / `#16191F`) |
+| ink / inkSecondary / inkFaint | `#111318` / `#4A505C` / `#5C6370` | text (all AA on ground, surface and muted; Night: `#F4F6FA` / `#B4BAC6` / `#9DA4B1`) |
+| action (`forest`) | obsidian `#111318` fill, white label (Night: `#F4F6FA` fill, `#0C0E12` ink label) | the one primary button, links, selected choices, the route, both stop marks |
+| sign, onSign, onSignSoft | `#FFFFFF`, `#111318`, `#4A505C` (Night: `#16191F`, `#F4F6FA`, `#B4BAC6`) | `SignPanel`: white hero card with shadow (Night: hairline border), never a filled colour block |
+| banner, onBanner | `#111318`, `#FFFFFF` (Night: `#23272F`, `#F4F6FA`) | turn-by-turn driving navigation banner only (the one dark banner exception) |
+| yellow (`lime`, `clay`) | `#FFC72C` | the vehicle, live state pills/marks and the waw logo head only: always under ink, never a button, never text or icons on white |
+| lines | Ride graphite `#2F3542`, Send olive `#17703F`, Shop plum `#94286A` | service icons and badges only; functional blue stays only on the map user dot (`#0A84E0`) and keyboard focus ring (`#0A5F9E` / `#7CC4F5`) |
 | states | wait grey outline, live yellow with ink, attention `#8A4600` on `#FFE8CC`, problem `#BE1E2D`, done grey | badges and dots |
 
-Rules: one cobalt fill area per screen at rest (the sign panel or the primary button carries the eye); yellow means moving now; service hues only on service icons; amber waits on a person; solid red is a real problem. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
+Rules: **black means tap** (only the one primary CTA, current selection, and the turn-by-turn driving banner take the obsidian fill; hero cards stay white); **yellow means live** (vehicles, live marks and the waw head only); service hues only on service icons; amber waits on a person; solid red is a real problem. Contrast is computed for every key pair in `design/tokens.json` (`contrast`) and enforced by `tests/design-theme.test.mjs` and `tests/design-tokens.test.mjs`.
 
 ## 4. Type
 
@@ -59,7 +68,7 @@ Primitives live in `src/ui.tsx`: `Screen, Header, Row, Section, Card, ListGroup,
 
 ## 7. The map contract
 
-**What it looks like** (`public/map.html`, one `THEMES` table for Day and Night): cool grey land, white roads with a firm edge on the main ones, soft green parks, town names in ink; municipal lines, road-number shields and park outlines are off. The route is a 6 px cobalt line in a white case. The start is an open ring, the end a solid pin (`StopMark` draws the same two in lists). A stop's name sits on the outer side of its stop (north above, south below) and slides sideways to stay whole, so it never lies on the route. The vehicle is yellow. The page's own buttons (3D, recentre) share one strip above the sheet, opposite the credits. The tile host is named once (`STYLE_URL`), plus the Content-Security-Policy and preconnect at the top of the page.
+**What it looks like** (`public/map.html`, one `THEMES` table for Day and Night): neutral grey land (`#E9EAED` Day, `#111419` Night), white roads with neutral grey casings (dark slate roads at Night), soft green parks, soft blue water, town names in ink; municipal lines, road-number shields and park outlines are off. The route is a 6 px obsidian line (`#111318` Day in a white case; `#F4F6FA` Night in `#0C0E12` case). The start is an open ring, the end a solid pin (`StopMark` draws the same two in lists). A stop's name sits on the outer side of its stop (north above, south below) and slides sideways to stay whole, so it never lies on the route. The vehicle is yellow. The page's own buttons (3D, recentre) share one strip above the sheet, opposite the credits. The tile host is named once (`STYLE_URL`), plus the Content-Security-Policy and preconnect at the top of the page.
 
 Four rules ([`MAP.md`](system-2026-12/MAP.md)): padding is the resting peek; nothing moves under a finger; the pin panel has one height; the camera has one owner. Edits to `public/map.html` need a new CSP `sha256` for the inline script (`tests/booking-map-feedback.test.mjs`), or every map goes blank. Two more rules from device QA (16 December; [`MAP.md`](system-2026-12/MAP.md) rules 5 and 6, implemented as V6): **map labels speak the UI language at every zoom** (Arabic UI: the Arabic name or no label, never a `name:en`/`name:latin` fallback), and **every icon the style references loads** (`styleimagemissing` resolves missing icons cleanly).
 
@@ -109,6 +118,7 @@ Device QA on iPhone Safari and the Tab S4 found whole classes of failure the old
 | 2026-12-07 | Owner approved adopting **Wind 4** brand (`brand-4/`): limestone `#F5EFE5`, warm ink `#1A1612`, clay `#E05A2B`, night ember `#FF9466`, Safety Sky `#2A5FBF`, clay-ring waw mark, and one-screen Dusk Welcome, keeping post-Dec-3 focus rings, map ground parity, and safety contracts intact. |
 | 2026-12-16 | §7.5 screen-frame contracts (scroll, footer CTA, no dead ends, row naming, themed frame, tablet widths, installed-web-app frame) and two map rules (label language, sprite completeness), from iPhone + Tab S4 device QA. Gaps V1–V8 in the audit file; fixes are implementation slices that keep doc, kit and screens together. |
 | 2026-12-23 | **Wind 5, "the sign"**: cobalt, taxi yellow and cool white replace limestone and clay; IBM Plex Sans Arabic replaces Readex Pro (which has no ₪ or arrows); sign panel, joined control strips, stop marks, new map style, flat pictures. Requested by the owner: "make it like never before", "many overlapping in the UI", "look like AI generated". |
+| 2026-12-29 | **Wind 6 Monochrome**: Uber-style high-contrast monochrome replaces Wind 5 cobalt blocks (obsidian `#111318` Day / `#F4F6FA` Night for primary CTA, active selection, route and driving banner; white `#FFFFFF` / `#16191F` `SignPanel` hero cards; taxi yellow `#FFC72C` reserved strictly for live vehicles, live marks and the waw head; graphite `#2F3542` Ride line; neutral map and shell). Directed by the owner with Primary Design Leader Claude Opus 5.6. |
 
 ## 12. Known gaps (tracked in [`AUDIT-2026-12-06.md`](AUDIT-2026-12-06.md))
 
