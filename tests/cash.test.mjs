@@ -9,13 +9,14 @@ import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { checkCompletedReattempt, checkPickupPay } from './support/shipping-pay.mjs';
+import { checkUnpaidFare } from './support/unpaid-fare.mjs';
 // The ledger maths below were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
 const defaultSettings = { ...standard, parcelPrice: 49 };
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-cash-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-const { shutdown, server, promote, liveWatcherCount } = await import('../server/main.ts');
+const { shutdown, server, promote, liveWatcherCount, persistence } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -461,6 +462,7 @@ try {
   assert.equal((await call(`/orders/${blocked.id}`, { token: other.token })).status, 'in_transit');
   const unpaid = await finish({ collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' });
   assert.deepEqual((await adminView(unpaid.o.id)).collected, { cents: 0, reason: 'CUSTOMER_DID_NOT_PAY' }, 'nothing taken is recorded, not refused');
+  const unpaidLeft = await checkUnpaidFare({ call, admin, captain: other, customer, persistence, finish, paid: exact.o.id, short: short.o.id, fareCents: dueCents, commissionCents: owedExact });
   // The fields mean nothing before delivery.
   const early = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });
   assert.equal((await call(`/orders/${early.id}/advance`, { token: other.token, body: { expectedStatus: 'assigned', requestId: randomUUID(), collectedCents: dueCents }, expect: 400 })).error, 'invalid_input');
@@ -550,6 +552,17 @@ try {
   const senderCompleted = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode } });
   assert.equal(senderCompleted.status, 'completed');
   assert.deepEqual((await adminView(senderParcel.id)).collected, { cents: dueCents, reason: null }, 'pickup door cash survives completion untouched');
+  // A sender who paid nothing at pickup: the parcel is delivered all the same, and Wind drops its commission then.
+  await call('/admin/promos', { token: admin.token, body: { code: 'SEND5', amount: 5, maxUses: 5, days: 7 } });
+  const senderNone = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender', promoCode: 'SEND5', expectedDiscount: 5 } });
+  const promoOwed = await owedNow(), promoEarned = (await call('/driver/earnings', { token: other.token })).all.net;
+  await advance(other.token, await call(`/jobs/${senderNone.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${senderNone.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderNone.pickupCode, collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' } });
+  assert.equal('fareUnpaid' in await adminView(senderNone.id), false, 'nothing is dropped before the delivery');
+  const senderNoneDone = await call(`/orders/${senderNone.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderNone.handoverCode } });
+  assert.deepEqual([senderNoneDone.commission, senderNoneDone.fareUnpaid], [0, { commissionCents: owedExact }]);
+  assert.equal(await owedNow() - promoOwed, -500, "Wind's promo is still the captain's");
+  assert.equal(Math.round(((await call('/driver/earnings', { token: other.token })).all.net - promoEarned) * 100), 500, 'and it is all they earned');
 
   // Sender-paid parcel that later returns also preserves its write-once pickup door cash without tripping the trigger.
   const senderRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
@@ -627,6 +640,7 @@ try {
     ['door_expected', senderParcel.id, 'UPDATE orders SET door_expected_cents = door_expected_cents + 1 WHERE id = ?'],
     ['door_reason', senderParcel.id, 'UPDATE orders SET collected_cents = collected_cents - 1 WHERE id = ?'],
     ['door_reason', senderParcel.id, "UPDATE orders SET collected_cents = 1000, variance_reason = 'CUSTOMER_DID_NOT_PAY' WHERE id = ?"],
+    ['unpaid_commission', unpaidLeft, 'UPDATE orders SET commission = 7.35 WHERE id = ?'],
     ['return_commission', heldFare, 'UPDATE orders SET commission = 1 WHERE id = ?'],
     ['return_cash', heldFare, "UPDATE security_events SET detail = 'broken' WHERE action = 'RETURN_CASH' AND order_id = ?"],
     ['return_cash_held', heldFare, "UPDATE cash_entries SET amount_cents = amount_cents - 1 WHERE note LIKE 'Sender fare held%' AND order_id = ?"],

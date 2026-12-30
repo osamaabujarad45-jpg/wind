@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, useApi } from '../../api';
-import { aloud, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
+import { aloud, captainShareOf, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -152,13 +152,13 @@ export default function Receipt() {
           <Txt variant="h1" style={{ color: palette.olive, fontVariant: ['tabular-nums'] }}>{money(cash)}</Txt>
         </Row>
         {role === 'driver' && <Row style={styles.sub}>
-          <Txt>{c.commission}</Txt><Txt variant="title">{money(-commission)}</Txt>
+          <Txt>{c.commission}</Txt><Txt variant="title">{money(-commission || 0)}</Txt>
         </Row>}
         {role === 'driver' && order.discount > 0 && <Row style={styles.sub}>
           <Txt>{c.promoCredit}</Txt><Txt variant="title">{`+${money(order.discount)}`}</Txt>
         </Row>}
         {role === 'driver' && <Row style={styles.sub}>
-          <Txt>{c.youEarn}</Txt><Txt variant="title" style={{ color: palette.olive }}>{money(order.price - commission)}</Txt>
+          <Txt>{c.youEarn}</Txt><Txt variant="title" style={{ color: palette.olive }}>{money(captainShareOf(order, rate))}</Txt>
         </Row>}
         {role === 'admin' && order.commission != null && <Row style={styles.sub}>
           <Txt>{c.commission}</Txt><Txt variant="title">{money(order.commission)}</Txt>

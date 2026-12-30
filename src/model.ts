@@ -325,6 +325,7 @@ export type Order = {
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
   status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; proofLocked?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
+  fareUnpaid?: { commissionCents: number }; // the customer paid nothing: the commission Wind dropped, until support records a later payment; same readers as `collected`
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order
   returnCash?: { cents: number; from: 'captain' | 'office' }; // fare a sender-paid parcel gives back when it returns
@@ -614,6 +615,9 @@ export function captainEarningsBreakdown(price: number, commissionRate: number) 
   const fee = commissionOn(price, commissionRate);
   return { price, fee, earn: Math.round((price - fee) * 100) / 100 };
 }
+/** What the captain earned on an order, in shekels: the fare less Wind's commission, or on a fare nobody paid only what Wind's promo covers. */
+export const captainShareOf = (order: Pick<Order, 'price' | 'discount' | 'commission' | 'fareUnpaid'>, commissionRate: number) =>
+  order.fareUnpaid ? order.discount : order.price - (order.commission ?? commissionOn(order.price, commissionRate));
 /** Captain cash-collection breakdown (D-Collect, 7 Dec 2026): agreed fare, Wind promo, payer cash due, Wind commission, captain net. */
 export function collectCashSummary(order: Pick<Order, 'price' | 'discount' | 'commission' | 'service' | 'shop'>, commissionRate: number) {
   const shop = order.service === 'shop' && order.shop ? order.shop : null;

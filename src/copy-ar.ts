@@ -1645,6 +1645,7 @@ export const ar = {
   doorReasonShort: 'سبب الفرق',
   variance_PARTIAL_PAYMENT: 'دفع جزءاً من الأجرة',
   variance_CUSTOMER_DID_NOT_PAY: 'الزبون لم يدفع',
+  farePaidLater: 'الزبون دفع لاحقاً',
   variance_APPROVED_DISCOUNT: 'خصم موافق عليه',
   variance_RETURNED_ITEMS: 'أُعيدت أغراض',
   variance_INCORRECT_CASH: 'خطأ في المبلغ النقدي',

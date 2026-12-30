@@ -964,5 +964,13 @@
         { "method": "POST", "path": "/api/roads/:id/confirm", "anonymousStatus": 401 }
       ]
     }
+    ,{
+      "packet": "d4-unpaid-fare",
+      "source": "server/domain/unpaid-fare.ts",
+      "registrar": "registerUnpaidFareRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/admin/orders/:id/fare-paid", "anonymousStatus": 401 }
+      ]
+    }
   ]
 }

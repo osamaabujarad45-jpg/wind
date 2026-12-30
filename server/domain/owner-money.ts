@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Persistence } from '../db/persistence.ts';
 import { sumMinor } from './money.ts';
+import { unpaidFareSql } from './unpaid-fare.ts';
 
 export const OWNER_FINISHED_STATUSES = ['completed', 'returned'] as const;
 const RETURN_NO_FARE = 'RETURN_NO_FARE';
@@ -20,7 +21,7 @@ export type OwnerMoneyContribution = {
   promoBurnMinor: number;
 };
 
-type OrderRow = { id?: unknown; service?: unknown; status?: unknown; price?: unknown; commission?: unknown; discount?: unknown; settled_at?: unknown };
+type OrderRow = { id?: unknown; service?: unknown; status?: unknown; price?: unknown; commission?: unknown; discount?: unknown; settled_at?: unknown; fare_unpaid?: unknown };
 type LedgerRow = { order_id?: unknown; book?: unknown; kind?: unknown; amount_agorot?: unknown };
 
 function minor(value: unknown): number {
@@ -36,7 +37,8 @@ export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[]
   const finished = completed || order.status === 'returned';
   const paid = completed || finished && !noFareReturn;
   const service = String(order.service ?? 'parcel');
-  let valueMovedMinor = paid ? minor(order.price) : 0;
+  // Nobody paid this fare: only what Wind's promo covered moved.
+  let valueMovedMinor = !paid ? 0 : minor(order.fare_unpaid ? order.discount : order.price);
   let incomeMinor = sumMinor(paid ? minor(order.commission) : 0, captainPayMinor);
   if (service === 'shop') {
     let goods = 0, serviceFee = 0, refunds = 0, windIncome = 0;
@@ -111,7 +113,7 @@ export async function readOwnerMoneyTotals(db: Persistence): Promise<{
     `SELECT
        COUNT(*) AS finished_orders,
        COALESCE(SUM(CASE WHEN o.status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_orders,
-       COALESCE(SUM(CASE WHEN ${PAID_ORDER_SQL} THEN ${orderMinorSql(db, 'price')} ELSE 0 END), 0) AS price_minor,
+       COALESCE(SUM(CASE WHEN ${unpaidFareSql('o')} THEN ${orderMinorSql(db, 'discount')} WHEN ${PAID_ORDER_SQL} THEN ${orderMinorSql(db, 'price')} ELSE 0 END), 0) AS price_minor,
        COALESCE(SUM(CASE WHEN ${PAID_ORDER_SQL} THEN ${orderMinorSql(db, 'commission')} ELSE 0 END), 0) AS commission_minor,
        COALESCE(SUM(CASE WHEN ${PAID_ORDER_SQL} THEN ${orderMinorSql(db, 'discount')} ELSE 0 END), 0) AS discount_minor
      FROM orders o
@@ -159,7 +161,8 @@ export async function readOwnerMoneyRows(db: Persistence, window?: { fromMs: num
   const costs = [hasPay && `EXISTS (SELECT 1 FROM cash_entries e WHERE e.order_id = orders.id AND e.${CAPTAIN_PAY_SQL})`,
     hasLedger && "EXISTS (SELECT 1 FROM shop_ledger l WHERE l.order_id = orders.id AND l.book = 'wind')"].filter(Boolean).join(' OR ');
   const orders = await db.all(
-    `SELECT id, service, status, price, commission, discount, COALESCE(completed_at, updated_at) AS settled_at
+    `SELECT id, service, status, price, commission, discount, COALESCE(completed_at, updated_at) AS settled_at,
+       CASE WHEN ${unpaidFareSql('orders')} THEN 1 ELSE 0 END AS fare_unpaid
      FROM orders WHERE (status IN ('completed', 'returned')${costs && ` OR (status = 'cancelled' AND (${costs}))`})${bounds} ORDER BY settled_at ASC, id ASC`, ...params);
   if (!orders.length) return [];
   const ids = orders.map(row => Number(row.id));

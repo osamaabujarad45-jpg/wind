@@ -162,6 +162,8 @@ function orderExceptions(db, hasShop, toMs) {
   const orders = db.prepare(`SELECT o.id, o.driver_id, o.service, o.status, o.price, o.discount, o.commission, o.commission_rate, o.cash_payer,
       o.collected_cents, o.door_expected_cents, o.variance_reason,
       EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_NO_FARE') AS no_fare,
+      (EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_UNPAID')
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_PAID_LATER')) AS fare_unpaid,
       (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_CASH' ORDER BY e.id DESC LIMIT 1) AS return_cash,
       (SELECT COALESCE(SUM(c.amount_cents), 0) FROM cash_entries c WHERE c.order_id = o.id AND c.driver_id = o.driver_id
         AND c.kind = 'adjustment' AND c.source IS NULL AND c.note = 'Sender fare held order ' || o.id) AS held_cents
@@ -185,7 +187,8 @@ function orderExceptions(db, hasShop, toMs) {
     };
     const completed = o.status === 'completed';
     const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
-    if (completed && o.commission_rate != null) {
+    if (completed && o.fare_unpaid) check('unpaid_commission', 0, cents(o.commission)); // Wind takes no cut of a fare nobody paid
+    else if (completed && o.commission_rate != null) {
       // Orders finished before commissions rounded midpoints up may be one agora lower. Both are the rule of their day.
       const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
       if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));

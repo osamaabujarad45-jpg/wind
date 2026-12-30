@@ -19,6 +19,7 @@ import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
 import { RideLifecycle, registerRideLifecycleRoutes } from './domain/ride-lifecycle.ts';
 import { custodyBlockFrom, registerBlockReviewRoutes } from './domain/block-review.ts';
 import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
+import { FARE_PAID_LATER, FARE_UNPAID, fareUnpaid, registerUnpaidFareRoutes, unpaidFareSql } from './domain/unpaid-fare.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
@@ -673,6 +674,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
     ...(r.collected_cents != null && (assigned || viewer.role === 'admin') && { collected: { cents: r.collected_cents as number, reason: r.variance_reason ?? null } }),
+    // Nobody paid this fare, so Wind takes no commission and the captain earned only what Wind's promo covers.
+    ...(r.status === 'completed' && (assigned || viewer.role === 'admin') && fareUnpaid(r, null) && await (async () => {
+      const event = await reader.one(`SELECT e.detail FROM security_events e JOIN orders o ON o.id = e.order_id
+        WHERE o.id = ? AND e.action = '${FARE_UNPAID}' AND ${unpaidFareSql('o')} ORDER BY e.id LIMIT 1`, r.id);
+      return event ? { fareUnpaid: { commissionCents: Number(auditDetail(event).commissionCents ?? 0) } } : {};
+    })()),
     // Both parties learn the order is paused; only the reporter sees their own report.
     safetyHold: (owner || assigned) && r.safety_open > 0,
     ...(assigned && activeStatuses.includes(r.status) && r.safety_latest != null && !(r.safety_open > 0)
@@ -4902,6 +4909,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   await shop.beforeAdvance(r, next, body, user.id);
   await safetyFree(r.id, body);
   const now = Date.now();
+  let unpaid = false; // the customer took the order and paid nothing
   await rideLifecycle.guardAdvance(r, user.id, next, body.boardingCode !== undefined ? body.boardingCode : body.code, body.expectedPinRevision);
   if (next === 'completed' || next === 'returned') {
     // Support holds the goods once it took them from this assignment's captain, or once that captain was blocked holding them: the
@@ -4928,7 +4936,9 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     await persistence.savepoint(async () => {
       // A11: the five door columns are one immutable fact (write-once triggers in both schemas).
       // When door cash was already recorded at pickup (sender-paid parcel) or is absent (ride/return), leave the five columns untouched.
-      const commission = next === 'returned' ? 0 : r.commission ?? commissionOn(r.price, rate); // DRV-17: a return earns no commission
+      const booked = r.commission ?? commissionOn(r.price, rate);
+      unpaid = next === 'completed' && fareUnpaid(r, door);
+      const commission = next === 'returned' || unpaid ? 0 : booked; // DRV-17: a return earns no commission; neither does a fare nobody paid
       const updated = door
         ? await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ?, collected_cents = ?, variance_reason = ?,
             door_expected_cents = ?, door_collected_by = ?, door_request_id = ? WHERE id = ? AND status = ?`,
@@ -4941,6 +4951,8 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       else if (!noCode) (await rewardReferral(r.id, now)); // a ride ended on the driver's word proves no trip: no referral credit
       // Written once the ride has really ended, so a refused completion leaves no record and pages nobody (Haiku PR #117).
       if (noCode) (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RIDE_ENDED_WITHOUT_CODE', ?)`, user.id, r.id, now));
+      if (unpaid) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_UNPAID}', ?, ?)`,
+        user.id, r.id, JSON.stringify({ commissionCents: Math.round(Number(booked) * 100) }), now));
       await shop.afterFinish(r, next, user.id, body);
       await shippingTripPay(r, next, user.id);
       if (next === 'returned') await settleReturnCash(r, user.id, false);
@@ -4975,6 +4987,8 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   await rideLifecycle.markVerified(r, next);
   if (next === 'at_pickup') await rideLifecycle.arriveWithAdvance(r, user.id, body);
   if (noCode) await queuePush((await adminIds()), 'attention', r.id, '/admin/orders'); // support phones the rider (D-7)
+  // The captain's word alone dropped Wind's commission: support hears of every such order and can bring it back (fare-paid).
+  if (unpaid) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`);
   if (next === 'at_pickup' || next === 'in_transit' || next === 'completed' || next === 'returned') await queuePush([r.customer_id], next, r.id);
   return (await getOrder(r.id, user));
 }
@@ -5661,8 +5675,8 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => 
 route('GET', '/api/driver/earnings', async ({ user }) => {
   need(user, 'driver');
   const since = async (from: number) => {
-    // A returned order collected no fare (DRV-17); a shop return's failed-trip pay comes from the shop ledger.
-    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
+    // A returned order collected no fare (DRV-17), and an unpaid one only Wind's promo; a shop return's failed-trip pay comes from the shop ledger.
+    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 WHEN ${unpaidFareSql('orders')} THEN COALESCE(discount, 0) ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
       FROM orders WHERE driver_id = ? AND status IN (${finishedSql}) AND completed_at >= ?`, user.id, from))!;
     const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = 'captain' AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
     const gross = Math.round((Number(r.gross) + trip) * 100) / 100;
@@ -5985,6 +5999,31 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
 }
 route('POST', '/api/admin/cash/remittance', async ({ user, body, req }) => (await recordCash(user, body, 'remittance', req.headers['x-wind-client'])));
 route('POST', '/api/admin/cash/adjustment', async ({ user, body, req }) => (await recordCash(user, body, 'adjustment', req.headers['x-wind-client'])));
+
+// The customer paid after all, or the captain's "did not pay" was wrong: the commission the order was booked with comes back, once.
+// It raises what the captain owes, like a cash adjustment, so finance staff decide and name the reason.
+registerUnpaidFareRoutes(route, async ({ user, params, body }) => {
+  need(user, 'admin');
+  await needCashFinance(user);
+  const reason = text(body.reason, 500);
+  if (reason.length < 5) fail(400, 'invalid_input');
+  await cashSettlement(async () => {
+    await needCashFinance(user, true);
+    const o = (await one(`SELECT * FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
+    const unpaid = await one(`SELECT detail FROM security_events WHERE order_id = ? AND action = '${FARE_UNPAID}' ORDER BY id LIMIT 1`, o.id) ?? fail(409, 'order_changed');
+    if (await one(`SELECT 1 AS n FROM security_events WHERE order_id = ? AND action = '${FARE_PAID_LATER}'`, o.id)) fail(409, 'order_changed');
+    await lockCashDriver(Number(o.driver_id));
+    if (!(await settleableDriver(Number(o.driver_id)))) fail(404, 'not_found'); // a closed captain account keeps no balance to charge
+    const { commissionCents } = auditDetail(unpaid);
+    if (!Number.isSafeInteger(commissionCents) || commissionCents < 0) fail(409, 'order_changed');
+    await run('UPDATE orders SET commission = ?, updated_at = ? WHERE id = ?', commissionCents / 100, Date.now(), o.id);
+    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_PAID_LATER}', ?, ?)`,
+      user.id, o.id, JSON.stringify({ commissionCents, reason }), Date.now());
+    await postOrderJournals(o.id as number);
+    await queuePush([o.driver_id], 'cash', 0, '/driver/earnings');
+  });
+  return getOrder(Number(params[0]), user);
+});
 
 // Subscriptions: requested in-app, paid in cash, activated after the administrator confirms receipt.
 route('POST', '/api/subscriptions', async ({ user, req }) => {
