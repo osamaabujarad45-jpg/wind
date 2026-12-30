@@ -8,7 +8,7 @@ const model = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
 
 test('support takeover before a return is offered only where the server allows it', () => {
   assert.match(model, /canSupportTakeover\?: true;/, 'the order carries the server flag');
-  const card = screen.match(/\{isAdmin && \(order\.status === 'on_hold' \|\| order\.status !== 'returning' && order\.canSupportTakeover\) && <Card tone="warn">([\s\S]*?)\n    <\/Card>\}/);
+  const card = screen.match(/const goodsDecision = isAdmin && \(order\.status === 'on_hold' \|\| order\.status !== 'returning' && order\.canSupportTakeover\) && <Card tone="warn">([\s\S]*?)\n  <\/Card>;/);
   assert.ok(card, 'the held card also opens for an eligible order in transit or at a shop pickup');
   const body = card[1];
   assert.match(body, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/,
