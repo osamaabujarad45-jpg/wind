@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import { WEEK, weekdayName, weekRange } from './merchant-week';
 import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
+import { aloud, hhmm, isolate, latinDigits, listSep, ltr, minuteFromText, type Merchant } from './model';
 import { HOURS_PRESETS } from './merchant-catalogue';
 import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
+import { useTextScale } from './use-text-scale';
 import { CaptainDisclosure } from './captain-disclosure';
+import { wrapAbove } from './text-scale';
 import { space } from './theme';
 import { Button, Check, Choices, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
 
@@ -64,17 +67,17 @@ type DisclosureProps = { open?: boolean; onToggle?: () => void };
 
 export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle }: MerchantSettingsProps & DisclosureProps) {
   const { me } = useSession();
-  const { c } = useCopy();
+  const { c, language } = useCopy();
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const toggle = onToggle ?? (() => setInternalOpen(value => !value));
   const shopProfile = me?.accountProfile?.mode === 'shop';
   const [saved, setSaved] = useState(false);
-  const first = merchant.hours[0];
-  const uniform = !merchant.hours.length || (merchant.hours.length === 7 && new Set(merchant.hours.map(h => h.weekday)).size === 7
-    && merchant.hours.every(h => h.openMinute === first.openMinute && h.closeMinute === first.closeMinute));
-  const summary = !merchant.hours.length ? (shopProfile ? c.merchantBusyNone : c.merchantHours24) : !uniform ? c.merchantHoursVary
-    : first.openMinute === 0 && first.closeMinute === 1440 ? c.merchantHours24 : ltr(`${hhmm(first.openMinute)}\u2013${hhmm(first.closeMinute)}`);
+  const week = weekRange(merchant.hours);
+  const closed = week ? WEEK.filter(day => !week.days.includes(day)) : [];
+  const summary = !merchant.hours.length ? (shopProfile ? c.merchantBusyNone : c.merchantHours24) : !week ? c.merchantHoursVary
+    : [week.openMinute === 0 && week.closeMinute === 1440 ? c.merchantHours24 : ltr(`${hhmm(week.openMinute)}\u2013${hhmm(week.closeMinute)}`),
+      closed.length > 0 && `${c.shopClosed}: ${closed.map(day => weekdayName(day, language)).join(listSep(language))}`].filter(Boolean).join(' · ');
   return <PlateRow style={{ paddingHorizontal: space[4] }}>
     <CaptainDisclosure icon="time-outline" label={c.merchantHours} value={summary} expanded={open} onPress={toggle} />
     <View style={open ? undefined : { display: 'none' }}><HoursEditor key={JSON.stringify(merchant.hours)} merchant={merchant} saved={saved} onSaved={done => {
@@ -85,11 +88,13 @@ export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle
 }
 
 function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: boolean; onSaved: (done: boolean) => void }) {
-  const { c, err } = useCopy();
+  const { c, err, language } = useCopy();
   const { me } = useSession();
   const first = merchant.hours[0];
-  const uniform = !merchant.hours.length || (merchant.hours.length === 7 && new Set(merchant.hours.map(h => h.weekday)).size === 7
-    && merchant.hours.every(h => h.openMinute === first.openMinute && h.closeMinute === first.closeMinute));
+  const varied = merchant.hours.length > 0 && !weekRange(merchant.hours);
+  // A shop closed every Friday unticks it once, instead of ticking each Friday among its days off.
+  const [days, setDays] = useState<number[]>(first ? WEEK.filter(day => merchant.hours.some(h => h.weekday === day)) : [...WEEK]);
+  const dayWidth = useTextScale() > wrapAbove ? '100%' : 138;
   const [opens, setOpens] = useState(first ? hhmm(first.openMinute) : '');
   const [closes, setCloses] = useState(first ? hhmm(first.closeMinute) : '');
   const [busy, setBusy] = useState(false);
@@ -102,7 +107,7 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
   async function save() {
     setBusy(true); setError(''); onSaved(false);
     try {
-      await api('/merchant/settings', { hours: empty ? [] : [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: open, closeMinute: close })) });
+      await api('/merchant/settings', { hours: empty ? [] : days.map(weekday => ({ weekday, openMinute: open, closeMinute: close })) });
       onSaved(true);
       if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.saved));
     } catch (error) { setError(err(error)); }
@@ -127,8 +132,14 @@ function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: 
         <Field label={c.merchantCloses} value={closes} onChangeText={edit(v => setCloses(clockText(v)))} keyboardType="number-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
       </View>
     </Row>
+    {!empty && <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 0 }}>
+      {WEEK.map(day => <View key={day} style={{ flexGrow: 1, flexBasis: dayWidth }}>
+        <Check checked={days.includes(day)} label={weekdayName(day, language)} disabled={busy || days.length === 1 && days[0] === day}
+          onChange={on => { setDays(WEEK.filter(other => other === day ? on : days.includes(other))); if (saved) onSaved(false); }} />
+      </View>)}
+    </Row>}
     {!!opens && !!closes && close > 0 && close < open && <Txt variant="caption">{c.merchantClosesNextDay}</Txt>}
-    {!uniform && <Txt variant="caption" style={{ marginTop: 4 }}>{c.merchantHoursReplace}</Txt>}
+    {varied && <Txt variant="caption" style={{ marginTop: 4 }}>{c.merchantHoursReplace}</Txt>}
     <View style={{ marginTop: 8, alignItems: 'flex-start' }}>
       <Button title={c.merchantSaveHours} size="sm" variant="outline" loading={busy} disabled={!ok} reason={ok ? undefined : c.merchantHoursBad} onPress={save} />
     </View>

@@ -16,6 +16,7 @@ import {
 } from '../src/merchant-catalogue.ts';
 import { minuteFromText } from '../src/model.ts';
 import { copy } from '../src/copy.ts';
+import { weekdayName, weekRange } from '../src/merchant-week.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -122,6 +123,7 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.equal(copy.ar.merchantHours24, '24 ساعة');
   assert.equal(copy.en.merchantHours24, '24 hours');
   assert.match(settings, /export function MerchantPrep/);
+  assert.match(settings, /hours: empty \? \[\] : days\.map\(weekday => /, 'only the days the shop opens are sent');
   assert.match(settings, /min=\{1\} max=\{180\} step=\{5\}/, 'prep stepper preserves full server range 1..180');
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
@@ -150,4 +152,15 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(shopStore, /filterState\.forId === id \? filterState\.section : ''/, 'store section filter resets when route id changes');
   assert.match(shopStore, /filterCatalogueItems\(data\?\.items \?\? \[\], query, 'all', activeSection\)/);
   assert.match(shopStore, /label=\{c\.merchantSection\}/);
+});
+
+test('a weekly closed day keeps one range for the days the shop opens', () => {
+  // Hours were one range for all seven days: a shop closed on Fridays had to tick each Friday, and saving opened a day it had closed.
+  const range = weekday => ({ weekday, openMinute: 480, closeMinute: 1320 });
+  assert.deepEqual(weekRange([0, 1, 2, 3, 4, 5, 6].map(range))?.days, [6, 0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(weekRange([0, 1, 2, 3, 4, 6].map(range)), { openMinute: 480, closeMinute: 1320, days: [6, 0, 1, 2, 3, 4] }, 'closed on Friday is still one range');
+  assert.equal(weekRange([range(0), { ...range(1), closeMinute: 900 }]), null, 'a day with its own times');
+  assert.equal(weekRange([range(0), { ...range(0), openMinute: 960 }]), null, 'two shifts in a day');
+  assert.equal(weekRange([]), null);
+  assert.deepEqual([weekdayName(5, 'en'), weekdayName(5, 'ar'), weekdayName(0, 'en')], ['Friday', 'الجمعة', 'Sunday']);
 });
