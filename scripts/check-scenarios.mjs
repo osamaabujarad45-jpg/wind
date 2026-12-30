@@ -566,8 +566,10 @@ async function fullScenario() {
       await adminPage.mouse.wheel(0, 600);
       return false;
     }, Boolean, 'Cash list never reached the last captain');
-    await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).scrollIntoViewIfNeeded();
+    const captain = button(adminPage, /^QA Cash Driver 18 · /);
+    await captain.scrollIntoViewIfNeeded();
     assert.ok((await firstDriver.boundingBox()).y < 0, 'Cash list must be scrolled down');
+    await captain.click();
     await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).click();
@@ -768,6 +770,7 @@ async function fullScenario() {
   const beforeCash = await call('/driver/cash', { token: driverToken });
   assert.ok(beforeCash.owedCents > 0);
   await adminPage.goto(base + '/admin/cash');
+  await button(adminPage, /^QA Driver · /).click();
   await button(adminPage, `${c.cashRecord}: QA Driver`).click();
   await field(adminPage, c.cashAmount).fill(String(beforeCash.owedCents / 100));
   await field(adminPage, c.problemNote).fill('QA cash handover at office.');

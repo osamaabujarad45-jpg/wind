@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16146,
+    "copyWords": 16119,
     "pushWords": 584,
     "workerWords": 364
   },
@@ -181,8 +181,8 @@
       "reasons": 1
     },
     "src/app/merchant/order/[id].tsx": {
-      "explanations": 8,
-      "words": 145,
+      "explanations": 7,
+      "words": 118,
       "reasons": 2
     },
     "src/app/merchant/shop.tsx": {

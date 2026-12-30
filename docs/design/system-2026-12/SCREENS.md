@@ -207,7 +207,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
-- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path.
+- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path. The request wrapper uses the parent spacing when the short item list leads the Accept decision. Preparing rows say "Out of stock?" for count items and keep the weight editor for weighed items. The packing caption is omitted.
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
 - "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1). "Choices" in the form holds up to the server's limit of groups (size, extras): name, one or several, required, and per choice a name, an extra price and in stock (21 Dec 2026).
@@ -236,7 +236,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Tabs Captains · Shops · Places · Plans. Places: Waiting / Approved / Hidden (finding H1: approved places can be hidden), detail with fields, duplicate warning, map with the suggestion and nearby places, reject reason, Approve / Edit then approve / Reject.
 
 ### A-Cash · Cash — `src/app/admin/cash.tsx`
-- KPIs (due, overdue, received today); table of captains holding cash with masked phones (finding §6.2), cap meter, last handover; side panel "Record a handover" (finance only, receipt number, irreversible note). Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved, Wind income, proportional line-colour bars and a formula-safe CSV export. Staff without finance duty receive no block.
+- KPIs (due, overdue, received today); collapsed captain rows with phone, balance, status and chevron. Expanding a row reveals the last handover, Record cash handover, Pay driver, Record adjustment, the form and correction history while preserving any draft. Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved and Wind income. Bars and the Total block appear with two or more lines. Download CSV follows the lines at the bottom. Staff without finance duty receive no block.
 
 ### A-Phone · Wind Control on the phone
 - Five tabs (Dashboard, Orders, Approvals, Support, More). Dashboard = Needs you rows, Orders now, Today.

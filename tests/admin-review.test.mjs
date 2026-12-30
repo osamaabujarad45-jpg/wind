@@ -457,12 +457,49 @@ const cashData = { '/admin/cash': [
   { driverId: 8, name: 'Other', phone: '0599000103', owedCents: 300, pendingCents: 0, lastRemittanceAt: null }], '/admin/cash/pending': [] };
 const cashAdmin = { user: { id: 1, role: 'admin' } };
 const button = (tree, title) => nodes(tree, 'Button').filter(props => props.title === title);
+const openCaptain = (view, name = 'Driver') => {
+  const row = nodes(view.render(), 'Press').find(props => props.accessibilityLabel?.startsWith(`${name} ·`));
+  assert.ok(row, `captain row ${name}`);
+  row.onPress();
+};
+
+for (const language of ['ar', 'en']) {
+  const c = copy[language];
+  {
+    const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true });
+    assert.equal(button(view.render(), c.cashRecord).length, 0, `${language}: collapsed rows hide cashRecord`);
+    assert.equal(button(view.render(), c.cashAdjust).length, 0, `${language}: collapsed rows hide cashAdjust`);
+  }
+  {
+    const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true });
+    view.render(); await flush();
+    openCaptain(view);
+    await tap(view, c.cashRecord);
+    field(view.render(), c.cashAmount).onChangeText('0.5');
+    openCaptain(view, 'Other');
+    assert.equal(field(view.render(), c.cashAmount).value, '0.5', `${language}: Driver draft survives opening Other`);
+  }
+  {
+    const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true });
+    view.render(); await flush();
+    openCaptain(view);
+    await tap(view, c.cashRecord);
+    await tap(view, c.cashRecord);
+    view.dialogs.at(-1).yes(); await flush();
+    assert.ok(shows(view.render(), 'REF-1'), `${language}: cash notice exists before expanding`);
+    openCaptain(view);
+    openCaptain(view);
+    assert.ok(shows(view.render(), 'REF-1'), `${language}: expanding keeps the existing notice`);
+  }
+}
+console.log('Admin cash captain rows collapse actions, preserve drafts and notices');
 // A-01 (A53, bcc0c97): a remittance whose reply was lost cannot be re-recorded through the amount check (its own pending
 // copy fills the room), so the form offers the same receipt again: same request id, which the server replays, never twice.
 for (const language of ['ar', 'en']) {
   const c = copy[language];
   const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true });
   await flush(); // the mount lookup finds nothing saved
+  openCaptain(view);
   await tap(view, c.cashRecord); // opens the form
   view.loseNextCall();
   await tap(view, c.cashRecord); // the form's record button asks for review
@@ -491,6 +528,7 @@ for (const language of ['ar', 'en']) {
   const before = screen('cash', language, { data: cashData, me: cashAdmin, effects: true, store });
   before.render(); // mounting runs the recovery lookup
   await flush();
+  openCaptain(before);
   await tap(before, c.cashRecord);
   before.loseNextCall();
   await tap(before, c.cashRecord);
@@ -505,8 +543,14 @@ for (const language of ['ar', 'en']) {
   assert.ok(shows(tree, c.cashUncertain), `${language}: the restored entry says it may be recorded`);
   assert.equal(field(tree, c.cashAmount).disabled, true, `${language}: the restored amount is locked`);
   assert.equal(button(tree, c.cancel).length, 0, `${language}: an unconfirmed entry cannot be dismissed`);
-  const adjustments = button(tree, c.cashAdjust);
-  assert.ok(adjustments.length === cashData['/admin/cash'].length && adjustments.every(props => props.disabled), `${language}: no new entry while one is unconfirmed`);
+  openCaptain(unknown, 'Driver');
+  tree = unknown.render();
+  let adjustments = button(tree, c.cashAdjust);
+  assert.ok(adjustments.length === 1 && adjustments.every(props => props.disabled), `${language}: Driver cannot adjust while one is unconfirmed`);
+  openCaptain(unknown, 'Other');
+  tree = unknown.render();
+  adjustments = button(tree, c.cashAdjust);
+  assert.ok(adjustments.length === 1 && adjustments.every(props => props.disabled), `${language}: Other cannot adjust while one is unconfirmed`);
   assert.ok(unknown.calls.every(call => call.path !== '/admin/cash/remittance'), `${language}: the lookup never records`);
   assert.equal(store.size, 1);
 
@@ -536,6 +580,7 @@ for (const language of ['ar', 'en']) for (const status of ['pending', 'confirmed
   const store = new Map();
   const before = screen('cash', language, { data: cashData, me: cashAdmin, effects: true, store });
   before.render(); await flush();
+  openCaptain(before);
   await tap(before, c.cashRecord);
   before.loseNextCall();
   await tap(before, c.cashRecord);
@@ -563,6 +608,7 @@ for (const language of ['ar', 'en']) {
   const options = { data: cashData, me: cashAdmin, effects: true, store, receipt: id => receipts[id] ?? null };
   let view = screen('cash', language, options);
   view.render(); await flush();
+  openCaptain(view);
   await tap(view, c.cashRecord);
   view.loseNextCall();
   await tap(view, c.cashRecord);
@@ -593,6 +639,7 @@ for (const language of ['ar', 'en']) {
   let found = null;
   const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true, store, receipt: () => found });
   view.render(); await flush();
+  openCaptain(view);
   await tap(view, c.cashRecord);
   view.loseNextCall();
   await tap(view, c.cashRecord);
@@ -618,6 +665,7 @@ for (const language of ['ar', 'en']) {
   const store = new Map();
   const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true, store });
   view.render(); await flush();
+  openCaptain(view);
   await tap(view, c.cashRecord);
   view.forbidNextWrite();
   await tap(view, c.cashRecord);
@@ -634,6 +682,7 @@ for (const language of ['ar', 'en']) {
   const store = new Map();
   const view = screen('cash', language, { data: cashData, me: cashAdmin, effects: true, store, receipt: () => { throw new Error('network'); } });
   view.render(); await flush();
+  openCaptain(view);
   await tap(view, c.cashRecord);
   view.forbidNextWrite();
   await tap(view, c.cashRecord);
@@ -654,6 +703,7 @@ for (const language of ['ar', 'en']) for (const restored of [false, true]) {
   const options = { data: cashData, me: cashAdmin, effects: true, store, receipt: id => receipts[id] ?? null };
   let view = screen('cash', language, options);
   view.render(); await flush();
+  openCaptain(view);
   await tap(view, c.cashRecord);
   view.loseNextCall();
   await tap(view, c.cashRecord);
@@ -700,6 +750,7 @@ for (const language of ['ar', 'en']) {
   // Haiku r21 N21-5: the line leads with the screen's direction mark.
   assert.ok(shows(tree, `${language === 'ar' ? '\u200f' : '\u200e'}${model.isolate('Driver')}`), `${language}: the line leads with the screen's direction`);
   // Haiku r21 N21-1: a new action keeps every captain's drained instruction.
+  openCaptain(view);
   await tap(view, copy[language].cashRecord); // a row's form opens
   await tap(view, copy[language].cashRecord); // the form's record button asks for review
   view.dialogs.at(-1).yes(); await flush(); // a new entry is submitted and recorded
@@ -779,6 +830,8 @@ for (const language of ['ar', 'en']) {
   const view = screen('cash', language, { data, me: cashAdmin, effects: true, store, receipt: () => held });
   view.render(); await flush();
   let tree = view.render();
+  openCaptain(view);
+  tree = view.render();
   const controls = nodes(tree, 'Button').map(props => props.title);
   assert.ok(controls.includes(c.cashRecord) && controls.indexOf(c.cashMarkConfirmed) < controls.indexOf(c.cashRecord),
     `${language}: the handover decision leads the balance list`);
