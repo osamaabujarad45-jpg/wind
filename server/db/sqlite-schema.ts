@@ -550,6 +550,8 @@ if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
 if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'commission_bps'))
   db.exec('ALTER TABLE shop_orders ADD COLUMN commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000)');
+if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'min_order_agorot'))
+  db.exec('ALTER TABLE shop_orders ADD COLUMN min_order_agorot INTEGER CHECK (min_order_agorot >= 0)');
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
 // order SQLite's ALTER TABLE page gives for a referenced table), with foreign keys off for those statements only. Ids are kept.

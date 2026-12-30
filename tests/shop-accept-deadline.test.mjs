@@ -270,15 +270,15 @@ test('after a failed step the shop reads the order again, and an order that has 
   assert.equal(errors(), 0);
 });
 
-test('the customer hears that an answer ends the order before giving it, also when only one item is in question', () => {
+test('the customer hears that declining ends the order before doing it, also when only one item is in question', () => {
   const ask = (goodsAfterAgorot, fromAgorot) => ({ id: 1, status: 'requested', shop: { state: 'awaiting_approval', role: 'customer', merchantName: 'Shop', lines: [line(1, 2500), line(2, 1000)], goodsAgorot: 3500,
     deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, goodsCapAgorot: 4000, change: { id: 5, lineId: 1, kind: 'substitution', nameAr: 'ب', nameEn: 'B', fromNameAr: 'أ', fromNameEn: 'A', fromAgorot, toAgorot: 500, goodsAfterAgorot, minimumAgorot: 3000, expiresAt: 100_000, extended: true } } });
   const warned = h => elements(h.panel()).some(n => n.props?.children === c.shopConsentCancels);
   const decline = h => elements(h.panel()).find(n => n.props?.title === c.shopDecline).props.onPress();
   const cheap = harness([], ask(1500, 2500));
-  assert.equal(warned(cheap), true, 'approving it cancels');
+  assert.equal(warned(cheap), false, 'approving it keeps the order (DLV-06)');
   decline(cheap);
-  assert.deepEqual(cheap.asked, [c.shopConsentCancels], 'so does declining it, and that is asked once more');
+  assert.deepEqual(cheap.asked, [c.shopConsentCancels], 'declining it ends the order, and that is asked once more');
   const fine = harness([], ask(3200, 300));
   assert.equal(warned(fine), false);
   decline(fine);

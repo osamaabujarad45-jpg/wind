@@ -136,7 +136,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   /** The change the shop is about to save takes the goods below its minimum, which ends the order (DLV-06): said before, not after. */
   const ends = (line: ShopLine, toAgorot: number) => {
     const goods = s.goodsAgorot - (line.finalAgorot ?? line.estimateAgorot) + toAgorot;
-    return goods === 0 || goods < (shop?.minOrderAgorot ?? 0);
+    return goods === 0 || goods < (s.minimumAgorot ?? shop?.minOrderAgorot ?? 0);
   };
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
