@@ -1,4 +1,4 @@
-// A quiet filter over a list: words that take a cobalt tint when chosen, so the list under it stays the loudest thing on the
+// A quiet filter over a list: words that take an action colour when chosen, so the list under it stays the loudest thing on the
 // screen. Same contract as FilterChips (radio group, one choice), without the boxes.
 import { useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutRectangle } from 'react-native';

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8NMdlYZkL4mkJS8Bw9ZmVcTp9PQ+Vnzmo6YUodzf9Eo='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rNneTtPpGqGjR4HqtE5cUyHPEOf6kwTDIRrz+qVobxk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
@@ -511,6 +511,7 @@ function restyle() {
   for (const layer of map.getStyle().layers) {
     const { id, type } = layer;
     if (OWN_LAYERS.has(id)) continue;
+    if (!labelsDone && type === 'symbol' && id.startsWith('poi')) { try { map.setLayoutProperty(id, 'icon-image', null); } catch {} }
     if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
       map.setLayoutProperty(id, 'text-field', labelField(config.language));
     if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
@@ -525,7 +526,7 @@ function restyle() {
       paint(id, 'line-color', casing ? main ? M.majorCasing : M.casing : main ? M.major : small ? M.minor : M.road);
     } else if (type === 'line' && /waterway/.test(id)) paint(id, 'line-color', M.water);
     else if (type === 'line' && id.startsWith('boundary')) { paint(id, 'line-color', M.majorCasing); paint(id, 'line-width', 1); }
-    else if (type === 'symbol' && id.startsWith('poi')) { ink(id, M.label); paint(id, 'icon-opacity', night ? 0.55 : 0.75); }
+    else if (type === 'symbol' && id.startsWith('poi')) ink(id, M.label);
     else if (type === 'symbol' && id.startsWith('highway-name')) ink(id, M.label);
     else if (type === 'symbol' && /^label_(city|town)/.test(id)) ink(id, M.city, 1.6);
     else if (type === 'symbol' && id.startsWith('label')) ink(id, M.label, 1.4);

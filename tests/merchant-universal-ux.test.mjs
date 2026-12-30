@@ -120,7 +120,12 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
-  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} \/>/);
+  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
+  assert.match(settings, /<Choices columns=\{2\}/);
+  assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);
+  for (const key of ['hours', 'days', 'prep', 'photo']) assert.match(merchantShop, new RegExp(`${key}: false`), `${key} is closed at rest`);
+  assert.match(merchantShop, /<View style=\{open\.photo \? undefined : \{ display: 'none' \}\}><PhotoField/, 'shop photo field stays mounted while collapsed');
+  assert.doesNotMatch(merchantShop, /\{open\.photo && <PhotoField/, 'shop photo field is not conditionally mounted');
 
   const merchantIndex = read('src/app/merchant/index.tsx');
   assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);

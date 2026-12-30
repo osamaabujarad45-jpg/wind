@@ -110,8 +110,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - `ShopCover` across the top (its `Awning` is the shop's state), name `h1`, open state with today's hours, then prep time, delivery and minimum with their icons. Search appears from 12 items. A shop with more than one section keeps its section chips pinned while the list scrolls. Items as rows led by their `ItemPicture` (name, price, "From ₪ 6" when choices add to it) with an add button or a `Stepper` when in the cart; sold out dimmed. An item with choices opens `ShopItemSheet` and its row shows how many are in the cart. Footer "View cart · 3 items ₪ 17".
 
 ### P-Cart · Cart and checkout — `src/app/shop/cart.tsx`
-- Items with quantities, Add more, delivery address row (pin set · landmark; when the pin is missing the primary becomes "Set the delivery pin" — DIRECTION 28 Nov), "If an item runs out" Ask me / Remove it, breakdown (Items, Delivery, Service, total "Cash at delivery"), footer `Note` (cash, change, "The shop has 5 min to accept; no charge if it doesn't") + "Place order ₪ 25".
-- A second shop's item asks before replacing the basket (existing).
+- Header names the shop once. Items are rows with quantity, price and the per-item out-of-stock choice. Weighed carts open `If it weighs more` to choose the limit, with the goods maximum shown only when positive.
+- Deliver to is one plate with the last-address action, landmark field and a closed Contact number disclosure. The contact field stays open while it is being edited.
+- The receipt shows goods, delivery, service, cash at the door and the exact-cash rule once. The footer keeps the pinned recovery and Place order actions.
 
 ### P-Consent · The shop asks about a change — `src/shop-ui.tsx`
 - Modal sheet over the order with a scrim. A batched question lists each missing item → replacement with its price difference and an explicit keep or leave-out choice, then one send action shows the resulting goods and cash totals. A result below minimum says the order is cancelled at no charge before sending. A single change keeps the quick card and server-clock timer (finding §7.1).
@@ -188,8 +189,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ### C-Trips · Trips
 - "Now · in this order": the run sheet as numbered rows (current step filled), then today's history rows with pay.
 
-### C-Earnings · Earnings
-- Today / This week; take-home 40/60; trips and online time; Cash you hold; Due to Wind; cash limit meter with the rule sentence; Trips and payouts row; footer secondary "Pay Wind ₪ 37.40".
+### C-Earnings · Earnings — `src/app/driver/earnings.tsx`
+- A SignPanel contains Today, 7 days and All time tabs, the take-home figure and one caption with the trip count and Wind's cut.
+- Cash settlement has the hand-in amount and pending handovers. The cash-limit warning moves into this card near the limit. Details opens period earnings, cash lines, the low-limit meter and the tips note in that order. Pending handover radio rows and the docked confirm/dispute footer remain available.
 
 ### C-Apply · Become a captain (S6) — `src/app/captain-apply.tsx`
 - **Now (owner, 22 Dec 2026):** no papers. Steps You · Car · Review; the car step's primary is "Send for review" and shows a send error above it.
@@ -205,14 +207,16 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** "New orders awaiting acceptance: 3" banner → the tab count and the Orders tab badge · "Open orders 5" card → tab counts · the pause explanation → the Pause confirm sheet · Items and prices row → Catalogue tab · Opening hours form → Shop tab › Opening hours · Balance owed card → Shop tab › Money.
 
 ### S-NewOrder · A new order — `src/app/merchant/order/[id].tsx`
-- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path.
+- Code, amber "Accept within 0:58" badge, time and distance, items, note, goods total with the settlement sentence, "Ready in" chips (10/15/20/30). For multiple ask-first lines, collect replacement choices into one reviewable question with exact price differences and remove controls before sending. A single ask-first line stays one-tap; weights, removals and no-question substitutions keep their immediate path. The request wrapper uses the parent spacing when the short item list leads the Accept decision. Preparing rows say "Out of stock?" for count items and keep the weight editor for weighed items. The packing caption is omitted.
 
 ### S-Catalogue · Catalogue — `src/app/merchant/catalogue.tsx`
 - "Add item", search, category tabs, item rows with price and an availability toggle (a real switch with its name). Editing an item opens its form (keyed, finding F-H1). "Choices" in the form holds up to the server's limit of groups (size, extras): name, one or several, required, and per choice a name, an extra price and in stock (21 Dec 2026).
 - **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
-- Taking new orders toggle, Opening hours, Days off (the next 14 days as checkboxes; the weekly hours stay as they are, and customers read "Closed today"), Licence (expiry), Pickup point and phone; Money: Owed to you, Next payout, Statement; More: "Send a parcel from the shop" (switches to Personal with this pickup, FLOWS §4.2).
+- The shop name appears once with its status in the header. One plate holds closed disclosures for Opening hours, Days off, Minutes to prepare and Shop photo, each showing its saved value.
+- Opening hours opens a two-column preset choice, Opens and Closes fields, a next-day warning when needed and Save hours. Days off keeps the next 14 checkboxes. Minutes to prepare keeps its stepper and save action. Shop photo keeps add, change and remove.
+- A second plate shows Balance owed and Statement when entries exist. The pinned footer contains only Pause new orders, with its hint shown in the non-pinned layout.
 
 ### S-Open · Open a shop (S7)
 - `JourneyRail` + step; names, kind chips, pickup point (full-screen pin), phone; primary names what is missing; caption on what comes next.
@@ -232,7 +236,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Tabs Captains · Shops · Places · Plans. Places: Waiting / Approved / Hidden (finding H1: approved places can be hidden), detail with fields, duplicate warning, map with the suggestion and nearby places, reject reason, Approve / Edit then approve / Reject.
 
 ### A-Cash · Cash — `src/app/admin/cash.tsx`
-- KPIs (due, overdue, received today); table of captains holding cash with masked phones (finding §6.2), cap meter, last handover; side panel "Record a handover" (finance only, receipt number, irreversible note). Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved, Wind income, proportional line-colour bars and a formula-safe CSV export. Staff without finance duty receive no block.
+- KPIs (due, overdue, received today); collapsed captain rows with phone, balance, status and chevron. Expanding a row reveals the last handover, Record cash handover, Pay driver, Record adjustment, the form and correction history while preserving any draft. Finance staff also see a compact money-by-line block with 7/30/90-day chips, finished orders, value moved and Wind income. Bars and the Total block appear with two or more lines. Download CSV follows the lines at the bottom. Staff without finance duty receive no block.
 
 ### A-Phone · Wind Control on the phone
 - Five tabs (Dashboard, Orders, Approvals, Support, More). Dashboard = Needs you rows, Orders now, Today.

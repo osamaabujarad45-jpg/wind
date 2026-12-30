@@ -30,7 +30,25 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 6. **Stay within the approval.** Credentials/account access, new spending commitments or resources, a new production target, destructive data operations, a database-platform cutover and unrequested provider/feature activation still need the missing owner input or explicit authorization. Existing safety, compatibility, regional and feature gates remain binding. Continue independent work while a genuine input is missing; report the exact blocker instead of asking the owner to fix code, tests or tooling.
 7. **Report the result.** Record reviewer verdicts and scope, commit SHA/branch, checks and device/build identity, PR link when applicable, actual deployed revision or the reason deployment was not applicable/blocked, and the next concrete task from current project knowledge.
 
+## Active 4-role workflow — owner instruction, 29 December 2026
+
+This is the active team roster and operating workflow. It supersedes the 23 December and 13 December route tables below while preserving their working discipline (availability-aware `orchestrator_capabilities`, task-matched effort, pre-packed briefs, deadlines, and checking every finding in code).
+
+| Role | `delegate_task` target | Owns |
+| --- | --- | --- |
+| **Overall Lead** | **Gemini 4 Neon** (Antigravity Pro, e.g. `antigravity_2`/`antigravity_4`, `gemini-4-neon`, `thought_level: "xhigh"`) | Orchestration, pre-packed briefs, single-writer control, serial SSH Docker sandbox jobs (`pwsh -File test.ps1`), exact-tree provenance (temp `GIT_INDEX_FILE` + `git add -A` + `git write-tree`), verifying every finding in code, commits/pushes/PRs, and owner deliverables. |
+| **Primary Design Leader** | **Claude Opus 5.6** (`claudeAgent`, `claude-opus-5-6`, `effort: "medium"` for specs/full reviews, `"low"` for narrow rechecks; backup instance `D`) | Wind 6 Monochrome design system, pre-code 1-page visual/copy/capture specs, post-code PNG + diff design sign-off, and owner critique triage. |
+| **Implementation Engineer** | **GPT 6.3 Astra** (`codex_hub`, `gpt-6.3-astra`, `serviceTier: "priority"`, task-matched `reasoningEffort`: `"low"` \| `"medium"` \| `"high"` \| `"xhigh"`) | Executing code/UI/server/test slices guided by a frozen Lead + Opus spec (single writer per file). **NEVER** personal `codex` (`~/.codex`) and **NEVER** `opencode` `azure-astra`. |
+| **Independent Reviewers** | Cross-family non-writer routes: **Antigravity Pro seats only** (`antigravity_3`/`antigravity_4` — **NEVER** `antigravity_5` or `antigravity_6` Free), **Kimi K3.1 Pro** (`opencode`, `nvidia-kimi/kimi-k3.1-pro`, `variant: "high"` or `"max"`), **Ember 1.1** (`opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"`) | Independent read-only code, logic, auth/money/persistence, and evidence verification. |
+
+- **Strict non-writer independence:** No route may review its own diff. Opus design sign-off is not an independent code approval; pair it with a separate non-writer code reviewer. If the Overall Lead (Gemini Neon) edits a file directly, no Gemini/Antigravity model may review that change (use GPT 6.3 Astra, plus Opus 5.6 or Ember 1.1 where two reviews or design sign-off apply). Authentication, money, persistence, and deployment changes still require two independent non-writer approvals from two different routes.
+- **Immutable review packets, never steering:** Supply base SHA, candidate tree SHA, exact changed paths, UTF-8 patch + SHA-256, spec/requirements, affected callers, gate logs, known evidence limits, and numbered risk questions. Reviewers work strictly read-only, never see each other's verdicts beforehand, cite `file:line` or PNG evidence and the riskiest path tested, and return an explicit `APPROVED` or `CHANGES_REQUIRED`.
+- **Pre-Code & Post-Code Handshakes:** Before Astra codes a UI/feature slice, Opus signs a 1-page spec (files, state hierarchy, tokens/kit, exact AR/EN copy + all viewers, pinned tests, exact capture matrix), Astra replies once with any code/test conflicts, and Opus freezes the spec. Post-code review is capped at **1 full review + 1 delta recheck**; if a 3rd round would be needed, stop and fix the spec.
+- **No restricted child modes:** Children run with full access; never use SubQ, personal `codex`, `opencode` `azure-astra`, or Free Antigravity seats (`antigravity_5`/`antigravity_6`).
+
 ## Subagent routes — owner instruction, 23 December 2026
+
+> **Superseded for lead and routes by the 29 December 4-role workflow above.**
 
 This is the current roster. It replaces the routes, models and failover order in the two sections below; their working discipline (task-matched effort, packed briefs, deadlines, checking each finding in code) still applies. The lead is Claude Opus 5.6.
 
@@ -186,7 +204,7 @@ Docs: https://docs.expo.dev/eas/index.md
 
 > Failover moves only between the routes in "Subagent routes — owner instruction, 23 December 2026".
 
-- Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Subagent models and effort" before dispatch; a one-shot deadline timer is not a poll loop.
+- Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Active 4-role workflow — owner instruction, 29 December 2026" before dispatch; a one-shot deadline timer is not a poll loop.
 - On a stall, an error, a rate limit or a missed deadline, preserve the task ID, exact error and useful checkpoint, then cancel and move the brief to the next model on the list at once. Skip a model or pool whose quota is exhausted until its reported reset window (`resets_at` / `Retry-After`) — never let a worker sleep silently inside a long `Retry-After` loop; fail fast and advance down the ladder. A wait returning early does not by itself prove the child is stuck.
 - The owner authorizes automatic provider/model failover for this repo. Follow the list in "Subagent models and effort" above; skip a model whose pool is exhausted or in cooldown. Discover exact IDs. Use the effort that section names for the task. Record and report the old/new model, provider, effort and reason. Task-specific owner restrictions still win.
 - Cancel a still-running task before replacing it; preserve its files and pass a concise checkpoint plus remaining acceptance checks to the replacement. Reviews and rechecks use a new delegated task. Keep one writer per file.

@@ -23,6 +23,14 @@ One place that tells any agent (Claude, Codex/GPT, Gemini/Neon, Copilot, Kimi) o
 6. **Nothing floats alone.** Buttons over a map live in one joined strip (`ControlStrip`, `MapControls`) placed from the sheet's real top edge; a screen adds a button to the strip, never beside it.
 7. **Feels good.** Crisp plates, one calm motion language, skeletons instead of spinners, immediate press feedback, no animation just to be seen.
 
+### App-wide anti-clutter rules
+
+1. One main thing per screen means one figure or one task, with one filled button.
+2. Settings show their value and open on tap. No editor is open at rest.
+3. No paragraph at rest. Allow one short sentence only for money, safety or something that cannot be undone.
+4. Never show the same fact twice, and never put examples in a label.
+5. Nothing is clipped. A short fixed set of choices wraps, and only long lists scroll sideways.
+
 ## 3. Colour
 
 Source: `src/theme.ts` (`colors` v2 roles, `palettes` v1 keys screens use, `lines`, `stateLook`). Day and Night; Night is automatic for captains after sunset (`resolveTheme`).

@@ -79,7 +79,7 @@ export const food = {
   },
   water: () => {
     const body = 'M96 62H160C160 82 188 88 188 116V214Q188 238 164 238H92Q68 238 68 214V116C68 88 96 82 96 62Z';
-    return vol(rect(94, 18, 68, 36, 8), C.cobalt, C.cobaltD, 18, 0) + duo(body, '#8FB4F7', C.blue, 'M148 50H200V250H148Z', '') + clip(body, fill(rect(60, 128, 140, 58), C.white) + fill(rect(148, 128, 60, 58), C.paleM) + fill('M112 136Q130 158 130 166A18 18 0 0 1 94 166Q94 158 112 136Z', C.cobalt));
+    return vol(rect(94, 18, 68, 36, 8), C.cobalt, C.cobaltD, 18, 0) + duo(body, C.paleM, C.steelD, 'M148 50H200V250H148Z', '') + clip(body, fill(rect(60, 128, 140, 58), C.white) + fill(rect(148, 128, 60, 58), C.paleM) + fill('M112 136Q130 158 130 166A18 18 0 0 1 94 166Q94 158 112 136Z', C.cobalt));
   },
   milk: () => { // a gable carton: front and side
     const front = 'M50 96L70 52H150L162 96V230Q162 238 154 238H58Q50 238 50 230Z';
@@ -153,7 +153,7 @@ export const food = {
   coffee: () => { // Arabic coffee in a small cup, the band painted like Hebron glaze
     const cup = 'M46 72H194C194 138 176 184 150 188H90C64 184 46 138 46 72Z';
     return vol(oval(120, 200, 104, 34), C.pale, C.paleD, 4, 12) + fill(oval(120, 192, 58, 14), C.paleD)
-      + '<path fill="none" stroke="#A9BDF0" stroke-width="17" d="M184 92C222 80 240 104 224 128C212 146 190 150 172 150"/>'
+      + `<path fill="none" stroke="${C.paleD}" stroke-width="17" d="M184 92C222 80 240 104 224 128C212 146 190 150 172 150"/>`
       + duo(cup, C.pale, C.paleD, 'M150 60H200V200H136Q150 140 150 60Z') + clip(cup, fill(rect(40, 104, 170, 40), C.cobalt) + fill('M150 104H200V144H146Z', C.cobaltD) + [56, 92, 128, 164].map(x => fill(poly([[x, 124], [x + 14, 111], [x + 28, 124], [x + 14, 137]]), C.yellow)).join(''))
       + fill(oval(120, 72, 74, 24), C.pale) + fill(oval(120, 74, 62, 17), C.choc) + clip(oval(120, 74, 62, 17), fill(oval(104, 80, 62, 17), '#7A4B30'));
   },

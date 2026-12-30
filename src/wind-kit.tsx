@@ -158,7 +158,7 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   </Press>;
 }
 
-/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px cobalt edge on a cobalt tint. */
+/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px action-colour edge on its tint. */
 export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {

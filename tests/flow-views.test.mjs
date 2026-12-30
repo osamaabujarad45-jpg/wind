@@ -26,6 +26,10 @@ assert.deepEqual(cancelReasonsFor({ driverId: 7 }), ['plans', 'far', 'other', 'm
 assert.match(flowSource, /const reasons = cancelReasonsFor\(order\);/);
 assert.match(flowSource, /\{reasons\.map\(key => \{\s+const label = c\[`cancelReason_\$\{key\}`\];/);
 
+const modelSource = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
+const tripCountKey = new Function('n', modelSource.match(/export function tripCountKey\(n: number\):[^\{]+\{([\s\S]*?)\n\}/)[1]);
+for (const [n, expected] of [[0, 'zero'], [1, 'one'], [2, 'two'], [3, 'few'], [10, 'few'], [11, 'many'], [100, 'many'], [103, 'few'], [111, 'many']]) assert.equal(tripCountKey(n), expected);
+
 // 2. Copy parity across Arabic and English for all Group 6 keys
 const group6Keys = [
   'problemButton', 'problemTitle', 'problemCantFind', 'problemCantFindSub',
@@ -41,7 +45,7 @@ const group6Keys = [
   'cancelPolicyNote', 'keepMyRide', 'keepMyOrder', 'cancelRideFree', 'cancelOrderFree',
   'chatPrivacyNote', 'chatNew', 'chatMessagesOnlySub', 'chatMessagesOnlyShort', 'chatQuickReplies', 'qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner',
   'callThroughWind', 'callPrivacyNote', 'callNow', 'callNoAnswerMsg',
-  'earningsAfterCut', 'earningsTripsAgreed', 'earningsHandInOffice', 'earningsTipsNote',
+  'earningsAfterCut', 'earningsTrips_zero', 'earningsTrips_one', 'earningsTrips_two', 'earningsTrips_few', 'earningsTrips_many', 'earningsHandInOffice', 'earningsTipsNote',
 ];
 for (const key of group6Keys) {
   assert.ok(copy.ar[key] && copy.ar[key].trim().length > 0, `ar.${key} present`);

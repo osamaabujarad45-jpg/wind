@@ -12,7 +12,7 @@ export const BRAND = { paper: '#F5F6F8', tile: '#111318' /* obsidian */, tileDee
 export const MARK = {
   stroke: 10.5, // the gust
   head: { cx: 63.6, cy: 43.4, r: 18 }, // the yellow ring, filled
-  hole: 6.5, // radius of the cobalt hole at the head's centre
+  hole: 6.5, // radius of the obsidian hole at the head's centre
   turn: { cx: 47.6, cy: 43.4, r: 26 }, // a quarter of this circle, from 6 o'clock up to 3 o'clock, which is inside the head
   streakX: 23.6, // the gust runs left from the bottom of the turn to here (round end)
   radius: 0.29, // tile corner, of the tile width
@@ -37,7 +37,7 @@ export function markShapes({ monochrome = false, hole = BRAND.tile, gust = BRAND
   ].join('');
 }
 
-/** A square SVG of the mark. tile: the cobalt rounded tile behind it. inset: margin as a share of the size. */
+/** A square SVG of the mark. tile: the obsidian rounded tile behind it. inset: margin as a share of the size. */
 export function markSvg(size, { tile = true, monochrome = false, background = null, inset = 0 } = {}) {
   const pad = size * inset, box = size - 2 * pad;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`

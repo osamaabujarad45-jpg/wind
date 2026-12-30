@@ -11,7 +11,8 @@ import { food } from './objects-food.mjs';
 import { things } from './objects-things.mjs';
 import { vehicles } from './objects-vehicles.mjs';
 
-export const { Resvg } = createRequire(join(process.env.RESVG_DIR ?? '/opt/art', 'x.js'))('@resvg/resvg-js');
+let cachedResvg;
+const getResvg = () => (cachedResvg ??= createRequire(join(process.env.RESVG_DIR ?? '/opt/art', 'x.js'))('@resvg/resvg-js').Resvg);
 export const objects = { ...vehicles, ...food, ...things };
 export const heroes = ['bag', 'basket', 'car', 'cash', 'gift', 'parcel', 'pin', 'scooter', 'shield', 'store'];
 const BOX = 256;
@@ -22,7 +23,7 @@ export function svgOf(name) {
   resetIds();
   const marks = objects[name](), wrap = inner => `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${BOX}" viewBox="0 0 ${BOX} ${BOX}">${inner}</svg>\n`;
   // Measured by drawing it (a clip path hides more than a bounding box knows), then set in the middle at its share of the canvas.
-  const { pixels, width } = new Resvg(wrap(`<g transform="translate(64 64) scale(.5)">${marks}</g>`), { fitTo: { mode: 'width', value: 1024 } }).render();
+  const { pixels, width } = new (getResvg())(wrap(`<g transform="translate(64 64) scale(.5)">${marks}</g>`), { fitTo: { mode: 'width', value: 1024 } }).render();
   let x0 = width, y0 = width, x1 = 0, y1 = 0;
   for (let y = 0; y < width; y++) for (let x = 0; x < width; x++) if (pixels[(y * width + x) * 4 + 3] > 40) { x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1); }
   const back = v => (v * BOX / width - 64) / .5, w = back(x1) - back(x0), h = back(y1) - back(y0), k = BOX * (share[name] ?? 0.86) / Math.max(w, h);
@@ -39,7 +40,7 @@ from PIL import Image
 for a,b in json.loads(sys.argv[1]): Image.open(a).convert('RGBA').save(b,'WEBP',quality=${quality},alpha_quality=90,method=6)`, JSON.stringify(jobs)]);
   } finally { rmSync(dir, { recursive: true }); }
 }
-export const draw = (svg, width) => new Resvg(svg, { fitTo: { mode: 'width', value: width }, shapeRendering: 2 }).render().asPng();
+export const draw = (svg, width) => new (getResvg())(svg, { fitTo: { mode: 'width', value: width }, shapeRendering: 2 }).render().asPng();
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const at = path => fileURLToPath(new URL(path, import.meta.url)), names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(objects), out = [];

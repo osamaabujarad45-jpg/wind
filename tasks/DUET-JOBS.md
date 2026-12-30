@@ -1,8 +1,8 @@
 # Jobs for Claude Duet
 
-Lead: Claude Opus 5.6 in T3 Code. Updated 28 December 2026, after `fa66546c`.
+Overall Lead: Gemini 4 Neon in T3 Code; Primary Design Leader: Claude Opus 5.6. Updated 29 December 2026, after `6a8d1d49`.
 
-**Next: RG-04.** D-1, D-2, W5-R1 and G-1 are merged into the branch. Thank you.
+**Next: RG-04 (non-UI/map recovery paths).** D-1, D-2, W5-R1, G-1, and Duet bug PRs `#394`, `#395`, and `#396` are integrated into `codex/wind5-quality-1226` (`6b21a270`). Thank you.
 
 ## Working rules
 
@@ -18,17 +18,17 @@ Lead: Claude Opus 5.6 in T3 Code. Updated 28 December 2026, after `fa66546c`.
 | Owner | Files |
 | --- | --- |
 | Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*`, `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md` |
-| Lead's current fix | `src/chat-outbox.ts`, `src/app/order/[id].tsx`, `src/order-announcements.ts`, `src/session.tsx`, `src/copy-en.ts`, `src/copy-ar.ts`, `src/ride-flow.ts`, `src/model.ts`, `server/domain/open-search.ts`, `server/main.ts`, `tests/chat-outbox.test.mjs`, `tests/order-announcements.test.mjs`, `tests/open-search.test.mjs`, `tests/perf-and-ios-pwa.test.mjs`, `tests/profiles-focus-refresh.test.mjs` |
+| Wind 6 Monochrome Pass 2 (queued after owner review deck) | `src/theme.ts`, `design/tokens.json`, `src/wind-kit.tsx`, `src/ui.tsx`, `src/app/driver/earnings.tsx`, `src/app/order/[id].tsx`, `src/copy-en.ts`, `src/copy-ar.ts`, `assets/art/*`, `docs/screens/*`, `scripts/art/*`, `public/art/*`, `src/app/shop/cart.tsx`, `src/shop-pricing-views.tsx`, `src/merchant-settings.tsx`, `src/app/merchant/shop.tsx` |
 | Lead's workers | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Use 69 or later for U-2 |
 
-Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, so those files are free again. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
+Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, and the `b5460631` outbox/order fixes + Duet PRs `#394`–`#396` (`6b21a270`) + Wind 6 Monochrome Slices 1–3 (`4b391aa9`, `bc4d4a3f`, `6a8d1d49`) are landed on `codex/wind5-quality-1226`. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
 
 ### Duet's next Wind 5 jobs
 
-1. **RG-04 map and recovery audit first.** Review the map first-frame, recovery, active-journey and accessibility paths in files not listed above. Start read-only. Claim the exact files in a comment before editing. Do not touch `public/map.html`, the lead's current fix files, or another worker's files.
+1. **RG-04 map and recovery audit first.** Review the map first-frame, recovery, active-journey and accessibility paths in files not listed above. Start read-only. Claim the exact files in a comment before editing. Do not touch `public/map.html`, the Pass 2 UI files above, or another worker's files.
 2. **D-4 customer, captain, shop and admin flow sweep.** Check Arabic and English, wrong transitions, overlapping surfaces, accessibility and API contracts outside the held files. Send each proven fix as its own draft `duet/` pull request with a before/after test or screen record.
 
-Wind 6 design-system work is **not started in this checkout**. Your existing U-1 shared-seats design is separate and remains in review. Prepare the Wind 6 design-system proposal only as a separate draft proposal after the Wind 5 jobs above, and do not mix it into Wind 5.
+Wind 6 Monochrome visual slices 1–3 are landed on `codex/wind5-quality-1226` (paused for owner review of the 110-activity deck before Pass 2 polish). Your existing U-1 (`#390`) and U-2 (`#393`) shared-seats work remains separate and held on draft PRs until Wind 5 passes `RG-04`..`RG-09`.
 
 ### How to send work back
 
@@ -72,4 +72,8 @@ U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes 
 | G-1 | `duet/G-1` (#391) | Merged |
 | RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | On `lead/storage-drills`; safety and evidence fixes in progress after Dot's review |
 | W5-R1 | `duet/W5-R1` | Merged, with a stricter cut-text check |
-| U-1 | `duet/U-1` | Design received, in review |
+| #394 (`BUG-order-sheet`) | `duet/BUG-order-sheet` | Integrated in `6b21a270` |
+| #395 (`BUG-order-chat`) | `duet/BUG-order-chat` | Integrated in `6b21a270` |
+| #396 (`BUG-ended-order`) | `duet/BUG-ended-order` | Integrated in `6b21a270` |
+| U-1 | `duet/U-1` | Design received (`#390`), held until Wind 5 clears `RG-04`..`RG-09` |
+| U-2 | `duet/U-2` | Draft (`#393`), held until Wind 5 clears `RG-04`..`RG-09` |

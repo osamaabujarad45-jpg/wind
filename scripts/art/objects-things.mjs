@@ -16,12 +16,12 @@ export const things = {
     const front = 'M34 92H178V238H48Q40 238 39 230Z';
     return turn(12, 150, 70, vol(rect(128, 14, 40, 120, 20), C.crust, C.crustD, 12, 0, [34, 58].map(y => fill(`M126 ${y + 12}L170 ${y}V${y + 10}L126 ${y + 22}Z`, C.cream)).join('')))
       + leaf(84, 100, 1.05, -112) + leaf(78, 100, 1, -64, '#6DB35F', C.leaf) + leaf(66, 100, .8, -140, C.leafD, C.leafD)
-      + fill('M178 92L214 80V220Q214 226 209 228L178 238Z', C.tomatoD) + fill('M34 92L70 80H214L178 92Z', '#8A2115') + fill(front, C.tomato)
-      + fill('M36.7 170H178V200H38.7Z', C.white) + fill('M178 170L214 158V188L178 200Z', C.paleD) + line('M76 112C76 146 136 146 136 112', C.tomatoD, 9);
+      + fill('M178 92L214 80V220Q214 226 209 228L178 238Z', C.plumD) + fill('M34 92L70 80H214L178 92Z', '#551239') + fill(front, C.plum)
+      + fill('M36.7 170H178V200H38.7Z', C.white) + fill('M178 170L214 158V188L178 200Z', C.paleD) + line('M76 112C76 146 136 146 136 112', C.plumD, 9);
   },
   basket: () => { // the grocer's basket
     const body = 'M22 124H234L214 226Q212 238 200 238H56Q44 238 42 226Z';
-    return '<path fill="none" stroke="#8595BA" stroke-width="13" d="M52 124C52 44 88 22 128 22S204 44 204 124"/>'
+    return `<path fill="none" stroke="${C.steelD}" stroke-width="13" d="M52 124C52 44 88 22 128 22S204 44 204 124"/>`
       + turn(14, 176, 100, vol(rect(158, 44, 34, 110, 17), C.crust, C.crustD, 10, 0, [62, 84].map(y => fill(`M156 ${y + 10}L194 ${y}V${y + 9}L156 ${y + 19}Z`, C.cream)).join('')))
       + leaf(76, 128, .95, -108) + leaf(74, 128, .85, -60, '#6DB35F', C.leaf) + vol(rect(110, 64, 44, 80, 6), C.pale, C.paleD, 14, 0) + fill('M110 82H154V102H110Z', C.cobalt) + vol(oval(94, 118, 27), C.tomato, C.tomatoD, 9, 6) + vol(oval(148, 122, 24), C.yellow, C.yellowD, 8, 6)
       + duo(body, C.blue, C.cobalt, 'M176 110H240V244H168Z') + fill(rect(14, 118, 228, 26, 9), C.blue) + fill('M178 118H233Q242 118 242 127V135Q242 144 233 144H176Z', C.cobalt)
@@ -61,7 +61,7 @@ export const things = {
     return fill('M74 34Q74 20 88 20H150Q160 20 160 30V44H136V66H112V44H88Q74 44 74 34Z', C.steel) + fill('M136 20H150Q160 20 160 30V44H136V66H126V44Q136 40 136 20Z', C.steelD) + duo(rect(92, 62, 64, 32, 7), C.steel, C.steelD, 'M130 50H170V100H130Z')
       + vol(body, C.blue, C.cobalt, 28, 0) + clip(body, fill(rect(50, 130, 150, 70), C.white) + fill(rect(164, 130, 40, 70), C.paleD) + leaf(92, 176, .5, -58) + leaf(102, 182, .62, -28, '#6DB35F', C.leaf));
   },
-  headphones: () => '<path fill="none" stroke="#B8C4DE" stroke-width="24" d="M40 164V126a88 88 0 0 1 176 0V164"/><path fill="none" stroke="#8595BA" stroke-width="24" d="M186 60a88 88 0 0 1 30 66V164"/>'
+  headphones: () => `<path fill="none" stroke="${C.steel}" stroke-width="24" d="M40 164V126a88 88 0 0 1 176 0V164"/><path fill="none" stroke="${C.steelD}" stroke-width="24" d="M186 60a88 88 0 0 1 30 66V164"/>`
     + vol(rect(56, 134, 34, 98, 14), C.slateD, C.ink, 8, 4) + vol(rect(166, 134, 34, 98, 14), C.slateD, C.ink, 8, 4) + vol('M66 128V238H56C28 238 18 212 18 183S28 128 56 128Z', C.blue, C.cobalt, 12, 14) + vol('M190 128V238H200C228 238 238 212 238 183S228 128 200 128Z', C.blue, C.cobalt, 16, 14),
   shoes: () => { // a trainer
     const upper = 'M28 88Q24 76 36 74L78 70Q86 70 90 78Q100 96 118 92L132 86Q140 84 146 92Q172 124 212 130Q240 136 240 164V178H22V128Q34 108 28 88Z';
@@ -76,9 +76,9 @@ export const things = {
       + fill(rect(152, 138, 48, 100, [5, 5, 0, 0]), C.cobaltD) + fill(rect(158, 146, 36, 44, 3), C.blue) + fill(oval(162, 204, 4.5), C.yellow)
       + duo(rect(56, 16, 144, 48, 8), C.cobalt, C.cobaltD, 'M166 10H210V70H166Z') + fill(rect(80, 31, 66, 12, 6), C.white) + awn;
   },
-  pin: () => { // the sign of a place: a cobalt plate with the pale rim of a road sign
+  pin: () => { // the sign of a place: an obsidian plate with the pale rim of a road sign
     const outer = pinShape(128, 238, 78), inner = pinShape(128, 220, 66);
-    return vol(outer, C.pale, C.paleD, 16, 4) + vol(inner, C.cobalt, C.cobaltD, 26, 4) + vol(oval(128, 80, 27), C.yellow, C.yellowD, 10, 6);
+    return vol(outer, C.pale, C.paleD, 16, 4) + vol(inner, C.slateD, C.ink, 26, 4) + vol(oval(128, 80, 27), C.yellow, C.yellowD, 10, 6);
   },
   shield: () => {
     const s = (w, t, b) => `M128 ${t}Q${128 + w * .5} ${t + 26} ${128 + w} ${t + 28}V${t + (b - t) * .5}C${128 + w} ${t + (b - t) * .78} ${128 + w * .4} ${b - 14} 128 ${b}C${128 - w * .4} ${b - 14} ${128 - w} ${t + (b - t) * .78} ${128 - w} ${t + (b - t) * .5}V${t + 28}Q${128 - w * .5} ${t + 26} 128 ${t}Z`;

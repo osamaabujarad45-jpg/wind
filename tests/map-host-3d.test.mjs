@@ -318,10 +318,10 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(tilt.hidden, true, 'tilt hides when the loaded style has no building extrusion layers');
 }
 { // Day after Night gives every layer back the style's own paint and visibility.
-  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' };
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
+  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' }, layoutCalls = [];
+  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'poi_pharmacy', type: 'symbol', layout: { 'text-field': ['get', 'name'] } }, { id: 'cars', type: 'symbol' }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
   const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: (id, k) => props[`${id}.${k}`], setPaintProperty: (id, k, v) => { props[`${id}.${k}`] = v; },
-    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { vis[`${id}.${k}`] = v; } };
+    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { layoutCalls.push([id, k, v]); vis[`${id}.${k}`] = v; } };
   const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', resid: '#132019', blockLine: '#0A1411' }, labelField: () => 'name' };
   runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.buildings = () => buildingLayers;`, ctx);
   ctx.restyle();
@@ -332,6 +332,9 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(props['water.fill-color'], '#CBDBE4', 'Day water takes the Day palette');
   assert.equal(props['aeroway.fill-color'], '#e0e0e0', 'a layer only Night painted gets the style colour back');
   assert.equal(vis['texture.visibility'], 'visible', 'Day restores the texture');
+  assert.deepEqual(layoutCalls.find(([id, property]) => id === 'poi_pharmacy' && property === 'icon-image'), ['poi_pharmacy', 'icon-image', null]);
+  assert.equal(layoutCalls.some(([id, property]) => id === 'cars' && property === 'icon-image'), false, 'cars keep their icon image');
+  assert.ok(layoutCalls.some(([id, property]) => id === 'poi_pharmacy' && property === 'text-field'), 'POI labels remain language fields');
 }
 { // A tap on a mapped place names it as its label reads (the reader's language first, never a Hebrew-only name); roads and land are not places.
   const sent = [];

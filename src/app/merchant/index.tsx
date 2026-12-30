@@ -143,10 +143,12 @@ export default function MerchantHome() {
         <PlateRow style={{ paddingHorizontal: space[4] }}><ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} /></PlateRow>
         <PlateRow pad><MerchantControls merchant={merchant} reload={mine.reload} /></PlateRow>
       </Plate>
-      <MerchantHours merchant={merchant} reload={mine.reload} />
-      <MerchantDaysOff merchant={merchant} reload={mine.reload} />
-      <MerchantPrep merchant={merchant} reload={mine.reload} />
-      <MerchantStatement {...statement} />
+      <Plate>
+        <MerchantHours merchant={merchant} reload={mine.reload} />
+        <MerchantDaysOff merchant={merchant} reload={mine.reload} />
+        <MerchantPrep merchant={merchant} reload={mine.reload} />
+      </Plate>
+      <Plate><MerchantStatement {...statement} /></Plate>
     </>}
   </Screen>;
 }

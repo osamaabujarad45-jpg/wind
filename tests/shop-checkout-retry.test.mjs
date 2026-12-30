@@ -93,7 +93,7 @@ const modules = {
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
     refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return true; },
     cartGoods: () => 2000, cartLineKey: (itemId, selectionKey = '') => `${itemId}::${selectionKey}`, setPolicy() {}, setQuantity() {}, setLineQuantity() {} },
-  '../../shop-pricing-views': { ShopCartLowerNote: 'ShopCartLowerNote' },
+  '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
   '../../shop-ui': { QtyControl: 'QtyControl' },
   '../../ui': ui,
   ...themeModules('../../'),

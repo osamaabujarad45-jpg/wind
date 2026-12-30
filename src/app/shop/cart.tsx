@@ -10,7 +10,7 @@ import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
 import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
 import { shopBasketTermsPath, shopGoodsTerms, supportsShopBasketTerms } from '../../shop-order-contract';
-import { city, goodsCapFor, isServiceCity, isolate, lineAgorot, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { city, goodsCapFor, isServiceCity, isolate, lineAgorot, ltr, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { takeFormDraft, useFormDraft } from '../../form-draft';
 import { readDeliveryDraft, type DeliveryDraft } from '../../form-draft-state';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
@@ -21,7 +21,7 @@ import { PaymentMethodSelector } from '../../payment-method-selector';
 import { effectivePaymentRail, paymentRailLabel, type PaymentRailId } from '../../payment-rails';
 import { cartGoods, cartLineKey, clearCart, refreshCart, setLineQuantity, setPolicy, storedCart, useCart } from '../../shop-cart';
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
-import { ShopCartLowerNote } from '../../shop-pricing-views';
+import { CaptainDisclosure } from '../../captain-disclosure';
 import { QtyControl } from '../../shop-ui';
 import { Button, Card, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, iconSize, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { radius, sizes, space } from '../../theme';
@@ -62,6 +62,8 @@ export default function ShopCart() {
   const selectedRail: PaymentRailId = effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
   const payCash = selectedRail === 'cash';
   const [policyItem, setPolicyItem] = useState<string | null>(null);
+  const [weightOpen, setWeightOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
   const [pinSelection, setPinSelection] = useState<AccountDelivery | null>(null);
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
   const retrySelection = selectedError && !['not_found', 'forbidden', 'unauthorized', 'session_changed'].includes(selectedError);
@@ -69,7 +71,7 @@ export default function ShopCart() {
   // Typed for one account only: after a switch the field shows the new account's own phone.
   const [typedContact, setTypedContact] = useState<{ accountId: number | null; phone: string } | null>(null);
   const contact = typedContact?.accountId === accountId ? typedContact.phone : defaultContact;
-  const setContact = useCallback((phone: string) => setTypedContact({ accountId, phone }), [accountId]);
+  const setContact = useCallback((phone: string) => { setTypedContact({ accountId, phone }); setContactOpen(true); }, [accountId]);
   const [busy, setBusy] = useState(false);
   const [reloadingSelected, setReloadingSelected] = useState(false);
   const [error, setError] = useState('');
@@ -313,7 +315,6 @@ export default function ShopCart() {
     <View onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
       <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 0 }}>
         <Txt variant="h2" header>{c.shopItems}</Txt>
-        <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopMinimum, { r: money(cart.minOrderAgorot / 100) })}</Txt>
       </Row>
       {!!shortage && <Txt variant="label" style={{ color: palette.warn }}>{shortage}</Txt>}
       {cart.lines.map((l, i) => {
@@ -330,7 +331,6 @@ export default function ShopCart() {
             </View>
             <View>
               <Txt variant="title" style={figure}>{money(lineAgorot(l.unitAgorot, l.qtyMilli) / 100)}</Txt>
-              {l.byWeight && <Txt variant="micro">{c.shopEstimateShort}</Txt>}
             </View>
           </Row>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
@@ -354,17 +354,16 @@ export default function ShopCart() {
           }
         </View>;
       })}
+      {weighed && <CaptainDisclosure icon="options-outline" label={c.shopAgreedTitle}
+        value={limit === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(limit * 100) })}
+        expanded={weightOpen} onPress={() => setWeightOpen(value => !value)} />}
+      {weighed && weightOpen && <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
+        items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />}
     </View>
     </Slip>
-    {weighed && <Slip>
-      <Txt variant="h2" header>{c.shopAgreedTitle}</Txt>
-      <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.shopAgreedHint}</Txt>
-      <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
-        items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />
-    </Slip>}
     <Slip>
       <Txt variant="h2" header>{c.shopDeliverTo}</Txt>
-      {(!outsideTown || reason !== townRule) && <Txt variant="caption" style={{ marginBottom: space[2] }}>{townRule}</Txt>}
+      {outsideTown && reason !== townRule && <Txt variant="caption" style={{ marginBottom: space[2] }}>{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
         <ErrorText>{err(selectedError)}</ErrorText>
         <Button title={c.retry} variant="ghost" loading={reloadingSelected} disabled={reloadingSelected}
@@ -374,11 +373,12 @@ export default function ShopCart() {
       <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} disabled={busy} />
       {point && <View style={{ marginBottom: space[3] }}><Button title={c.shopPinChange} variant="outline" icon="location-outline" disabled={busy} onPress={openPin} /></View>}
       <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} disabled={busy} />
-      <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" disabled={busy} />
+      <CaptainDisclosure icon="call-outline" label={c.contactPhone} value={ltr(contact)} expanded={contactOpen || !deliveryContact} onPress={() => setContactOpen(value => !value)} />
+      {(contactOpen || !deliveryContact) && <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" disabled={busy} />}
     </Slip>
     <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail} disabled={busy} onChange={setRailChoice} />
     <Slip>
-      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopGoodsEstimate}</Txt><Txt style={[figure, { color: palette.ink }]}>{money(goods / 100)}</Txt></Row>
+      <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{weighed ? c.shopGoodsEstimate : c.shopGoods}</Txt><Txt style={[figure, { color: palette.ink }]}>{money(goods / 100)}</Txt></Row>
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopDeliveryFeeLine}</Txt><Txt style={[figure, { color: palette.ink }]}>{money(cart.deliveryFeeAgorot / 100)}</Txt></Row>
       <Row style={{ justifyContent: 'space-between' }}><Txt style={{ flex: 1 }}>{c.shopServiceFee}</Txt><Txt style={[figure, { color: cart.serviceFeeAgorot === 0 ? palette.olive : palette.ink }]}>{money(cart.serviceFeeAgorot / 100)}</Txt></Row>
       {/* The one figure of the page: what the customer hands over. The rule above it closes the sum, as on a paper receipt. */}
@@ -387,9 +387,8 @@ export default function ShopCart() {
         <Txt variant="display" style={figure}>{money((goods + fees) / 100)}</Txt>
       </Row>
       <View style={{ gap: space[2], marginTop: space[2] }}>
-        {weighed && <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopAgreedLimit, { r: money(cap / 100) })}</Txt>}
-        <Txt variant="caption">{payCash ? <>{c.shopCashOnly} {c.noChangeBook}</> : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
-        <ShopCartLowerNote deliveryFeeAgorot={cart.deliveryFeeAgorot} />
+        {weighed && limit > 0 && <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopGoodsUpTo, { r: money(cap / 100) })}</Txt>}
+        <Txt variant="caption">{payCash ? c.noChangeBook : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
       </View>
       {!footer && <View style={{ marginTop: space[4] }}>
         {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
