@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { cancelReasonsFor } from '../src/cancel-reasons.ts';
 import { copy } from '../src/copy.ts';
+import * as model from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
+import { themeModules } from './theme-mock.mjs';
 
 // 1. Pure helper unit tests
 const flowSource = readFileSync(new URL('../src/flow-views.tsx', import.meta.url), 'utf8');
@@ -25,6 +29,34 @@ assert.deepEqual(cancelReasonsFor({ driverId: null }), ['plans', 'other', 'mista
 assert.deepEqual(cancelReasonsFor({ driverId: 7 }), ['plans', 'far', 'other', 'mistake']);
 assert.match(flowSource, /const reasons = cancelReasonsFor\(order\);/);
 assert.match(flowSource, /\{reasons\.map\(key => \{\s+const label = c\[`cancelReason_\$\{key\}`\];/);
+
+// A captain whose car breaks down on the way to a shop can hand the job on, as the server allows until the shop's bag is theirs
+// (tests/shop-recovery.test.mjs); and at a shop there is no customer to look for.
+{
+  const ts = createRequire(import.meta.url)('typescript');
+  const jsx = (type, props) => typeof type === 'function' ? type(props ?? {}) : { type, props: props ?? {} };
+  const words = node => node == null || node === false || node === true ? [] : Array.isArray(node) ? node.flatMap(words) : typeof node !== 'object' ? [String(node)] : [...words(node.props.title), ...words(node.props.children)];
+  const all = node => Array.isArray(node) ? node.flatMap(all) : node?.props ? [node, ...all(node.props.children)] : [];
+  for (const language of ['ar', 'en']) {
+    const c = copy[language], fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key]));
+    const modules = { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, react: { useEffect() {}, useState: value => [value, () => {}] },
+      'react-native': { ActivityIndicator: 'ActivityIndicator', Modal: 'Modal', Platform: { OS: 'android' }, StyleSheet: { create: x => x }, View: 'View' },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' }, './cancel-reasons': {}, './model': model, './map-math': {}, './motion': {}, './wind-kit': { MoneyLine: 'MoneyLine', SafetyRow: 'SafetyRow' },
+      './ui': { Avatar: 'Avatar', Button: 'Button', Card: 'Card', Press: 'Press', Row: 'Row', Txt: 'Txt', fill, useCopy: () => ({ c, money: n => `₪${n}`, row: 'row', rtl: language === 'ar' }) }, ...themeModules('./') };
+    const sandbox = { exports: {}, require: name => { assert.ok(name in modules, `missing stub: ${name}`); return modules[name]; } };
+    runInNewContext(ts.transpileModule(flowSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, sandbox);
+    for (const shop of [undefined, { merchantName: 'Bakery' }]) {
+      const released = [], sheet = sandbox.exports.ProblemSheetCard({ order: { id: 5, customerName: 'Layla', shop }, dueCents: 6000, waitingLeft: 0, hasWaitingClock: false, canNoShow: false, busy: false,
+        onCantFind() {}, onNoShow() {}, onRoadClosed() {}, onRelease: reason => released.push(reason), onBack() {} });
+      const said = words(sheet), looks = fill(c.problemCantFind, { name: model.isolate('Layla') });
+      assert.ok(said.includes(c.problemRoadClosed) && said.includes(c.problemCancelJob), `${language}: the job can always be given back before pickup`);
+      assert.equal(said.includes(looks), !shop, `${language}: a customer is looked for only where the customer is`);
+      all(sheet).find(n => n.type === 'Press' && words(n).includes(c.problemCarBroke)).props.onPress();
+      assert.deepEqual(released, ['car_breakdown']);
+    }
+  }
+  assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8'), /person=\{order\.shop && order\.status !== 'in_transit' \? undefined : order\.customerName\}/, 'the shop stop does not carry the customer\'s name');
+}
 
 const modelSource = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
 const tripCountKey = new Function('n', modelSource.match(/export function tripCountKey\(n: number\):[^\{]+\{([\s\S]*?)\n\}/)[1]);

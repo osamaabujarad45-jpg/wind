@@ -859,7 +859,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!safetyOpen && problemOpen && problemSheet?.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
-        canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
+        canNoShow={!!rideNoShow} busy={!!busy}
         onCantFind={() => {
           // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
           // The chat opens first, so the sheet state saved before Problem is still the one it returns to.
@@ -1308,7 +1308,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
           {holdLines}
           {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
-            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+            person={order.shop && order.status !== 'in_transit' ? undefined : order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
