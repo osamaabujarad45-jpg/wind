@@ -48,6 +48,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - run: npm run test:contracts
       - run: npm run check:audit
       - name: Export Android, iOS and web bundles (no native compilation)
         run: npx expo export --platform all --output-dir .expo/ci-release
