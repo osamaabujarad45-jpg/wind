@@ -6,7 +6,7 @@ import { serverNow } from '../../api-clock';
 import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../../api-client';
 import { cacheMerchantOrders, merchantSnapshotRemainingMs, savedMerchantOrders, watchSavedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
-import { bucketCounts, filterOrders, merchantFilters, merchantStep, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
+import { bucketCounts, counterProblem, filterOrders, merchantFilters, merchantStep, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
 import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, type CityId, type Merchant, type Order, type Point } from '../../model';
@@ -100,7 +100,9 @@ export default function MerchantHome() {
   const open = (orders ?? []).filter(isOpen);
   // The clock that runs out first is answered first.
   const fresh = open.filter(order => shopAcceptable(order, now)).sort((a, b) => (shopAcceptDeadline(a) ?? Infinity) - (shopAcceptDeadline(b) ?? Infinity));
-  const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
+  // Then a captain standing at the counter with a problem, then the rest as they came.
+  const waiting = open.filter(order => !fresh.includes(order));
+  const ordered = [...fresh, ...waiting.filter(counterProblem), ...waiting.filter(order => !counterProblem(order)), ...(orders ?? []).filter(order => !isOpen(order))];
   const counts = bucketCounts(ordered);
   const shown = filterOrders(ordered, filter);
   const freshLabel = fresh.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: fresh.length });

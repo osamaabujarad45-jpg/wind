@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
+import { router } from 'expo-router';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
 import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
@@ -13,7 +14,7 @@ import { useTextScale } from './use-text-scale';
 import { CaptainDisclosure } from './captain-disclosure';
 import { wrapAbove } from './text-scale';
 import { space } from './theme';
-import { Button, Check, Choices, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
+import { Button, Check, Choices, ErrorText, Field, FilterChips, fill, ListRow, Loading, Press, Row, Stepper, Txt, useCopy } from './ui';
 
 type Statement = {
   balanceAgorot: number;
@@ -250,19 +251,23 @@ export function MerchantStatement({ data, error, reload }: ReturnType<typeof use
         <Txt variant="title" header style={{ flexShrink: 1 }}>{c.merchantBalance}</Txt>
         <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(data.balanceAgorot / 100)}</Txt>
       </Row>
-      {data.payableAgorot !== data.balanceAgorot && <Txt variant="caption">{fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })}</Txt>}
+      {data.payableAgorot !== data.balanceAgorot && <Txt variant="caption">{fill(c.adminShopPayable, { r: money(data.payableAgorot / 100) })}</Txt>}
     </PlateRow>
     {!!error && <PlateRow pad><ErrorText>{err(error)}</ErrorText></PlateRow>}
     {!!data.entries.length && <>
       <PlateRow style={{ paddingHorizontal: space[4] }}>
         <CaptainDisclosure icon="list-outline" label={c.merchantStatement} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} />
       </PlateRow>
-      {entriesOpen && data.entries.map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
-        <Txt variant="caption" style={{ flex: 1 }}>{[
-          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
-        ].filter(Boolean).join(' · ')}{'\n'}{date(e.createdAt)}</Txt>
-        <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
-      </Row></PlateRow>)}
+      {entriesOpen && data.entries.map(e => {
+        const row = <Row gap={12} style={{ justifyContent: 'space-between' }}>
+          <Txt variant="caption" style={{ flex: 1 }}>{[
+            (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
+          ].filter(Boolean).join(' · ')}{'\n'}{date(e.createdAt)}</Txt>
+          <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
+        </Row>;
+        // A finished order leaves the inbox after two days; its amount here still opens it.
+        return <PlateRow key={e.id} pad>{e.orderId ? <Press onPress={() => router.push(`/merchant/order/${e.orderId}`)}>{row}</Press> : row}</PlateRow>;
+      })}
     </>}
   </>;
 }

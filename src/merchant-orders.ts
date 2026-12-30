@@ -29,11 +29,15 @@ const cancelledBy: Record<ShopCancelReason, CopyKey[]> = {
   merchant_closed: ['cancelled', 'merchantReject_merchant_closed'], out_of_stock: ['cancelled', 'merchantReject_out_of_stock'],
   merchant_rejected: ['cancelled', 'merchantReject_merchant_rejected'],
 };
+/** The captain at the counter reported something missing and the shop has not packed it again: the order waits for the shop, not for time. */
+export const counterProblem = (order: Pick<Order, 'status' | 'shop'>) =>
+  !!order.shop?.handoverException && order.shop.state === 'preparing' && !merchantOrderOver(order) && order.status !== 'returning';
 export function merchantStep(c: Copy, order: Pick<Order, 'status' | 'shop'>): string {
   const s = order.shop;
   if (order.status === 'cancelled') return ((s?.cancelReason && cancelledBy[s.cancelReason]) || ['cancelled' as const]).map(key => c[key]).join(' · ');
   if (order.status === 'completed' || order.status === 'returned') return c[order.status];
   if (order.status === 'returning') return c.merchantReturning;
+  if (counterProblem(order)) return c.adminAttn_handover;
   return s?.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
 }
 

@@ -143,7 +143,8 @@ function MerchantOrderDetail({ id }: { id: string }) {
   const weightDisplay = (g: number) => g >= 100
     ? `${qtyLabel(g, true, c)} (${g} ${c.merchantGramsUnit})`
     : `${g} ${c.merchantGramsUnit}`;
-  const code4 = !over && s.pickupCode && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
+  // While the captain's report stands open the server refuses the code, so the counter isn't asked to read it out.
+  const code4 = !over && s.pickupCode && !s.handoverException && (s.state === 'ready' || order.status === 'at_pickup') ? { label: c.merchantShowCode, digits: s.pickupCode }
     : s.returnCode && !order.driverTrackingEnded ? { label: c.merchantReturnCode, digits: s.returnCode } : null;
   // The code is what the counter needs now, so it is the sign: read across the counter, digit by digit.
   const codeSign = code4 && <SignPanel style={{ marginBottom: space[4], gap: 0 }}>
@@ -162,7 +163,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
     <MoneyLine label={c.earnLabel} value={money(own / 100)} strong />
   </View></PlateRow></Plate>;
   const items = <View style={{ marginBottom: itemsLead ? 0 : space[5] }}>
-    {!itemsLead && <Section title={c.shopItems} />}
+    {!itemsLead && live.length > 0 && <Section title={c.shopItems} />}
     {preparing && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
       <Txt variant="label">{c.merchantQuestion}</Txt>
       {draftItems.map(({ line, ready }) => <Row key={line.id} style={{ flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
