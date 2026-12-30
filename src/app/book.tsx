@@ -1113,14 +1113,14 @@ function BookForm() {
   const rideKm = smart?.km ?? preview?.km ?? null;
   const ridePrivatePrice = service === 'ride' && !sharedSeats && smart ? smart.price
     : rideKm != null ? smartPrice(settings, { service: 'ride', option, pickupCity, dropoffCity, pickupPoint, dropoffPoint,
-      km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: false })
+      km: rideKm, minutes: smart?.pricingMinutes ?? smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: false })
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option, shared: false, plus });
   const freightPrice = (o: string) => service !== 'freight' ? null : o === option && smart ? smart.price
     : rideKm != null ? smartPrice(settings, { service, option: o, pickupCity, dropoffCity, pickupPoint, dropoffPoint, loadingHelp,
-      km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus }) : null;
+      km: rideKm, minutes: smart?.pricingMinutes ?? smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus }) : null;
   const rideSeatPrice = service === 'ride' && sharedSeats && Number(option) === 1 && smart ? smart.price
     : rideKm != null ? smartPrice(settings, { service: 'ride', option: '1', pickupCity, dropoffCity, pickupPoint, dropoffPoint,
-      km: rideKm, minutes: smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: true })
+      km: rideKm, minutes: smart?.pricingMinutes ?? smart?.minutes ?? preview?.minutes ?? 0, delayMinutes: smart?.delayMinutes ?? 0, at: slotBucket.at, plus, shared: true })
     : quote(settings, { service: 'ride', pickupCity, dropoffCity, pickupPoint, dropoffPoint, option: '1', shared: true, plus });
   const pinParcelPrice = step === 'pin' && service === 'parcel' && !localityPin ? quote(settings, { service: 'parcel', pickupCity: pinFor === 'pickup' ? (pinServed ?? pickupCity) : pickupCity,
     dropoffCity: pinFor === 'dropoff' ? (pinServed ?? dropoffCity) : dropoffCity,

@@ -82,7 +82,8 @@ import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
 import { readDriverCashStatement } from './domain/cash-statement.ts';
-import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld } from './domain/runtime-readiness.ts';
+import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld, diagnosticsSummary } from './domain/runtime-readiness.ts';
+import { registerPilotMetricsRoutes } from './domain/pilot-metrics.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
@@ -1431,6 +1432,7 @@ registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, t
     sqliteDriverDocsRequired: process.env.WIND_SQLITE_DRIVER_DOCS === 'required',
     subscriptionsEnabled: process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0',
   }) });
+registerPilotMetricsRoutes(route, { db: persistence, need, fail, routingCounters: () => routingCounters, cashCapRefusalsSession: () => cashCapRefusalsSession, diagnostics: diagnosticsSummary });
 registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
@@ -3248,8 +3250,9 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
   const at = Number.isInteger(b.scheduledFor) ? b.scheduledFor as number : Date.now();
   let trip: RoadRoute | null = null;
-  try { trip = await roadRoute(from, to); } catch { /* estimate */ }
+  try { trip = await roadRoute(from, to); } catch { routingCounters.fallbacks++; /* estimate */ }
   const km = trip?.km ?? distanceKm(from, to), minutes = trip?.minutes ?? Math.round(km * 1.2);
+  const pricingMinutes = trip?.rawMinutes ?? minutes;
   const reports = (await roads());
   // A positioned checkpoint counts when the route passes it; one without a position counts for its cities.
   const onTrip = (r: Awaited<ReturnType<typeof roads>>[number]) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
@@ -3263,10 +3266,10 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   const night = isNight(at);
   const loadingHelp = service === 'freight' && !!b.loadingHelp;
   const price = smartPrice(effectiveTariff, { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
-    loadingHelp, km, minutes, delayMinutes, at, plus, shared });
-  const breakdown = service === 'parcel' ? null : smartPriceParts(effectiveTariff, { service, option, loadingHelp, km, minutes, delayMinutes, night, plus, shared });
+    loadingHelp, km, minutes: pricingMinutes, delayMinutes, at, plus, shared });
+  const breakdown = service === 'parcel' ? null : smartPriceParts(effectiveTariff, { service, option, loadingHelp, km, minutes: pricingMinutes, delayMinutes, night, plus, shared });
   await guardCashCeiling(price); // the price screen and a destination change hear it before anyone commits
-  return { price, km, minutes, delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
+  return { price, km, minutes, ...(pricingMinutes !== minutes && { pricingMinutes }), delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
 }
 /** RIDE-13: only a ride may be shared, and only while rides run; anything else asking for it is refused, as before. */
 function sharedRide(service: Service, value: unknown, from: CityId, to: CityId) {
@@ -5371,9 +5374,10 @@ let routingHealth: { healthy: boolean | null; checkedAt: number | null; reason: 
   { healthy: null, checkedAt: null, reason: 'not_checked' };
 const routingTimeout = Math.min(10_000, Math.max(1000, Number(process.env.OSRM_TIMEOUT_MS) || 3000));
 registerRoutingStatusRoutes(route, () => ({ provider: 'osrm', configured: !!osrmUrl, ...routingHealth,
-  reason: osrmUrl ? routingHealth.reason : 'not_configured', timeoutMs: routingTimeout }), user => need(user, 'admin'));
+  reason: osrmUrl ? routingHealth.reason : 'not_configured', timeoutMs: routingTimeout, counters: { ...routingCounters } }), user => need(user, 'admin'));
 type NavStep = { type: string; modifier?: string; name?: string; exit?: number; latitude: number; longitude: number };
-type RoadRoute = { km: number; minutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
+type RoadRoute = { km: number; minutes: number; rawMinutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
+export const routingCounters = { routeRequests: 0, osrmOk: 0, osrmErrors: 0, outsideGraph: 0, noRoute: 0, fallbacks: 0, cacheHits: 0, detourAttempts: 0, detourSucceeded: 0 };
 type OsrmRoute = { distance: number; duration: number; line: [number, number][]; steps: NavStep[] };
 const roadCache = new Map<string, { promise: Promise<RoadRoute>; points: number; calculatedAt?: number }>(); // least recently used evicted
 const ROUTE_VALIDITY_MS = 30_000;
@@ -5398,11 +5402,14 @@ const DETOUR_CONCURRENCY = 8;
 let activeDetours = 0;
 const detourQueue: (() => void)[] = [];
 async function detourRoute(points: Point[], extra: string, signal: AbortSignal) {
+  routingCounters.detourAttempts++;
   if (activeDetours < DETOUR_CONCURRENCY) activeDetours++;
   else await new Promise<void>(resolve => detourQueue.push(resolve));
   try {
     if (signal.aborted) return undefined;
-    return (await osrmRoutes(points, extra, signal))[0];
+    const route = (await osrmRoutes(points, extra, signal))[0];
+    if (route) routingCounters.detourSucceeded++;
+    return route;
   } catch {
     // osrmRoutes records upstream failures. Other vias can still give a clear route.
     return undefined;
@@ -5422,6 +5429,7 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
     if (!res.ok) fail(503, 'route_unavailable');
     const j: any = await res.json();
     if (j?.code === 'NoRoute') {
+      routingCounters.noRoute++;
       routingHealth = { healthy: true, checkedAt: Date.now(), reason: null };
       return [];
     }
@@ -5439,6 +5447,7 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
     // pass 3). OSRM always returns waypoints for /route; an answer without them is judged by the checks above alone.
     const snapped = Array.isArray(j.waypoints) ? [...(extra.includes('bearings=') ? [] : [j.waypoints[0]]), j.waypoints.at(-1)] : [];
     if (snapped.some((w: any) => typeof w?.distance === 'number' && w.distance > OUTSIDE_GRAPH_METRES)) throw new OutsideGraph();
+    routingCounters.osrmOk++;
     return j.routes
       .map((r: any) => ({ distance: r.distance, duration: r.duration, line: r.geometry.coordinates.map(([x, y]: number[]) => [Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]),
         // Turn-by-turn for the driver's banner; only /api/route?steps=1 sends them.
@@ -5450,7 +5459,8 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
             ...(step.maneuver.modifier && { modifier: String(step.maneuver.modifier) }), ...(step.name && { name: String(step.name).slice(0, 80) }), ...(Number.isInteger(step.maneuver.exit) && { exit: step.maneuver.exit }) }] : [];
         }) }));
   } catch (error) {
-    if (error instanceof OutsideGraph) fail(503, 'route_unavailable');
+    if (error instanceof OutsideGraph) { routingCounters.outsideGraph++; fail(503, 'route_unavailable'); }
+    routingCounters.osrmErrors++;
     routingHealth = { healthy: false, checkedAt: Date.now(), reason: 'route_unavailable' };
     throw error;
   }
@@ -5466,6 +5476,7 @@ const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'sl
 type CheckpointState = { closed: ReturnType<typeof closedCheckpoints>; slow: ReturnType<typeof slowCheckpoints> };
 const checkpointsFor = (state: RoadRow[]): CheckpointState => ({ closed: closedCheckpoints(state), slow: slowCheckpoints(state) });
 async function roadRoute(a: Point, b: Point, heading: number | null = null, checkpoints?: CheckpointState): Promise<RoadRoute> {
+  routingCounters.routeRequests++;
   if (!osrmUrl) fail(503, 'route_unavailable');
   // ~10 m rounding: nearby fixes share one request and one cached answer.
   const round = (p: Point) => ({ latitude: Math.round(p.latitude * 1e4) / 1e4, longitude: Math.round(p.longitude * 1e4) / 1e4 });
@@ -5480,7 +5491,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
   if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + ROUTE_VALIDITY_MS) {
     roadCachePoints -= found.points; roadCache.delete(key); found = undefined;
   }
-  if (found) { roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
+  if (found) { if (found.calculatedAt !== undefined) routingCounters.cacheHits++; roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
   else {
     if (pendingRoutes >= ROAD_PENDING_LIMIT) fail(503, 'route_unavailable');
     trimRoadCache(1);
@@ -5513,7 +5524,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
         chosen = bestRoute(options, delay) ?? fastest;
       }
       const through = crossed(chosen), slowOn = slowCrossed(chosen);
-      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, minutes: expectedMinutes(chosen.duration, slowOn.length), seconds: Math.round(expectedSeconds(chosen.duration, slowOn.length)), line: chosen.line, steps: chosen.steps,
+      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, rawMinutes: Math.max(1, Math.round(chosen.duration / 60)), minutes: expectedMinutes(chosen.duration, slowOn.length), seconds: Math.round(expectedSeconds(chosen.duration, slowOn.length)), line: chosen.line, steps: chosen.steps,
         avoids: blocked.filter(c => !through.includes(c)).map(c => c.name), through: through.map(c => c.name), provider: 'osrm' as const,
         closed: [...new Set([...blocked, ...through])].map(c => c.point) }; // drawn as no-entry markers
     })().catch(error => {
@@ -5546,7 +5557,7 @@ route('GET', '/api/route', async ({ user, query }) => {
   // It can expire between the cache check and this answer, so route again once. Apps read minutes without an ETA as
   // current: never send them.
   if (now >= found.calculatedAt + ROUTE_VALIDITY_MS) { found = await find(); now = clock(found); }
-  const { calculatedAt, steps, seconds: _seconds, ...line } = found;
+  const { calculatedAt, steps, seconds: _seconds, rawMinutes: _rawMinutes, ...line } = found;
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
   if (query.get('journeyProtocol') !== '1') return result;
@@ -5716,12 +5727,13 @@ async function offerCashData(ids: number[], orderIds: number[], shopReady: boole
 }
 const driverCashCapExceeded = (cap: number, exposure: number, price: number, rate: number, hold: number) =>
   exposure + Math.round(commissionOn(price, rate) * 100) + hold > Math.round(cap * 100);
+export let cashCapRefusalsSession = 0;
 const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */
-async function guardCashCap(driverId: number, price: number, rate: number, code = 'cash_cap_exceeded', orderId?: number) {
+async function guardCashCap(driverId: number, price: number, rate: number, code = 'cash_cap_exceeded', orderId?: number, countRefusal = true) {
   const cap = (await settings()).driverCashCap;
   const hold = orderId === undefined ? 0 : await shop.holdCents(orderId); // a shop job adds its door cash (CON-05)
-  if (driverCashCapExceeded(cap, await cashExposureCents(driverId), price, rate, hold)) fail(409, code);
+  if (driverCashCapExceeded(cap, await cashExposureCents(driverId), price, rate, hold)) { if (countRefusal) cashCapRefusalsSession++; fail(409, code); }
 }
 function currentPickupReview(order: Row, review: Row) {
   return order.driver_id != null && review.driverId === order.driver_id && review.assignmentEpoch === order.assignment_epoch;

@@ -121,6 +121,7 @@ const suites = [
   "route.test.mjs",
   "routing-policy.test.mjs",
   "route-quality.test.mjs",
+  "pilot-metrics.test.mjs",
   "route-corpus-calibration.test.mjs",
   "safety.test.mjs",
   "owner-alerts.test.mjs",

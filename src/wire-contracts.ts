@@ -102,7 +102,7 @@ export function readOrder(value: unknown): Order {
 
 export function readPriceQuote(value: unknown): PriceQuote {
   requireContract(object(value)); const q = value as RecordValue;
-  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
+  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && (q.pricingMinutes === undefined || finite(q.pricingMinutes)) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
   requireContract(q.priority === undefined || parcelPriorities.includes(q.priority));
   if (q.quoteId !== undefined) requireContract(uuid(q.quoteId) && integer(q.quoteExpiresAt) && q.currency === 'ILS' && integer(q.priceMinor) && (q.commissionMinor === null || integer(q.commissionMinor)));
   for (const key of ['slow','closed','avoids']) requireContract(Array.isArray(q[key]) && q[key].every((item: unknown) => typeof item === 'string'));

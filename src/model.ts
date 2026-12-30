@@ -372,7 +372,7 @@ export type Order = {
 export type DriverStats = { rating: number | null; priceRating: number | null; trips: number };
 export type Offer = DriverStats & { driverId: number; name: string; vehicle: Vehicle | null; price: number; createdAt: number; revision: string };
 /** What booking shows next to the recommended price. */
-export type PriceQuote = { price: number; km: number; minutes: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
+export type PriceQuote = { price: number; km: number; minutes: number; pricingMinutes?: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
   priority?: ParcelPriority; // parcels only: the quote carries the attribute it commits
   eta?: import('./journey-contracts.ts').JourneyEta; standard?: boolean; parts?: PricePart[]; quoteId?: string; quoteExpiresAt?: number }; // a parcel: one standard price, no breakdown; quoteId only when the server locked the quote
 

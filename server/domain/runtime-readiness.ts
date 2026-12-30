@@ -26,6 +26,19 @@ type RuntimeTelemetry = { snapshot: (now?: number) => TelemetrySnapshot };
 type BackupStatus = { configured: boolean; markerFresh: boolean | null; clockSkew?: boolean; lastBackupAt: number | null; ageSeconds: number | null; maxAgeSeconds: number };
 type DispatchTelemetry = Record<string, unknown>;
 let diagnosticSamples = 0;
+type DiagnosticCategorySummary = { total: number; ok: number; error: number };
+const diagnosticByCategory: Record<string, DiagnosticCategorySummary> = {};
+const mapReadyDurations: number[] = [];
+const percentile = (values: readonly number[], fraction: number) => {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1))]!;
+};
+export function diagnosticsSummary() {
+  const byCategory: Record<string, DiagnosticCategorySummary> = {};
+  for (const [category, summary] of Object.entries(diagnosticByCategory)) byCategory[category] = { ...summary };
+  return { byCategory, mapReadyMs: { count: mapReadyDurations.length, p50: percentile(mapReadyDurations, 0.5), p95: percentile(mapReadyDurations, 0.95) } };
+}
 
 export function capabilityState(applied: readonly number[], env: NodeJS.ProcessEnv = process.env, postgres = true) {
   const has = new Set(applied);
@@ -153,6 +166,16 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
     let events;
     try { events = readDiagnostics(body.events); } catch { deps.fail(400, 'invalid_diagnostics'); }
     diagnosticSamples += events!.length;
+    for (const event of events!) {
+      const summary = diagnosticByCategory[event.category] ?? (diagnosticByCategory[event.category] = { total: 0, ok: 0, error: 0 });
+      summary.total++;
+      if (event.outcome === 'ok') summary.ok++;
+      if (event.outcome === 'error') summary.error++;
+      if (event.category === 'map_ready' && event.outcome === 'ok' && Number.isSafeInteger(event.durationMs)) {
+        if (mapReadyDurations.length >= 256) mapReadyDurations.shift();
+        mapReadyDurations.push(event.durationMs!);
+      }
+    }
     console.info(JSON.stringify({ category: 'client_diagnostic_sample', events }));
     return { accepted: events!.length };
   });
@@ -161,7 +184,7 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
     const operational = deps.telemetry || deps.backupStatus || deps.dispatchTelemetry;
     const outbox = deps.outboxSummary ? await deps.outboxSummary() : undefined;
     return { schemaVersion: 1, backend: deps.db.backend, configurationRevision: clientConfiguration().revision,
-      diagnostics: { scope: 'process_lifetime', sampleCount: diagnosticSamples, duplicatePossible: true },
+      diagnostics: { scope: 'process_lifetime', sampleCount: diagnosticSamples, duplicatePossible: true, ...diagnosticsSummary() },
       capabilities: capabilityState(await installed(), process.env, deps.db.backend === 'postgres'),
       ...(outbox ? { outbox } : {}),
       ...(operational ? { telemetry: {

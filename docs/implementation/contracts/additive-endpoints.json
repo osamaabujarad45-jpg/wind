@@ -947,6 +947,14 @@
         { "method": "GET", "path": "/api/places/postcode", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/places/by-postcode", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "pilot-metrics-d11-d16",
+      "source": "server/domain/pilot-metrics.ts",
+      "registrar": "registerPilotMetricsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/pilot-metrics", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

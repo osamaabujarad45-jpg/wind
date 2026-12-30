@@ -40,10 +40,36 @@ function load(file, modules, extra = {}) {
   return module.exports;
 }
 
+// Bridge diagnostics use the initial mount as their clock, reset only for a real reload, and never report after unmount.
+{
+  let now = 1_000;
+  const timers = [], diagnostics = [];
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => diagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let api, failed = 0, ready = 0;
+  const render = () => h.run(() => { api = bridge.useMapBridge(undefined, () => {}, { onFail: () => failed++, onReady: () => ready++ }); });
+  render(); now = 1_100; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_400; api.receive(JSON.stringify({ type: 'ready' })); render();
+  assert.equal(ready, 1); assert.deepEqual(diagnostics[0], { category: 'map_ready', durationMs: 400, provider: 'maplibre', outcome: 'ok' });
+  now = 1_500; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_700; api.receive(JSON.stringify({ type: 'ready' }));
+  assert.equal(diagnostics.filter(item => item.category === 'map_ready').length, 2); assert.equal(diagnostics[1].durationMs, 200);
+  const late = timers.at(-1); h.unmount(); now = 2_000; late.fn();
+  assert.equal(diagnostics.length, 2, 'unmount suppresses late diagnostics');
+  const timeoutTimers = [], timeoutDiagnostics = [], timeoutHooks = hooks();
+  const timeoutBridge = load('map-bridge.ts', { react: timeoutHooks.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => timeoutDiagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timeoutTimers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let timeoutFailed = 0; timeoutHooks.run(() => timeoutBridge.useMapBridge(undefined, () => {}, { onFail: () => timeoutFailed++ })); now = 2_100; timeoutTimers[0].fn();
+  assert.equal(timeoutFailed, 1); assert.deepEqual(timeoutDiagnostics[0], { category: 'map_failed', durationMs: 100, provider: 'maplibre', outcome: 'error' });
+}
+
+
+
 // 1. The bridge sends only the fields that changed; a large unchanged road never crosses again.
 {
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const { changed, seen } = bridge.changedFields({ a: 1, road: [[1, 2]] }, null);
   assert.deepEqual(Object.keys(changed), ['a', 'road'], 'the first crossing is the whole snapshot');
   assert.deepEqual(Object.keys(bridge.changedFields({ a: 2, road: [[1, 2]] }, seen).changed), ['a'], 'an unchanged field stays behind');
@@ -88,7 +114,7 @@ function load(file, modules, extra = {}) {
 }
 { // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [];
   let moving = false, api;
   const render = update => h.run(() => {
@@ -605,7 +631,7 @@ function hostHarness() {
 }
 { // A reloaded page re-arms the centre guard: its old viewport is not reported over the centre the bridge sends it.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [], at = { latitude: 31.9, longitude: 35.2 };
   let api;
   const render = () => h.run(() => { api = bridge.useMapBridge({ mode: 'pin', center: at }, () => {}, { onFail() {}, onCenter: p => centers.push(plain(p)) }); });
