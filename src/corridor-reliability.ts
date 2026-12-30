@@ -11,6 +11,8 @@ export type CorridorRoadCheckpoint = {
   status: 'open' | 'slow' | 'closed' | null;
   reportedAt: number | null;
   agreeing: number;
+  confidence?: 'fresh' | 'stale' | 'none';
+  uncertain?: boolean;
 };
 
 type CorridorState = 'open' | 'slow' | 'delayed' | 'closed';
@@ -73,7 +75,9 @@ export function buildCorridorBoard(
     let hasUnreportedCheckpoint = false;
 
     for (const cp of matching) {
-      if (cp.reportedAt == null || cp.status == null) hasUnreportedCheckpoint = true;
+      const unknownOpen = cp.status === 'open' && (cp.confidence === 'stale' || cp.uncertain);
+      if (cp.reportedAt == null || cp.status == null || unknownOpen) hasUnreportedCheckpoint = true;
+      if (unknownOpen) continue;
       if (cp.reportedAt != null && (lastConfirmedAt == null || cp.reportedAt > lastConfirmedAt)) {
         lastConfirmedAt = cp.reportedAt;
       }

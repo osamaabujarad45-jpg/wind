@@ -22,6 +22,12 @@
     },
     {
       "type": "index",
+      "name": "checkpoint_confirmations_user",
+      "tableName": "checkpoint_confirmations",
+      "sql": "CREATE INDEX checkpoint_confirmations_user ON checkpoint_confirmations(user_id)"
+    },
+    {
+      "type": "index",
       "name": "checkpoint_reports_recent",
       "tableName": "checkpoint_reports",
       "sql": "CREATE INDEX checkpoint_reports_recent ON checkpoint_reports(checkpoint_id, created_at)"
@@ -484,9 +490,15 @@
     },
     {
       "type": "table",
+      "name": "checkpoint_confirmations",
+      "tableName": "checkpoint_confirmations",
+      "sql": "CREATE TABLE checkpoint_confirmations (\n  report_id INTEGER NOT NULL REFERENCES checkpoint_reports(id) ON DELETE CASCADE,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  still INTEGER NOT NULL CHECK (still IN (0,1)),\n  created_at INTEGER NOT NULL,\n  PRIMARY KEY (report_id, user_id)\n)"
+    },
+    {
+      "type": "table",
       "name": "checkpoint_reports",
       "tableName": "checkpoint_reports",
-      "sql": "CREATE TABLE checkpoint_reports (\n  id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),\n  status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE checkpoint_reports (\n  id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),\n  status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, level TEXT NOT NULL DEFAULT '' CHECK (level IN ('','light','heavy')), direction TEXT NOT NULL DEFAULT 'both' CHECK (direction IN ('both','inbound','outbound')), source TEXT NOT NULL DEFAULT 'app' CHECK (source IN ('app','admin')), reporter_role TEXT NOT NULL DEFAULT 'driver' CHECK (reporter_role IN ('customer','driver','admin')), weight_bp INTEGER NOT NULL DEFAULT 10000 CHECK (weight_bp BETWEEN 1000 AND 50000))"
     },
     {
       "type": "table",
@@ -1279,6 +1291,65 @@
       ]
     },
     {
+      "name": "checkpoint_confirmations",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "report_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "user_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "still",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "checkpoint_reports",
+          "from": "report_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "checkpoint_reports",
       "columns": [
         {
@@ -1327,6 +1398,46 @@
           "type": "INTEGER",
           "notnull": 1,
           "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "level",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "direction",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'both'",
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "source",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'app'",
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "reporter_role",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'driver'",
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "weight_bp",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "10000",
           "pk": 0
         }
       ],

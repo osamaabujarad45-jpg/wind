@@ -161,18 +161,22 @@ try {
   await adminPage.goto(base + '/roads');
   await field(adminPage, c.roadName).fill('Readiness checkpoint');
   await adminPage.getByRole('checkbox', { name: 'Ramallah', exact: true }).click();
+  await adminPage.getByRole('checkbox', { name: 'Nablus', exact: true }).click();
   await button(adminPage, c.roadAdd).click();
   await adminPage.getByText(visibleText('Readiness checkpoint')).waitFor();
   await driverPage.goto(base + '/roads');
-  await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_slow)).click();
+  await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_light)).click();
   await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.status === 'slow'), 'Driver report missing');
   await customerPage.goto(base + '/roads');
   await customerPage.getByText(c.roadCorridors, { exact: true }).waitFor();
   await customerPage.getByLabel(new RegExp(`Ramallah.*${c.road_slow}`)).first().waitFor();
   const checkpointRow = customerPage.getByText(visibleText('Readiness checkpoint')).locator('xpath=../..');
-  await checkpointRow.getByText(c.road_slow, { exact: true }).waitFor();
-  assert.equal(await button(customerPage, new RegExp(c.roadReportAs.split('{s}')[0])).count(), 0);
-  pass('admin adds checkpoint, driver reports slow traffic, customer reads corridors and checkpoint without report permission');
+  await checkpointRow.getByText(c.road_light, { exact: true }).waitFor();
+  const stillButton = button(customerPage, c.roadStillLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_light));
+  await stillButton.click();
+  await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.youConfirmed === true && r.agreeing === 2), 'Customer Still confirmation missing');
+  await stillButton.waitFor({ state: 'hidden' });
+  pass('admin adds checkpoint, driver reports light traffic, customer reads slow corridor and confirms Still');
 
   if (readinessServices.includes('freight')) {
     stage = 'freight offer and destination filter';

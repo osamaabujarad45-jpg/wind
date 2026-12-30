@@ -974,5 +974,13 @@
         { "method": "GET", "path": "/api/admin/pilot-metrics", "anonymousStatus": 401 }
       ]
     }
+    ,{
+      "packet": "t2-road-confirm",
+      "source": "server/domain/road-confirm.ts",
+      "registrar": "registerRoadConfirmRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/roads/:id/confirm", "anonymousStatus": 401 }
+      ]
+    }
   ]
 }

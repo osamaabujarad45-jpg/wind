@@ -135,6 +135,7 @@ const suites = [
   "cancel-race.test.mjs",
   "roads.test.mjs",
   "roads-utils.test.mjs",
+  "road-consensus.test.mjs",
   "home-places-cache.test.mjs",
   "messages-only.test.mjs",
   "chat.test.mjs",

@@ -179,6 +179,14 @@ CREATE TABLE IF NOT EXISTS checkpoint_reports (
   id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),
   status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(checkpoint_id, created_at);
+CREATE TABLE IF NOT EXISTS checkpoint_confirmations (
+  report_id INTEGER NOT NULL REFERENCES checkpoint_reports(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  still INTEGER NOT NULL CHECK (still IN (0,1)),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (report_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS checkpoint_confirmations_user ON checkpoint_confirmations(user_id);
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
@@ -269,6 +277,17 @@ for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'
     // Scheduled orders already visible to drivers before release alerts existed must not all alert at once on upgrade.
     if (column === 'job_alerted_at') db.prepare('UPDATE orders SET job_alerted_at = ? WHERE scheduled_for IS NOT NULL AND scheduled_for <= ?').run(Date.now(), Date.now() + 30 * 60_000);
   }
+}
+// T2 traffic metadata is additive and idempotent. Older SQLite snapshots keep their v3 user_version.
+for (const [column, definition] of [
+  ['level', "TEXT NOT NULL DEFAULT '' CHECK (level IN ('','light','heavy'))"],
+  ['direction', "TEXT NOT NULL DEFAULT 'both' CHECK (direction IN ('both','inbound','outbound'))"],
+  ['source', "TEXT NOT NULL DEFAULT 'app' CHECK (source IN ('app','admin'))"],
+  ['reporter_role', "TEXT NOT NULL DEFAULT 'driver' CHECK (reporter_role IN ('customer','driver','admin'))"],
+  ['weight_bp', 'INTEGER NOT NULL DEFAULT 10000 CHECK (weight_bp BETWEEN 1000 AND 50000)'],
+] as const) {
+  if (!(db.prepare('PRAGMA table_info(checkpoint_reports)').all() as Row[]).some(r => r.name === column))
+    db.exec(`ALTER TABLE checkpoint_reports ADD COLUMN ${column} ${definition}`);
 }
 // A11 door cash: the five door columns are one immutable fact once collected_cents is set. Created after the ALTERs above,
 // because the columns do not exist in a database older than this build. Same rule as postgres-door-cash.sql.
@@ -763,7 +782,7 @@ try {
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
 // W6-02: shared seats on published intercity trips (docs/requirements/W6-SHARED-SEATS.md; additive, user_version stays 3).
-// Empty and unread until WIND_SHARED_TRIPS=1. PostgreSQL has the same tables from migration 68.
+// Empty and unread until WIND_SHARED_TRIPS=1. PostgreSQL has the same tables from migration 72.
 db.exec('BEGIN IMMEDIATE');
 try {
   db.exec(`
