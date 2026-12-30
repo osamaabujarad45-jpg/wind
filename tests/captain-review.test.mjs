@@ -17,6 +17,7 @@ try {
 
   // 1. The admin sees what the applicant wrote, and a correction makes an approval of the old details miss.
   const applicant = await wind.register('0599350001', 'Synthetic Applicant');
+  assert.equal((await call('/captain/application', applicant)).declined, false, 'nobody has applied yet');
   const apply = (plate, extra = {}) => call('/captain/application', applicant, { vehicle: 'car', plate, carDetails: car, ...extra });
   await apply('1-1111-11', { documents: { licence: { kind: 'reference', label: 'L-778' } } });
   const first = await review(applicant.id);
@@ -46,6 +47,9 @@ try {
   const refusal = decline(fixed.captainApproval, 'The plate does not match the car');
   const answers = await Promise.all([1, 2].map(() => call(`/admin/users/${applicant.id}/decline`, admin, refusal)));
   assert.deepEqual(answers, [{ ok: true }, { ok: true }], 'the same refusal twice is one refusal');
+  // Without a push the applicant would find only the empty form again: the app can say there is an answer, and only to them.
+  const answered = async who => (await call('/captain/application', who)).declined;
+  assert.deepEqual([await answered(applicant), await answered(admin)], [true, false]);
   const changed = { expect: 409, error: 'user_changed' };
   const refuse = (who, body, options) => call(`/admin/users/${who.id}/decline`, admin, body, options);
   await refuse(applicant, { ...refusal, reason: 'Different reason for the same car' }, changed);
@@ -68,7 +72,9 @@ try {
   for (const row of logged) assert.ok(!row.detail.includes(refusal.reason) && !row.detail.includes(previous.reason));
 
   // Same revision and same reason, but a new application. The earlier decision cannot delete it or replay once it is decided.
+  assert.equal(await answered(other), true);
   const newer = await otherApplication('5-5555-55');
+  assert.equal(await answered(other), false, 'a new application waits: the old answer is over');
   assert.equal(newer.expectedRevision, previous.expectedRevision);
   assert.notEqual(newer.expectedApplicationId, previous.expectedApplicationId);
   await refuse(other, previous, changed);

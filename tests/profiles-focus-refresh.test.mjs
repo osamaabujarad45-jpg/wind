@@ -42,7 +42,7 @@ function makeMe(profileOverrides = {}, userOverrides = {}) {
   };
 }
 
-function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async () => ({ mode: 'shop', path: null }), language = 'en' } = {}) {
+function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async () => ({ mode: 'shop', path: null }), language = 'en', declined = false } = {}) {
   let states = [], cursor = 0, currentMe = initialMe, currentNotice = notice;
   let effects = [], focusCallbacks = [], focusCleanups = [];
   let refreshCalls = 0, fullRefreshCalls = 0, switchCalls = [], replaces = [], setParamCalls = [], timers = 0;
@@ -119,6 +119,7 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
     },
     '../api': {
       api: (path, body) => apiHandler(path, body),
+      useApi: path => ({ data: path === '/captain/application' ? { declined } : undefined }),
       ApiError: FakeApiError,
       SUPPORT_URL: '',
     },
@@ -310,6 +311,7 @@ function createSessionHarness({
     runInNewContext(compile('../src/api-client.ts'), apiClientSandbox, { filename: 'src/api-client.ts' });
     apiClientMod = apiClientSandbox.module.exports;
     sharedApi = {
+      useApi: () => ({ data: undefined }),
       API_URL: 'http://127.0.0.1:4191',
       ApiError: apiClientMod.ApiError,
       SUPPORT_URL: '',
@@ -334,6 +336,7 @@ function createSessionHarness({
       triggerUnauthorized: () => unauthorized?.(),
     };
     sharedApi = {
+      useApi: () => ({ data: undefined }),
       API_URL: 'http://127.0.0.1:4191',
       ApiError: FakeApiError,
       SUPPORT_URL: '',
@@ -426,6 +429,16 @@ function createSessionHarness({
     get configureApiCalls() { return configureApiCalls; },
   };
 }
+
+test('a refused captain finds the answer beside Apply, not only in a push', async () => {
+  for (const [language, declined] of [['en', true], ['ar', true], ['en', false]]) {
+    const c = copy[language], tree = await harness({ language, declined, initialMe: makeMe({ captain: null }) }).render();
+    assert.equal(walk(tree).find(n => n.type === 'ListRow' && n.props.label === c.profileApplyCaptain).props.value, declined ? c.profileState_rejected : undefined);
+  }
+  const apply = readFileSync(new URL('../src/app/captain-apply.tsx', import.meta.url), 'utf8');
+  assert.match(apply, /step === 'car' && answer\.data\?\.declined && [\s\S]{0,120}<Banner [^>]*text=\{c\.profileState_rejected\} action=\{c\.support\} onAction=\{\(\) => router\.push\('\/support'\)\}/,
+    'the form says so too, and leads to the reason');
+});
 
 test('returning to the same mounted /profiles screen refreshes stale pending Captain and Shop state once without polling', async () => {
   const h = harness();
