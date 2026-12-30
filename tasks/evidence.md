@@ -1117,3 +1117,15 @@ Release remains **HOLD** (browser/software gates complete; physical `1.1.22 vc81
     - Full `scripts/check-real-user-ui.mjs` (tree `d5e360d7`): **PASS `262/262` stages, `0` overlaps, `0` obstructions, `0` crushed maps, `0` runtime errors, `32/32` remake resize paints**, exit `0`, log `/home/agent/gate-logs/wind-p2qa-realuser-MfKzsEKB.log` (archived `_pass2_lock_realuser.log`).
     - Full `scripts/check-a11y.mjs --no-build` (tree `d5e360d7`): **PASS `280/280` views, `0` findings**, exit `0`, log `/home/agent/gate-logs/wind-p2qa-a11y-8FATe0QR.log` (archived `_pass2_lock_a11y.log`).
   - **Limits & next gate:** Browser/software gates are green and Pass 2 design is locked. Next fresh thread owns Phase 5: `1.1.22 vc81` EAS Build (`production-apk`) + physical OPPO `CPH2127` acceptance (`RG-04`..`RG-09`), plus PG 16 parity / audit / load reruns on the final SHA.
+
+## Chat outbox & session post-await fence fix · 30 December 2026
+
+Release remains **HOLD**. Fixes a confirmed persistence race reported by a late-completing Helium audit on top of `78b29577` (zero UI, copy, asset, or `native-runtime.json` changes; Pass 2 Design Lock `7645b909…` unchanged).
+
+- **Scope:**
+  - `src/chat-outbox.ts`: inline `if (!active)` + `if (io.canWrite && (!(await io.canWrite()) || !active))` across all three `persist()` checkpoints (checking `!active` in the exact same synchronous step as `io.read()`/`io.write()` with zero wrapper microtask hop and zero `await` when `io.canWrite` is omitted), pre-`io.read()` `!active` guard in `load()`, and post-`io.write()` `!active` guard before mutating `knownOnDisk`.
+  - `src/app/order/[id].tsx`: `useChatOutbox` `canWrite` re-checks `credential === apiSessionCredential() && sessionRevision === apiSessionRevision()` after `await storage.get('token', true)`.
+  - `src/session.tsx`: `ended()` re-checks `dead === apiSessionCredential()` after `await dropAccountOutboxStore(deadUser)` before calling `endLocally()`.
+  - `tests/chat-outbox.test.mjs`: deterministic tests retiring `store.clear(false)` during each of the 1st, 2nd, and 3rd `persist()` `canWrite()` calls (verifying `durable === false`, `writes === 0`, expected read counts, and `saved === null`), same-microtask-turn write checks with and without `canWrite`, same-drain retirement at `canWrite #3`, plus assertions for the post-`await` session fences.
+- **Remote Docker verification (`pwsh -File test.ps1`, pinned Node `v24.12.0`, exact source/test tree `8fea6d0df0d16c002613d4ab4af0a36046e76e40`):**
+  - `sbx_001m7sknp49sr4g8bytx182r0z2` (`imp-host-c`, `9` vendor links; provenance limit: `878/878` uncached npm tarballs matched `package-lock.json` `669c2357…`): `typecheck`, `lint` (`0` warnings), `platform` (`native runtime 1.1.22 matches its record`), `unit` (**`327/327` suites**), and `export` (`no retired API host`): **PASS**, exit `0`, log `/home/agent/gate-logs/wind-check.XLT3CAOM.log` (archived `C:\w\wind-private-evidence\2026-12-29\phase5\wind-check.XLT3CAOM.log`).

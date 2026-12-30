@@ -366,24 +366,108 @@ for (const refused of [true, false]) {
   await Promise.all([loading, clearing]);
   assert.equal(saved, initial, 'a load retired during canWrite cannot overwrite storage with its merged snapshot');
 }
-{
-  let saved = null, allow = true, enterCanWrite, release;
+for (const pauseOnCall of [1, 2, 3]) {
+  let saved = null, reads = 0, writes = 0, canWriteCalls = 0, saving = false, enterCanWrite, release;
   const entered = new Promise(resolve => { enterCanWrite = resolve; });
   const canWrite = new Promise(resolve => { release = resolve; });
   const io = {
-    read: async () => saved,
-    write: async value => { saved = value; },
-    canWrite: () => { if (allow) return true; enterCanWrite(); return canWrite; },
+    read: async () => { if (saving) reads++; return saved; },
+    write: async value => { if (saving) writes++; saved = value; },
+    canWrite: () => {
+      if (!saving) return true;
+      canWriteCalls++;
+      if (canWriteCalls === pauseOnCall) { enterCanWrite(); return canWrite; }
+      return true;
+    },
   };
   const store = outboxStore(io, () => 2_000);
   await store.load();
-  allow = false;
-  const pending = store.save(queue([], 912, 'Retired before persist', 1_000, null).list);
+  saving = true;
+  const pending = store.save(queue([], 912 + pauseOnCall, `Retired at persist canWrite #${pauseOnCall}`, 1_000, null).list);
   await entered;
   const clearing = store.clear(false);
   release(true);
-  await Promise.all([pending, clearing]);
-  assert.equal(saved, null, 'a persist retired during canWrite cannot write private text');
+  const [durable] = await Promise.all([pending, clearing]);
+  assert.equal(durable, false, `persist retired during canWrite #${pauseOnCall} reports non-durable`);
+  assert.equal(canWriteCalls, pauseOnCall, `persist retired during canWrite #${pauseOnCall} stops without advancing to later checkpoints`);
+  assert.equal(reads, pauseOnCall === 1 ? 0 : 1, `persist retired during canWrite #${pauseOnCall} performs only expected reads`);
+  assert.equal(writes, 0, `persist retired during canWrite #${pauseOnCall} never calls io.write`);
+  assert.equal(saved, null, `a persist retired during canWrite #${pauseOnCall} cannot write private text`);
+}
+// Without canWrite, persist checks active synchronously after io.read with zero extra microtask hop before io.write.
+{
+  let saved = null, writes = 0, saving = false, enterRead, releaseRead, clearing = Promise.resolve();
+  const readStarted = new Promise(resolve => { enterRead = resolve; });
+  const readGate = new Promise(resolve => { releaseRead = resolve; });
+  const store = outboxStore({
+    read: () => { if (!saving) return Promise.resolve(saved); enterRead(); return readGate; },
+    write: async value => { writes++; saved = value; },
+  }, () => 2_000);
+  await store.load();
+  saving = true;
+  let wroteBeforeQueuedClear = false;
+  const pending = store.save(queue([], 916, 'Same-turn write without canWrite', 1_000, null).list);
+  await readStarted;
+  releaseRead(null);
+  queueMicrotask(() => { wroteBeforeQueuedClear = writes === 1; clearing = store.clear(false); });
+  const [durable] = await Promise.all([pending, clearing]);
+  assert.equal(wroteBeforeQueuedClear, true, 'without canWrite, io.write starts in the same microtask turn as io.read resume');
+  assert.equal(durable, true);
+}
+// With canWrite #3, checking !active and starting io.write happen in the same microtask turn as canWrite resolves (no wrapper hop).
+{
+  let saved = null, writes = 0, canWriteCalls = 0, saving = false, enterCanWrite, release, clearing = Promise.resolve();
+  const entered = new Promise(resolve => { enterCanWrite = resolve; });
+  const canWrite = new Promise(resolve => { release = resolve; });
+  const store = outboxStore({
+    read: async () => saved,
+    write: async value => { writes++; saved = value; },
+    canWrite: () => {
+      if (!saving) return true;
+      canWriteCalls++;
+      if (canWriteCalls === 3) { enterCanWrite(); return canWrite; }
+      return true;
+    },
+  }, () => 2_000);
+  await store.load();
+  saving = true;
+  let wroteBeforeQueuedClear = false;
+  const pending = store.save(queue([], 918, 'Same-turn write after canWrite #3', 1_000, null).list);
+  await entered;
+  release(true);
+  queueMicrotask(() => { wroteBeforeQueuedClear = writes === 1; clearing = store.clear(false); });
+  const [durable] = await Promise.all([pending, clearing]);
+  assert.equal(wroteBeforeQueuedClear, true, 'io.write starts in the exact microtask turn canWrite #3 resolves, leaving no gap for retirement');
+  assert.equal(durable, true);
+}
+// Even if clear(false) lands in the exact same microtask drain immediately before persist resumes from canWrite #3, io.write never runs.
+{
+  let saved = null, writes = 0, canWriteCalls = 0, saving = false, enterCanWrite, release, clearing = Promise.resolve();
+  const entered = new Promise(resolve => { enterCanWrite = resolve; });
+  const canWrite = new Promise(resolve => { release = resolve; });
+  const store = outboxStore({
+    read: async () => saved,
+    write: async value => { writes++; saved = value; },
+    canWrite: () => {
+      if (!saving) return true;
+      canWriteCalls++;
+      if (canWriteCalls === 3) {
+        canWrite.then(() => { clearing = store.clear(false); });
+        enterCanWrite();
+        return canWrite;
+      }
+      return true;
+    },
+  }, () => 2_000);
+  await store.load();
+  saving = true;
+  const pending = store.save(queue([], 917, 'Same-drain retirement at canWrite #3', 1_000, null).list);
+  await entered;
+  release(true);
+  const [durable] = await Promise.all([pending, clearing]);
+  assert.equal(durable, false, 'same-drain retirement before canWrite #3 continuation reports non-durable');
+  assert.equal(writes, 0, 'same-drain retirement before canWrite #3 continuation never calls io.write');
+  assert.equal(saved, null, 'same-drain retirement before canWrite #3 continuation cannot write private text');
 }
 // If a read cannot write, keep the known-on-disk set tied to the actual disk so a later retry persists memory-only text.
 {
@@ -449,7 +533,8 @@ assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard
 const sessionSource = readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8');
 assert.match(sessionSource, /if \(revoke && endedUser\) await storage\.exclusive\(async \(\) => \{[\s\S]*?if \(await storage\.get\('token', true\) === null\) await storage\.set\(outboxKey\(endedUser\), null, true\)/, 'chosen sign-out purges the durable outbox only while no replacement token exists');
 assert.match(sessionSource, /if \(revoke\) await clearAccountOutboxStore\(endedUser, false\)/, 'chosen sign-out retires the mounted outbox before the guarded key purge');
-assert.match(screen, /const credential = apiSessionCredential\(\);[\s\S]*?credential !== null && credential === apiSessionCredential\(\)[\s\S]*?sessionRevision === apiSessionRevision\(\)/, 'outbox writes are fenced to the original non-null session credential and revision');
+assert.match(screen, /const credential = apiSessionCredential\(\);[\s\S]*?credential !== null && credential === apiSessionCredential\(\)[\s\S]*?sessionRevision === apiSessionRevision\(\) && \(await storage\.get\('token', true\)\) === credential[\s\S]*?&& credential === apiSessionCredential\(\) && sessionRevision === apiSessionRevision\(\)/, 'outbox writes are fenced to the original non-null session credential and revision before and after async token read');
+assert.match(sessionSource, /if \(dead === apiSessionCredential\(\)\) \{\s*if \(deadUser\) await dropAccountOutboxStore\(deadUser\)\.catch\(\(\) => \{\}\);\s*if \(dead === apiSessionCredential\(\)\) endLocally\(\);\s*\}/, 'forced session expiry rechecks the active credential after awaiting outbox retirement');
 assert.match(sessionSource, /if \(endedUser\) void dropAccountOutboxStore\(endedUser\)\.catch\(\(\) => \{\}\)/, 'a generic token event only retires this tab memory');
 assert.doesNotMatch(sessionSource, /if \(endedUser\) void dropAccountOutboxStore\(endedUser,[\s\S]*outboxKey\(endedUser\)/, 'forced expiry and replacement sessions never purge the shared durable key');
 // A closed chat says how many messages wait: before, a captain's "I'm at the other gate" made no visible mark on the order screen.

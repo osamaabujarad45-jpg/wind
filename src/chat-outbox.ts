@@ -124,9 +124,11 @@ export function outboxStore(io: OutboxIO, now: () => number, lockName = 'wind.ch
     (expiryTimer as unknown as { unref?: () => void }).unref?.();
   };
   const persist = async (nextList: Unsent[], removals: ReadonlySet<string>) => exclusive(async () => {
-    if (io.canWrite && !(await io.canWrite())) return { list, durable: false };
+    if (!active) return { list, durable: false };
+    if (io.canWrite && (!(await io.canWrite()) || !active)) return { list, durable: false };
     const raw = await io.read();
-    if (!active || (io.canWrite && !(await io.canWrite()))) return { list, durable: false };
+    if (!active) return { list, durable: false };
+    if (io.canWrite && (!(await io.canWrite()) || !active)) return { list, durable: false };
     const parsed = parse(raw);
     const diskIds = requestIds(parsed);
     const effectiveRemovals = new Set(removals);
@@ -136,8 +138,10 @@ export function outboxStore(io: OutboxIO, now: () => number, lockName = 'wind.ch
     }
     const disk = readOutbox(parsed, now());
     const merged = mergeOutbox(disk, nextList, now()).filter(entry => !effectiveRemovals.has(entry.requestId));
-    if (!active || (io.canWrite && !(await io.canWrite()))) return { list, durable: false };
+    if (!active) return { list, durable: false };
+    if (io.canWrite && (!(await io.canWrite()) || !active)) return { list, durable: false };
     await io.write(encoded(merged));
+    if (!active) return { list, durable: true };
     knownOnDisk.clear();
     for (const entry of merged) knownOnDisk.add(entry.requestId);
     return { list: merged, durable: true };
@@ -185,6 +189,7 @@ export function outboxStore(io: OutboxIO, now: () => number, lockName = 'wind.ch
         const wasReadFailed = readFailed;
         try {
           await exclusive(async () => {
+            if (!active) return;
             const raw = await io.read();
             if (!active) return;
             const parsed = parse(raw);

@@ -268,7 +268,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     finally {
       if (dead === apiSessionCredential()) {
         if (deadUser) await dropAccountOutboxStore(deadUser).catch(() => {});
-        endLocally();
+        if (dead === apiSessionCredential()) endLocally();
       }
       if (revokedCredential.current === dead) {
         revokedCredential.current = null;

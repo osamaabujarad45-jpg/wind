@@ -1477,7 +1477,8 @@ function useChatOutbox(userId?: number) {
       write: value => storage.set(outboxKey(userId), value, true),
       exclusive: (run, lock) => storage.exclusive(run, lock),
       canWrite: async () => credential !== null && credential === apiSessionCredential()
-        && sessionRevision === apiSessionRevision() && (await storage.get('token', true)) === credential,
+        && sessionRevision === apiSessionRevision() && (await storage.get('token', true)) === credential
+        && credential === apiSessionCredential() && sessionRevision === apiSessionRevision(),
     }, Date.now, sessionRevision);
   });
   const [unsent, setUnsent] = useState<Unsent[]>(() => store?.list ?? []);
