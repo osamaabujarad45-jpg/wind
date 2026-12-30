@@ -68,7 +68,7 @@ const owner = createDrillOwner({ kind: 'host-release', verifyDaemon });
 const removeSignals = owner.installSignalHandlers({ discoverDocker: true });
 const hostName = owner.runId, azureName = `${owner.runId}-azure`, networkName = `${owner.runId}-net`;
 const dockerfile = `FROM ubuntu:24.04@${baseDigest}
-RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates iproute2 iptables psmisc gnupg xz-utils unattended-upgrades apt-transport-https debian-keyring debian-archive-keyring caddy openssl
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus sudo curl ca-certificates iproute2 iptables psmisc gnupg xz-utils aapt unattended-upgrades apt-transport-https debian-keyring debian-archive-keyring caddy openssl
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 `;
