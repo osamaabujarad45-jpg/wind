@@ -649,7 +649,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned ? r.dropoff_note : '',
     detail: owner || assigned ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
     contact: partyPhones ? r.contact : null, // drivers see phones only after accepting, and only inside the contact window
-    pickupContact: partyPhones ? r.pickup_contact ?? r.contact : null,
+    // A captain calls the shop while the job runs; once it ends, the shop's number is no longer theirs to keep.
+    pickupContact: partyPhones && (r.service !== 'shop' || owner || activeStatuses.includes(r.status)) ? r.pickup_contact ?? r.contact : null,
     recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),

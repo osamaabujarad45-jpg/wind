@@ -80,3 +80,27 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
     if (!ok) assert.ok(!job.find('Button',action).disabled, 'a failed request can be retried');
   });
 }
+
+// The captain at the counter: one labelled call to the shop, whether the order is ready or not, and never the customer's number under it.
+const handover = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'ShopHandover');
+const handoverScript = new vm.Script(ts.transpileModule(handover.getText(ast).replace(/^export /, '') + '\nmodule.exports=ShopHandover;', {
+  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+}).outputText);
+for (const language of ['en', 'ar']) for (const state of ['ready', 'preparing']) test(`${language} captain can call the shop at pickup (${state})`, () => {
+  const c = copy[language], opened = [], mod = { exports: null };
+  handoverScript.runInNewContext({ module: mod, ...Object.fromEntries(kinds.map(k => [k, k])), handoverExceptions: [],
+    React: { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props: props || {}, children }) },
+    useCopy: () => ({ c, language, err: () => 'retry', openLink: url => opened.push(url) }), isolate, latinDigits: t => t,
+    useState: initial => [initial, () => {}], useRef: () => ({ current: null }), useOnce: () => fn => fn(), fill: text => text });
+  const calls = pickupContact => {
+    const found = [], walk = el => { if (Array.isArray(el)) el.forEach(walk); else if (el && typeof el === 'object') { if (el.type === 'Button' && el.props.icon === 'call-outline') found.push(el.props); el.children.forEach(walk); } };
+    walk(mod.exports({ order: { id: 45, contact: '0599000001', pickupContact, shop: { state, merchantName: 'مخبز الريحان', packages: [], lines: [] } } }));
+    return found;
+  };
+  const [call, ...more] = calls('0599000300');
+  assert.equal(more.length, 0);
+  assert.equal(call.title, `${c.call} · ${isolate('مخبز الريحان')}`);
+  call.onPress();
+  assert.deepEqual(opened, ['tel:0599000300']);
+  assert.deepEqual([calls(null).length, calls('0599000001').length], [0, 0], 'no shop number, no button');
+});

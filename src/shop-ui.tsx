@@ -407,7 +407,7 @@ function AcceptClock({ until }: { until: number }) {
 
 /** The captain at the shop (DLV-13): check the packages and bags, then enter the shop's code, or report what is wrong. */
 export function ShopHandover({ order, onChange, onReload }: { order: Order; onChange: (o: Order) => void; onReload: () => Promise<unknown> }) {
-  const { c, language, err } = useCopy();
+  const { c, language, err, openLink } = useCopy();
   const s = order.shop!;
   const [code, setCode] = useState('');
   const [problem, setProblem] = useState<(typeof handoverExceptions)[number] | ''>('');
@@ -448,7 +448,10 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     } catch (e) { setError(err(e)); if (e instanceof ApiError && e.status === 409) await onReload(); }
     finally { setBusy(''); }
   }
-  if (s.state !== 'ready') return <Card tone="muted"><Txt>{s.handoverException ? fill(c.shopWaitFix, { problem: c[`handover_${s.handoverException}`] }) : c.shopWaitReady}</Txt></Card>;
+  // Each order copies the shop's phone as its pickup contact; a shop with none leaves the customer's own number there.
+  const phone = order.pickupContact && order.pickupContact !== order.contact ? order.pickupContact : null;
+  const callShop = phone && <Button title={`${c.call} · ${isolate(s.merchantName)}`} icon="call-outline" variant="outline" onPress={() => openLink(`tel:${phone}`)} />;
+  if (s.state !== 'ready') return <Card tone="muted"><Txt>{s.handoverException ? fill(c.shopWaitFix, { problem: c[`handover_${s.handoverException}`] }) : c.shopWaitReady}</Txt>{callShop}</Card>;
   const packages = s.packages ?? [];
   return <Card>
     <Section title={c.shopCollectTitle} />
@@ -459,6 +462,7 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
       keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}
       onPress={() => send({ result: 'ok' })} />
+    {callShop}
     {reporting ? <>
       <Choices label={c.shopProblem} value={problem} onChange={setProblem} items={handoverExceptions.map(k => ({ key: k, label: c[`handover_${k}`] }))} />
       <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={problem ? undefined : c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
