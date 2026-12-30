@@ -40,5 +40,9 @@ export function openNow(shifts: readonly ShiftWindow[], daysOff: readonly string
     : (s.weekday === weekday && minute >= s.openMin) || (s.weekday === (weekday + 6) % 7 && minute < s.closeMin));
 }
 
+/** Why Wind keeps an approved shop closed: its licence ran out, or support paused it for another reason. Null when nothing does. */
+export const windPause = (shop: { status: string; licenceExpiresAt?: number }, at: number): 'licence' | 'support' | null =>
+  shop.status !== 'paused' ? null : shop.licenceExpiresAt !== undefined && shop.licenceExpiresAt <= at ? 'licence' : 'support';
+
 /** Minutes a new order needs now: the usual time plus a running rush. */
 export const prepNow = (usual: number, extra: number, until: number, at: number) => Math.min(MAX_PREP_MINUTES, usual + (until > at ? extra : 0));

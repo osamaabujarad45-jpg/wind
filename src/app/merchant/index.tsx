@@ -125,7 +125,9 @@ export default function MerchantHome() {
           <Txt variant="label" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
         </Row>
       </Row></PlateRow>
-      {merchant.status === 'active' && <PlateRow style={{ paddingHorizontal: space[4] }}><MerchantBusy merchant={merchant} reload={mine.reload} /></PlateRow>}
+      {/* A shop that takes no orders sees how to start here, where it waits for them. */}
+      {shopProfile && (merchant.status === 'paused' || merchant.pausedNew) && <PlateRow pad><MerchantControls merchant={merchant} reload={mine.reload} pinned /></PlateRow>}
+      {merchant.status === 'active' && !merchant.pausedNew && <PlateRow style={{ paddingHorizontal: space[4] }}><MerchantBusy merchant={merchant} reload={mine.reload} /></PlateRow>}
     </Plate>
     {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{open.length}</Txt>

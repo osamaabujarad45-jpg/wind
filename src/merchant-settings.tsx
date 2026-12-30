@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
+import { router } from 'expo-router';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
 import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
 import { HOURS_PRESETS } from './merchant-catalogue';
-import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
+import { BUSY_EXTRA_MINUTES_VALUES, nextDates, windPause } from './merchant-schedule';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
@@ -22,7 +23,8 @@ type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown
 
 export function merchantStatus(merchant: Merchant, c: Copy) {
   if (merchant.status === 'pending') return c.merchantPending;
-  if (merchant.status === 'paused') return c.merchantLicencePaused;
+  const pause = windPause(merchant, serverNow());
+  if (pause) return pause === 'licence' ? c.merchantLicencePaused : c.merchantStatus_paused;
   if (merchant.pausedNew) return c.merchantPausedNew;
   return merchant.open ? c.shopOpen : merchant.dayOff ? c.shopClosedToday : c.shopClosed;
 }
@@ -40,6 +42,9 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
     catch (error) { setError(err(error)); }
     finally { setBusy(false); }
   }
+
+  // Neither switch does anything while Wind holds the shop closed: only support can open it again.
+  if (windPause(merchant, serverNow())) return <Button title={c.support} icon="chatbubble-ellipses-outline" onPress={() => router.push('/support')} />;
 
   return <View style={{ gap: 8, marginBottom: pinned ? 0 : 12 }}>
     {!pinned && <Txt variant="caption">{c.merchantPauseHint}</Txt>}
