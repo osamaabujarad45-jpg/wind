@@ -924,6 +924,24 @@
       ]
     },
     {
+      "packet": "w6-shared-seats",
+      "source": "server/domain/trips.ts",
+      "registrar": "registerTrips",
+      "endpoints": [
+        { "method": "POST", "path": "/api/trips", "anonymousStatus": 404 },
+        { "method": "GET", "path": "/api/trips", "anonymousStatus": 404 },
+        { "method": "GET", "path": "/api/trips/mine", "anonymousStatus": 404 },
+        { "method": "GET", "path": "/api/trips/:id", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/hold", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/book", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/seats", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/confirm", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/delay", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/trips/:id/withdraw", "anonymousStatus": 404 },
+        { "method": "POST", "path": "/api/orders/:id/seats", "anonymousStatus": 404 }
+      ]
+    },
+    {
       "packet": "p37-dispatch-pair-blocks",
       "source": "server/domain/pair-blocks.ts",
       "registrar": "registerPairBlockRoutes",

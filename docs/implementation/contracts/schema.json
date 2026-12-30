@@ -322,6 +322,12 @@
     },
     {
       "type": "index",
+      "name": "seat_holds_trip",
+      "tableName": "seat_holds",
+      "sql": "CREATE INDEX seat_holds_trip ON seat_holds(trip_id, expires_at)"
+    },
+    {
+      "type": "index",
       "name": "security_events_action_id",
       "tableName": "security_events",
       "sql": "CREATE INDEX security_events_action_id ON security_events(action, id)"
@@ -439,6 +445,24 @@
       "name": "support_threads_user",
       "tableName": "support_threads",
       "sql": "CREATE INDEX support_threads_user ON support_threads(user_id, status)"
+    },
+    {
+      "type": "index",
+      "name": "trip_bookings_trip",
+      "tableName": "trip_bookings",
+      "sql": "CREATE INDEX trip_bookings_trip ON trip_bookings(trip_id)"
+    },
+    {
+      "type": "index",
+      "name": "trips_captain",
+      "tableName": "trips",
+      "sql": "CREATE INDEX trips_captain ON trips(captain_id, state, depart_from)"
+    },
+    {
+      "type": "index",
+      "name": "trips_open",
+      "tableName": "trips",
+      "sql": "CREATE INDEX trips_open ON trips(from_city, to_city, depart_from) WHERE state IN ('published','confirmed')"
     },
     {
       "type": "index",
@@ -784,6 +808,12 @@
     },
     {
       "type": "table",
+      "name": "seat_holds",
+      "tableName": "seat_holds",
+      "sql": "CREATE TABLE seat_holds (\n      rider_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,\n      trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,\n      seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 7),\n      expires_at INTEGER NOT NULL\n    )"
+    },
+    {
+      "type": "table",
       "name": "security_events",
       "tableName": "security_events",
       "sql": "CREATE TABLE security_events (\n  id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)"
@@ -865,6 +895,18 @@
       "name": "support_threads",
       "tableName": "support_threads",
       "sql": "CREATE TABLE support_threads (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  status TEXT NOT NULL CHECK (status IN ('open','closed')), tags TEXT NOT NULL DEFAULT '', last_from TEXT NOT NULL CHECK (last_from IN ('user','staff')),\n  closed_by INTEGER REFERENCES users(id), closed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n  waiting_since INTEGER)"
+    },
+    {
+      "type": "table",
+      "name": "trip_bookings",
+      "tableName": "trip_bookings",
+      "sql": "CREATE TABLE trip_bookings (\n      order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,\n      trip_id INTEGER NOT NULL REFERENCES trips(id),\n      seats_booked INTEGER NOT NULL CHECK (seats_booked BETWEEN 1 AND 7),\n      seat_price_agorot INTEGER NOT NULL CHECK (seat_price_agorot > 0),\n      created_at INTEGER NOT NULL\n    )"
+    },
+    {
+      "type": "table",
+      "name": "trips",
+      "tableName": "trips",
+      "sql": "CREATE TABLE trips (\n      id INTEGER PRIMARY KEY,\n      captain_id INTEGER NOT NULL REFERENCES users(id),\n      request_id TEXT NOT NULL,\n      payload_hash TEXT NOT NULL,\n      from_city TEXT NOT NULL, to_city TEXT NOT NULL,\n      meet_lat REAL NOT NULL, meet_lng REAL NOT NULL, meet_note TEXT NOT NULL,\n      drop_lat REAL NOT NULL, drop_lng REAL NOT NULL, drop_note TEXT NOT NULL,\n      depart_from INTEGER NOT NULL, depart_to INTEGER NOT NULL,\n      first_depart_from INTEGER NOT NULL,\n      minutes INTEGER NOT NULL CHECK (minutes BETWEEN 1 AND 600),\n      seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 7),\n      seat_price_agorot INTEGER NOT NULL CHECK (seat_price_agorot > 0),\n      state TEXT NOT NULL CHECK (state IN ('published','confirmed','withdrawn','ended')),\n      state_reason TEXT,\n      reminded_at INTEGER,\n      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n      UNIQUE (captain_id, request_id),\n      CHECK (depart_to >= depart_from AND depart_from >= first_depart_from AND from_city <> to_city)\n    )"
     },
     {
       "type": "table",
@@ -6720,6 +6762,65 @@
       ]
     },
     {
+      "name": "seat_holds",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "rider_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "trip_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "seats",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "expires_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "trips",
+          "from": "trip_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "users",
+          "from": "rider_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "security_events",
       "columns": [
         {
@@ -8109,6 +8210,274 @@
           "seq": 0,
           "table": "users",
           "from": "user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "trip_bookings",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "order_id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "trip_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "seats_booked",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "seat_price_agorot",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "trips",
+          "from": "trip_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "trips",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "captain_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "payload_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "from_city",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "to_city",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "meet_lat",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "meet_lng",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "meet_note",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "drop_lat",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "drop_lng",
+          "type": "REAL",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 11,
+          "name": "drop_note",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "depart_from",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "depart_to",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "first_depart_from",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "minutes",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 16,
+          "name": "seats",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 17,
+          "name": "seat_price_agorot",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 18,
+          "name": "state",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 19,
+          "name": "state_reason",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 20,
+          "name": "reminded_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 21,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 22,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "captain_id",
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",

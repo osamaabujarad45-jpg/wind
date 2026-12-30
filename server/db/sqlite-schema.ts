@@ -781,6 +781,54 @@ try {
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
+// W6-02: shared seats on published intercity trips (docs/requirements/W6-SHARED-SEATS.md; additive, user_version stays 3).
+// Empty and unread until WIND_SHARED_TRIPS=1. PostgreSQL has the same tables from migration 72.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS trips (
+      id INTEGER PRIMARY KEY,
+      captain_id INTEGER NOT NULL REFERENCES users(id),
+      request_id TEXT NOT NULL,
+      payload_hash TEXT NOT NULL,
+      from_city TEXT NOT NULL, to_city TEXT NOT NULL,
+      meet_lat REAL NOT NULL, meet_lng REAL NOT NULL, meet_note TEXT NOT NULL,
+      drop_lat REAL NOT NULL, drop_lng REAL NOT NULL, drop_note TEXT NOT NULL,
+      depart_from INTEGER NOT NULL, depart_to INTEGER NOT NULL,
+      first_depart_from INTEGER NOT NULL,
+      minutes INTEGER NOT NULL CHECK (minutes BETWEEN 1 AND 600),
+      seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 7),
+      seat_price_agorot INTEGER NOT NULL CHECK (seat_price_agorot > 0),
+      state TEXT NOT NULL CHECK (state IN ('published','confirmed','withdrawn','ended')),
+      state_reason TEXT,
+      reminded_at INTEGER,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      UNIQUE (captain_id, request_id),
+      CHECK (depart_to >= depart_from AND depart_from >= first_depart_from AND from_city <> to_city)
+    );
+    CREATE INDEX IF NOT EXISTS trips_open ON trips(from_city, to_city, depart_from) WHERE state IN ('published','confirmed');
+    CREATE INDEX IF NOT EXISTS trips_captain ON trips(captain_id, state, depart_from);
+
+    CREATE TABLE IF NOT EXISTS trip_bookings (
+      order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+      trip_id INTEGER NOT NULL REFERENCES trips(id),
+      seats_booked INTEGER NOT NULL CHECK (seats_booked BETWEEN 1 AND 7),
+      seat_price_agorot INTEGER NOT NULL CHECK (seat_price_agorot > 0),
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS trip_bookings_trip ON trip_bookings(trip_id);
+
+    CREATE TABLE IF NOT EXISTS seat_holds (
+      rider_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+      seats INTEGER NOT NULL CHECK (seats BETWEEN 1 AND 7),
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS seat_holds_trip ON seat_holds(trip_id, expires_at);
+  `);
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
+
 // After every migration: the quote guard (dropped at the top) and PostgreSQL's quote indexes, which the minute
 // maintenance uses to scrub by customer and purge by expiry.
 db.exec('BEGIN IMMEDIATE');
