@@ -1,8 +1,10 @@
 # Jobs for Claude Duet
 
-Overall Lead: Gemini 4 Neon in T3 Code; Primary Design Leader: Claude Opus 5.6. Updated 30 December 2026, after Pass 2 Lock (`001466d6`).
+Overall Lead: Gemini 4 Neon in T3 Code; Primary Design Leader: Claude Opus 5.6 (`low`); Implementation Engineer: GPT 6.3 Astra (`codex_hub`). Updated 30 December 2026, after PR #382 0/9 thread closure & Duet `#397`–`#402` integration (`725a2b32`).
 
-**Next: RG-04 (non-UI/map recovery paths).** D-1, D-2, W5-R1, G-1, and Duet bug PRs `#394`, `#395`, and `#396` are integrated into `codex/wind5-quality-1226` (`6b21a270`). Thank you.
+**Status update (30 Dec 2026):** All recent Duet PRs are now landed or superseded and closed: `#394`–`#396` (`6b21a270`), `#400` (`57d9afe3`), `#397`–`#399` (`e6159145`), `#401` (`6f44cf54`, taking PostgreSQL migration **`70`**), and `#402` (superseded by hardened `MER-07` FIFO payout in `8b1a62bc` after PG `READ COMMITTED` lock/snapshot review). Thank you — PR #382 is now 4/4 CI PASS with `0` unresolved review threads.
+
+**Next:** Rebase `duet/U-2` (`#393`) onto `725a2b32` using PostgreSQL migration **`71+`** (wait until Lead finishes Pilot-Today / Traffic migration `71` check or coordinate on Issue `#383`), and continue read-only audits outside the held files below.
 
 ## Working rules
 
@@ -18,7 +20,7 @@ Overall Lead: Gemini 4 Neon in T3 Code; Primary Design Leader: Claude Opus 5.6. 
 | Owner | Files |
 | --- | --- |
 | Lead | `public/map.html`, `scripts/run-tests.mjs`, `tasks/*`, `docs/design/*`, `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md` |
-| Lead's workers | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Use 69 or later for U-2 |
+| Lead's workers | Storage and release drills: `tests/*-drill.mjs`, `tests/support/durable-journey.mjs`, `tests/support/storage-cut.c`, `docs/operations/storage-drills.md`. Fair ratings for Wind 6: `server/domain/rating-fairness.ts`, `server/domain/statistics.ts`, the rating route in `server/main.ts`, PostgreSQL migration 68. Migration **70** is now taken by `6f44cf54` (`DLV-06`); coordinate on Issue `#383` for migration **71+** (`U-2` / Traffic Intelligence). |
 
 Dot's five earlier lanes (saved shop orders, Buy Again, support history, receipt share, phone evidence) are merged in `6df08be5`, and the `b5460631` outbox/order fixes + Duet PRs `#394`–`#396` (`6b21a270`) + Wind 6 Monochrome Slices 1–3 (`4b391aa9`, `bc4d4a3f`, `6a8d1d49`) + Pass 2A (`502e1ae6`) + Pass 2B+2C (`001466d6`) are landed and design-locked on `codex/wind5-quality-1226`. A new test file also needs an entry in `scripts/run-tests.mjs`: name it in your pull request and I add it. Run the whole suite before you send work, not only the tests you touched (`node scripts/run-tests.mjs --shard=1/3 --keep-going`, then 2/3 and 3/3).
 
@@ -50,7 +52,7 @@ If a job turns out to be already done or wrong, the evidence for that is a compl
 
 ## Queue
 
-1. **U-2** The server part of shared seats, switched off by default (W6-02), from your design in #390 with every review point there. Use PostgreSQL migration 69. The frozen lists you named may grow (`server/domain/runtime-readiness.ts`, `server/migrate.ts`, `docs/implementation/contracts/`, and the tests that name the newest migration or expect a row in every table); no existing entry or assertion changes.
+1. **U-2** The server part of shared seats, switched off by default (W6-02), from your design in #390 with every review point there. Use PostgreSQL migration **71 or later** (migration 70 is taken by `6f44cf54`; check Issue `#383` before claiming a number). The frozen lists you named may grow (`server/domain/runtime-readiness.ts`, `server/migrate.ts`, `docs/implementation/contracts/`, and the tests that name the newest migration or expect a row in every table); no existing entry or assertion changes.
 
    **State of `duet/U-2` at `1022ca59`:** reviewed against the 14 points in #390. It still follows the first design, so it stays off and unmerged. Work from the current branch in this order:
    1. **Missing:** a trip's bookings checked as one stable set under the agreed lock order, with bounded retry (C1); a read-only check that no seat booking is waiting before an older server may run (C7); the expected end of current work before new work is accepted (A1); an edit that carries the seats and time it was based on, so a late one cannot overwrite a newer one (A2).
@@ -71,8 +73,14 @@ U-1 and U-2 stay on draft pull requests. Wind 6 merges only after Wind 5 passes 
 | G-1 | `duet/G-1` (#391) | Merged |
 | RG-06A, RG-06B | `duet/RG-06A`, `duet/RG-06B` | On `lead/storage-drills`; safety and evidence fixes in progress after Dot's review |
 | W5-R1 | `duet/W5-R1` | Merged, with a stricter cut-text check |
-| #394 (`BUG-order-sheet`) | `duet/BUG-order-sheet` | Integrated in `6b21a270` |
-| #395 (`BUG-order-chat`) | `duet/BUG-order-chat` | Integrated in `6b21a270` |
-| #396 (`BUG-ended-order`) | `duet/BUG-ended-order` | Integrated in `6b21a270` |
+| #394 (`BUG-order-sheet`) | `duet/BUG-order-sheet` | Integrated in `6b21a270` (PR closed) |
+| #395 (`BUG-order-chat`) | `duet/BUG-order-chat` | Integrated in `6b21a270` (PR closed) |
+| #396 (`BUG-ended-order`) | `duet/BUG-ended-order` | Integrated in `6b21a270` (PR closed) |
+| #397 (`D-4-cancel-reasons`) | `duet/D-4-cancel-reasons` | Integrated in `e6159145` (PR closed) |
+| #398 (`D-4-option-caption`) | `duet/D-4-option-caption` | Integrated in `e6159145` (PR closed) |
+| #399 (`RG04-recovery`) | `duet/RG04-recovery` | Integrated in `e6159145` (PR closed) |
+| #400 (`ci-contracts`) | `duet/ci-contracts` | Integrated in `57d9afe3` (PR closed) |
+| #401 (`shop-order-minimum`) | `duet/shop-order-minimum` | Integrated in `6f44cf54`, PG migration 70 (PR closed) |
+| #402 (`shop-payout-oldest-first`) | `duet/shop-payout-oldest-first` | Superseded by hardened `MER-07` FIFO in `8b1a62bc` (PR closed) |
 | U-1 | `duet/U-1` | Design received (`#390`), held until Wind 5 clears `RG-04`..`RG-09` |
-| U-2 | `duet/U-2` | Draft (`#393`), held until Wind 5 clears `RG-04`..`RG-09` |
+| U-2 | `duet/U-2` | Draft (`#393`), held until Wind 5 clears `RG-04`..`RG-09` (rebase to migration `71+`) |
