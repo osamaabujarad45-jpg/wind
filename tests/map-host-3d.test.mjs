@@ -350,6 +350,19 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   features[0] = { properties: { name: 'בית מרקחת' }, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
   ctx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
   assert.equal(sent.length, 1, 'a Hebrew-only name is not offered');
+  const tappedName = (language, properties) => {
+    const out = [];
+    const feature = { properties, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
+    const tapMap = { getStyle: () => ({ layers: [{ id: 'poi_r1', type: 'symbol' }] }), queryRenderedFeatures: () => [feature] };
+    const tapCtx = { map: tapMap, config: { language }, send: message => out.push(message), validPoint: p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) };
+    runInNewContext(`${segment('const HEBREW =', 'const followOffset =')} globalThis.tap = placeTap;`, tapCtx);
+    tapCtx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
+    return out[0]?.name;
+  };
+  assert.equal(tappedName('ar', { name: 'صيدلية', 'name:en': 'Pharmacy' }), 'صيدلية');
+  assert.equal(tappedName('ar', { name: 'RESHIT' }), 'RESHIT');
+  assert.equal(tappedName('ar', { name: 'בית', 'name:en': 'Beit' }), 'Beit');
+  assert.equal(tappedName('en', { 'name:ar': 'حوارة', 'name:latin': 'Huwara' }), 'Huwara');
   const click = segment("  map.on('click', e => {", "  map.on('moveend',");
   assert.match(click, /if \(!pinning\(\)\) \{ if \(state\.mode === 'browse'\) placeTap\(e\); return; \}/, 'browse taps open a place and never move the map');
 }

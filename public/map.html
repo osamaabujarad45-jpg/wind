@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rNneTtPpGqGjR4HqtE5cUyHPEOf6kwTDIRrz+qVobxk='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BkjqHc+z5nUCGZCGIH+b2RIS7fm3h8mv1rKZQlKZMgs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/vendor/maplibre-6.12.0/maplibre-wind-29f10b0e990a.css">
 <link rel="modulepreload" href="/vendor/maplibre-6.12.0/maplibre-gl.mjs">
@@ -160,10 +160,16 @@ function routeFramePoints({ pickup, dropoff, driver, focus, road, approach }) {
     ...safeLine.map(([longitude, latitude]) => ({ latitude, longitude })),
   ];
 }
+const charRange = (a, n) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
+const HEBREW_LETTERS = charRange(0x5d0, 27);
+const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
+const hasLetter = letters => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
 const localName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
+  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
+const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
+  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 const labelField = language => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], '']
+  ? ['coalesce', ['get', 'name:ar'], arabicName]
   : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
 function onRoad(p, line, metres = 40) {
   if (!line?.length) return { latitude: p.latitude, longitude: p.longitude };
@@ -844,8 +850,11 @@ map.once('style.load', () => {
   if (pinning()) { const p = map.getCenter(); send({ type: 'center', latitude: p.lat, longitude: p.lng }); }
   draw(); drawUser(); fade();
 });
-const HEBREW = /[֐-׿]/;
-const placeName = p => p && [config.language === 'ar' ? p['name:ar'] : p['name:en'], p['name:en'], p['name:ar'], p['name:latin'], p.name]
+const HEBREW = /[\u0590-\u05FF]/;
+const ARABIC = /[\u0621-\u063A\u0641-\u064A]/;
+const placeName = p => p && (config.language === 'ar'
+  ? [p['name:ar'], typeof p.name === 'string' && ARABIC.test(p.name) && p.name, p['name:en'], p['name:latin'], p.name]
+  : [p['name:en'], p['name:latin'], p.name, p['name:ar']])
   .find(n => typeof n === 'string' && n.trim() && !HEBREW.test(n));
 function placeTap(e) {
   const layers = map.getStyle().layers.filter(l => l.type === 'symbol' && /^(poi|airport)/.test(l.id)).map(l => l.id);

@@ -30,7 +30,7 @@ Map credits use MapLibre’s own information button with a 44 × 44 touch target
 
 ### Two asset rules (16 December, from device QA; gaps V6)
 
-5. **Labels speak the UI language at every zoom (V6, implemented).** In the Arabic UI a place label is its Arabic name or no label (`['coalesce', ['get', 'name:ar'], '']` in `public/map.html`), never a Latin fallback ("RESHIT", "OZ TSION"). The English UI keeps `name:en` → `name:latin`.
+5. **Labels speak the UI language at every zoom (V6, G8).** In the Arabic UI a place label is `name:ar`, else a `name` with an Arabic letter and no Hebrew letter (`شارع 60`, `مطعم KFC`), else no label; never a Latin-only fallback ("RESHIT", "OZ TSION"). The English UI keeps `name:en` → `name:latin` → non-Hebrew `name`. A tapped place may open under its Latin name when it has no Arabic one.
 6. **Every icon the style references loads (V6, implemented).** `public/map.html` registers a `styleimagemissing` resolver so missing style sprite icons never log unhandled `addImage` failures or leave holes on the map.
 
 **Vehicles** (Wind 5). The captain's marker is the vehicle they drive (taxi-yellow `#FFC72C` for the active captain; muted grey/slate for nearby cars so your own captain is the only yellow car on the map). An old fix fades to 45% as before.
@@ -64,7 +64,7 @@ The [Uber pickup flow](https://www.uber.com/us/en/ride/how-it-works/change-locat
 | 3. Fixed-height pin panel with constant clearance | `src/pin-layout.ts`, `src/app/book.tsx`, `src/pin-sheet.tsx`: unmeasured `pinPanel({ scale, width, height, bottom, horizontal, labels })` computes fixed `address` (`54 × scale`), `slot` (`max(48, 28 × scale)`), and `confirm` heights, switching to an inline side-by-side row on short landscape phones (`height < 520 && width > height && safeWidth >= 480`). `mapFailed` expands the inner address `ScrollView` into `address + slot` while keeping the total panel height identical. Search lives in the top `ControlStrip` (or once as primary button on `mapFailed`); mapped-place phone/website live in the vertical end-corner `ControlStrip`. While dragging (`pinMoving` / `positioning === 'gesture'`), vertical controls fade out (`opacity: 0`, `pointerEvents: 'none'`) without altering map insets. Location error floats in `PinLocationNotice` between the top plate and bottom panel. | Wind 5 |
 | 4. One camera owner | `map.html`: a drag or pinch sets `pinDragged` in pin mode and `moved` in route mode (Recenter appears); search/locate send a new `center`; follow and fit only run when nothing above them holds the camera | 1.1.14 + branch |
 | Web gestures | `src/google-map.web.tsx`: both Google maps use `gestureHandling: 'greedy'` | branch |
-| 5. Labels speak the UI language | `public/map.html` `labelField`: Arabic uses `['coalesce', ['get', 'name:ar'], '']`; English uses `name:en` → `name:latin` | implemented (V6) |
+| 5. Labels speak the UI language | `public/map.html` `labelField` and `placeName`, label mirror in `src/map-math.ts`: Arabic `name:ar` → Arabic-script `name` → blank; English `name:en` → `name:latin` → non-Hebrew `name` | implemented (V6, G8) |
 | 6. Every icon loads | `public/map.html`: `styleimagemissing` registers a 1×1 transparent placeholder image | implemented (V6) |
 
 The CSP `script-src` hash in `public/map.html` must match the inline module after any edit (`tests/map-security.test.mjs`):

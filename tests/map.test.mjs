@@ -214,7 +214,48 @@ try {
   // A single point still produces a usable box instead of a zero-size one.
   const [[w, s], [e, n]] = fitBounds([{ latitude: 32, longitude: 35 }]);
   assert.ok(e - w > 0.005 && n - s > 0.005);
-  assert.deepEqual(labelField('ar'), ['coalesce', ['get', 'name:ar'], '']);
+  const evaluateLabel = (expression, properties, scope = {}) => {
+    if (!Array.isArray(expression)) return expression;
+    const [op, ...args] = expression;
+    if (op === 'get') return properties[args[0]];
+    if (op === 'to-string') { const v = evaluateLabel(args[0], properties, scope); return v == null ? '' : String(v); }
+    if (op === 'var') return scope[args[0]];
+    if (op === 'index-of') return String(evaluateLabel(args[1], properties, scope)).indexOf(args[0]);
+    if (op === '>=') return evaluateLabel(args[0], properties, scope) >= args[1];
+    if (op === 'any') return args.some(arg => evaluateLabel(arg, properties, scope));
+    if (op === 'case') {
+      for (let i = 0; i < args.length - 1; i += 2) if (evaluateLabel(args[i], properties, scope)) return evaluateLabel(args[i + 1], properties, scope);
+      return evaluateLabel(args.at(-1), properties, scope);
+    }
+    if (op === 'let') return evaluateLabel(args[2], properties, { ...scope, [args[0]]: evaluateLabel(args[1], properties, scope) });
+    if (op === 'coalesce') return args.map(arg => evaluateLabel(arg, properties, scope)).find(value => value != null);
+    throw new Error(`unsupported map expression operator ${op}`);
+  };
+  const arabicCases = [
+    [{ name: 'شارع 60' }, 'شارع 60'], [{ name: 'مطعم KFC' }, 'مطعم KFC'],
+    [{ 'name:ar': 'حوارة', name: 'Huwara' }, 'حوارة'], [{ name: 'RESHIT' }, ''],
+    [{ name: 'OZ TSION' }, ''], [{ name: 'עוז ציון' }, ''], [{ name: 'גג' }, ''],
+    [{ name: 'حوارة חווארה' }, ''], [{ name: '60' }, ''], [{}, ''],
+  ];
+  const html = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
+  const expectedArabicLetters = [...Array.from({ length: 26 }, (_, i) => String.fromCharCode(0x621 + i)), ...Array.from({ length: 10 }, (_, i) => String.fromCharCode(0x641 + i))];
+  assert.equal(expectedArabicLetters.length, 36);
+  assert.equal([...new Set(expectedArabicLetters)].length, 36);
+  assert.ok(expectedArabicLetters.every(letter => JSON.stringify(labelField('ar')).includes(letter)), 'src labelField has every Arabic letter');
+  const htmlArabicLetters = html.includes('const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)]');
+  assert.ok(htmlArabicLetters, 'map.html ARABIC_LETTERS uses the pinned char ranges');
+  const arabicRegex = /const ARABIC = \/([^/]+)\//.exec(html)?.[1];
+  assert.equal(arabicRegex, '[\\u0621-\\u063A\\u0641-\\u064A]');
+  const arabicPattern = new RegExp(arabicRegex);
+  for (let codePoint = 0x0600; codePoint <= 0x06ff; codePoint++) {
+    const letter = String.fromCodePoint(codePoint);
+    assert.equal(arabicPattern.test(letter), expectedArabicLetters.includes(letter), `Arabic regex parity at U+${codePoint.toString(16).padStart(4, '0')}`);
+  }
+  const arExpression = labelField('ar');
+  for (const [properties, expected] of arabicCases) assert.equal(evaluateLabel(arExpression, properties), expected, `Arabic label for ${JSON.stringify(properties)}`);
+  const enExpression = labelField('en');
+  assert.equal(evaluateLabel(enExpression, { name: 'גג' }), '');
+  assert.equal(evaluateLabel(enExpression, { name: 'Ramallah' }), 'Ramallah');
   assert.deepEqual(etaRange(10), [10, 15]);
   // "Less than N minutes" ladder on the upper bound: 0, 1, 2, the 3/5/10 edges, fractions either side, then no bucket at 10 and above.
   assert.deepEqual([0, 1, 2, 2.99, 3, 4, 4.99, 5, 9, 9.99, 10, 11, 1e9].map(m => etaBucket(m)), [3, 3, 3, 3, 5, 5, 5, 10, 10, 10, null, null, null]);
