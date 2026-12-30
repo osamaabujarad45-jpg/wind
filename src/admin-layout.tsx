@@ -86,5 +86,5 @@ const styles = StyleSheet.create({
   fields: { flexWrap: 'wrap', alignItems: 'flex-start' },
   dot: { width: 6, height: 6, borderRadius: 3 },
   disclosure: { minHeight: sizes.touchMin, justifyContent: 'center' },
-  tab: { minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center', borderBottomWidth: 3 },
+  tab: { minHeight: sizes.touchMin, minWidth: sizes.touchMin, alignItems: 'center', paddingHorizontal: space[2], justifyContent: 'center', borderBottomWidth: 3 },
 });

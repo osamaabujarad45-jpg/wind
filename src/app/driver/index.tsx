@@ -449,7 +449,9 @@ export default function Jobs() {
   return <View style={{ flex: 1, backgroundColor: palette.paper }}>
     {focused && <DriverMap key={driverId} active={mapActive} preview={preview} top={topBar || 60} bottom={peek} label={c.jobs} onHere={setHere} onLocationError={setMapGpsFailed} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
-      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }} pointerEvents="box-none">
+      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2],
+        // Beside "Road status" the captain's own state shrank to its dot at large text: the second chip goes under it instead.
+        ...(textScale > 1.35 && { flexWrap: 'wrap' as const }) }} pointerEvents="box-none">
         {profile ? <ProfileChip initial={firstName.toUpperCase()} name={isolate(firstName)} dot={profileUpdates > 0} onPress={openProfiles}
           state={<Row gap={space[1]} style={{ flexShrink: 1 }}>
             {profile.captainOnline

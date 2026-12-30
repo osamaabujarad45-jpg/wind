@@ -819,7 +819,7 @@ export function ListRow({ icon, label, value, onPress, danger, action, below, ex
       : <Ionicons name={icon} size={iconSize.lg} color={danger ? palette.error : palette.secondary}
           style={rtl && /^(arrow-(forward|back)|return-up-back|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined} />}</View>
     <View style={[styles.listCopy, stacked ? { gap: 2 } : { flexDirection: row, alignItems: 'center', gap: 12 }]}>
-      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(1, fontScale)}
+      <Text key={language} maxFontSizeMultiplier={maxScale} numberOfLines={multiline ? undefined : linesFor(2, fontScale)}
         style={[styles.listLabel, !stacked && { flex: 1 }, { textAlign: align }, danger && { color: palette.error, fontFamily: face.semibold }]}>{ownText(label)}</Text>
       {!!value && <Text maxFontSizeMultiplier={maxScale} style={[styles.listValue, stacked && { textAlign: align }]}>{ownText(value)}</Text>}
     </View>

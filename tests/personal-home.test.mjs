@@ -306,7 +306,9 @@ test('Personal home leads with the order that needs the customer, then a live ri
   moreLink(short).props.onPress();
   assert.equal(phone.pushes.at(-1), '/orders');
   sheet.props.onPeekSpace(27);
-  assert.deepEqual(stripIds(await phone.render(home)), [], 'the enlarged footer leaves no sliver of a card');
+  const enlarged = nodes(await phone.render(home)).find(n => n.type === 'MapSheet');
+  assert.deepEqual(stripIds(enlarged.props.header), [], 'the enlarged footer leaves no sliver of a card');
+  assert.deepEqual(stripIds(enlarged.props.footer), [2], 'the urgent order leads the services instead of disappearing');
   sheet.props.onOpenChange(true);
   assert.deepEqual(stripIds(await phone.render(home)), [2, 3], 'both orders appear when expanded');
   sheet.props.onOpenChange(false);
