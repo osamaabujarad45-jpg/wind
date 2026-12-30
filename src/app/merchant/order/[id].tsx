@@ -17,7 +17,7 @@ import { Badge, BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText,
 import { useTheme } from '../../../theme-context';
 import { space } from '../../../theme';
 import { Plate, PlateRow } from '../../../order-plates';
-import { MoneyLine, SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
+import { MoneyLine, PersonRow, SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
 import { MAX_BATCH_CHANGES, priceItemWithVariants, unitRange, type VariantSelection } from '../../../shop-variants';
 import { ShopItemSheet } from '../../../shop-item-sheet';
 
@@ -254,6 +254,11 @@ function MerchantOrderDetail({ id }: { id: string }) {
     <Header title={ltr(code)} back />
     {!requestOpen && <Row style={{ marginBottom: space[4] }}><Badge label={step} status={order.status} /></Row>}
     {codeSign}
+    {/* Who comes for it, and whether they are here: the counter gives the bag and the code to this person only. */}
+    {!!order.driverName && (order.status === 'assigned' || order.status === 'at_pickup') && <Plate><PlateRow pad>
+      <PersonRow title={c[order.status]} name={order.driverName} initial={order.driverName} plate={order.driverPlate ?? undefined}
+        detail={order.driverVehicle ? (c as Record<string, string>)[order.driverVehicle] ?? order.driverVehicle : undefined} />
+    </PlateRow></Plate>}
     {!!error && <ErrorText>{err(error)}</ErrorText>}
     {!footer && !requested && !preparing && <ErrorText>{actionError}</ErrorText>}
     {s.office && <Card>

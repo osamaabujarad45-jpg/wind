@@ -137,6 +137,8 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);
 
   const merchantOrder = read('src/app/merchant/order\/\[id\]\.tsx');
+  assert.match(merchantOrder, /order\.driverName && \(order\.status === 'assigned' \|\| order\.status === 'at_pickup'\) && [\s\S]{0,60}<PersonRow title=\{c\[order\.status\]\} name=\{order\.driverName\}/,
+    'the shop sees which captain comes for the order and when they are here');
   assert.match(merchantOrder, /const savedPrep = shop \? prepNow\(shop\.prepMinutes, shop\.busyExtraMinutes \?\? 0/, 'the offered minutes include the extra time the shop set');
   assert.match(merchantOrder, /min=\{1\} max=\{180\} step=\{5\}/, 'order accept stepper preserves full server range 1..180');
   assert.match(merchantOrder, /shop \|\| prepChoice !== null \? \{ prepMinutes: prep \} : \{\}/,
