@@ -79,6 +79,10 @@ export type ShopDeps = {
   identityKey: (kind: string, value: string | number) => string;
   /** What a captain owes Wind in cash now (main.ts cash balances), in agorot. */
   owedCents: (driverId: number) => Promise<number>;
+  /** Serialize cash and shop-settlement updates for this captain. */
+  lockCashDriver: (driverId: number) => Promise<void>;
+  /** One atomic cash snapshot used by FIFO shop-goods settlement. */
+  cashSnapshot: (driverId: number) => Promise<{ owedCents: number; settledCents: number; cashSeq: number }>;
   flushPush: () => Promise<unknown>;
   /** PostgreSQL ledger: door cash owed to the shop and to Wind (goods, service fee), and failed-trip pay. No-op on SQLite. */
   journal: (orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }) => Promise<unknown>;
@@ -1436,14 +1440,64 @@ export function registerShop(route: Register, deps: ShopDeps) {
     await releaseSettledGoodsForDriver(entry.driver_id, actor, detail);
   }
   async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
-    const owed = await deps.owedCents(driverId);
-    if (!Number.isSafeInteger(owed) || owed > 0) return;
-    await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
-      SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
+    await deps.lockCashDriver(driverId);
+    const { owedCents: owed, settledCents: settled, cashSeq } = await deps.cashSnapshot(driverId);
+    if (!Number.isSafeInteger(owed) || !Number.isSafeInteger(settled) || !Number.isSafeInteger(cashSeq)) return;
+    const rows = await db.all(`SELECT o.id, (SELECT e.detail FROM security_events e WHERE e.order_id = o.id
+        AND e.action = 'SHOP_GOODS_CASH_OWED' ORDER BY e.id LIMIT 1) AS owed
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
       WHERE o.driver_id = ? AND o.status = 'completed'
-        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    actor, JSON.stringify(detail), Date.now(), driverId);
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
+      ORDER BY o.id`, driverId);
+    if (!rows.length) return;
+
+    const snapshotOf = (value: unknown): { owedCents: number; settledCents: number; cashSeq: number } | null => {
+      try {
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!parsed || typeof parsed !== 'object') return null;
+        const snapshot = parsed as Row;
+        const result = { owedCents: snapshot.owedCents, settledCents: snapshot.settledCents, cashSeq: snapshot.cashSeq };
+        return Object.values(result).every(value => typeof value === 'number' && Number.isSafeInteger(value)) ? result as { owedCents: number; settledCents: number; cashSeq: number } : null;
+      } catch { return null; }
+    };
+    const validThens = rows.map(row => snapshotOf(row.owed)).filter((then): then is { owedCents: number; settledCents: number; cashSeq: number } => then !== null);
+    let manualNegatives: Row[] = [];
+    let reversedOrigin = new Map<number, number>();
+    if (owed > 0 && validThens.length) {
+      const minSeq = Math.min(...validThens.map(then => then.cashSeq));
+      manualNegatives = await db.all(`SELECT id, -amount_cents AS credit FROM cash_entries
+        WHERE driver_id = ? AND kind = 'adjustment' AND amount_cents < 0 AND source IS NULL AND id > ?`, driverId, minSeq);
+      if (manualNegatives.length) {
+        reversedOrigin = new Map<number, number>();
+        for (const event of await db.all("SELECT detail FROM security_events WHERE order_id IS NULL AND action = 'CASH_REVERSED'")) {
+          try {
+            const parsed = JSON.parse(String(event.detail));
+            const reversalId = Number(parsed?.reversalId), entryId = Number(parsed?.entryId);
+            if (Number.isSafeInteger(reversalId) && Number.isSafeInteger(entryId)) reversedOrigin.set(reversalId, entryId);
+          } catch { /* malformed audit detail cannot affect settlement */ }
+        }
+      }
+    }
+    for (const row of rows) {
+      const then = snapshotOf(row.owed);
+      let manualCredit = 0;
+      if (owed > 0 && then) {
+        for (const adjustment of manualNegatives) {
+          const id = Number(adjustment.id), credit = Number(adjustment.credit);
+          if (!Number.isSafeInteger(id) || !Number.isSafeInteger(credit) || id <= then.cashSeq) continue;
+          const reversedEntryId = reversedOrigin.get(id);
+          if (reversedEntryId !== undefined && reversedEntryId > then.cashSeq) continue;
+          manualCredit += credit;
+        }
+      }
+      if (owed <= 0 || (then !== null && (settled - then.settledCents) + manualCredit >= then.owedCents)) {
+        await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
+          VALUES (?, ?, 'SHOP_GOODS_CASH_CLEARED', ?, ?)`, actor, Number(row.id), JSON.stringify(detail), Date.now());
+      } else if (then === null) {
+        await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
+          VALUES (?, ?, 'SHOP_GOODS_CASH_OWED', ?, ?)`, actor, Number(row.id), JSON.stringify({ owedCents: owed, settledCents: settled, cashSeq }), Date.now());
+      }
+    }
   }
 
   /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */

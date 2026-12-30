@@ -4804,7 +4804,25 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
-  owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
+  owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
+  lockCashDriver,
+  cashSnapshot: async driverId => {
+    const shopReady = await shopTables(persistence);
+    const row = await one(`SELECT ${owedColumns(shopReady)},
+        ${cashSum("kind = 'remittance' AND status = 'confirmed'")} settled_remitted,
+        ${shopReady ? "COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE l.book = 'captain' AND l.driver_id = u.id), 0)" : '0'} settled_shop_pay,
+        COALESCE((SELECT SUM(-e.amount_cents) FROM cash_entries e WHERE e.driver_id = u.id
+          AND e.kind = 'adjustment' AND e.amount_cents < 0 AND e.source IN ('trip_pay', 'pickup_pay')), 0) settled_opex,
+        COALESCE((SELECT MAX(e.id) FROM cash_entries e WHERE e.driver_id = u.id), 0) cash_seq
+      FROM users u WHERE u.id = ?`, driverId);
+    if (!row) return { owedCents: 0, settledCents: 0, cashSeq: 0 };
+    return {
+      owedCents: sumMinor(cashOwed(row.commission, row.discounts, row.adjustments, row.remitted), Number(row.shop_due)),
+      settledCents: sumMinor(Number(row.remitted), Number(row.discounts), Number(row.settled_shop_pay), Number(row.settled_opex)),
+      cashSeq: Number(row.cash_seq),
+    };
+  },
+  flushPush, journal: postShopJournal,
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
 const shop = registerShop(route, shopDeps);
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */

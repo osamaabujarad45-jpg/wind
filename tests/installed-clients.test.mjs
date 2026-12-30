@@ -206,7 +206,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     const shelf = await ok(shop.owner, { method: 'GET', path: '/merchant/orders' });
     order = await step('pickup', 'shop', order, { code: shelf.orders.find(o => o.id === order.id).shop.pickupCode, snapshotId: order.shop.readySnapshotId }, 'in_transit', { ...stepped, shop_handover_checks: 1 });
     const door = await read(customer, order.id);
-    order = await step('finish', 'shop', await read(captain, order.id), { code: door.handoverCode, cents: door.shop.cashAgorot }, 'completed', { ...stepped, shop_ledger: 3, shop_seals: 1 });
+    order = await step('finish', 'shop', await read(captain, order.id), { code: door.handoverCode, cents: door.shop.cashAgorot }, 'completed', { ...stepped, shop_ledger: 3, shop_seals: 1, security_events: 1 });
 
     // ---- cancelling: a ride with a captain on the way, a parcel nobody took, a basket the shop has not answered ----
     const cancel = (what, id, request, expect) => once(`${what} cancel`, customer, prepare(request, { orderId: id }), { expect, strangers: [stranger, rival], done: ended => assert.equal(ended.status, 'cancelled') });
