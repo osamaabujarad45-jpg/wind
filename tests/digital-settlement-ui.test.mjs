@@ -35,7 +35,7 @@ test('new copy is short, in both languages, and adds nothing to the design text 
   }
 });
 
-test('cash orders keep the receipt text byte for byte (customer, driver, admin; AR and EN)', () => {
+test('cash orders keep the receipt text byte for byte, and a finished ride does not wait for a door record (customer, driver, admin; AR and EN)', () => {
   for (const language of languages) {
     const c = copy[language];
     for (const paymentMethod of [undefined, null, 'cash']) {
@@ -45,7 +45,8 @@ test('cash orders keep the receipt text byte for byte (customer, driver, admin; 
           for (const collected of [undefined, { cents: 4500, reason: null }]) {
             for (const driverName of [undefined, 'Sami']) {
               const order = { service, paymentMethod, driverName, collected, paymentSettlement: settlement('captured') };
-              const line = paymentLine(c, role, collected, money, fill);
+              // A ride never records door cash: "not recorded yet" beside "Cash paid" would contradict it for ever.
+              const line = service === 'ride' && !collected ? c.paymentUnconfirmed : paymentLine(c, role, collected, money, fill);
               assert.deepEqual(receiptPaymentSummary(c, role, order, money, fill, language), {
                 line,
                 subtitle: role === 'customer' && driverName ? fill(c.receiptPaidCashTo, { name: isolate(driverName) }) : line,
