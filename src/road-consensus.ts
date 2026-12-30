@@ -20,7 +20,21 @@ export type RoadSummary = {
 const rank: Record<RoadReport['status'], number> = { open: 1, slow: 2, closed: 3 };
 const decay = (now: number, at: number) => 0.5 ** (Math.max(0, now - at) / HALF_LIFE_MS);
 
+/** A one-way report says nothing about the other way: when the two ways differ, the more restrictive one is shown with its direction. */
 export function summarizeRoadReports(
+  reports: readonly RoadReport[], confirmations: readonly RoadConfirmation[], now: number, viewerId?: number,
+): RoadSummary {
+  const whole = summarizeReports(reports, confirmations, now, viewerId);
+  const oneWay = (way: 'inbound' | 'outbound') => reports.some(r => r.direction === way && r.createdAt >= now - REPORT_WINDOW_MS);
+  if (!oneWay('inbound') && !oneWay('outbound')) return whole;
+  const [inbound, outbound] = (['inbound', 'outbound'] as const).map(way =>
+    summarizeReports(reports.filter(r => (r.direction ?? 'both') === 'both' || r.direction === way), confirmations, now, viewerId));
+  const severity = (side: RoadSummary) => side.status ? rank[side.status] : 0;
+  if (severity(inbound!) === severity(outbound!) && whole.status === inbound!.status) return whole;
+  return { ...(severity(inbound!) >= severity(outbound!) ? inbound! : outbound!), reportAgainAt: whole.reportAgainAt };
+}
+
+function summarizeReports(
   reports: readonly RoadReport[], confirmations: readonly RoadConfirmation[], now: number, viewerId?: number,
 ): RoadSummary {
   const active = reports.filter(r => r.createdAt >= now - REPORT_WINDOW_MS);
