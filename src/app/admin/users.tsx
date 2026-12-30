@@ -178,6 +178,11 @@ export default function Users() {
               </>}
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
+            {/* What is being approved, as on the Approvals page: the car is read before the button, not after opening the row. */}
+            {!!user.captainApproval && openId !== user.id && <View style={{ gap: 4 }}>
+              {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
+              <CaptainFacts user={user} />
+            </View>}
             {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
             {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
               onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => action(user, '/approve', user.captainApproval

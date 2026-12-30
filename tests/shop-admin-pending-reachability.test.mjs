@@ -59,6 +59,12 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
   test(language+' '+action+' holds edits until '+(ok?'success':'failure'), async () => {
     const job=fixture(language,status,fault), field=key=>job.find('Field',key);
     field('adminNote').onChangeText('Initial QA statement');
+    if (action === 'adminShopRecordFault') {
+      job.render();
+      assert.equal(job.find('Choices','adminShopFault').value, '', 'who is at fault decides who pays: nobody is chosen for support');
+      assert.ok(job.find('Button',action).disabled && job.find('Button',action).hint === copy[language].adminShopFault);
+      job.find('Choices','adminShopFault').onChange('merchant');
+    }
     if (status === 'at_pickup') job.find('Choices','adminShopCancelWhy').onChange('operational');
     if (action === 'adminShopRecordRefund') field('adminShopRefund').onChangeText('5.00');
     job.render();

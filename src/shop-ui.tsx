@@ -493,7 +493,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
   const s = order.shop!;
   const [cancel, setCancel] = useState<{ orderId: number; reason: string; exceptionAt?: number | null }>();
   const [note, setNote] = useState('');
-  const [fault, setFault] = useState<'merchant' | 'wind' | 'none'>('wind');
+  const [fault, setFault] = useState<'merchant' | 'wind' | 'none' | ''>(''); // who pays is chosen, never assumed
   const [line, setLine] = useState<string>(String(s.lines.find(l => !l.removed)?.id ?? ''));
   const [refund, setRefund] = useState('');
   const [refundId, setRefundId] = useState(newRequestId); // one id per refund, so a retry after a lost response pays once
@@ -557,8 +557,8 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       <Txt variant="label">{s.fault ? fill(c.adminShopFaultIs, { f: c[`adminFault_${s.fault}`] }) : c.adminShopFault}</Txt>
       {!s.fault && <>
         <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
-        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} hint={waits} loading={busy === 'fault'}
-          onPress={() => confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() }), c.adminShopRecordFault, c.cancel)} />
+        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk || !fault} hint={busy ? c.wait_busy : !fault ? c.adminShopFault : noteNeeded} loading={busy === 'fault'}
+          onPress={() => fault && confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() }), c.adminShopRecordFault, c.cancel)} />
       </>}
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
         <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />

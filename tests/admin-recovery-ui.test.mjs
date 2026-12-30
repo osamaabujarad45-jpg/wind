@@ -30,7 +30,7 @@ const modules = {
   'expo-router': { router: {}, useFocusEffect() {}, useLocalSearchParams: () => ({}) },
   '../../session': { useSession: () => ({ me: { user: { id: 1 }, capabilities: { emailVerification: emailReady } } }) }, 'react-native': { FlatList, View: 'View', ScrollView: 'ScrollView' }, '../../model': model,
   '../../parts': { useFormat: () => ({ date: () => '', time: () => '' }) }, '../../phone/flow': { codeInput: raw => raw },
-  '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard' },
+  '../../captain-papers-card': { CaptainPapersCard: 'CaptainPapersCard', CaptainFacts: 'CaptainFacts' },
   '../../admin-layout': {
     useAdminColumns: () => false, AdminLine: 'AdminLine', AdminActions: 'AdminActions',
     AdminStatus: 'AdminStatus', AdminTabs: 'AdminTabs',
@@ -139,3 +139,11 @@ assert.deepEqual(scrolled, [0], 'a refused reset brings the error into view');
 assert.equal(all(render(), 'ErrorText', 'children', 'attestation_required').length, 1);
 assert.equal(note().value, written, 'and the note is kept to correct');
 console.log('Admin parcel recovery serializes the confirmation retry; the reset asks for a per-account note or the email check');
+// An applicant's row offered "Permanently approve" beside a name and a phone number, with no word on the car being approved.
+Object.assign(verified, { plate: '7-4312-92', vehicle: 'car', captainCar: { make: 'Hyundai Accent', colour: 'Grey', year: 2019, seats: 4 },
+  captainApproval: { applicationId: 'a-1', revision: 1, state: 'under_review' } });
+const opened = rows(render()).find(item => item.accessibilityState.expanded);
+opened?.onPress();
+assert.ok(!rows(render()).some(item => item.accessibilityState.expanded) && find(render(), en.permanentlyApprove), 'the approval is offered on a closed row');
+assert.equal(all(render(), 'CaptainFacts', 'user', verified).length, 1, 'so the car is read there too');
+assert.equal(all(render(), 'Txt', 'variant', 'caption').filter(line => [line.children].flat().join('').includes('7-4312-92')).length, 1, 'and its plate');
