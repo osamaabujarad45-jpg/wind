@@ -8,7 +8,7 @@ import { api, useApi } from '../../../api';
 import { serverNow } from '../../../api-clock';
 import { prepNow } from '../../../merchant-schedule';
 import { assessWeight } from '../../../merchant-input';
-import { merchantOrderOver, merchantStep } from '../../../merchant-orders';
+import { merchantCommission, merchantOrderOver, merchantStep } from '../../../merchant-orders';
 import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
@@ -17,7 +17,7 @@ import { Badge, BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText,
 import { useTheme } from '../../../theme-context';
 import { space } from '../../../theme';
 import { Plate, PlateRow } from '../../../order-plates';
-import { SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
+import { MoneyLine, SignPanel, SkeletonCard, SkeletonList } from '../../../wind-kit';
 import { MAX_BATCH_CHANGES, priceItemWithVariants, unitRange, type VariantSelection } from '../../../shop-variants';
 import { ShopItemSheet } from '../../../shop-item-sheet';
 
@@ -153,6 +153,14 @@ function MerchantOrderDetail({ id }: { id: string }) {
   </SignPanel>;
   // Before the shop answers, what was asked for stands right under the clock; a long list goes under the answer, so Accept stays near the clock.
   const itemsLead = requestOpen && live.length <= 6;
+  // The door's cash is not the shop's: what reaches its balance is the goods less Wind's commission, and any refund it answers for.
+  const rate = s.commissionBps ?? shop?.commissionBps, commission = merchantCommission(s.goodsAgorot, rate ?? 0);
+  const own = s.shareAgorot ?? s.goodsAgorot - commission, refund = own - (s.goodsAgorot - commission);
+  const share = rate !== undefined && !['cancelled', 'returning', 'returned'].includes(order.status) && <Plate><PlateRow style={plateBody}><View style={{ marginTop: space[3], gap: space[1] }}>
+    {rate > 0 && <MoneyLine label={`${c.ledger_commission} ${ltr(`${rate / 100}%`)}`} value={ltr(`−${money(commission / 100)}`)} />}
+    {refund !== 0 && <MoneyLine label={c.ledger_refund} value={money(refund / 100)} />}
+    <MoneyLine label={c.earnLabel} value={money(own / 100)} strong />
+  </View></PlateRow></Plate>;
   const items = <View style={{ marginBottom: itemsLead ? 0 : space[5] }}>
     {!itemsLead && <Section title={c.shopItems} />}
     {preparing && !s.change && draftItems.length > 0 && <Card tone="warn" style={{ marginBottom: 8, gap: 8 }}>
@@ -320,6 +328,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
       </View>
     </View>}
     {!(requested || requestFailure) && <Plate><PlateRow style={plateBody}><ShopLines order={order} totalsOnly /></PlateRow></Plate>}
+    {share}
     {['completed', 'returned'].includes(order.status) && s.customerRatingByMerchant == null && <RateCustomer order={order} onDone={setData} />}
   </Screen>;
 }

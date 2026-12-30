@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingShopRequests, registerShop } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
+import { merchantCommission } from '../src/merchant-orders.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
@@ -486,6 +487,12 @@ try {
   // ---- payout waits for the captain's handover (MER-07) ----
   let statement = await call('/merchant/statement', { token: owner.token });
   assert.equal(statement.balanceAgorot, goods - 300);
+  // The order names the rate it was placed at, so "Your share" on the shop's order is the amount its balance grew by.
+  const sold = (await call(`/orders/${order.id}`, { token: owner.token })).shop;
+  assert.equal(sold.commissionBps, 1000);
+  assert.deepEqual([sold.shareAgorot, sold.goodsAgorot - merchantCommission(sold.goodsAgorot, sold.commissionBps)], [statement.balanceAgorot, statement.balanceAgorot]);
+  assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).shop.commissionBps, undefined, 'the commission is between Wind and the shop');
+  assert.ok(statement.entries.every(e => e.createdAt > 0), 'every row of the statement has its day');
   assert.equal(statement.payableAgorot, 0, 'nothing is payable while the captain still holds the cash');
   await err(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } }, 409, 'insufficient_balance');
   const remit = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: cash.owedCents, requestId: randomUUID() } });
@@ -639,6 +646,7 @@ try {
   assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
     'goods refunded in pieces leave no commission');
+  assert.equal((await call(`/orders/${full.id}`, { token: owner.token })).shop.shareAgorot, 0, 'the shop reads that nothing of a refunded order is left to it');
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');
   await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
   await call(...refundOf(over.id, over.value));

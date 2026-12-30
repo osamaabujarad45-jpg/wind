@@ -9,14 +9,16 @@ import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
+import { useTextScale } from './use-text-scale';
 import { CaptainDisclosure } from './captain-disclosure';
+import { wrapAbove } from './text-scale';
 import { space } from './theme';
 import { Button, Check, Choices, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
 
 type Statement = {
   balanceAgorot: number;
   payableAgorot: number;
-  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null }[];
+  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null; createdAt: number }[];
 };
 type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown> };
 
@@ -211,6 +213,7 @@ export function MerchantDaysOff({ merchant, reload, open: controlledOpen, onTogg
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const days = nextDates(serverNow(), 14);
+  const dayWidth = useTextScale() > wrapAbove ? '100%' : 138; // two columns cut a day's name in two at large text
   const off = (merchant.daysOff ?? []).filter(date => date >= days[0]!);
   const label = (date: string) => dayLabel(Date.parse(`${date}T12:00:00Z`), language, c, serverNow());
   async function toggle(date: string) {
@@ -223,7 +226,7 @@ export function MerchantDaysOff({ merchant, reload, open: controlledOpen, onTogg
     <CaptainDisclosure icon="calendar-outline" label={c.merchantDaysOff} value={off.length ? off.map(label).join(' · ') : c.merchantBusyNone} expanded={open} onPress={toggleOpen} />
     <View style={open ? { paddingBottom: 16 } : { display: 'none' }}>
       <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 0 }}>
-        {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: 138 }}>
+        {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: dayWidth }}>
           <Check checked={off.includes(date)} label={label(date)} disabled={busy} onChange={() => { void toggle(date); }} />
         </View>)}
       </Row>
@@ -238,12 +241,13 @@ export function useMerchantStatement(enabled: boolean) {
 
 export function MerchantStatement({ data, error, reload }: ReturnType<typeof useMerchantStatement>) {
   const { c, money, err } = useCopy();
+  const { date } = useFormat();
   const [entriesOpen, setEntriesOpen] = useState(false);
   if (!data) return <PlateRow pad><Loading failed={!!error} onRetry={reload} error={error} /></PlateRow>;
   return <>
     <PlateRow pad>
-      <Row gap={12}>
-        <Txt variant="title" header style={{ flex: 1 }}>{c.merchantBalance}</Txt>
+      <Row gap={12} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.merchantBalance}</Txt>
         <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(data.balanceAgorot / 100)}</Txt>
       </Row>
       {data.payableAgorot !== data.balanceAgorot && <Txt variant="caption">{fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })}</Txt>}
@@ -253,10 +257,10 @@ export function MerchantStatement({ data, error, reload }: ReturnType<typeof use
       <PlateRow style={{ paddingHorizontal: space[4] }}>
         <CaptainDisclosure icon="list-outline" label={c.merchantStatement} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} />
       </PlateRow>
-      {entriesOpen && data.entries.slice(0, 20).map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
+      {entriesOpen && data.entries.map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
         <Txt variant="caption" style={{ flex: 1 }}>{[
           (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
-        ].filter(Boolean).join(' · ')}</Txt>
+        ].filter(Boolean).join(' · ')}{'\n'}{date(e.createdAt)}</Txt>
         <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
       </Row></PlateRow>)}
     </>}

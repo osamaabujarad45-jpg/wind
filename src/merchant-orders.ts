@@ -37,6 +37,9 @@ export function merchantStep(c: Copy, order: Pick<Order, 'status' | 'shop'>): st
   return s?.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
 }
 
+/** What Wind keeps from the goods of a delivered shop order. The server books it with this same line. */
+export const merchantCommission = (goodsAgorot: number, bps: number) => Math.round(goodsAgorot * bps / 10_000);
+
 export function bucketCounts(orders: readonly Pick<Order, 'status' | 'shop'>[]): Record<MerchantFilter, number> {
   const counts: Record<MerchantFilter, number> = { all: orders.length, new: 0, preparing: 0, ready: 0, done: 0 };
   for (const order of orders) counts[merchantBucket(order)]++;

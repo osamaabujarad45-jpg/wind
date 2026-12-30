@@ -894,6 +894,8 @@ export type ShopView = {
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;
   minimumAgorot?: number; // the owning shop only: goods below this end the order
+  commissionBps?: number; // the owning shop only: Wind's share of the goods, as agreed when the order was placed
+  shareAgorot?: number; // the owning shop only, once delivered: what its book holds for this order, refunds included
   lines: ShopLine[]; change: ShopChange | null; cancelReason: ShopCancelReason | null; handoverException: HandoverException | null;
   handoverOverdue?: boolean; // DLV-13, admin view: the exception is past the owner-set minutes
   handoverExceptionAt?: number | null; // admin view: the open exception episode a support decision binds to

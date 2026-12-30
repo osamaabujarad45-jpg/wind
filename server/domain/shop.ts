@@ -26,6 +26,7 @@ import { needStaff, staffActor } from './ops.ts';
 import { shopCollection } from './money.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
+import { merchantCommission } from '../../src/merchant-orders.ts';
 import { hebronClock, openNow, prepNow } from '../../src/merchant-schedule.ts';
 import { MediaError } from './shop-image.ts';
 import { normalizeSearch } from '../../src/merchant-catalogue.ts';
@@ -621,7 +622,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(r.recommended_price != null && Math.round(Number(r.recommended_price) * 100) > Number(s.delivery_fee_agorot)
         ? { originalDeliveryFeeAgorot: Math.round(Number(r.recommended_price) * 100) } : {}),
       cashAgorot: goods + Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot),
-      ...(role === 'merchant' && { minimumAgorot: minimumOf(s, m) }),
+      ...(role === 'merchant' && { minimumAgorot: minimumOf(s, m), ...(s.commission_bps != null && { commissionBps: Number(s.commission_bps) }) }),
+      ...(role === 'merchant' && !batch && r.status === 'completed' && { shareAgorot: Number((await db.one(
+        "SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND order_id = ?", r.id))!.n) }),
       // The captain sees what to collect and how many packages, not the basket's names until they hold it.
       lines: role === 'driver' && viewer.id !== r.driver_id ? [] : lines,
       change: role === 'driver' ? null : change, cancelReason: s.cancel_reason ?? null, handoverException: s.handover_exception ?? null,
@@ -1716,7 +1719,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (next === 'completed') {
       await db.run('UPDATE shop_orders SET goods_agorot = ? WHERE order_id = ?', goods, r.id);
       const rate = await merchantRateBps(s);
-      const commission = Math.round(goods * rate / 10_000);
+      const commission = merchantCommission(goods, rate);
       await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
       if (commission) {
         await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -commission, `Commission ${rate / 100}%`, actor, `shop-commission-m-${r.id}`);
