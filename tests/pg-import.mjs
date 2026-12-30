@@ -65,6 +65,8 @@ sqlite.prepare("INSERT INTO driver_locations(driver_id,lat,lng,updated_at) VALUE
 sqlite.prepare("INSERT INTO checkpoints(name,cities,created_by,created_at,lat,lng) VALUES('حاجز تجريبي','[\"ramallah\"]',?,?,31.9,35.2)").run(admin,now);
 const checkpoint=sqlite.prepare('SELECT max(id) id FROM checkpoints').get().id;
 sqlite.prepare("INSERT INTO checkpoint_reports(checkpoint_id,reporter_id,status,note,created_at) VALUES(?,?,'slow','تجربة',?)").run(checkpoint,driver,now);
+const checkpointReport = sqlite.prepare('SELECT max(id) id FROM checkpoint_reports').get().id;
+sqlite.prepare('INSERT INTO checkpoint_confirmations(report_id,user_id,still,created_at) VALUES(?,?,1,?)').run(checkpointReport, user, now);
 sqlite.prepare("INSERT INTO saved_places(user_id,label,city,note,lat,lng,created_at) VALUES(?,'other','ramallah','العنوان التجريبي',31.9,35.2,?)").run(user,now);
 sqlite.prepare('INSERT INTO hidden_recipients(user_id,phone,hidden_at) VALUES(?,?,?)').run(user,'0599720101',now);
 sqlite.prepare("INSERT INTO promo_codes(code,amount,max_uses,expires_at,created_by,created_at) VALUES('WP03X',1,10,?,?,?)").run(now+86400000,admin,now);
@@ -147,13 +149,14 @@ let restored, sqliteApi, pgApi, restoredApi;
 try {
   // A pre-A12 SQLite v3 snapshot has no priority column and no rejection table: it imports, and every order reads as standard.
   const legacySnapshot=structuredClone(snapshot);
-  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches'].includes(table.name));
+  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches','checkpoint_confirmations'].includes(table.name));
   delete legacySnapshot.rows.order_command_rejections;
   delete legacySnapshot.rows.place_code_shares;
   delete legacySnapshot.rows.merchant_kds_state;
   delete legacySnapshot.rows.user_pair_blocks;
   delete legacySnapshot.rows.merchant_media;
   delete legacySnapshot.rows.merchant_item_batches;
+  delete legacySnapshot.rows.checkpoint_confirmations;
   const legacyShops = legacySnapshot.tables.find(table => table.name === 'merchants');
   legacyShops.columns = legacyShops.columns.filter(column => !['kind', 'cover'].includes(column.name));
   for (const row of legacySnapshot.rows.merchants) { delete row.cover; delete row.kind; }
@@ -163,6 +166,11 @@ try {
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
+  const legacyReports=legacySnapshot.tables.find(table=>table.name==='checkpoint_reports');
+  legacyReports.columns=legacyReports.columns.filter(column=>!['level','direction','source','reporter_role','weight_bp'].includes(column.name));
+  for(const row of legacySnapshot.rows.checkpoint_reports) {
+    delete row.level; delete row.direction; delete row.source; delete row.reporter_role; delete row.weight_bp;
+  }
   // A snapshot from before 08a: its native_push_tokens table has no channel_set column at all.
   const legacyPush=legacySnapshot.tables.find(table=>table.name==='native_push_tokens');
   legacyPush.columns=legacyPush.columns.filter(column=>column.name!=='channel_set');
@@ -178,6 +186,8 @@ try {
     assert.equal((await legacy.database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, null);
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_media'), undefined);
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_item_batches'), undefined);
+    assert.deepEqual(await legacy.database.one('SELECT level, direction, source, reporter_role, weight_bp FROM checkpoint_reports WHERE id=?', checkpointReport), { level: '', direction: 'both', source: 'app', reporter_role: 'driver', weight_bp: 10000 });
+    assert.equal(await legacy.database.one('SELECT 1 FROM checkpoint_confirmations'), undefined);
   } finally { await legacy.database.close(); }
   const report=await importSnapshot(snapshot,database,schema,join(dir,'report.json'));
   assert.equal(report.ok,true,JSON.stringify(report.errors));
@@ -233,6 +243,7 @@ try {
   assert.deepEqual(await database.all('SELECT phone,hidden_at FROM hidden_recipients WHERE user_id=?',user), [{ phone: '0599720101', hidden_at: now }],
     "a sender's removed recipient stays removed after the import (SHIP-02)");
   assert.equal((await database.one('SELECT place_code, entrance_role FROM place_code_shares WHERE owner_user_id=?', user)).place_code, 'WD-RAM-507S-39WK');
+  assert.deepEqual(await database.one('SELECT report_id, user_id, still, created_at FROM checkpoint_confirmations WHERE report_id=?', checkpointReport), { report_id: checkpointReport, user_id: user, still: 1, created_at: now });
   assert.equal((await database.one('SELECT busy_extra_minutes FROM merchant_kds_state WHERE merchant_id=?', merchant)).busy_extra_minutes, 15);
   assert.equal((await database.one('SELECT order_id FROM user_pair_blocks WHERE blocker_id=? AND blocked_id=?', user, driver)).order_id, order);
   assert.equal((await database.one('SELECT variant_groups FROM merchant_items WHERE id=?', item)).variant_groups, sampleVariantsJson);

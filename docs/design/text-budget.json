@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16119,
+    "copyWords": 16097,
     "pushWords": 584,
     "workerWords": 364
   },
@@ -221,9 +221,9 @@
       "reasons": 0
     },
     "src/app/roads.tsx": {
-      "explanations": 9,
-      "words": 177,
-      "reasons": 5
+      "explanations": 8,
+      "words": 155,
+      "reasons": 4
     },
     "src/app/shop/[id].tsx": {
       "explanations": 1,

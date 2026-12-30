@@ -224,13 +224,13 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'merchant_media', 'merchant_item_batches', 'shop_orders', 'shop_lines', 'shop_snapshots',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
         'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients',
-        'place_code_shares', 'merchant_kds_state', 'user_pair_blocks']);
+        'place_code_shares', 'merchant_kds_state', 'user_pair_blocks', 'checkpoint_confirmations']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });
       if (errors.length) throw new Error('Snapshot preflight failed');
       // Users satisfy assignment guards, a browser's alerts are bound to its session (one bound to an ended or another person's
       // session is reported and stops the import, never unbound silently), and reviews/kds/pair-blocks reference the already imported parent tables.
       const importRank = (name: string) => name === 'users' ? -1
-        : (name === 'push_subscriptions' || name === 'place_suggestions' || name === 'place_withdrawals' || name === 'place_code_shares' || name === 'merchant_kds_state') ? 1
+        : (name === 'push_subscriptions' || name === 'place_suggestions' || name === 'place_withdrawals' || name === 'place_code_shares' || name === 'merchant_kds_state' || name === 'checkpoint_confirmations') ? 1
         : (name === 'place_suggestion_audit' || name === 'place_withdrawal_audit' || name === 'user_pair_blocks') ? 2
         : name === 'courier_block_reviews' ? 3 : 0;
       for (const table of [...snapshot.tables].sort((a,b) => importRank(a.name) - importRank(b.name))) for (const row of snapshot.rows[table.name]) {

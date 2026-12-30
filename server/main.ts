@@ -112,6 +112,8 @@ import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, expoPushDelivering, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
 import { performance } from 'node:perf_hooks';
 import { OperationalTelemetry } from './domain/telemetry.ts';
+import { registerRoadConfirmRoutes } from './domain/road-confirm.ts';
+import { ROLE_WEIGHT_BP, REPORT_WINDOW_MS, summarizeRoadReports } from '../src/road-consensus.ts';
 
 const DAY = 86_400_000;
 const RELEASE_BEFORE = 30 * 60_000; // scheduled orders reach drivers this long before pickup
@@ -2197,6 +2199,7 @@ async function eraseAccount(userId: number, phone: unknown, actorId: number | nu
   }
   (await run('UPDATE referral_codes SET active = 0 WHERE user_id = ?', userId)); // the code stops working and is never reissued
   (await run("UPDATE checkpoint_reports SET note = '' WHERE reporter_id = ?", userId));
+  (await run('DELETE FROM checkpoint_confirmations WHERE user_id = ?', userId));
   (await run("UPDATE order_messages SET body = '—' WHERE sender_id = ?", userId));
   (await run("UPDATE support_messages SET body = '—' WHERE sender_id = ?", userId)); // their words to support go too
   (await run("UPDATE support_threads SET status = 'closed', closed_at = ? WHERE user_id = ? AND status = 'open'", Date.now(), userId));
@@ -2337,6 +2340,7 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
     if (recorded) try { recordDeletion({ ...recorded, reason: 'not_deleted' }); } catch (e) { logServerError('deletion_ledger_failed', e); } // the account stays open
     throw error;
   }
+  corridorBoard.invalidate();
   return { ok: true };
 }
 route('POST', '/api/me/delete', async ({ user, body, req }) => {
@@ -4389,54 +4393,64 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   return (await chat(user, r.id, r.driver_id));
 });
 
-// Road status (SPEC-road-status.md): admin-managed checkpoints, crowd reports from drivers, fresh for two hours.
-const ROAD_FRESH = 2 * 3_600_000;
-type RoadRow = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number };
+// Road status (SPEC-road-status.md): admin-managed checkpoints, crowd reports from active users, fresh for two hours.
+const ROAD_FRESH = REPORT_WINDOW_MS;
+type RoadRow = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number; reportId: number | null; level: '' | 'light' | 'heavy'; direction: 'both' | 'inbound' | 'outbound'; confidence: 'fresh' | 'stale' | 'none'; uncertain: boolean; youReported: boolean; youConfirmed: boolean; reportAgainAt: number | null };
 // No cache: a report must show up in the next read. One request that needs it several times reads it once and passes
 // the answer on (the ETA route needs the checkpoints three times).
-async function roads(): Promise<RoadRow[]> {
+async function roads(viewerId?: number): Promise<RoadRow[]> {
   const since = Date.now() - ROAD_FRESH;
   const checkpoints = await all('SELECT id, name, cities, lat, lng FROM checkpoints WHERE active = 1 ORDER BY name, id');
   if (!checkpoints.length) return [];
   const ids = checkpoints.map(c => Number(c.id));
   // Blocked (and deleted) accounts stop counting; each person counts once however often they report.
-  const reports = await all(`SELECT r.checkpoint_id, r.reporter_id, r.status, r.note, r.created_at
+  const reports = await all(`SELECT r.id, r.checkpoint_id, r.reporter_id, r.status, r.note, r.created_at, r.level, r.direction, r.weight_bp, r.reporter_role
     FROM checkpoint_reports r JOIN users u ON u.id = r.reporter_id
     WHERE r.checkpoint_id IN (${ids.map(() => '?').join(',')}) AND r.created_at > ? AND u.status <> 'blocked'
     ORDER BY r.checkpoint_id, r.created_at DESC, r.id DESC`, ...ids, since);
-  const latestBy = new Map<number, Row>();
-  const agreeingBy = new Map<number, Set<number>>();
-  for (const r of reports) {
-    const cid = Number(r.checkpoint_id);
-    let latest = latestBy.get(cid);
-    if (!latest) {
-      latest = r;
-      latestBy.set(cid, latest);
-      agreeingBy.set(cid, new Set([Number(r.reporter_id)]));
-    } else if (r.status === latest.status) {
-      agreeingBy.get(cid)!.add(Number(r.reporter_id));
-    }
-  }
+  const reportIds = reports.map(r => Number(r.id));
+  const confirmations = reportIds.length ? await all(`SELECT cf.report_id, cf.user_id, cf.still, cf.created_at
+    FROM checkpoint_confirmations cf JOIN users u ON u.id = cf.user_id
+    WHERE cf.report_id IN (${reportIds.map(() => '?').join(',')}) AND u.status <> 'blocked'`, ...reportIds) : [];
   return checkpoints.map(c => {
     const cid = Number(c.id);
-    const latest = latestBy.get(cid);
+    const checkpointReports = reports.filter(r => Number(r.checkpoint_id) === cid).map(r => ({
+      id: Number(r.id), reporterId: Number(r.reporter_id), status: r.status, note: r.note, createdAt: Number(r.created_at),
+      level: r.level ?? '', direction: r.direction ?? 'both', weightBp: Number(r.weight_bp ?? 10000), reporterRole: r.reporter_role,
+    }));
+    const reportSet = new Set(checkpointReports.map(r => r.id));
+    const checkpointConfirmations = confirmations.filter(r => reportSet.has(Number(r.report_id))).map(r => ({
+      reportId: Number(r.report_id), userId: Number(r.user_id), still: !!r.still, createdAt: Number(r.created_at),
+    }));
+    const summary = summarizeRoadReports(checkpointReports, checkpointConfirmations, Date.now(), viewerId);
     return { id: c.id, name: c.name, cities: JSON.parse(c.cities), point: c.lat == null ? null : { latitude: c.lat, longitude: c.lng },
-      status: latest?.status ?? null, note: latest?.note ?? '', reportedAt: latest?.created_at ?? null, agreeing: agreeingBy.get(cid)?.size ?? 0 };
+      ...summary };
   });
 }
-route('GET', '/api/roads', async () => (await roads()));
+route('GET', '/api/roads', async ({ user }) => (await roads(user.id)));
 route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
-  if (user.role === 'customer') fail(403, 'forbidden');
   needActive(user);
   if (!['open', 'slow', 'closed'].includes(body.status)) fail(400, 'invalid_input');
+  const level = body.level === undefined ? '' : body.level;
+  const direction = body.direction === undefined ? 'both' : body.direction;
+  if (!['', 'light', 'heavy'].includes(level) || (level !== '' && body.status !== 'slow')) fail(400, 'invalid_input');
+  if (!['both', 'inbound', 'outbound'].includes(direction)) fail(400, 'invalid_input');
   const note = text(body.note, 120, false);
   const id = Number(params[0]);
+  if (!Number.isSafeInteger(id) || id <= 0) fail(404, 'not_found');
   if (!(await one('SELECT id FROM checkpoints WHERE id = ? AND active = 1', id))) fail(404, 'not_found');
   if ((await one('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? AND reporter_id = ? AND created_at > ?', id, user.id, Date.now() - 10 * 60_000))) fail(429, 'already_reported');
   (await limit(identityKey('road', user.id), 30, 60 * 60_000)); // across all checkpoints
-  await writeTransaction(() => run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
+  await writeTransaction(() => run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at, level, direction, source, reporter_role, weight_bp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id, user.id, body.status, note, Date.now(), level, direction, user.role === 'admin' ? 'admin' : 'app', user.role,
+    ROLE_WEIGHT_BP[user.role as keyof typeof ROLE_WEIGHT_BP] ?? ROLE_WEIGHT_BP.customer));
   corridorBoard.invalidate();
-  return (await roads());
+  return (await roads(user.id));
+});
+registerRoadConfirmRoutes(route, {
+  db: persistence, needActive, fail, roads,
+  limit: userId => limit(identityKey('road-confirm', userId), 60, 60 * 60_000),
+  onChange: () => corridorBoard.invalidate(),
 });
 route('POST', '/api/admin/roads', async ({ user, body }) => {
   need(user, 'admin');
@@ -7161,6 +7175,8 @@ export async function pruneExpired() {
   (await run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen_at, created_at) < ?', now - SESSION_DAYS * DAY, now - SESSION_IDLE_DAYS * DAY));
   (await run('DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT user_id FROM sessions)')); // the last session gone, no browser should keep alerting
   (await run('DELETE FROM request_limits WHERE until < ?', now));
+  try { await run('DELETE FROM checkpoint_confirmations WHERE report_id IN (SELECT id FROM checkpoint_reports WHERE created_at < ?)', now - 30 * DAY); }
+  catch (error) { if ((error as { code?: string }).code !== '42P01' && !/no such table:\s*checkpoint_confirmations/i.test(String((error as Error)?.message ?? ''))) throw error; }
   await run('DELETE FROM checkpoint_reports WHERE created_at < ?', now - 30 * DAY); // only the last two hours are shown
   if (persistence.backend === 'sqlite') await sqliteOutbox.prune(now);
 }
