@@ -389,11 +389,15 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
 // 8. Wave 1B review fixes. Finding 1: a screen owns the shared page only while focused; anything pushed over it takes it away.
 const tag = (type, props, key) => ({ type, key, props });
 const jsx = { jsx: tag, jsxs: tag, Fragment: 'Fragment' };
+const signals = await import('../src/api-signals.ts');
+// The real recovery hook; the app's return is told by hand through h.app.
+const recovery = h => load('map-recovery.ts', { react: h.react, './api-signals.ts': signals,
+  'react-native': { AppState: { addEventListener: (_event, fn) => { h.app = fn; return { remove() { h.app = undefined; } }; } } } });
 const sceneModules = (h, extra) => ({
   react: h.react, 'react/jsx-runtime': jsx,
   'react-native': { ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } } },
   './map-page': { MAP_GROUND: 'ground', MAP_GROUND_NIGHT: 'night', MapPage: 'MapPage' }, './motion': { useReducedMotion: () => false },
-  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, ...themeModules('./'), ...extra,
+  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, './map-recovery': recovery(h), ...themeModules('./'), ...extra,
 });
 const walk = (node, out = []) => { if (!node || typeof node !== 'object') return out; out.push(node); for (const child of [node.props?.children].flat(Infinity)) walk(child, out); return out; };
 {
@@ -499,6 +503,15 @@ function hostHarness() {
   assert.equal(walk(tree).find(n => n.type === 'MapPage')?.key, 'ar:0', 'the new page is drawn, not the old failure');
   render();
   assert.equal(loads, 2, 'an ordinary render is not a new page');
+  // MR-1: a failed page boots again by itself once the network or the person comes back, and only then.
+  const page = () => walk(tree).find(n => n.type === 'MapPage');
+  assert.equal(h.app, undefined, 'a page that works listens for nothing');
+  for (const back of [() => { signals.noteUnreachable(); signals.noteReached(); }, () => h.app('active')]) {
+    page().props.onFail(); render(); tree = render();
+    assert.ok(!page(), 'a failure alone starts no loop');
+    h.app('background'); tree = render(); assert.ok(!page());
+    back(); tree = render(); assert.ok(page(), 'one more try without a tap');
+  }
   h.unmount();
 }
 

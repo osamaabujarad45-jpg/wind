@@ -69,6 +69,7 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options
     './map-sheet-geometry': mapSheetGeometry,
     './ui': { maxScale: 2, useCopy: () => ({ c: copy, rtl: state.rtl, language: state.language }), useViewportHeight: () => options.viewportHeight ?? dims.height },
     './map-page': { MAP_GROUND: 'ground', MapPage: 'MapPage' },
+    './map-recovery': { useMapRecovery() {} }, // its own rule is proven in map-host-3d
     './map-host-state': { currentMapHost: () => null }, // no persistent host: the screen boots its own page
     'expo-router': { useIsFocused: () => state.focused },
     './route-preview': { default: 'RoutePreview' },

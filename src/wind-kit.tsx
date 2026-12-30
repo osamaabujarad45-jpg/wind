@@ -178,7 +178,7 @@ export function OptionRow({ service, icon, art, title, subtitle, price, selected
         <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
-      {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
+      {!!subtitle && <Txt variant="caption">{subtitle}</Txt>}
       {large && amount}
     </View>
     {!large && amount}

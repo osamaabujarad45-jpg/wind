@@ -8,6 +8,7 @@ import * as model from '../src/model.ts';
 import { copy, fill } from '../src/copy.ts';
 const { aloud } = model;
 const require = createRequire(import.meta.url);
+const signals = require('../src/api-signals.ts'), appListeners = new Set();
 const math = require('../src/map-math.ts');
 const storage = require('../src/web-storage.ts');
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -100,6 +101,11 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
   const bridge = { exports: {} };
   runInNewContext(compile('map-bridge.ts'), { ...context, exports: bridge.exports }, { filename: 'map-bridge.ts' });
   modules['./map-bridge'] = bridge.exports;
+  // The real recovery hook, on this harness's hooks and an app whose return is told by hand.
+  const recovery = { exports: {} };
+  runInNewContext(compile('map-recovery.ts'), { exports: recovery.exports, require: name => name === './api-signals.ts' ? signals : name === 'react-native'
+    ? { AppState: { addEventListener: (_event, fn) => { appListeners.add(fn); return { remove: () => appListeners.delete(fn) }; } } } : modules[name] }, { filename: 'map-recovery.ts' });
+  modules['./map-recovery'] = recovery.exports;
   const source = compile(file);
   const internal = file === 'route-map.native.tsx' ? '\nexports.TestPin = ApplePin; exports.TestRoute = AppleRouteMap;' : '';
   runInNewContext(source + internal, context, { filename: file });
@@ -840,7 +846,17 @@ for (const times of [[10, 100, 600], [400, 600]]) {
   assert.equal(h.tree.type,'Google');
   primary.onFail(); h.render();
   assert.equal(h.tree.type,'Google','old attempt cannot poison the retry');
+  // MR-1: with every attempt spent, the network or the app coming back tries once more without a tap; nothing else does.
+  const spend=()=>{while(typeof retry(h.tree)!=='function'){h.tree.props.onFail();h.render();}};
+  signals.noteUnreachable();signals.noteReached();h.render();
+  assert.equal(appListeners.size,0,'a map that works listens for nothing');
+  spend();h.render();assert.equal(typeof retry(h.tree),'function','a failure alone starts no loop');
+  signals.noteReached();h.render();assert.equal(typeof retry(h.tree),'function','an answer without a loss before it is no news');
+  signals.noteUnreachable();signals.noteReached();h.render();assert.equal(h.tree.type,'Google','the network came back');
+  spend();for(const tell of [...appListeners])tell('background');h.render();assert.equal(typeof retry(h.tree),'function');
+  for(const tell of [...appListeners])tell('active');h.render();assert.equal(h.tree.type,'Google','the person came back');
   const latest=h.tree.props; h.unmount(); latest.onFail();
+  assert.equal(appListeners.size,0,'a closed map leaves no listener');
   failures.retryMapProviders();
 }
 
