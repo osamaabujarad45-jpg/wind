@@ -1430,13 +1430,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
   async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
     const owed = await deps.owedCents(driverId);
-    if (!Number.isSafeInteger(owed) || owed > 0) return;
-    await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
-      SELECT ?, o.id, 'SHOP_GOODS_CASH_CLEARED', ?, ?
-      FROM orders o JOIN shop_orders s ON s.order_id = o.id
-      WHERE o.driver_id = ? AND o.status = 'completed'
-        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')`,
-    actor, JSON.stringify(detail), Date.now(), driverId);
+    if (!Number.isSafeInteger(owed)) return;
+    const mark = (orderId: number, action: string, value: Row) => db.run(
+      'INSERT INTO security_events(actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)', actor, orderId, action, JSON.stringify(value), Date.now());
+    const remitted = Number((await db.one("SELECT COALESCE(SUM(amount_cents), 0) AS n FROM cash_entries WHERE driver_id = ? AND kind = 'remittance' AND status = 'confirmed'", driverId))!.n);
+    // Handovers pay the oldest cash first. The first look at an unsettled order keeps what the captain owed then; once the
+    // handovers confirmed since cover it, Wind holds that order's cash, whatever newer job the captain is carrying cash for.
+    for (const row of await db.all(`SELECT o.id, (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_OWED' ORDER BY e.id LIMIT 1) AS owed
+      FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.driver_id = ? AND o.status = 'completed'
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED') ORDER BY o.id`, driverId)) {
+      const then = row.owed == null ? null : JSON.parse(String(row.owed)) as { owedCents: number; remittedCents: number };
+      if (owed <= 0 || (then && remitted - then.remittedCents >= then.owedCents)) await mark(Number(row.id), 'SHOP_GOODS_CASH_CLEARED', detail);
+      else if (!then) await mark(Number(row.id), 'SHOP_GOODS_CASH_OWED', { owedCents: owed, remittedCents: remitted });
+    }
   }
 
   /** Historical orders without a recorded settlement use the current balance until the next clearing entry. */

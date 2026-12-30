@@ -642,6 +642,25 @@ try {
   await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
   await call(...refundOf(over.id, over.value));
 
+  // ---- a handover pays the oldest cash first: a newer job never keeps the shop waiting (MER-07) ----
+  {
+    const owes = async () => (await call('/driver/cash', { token: captain.token })).owedCents;
+    const handOver = async amountCents => {
+      const entry = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents, requestId: randomUUID() } });
+      await call(`/driver/cash/${entry.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
+    };
+    await soldFor((value, service) => value + service, null, null);
+    const due = await owes(), held = await call('/merchant/statement', { token: owner.token });
+    assert.ok(due > 0 && held.payableAgorot < held.balanceAgorot);
+    const newer = await owe(2000);
+    await handOver(due - 1);
+    assert.ok(await payable() < held.balanceAgorot, 'one agora short still holds the last order');
+    await handOver(1);
+    assert.equal(await owes(), 2000, 'the captain still holds the newer cash');
+    assert.equal(await payable(), held.balanceAgorot, 'everything the captain held when the order finished is with Wind');
+    await call(`/admin/cash/${newer.id}/reverse`, { token: admin.token, body: { reason: 'Synthetic undo', requestId: randomUUID() } });
+  }
+
   const officeOrder = await shopInTransit();
   const officeId = officeOrder.id;
   // Old pre-pickup blocks recorded a pool release in the same audit format as a custody block.
