@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import { effectiveMapProvider } from './map-provider';
 import { recordMapFailure, retryMapProviders } from './map-failures';
 import { currentMapMode, useMapMode } from './map-mode';
+import { useMapRecovery } from './map-recovery';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { maxScale, useCopy } from './ui';
 import { themedStyles, useTheme } from './theme-context';
@@ -45,6 +46,7 @@ export function MapProviderBoundary({ platform, route, pin, google: Google, base
   };
   // The recorded failure re-renders into the next attempt; the effect above fails the pin only once none is left.
   const fail = () => { if (current() && choice.renderer) recordMapFailure(choice.key, choice.renderer, choice.generation); };
+  useMapRecovery(!choice.renderer, () => retryMapProviders(choice.key));
   const { c } = useCopy();
   if (choice.renderer) {
     const Map = (choice.renderer === 'google' ? Google : Baseline) as ComponentType<RouteMapProps & PinMapProps>;
