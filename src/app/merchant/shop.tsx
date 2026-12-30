@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { MerchantDaysOff, MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
-import { isolate, type Merchant } from '../../model';
+import { isolate, ltr, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
 import { ShopCover } from '../../shop-pictures';
-import { ErrorText, Header, Loading, Screen, useCopy } from '../../ui';
+import { ErrorText, Header, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { Plate, PlateRow } from '../../order-plates';
 import { space } from '../../theme';
@@ -15,7 +15,7 @@ import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 export default function ShopSettings() {
   const { me } = useSession();
-  const { c, err } = useCopy();
+  const { c, err, money } = useCopy();
   const shop = me?.accountProfile?.mode === 'shop';
   const { data, error, reload } = useApi<{ merchant: Merchant | null }>(shop ? '/merchant' : null);
   const merchant = data?.merchant;
@@ -41,6 +41,17 @@ export default function ShopSettings() {
         </PhotoField></View>
       </PlateRow>
     </Plate>
+    {/* What Wind set for this shop and takes from its orders: only support saw it, though it decides every amount below. */}
+    <Plate><PlateRow pad>
+      <Txt variant="title" header>{c.adminShopTerms}</Txt>
+      {([[c.adminShopMin, money(merchant.minOrderAgorot / 100)], [c.adminShopFee, money(merchant.deliveryFeeAgorot / 100)],
+        ...(merchant.serviceFeeAgorot > 0 ? [[c.adminShopService, money(merchant.serviceFeeAgorot / 100)]] : []),
+        ...(merchant.commissionBps !== undefined ? [[c.adminShopCommission, ltr(`${merchant.commissionBps / 100}%`)]] : []),
+      ] as [string, string][]).map(([label, value]) => <Row key={label} gap={space[3]} style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginTop: space[2] }}>
+        <Txt variant="caption" style={{ flexShrink: 1 }}>{label.replace(/ \([₪%]\)$/, '')}</Txt>
+        <Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{value}</Txt>
+      </Row>)}
+    </PlateRow></Plate>
     {merchant.status !== 'pending' && <Plate><MerchantStatement {...statement} /></Plate>}
   </Screen>;
 }

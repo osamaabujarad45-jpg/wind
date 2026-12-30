@@ -126,6 +126,9 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
+  // The minimum order, the fees and Wind's share were set for the shop and shown only to support.
+  for (const term of ['c.adminShopMin, money(merchant.minOrderAgorot', 'c.adminShopFee, money(merchant.deliveryFeeAgorot', 'c.adminShopCommission, ltr(`${merchant.commissionBps / 100}%`'])
+    assert.ok(merchantShop.includes(term), `the shop reads its own terms: ${term}`);
   assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
   assert.match(settings, /<Choices columns=\{2\}/);
   assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);
