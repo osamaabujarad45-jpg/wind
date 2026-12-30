@@ -51,7 +51,7 @@ export type ProfilePreview = {
   revision: number;
   role: Exclude<Role, 'admin'>;
   captain: { state: CaptainProfileState; available: boolean } | null;
-  shop: { id: number; name: string; state: 'pending' | 'active' | 'paused' } | null;
+  shop: { id: number; name: string; state: 'pending' | 'declined' | 'active' | 'paused' } | null;
 };
 export type Vehicle = 'motorcycle' | 'bicycle' | 'car' | 'van' | 'truck';
 export type UserStatus = 'active' | 'pending' | 'blocked';
@@ -873,6 +873,7 @@ export type Merchant = {
   dayOff?: true; // closed all of today, whatever the hours say
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
   commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
+  declined?: true; // operator and owner only: refused, and not sent again
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
   qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };

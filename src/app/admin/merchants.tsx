@@ -38,7 +38,7 @@ export default function AdminMerchants() {
       </Press>)}
     </>}
     {!data.merchants.length && <Empty icon="storefront-outline" title={c.adminNoShops} />}
-    {[...data.merchants].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
+    {[...data.merchants].sort((a, b) => Number(b.status === 'pending' && !b.declined) - Number(a.status === 'pending' && !a.declined))
       .map(m => <MerchantRow key={m.id} merchant={m} onChange={reload} />)}
   </Screen>;
 }
@@ -48,7 +48,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const { c, language, money, err, rtl } = useCopy();
   const once = useOnce();
   const qm = rtl ? '\u061F' : '?';
-  const [open, setOpen] = useState(m.status === 'pending');
+  const [open, setOpen] = useState(m.status === 'pending' && !m.declined);
   const [baseUpdatedAt, setBaseUpdatedAt] = useState(m.updatedAt);
   const [min, setMin] = useState(String(m.minOrderAgorot / 100));
   const [fee, setFee] = useState(String(m.deliveryFeeAgorot / 100));
@@ -60,6 +60,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const [payoutId, setPayoutId] = useState(newRequestId);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [declining, setDeclining] = useState<string | null>(null);
   const [today] = useState(() => Date.now());
   const syncFrom = (next: AdminMerchant) => {
     setBaseUpdatedAt(next.updatedAt);
@@ -80,6 +81,13 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
     } catch (e) { setError(err(e)); if (errorCode(e) === 'settings_changed') setOpen(false); onChange(); }
     finally { setBusy(''); }
   });
+  // The owner reads the reason in their support conversation and can apply again at once, as a captain does.
+  const decline = (reason: string) => once(async () => {
+    setBusy('decline'); setError('');
+    try { await api(`/admin/merchants/${m.id}/decline`, { reason, expectedUpdatedAt: baseUpdatedAt }); setDeclining(null); setOpen(false); }
+    catch (e) { setError(err(e)); if (errorCode(e) === 'settings_changed') setOpen(false); }
+    finally { setBusy(''); onChange(); }
+  });
   const terms = () => {
     const values = { minOrderAgorot: minorFromText(min), deliveryFeeAgorot: minorFromText(fee), serviceFeeAgorot: minorFromText(service), commissionBps: Math.round(tariffNumber(commission) * 100) };
     const expiresAt = licenceExpiryFromText(expiry);
@@ -91,7 +99,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   // What the payout still lacks; an amount over the payable one already says so under its field.
   const payoutNeeds = !payout.trim() ? c.amount : !(payoutAgorot >= 1) ? c.err_invalid_amount
     : payoutAgorot <= m.payableAgorot && reference.trim().length < 2 ? c.adminShopReference : undefined;
-  const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' ? 'wait' : 'quiet';
+  const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' && !m.declined ? 'wait' : 'quiet';
   return <AdminLine>
     <Row gap={12} style={{ flexWrap: 'wrap' }}>
       <View style={{ flex: 1, minWidth: 160 }}>
@@ -101,7 +109,7 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
       {!open && <Txt variant="caption" style={columns ? { flex: 1 } : { width: '100%' }}>
         {fill(c.adminShopMoney, { b: money(m.balanceAgorot / 100), p: money(m.payableAgorot / 100) })}
       </Txt>}
-      <AdminStatus tone={statusTone}>{c[`merchantStatus_${m.status}`]}</AdminStatus>
+      <AdminStatus tone={statusTone}>{m.declined ? c.profileState_rejected : c[`merchantStatus_${m.status}`]}</AdminStatus>
       <AdminDisclosure label={open ? c.hide : c.manage} accessibilityLabel={`${open ? c.hide : c.manage} · ${m.name}`} open={open} onPress={() => { if (!open) syncFrom(m); setOpen(!open); }} />
     </Row>
     {open && <View style={{ gap: 8 }}>
@@ -120,12 +128,21 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
       <AdminActions>
         {m.status === 'pending' && <Button title={c.adminShopApprove} loading={busy === 'approve'} disabled={!terms() || !!busy} reason={termsNeeded}
           onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.adminShopApprove}: ${isolate(m.name)}${qm}`, () => void save('approve', { status: 'active', ...agreed }), c.adminShopApprove, c.cancel, false); }} />}
+        {m.status === 'pending' && !m.declined && declining === null && <Button title={c.reject} variant="danger" label={`${c.reject}: ${m.name}`} disabled={!!busy} onPress={() => setDeclining('')} />}
         {m.status !== 'pending' && <Button title={c.save} loading={busy === 'save'} disabled={!terms() || !!busy} reason={termsNeeded}
           onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.save} · ${c.adminShopTerms}: ${isolate(m.name)}${qm}`, () => void save('save', agreed), c.save, c.cancel, false); }} />}
         {m.status === 'active' && <Button title={c.adminShopPause} variant="outline" loading={busy === 'pause'} disabled={!!busy} onPress={() => confirm(`${c.adminShopPause}: ${isolate(m.name)}${qm}`, () => void save('pause', { status: 'paused' }), c.adminShopPause, c.cancel)} />}
         {m.status === 'paused' && <Button title={c.adminShopActivate} variant="soft" loading={busy === 'activate'} disabled={!terms() || !!busy} hint={termsNeeded /* Save, beside it, shows the same line */}
           onPress={() => { const agreed = terms(); if (agreed) confirm(`${c.adminShopActivate}: ${isolate(m.name)}${qm}`, () => void save('activate', { status: 'active', ...agreed }), c.adminShopActivate, c.cancel, false); }} />}
       </AdminActions>
+      {declining !== null && <AdminFields>
+        <Field label={c.proofResetReason} hint={c.declineReasonNote} value={declining} maxLength={500} disabled={!!busy} onChangeText={setDeclining} />
+        <AdminActions>
+          <Button title={c.reject} variant="danger" label={`${c.reject}: ${m.name}`} loading={busy === 'decline'} disabled={!!busy || declining.trim().length < 5} hint={busy ? undefined : c.proofResetReason}
+            onPress={() => confirm(`${c.reject}: ${isolate(m.name)}${qm}`, () => void decline(declining.trim()), c.reject, c.cancel)} />
+          <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={() => setDeclining(null)} />
+        </AdminActions>
+      </AdminFields>}
       {m.status !== 'pending' && <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
         <Txt variant="title" header>{c.adminShopPayout}</Txt>
         <Txt variant="caption">{fill(c.adminShopPayable, { r: money(m.payableAgorot / 100) })}</Txt>

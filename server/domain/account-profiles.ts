@@ -2,6 +2,7 @@ import type { Persistence } from '../db/persistence.ts';
 import type { AccountMode, CaptainProfileState, ProfilePreview, User } from '../../src/model.ts';
 import { SESSION_DAYS, SESSION_DAY_MS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { legacyCaptainApproval } from '../db/account-profiles.ts';
+import { declinedShop } from './shop.ts';
 
 /** Project the staged profiles for the authenticating session. Legacy authorization still uses users.role. */
 export async function previewProfiles(db: Persistence, user: User, sessionHash: string, shopsEnabled: boolean, modes = false): Promise<ProfilePreview | undefined> {
@@ -26,5 +27,6 @@ export async function previewProfiles(db: Persistence, user: User, sessionHash: 
     : row.active_mode === 'shop' && row.shop_id != null ? 'shop' : 'personal');
   return { mode, revision: sessionMode ? user.modeRevision! : Number(row.mode_revision), role: mode === 'captain' ? 'driver' : 'customer',
     captain: row.role === 'driver' || row.application_state ? { state: captainState, available: captainAvailable } : null,
-    shop: row.shop_id == null ? null : { id: Number(row.shop_id), name: row.shop_name, state: row.shop_state } };
+    shop: row.shop_id == null ? null : { id: Number(row.shop_id), name: row.shop_name,
+      state: row.shop_state === 'pending' && await db.one(`SELECT 1 FROM merchants WHERE id = ? AND ${declinedShop}`, row.shop_id) ? 'declined' : row.shop_state } };
 }

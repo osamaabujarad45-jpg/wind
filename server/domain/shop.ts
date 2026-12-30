@@ -55,9 +55,16 @@ export function defaultSubstituteQtyMilli(from: { byWeight: boolean; qtyMilli: n
   return Math.min(99_000, Math.max(1000, Math.round(from.qtyMilli / 1000) * 1000));
 }
 
+const DECLINED_SHOP = 'MERCHANT_DECLINED';
+/** A pending shop whose application was refused and not sent again. SQL over a row of `merchants`. */
+export const declinedShop = `EXISTS (SELECT 1 FROM security_events d WHERE d.action = '${DECLINED_SHOP}' AND d.detail LIKE '{"merchantId":' || merchants.id || ',%'
+  AND NOT EXISTS (SELECT 1 FROM security_events a WHERE a.action = 'MERCHANT_REAPPLIED' AND a.id > d.id AND a.detail LIKE '{"merchantId":' || merchants.id || ',%'))`;
+
 export type ShopDeps = {
   profileModes: boolean;
   db: Persistence;
+  /** Tells an applicant why, in the support conversation where they can answer. */
+  writeToPerson: (userId: number, staffId: number, message: string) => Promise<void>;
   need: (user: User, ...roles: Role[]) => void;
   needActive: (user: User) => void;
   fail: (status: number, message: string) => never;
@@ -166,6 +173,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
 
   // ---------- merchants ----------
+  const shopDeclined = async (m: Row) => m.status === 'pending' && !!await db.one(`SELECT 1 FROM merchants WHERE id = ? AND ${declinedShop}`, m.id);
   const merchantOf = async (userId: number) => db.one('SELECT * FROM merchants WHERE owner_user_id = ?', userId);
   const needMerchant = async (user: User, setup = false) => {
     if (user.accountMode !== 'shop') need(user, 'customer');
@@ -198,6 +206,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
+      ...((operator || owner) && await shopDeclined(m) && { declined: true as const }),
       ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
   }
   const parseVariantGroupsStrict = (raw: unknown): { ok: true; groups: ItemVariantGroup[] } | { ok: false } => {
@@ -274,9 +283,12 @@ export function registerShop(route: Register, deps: ShopDeps) {
 
   // ACC-06 / MER-08: a customer applies; an admin approves. Merchant mode is this same account (MER-05), never a role switch.
   route('POST', '/api/merchant/apply', async ({ user, body }) => {
-    need(user, 'customer'); needActive(user); await available();
+    if (user.accountMode !== 'shop') need(user, 'customer');
+    needActive(user); await available();
     await deps.limit(deps.identityKey('merchant-apply', user.id), 5, DAY);
-    if (await merchantOf(user.id)) fail(409, 'merchant_exists');
+    // A refused shop applies again with what support asked for; its draft catalogue stays.
+    const existing = await merchantOf(user.id);
+    if (existing && !await shopDeclined(existing)) fail(409, 'merchant_exists');
     const requestedKind = body.kind === undefined ? undefined : shopKindByKey(body.kind) ?? fail(409, 'category_closed');
     const category = requestedKind?.category ?? (shopCategories.includes(body.category) ? body.category : fail(409, 'category_closed'));
     if (!isServiceCity(body.city)) fail(400, 'invalid_city');
@@ -288,7 +300,15 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const now = Date.now();
     return inTx(async () => {
       if (db.backend === 'postgres') await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', user.id);
-      if (await merchantOf(user.id)) fail(409, 'merchant_exists');
+      const refused = await merchantOf(user.id);
+      if (refused) {
+        if (!await shopDeclined(refused)) fail(409, 'merchant_exists');
+        await db.run(`UPDATE merchants SET name = ?, category = ?, kind = ?, city = ?, lat = ?, lng = ?, phone = ?, licence_no = ?, licence_expires_at = ?, updated_at = ? WHERE id = ?`,
+          text(body.name, 80), category, requestedKind?.key ?? null, body.city, point.latitude, point.longitude, phone, licenceNo, expires, now, refused.id);
+        await audit(user.id, null, 'MERCHANT_REAPPLIED', { merchantId: Number(refused.id), at: now });
+        await push(await adminIds(), 'attention', 0, '/admin/merchants');
+        return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', refused.id))!, false, true) };
+      }
       const id = Number((await db.run(`INSERT INTO merchants (owner_user_id, name, category, kind, city, lat, lng, phone, status, paused_new, min_order_agorot,
         delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes, licence_no, licence_expires_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, user.id, text(body.name, 80), category, requestedKind?.key ?? null, body.city, point.latitude, point.longitude,
@@ -1808,7 +1828,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('GET', '/api/admin/merchants', async ({ user, query }) => {
     need(user, 'admin'); await available();
     // ?status=pending: the Approvals queue reads only applications, not every shop's statement.
-    const rows = query.get('status') === 'pending' ? await db.all("SELECT * FROM merchants WHERE status = 'pending' ORDER BY id ASC LIMIT 500")
+    const rows = query.get('status') === 'pending' ? await db.all(`SELECT * FROM merchants WHERE status = 'pending' AND NOT ${declinedShop} ORDER BY id ASC LIMIT 500`)
       : await db.all('SELECT * FROM merchants ORDER BY CASE status WHEN \'pending\' THEN 0 ELSE 1 END, id DESC LIMIT 500');
     const out = [];
     for (const m of rows) out.push({ ...(await merchantView(m, true)), ...(await statement(Number(m.id))) });
@@ -1839,6 +1859,23 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (m.status === 'pending' && status === 'active') await push([m.owner_user_id], 'approved', 0, '/merchant');
     return { ...(await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true)), ...(await statement(Number(m.id))) };
   }));
+  // The shop stays unlisted and keeps its draft; the queue lets go of it until the owner applies again.
+  route('POST', '/api/admin/merchants/:id/decline', async ({ user, params, body }) => {
+    need(user, 'admin'); await available();
+    const reason = text(body.reason, 500);
+    if (reason.length < 5) fail(400, 'reason_required');
+    return inTx(async () => {
+      needStaff(await staffActor(db, user as never, true), fail);
+      const owner = (await db.one("SELECT owner_user_id FROM merchants WHERE id = ? AND EXISTS (SELECT 1 FROM users WHERE id = owner_user_id AND phone NOT LIKE 'deleted-%')", Number(params[0]))
+        ?? fail(404, 'not_found')).owner_user_id;
+      if (db.backend === 'postgres') await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', owner); // the owner first, as an application takes them
+      const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
+      if (m.status !== 'pending' || await shopDeclined(m) || body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
+      await audit(user.id, null, DECLINED_SHOP, { merchantId: Number(m.id), at: Date.now() }); // the reason stays in the conversation, which goes with the account
+      await deps.writeToPerson(Number(m.owner_user_id), user.id, reason);
+      return { ok: true };
+    });
+  });
   route('POST', '/api/admin/merchants/:id/photos/remove', async ({ user, params, body }) => inTx(async () => {
     need(user, 'admin'); await available(); needStaff(await staffActor(db, user as never, true), fail);
     const merchantId = Number(params[0]);

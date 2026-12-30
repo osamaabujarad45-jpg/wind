@@ -410,6 +410,32 @@ try {
     point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const restaurantMode = await switchTo(restaurant, 'shop', 0);
   const meal = await call('/merchant/items', restaurant, { ...itemDraft, nameAr: 'وجبة', nameEn: 'Lunch', requestId: randomUUID() }, restaurantMode.revision);
+  // A shop could only be approved: a wrong application stayed in the queue for ever and its owner never heard back.
+  const shopQueue = async () => (await call('/admin/merchants?status=pending', admin)).merchants.map(row => row.id);
+  const pendingShops = async () => (await call('/admin/stats', admin)).pendingShops;
+  const waiting = (await call('/admin/merchants?status=pending', admin)).merchants.find(row => row.id === opened.merchant.id);
+  const refuse = (body, ...expected) => call(`/admin/merchants/${opened.merchant.id}/decline`, admin, body, undefined, ...expected);
+  assert.equal(await pendingShops(), 1);
+  await refuse({ reason: 'no', expectedUpdatedAt: waiting.updatedAt }, 400, 'reason_required');
+  await refuse({ reason: 'The licence number is not readable' }, 409, 'settings_changed');
+  await call(`/admin/merchants/${opened.merchant.id}/decline`, restaurant, { reason: 'Let me in please' }, restaurantMode.revision, 403, 'forbidden');
+  const sameShop = { name: 'QA Restaurant', category: 'restaurant', city: 'tulkarm', point: shopPoint, phone: '0599691036',
+    licenceNo: 'QA-R6-NEW', licenceExpiresAt: Date.now() + 9 * 86_400_000 };
+  await call('/merchant/apply', restaurant, sameShop, restaurantMode.revision, 409, 'merchant_exists');
+  await refuse({ reason: 'The licence number is not readable', expectedUpdatedAt: waiting.updatedAt });
+  await refuse({ reason: 'The licence number is not readable', expectedUpdatedAt: waiting.updatedAt }, 409, 'settings_changed');
+  assert.deepEqual([await shopQueue(), await pendingShops()], [[], 0], 'the queue lets go of a refused shop');
+  assert.equal((await call('/admin/merchants', admin)).merchants.find(row => row.id === opened.merchant.id).declined, true);
+  const refused = (await call('/merchant', restaurant)).merchant;
+  assert.deepEqual([refused.status, refused.declined], ['pending', true]);
+  assert.equal((await profile(restaurant)).shop.state, 'declined');
+  assert.ok(JSON.stringify(await call('/support/thread', restaurant)).includes('The licence number is not readable'), 'the owner reads why where they can answer');
+  const again = (await call('/merchant/apply', restaurant, sameShop, restaurantMode.revision)).merchant;
+  assert.deepEqual([again.id, again.licenceNo, again.declined], [opened.merchant.id, 'QA-R6-NEW', undefined], 'the same shop, sent again');
+  assert.equal((await profile(restaurant)).shop.state, 'pending');
+  assert.equal((await call('/merchant/catalogue', restaurant)).items[0].id, meal.id, 'its draft catalogue stays');
+  assert.deepEqual([await shopQueue(), await pendingShops()], [[opened.merchant.id], 1]);
+  await call('/merchant/apply', restaurant, sameShop, restaurantMode.revision, 409, 'merchant_exists');
   await call(`/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });
   await call('/merchant/settings', restaurant, { paused: false, hours }, restaurantMode.revision);
   const food = await call('/orders', buyer, { ...basket, merchantId: opened.merchant.id, requestId: randomUUID(),

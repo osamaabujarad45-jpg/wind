@@ -714,6 +714,7 @@
         { "method": "POST", "path": "/api/orders/:id/shop/handover", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/merchants", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants/:id/decline", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/photos/remove", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/payout", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/cancel", "anonymousStatus": 401 },

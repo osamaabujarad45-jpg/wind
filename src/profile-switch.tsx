@@ -47,7 +47,7 @@ export function captainStateLabel(c: Copy, state: CaptainProfileState) {
 
 /** Nothing for an approved shop: "Active" read as taking orders even while the owner had paused new ones. */
 export function shopStateLabel(c: Copy, state: NonNullable<ProfilePreview['shop']>['state']) {
-  return state === 'active' ? undefined : state === 'paused' ? c.profileState_paused : c.profileState_under_review;
+  return state === 'active' ? undefined : state === 'paused' ? c.profileState_paused : state === 'declined' ? c.profileState_rejected : c.profileState_under_review;
 }
 
 /** One guarded profile switch for the page, the account tab and the dock. */

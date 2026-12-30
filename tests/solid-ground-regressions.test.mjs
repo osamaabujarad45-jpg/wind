@@ -75,6 +75,8 @@ const shopDomainSrc = read('server/domain/shop.ts');
 assert.ok(shopDomainSrc.includes('updatedAt: Number(m.updated_at)'), 'merchantView exposes updatedAt to operators');
 const adminMerchantsSrc = read('src/app/admin/merchants.tsx');
 assert.ok(adminMerchantsSrc.includes('expectedUpdatedAt: baseUpdatedAt'), 'admin merchants sends expectedUpdatedAt on saves');
+assert.match(adminMerchantsSrc, /m\.status === 'pending' && !m\.declined && declining === null && <Button title=\{c\.reject\}/, 'a waiting shop can be refused, not only approved');
+assert.match(merchantIndexSrc, /merchant\.declined\) return <Apply [^>]*refused=\{merchant\}/, 'a refused shop sees the answer and can apply again');
 const adminUsersSrc = read('src/app/admin/users.tsx');
 assert.ok(adminUsersSrc.includes("editing.vehicle === 'bicycle' ? null : editing.plate.trim() || null"), 'admin users clears stale plate when switching driver to bicycle');
 const adminApprovalsSrc = read('src/app/admin/approvals.tsx');

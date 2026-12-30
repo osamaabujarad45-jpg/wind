@@ -35,7 +35,7 @@ import { bookedPickup, pendingPickup, registerPickupRoutes } from './domain/pick
 import { destinationAvailable, destinationEligible, pendingDestination, registerDestinationRoutes } from './domain/destination-change.ts';
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
-import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
+import { declinedShop, pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -4801,7 +4801,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
   for (const order of visibleRatings) order.driverRating = stats.get(order.driverId!)?.rating ?? null;
   return orders;
 };
-const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
+const shopDeps: ShopDeps = { writeToPerson: (userId, staffId, message) => supportInbox.writeToPerson(userId, staffId, message), db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
@@ -6111,7 +6111,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingSubscriptions: (await one("SELECT COUNT(*) n FROM subscriptions WHERE status = 'pending'"))!.n,
     pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
-    pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
+    pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one(`SELECT COUNT(*) n FROM merchants WHERE status = 'pending' AND NOT ${declinedShop}`))!.n : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),

@@ -23,7 +23,7 @@ import { radius, space } from '../../theme';
 import { LightFilter } from '../../light-filter';
 import { Plate, PlateRow } from '../../order-plates';
 import { useTheme } from '../../theme-context';
-import { SkeletonList } from '../../wind-kit';
+import { Banner, SkeletonList } from '../../wind-kit';
 
 export default function MerchantHome() {
   const { palette } = useTheme();
@@ -88,6 +88,7 @@ export default function MerchantHome() {
 
   if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} error={mine.error} /> : <SkeletonList rows={4} />}</Screen>;
   if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
+  if (merchant.status === 'pending' && merchant.declined) return <Apply key={`declined-${merchant.id}`} refused={merchant} onDone={mine.reload} />;
   if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
     <Header title={isolate(merchant.name)} back={!shopProfile} />
     <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
@@ -205,17 +206,18 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
 }
 
 /** ACC-06: shop name, category, pin, phone, trade licence and its expiry. An admin approves it (MER-08). */
-function Apply({ onDone }: { onDone: () => void }) {
+/** `refused`: the same shop applies again, starting from what it sent. */
+function Apply({ refused, onDone }: { refused?: Merchant; onDone: () => void }) {
   const { c, language, err } = useCopy();
   const { me, switchMode } = useSession();
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState(() => shopKindByKey('grocery')!);
-  const [town, setTown] = useState<CityId>('tulkarm');
-  const [point, setPoint] = useState<Point | null>(null);
+  const [name, setName] = useState(refused?.name ?? '');
+  const [kind, setKind] = useState(() => shopKindByKey(refused?.kind ?? 'grocery')!);
+  const [town, setTown] = useState<CityId>(refused?.city ?? 'tulkarm');
+  const [point, setPoint] = useState<Point | null>(refused?.point ?? null);
   const [picking, setPicking] = useState(false);
-  const [phone, setPhone] = useState(me?.user.phone ?? '');
-  const [licence, setLicence] = useState('');
-  const [expiry, setExpiry] = useState('');
+  const [phone, setPhone] = useState(refused?.phone ?? me?.user.phone ?? '');
+  const [licence, setLicence] = useState(refused?.licenceNo ?? '');
+  const [expiry, setExpiry] = useState(refused?.licenceExpiresAt ? new Date(refused.licenceExpiresAt).toISOString().slice(0, 10) : '');
   const [expiryTouched, setExpiryTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -234,7 +236,7 @@ function Apply({ onDone }: { onDone: () => void }) {
         } catch (error) {
           if (!me?.accountProfile || !(error instanceof ApiError && error.message === 'merchant_exists')) throw error;
         }
-        if (me?.accountProfile) await switchMode('shop');
+        if (me?.accountProfile && me.accountProfile.mode !== 'shop') await switchMode('shop');
         onDone();
       }
       catch (e) { setError(err(e)); }
@@ -244,7 +246,8 @@ function Apply({ onDone }: { onDone: () => void }) {
   const centre = city(town);
   const outsideTown = fill(c.err_shop_pin_outside_town, { town: city(town)[language] });
   return <Screen>
-    <Header title={c.merchantApplyTitle} back />
+    <Header title={c.merchantApplyTitle} back={me?.accountProfile?.mode !== 'shop'} />
+    {refused && <Banner icon="chatbubble-ellipses-outline" text={c.profileState_rejected} action={c.support} onAction={() => router.push('/support')} />}
     <Txt style={{ marginBottom: space[2] }}>{c.merchantApplyBody}</Txt>
     <Field label={c.merchantName} value={name} onChangeText={setName} maxLength={80} />
     <Txt variant="label">{c.merchantCategory}</Txt>
