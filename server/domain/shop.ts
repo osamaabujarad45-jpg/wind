@@ -180,7 +180,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
-  async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean; day?: ShopDay }): Promise<Merchant> {
+  async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean; day?: ShopDay; rating?: number | null; ratingCount?: number | null }): Promise<Merchant> {
     const now = Date.now();
     const day = preloaded ? preloaded.day : await shopDay(db, Number(m.id));
     const busyExtra = day && day.busyUntil > now ? day.busyExtraMinutes : 0;
@@ -197,6 +197,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(day?.daysOff.includes(hebronClock(now).date) && { dayOff: true }),
       ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
+      ...(preloaded?.rating !== undefined && { rating: preloaded.rating, ratingCount: preloaded.ratingCount ?? null }),
       ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
       ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
   }
@@ -248,6 +249,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const groups = parseVariantGroups(i.variant_groups);
     return {
       id: Number(i.id), section: i.section, nameAr: i.name_ar, nameEn: i.name_en,
+      descriptionAr: i.description_ar == null ? null : String(i.description_ar),
+      descriptionEn: i.description_en == null ? null : String(i.description_en),
       priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available,
       ...(i.photo && { photo: `/media/${i.photo}` }),
       ...(groups.length ? { variantGroups: groups } : {}),
@@ -334,13 +337,15 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const nameAr = text(body.nameAr, 80);
     const price = agorot(body.priceAgorot, 1_000_000);
     if (price < 1) fail(400, 'invalid_input');
+    const description = (value: unknown) => value === undefined ? undefined : (text(value, 160, false) || null);
     return { section: text(body.section, 40), nameAr, nameEn: text(body.nameEn, 80, false) || nameAr, price,
-      byWeight: !!body.byWeight, available: body.available !== false, variantGroupsJson: variantGroupsInput(body.variantGroups), photo: photoInput(body.photo) };
+      byWeight: !!body.byWeight, available: body.available !== false, variantGroupsJson: variantGroupsInput(body.variantGroups), photo: photoInput(body.photo),
+      descriptionAr: description(body.descriptionAr), descriptionEn: description(body.descriptionEn) };
   };
   const insertItem = async (merchantId: number, i: ReturnType<typeof itemInput>, requestId: string | null = null) => {
-    const id = Number((await db.run(`INSERT INTO merchant_items (merchant_id, section, name_ar, name_en, price_agorot, by_weight, available, sort, updated_at, variant_groups, photo${requestId ? ', client_request_id' : ''})
-      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?${requestId ? ', ?' : ''})`, merchantId, i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.available ? 1 : 0,
-      Date.now(), i.variantGroupsJson ?? null, i.photo ?? null, ...(requestId ? [requestId] : []))).lastInsertRowid);
+    const id = Number((await db.run(`INSERT INTO merchant_items (merchant_id, section, name_ar, name_en, price_agorot, by_weight, available, sort, updated_at, variant_groups, photo, description_ar, description_en${requestId ? ', client_request_id' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?${requestId ? ', ?' : ''})`, merchantId, i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.available ? 1 : 0,
+      Date.now(), i.variantGroupsJson ?? null, i.photo ?? null, i.descriptionAr ?? null, i.descriptionEn ?? null, ...(requestId ? [requestId] : []))).lastInsertRowid);
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', id))!);
   };
   // Do not hold a write transaction for a slow upload. main reauthenticates after the last byte.
@@ -364,8 +369,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (item) {
         // The same item again after a lost reply. The shop may have corrected the form meanwhile, so what it saves now is what stands.
         await photoOwned(m.id, i.photo);
-        await db.run('UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, updated_at = ? WHERE id = ?',
-          i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.variantGroupsJson ?? null, i.photo ?? null, Date.now(), item.id);
+        await db.run('UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?',
+          i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.variantGroupsJson ?? null, i.photo ?? null,
+          i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
         return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
       }
     }
@@ -384,8 +390,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await photoOwned(Number(m.id), i.photo === undefined ? item.photo : i.photo);
       // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock; omitted variantGroups preserves existing variants.
       const nextVariantGroups = i.variantGroupsJson === undefined ? (item.variant_groups ?? null) : i.variantGroupsJson;
-      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, updated_at = ? WHERE id = ?`,
-        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, i.photo === undefined ? item.photo : i.photo, Date.now(), item.id);
+      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?`,
+        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, i.photo === undefined ? item.photo : i.photo,
+        i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
     }
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
   }));
@@ -469,11 +476,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
           stockedMerchants.add(Number(s.merchant_id));
       }
     }
+    const ratings = new Map<number, { rating: number | null; ratingCount: number | null }>();
+    if (merchantIds.length) {
+      const ph = merchantIds.map(() => '?').join(',');
+      for (const row of await db.all(`SELECT merchant_id, COUNT(merchant_rating) AS rating_count, AVG(merchant_rating) AS rating
+        FROM shop_orders WHERE merchant_id IN (${ph}) GROUP BY merchant_id`, ...merchantIds)) {
+        const count = Number(row.rating_count);
+        ratings.set(Number(row.merchant_id), { rating: count >= 3 ? Math.round(Number(row.rating) * 10) / 10 : null, ratingCount: count >= 3 ? count : null });
+      }
+    }
     const days = await shopDays(db, merchantIds);
     const merchants = await Promise.all(rows.map(m => merchantView(m, false, false, {
       day: days.get(Number(m.id)),
       hours: hoursByMerchant.get(Number(m.id)) ?? [],
       stocked: !deps.profileModes || stockedMerchants.has(Number(m.id)),
+      ...(ratings.get(Number(m.id)) ?? { rating: null, ratingCount: null }),
     })));
     return { town: isServiceCity(pilot) ? pilot : null, merchants: deps.profileModes ? merchants.sort((a, b) => Number(b.open) - Number(a.open)) : merchants };
   }
@@ -482,8 +499,17 @@ export function registerShop(route: Register, deps: ShopDeps) {
     need(user, 'customer', 'admin'); await available();
     const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
     if (!isServiceCity(m.city)) fail(404, 'not_found');
-    const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND available = 1 ORDER BY section, sort, id', m.id);
-    return { merchant: await merchantView(m), items: items.map(itemView) };
+    const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? ORDER BY section, sort, id', m.id);
+    const popular = await db.all(`SELECT l.item_id, COUNT(DISTINCT l.order_id) AS orders
+      FROM shop_lines l JOIN shop_orders s ON s.order_id = l.order_id JOIN orders o ON o.id = l.order_id
+      JOIN merchant_items i ON i.id = l.item_id
+      WHERE s.merchant_id = ? AND o.status = 'completed' AND o.completed_at > ? AND i.available = 1 AND l.removed = 0
+      GROUP BY l.item_id HAVING COUNT(DISTINCT l.order_id) >= 3 ORDER BY orders DESC, l.item_id LIMIT 4`, m.id, Date.now() - 30 * DAY);
+    const popularItemIds = popular.length >= 2 ? popular.map(row => Number(row.item_id)) : [];
+    const ratingRow = await db.one('SELECT COUNT(merchant_rating) AS rating_count, AVG(merchant_rating) AS rating FROM shop_orders WHERE merchant_id = ?', m.id);
+    const ratingCount = Number(ratingRow?.rating_count ?? 0);
+    const merchant = await merchantView(m);
+    return { merchant: { ...merchant, rating: ratingCount >= 3 ? Math.round(Number(ratingRow?.rating) * 10) / 10 : null, ratingCount: ratingCount >= 3 ? ratingCount : null }, items: items.map(itemView), popularItemIds };
   });
   route('GET', '/api/shop/search', async ({ user, query }) => {
     need(user, 'customer', 'admin'); await available();
@@ -527,7 +553,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!ids.length || !(await shopTables(db))) return undefined;
     const ph = ids.map(() => '?').join(',');
     const shopRows = await db.all(`SELECT s.*, (SELECT MAX(id) FROM shop_snapshots WHERE order_id = s.order_id) AS basket_revision, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
-      ORDER BY id DESC LIMIT 1) AS ready_snapshot_id FROM shop_orders s WHERE s.order_id IN (${ph})`, ...ids);
+      ORDER BY id DESC LIMIT 1) AS ready_snapshot_id, (SELECT COALESCE(SUM(amount_agorot), 0) FROM shop_ledger WHERE order_id = s.order_id AND kind = 'refund') AS refund_total FROM shop_orders s WHERE s.order_id IN (${ph})`, ...ids);
     const shopOrders = new Map(shopRows.map(s => [Number(s.order_id), s]));
     const merchantIds = [...new Set(shopRows.map(s => Number(s.merchant_id)))];
     const merchants = new Map<number, Row>();
@@ -606,6 +632,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     }
     const goods = goodsOf(lines);
     const fault = batch ? batch.faults.get(Number(r.id)) : await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id);
+    const refundTotal = role === 'customer' || role === 'admin'
+      ? (batch ? Number(s.refund_total ?? 0) : Number((await db.one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", r.id))?.n ?? 0))
+      : 0;
+    const refundAgorot = Math.max(0, -refundTotal);
+    const review = role === 'customer' || role === 'admin'
+      ? (r.dispute_status === 'open' ? 'open' : r.dispute_status ? 'done' : null) as 'open' | 'done' | null
+      : null;
     const canSeeReturnCode = role === 'admin' || (role === 'merchant' && !driverTrackingEnded);
     return {
       merchantId: Number(s.merchant_id), merchantName: m.name,
@@ -634,6 +667,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       returnCode: canSeeReturnCode && r.status === 'returning' ? r.return_code ?? null : null,
       merchantRating: s.merchant_rating ?? null,
       customerRatingByMerchant: role === 'merchant' || role === 'admin' ? s.customer_rating_by_merchant ?? null : null, fault: (fault?.result as ShopFault) ?? null,
+      review, refundAgorot,
       canCancel: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       canEditLines: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       ...(role === 'customer' && r.status === 'requested' && !s.merchant_state && { basketRevision: Number(s.basket_revision) }), // an edit names the basket it was made from
@@ -820,6 +854,43 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('POST', '/api/orders/:id/shop/edit', async ({ user, params, body }) => editTx(async () => {
     const { r, s } = await customerOrder(user, Number(params[0]));
     const now = Date.now();
+    const hasDropoff = body.dropoff !== undefined;
+    if (hasDropoff && body.lines !== undefined) fail(400, 'invalid_input');
+    if (hasDropoff && typeof body.dropoffNote === 'string' && !body.dropoffNote.trim()) fail(400, 'invalid_input');
+    const pointFromDropoff = (raw: unknown, fallbackCity: unknown): { city: string; point: Point } | null => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      const value = raw as Row;
+      const city = value.city ?? fallbackCity;
+      if (typeof city !== 'string' || !isServiceCity(city as CityId)) return null;
+      const candidate = value.point ?? value;
+      const point = bookedPoint(candidate, city as CityId);
+      return point ? { city, point } : null;
+    };
+    const samePoint = (a: Point, lat: unknown, lng: unknown) => Number(lat) === a.latitude && Number(lng) === a.longitude;
+    // Destination retries are acknowledged before any stale or state fence. A lost response therefore cannot turn an
+    // already-applied address change into a conflict, and it produces no second audit event.
+    if (hasDropoff && typeof body.dropoffNote === 'string') {
+      const repeated = pointFromDropoff(body.dropoff, r.dropoff_city);
+      if (repeated && repeated.city === r.dropoff_city && samePoint(repeated.point, r.dropoff_lat, r.dropoff_lng) && body.dropoffNote.trim() === String(r.dropoff_note ?? ''))
+        return getOrder(r.id, user);
+    }
+    if (hasDropoff) {
+      if (typeof body.dropoffNote !== 'string') fail(400, 'invalid_input');
+      if (!body.dropoffNote.trim()) fail(400, 'invalid_input');
+      const requested = pointFromDropoff(body.dropoff, r.dropoff_city) ?? fail(400, 'invalid_input');
+      if (s.merchant_state || r.status !== 'requested' || Number(s.accept_deadline) <= now) fail(409, 'edit_closed');
+      const expected = body.expectedDropoff === undefined ? null : pointFromDropoff(body.expectedDropoff, r.dropoff_city);
+      if (body.expectedDropoff !== undefined && (!expected || expected.city !== r.dropoff_city || !samePoint(expected.point, r.dropoff_lat, r.dropoff_lng))) fail(409, 'order_changed');
+      const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND ${shopOwnerActive}`, s.merchant_id) ?? fail(409, 'shop_paused');
+      if (requested.city !== m.city || servedCity(requested.point) !== m.city || servedCity(merchantPoint(m)) !== m.city) fail(409, 'shop_town_closed');
+      if (Math.abs(requested.point.latitude - m.lat) < 0.0004 && Math.abs(requested.point.longitude - m.lng) < 0.0004) fail(400, 'same_place');
+      const note = text(body.dropoffNote, 200);
+      await db.run('UPDATE orders SET dropoff_city = ?, dropoff_lat = ?, dropoff_lng = ?, dropoff_note = ?, updated_at = ? WHERE id = ?',
+        requested.city, requested.point.latitude, requested.point.longitude, note, now, r.id);
+      await audit(user.id, r.id, 'SHOP_DESTINATION_CHANGED', { city: requested.city, note });
+      wakeOrderLive?.(r.id);
+      return getOrder(r.id, user);
+    }
     let saved: Row[] = [], basket: { lines: Awaited<ReturnType<typeof editedLines>>; estimate: number; cap: number } | undefined;
     if (body.lines !== undefined) {
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'edit_closed');

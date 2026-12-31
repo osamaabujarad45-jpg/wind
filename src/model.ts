@@ -116,6 +116,21 @@ export type DestinationChange = {
 };
 
 export const services: Service[] = ['parcel', 'ride', 'freight', 'shop'];
+
+type CustomerShopFix = { owner: number; point: Point; accuracy: number; capturedAt: number };
+let customerShopFix: CustomerShopFix | null = null;
+/** A five-minute, in-memory customer fix used only for the shop's far-address warning. */
+export function rememberShopFix(owner: number, fix: Omit<CustomerShopFix, 'owner'>) {
+  if (Number.isSafeInteger(owner) && owner > 0 && Number.isFinite(fix.capturedAt) && Number.isFinite(fix.accuracy))
+    customerShopFix = { owner, point: { ...fix.point }, accuracy: fix.accuracy, capturedAt: fix.capturedAt };
+}
+export function readShopFix(owner: number | null, now = Date.now()) {
+  if (!customerShopFix || customerShopFix.owner !== owner || now - customerShopFix.capturedAt > 5 * 60_000 || now < customerShopFix.capturedAt) {
+    if (customerShopFix?.owner === owner) customerShopFix = null;
+    return null;
+  }
+  return { point: { ...customerShopFix.point }, accuracy: customerShopFix.accuracy, capturedAt: customerShopFix.capturedAt };
+}
 export const vehicles: Vehicle[] = ['motorcycle', 'bicycle', 'car', 'van', 'truck'];
 export const statusFlow: OrderStatus[] = ['searching', 'assigned', 'at_pickup', 'in_transit', 'completed'];
 // on_hold and returning keep the driver assigned: they still hold the item.
@@ -865,7 +880,7 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
 export const goodsCapFor = (estimateAgorot: number, fraction: number) => estimateAgorot + roundHalfUp(estimateAgorot * fraction);
-export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
+export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; descriptionAr?: string | null; descriptionEn?: string | null; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
 export type Merchant = {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
   kind?: ShopKindKey; cover?: string;
@@ -875,6 +890,7 @@ export type Merchant = {
   dayOff?: true; // closed all of today, whatever the hours say
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
   commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
+  rating?: number | null; ratingCount?: number | null;
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
   qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };
@@ -906,6 +922,8 @@ export type ShopView = {
   returnCode: string | null; // the merchant, while the goods come back (DLV-21)
   merchantRating: number | null;
   customerRatingByMerchant: number | null; // the shop's stars for the customer (the merchant and support only)
+  review: 'open' | 'done' | null;
+  refundAgorot: number;
   fault: ShopFault | null;
   canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };

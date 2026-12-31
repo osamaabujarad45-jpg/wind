@@ -367,7 +367,7 @@ try {
       if (ex.id === 'customer-session' && persistence.backend === 'postgres') delete ex.response.capabilities.declaredScope;
       // Assert the selected backend and the real PG migration version before comparing the frozen SQLite contract.
       if (persistence.backend === 'postgres' && ex.id === 'boundary:GET:/api/ready' && ex.response && typeof ex.response === 'object') {
-        assert.equal(ex.response.schema, 71, 'readiness reports the traffic intel migration');
+        assert.equal(ex.response.schema, 72, 'readiness reports the shop item description migration');
         assert.equal(ex.response.backend, 'postgres', 'readiness exposes the selected persistence backend');
         ex.response.schema = 3;
         delete ex.response.backend;

@@ -3,6 +3,7 @@
 import { useTextScale } from './use-text-scale';
 import { useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { API_URL } from './api';
 import { Art, type ArtName } from './art';
 import { aloud, isolate, ltr, type Merchant, type MerchantItem } from './model';
@@ -61,11 +62,11 @@ export function OpenSign({ shop }: { shop: Pick<Merchant, 'open' | 'hours'> }) {
 }
 
 /** An item's square picture. */
-export function ItemPicture({ item, kind, size, faded, style }: { item: Pick<MerchantItem, 'nameAr' | 'nameEn' | 'photo'>; kind: ShopKind; size: number; faded?: boolean; style?: StyleProp<ViewStyle> }) {
-  const { palette, name } = useTheme();
+export function ItemPicture({ item, kind, size, faded, neutral = false, style }: { item: Pick<MerchantItem, 'nameAr' | 'nameEn' | 'photo'>; kind: ShopKind; size: number; faded?: boolean; neutral?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { palette } = useTheme();
   const { rtl } = useCopy();
-  return <View style={[{ width: size, height: size, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: palette.paper }, faded && { opacity: name === 'night' ? 0.45 : 0.55 }, style]}>
-    <Art name={itemArt(item, kind)} size={Math.round(size * 0.82)} rtl={rtl} />
+  return <View style={[{ width: size, height: size, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: palette.paper }, faded && { opacity: 0.45 }, style]}>
+    {!!item.photo ? <View /> : neutral ? <Ionicons name="bag-outline" size={Math.round(size * 0.38)} color={palette.secondary} /> : <Art name={itemArt(item, kind)} size={Math.round(size * 0.82)} rtl={rtl} />}
     {!!item.photo && <MediaPhoto photo={item.photo} />}
   </View>;
 }
@@ -80,23 +81,16 @@ export function ShopAwning({ stripes = 15, drop = 18 }: { stripes?: number; drop
   </View>;
 }
 
-/** The drawn goods of a kind of shop: its own object, then the next different things it usually sells. */
-const goodsOf = (kind: ShopKind, count: number) => [...new Set<ArtName>([kind.art, ...kind.starterItems.map(item => item.art)])].slice(0, count);
-
-/** The window of a shop: its own photo, or the usual goods of its kind on the counter, under the awning while it is open. */
-export function ShopCover({ merchant, height, awning = true, style }: { merchant: Pick<Merchant, 'kind' | 'category' | 'cover' | 'open'>; height: number; awning?: boolean; style?: StyleProp<ViewStyle> }) {
-  const { palette, colors } = useTheme();
-  const { row, rtl } = useCopy();
-  const goods = goodsOf(kindOf(merchant), 3), art = Math.round(Math.min(96, height * 0.66));
-  return <View style={[{ height, overflow: 'hidden', backgroundColor: merchant.open ? colors.actionSoft : palette.muted }, style]}>
-    <View style={{ flex: 1, justifyContent: 'flex-end', opacity: merchant.open ? 1 : 0.55 }}>
-      <View style={{ flexDirection: row, justifyContent: 'space-evenly', alignItems: 'flex-end', marginBottom: -2 }}>
-        {goods.map(name => <Art key={name} name={name} size={art} rtl={rtl} />)}
-      </View>
-      <View style={{ height: space[2], backgroundColor: palette.card, borderTopWidth: 2, borderTopColor: merchant.open ? colors.action : palette.dash }} />
-    </View>
-    {!!merchant.cover && <MediaPhoto photo={merchant.cover} style={!merchant.open && { opacity: 0.6 }} />}
-    {awning && merchant.open && <View style={{ position: 'absolute', top: 0, left: 0, right: 0 }}><ShopAwning /></View>}
+/** The window of a shop. Customer covers are real merchant photos only. */
+export function ShopCover({ merchant, height, awning = true, customer = false, style }: { merchant: Pick<Merchant, 'kind' | 'category' | 'cover' | 'open'>; height: number; awning?: boolean; customer?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { palette } = useTheme();
+  const { rtl } = useCopy();
+  if (!merchant.cover && customer) return null;
+  if (!merchant.cover) return <View style={[{ height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: palette.muted }, style]}>
+    <Art name={kindOf(merchant).art} size={Math.round(Math.min(96, height * 0.66))} rtl={rtl} />
+  </View>;
+  return <View style={[{ height, overflow: 'hidden' }, style]}>
+    <MediaPhoto photo={merchant.cover} style={!merchant.open && { opacity: 0.6 }} />
   </View>;
 }
 
@@ -105,8 +99,8 @@ export function KindRail({ kinds, value, onChange, label }: { kinds: readonly Sh
   const { c, language } = useCopy();
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)} style={{ marginBottom: space[4] }}>
     <Rail contentStyle={{ gap: space[2], paddingVertical: space[1] }}>
-      <KindTile art="basket" title={c.all} on={value === null} onPress={() => onChange(null)} />
-      {kinds.map(kind => <KindTile key={kind.key} art={kind.art} title={language === 'ar' ? kind.nameAr : kind.nameEn} on={value === kind.key} onPress={() => onChange(kind.key)} />)}
+      <KindTile art="basket" title={c.all} on={value === null} onPress={() => onChange(null)} iconOnly />
+      {kinds.map(kind => <KindTile key={kind.key} art={kind.art} title={language === 'ar' ? kind.nameAr : kind.nameEn} on={value === kind.key} onPress={() => onChange(kind.key)} iconOnly />)}
     </Rail>
   </View>;
 }
@@ -126,18 +120,19 @@ export function KindGrid({ value, onChange, label }: { value: string; onChange: 
     })}
   </View>;
 }
-function KindTile({ art, title, on, onPress }: { art: ArtName; title: string; on: boolean; onPress: () => void }) {
+function KindTile({ art, title, on, onPress, iconOnly = false }: { art: ArtName; title: string; on: boolean; onPress: () => void; iconOnly?: boolean }) {
   const { colors, palette } = useTheme();
   const { rtl } = useCopy();
   return <Pressable accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} accessibilityLabel={aloud(title)} onPress={onPress}
-    style={({ pressed }) => [styles.kind, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.field }, pressed && { opacity: 0.7 }]}>
-    <Art name={art} size={44} rtl={rtl} />
-    <Txt variant="micro" numberOfLines={2} style={{ textAlign: 'center', color: on ? colors.onActionSoft : palette.ink }}>{isolate(title)}</Txt>
+    style={({ pressed }) => [styles.kind, iconOnly && styles.kindIcon, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : palette.field }, pressed && { opacity: 0.7 }]}>
+    <Art name={art} size={iconOnly ? 28 : 44} rtl={rtl} />
+    {!iconOnly && <Txt variant="micro" numberOfLines={2} style={{ textAlign: 'center', color: on ? colors.onActionSoft : palette.ink }}>{isolate(title)}</Txt>}
   </Pressable>;
 }
 
 const styles = StyleSheet.create({
   kind: { minWidth: 84, maxWidth: 128, minHeight: sizes.touchMin, borderRadius: radius.lg, borderWidth: 2, alignItems: 'center', gap: 2, paddingHorizontal: space[2], paddingTop: space[2], paddingBottom: space[1] },
+  kindIcon: { width: sizes.touchMin, minWidth: sizes.touchMin, maxWidth: sizes.touchMin, height: sizes.touchMin, padding: 0, justifyContent: 'center' },
   grid: { flexWrap: 'wrap', marginHorizontal: -space[1], marginTop: space[1], marginBottom: space[3] },
   cell: { width: '33.333%', padding: space[1] },
   tile: { minHeight: 116, borderRadius: radius.lg, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: space[1], padding: space[2] },

@@ -101,13 +101,13 @@ sqlite.prepare("INSERT INTO merchant_items(merchant_id,section,name_ar,name_en,p
 const item=sqlite.prepare('SELECT max(id) id FROM merchant_items').get().id;
 const photoHash = 'a'.repeat(64), photo = photoHash + '.jpg';
 sqlite.prepare("UPDATE merchants SET kind='bakery',cover=? WHERE id=?").run(photo, merchant);
-sqlite.prepare('UPDATE merchant_items SET photo=? WHERE id=?').run(photo, item);
+sqlite.prepare("UPDATE merchant_items SET photo=?, description_ar='خبز طازج يومياً', description_en='Fresh daily bread' WHERE id=?").run(photo, item);
 sqlite.prepare("INSERT INTO merchant_media VALUES(?,?,'jpg',1234,?)").run(merchant, photoHash, now);
 const batchReply = JSON.stringify({ digest: 'synthetic', response: { items: [{ id: item, photo: '/media/' + photo }] } });
 sqlite.prepare("INSERT INTO merchant_item_batches VALUES(?,'batch-1',?,?)").run(merchant, batchReply, now);
 async function assertMediaImported(database) {
   assert.deepEqual(await database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: 'bakery', cover: photo });
-  assert.equal((await database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, photo);
+  assert.deepEqual(await database.one('SELECT photo, description_ar, description_en FROM merchant_items WHERE id=?', item), { photo, description_ar: 'خبز طازج يومياً', description_en: 'Fresh daily bread' });
   assert.deepEqual(await database.one('SELECT * FROM merchant_media WHERE merchant_id=?', merchant),
     { merchant_id: merchant, sha256: photoHash, extension: 'jpg', byte_length: 1234, created_at: now });
   assert.deepEqual(await database.one('SELECT * FROM merchant_item_batches WHERE merchant_id=?', merchant),
@@ -161,8 +161,8 @@ try {
   legacyShops.columns = legacyShops.columns.filter(column => !['kind', 'cover'].includes(column.name));
   for (const row of legacySnapshot.rows.merchants) { delete row.cover; delete row.kind; }
   const legacyItems=legacySnapshot.tables.find(table=>table.name==='merchant_items');
-  legacyItems.columns=legacyItems.columns.filter(column=>!['variant_groups', 'photo'].includes(column.name));
-  for(const row of legacySnapshot.rows.merchant_items) { delete row.variant_groups; delete row.photo; }
+  legacyItems.columns=legacyItems.columns.filter(column=>!['variant_groups', 'photo', 'description_ar', 'description_en'].includes(column.name));
+  for(const row of legacySnapshot.rows.merchant_items) { delete row.variant_groups; delete row.photo; delete row.description_ar; delete row.description_en; }
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
@@ -183,7 +183,7 @@ try {
     assert.equal((await legacy.database.one('SELECT channel_set FROM native_push_tokens WHERE token_hash=?',pushHash)).channel_set,null,'a token from before 08a imports as an older build');
     assert.equal(legacyReport.reconciliation.mismatches.length,0,'a snapshot without channel_set reconciles');
     assert.deepEqual(await legacy.database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: null, cover: null });
-    assert.equal((await legacy.database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, null);
+    assert.deepEqual(await legacy.database.one('SELECT photo, description_ar, description_en FROM merchant_items WHERE id=?', item), { photo: null, description_ar: null, description_en: null });
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_media'), undefined);
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_item_batches'), undefined);
     assert.deepEqual(await legacy.database.one('SELECT level, direction, source, reporter_role, weight_bp FROM checkpoint_reports WHERE id=?', checkpointReport), { level: '', direction: 'both', source: 'app', reporter_role: 'driver', weight_bp: 10000 });

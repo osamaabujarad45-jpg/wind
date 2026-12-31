@@ -108,6 +108,13 @@ Device QA on iPhone Safari and the Tab S4 found whole classes of failure the old
 6. Walk the screen's inventory again; every "never cut" row that applies is still visible.
 7. Independent review with the SKILL and the inventory in the brief.
 
+### W1A shop decisions
+
+- **A-SYS-1** Shop covers use a real merchant photo or a neutral kind icon tile. Drawn goods never become cover or product heroes.
+- **A-SYS-2** A product `+` control uses the solid action fill and is the one permitted add-control exception to the screen button rule.
+- **A-SYS-3** The JourneyRail mark is yellow only while the order is live. Waiting and held states use the attention background and eye mark.
+- **A-SYS-4** A consent card has one bold cash-at-the-door figure, with the prior figure shown as a quiet `Was` line.
+
 ## 11. Decision log
 
 | Date | Decision |

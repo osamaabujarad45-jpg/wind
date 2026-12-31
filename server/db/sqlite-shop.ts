@@ -79,3 +79,10 @@ CREATE TRIGGER IF NOT EXISTS shop_faults_append_only_d BEFORE DELETE ON shop_fau
 CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_u BEFORE UPDATE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_d BEFORE DELETE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END;
 `;
+
+/** W1A migration 72. SQLite keeps user_version at 3 so older binaries can still open the file. */
+export function migrateShopItemDescriptions(db: { prepare: (sql: string) => { all: () => Array<Record<string, unknown>> }; exec: (sql: string) => void }) {
+  const columns = new Set(db.prepare('PRAGMA table_info(merchant_items)').all().map(column => String(column.name)));
+  if (!columns.has('description_ar')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_ar TEXT');
+  if (!columns.has('description_en')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_en TEXT');
+}
