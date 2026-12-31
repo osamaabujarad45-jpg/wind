@@ -356,8 +356,10 @@ const roadsSource = fs.readFileSync(path.join(srcDir, 'app/roads.tsx'), 'utf8');
 assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<FilterChips label={c.roadCities}') && roadsSource.includes('<SkeletonList rows={4} />'), 'roads.tsx adopts urgency sorting, corridor FilterChips, and SkeletonList');
 assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
 assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
-assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
-assert.ok(shopSource.includes('<ShopFacts shop={m} />') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 2, 'shop/[id].tsx shows the shared shop facts and uses tabular-nums on item prices');
+assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('shopEta'), 'shop/[id].tsx keeps the compact W1A hours/ETA header for open and closed shops');
+assert.ok(!shopSource.includes('<ShopFacts shop={m} />') && shopSource.includes('shopEta') && shopSource.includes('facts')
+  && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 2,
+  'shop/[id].tsx uses the compact W1A header and facts row with shopEta and tabular-nums prices');
 
 // R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
 const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');

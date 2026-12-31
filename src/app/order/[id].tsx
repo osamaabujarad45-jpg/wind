@@ -1209,7 +1209,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       {order.pairBlocked !== undefined && (isCustomer || mine) && <PairBlock blocked={order.pairBlocked} captain={isCustomer} busy={busy === 'pair'} disabled={!!busy}
         onChange={blocked => act('pair', `/orders/${order.id}/pair-block`, { blocked })} />}
 
-      {isCustomer && order.dispute && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
+      {isCustomer && order.dispute && !(order.shop?.review === 'open' && order.dispute.status === 'open' && !order.dispute.credit) && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
         <Txt variant="title">{order.dispute.status === 'open' ? c.disputeOpen : c.disputeResolved}</Txt>
         <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.resolution ?? order.dispute.reason}</Txt>
         {order.dispute.credit && <Txt variant="label" selectable style={{ marginTop: 6 }}>{fill(c.disputeCredit, { r: money(order.dispute.credit.amount), code: order.dispute.credit.code })}</Txt>}
@@ -1390,7 +1390,15 @@ function OrderDetail({ me }: { me: Me | null }) {
     <Header title={orderCode(order.id)} subtitle={`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`} back right={helpButton} />
     {/* on its own line: beside the title, a long status left the order number no room on narrow screens and at large text */}
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
-      : <Row style={{ marginTop: -6, marginBottom: 10 }}><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>}
+      : <View style={{ marginTop: -6, marginBottom: 10 }}>{(() => {
+        const yourTurn = isCustomer && order.shop?.state === 'awaiting_approval';
+        return yourTurn
+          ? <>
+            <Row style={{ marginBottom: space[2] }}><Badge label={c.shopYourTurn} status={order.status} tone={stateLook.attention} icon="alert-circle-outline" /></Row>
+            <JourneyRail step={railStep} label={c.tripProgress} live={false} />
+          </>
+          : <Row><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>;
+      })()}</View>}
     {/* A failed cancel must still say so once the order left the map layout; the map header does this at peek (15 Dec review). */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : actionError}</ErrorText>
     {/* completed: the banner below already says it, with the time; a second badge one line above only echoes */}

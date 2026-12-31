@@ -34,6 +34,10 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
 test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
   const html = read('../public/install.html');
   const css = read('../public/install.css');
+  assert.match(html, /<script src="\/install\.js\?v=wind6b" defer>/);
+  assert.equal((html.match(/id="how-to-use"[\s\S]*?<\/section>/) || [''])[0].match(/<li>/g)?.length, 4);
+  assert.match(html, /id="steps"/);
+  assert.match(html, /id="ios-updates"/);
   assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind6">/);
   assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5F6F8">/);
   assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0C0E12">/);

@@ -6,24 +6,25 @@ import { serverNow } from '../../api-clock';
 import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../../api-client';
 import { cacheMerchantOrders, merchantSnapshotRemainingMs, savedMerchantOrders, watchSavedMerchantOrders } from '../../merchant-offline';
 import { licenceExpiryError, licenceExpiryText } from '../../merchant-input';
-import { bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
-import { MerchantBusy, MerchantControls, MerchantDaysOff, MerchantHours, MerchantPrep, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { acceptDeadlineTone, bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
+import { merchantStatus } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { city, isOpen, isolate, licenceExpiryFromText, ltr, servedCity, serviceCities, type CityId, type Merchant, type Order, type Point } from '../../model';
 import { shopKindByKey } from '../../shop-kinds';
-import { KindGrid } from '../../shop-pictures';
+import { ItemPicture, KindGrid } from '../../shop-pictures';
+import { kindOf } from '../../shop-art';
 import { localAlert, useNewIds } from '../../local-alert';
 import { registerNativePush } from '../../native-push';
 import PinSheet from '../../pin-sheet';
 import { useSession } from '../../session';
 import { useOnce } from '../../use-once';
-import { shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
+import { qtyLabel, shopAcceptDeadline, shopAcceptable, useCountdown } from '../../shop-ui';
 import { Badge, Button, Choices, Empty, ErrorText, Field, fill, Header, ListRow, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
-import { LightFilter } from '../../light-filter';
 import { Plate, PlateRow } from '../../order-plates';
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 export default function MerchantHome() {
   const { palette } = useTheme();
@@ -37,9 +38,8 @@ export default function MerchantHome() {
   const working = !!merchant && merchant.status !== 'pending';
   useEffect(() => { if (working) void registerNativePush(language, 'always'); }, [working, language]);
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
-  const statement = useMerchantStatement(working && !shopProfile);
   const orders = inbox.data?.orders;
-  const [filter, setFilter] = useState<MerchantFilter>('all');
+  const [filter, setFilter] = useState<MerchantFilter>('new');
   const [saved, setSaved] = useState<{ snapshot: MerchantSnapshot; sessionRev: number } | null>(null);
   const actorId = me?.user?.id, merchantId = merchant?.id;
   // The shop's own orders are kept encrypted for this session, so a lost connection mid-preparation still shows the counter.
@@ -86,23 +86,20 @@ export default function MerchantHome() {
   useNewIds(orders?.filter(order => isOpen(order) && shopAcceptable(order, serverNow())).map(order => order.id), arrived =>
     localAlert(arrived.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: arrived.length }), merchant?.name ?? '', '/merchant'));
 
-  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} error={mine.error} /> : <SkeletonList rows={4} />}</Screen>;
-  if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
-  if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
-    <Header title={isolate(merchant.name)} back={!shopProfile} />
-    <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
-    {shopProfile && <View style={{ gap: space[2], marginTop: space[3] }}>
-      <Button title={c.merchantCatalogue} icon="pricetags-outline" onPress={() => router.push('/merchant/catalogue')} />
-      <Button title={c.merchantHours} icon="time-outline" variant="outline" onPress={() => router.push('/merchant/shop')} />
-    </View>}
-  </Screen>;
-
   const open = (orders ?? []).filter(isOpen);
   // The clock that runs out first is answered first.
   const fresh = open.filter(order => shopAcceptable(order, now)).sort((a, b) => (shopAcceptDeadline(a) ?? Infinity) - (shopAcceptDeadline(b) ?? Infinity));
   const ordered = [...fresh, ...open.filter(order => !fresh.includes(order)), ...(orders ?? []).filter(order => !isOpen(order))];
   const counts = bucketCounts(ordered);
-  const shown = filterOrders(ordered, filter);
+  const activeFilter = counts[filter] > 0 ? filter : merchantFilters.find(key => counts[key] > 0) ?? filter;
+  const shown = filterOrders(ordered, activeFilter);
+
+  if (!mine.data) return <Screen><Header title={c.merchantMode} back={!shopProfile} />{mine.error ? <Loading failed onRetry={mine.reload} error={mine.error} /> : <SkeletonList rows={4} />}</Screen>;
+  if (!merchant) return <Apply key={me?.user.id} onDone={mine.reload} />;
+  if (merchant.status === 'pending') return <Screen onRefresh={mine.reload}>
+    <Header title={isolate(merchant.name)} back={!shopProfile} />
+    <Empty icon="hourglass-outline" title={c.merchantPending} body={shopProfile ? c.merchantDraftCatalogue : c.merchantPendingBody} />
+  </Screen>;
   const freshLabel = fresh.length === 1 ? c.merchantNewOrder : fill(c.merchantNewOrders, { n: fresh.length });
 
   const footer = fresh.length > 0
@@ -112,11 +109,9 @@ export default function MerchantHome() {
       if (next) router.push(`/merchant/order/${next.id}`);
     }} />
     : undefined;
-  return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload(), statement.reload()])} footer={footer}>
+  return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload()])} footer={footer}>
     <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
     {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
-    {/* An order that waits for an answer comes before everything, on its own sign with its clock. */}
-    {shown.filter(order => fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} lead />)}
     <Plate>
       <PlateRow pad><Row gap={space[3]}>
         <Txt variant="title" style={{ flex: 1 }}>{isolate(merchant.name)}</Txt>
@@ -125,31 +120,22 @@ export default function MerchantHome() {
           <Txt variant="label" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
         </Row>
       </Row></PlateRow>
-      {merchant.status === 'active' && <PlateRow style={{ paddingHorizontal: space[4] }}><MerchantBusy merchant={merchant} reload={mine.reload} /></PlateRow>}
     </Plate>
     {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{open.length}</Txt>
     </Row>}
     {!!inbox.error && inbox.data && <ErrorText>{err(inbox.error)}</ErrorText>}
-    {inbox.data && <LightFilter label={c.merchantInbox} value={filter} onChange={setFilter}
+    {inbox.data && <Choices tabs="underline" label={c.merchantInbox} value={activeFilter} onChange={setFilter}
       items={merchantFilters.map(key => ({ key, label: `${c[`merchantFilter_${key}`]} ${counts[key]}` }))} />}
     {!inbox.data ? (freshSaved && freshSaved.orders.length ? <SavedOrders rows={freshSaved.orders} onRetry={inbox.reload} /> : inbox.error ? <Loading failed onRetry={inbox.reload} error={inbox.error} /> : <SkeletonList rows={4} />)
-      : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} action={filter !== 'all'
-        ? <Button title={c.seeAll} variant="soft" onPress={() => setFilter('all')} />
-        : <Button title={c.merchantCatalogue} variant="soft" onPress={() => router.push('/merchant/catalogue')} />} />
-      : shown.some(order => !fresh.includes(order)) && <Plate style={{ marginTop: space[1] }}>{shown.filter(order => !fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} />)}</Plate>}
-    {!shopProfile && <>
-      <Plate style={{ marginTop: space[4], marginBottom: space[5] }}>
-        <PlateRow style={{ paddingHorizontal: space[4] }}><ListRow icon="pricetags-outline" label={c.merchantCatalogue} onPress={() => router.push('/merchant/catalogue')} /></PlateRow>
-        <PlateRow pad><MerchantControls merchant={merchant} reload={mine.reload} /></PlateRow>
-      </Plate>
-      <Plate>
-        <MerchantHours merchant={merchant} reload={mine.reload} />
-        <MerchantDaysOff merchant={merchant} reload={mine.reload} />
-        <MerchantPrep merchant={merchant} reload={mine.reload} />
-      </Plate>
-      <Plate><MerchantStatement {...statement} /></Plate>
-    </>}
+      : shown.length === 0 ? <Empty icon="file-tray-outline" title={c.merchantNoOrders} />
+      : <>
+        {shown.some(order => fresh.includes(order)) && <View style={{ marginTop: space[2] }}>{shown.filter(order => fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} merchant={merchant} lead />)}</View>}
+        {shown.some(order => !fresh.includes(order)) && <Plate style={{ marginTop: space[1] }}>{shown.filter(order => !fresh.includes(order)).map(order => <InboxRow key={order.id} order={order} merchant={merchant} />)}</Plate>}
+      </>}
+    {!shopProfile && <Plate style={{ marginTop: space[4] }}><PlateRow style={{ paddingHorizontal: space[4] }}>
+      <ListRow icon="storefront-outline" label={c.merchantMode} onPress={() => router.push('/merchant/shop')} />
+    </PlateRow></Plate>}
   </Screen>;
 }
 
@@ -170,9 +156,9 @@ function SavedOrders({ rows, onRetry }: { rows: MerchantSnapshot['orders']; onRe
   </View>;
 }
 
-function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
+function InboxRow({ order, merchant, lead = false }: { order: Order; merchant: Merchant; lead?: boolean }) {
   const { colors, palette, shadow } = useTheme();
-  const { c, money } = useCopy();
+  const { c, money, language } = useCopy();
   const s = order.shop!;
   const acceptDeadline = shopAcceptDeadline(order);
   const requested = acceptDeadline !== null;
@@ -181,17 +167,25 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
     : order.status === 'completed' ? c.completed : order.status === 'returning' ? c.merchantReturning : order.status === 'returned' ? c.returned
     : s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
   const code = ltr(`W-${String(order.id).padStart(5, '0')}`);
-  const lines = fill(c.merchantLines, { n: s.lines.filter(l => !l.removed).length, r: money(s.goodsAgorot / 100) });
+  const live = s.lines.filter(l => !l.removed);
+  const summary = live.slice(0, 2).map(l => `${isolate(language === 'ar' ? l.nameAr : l.nameEn)} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join(language === 'ar' ? '، ' : ', ')
+    + (live.length > 2 ? `${language === 'ar' ? '، ' : ', '}${fill(c.merchantMoreItems, { n: live.length - 2 })}` : '');
+  const lines = fill(c.merchantLines, { n: live.length, r: money(s.goodsAgorot / 100) });
   const deadline = requested ? clock.left === 0 ? c.shopAcceptExpired : fill(c.merchantAcceptTimer, { t: ltr(clock.text) }) : '';
-  const label = [code, step, lines, deadline].filter(Boolean).join(', ');
+  const deadlineTone = acceptDeadlineTone(clock.left * 1000);
+  const deadlineColor = deadlineTone === 'red' ? palette.error : deadlineTone === 'amber' ? palette.warn : colors.onSign;
+  const label = [code, step, summary, lines, deadline].filter(Boolean).join(', ');
   if (lead) return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label} containerStyle={{ marginBottom: space[3] }}
     style={[{ backgroundColor: colors.sign, borderRadius: radius.xl, paddingHorizontal: space[4], paddingVertical: space[3] }, shadow]}>
     <Row gap={space[3]}>
       <Txt variant="h2" style={{ flex: 1, color: colors.onSign }}>{step}</Txt>
       <Txt variant="label" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{code}</Txt>
     </Row>
+    <Row gap={space[1]} style={{ marginTop: space[1] }}>{live.slice(0, 3).map(line => <ItemPicture key={line.id} item={line} kind={kindOf(merchant)} size={44} />)}</Row>
+    {!!summary && <Txt variant="caption" style={{ color: colors.onSign }}>{summary}</Txt>}
     <Txt variant="label" style={{ color: colors.onSign, fontVariant: ['tabular-nums'] }}>{lines}</Txt>
-    <Txt variant="h1" style={{ color: clock.left < 60 ? palette.error : colors.onSign, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>
+        {!!deadline && <Row gap={space[2]}><Ionicons name={deadlineTone === 'red' ? 'alert-circle-outline' : 'time-outline'} size={22} color={deadlineColor} />
+          <Txt variant="h1" style={{ color: deadlineColor, fontVariant: ['tabular-nums'] }}>{deadline}</Txt></Row>}
   </Press>;
   return <Press onPress={() => router.push(`/merchant/order/${order.id}`)} accessibilityLabel={label}
     style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1] }}>
@@ -199,8 +193,10 @@ function InboxRow({ order, lead = false }: { order: Order; lead?: boolean }) {
       <Txt variant="title" style={{ flexGrow: 1, flexShrink: 0, fontVariant: ['tabular-nums'] }}>{code}</Txt>
       {requested ? <Txt variant="label" style={{ color: palette.warn }}>{step}</Txt> : <Badge label={step} status={order.status} />}
     </Row>
+    <Row gap={space[1]} style={{ marginTop: space[1] }}>{live.slice(0, 3).map(line => <ItemPicture key={line.id} item={line} kind={kindOf(merchant)} size={44} />)}</Row>
+    {!!summary && <Txt variant="caption">{summary}</Txt>}
     <Txt variant="caption">{lines}</Txt>
-    {!!deadline && <Txt variant="title" style={{ color: clock.left < 60 ? palette.error : palette.warn, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>}
+      {!!deadline && <Txt variant="title" style={{ color: acceptDeadlineTone(clock.left * 1000) === 'red' ? palette.error : acceptDeadlineTone(clock.left * 1000) === 'amber' ? palette.warn : palette.ink, fontVariant: ['tabular-nums'] }}>{deadline}</Txt>}
   </Press>;
 }
 

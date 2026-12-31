@@ -38,7 +38,18 @@ const follow = (trail: Trail | undefined, fix: JudgedFix): Trail => trail && fix
 /** Memory of one server process: after a restart it only takes a few more fixes to correct a false place. */
 export function createLocationJudge() {
   const shown = new Map<number, Trail>(), refused = new Map<number, Trail>();
+  const prune = (now: number) => {
+    const cutoff = now - 30 * 60_000;
+    for (const map of [shown, refused]) {
+      for (const [driver, trail] of map) if (trail.last.at < cutoff) map.delete(driver);
+      if (map.size > 128) {
+        const old = [...map.entries()].sort((a, b) => a[1].last.at - b[1].last.at);
+        for (const [driver] of old.slice(0, map.size - 128)) map.delete(driver);
+      }
+    }
+  };
   return async (driver: number, fix: JudgedFix, stored: { good: JudgedFix; displayed: JudgedFix } | null, jobs: () => Promise<Job[]>): Promise<Judgement> => {
+    prune(fix.at);
     if (!nearServiceArea(fix.lat, fix.lng)) return { outcome: 'reject', reason: 'outside_area' };
     const accept = (outcome: 'ok' | 'bypass'): Judgement => {
       refused.delete(driver);

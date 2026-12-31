@@ -178,11 +178,10 @@ const shopOrder = (id, status, state, extra = {}) => ({ id, status, service: 'sh
 const inbox = [shopOrder(1, 'requested', null), shopOrder(2, 'requested', 'accepted'), shopOrder(3, 'requested', 'preparing'), shopOrder(4, 'requested', 'awaiting_approval'),
   shopOrder(5, 'searching', 'ready'), shopOrder(6, 'assigned', 'ready'), shopOrder(7, 'in_transit', 'handed_over'), shopOrder(8, 'completed', 'handed_over'), shopOrder(9, 'cancelled', null)];
 assert.deepEqual(inbox.map(merchantBucket), ['new', 'preparing', 'preparing', 'preparing', 'ready', 'ready', 'done', 'done', 'done']);
-assert.deepEqual(merchantFilters, ['all', 'new', 'preparing', 'ready', 'done']);
-assert.deepEqual(bucketCounts(inbox), { all: 9, new: 1, preparing: 3, ready: 2, done: 3 });
+assert.deepEqual(merchantFilters, ['new', 'preparing', 'ready', 'done']);
+assert.deepEqual(bucketCounts(inbox), { new: 1, preparing: 3, ready: 2, done: 3 });
 assert.deepEqual(filterOrders(inbox, 'ready').map(o => o.id), [5, 6]);
-assert.equal(filterOrders(inbox, 'all').length, 9);
-assert.deepEqual(bucketCounts([]), { all: 0, new: 0, preparing: 0, ready: 0, done: 0 });
+assert.deepEqual(bucketCounts([]), { new: 0, preparing: 0, ready: 0, done: 0 });
 for (const key of merchantFilters) assert.ok(en[`merchantFilter_${key}`] && ar[`merchantFilter_${key}`]);
 const now = 1_800_000_000_000, maxAge = 60 * 60_000;
 const snapshot = merchantSnapshot(5, 12, inbox, now);
@@ -217,8 +216,8 @@ assert.match(merchant, /cacheMerchantOrders\(actorId, merchantId, orders\)/);
 assert.match(merchant, /savedMerchantOrders\(actorId, merchantId\)/);
 assert.match(merchant, /saved\?\.sessionRev === sessionRev &&\s+saved\.snapshot\.actorId === actorId && saved\.snapshot\.merchantId === merchantId/, 'offline snapshot never renders across an actor or merchant identity switch');
 assert.match(merchant, /me\?\.user\?\.id/, 'optional user chain handles partial session state');
-assert.match(merchant, /<LightFilter[\s\S]*?merchantFilters\.map/);
-assert.match(merchant, /filterOrders\(ordered, filter\)/);
+assert.match(merchant, /<Choices[\s\S]*?merchantFilters\.map/);
+assert.match(merchant, /filterOrders\(ordered, activeFilter\)/);
 assert.match(source('src/protected-recovery.ts'), /'merchant-orders'/);
 assert.match(source('src/protected-recovery.ts'), /slot === 'shop-checkout' \|\| slot === 'merchant-orders'/, 'the shop copy only expires; it schedules no wake');
 

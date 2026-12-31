@@ -221,7 +221,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
         'driver_presence_sessions','driver_latest_locations','driver_presence_audit','driver_active_gps_sessions','driver_active_gps_session_ids','driver_active_gps_generations','native_push_tokens','quotes','road_restrictions','road_restriction_policy','dispatch_rounds','dispatch_offers','assignment_history','ride_lifecycle','ride_boarding_attempts','order_declared_scope','custody_records','order_scope_checks','private_objects','private_object_reads','ledger_accounts','ledger_journals','ledger_entries','cash_receipts','cash_receipt_events','payment_intents','payment_attempts','payment_events','refunds','merchant_cod','merchant_cod_events','support_cases','support_case_events','staff_actions','financial_approvals'].includes(name));
       // A snapshot taken before A12 has no order_command_rejections; present rows import and reconcile normally (Fable CAND6).
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
-      const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'merchant_media', 'merchant_item_batches', 'shop_orders', 'shop_lines', 'shop_snapshots',
+      const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'merchant_media', 'merchant_item_batches', 'shop_orders', 'shop_lines', 'shop_snapshots', 'shop_towns',
         'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
         'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients',
         'place_code_shares', 'merchant_kds_state', 'user_pair_blocks', 'checkpoint_confirmations']);
@@ -265,6 +265,12 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
         await database.run('RELEASE SAVEPOINT import_row');
       }
       if (errors.length) throw new Error('Invalid legacy rows require review');
+      // A pre-W1B snapshot has no auto_publish bit.  Its active and paused
+      // shops are existing listings, so preserve the migration safety rule
+      // after import instead of letting the new column default to 1.
+      const merchantTable = snapshot.tables.find(table => table.name === 'merchants');
+      if (!merchantTable?.columns.some(column => column.name === 'auto_publish'))
+        await database.run("UPDATE merchants SET auto_publish = 0 WHERE status <> 'pending' AND auto_publish = 1");
       await database.run('SET CONSTRAINTS ALL IMMEDIATE');
       if (!snapshot.rows.captain_profiles) await backfillPostgresAccountProfiles(database);
       await database.run("INSERT INTO driver_run_resources(driver_id) SELECT id FROM users WHERE role='driver' ON CONFLICT DO NOTHING");

@@ -13,9 +13,14 @@ type Entry =
   | [number, number, string, number, boolean, VariantSelection[]];
 export type ShopCheckout = { basket: string; requestId: string; commandExpiresAt: number };
 export const shopCheckoutLimits = [0, 0.1, 0.2] as const;
-export type ShopDelivery = { requestId: string; expectedGoodsAgorot: number | ShopGoodsTerms; agreeLimit: (typeof shopCheckoutLimits)[number];
+export function shopAgreeLimitOptions(settings: { shopAgreeLimit?: unknown } | number = 0.1): number[] {
+  const value = typeof settings === 'number' ? settings : settings.shopAgreeLimit;
+  const s = Number.isFinite(value) ? Math.min(0.5, Math.max(0, Number(value))) : 0.1;
+  return [...new Set([0, s, Math.min(0.5, s * 2)])];
+}
+export type ShopDelivery = { requestId: string; expectedGoodsAgorot: number | ShopGoodsTerms; agreeLimit: number;
   expectedDeliveryFeeAgorot?: number; expectedServiceFeeAgorot?: number;
-  dropoffCity: CityId; dropoffPoint: Point; dropoffNote: string; contact: string;
+  dropoffCity: CityId; dropoffPoint: Point; dropoffNote: string; detail?: string; contact: string;
   paymentMethod?: PaymentRailId }; // Horizon 2 Pillar 4: the chosen non-cash rail; absent is cash
 export const shopCheckoutKey = (userId: number) => 'shop.checkout.' + userId;
 // Identity and basket contents only. The checkout address and phone never enter this record.
@@ -68,9 +73,10 @@ export function readShopDelivery(raw: unknown, requestId: string): ShopDelivery 
   const point = delivery.dropoffPoint;
   if (delivery.requestId !== requestId || (!Number.isSafeInteger(delivery.expectedGoodsAgorot) && !isShopGoodsTerms(delivery.expectedGoodsAgorot))
     || [delivery.expectedDeliveryFeeAgorot, delivery.expectedServiceFeeAgorot].some(fee => fee !== undefined && (!Number.isSafeInteger(fee) || fee < 0))
-    || delivery.agreeLimit === undefined || !shopCheckoutLimits.includes(delivery.agreeLimit)
+    || delivery.agreeLimit === undefined || typeof delivery.agreeLimit !== 'number' || !Number.isFinite(delivery.agreeLimit) || delivery.agreeLimit < 0 || delivery.agreeLimit > 0.5
     || !isCity(delivery.dropoffCity) || !point || !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)
     || typeof delivery.dropoffNote !== 'string' || delivery.dropoffNote.length < 3 || delivery.dropoffNote.length > 200
+    || (delivery.detail !== undefined && (typeof delivery.detail !== 'string' || delivery.detail.length > 300))
     || typeof delivery.contact !== 'string' || normalizePhone(delivery.contact) !== delivery.contact
     || (delivery.paymentMethod !== undefined && !isPaymentRailId(delivery.paymentMethod))) return null;
   return delivery as ShopDelivery;

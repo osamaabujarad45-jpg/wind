@@ -111,7 +111,7 @@ chown -R wind:wind /data && chmod 750 /data
 if [ ! -f /etc/wind-api.env ]; then
   ( umask 077   # only this file is root-only; the Caddyfile below must stay readable by caddy
   cat > /etc/wind-api.env <<EOF
-SUPPORT_CONTACT=+972597127547
+SUPPORT_CONTACT=${WIND_SUPPORT_CONTACT:-}
 WIND_PUSH_SUBJECT=https://$HOST
 WIND_TRUST_PROXY=1
 WIND_IDENTITY_MODE=operator-verified
@@ -120,6 +120,9 @@ WIND_DRIVER_PRESENCE=off
 WEB_ROOT=/opt/windapi/web
 EOF
   )
+fi
+if [ -z "${WIND_SUPPORT_CONTACT:-}" ]; then
+  echo "warning: set SUPPORT_CONTACT in /etc/wind-api.env before starting wind-api" >&2
 fi
 # The off-host backup target (no secret: the VM's managed identity authenticates).
 if [ -n "$BACKUP_ACCOUNT" ]; then printf 'WIND_BACKUP_ACCOUNT=%s\nWIND_BACKUP_CONTAINER=wind-backups\n' "$BACKUP_ACCOUNT" > /etc/wind-backup.env; chmod 644 /etc/wind-backup.env; fi

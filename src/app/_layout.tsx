@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationTheme, useRootNavigationState } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { watchForRelease } from '../release-reload';
 import * as SplashScreen from 'expo-splash-screen';
 import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
@@ -25,6 +26,11 @@ SplashScreen.preventAutoHideAsync();
 // Native faces are embedded by expo-font. The web shell declares the same four families.
 
 export default function RootLayout() {
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    return watchForRelease();
+  }, []);
+
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     // Keep push registered when disabling the shell cache for troubleshooting.

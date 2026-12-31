@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, timingSafeEqual } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { Journey } from '../../src/journey-contracts.ts';
 import { latinDigits } from '../../src/model.ts';
@@ -405,9 +405,11 @@ export class RideLifecycle {
     if (failures >= eligibilityDefaults.newBoardingChallengeAttempts) this.fail(409, 'boarding_locked');
     const supplied = typeof boardingCode === 'string' ? latinDigits(boardingCode.trim())
       : Number.isSafeInteger(boardingCode) ? String(boardingCode) : '';
+    const actual = Buffer.from(supplied, 'utf8'), wanted = Buffer.from(String(row.boarding_code ?? ''), 'utf8');
     // A client without revisions (legacy builds) still holding the code a rotation replaced is stale, not guessing.
-    if (pinRevision === undefined && row.previous_boarding_code && supplied === row.previous_boarding_code) this.fail(409, 'boarding_challenge_changed');
-    if (!row.boarding_code || supplied !== row.boarding_code) {
+    const previous = Buffer.from(String(row.previous_boarding_code ?? ''), 'utf8');
+    if (pinRevision === undefined && row.previous_boarding_code && actual.length === previous.length && timingSafeEqual(actual, previous)) this.fail(409, 'boarding_challenge_changed');
+    if (!row.boarding_code || actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) {
       const now = Date.now(), nextFailures = failures + 1;
       await this.db.run(`INSERT INTO ride_boarding_attempts(order_id,assignment_epoch,failures) VALUES(?,?,?)
         ON CONFLICT(order_id) DO UPDATE SET assignment_epoch=excluded.assignment_epoch,failures=ride_boarding_attempts.failures+1`, order.id, Number(order.assignment_epoch), 1);

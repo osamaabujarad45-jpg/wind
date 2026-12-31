@@ -230,7 +230,7 @@ const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', tr
 /** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): the solid line is behind, the
  *  lane dashes are ahead, the yellow vehicle is now, and the pin is where it is going. `sign` draws it on a SignPanel. */
 export function JourneyRail({ step, label, live = false, sign = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean; sign?: boolean }) {
-  const { palette, colors } = useTheme();
+  const { palette, colors, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const still = useReducedMotion();
@@ -239,9 +239,9 @@ export function JourneyRail({ step, label, live = false, sign = false }: { step:
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={[styles.road, { flexDirection: row }]}>
     {step > 0 && <StopMark size={14} color={road} hole={ground} />}
     <Moving.View style={[styles.roadDone, { backgroundColor: road }, !still && roadEase, { flexGrow: step }]} />
-    <View style={[styles.roadHere, done && { backgroundColor: road }]}>
+    <View style={[styles.roadHere, { backgroundColor: live ? palette.clay : done ? road : stateLook.attention.bg }]}>
       {done ? <Ionicons name="checkmark" size={iconSize.sm} color={ground} />
-        : live ? <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} /> : <View style={styles.roadEye} />}
+        : live ? <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} /> : <Ionicons name="eye-outline" size={iconSize.sm} color={stateLook.attention.mark} />}
     </View>
     {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
       {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={[styles.roadDash, { backgroundColor: ahead }]} />)}
@@ -434,8 +434,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   road: { height: 28, alignItems: 'center' },
   roadDone: { flexBasis: 0, height: 5 },
-  roadHere: { width: 28, height: 28, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.clay },
-  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: brandInk },
+  roadHere: { width: 28, height: 28, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   roadAhead: { flexBasis: 0, alignItems: 'center', gap: 6, paddingHorizontal: 6 },
   roadDash: { flex: 1, height: 4, borderRadius: 2 },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },

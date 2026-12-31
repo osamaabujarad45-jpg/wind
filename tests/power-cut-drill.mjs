@@ -404,6 +404,10 @@ async function underLoad(rounds, action = 'power') {
 async function load() {
   const runs = [];
   await owner.runPool(Array.from({ length: Math.min(jobs, 4) }), Math.min(jobs, 4), async () => runs.push(await underLoad(12)));
+  // Cut points are random and few fall inside a checkpoint, so run on until one does, up to ten times.
+  for (let i = 0; i < 10 && !runs.some(run => run.cuts.some(cut => cut.endsWith('wind.db'))); i++) {
+    await owner.runPool(Array.from({ length: Math.min(jobs, 4) }), Math.min(jobs, 4), async () => runs.push(await underLoad(12)));
+  }
   const cuts = runs.flatMap(run => run.cuts);
   assert.ok(cuts.some(cut => cut.endsWith('wind.db')), 'no cut fell inside a checkpoint');
   console.log(`PASS unsynced writes dropped (ext4 shutdown) under load: ${cuts.length} cuts over ${runs.reduce((n, run) => n + run.writes, 0)} acknowledged writes, full witness checked before and after each resend, none lost or doubled; ${runs.reduce((n, run) => n + run.unseen, 0)} had committed unseen; shift report and captain balances agree [${tally(cuts)}]`);

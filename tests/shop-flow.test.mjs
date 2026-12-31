@@ -89,7 +89,7 @@ try {
   await call(`/merchant/items/${hidden.id}`, { token: owner.token, body: { available: false } });
   const listed = await call(`/shop/merchants/${merchantId}`, { token: customer.token });
   assert.equal(listed.merchant.open, true);
-  assert.ok(!listed.items.some(i => i.id === hidden.id), 'an unavailable item is not offered');
+  assert.equal(listed.items.find(i => i.id === hidden.id)?.available, false, 'an unavailable item remains visible as sold out');
   assert.equal(listed.merchant.commissionBps, undefined, 'customers do not see the commission');
 
   // ---- place: server-priced basket, minimum, promo refusal, idempotent ----

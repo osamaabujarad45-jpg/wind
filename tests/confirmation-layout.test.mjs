@@ -6,8 +6,13 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 
 test('merchant Accept follows prep time and Ready follows the packing controls', () => {
   const order = read('src/app/merchant/order/[id].tsx');
-  assert.match(order, /<Stepper value=\{prep\}[\s\S]*?<ShopLines order=\{order\} totalsOnly[\s\S]*?title=\{c.merchantAccept\}/);
-  assert.match(order, /title=\{c.merchantRemovePackage\}[\s\S]*?title=\{c.merchantReady\}[\s\S]*?packages: cleanPacking/);
+  const footer = order.split('const footer = ')[1].split('/** The change')[0];
+  const stepper = order.indexOf('<Stepper value={prep}');
+  const totals = order.indexOf('<ShopLines order={order} totalsOnly');
+  assert.ok(stepper >= 0 && totals > stepper, 'prep Stepper and collapsed ShopLines are in the body in that order');
+  assert.match(footer, /title=\{c.merchantAccept\}/);
+  assert.match(order, /title=\{c.merchantRemovePackage\}/);
+  assert.match(footer, /title=\{c.merchantReady\}[\s\S]*?packages: cleanPacking/);
 });
 
 test('the current total, fees and cash terms precede Place order in the cart body', () => {

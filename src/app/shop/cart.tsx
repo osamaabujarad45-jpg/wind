@@ -8,9 +8,9 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import { api, ApiError, errorCode, storage, useApi } from '../../api';
 import { apiSessionRevision, serverOffset } from '../../api-client';
 import { pendingOutcome } from '../../booking';
-import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopCheckoutBody, shopCheckoutKey, shopCheckoutLimits as limits, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
+import { matchesShopCheckout, newShopCheckout, readShopCheckout, readShopDelivery, shopAgreeLimitOptions, shopCheckoutBody, shopCheckoutKey, type ShopCheckout, type ShopDelivery } from '../../shop-checkout';
 import { shopBasketTermsPath, shopGoodsTerms, supportsShopBasketTerms } from '../../shop-order-contract';
-import { city, goodsCapFor, isServiceCity, isolate, lineAgorot, ltr, normalizePhone, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
+import { city, crowKm, goodsCapFor, isServiceCity, isolate, lineAgorot, listSep, ltr, normalizePhone, readShopFix, servedCity, shopPolicies, type CityId, type Merchant, type MerchantItem, type Order, type Places, type Point, type ShopPolicy } from '../../model';
 import { takeFormDraft, useFormDraft } from '../../form-draft';
 import { readDeliveryDraft, type DeliveryDraft } from '../../form-draft-state';
 import { readHomeDestination, shopAddressForOrder } from '../../personal-services';
@@ -23,16 +23,17 @@ import { cartGoods, cartLineKey, clearCart, refreshCart, setLineQuantity, setPol
 import { selectedShopPlace, shopPlaceChoices } from '../../shop-places';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { QtyControl } from '../../shop-ui';
+import { MediaPhoto } from '../../shop-pictures';
 import { Button, Card, Choices, Empty, ErrorText, Field, FilterChips, fill, Header, iconSize, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
 import { radius, sizes, space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { Note } from '../../wind-kit';
+import { Banner, Note } from '../../wind-kit';
+import { shopEta } from '../../shop-eta';
 
 const deliveryRecoveryMs = 60 * 60_000;
 type CheckoutRecoveryAction = 'retry' | { reenterFor: string };
 type DeliveryAddress = { point: Point | null; note: string };
 type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
-
 export default function ShopCart() {
   const { palette } = useTheme();
   const { c, err, language, money } = useCopy();
@@ -54,9 +55,11 @@ export default function ShopCart() {
     ? selectedAddress : null;
   const [edit, setEdit] = useState<AccountDelivery | null>(null);
   const deliveryAddress = edit?.accountId === accountId ? edit.address : null;
-  const setDeliveryAddress = useCallback((address: DeliveryAddress) => setEdit({ accountId, address }), [accountId]);
+  const [farConfirmed, setFarConfirmed] = useState(false);
+  const setDeliveryAddress = useCallback((address: DeliveryAddress, resetFar = true) => { setEdit({ accountId, address }); if (resetFar) setFarConfirmed(false); }, [accountId]);
   const { point, note } = deliveryAddress ?? preferred ?? { point: null, note: '' };
-  const [limit, setLimit] = useState<(typeof limits)[number]>(0.1);
+  const [limit, setLimit] = useState<number>(() => me?.settings?.shopAgreeLimit ?? 0.1);
+  const [shopNote, setShopNote] = useState('');
   // Horizon 2 Pillar 4: the checkout rail, fail-closed to the market's active rails; cash keeps the cash-only terms verbatim.
   const [railChoice, setRailChoice] = useState<PaymentRailId | null>(null);
   const selectedRail: PaymentRailId = effectivePaymentRail(paymentMethods, railChoice) ?? 'cash';
@@ -64,6 +67,8 @@ export default function ShopCart() {
   const [policyItem, setPolicyItem] = useState<string | null>(null);
   const [weightOpen, setWeightOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [hereFix, setHereFix] = useState<ReturnType<typeof readShopFix>>(null);
+  const [landmarkOpen, setLandmarkOpen] = useState(false);
   const [pinSelection, setPinSelection] = useState<AccountDelivery | null>(null);
   const pinAddress = pinSelection?.accountId === accountId ? pinSelection.address : null;
   const retrySelection = selectedError && !['not_found', 'forbidden', 'unauthorized', 'session_changed'].includes(selectedError);
@@ -71,10 +76,11 @@ export default function ShopCart() {
   // Typed for one account only: after a switch the field shows the new account's own phone.
   const [typedContact, setTypedContact] = useState<{ accountId: number | null; phone: string } | null>(null);
   const contact = typedContact?.accountId === accountId ? typedContact.phone : defaultContact;
-  const setContact = useCallback((phone: string) => { setTypedContact({ accountId, phone }); setContactOpen(true); }, [accountId]);
+  const setContact = useCallback((phone: string) => { setTypedContact({ accountId, phone }); setContactOpen(true); }, [accountId, setContactOpen]);
   const [busy, setBusy] = useState(false);
   const [reloadingSelected, setReloadingSelected] = useState(false);
   const [error, setError] = useState('');
+  const [refreshNotice, setRefreshNotice] = useState('');
   const [cartNeedsRefresh, setCartNeedsRefresh] = useState(false);
   const key = accountId !== null ? shopCheckoutKey(accountId) : null;
   const [pending, setPending] = useState<ShopCheckout | null>(null);
@@ -106,7 +112,7 @@ export default function ShopCart() {
       setError(c.err_service_unavailable);
     } catch (e) { if (current()) setError(err(e)); }
     return false;
-  }, [c.err_service_unavailable, err]);
+  }, [c.err_service_unavailable, err, setError]);
   const send = useCallback(async (command: ShopCheckout, delivery: ShopDelivery, current: () => boolean, recovering = false) => {
     if (!key || !current()) return;
     let body: ReturnType<typeof shopCheckoutBody>;
@@ -129,6 +135,7 @@ export default function ShopCart() {
           setPending(null);
           const needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused' || code === 'below_minimum';
           setCartNeedsRefresh(needsReview);
+          if (needsReview) { setRefreshNotice(c.shopCartReview); setError(''); }
           if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
         }
       }
@@ -136,7 +143,7 @@ export default function ShopCart() {
       return;
     }
     await finish(command, order.id, current);
-  }, [key, c, clearCheckout, finish, checkTermsSupport]);
+  }, [key, c, clearCheckout, finish, checkTermsSupport, setError]);
   const check = useCallback(async (focused: () => boolean, action?: CheckoutRecoveryAction) => {
     if (!key) return;
     const revision = apiSessionRevision(), current = () => focused() && revision === apiSessionRevision();
@@ -183,22 +190,29 @@ export default function ShopCart() {
         setPending(null);
         setReenterRequestId(null);
         setDeliveryAddress({ point: restored?.dropoffPoint ?? null, note: restored?.dropoffNote ?? '' });
-        setContact(restored?.contact ?? defaultContact); setLimit(restored?.agreeLimit ?? 0.1); setRailChoice(restored?.paymentMethod ?? null);
+        setContact(restored?.contact ?? defaultContact); setLimit(restored?.agreeLimit ?? me?.settings?.shopAgreeLimit ?? 0.1); setRailChoice(restored?.paymentMethod ?? null); setShopNote(restored?.detail ?? '');
         setError(restored ? '' : c.shopRecoveryReenter);
       } else if (delivery && Date.now() + serverOffset() < command.commandExpiresAt) {
         setError('');
         await send(command, delivery, current, true);
       }
     }, key); } catch { if (current()) setError(c.bookingStorageError); }
-  }, [key, clearCheckout, finish, send, defaultContact, setContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err]);
+  }, [key, clearCheckout, finish, send, defaultContact, setContact, setDeliveryAddress, c.bookingStorageError, c.shopRecoveryReenter, err, me?.settings?.shopAgreeLimit]);
   useFocusEffect(useCallback(() => {
+    const fix = accountId === null ? null : readShopFix(accountId);
+    setHereFix(fix && Date.now() - fix.capturedAt <= 5 * 60_000 && fix.accuracy <= 100 ? fix : null);
     let focused = true;
     visible.current = true;
     const run = () => { if (!placing.current) void check(() => focused); };
     run();
     const timer = setInterval(run, 15_000);
     return () => { visible.current = false; focused = false; clearInterval(timer); };
-  }, [check]));
+  }, [check, accountId]));
+  useEffect(() => {
+    const fix = accountId === null ? null : readShopFix(accountId);
+    const timer = setTimeout(() => setHereFix(fix && Date.now() - fix.capturedAt <= 5 * 60_000 && fix.accuracy <= 100 ? fix : null), 0);
+    return () => clearTimeout(timer);
+  }, [accountId]);
   // A dropped page brings the delivery details back with the basket. Once the order is sent, its own recovery owns them.
   const free = loadedKey === key && !pending;
   useEffect(() => {
@@ -210,11 +224,12 @@ export default function ShopCart() {
       if (draft.address) setDeliveryAddress(draft.address);
       if (draft.contact !== null) setContact(draft.contact);
       setLimit(draft.limit);
+      setShopNote(draft.shopNote ?? '');
     });
     return () => { open = false; };
   }, [accountId, free, setContact, setDeliveryAddress]);
-  useFormDraft(free && cart && (deliveryAddress || typedContact?.accountId === accountId) ? { address: deliveryAddress,
-    contact: typedContact?.accountId === accountId ? typedContact.phone : null, limit } satisfies DeliveryDraft : null);
+  useFormDraft(free && cart && (deliveryAddress || typedContact?.accountId === accountId || shopNote) ? { address: deliveryAddress,
+    contact: typedContact?.accountId === accountId ? typedContact.phone : null, limit, ...(shopNote && { shopNote }) } satisfies DeliveryDraft : null);
   if (accountId === null) return <Redirect href="/" />;
   function recoverCheckout(action: CheckoutRecoveryAction) {
     if (placing.current) return;
@@ -245,11 +260,14 @@ export default function ShopCart() {
   const fees = cart.deliveryFeeAgorot + cart.serviceFeeAgorot;
   const cap = goodsCapFor(goods, limit);
   const weighed = cart.lines.some(l => l.byWeight);
+  const eta = shopEta({ prepMinutes: cart.prepMinutes ?? 20, busyExtraMinutes: cart.busyExtraMinutes });
   const deliveryContact = normalizePhone(contact);
   const shortage = short > 0 ? fill(c.shopBelowMinimum, { r: money(short / 100) }) : '';
   const townRule = fill(c.shopSameTown, { town: city(cart.city)[language] });
   const outsideTown = !!point && servedCity(point) !== cart.city;
-  const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '');
+  const farKm = hereFix && point ? crowKm(hereFix.point, point) : null;
+  const farAddress = farKm != null && farKm > 1.5;
+  const reason = shortage || (outsideTown ? townRule : '') || (note.trim().length < 3 ? c.shopNoteNeeded : !deliveryContact ? c.err_invalid_phone : '') || (farAddress && !farConfirmed ? c.shopFarPin : '');
   const openPin = () => setPinSelection({ accountId, address: { point, note } });
   const shopInfo = { merchantId: cart.merchantId, merchantName: cart.merchantName, city: cart.city, minOrderAgorot: cart.minOrderAgorot,
     deliveryFeeAgorot: cart.deliveryFeeAgorot, serviceFeeAgorot: cart.serviceFeeAgorot, ...(cart.open !== undefined ? { open: cart.open } : {}) };
@@ -260,9 +278,16 @@ export default function ShopCart() {
     setBusy(true);
     try {
       const latest = await api<{ merchant: Merchant; items: MerchantItem[] }>(`/shop/merchants/${cart.merchantId}`);
-      if (!await refreshCart(latest.merchant, latest.items, current) || !current()) return;
+      const refreshed = await refreshCart(latest.merchant, latest.items, current, language);
+      if (!current()) return;
       setCartNeedsRefresh(false);
-      setError(latest.merchant.open === false ? c.err_shop_closed : c.shopCartReviewUpdated);
+      const notices = [
+        refreshed.dropped.length ? fill(c.shopDropped, { items: refreshed.dropped.join(listSep(language)) }) : '',
+        refreshed.repriced.length ? fill(c.shopRepriced, { items: refreshed.repriced.join(listSep(language)) }) : '',
+        refreshed.feesChanged ? fill(c.shopFeesNow, { r: money((latest.merchant.deliveryFeeAgorot + latest.merchant.serviceFeeAgorot) / 100) }) : '',
+      ].filter(Boolean).join(' · ');
+      setRefreshNotice(latest.merchant.open === false ? c.err_shop_closed : notices || c.shopCartReview);
+      setError('');
     } catch (e) { if (current()) setError(err(e)); }
     finally {
       if (current()) scroll.current?.scrollTo({ y: 0, animated: false });
@@ -270,7 +295,7 @@ export default function ShopCart() {
     }
   }
   async function place() {
-    if (!key || !cart || !point || !deliveryContact || placing.current || reason) return;
+    if (!key || !cart || !point || !deliveryContact || placing.current || reason || (farAddress && !farConfirmed)) return;
     const dropoffCity = cart.city;
     const revision = apiSessionRevision(), current = () => revision === apiSessionRevision();
     placing.current = true;
@@ -288,7 +313,7 @@ export default function ShopCart() {
         // replay them as a number, and an older server strictly refuses the object if a replica changes.
         const delivery: ShopDelivery = { requestId: command.requestId, expectedGoodsAgorot: shopGoodsTerms(goods), agreeLimit: limit,
           expectedDeliveryFeeAgorot: cart.deliveryFeeAgorot, expectedServiceFeeAgorot: cart.serviceFeeAgorot,
-          dropoffCity, dropoffPoint: point, dropoffNote: note.trim(), contact: deliveryContact,
+          dropoffCity, dropoffPoint: point, dropoffNote: note.trim(), ...(shopNote.trim() && { detail: shopNote.trim() }), contact: deliveryContact,
           ...(!payCash && { paymentMethod: selectedRail }) };
         await recoveryStorage.write('shop-checkout', delivery, deliveryRecoveryMs);
         if (!current()) return;
@@ -306,10 +331,13 @@ export default function ShopCart() {
       ? <Button title={c.shopPinSet} icon="location-outline" onPress={openPin} />
       : shortage
         ? <Button title={c.shopAdjustQuantities} icon="basket-outline" onPress={() => scroll.current?.scrollTo({ y: itemsY.current, animated: false })} />
+          : farAddress && !farConfirmed
+            ? <Button title={c.shopFarOk} icon="location-outline" onPress={() => setFarConfirmed(true)} />
         : undefined;
   return <Screen footer={footer} scrollRef={scroll}>
     <Header title={c.shopCart} back subtitle={isolate(cart.merchantName)} />
-    {(footer || error === c.shopCartReviewUpdated) && <ErrorText>{error || (cart.open === false ? c.err_shop_closed : '')}</ErrorText>}
+    {!!refreshNotice && <Banner role="alert" icon="refresh-outline" text={refreshNotice} tone="attention" action={c.shopCartReview} onAction={() => void reviewCart()} />}
+    {!cartNeedsRefresh && !!error && error !== c.shopCartReview && <ErrorText>{error}</ErrorText>}
     {!!changes && <View style={{ marginBottom: space[4] }}><Note icon="information-circle-outline" tone="attention">{`${c.shopAgainChanged}: ${isolate(changes)}`}</Note></View>}
     <Slip style={{ paddingBottom: space[2] }}>
     <View onLayout={event => { itemsY.current = event.nativeEvent.layout.y; }}>
@@ -325,6 +353,9 @@ export default function ShopCart() {
         const expanded = policyItem === lineKey;
         return <View key={lineKey} style={{ paddingVertical: space[3], borderTopWidth: i ? 1 : 0, borderTopColor: palette.hair, gap: space[2] }}>
           <Row style={{ alignItems: 'flex-start', justifyContent: 'space-between' }} gap={space[4]}>
+            <View style={{ width: 48, height: 48, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: palette.muted }}>
+              {l.photo ? <MediaPhoto photo={l.photo} /> : <Ionicons name="bag-outline" size={18} color={palette.secondary} />}
+            </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Txt variant="title">{isolate(baseName)}</Txt>
               {!!variantLabel && <Txt variant="caption">{isolate(variantLabel)}</Txt>}
@@ -354,15 +385,15 @@ export default function ShopCart() {
           }
         </View>;
       })}
-      {weighed && <CaptainDisclosure icon="options-outline" label={c.shopAgreedTitle}
-        value={limit === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(limit * 100) })}
-        expanded={weightOpen} onPress={() => setWeightOpen(value => !value)} />}
-      {weighed && weightOpen && <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k) as (typeof limits)[number])}
-        items={limits.map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />}
+      <Press accessibilityRole="link" onPress={() => router.push({ pathname: '/shop/[id]', params: { id: String(cart.merchantId), destinationOrder } })} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }}>
+        <Txt variant="label" style={{ color: palette.ink }}>{c.shopAddMore}</Txt>
+      </Press>
     </View>
     </Slip>
     <Slip>
       <Txt variant="h2" header>{c.shopDeliverTo}</Txt>
+      <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.shopEta, { a: eta.low, b: eta.high })}</Txt>
+      {farAddress && <Note icon="location-outline" tone="attention">{fill(c.shopFarPin, { n: farKm!.toFixed(1) })}</Note>}
       {outsideTown && reason !== townRule && <Txt variant="caption" style={{ marginBottom: space[2] }}>{townRule}</Txt>}
       {!!destinationOrder && !preferred && !deliveryAddress && (retrySelection ? <>
         <ErrorText>{err(selectedError)}</ErrorText>
@@ -371,10 +402,32 @@ export default function ShopCart() {
       </> : (!exactPath || selectedOrder || selectedError) && <Txt variant="caption">{c.placeUnavailable}</Txt>)}
       {!destinationOrder && !point && !note && <ShopAddressSuggestion key={key} town={cart.city} onSelect={setDeliveryAddress} disabled={busy} />}
       <ShopSavedPlaces key={`saved-${key}`} town={cart.city} point={point} note={note} onSelect={setDeliveryAddress} disabled={busy} />
-      {point && <View style={{ marginBottom: space[3] }}><Button title={c.shopPinChange} variant="outline" icon="location-outline" disabled={busy} onPress={openPin} /></View>}
-      <Field label={c.shopLandmark} value={note} onChangeText={nextNote => setDeliveryAddress({ point, note: nextNote })} placeholder={c.landmarkHint} maxLength={200} disabled={busy} />
+      {point && <View style={{ borderWidth: 1, borderColor: palette.field, borderRadius: radius.lg, padding: space[3], marginBottom: space[3] }}>
+        <Row gap={space[3]} style={{ alignItems: 'flex-start' }}>
+          <Ionicons name="location-outline" size={iconSize.lg} color={palette.ink} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt variant="label">{isolate(city(cart.city)[language])}</Txt>
+            {!!note && !landmarkOpen && <Txt variant="caption">{isolate(note)}</Txt>}
+          </View>
+          {!!note && !landmarkOpen && <Press accessibilityRole="link" accessibilityLabel={c.edit} onPress={() => setLandmarkOpen(true)} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }}>
+            {[<Txt key="edit" variant="label" style={{ color: palette.ink }}>{c.edit}</Txt>]}
+          </Press>}
+        </Row>
+      </View>}
+      {point && (!note || landmarkOpen) && <Button title={c.shopPinChange} variant="ghost" icon="location-outline" disabled={busy} onPress={openPin} />}
+      {(!note || landmarkOpen) && <Field label={c.shopLandmark} value={note} onChangeText={nextNote => { setLandmarkOpen(true); setDeliveryAddress({ point, note: nextNote }, false); }} placeholder={c.landmarkHint} maxLength={200} disabled={busy} />}
       <CaptainDisclosure icon="call-outline" label={c.contactPhone} value={ltr(contact)} expanded={contactOpen || !deliveryContact} onPress={() => setContactOpen(value => !value)} />
       {(contactOpen || !deliveryContact) && <Field label={c.contactPhone} value={contact} onChangeText={setContact} keyboardType="phone-pad" autoComplete="tel" disabled={busy} />}
+    </Slip>
+    <Slip>
+      <Txt variant="h2" header>{c.shopPrefs}</Txt>
+      <Txt variant="caption">{c.shopPerItem}</Txt>
+      {weighed && <CaptainDisclosure icon="options-outline" label={c.shopAgreedTitle}
+        value={limit === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(limit * 100) })}
+        expanded={weightOpen} onPress={() => setWeightOpen(value => !value)} />}
+      {weighed && weightOpen && <Choices label={c.shopAgreedTitle} value={String(limit) as never} disabled={busy} onChange={(k: string) => setLimit(Number(k))}
+        items={shopAgreeLimitOptions(me?.settings).map(l => ({ key: String(l), label: l === 0 ? c.shopAgreedExact : fill(c.shopAgreedUpTo, { p: Math.round(l * 100) }) }))} />}
+      <Field label={c.shopDetail} value={shopNote} onChangeText={setShopNote} maxLength={300} disabled={busy} />
     </Slip>
     <PaymentMethodSelector paymentMethods={paymentMethods} value={selectedRail} disabled={busy} onChange={setRailChoice} />
     <Slip>
@@ -391,7 +444,7 @@ export default function ShopCart() {
         <Txt variant="caption">{payCash ? c.noChangeBook : fill(c.payByRail, { m: paymentRailLabel(paymentMethods, selectedRail, language) })}</Txt>
       </View>
       {!footer && <View style={{ marginTop: space[4] }}>
-        {error !== c.shopCartReviewUpdated && <ErrorText>{error}</ErrorText>}
+        {error !== c.shopCartReview && <ErrorText>{error}</ErrorText>}
         <Button title={c.shopPlace} size="lg" trailing={money((goods + fees) / 100)} icon="checkmark" loading={busy} disabled={!!reason} reason={reason || undefined} onPress={place} />
       </View>}
     </Slip>

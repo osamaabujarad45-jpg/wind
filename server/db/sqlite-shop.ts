@@ -79,3 +79,34 @@ CREATE TRIGGER IF NOT EXISTS shop_faults_append_only_d BEFORE DELETE ON shop_fau
 CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_u BEFORE UPDATE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_d BEFORE DELETE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END;
 `;
+
+/** W1A migration 72. SQLite keeps user_version at 3 so older binaries can still open the file. */
+export function migrateShopItemDescriptions(db: { prepare: (sql: string) => { all: () => Record<string, unknown>[] }; exec: (sql: string) => void }) {
+  const columns = new Set(db.prepare('PRAGMA table_info(merchant_items)').all().map(column => String(column.name)));
+  if (!columns.has('description_ar')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_ar TEXT');
+  if (!columns.has('description_en')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_en TEXT');
+}
+
+/** W1B-1 migration 73. Additive only, preserving SQLite user_version 3 for older clients. */
+export function migrateMerchantOps(db: { prepare: (sql: string) => { all: () => Record<string, unknown>[] }; exec: (sql: string) => void }) {
+  const merchantCols = new Set(db.prepare('PRAGMA table_info(merchants)').all().map(row => String(row.name)));
+  const hadAutoPublish = merchantCols.has('auto_publish');
+  const add = (table: string, column: string, definition: string) => {
+    const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => String(row.name)));
+    if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+  add('merchant_items', 'deleted_at', 'INTEGER');
+  add('merchant_items', 'unavailable_until', 'INTEGER');
+  add('merchants', 'rejected_at', 'INTEGER');
+  add('merchants', 'reject_reason', 'TEXT');
+  add('merchants', 'auto_publish', 'INTEGER NOT NULL DEFAULT 1');
+  if (!hadAutoPublish) db.exec("UPDATE merchants SET auto_publish = 0 WHERE status <> 'pending'");
+  add('shop_orders', 'cancel_requested_at', 'INTEGER');
+  add('shop_orders', 'cancel_request_reason', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS shop_towns (
+    city TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+    updated_by INTEGER REFERENCES users(id),
+    updated_at INTEGER NOT NULL
+  )`);
+}

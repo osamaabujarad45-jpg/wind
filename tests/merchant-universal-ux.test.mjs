@@ -114,7 +114,9 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(catalogue, /filterCatalogueItems\(allItems \?\? \[\], query, stockFilter\)/);
 
   const settings = read('src/merchant-settings.tsx');
-  assert.match(settings, /HOURS_PRESETS\.map/);
+  const hoursEditor = read('src/merchant-hours.tsx');
+  assert.match(settings, /MerchantHoursEditor/);
+  assert.match(hoursEditor, /days\.map/);
   assert.match(settings, /export function MerchantHours[\s\S]*?const shopProfile = me\?\.accountProfile\?\.mode === 'shop'/);
   assert.match(settings, /!merchant\.hours\.length \? \(shopProfile \? c\.merchantBusyNone : c\.merchantHours24\)/);
   assert.equal(copy.ar.merchantBusyNone, 'بدون');
@@ -127,14 +129,16 @@ test('copy parity and screen wiring across merchant and customer store screens',
 
   const merchantShop = read('src/app/merchant/shop.tsx');
   assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
-  assert.match(settings, /<Choices columns=\{2\}/);
+  assert.match(hoursEditor, /<Choices/);
   assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);
   for (const key of ['hours', 'days', 'prep', 'photo']) assert.match(merchantShop, new RegExp(`${key}: false`), `${key} is closed at rest`);
   assert.match(merchantShop, /<View style=\{open\.photo \? undefined : \{ display: 'none' \}\}><PhotoField/, 'shop photo field stays mounted while collapsed');
   assert.doesNotMatch(merchantShop, /\{open\.photo && <PhotoField/, 'shop photo field is not conditionally mounted');
 
   const merchantIndex = read('src/app/merchant/index.tsx');
-  assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);
+  assert.match(merchantIndex, /merchant\.status === 'pending'/);
+  assert.doesNotMatch(merchantIndex, /router\.push\('\/merchant\/catalogue'\)/, 'catalogue stays on My shop, outside the counter');
+  assert.doesNotMatch(merchantIndex, /<MerchantBusy/);
 
   const merchantOrder = read('src/app/merchant/order\/\[id\]\.tsx');
   assert.match(merchantOrder, /const savedPrep = shop \? prepNow\(shop\.prepMinutes, shop\.busyExtraMinutes \?\? 0/, 'the offered minutes include the extra time the shop set');
