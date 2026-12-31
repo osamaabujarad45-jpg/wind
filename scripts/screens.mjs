@@ -1630,7 +1630,9 @@ if (!audit && (!only || only.includes('booking-narrow'))) {
     for (const name of view.open?.(t) ?? []) await page.getByRole('button', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first().click();
     if (view.service) {
       await page.getByRole('button', { name: new RegExp(`^${t.whenTitle}:`) }).click();
-      await page.getByRole('radio', { name: t.later, exact: true }).click();
+      const later = page.getByRole('radio', { name: t.later, exact: true });
+      await later.and(page.locator(':not([aria-disabled="true"])')).click();
+      await later.and(page.locator('[aria-checked="true"]')).waitFor({ timeout: 5000 });
       const textbox = name => page.getByRole('textbox', { name, exact: true });
       await textbox(view.service === 'ride' ? t.pickupNote_ride : t.pickupNote).fill('مدخل المبنى');
       await textbox(view.service === 'ride' ? t.dropoffNote_ride : t.dropoffNote).fill('الباب الرئيسي');
