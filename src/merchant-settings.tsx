@@ -3,7 +3,7 @@ import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { aloud, hhmm, isolate, ltr, type Merchant } from './model';
+import { aloud, hhmm, isolate, ltr, orderCode, type Merchant } from './model';
 import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
@@ -16,7 +16,9 @@ import { Button, Check, ErrorText, FilterChips, fill, ListRow, Loading, Row, Ste
 type Statement = {
   balanceAgorot: number;
   payableAgorot: number;
-  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null }[];
+  heldAgorot: number;
+  entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; reference: string | null; createdAt: number }[];
+  nextBefore?: number | null;
 };
 type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown> };
 
@@ -169,32 +171,61 @@ export function MerchantDaysOff({ merchant, reload, open: controlledOpen, onTogg
 }
 
 export function useMerchantStatement(enabled: boolean) {
-  return useApi<Statement>(enabled ? '/merchant/statement' : null);
+  return useApi<Statement>(enabled ? '/merchant/statement?limit=20' : null);
 }
 
-export function MerchantStatement({ data, error, reload }: ReturnType<typeof useMerchantStatement>) {
-  const { c, money, err } = useCopy();
+export function MerchantStatement(props: ReturnType<typeof useMerchantStatement>) {
   const [entriesOpen, setEntriesOpen] = useState(false);
+  const key = `${props.data?.entries[0]?.id ?? 'empty'}:${props.data?.balanceAgorot ?? 'empty'}`;
+  return <MerchantStatementBody key={key} {...props} entriesOpen={entriesOpen} setEntriesOpen={setEntriesOpen} />;
+}
+
+function MerchantStatementBody({ data, error, reload, entriesOpen, setEntriesOpen }: ReturnType<typeof useMerchantStatement> & { entriesOpen: boolean; setEntriesOpen: (open: boolean) => void }) {
+  const { c, money, err } = useCopy();
+  const { date } = useFormat();
+  const [entries, setEntries] = useState<Statement['entries'] | null>(null);
+  const [nextBefore, setNextBefore] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [pageError, setPageError] = useState('');
   if (!data) return <PlateRow pad><Loading failed={!!error} onRetry={reload} error={error} /></PlateRow>;
+  const current = data;
+  const shown = entries ?? current.entries;
+  async function loadMore() {
+    if (busy || nextBefore === null || current.nextBefore === null) return;
+    const before = nextBefore ?? current.nextBefore;
+    if (before == null) return;
+    setBusy(true);
+    try {
+      setPageError('');
+      const page = await api<Statement>(`/merchant/statement?before=${before}&limit=20`);
+      setEntries(previous => [...(previous ?? current.entries), ...page.entries]);
+      setNextBefore(page.nextBefore);
+    } catch (e) { setPageError(err(e)); } finally { setBusy(false); }
+  }
   return <>
     <PlateRow pad>
       <Row gap={12}>
         <Txt variant="title" header style={{ flex: 1 }}>{c.merchantBalance}</Txt>
-        <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(data.balanceAgorot / 100)}</Txt>
+      <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(current.balanceAgorot / 100)}</Txt>
       </Row>
-      {data.payableAgorot !== data.balanceAgorot && <Txt variant="caption">{fill(c.merchantPayable, { r: money(data.payableAgorot / 100) })}</Txt>}
+      <Txt variant="caption">{fill(c.merchantPayable, { r: money(current.payableAgorot / 100) })}</Txt>
+      {current.heldAgorot > 0 && <Txt variant="caption">{fill(c.merchantHeld, { r: money(current.heldAgorot / 100) })}</Txt>}
     </PlateRow>
     {!!error && <PlateRow pad><ErrorText>{err(error)}</ErrorText></PlateRow>}
-    {!!data.entries.length && <>
+    {!!current.entries.length && <>
       <PlateRow style={{ paddingHorizontal: space[4] }}>
-        <CaptainDisclosure icon="list-outline" label={c.merchantStatement} expanded={entriesOpen} onPress={() => setEntriesOpen(value => !value)} />
+        <CaptainDisclosure icon="list-outline" label={c.merchantStatement} expanded={entriesOpen} onPress={() => setEntriesOpen(!entriesOpen)} />
       </PlateRow>
-      {entriesOpen && data.entries.slice(0, 20).map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
+      {entriesOpen && shown.map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
         <Txt variant="caption" style={{ flex: 1 }}>{[
-          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind, e.orderId && `W-${String(e.orderId).padStart(5, '0')}`, e.reference && isolate(e.reference),
+          date(e.createdAt),
+          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind,
+          e.orderId ? ltr(orderCode(e.orderId)) : e.reference ? isolate(e.reference) : null,
         ].filter(Boolean).join(' · ')}</Txt>
         <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
       </Row></PlateRow>)}
+      {!!pageError && <PlateRow pad><ErrorText>{pageError}</ErrorText></PlateRow>}
+      {entriesOpen && (nextBefore ?? current.nextBefore) != null && <PlateRow pad><Button title={c.loadMore} variant="outline" loading={busy} onPress={() => { void loadMore(); }} /></PlateRow>}
     </>}
   </>;
 }

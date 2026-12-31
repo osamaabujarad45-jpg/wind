@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
 import { MerchantDaysOff, MerchantHours, MerchantPrep, MerchantControls, MerchantStatement, merchantStatus, useMerchantStatement } from '../../merchant-settings';
+import { MerchantInsights } from '../../merchant-insights';
 import { isolate, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
@@ -45,6 +46,7 @@ export default function ShopSettings() {
          : isLive ? <Row gap={space[2]}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive }} /><Txt variant="title">{c.merchantLiveNow}</Txt></Row>
            : <><Txt variant="title" style={{ marginBottom: space[2] }}>{c.merchantGoLive}</Txt>{missing.map(item => <ListRow key={item.path} icon={item.icon} label={item.label} onPress={() => router.push(item.path as never)} />)}</>}
      </Card>
+    {merchant.status !== 'pending' && <MerchantInsights />}
     <Plate>
       <MerchantHours merchant={merchant} reload={reload} open={open.hours} onToggle={() => toggle('hours')} />
       <MerchantDaysOff merchant={merchant} reload={reload} open={open.days} onToggle={() => toggle('days')} />

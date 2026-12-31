@@ -714,8 +714,15 @@
         { "method": "POST", "path": "/api/admin/orders/:id/shop/lines/:line/remove", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/ready", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/merchant/statement", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/merchant/summary", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/orders/:id/shop/handover", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/merchants", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/merchants/:id/statement", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants/:id/reject", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants/:id/identity", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/shop/towns", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/shop/towns", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/photos/remove", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/payout", "anonymousStatus": 401 },
@@ -725,6 +732,7 @@
         { "method": "POST", "path": "/api/admin/orders/:id/shop/refund", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/reset-pickup", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/users/:id/shop-review", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/users/:id/shop-review", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/shop/attention", "anonymousStatus": 401 }
       ]
     },

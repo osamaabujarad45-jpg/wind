@@ -29,6 +29,7 @@ export default function Users() {
   const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : role === 'no_papers' ? '&role=driver&papers=missing' : `&role=${role}`}`;
   const fetched = useApi<User[]>(path);
   const { error, reload } = fetched;
+  const [openId, setOpenId] = useState<number | null>(null);
   // Keep the rows already on screen only for the path that fetched them: a new role tab or search must not show (or leave
   // actionable) the previous tab's users while its own answer loads.
   const [kept, setKept] = useState<{ path: string; rows: User[] } | null>(null);
@@ -36,11 +37,11 @@ export default function Users() {
   else if (error && !fetched.data && kept) setKept(null); // revoked access or a failed search shows no rows from before
   const held = kept?.path === path ? kept.rows : null;
   const data = fetched.data ?? (error ? null : held);
+  const openUser = data?.find(user => user.id === openId);
   const [busy, setBusy] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const [actionError, setActionError] = useState('');
   // One user open at a time: a closed row is a scannable line (design review 17 Nov: ~300 px and four buttons per user).
-  const [openId, setOpenId] = useState<number | null>(null);
   // A Dashboard paper warning names one captain. The names are used once, so the same link works again after this list was searched.
   const { captain, name: captainName, papers } = useLocalSearchParams<{ captain?: string; name?: string; papers?: string }>();
   useFocusEffect(useCallback(() => {
@@ -66,6 +67,9 @@ export default function Users() {
   const resetByEmail = (user: User) => !!(me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt);
   const resetBlocked = (user: User) => resetByEmail(user) ? !(identity?.id === user.id && identity.proof) : noteFor(user).trim().length < 10 || noteFor(user).trim().length > 300;
   const [editing, setEditing] = useState<{ id: number; name: string; email: string; phone: string; role: 'customer' | 'driver'; vehicle: Vehicle; plate: string } | null>(null);
+  const shopReview = useApi<{ paused: boolean; reason: string | null }>(openUser && openUser.role === 'customer' ? `/admin/users/${openUser.id}/shop-review` : null, 30_000);
+  const [cashNote, setCashNote] = useState({ id: 0, text: '' });
+  const cashNoteFor = (user: User) => cashNote.id === user.id ? cashNote.text : '';
 
   async function action(user: User, suffix: string, body?: object, method?: 'POST' | 'PATCH' | 'DELETE') {
     if (pending.current !== null) return;
@@ -75,6 +79,7 @@ export default function Users() {
     try {
       await api(`/admin/users/${user.id}${suffix}`, body, method);
       haptic.success(); setEditing(null); setTemp(null); await reload();
+      if (suffix === '/shop-review') { setCashNote({ id: 0, text: '' }); await shopReview.reload(); }
     } catch (e) {
       // A courier mid-job: support confirms what happens to the parcels before the block goes through.
       if (e instanceof ApiError && e.message === 'carrying_parcels' && (!body || !('recovery' in body))) recover = true;
@@ -162,6 +167,13 @@ export default function Users() {
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
             {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
             <CaptainFacts user={user} />
+            {user.role === 'customer' && shopReview.data?.paused && <Card tone="warn" style={{ marginTop: 12, marginBottom: 4, gap: 8 }}>
+              <Txt variant="title">{c.adminCashPaused}</Txt>
+              <Txt variant="caption">{c.err_shop_cash_paused}</Txt>
+              <Field label={c.noteLabel} value={cashNoteFor(user)} onChangeText={text => setCashNote({ id: user.id, text })} multiline disabled={busy !== null} />
+              <Button title={c.adminCashLift} disabled={busy !== null || cashNoteFor(user).trim().length < 5} loading={busy === user.id}
+                onPress={() => { void action(user, '/shop-review', { note: cashNoteFor(user).trim() }); }} />
+            </Card>}
             <Txt variant="micro">{date(user.createdAt)}</Txt>
           </View>}
           {openId === user.id && user.role === 'driver' && user.captainApproval?.state !== 'under_review' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}

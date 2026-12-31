@@ -100,7 +100,7 @@ process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
 // would turn presence off. The web export below sets its own production build environment.
 delete process.env.NODE_ENV;
 const { db, server, promote } = await import('../server/main.ts');
-const { quote, defaultSettings } = await import('../src/model.ts');
+const { quote, defaultSettings, city } = await import('../src/model.ts');
 const { formatMoney } = await import('../src/format-money.ts');
 const { scheduleSlots } = await import('../src/booking.ts');
 const { copy } = await import('../src/copy.ts');
@@ -224,6 +224,10 @@ for (const [pickupCity, dropoffCity, pickupNote, dropoffNote, onBoard] of [['ram
 // Shop delivery (SRS §7): a bakery in Tulkarm with a small catalogue. Layla has one order waiting on her answer to a
 // substitution; Omar's order is new in the shop's inbox; a third is packed and waiting for a captain.
 const baker = await register('0599000010', 'مخبز الريحان');
+const shopCaptain = await register('0599000035', 'سائق المحل', { role: 'driver', vehicle: 'car' });
+await call(`/admin/users/${shopCaptain.user.id}/approve`, boss.token, {});
+const heldCaptain = await register('0599000036', 'سائق النقد المعلّق', { role: 'driver', vehicle: 'car' });
+await call(`/admin/users/${heldCaptain.user.id}/approve`, boss.token, {});
 const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: '0599000010', licenceNo: 'TK-2291', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${bakery.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
@@ -254,6 +258,27 @@ for (const [item, descriptionAr, descriptionEn, available] of [
  ]) await call(`/merchant/items/${item.id}`, baker.token, { ...item, descriptionAr, descriptionEn, available });
 const shopOrder = (who, lines) => call('/orders', who.token, { service: 'shop', merchantId: bakery.id, lines, dropoffCity: 'tulkarm',
   dropoffPoint: { latitude: 32.3150, longitude: 35.0250 }, dropoffNote: 'عمارة الأمل، الطابق الثالث', contact: who.user.phone });
+async function deliverForInsights(who, qtyMilli, captain = shopCaptain) {
+  const order = await shopOrder(who, [{ itemId: bread.id, qtyMilli, policy: 'remove' }]);
+  await call(`/merchant/orders/${order.id}/accept`, baker.token, { prepMinutes: 12 });
+  await call(`/merchant/orders/${order.id}/preparing`, baker.token, {});
+  await call(`/merchant/orders/${order.id}/ready`, baker.token, { packages: [{ sealed: true }] });
+  db.prepare('UPDATE shop_orders SET accepted_at = ready_at - ? WHERE order_id = ?').run(11 * 60_000, order.id);
+  await call(`/jobs/${order.id}/accept`, captain.token, {});
+  await call(`/orders/${order.id}/advance`, captain.token, { expectedStatus: 'assigned', requestId: randomUUID() });
+  const ownerView = await call(`/orders/${order.id}`, baker.token);
+  await call(`/orders/${order.id}/shop/handover`, captain.token, {
+    expectedStatus: 'at_pickup', expectedProofVersion: ownerView.proofVersion, requestId: randomUUID(), code: ownerView.shop.pickupCode, check: { result: 'ok' },
+  });
+  const customerView = await call(`/orders/${order.id}`, who.token);
+  const dueCents = customerView.shop.goodsAgorot + customerView.shop.deliveryFeeAgorot + customerView.shop.serviceFeeAgorot;
+  const inTransit = await call(`/orders/${order.id}`, captain.token);
+  await call(`/orders/${order.id}/advance`, captain.token, {
+    expectedStatus: 'in_transit', expectedProofVersion: inTransit.proofVersion, requestId: randomUUID(), code: customerView.handoverCode,
+    seals: [{ no: 1, intact: true }], collectedCents: dueCents,
+  });
+  return order;
+}
 const shopConsent = await shopOrder(layla, [{ itemId: bread.id, qtyMilli: 3000, policy: 'remove' }, { itemId: cheese.id, qtyMilli: 500, policy: 'similar' },
   { itemId: kaak.id, qtyMilli: 4000, policy: 'ask_first' }]);
 await call(`/merchant/orders/${shopConsent.id}/accept`, baker.token, { prepMinutes: 25 });
@@ -267,6 +292,18 @@ const shopNew = await shopOrder(omar, [{ itemId: kaak.id, qtyMilli: 6000, policy
 // The accept screen hides its controls once the five minutes are up; give this order an hour so its capture shows them.
 db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 3_600_000, shopNew.id);
 const shopSeedBuyer = await register('0599000033', 'سامي خليل');
+const insightsSettled = await deliverForInsights(layla, 4000);
+const insightsHeld = await deliverForInsights(shopSeedBuyer, 5000, heldCaptain);
+const insightsCash = await call('/driver/cash', shopCaptain.token);
+const insightsRemittance = await call('/admin/cash/remittance', boss.token, { driverId: shopCaptain.user.id, amountCents: insightsCash.owedCents, requestId: randomUUID() });
+await call(`/driver/cash/${insightsRemittance.id}/confirm`, shopCaptain.token, { decision: 'confirm' });
+const pausedBuyer = await register('0599000034', 'نادر سالم');
+for (let i = 0; i < 2; i++) {
+  const refused = await shopOrder(pausedBuyer, [{ itemId: bread.id, qtyMilli: 4000, policy: 'remove' }]);
+  const refusedAt = Date.now() - (i + 1) * 86_400_000;
+  db.prepare("UPDATE orders SET status = 'returned', exception_reason = 'absent', updated_at = ? WHERE id = ?").run(refusedAt, refused.id);
+  db.prepare('INSERT INTO shop_faults(order_id, result, actor_id, note, created_at) VALUES(?, \'none\', ?, ?, ?)').run(refused.id, boss.user.id, 'W1B-2 PAY-09 fixture', refusedAt);
+}
 const shopUrgent = await call('/orders', shopSeedBuyer.token, { service: 'shop', merchantId: bakery.id, lines: [{ itemId: kaak.id, qtyMilli: 7000, policy: 'remove' }],
   dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.3150, longitude: 35.0250 }, dropoffNote: 'عمارة الأمل، الطابق الثالث', contact: shopSeedBuyer.user.phone,
   detail: 'خبز ساخن ومقطع، بدون سمسم إضافي' });
@@ -454,6 +491,19 @@ const screens = [
   { id: 'merchant-go-live-night', group: 'Merchant', name: 'Merchant go-live · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'goLive', theme: 'night', shopProfile: true },
   { id: 'merchant-rejected-night', group: 'Merchant', name: 'Merchant rejected · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'rejected', theme: 'night', shopProfile: true },
   { id: 'admin-shops', group: 'Admin', name: 'Shops · orders that need attention, terms, licence, payouts', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shops-night', group: 'Admin', name: 'Shops · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'merchant-insights', group: 'Merchant', name: 'Merchant insights', route: '/merchant/shop', file: 'src/merchant-insights.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-insights-night', group: 'Merchant', name: 'Merchant insights · Night theme', route: '/merchant/shop', file: 'src/merchant-insights.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-statement', group: 'Merchant', name: 'Merchant dated statement', route: '/merchant/shop', file: 'src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-statement-night', group: 'Merchant', name: 'Merchant dated statement · Night theme', route: '/merchant/shop', file: 'src/merchant-settings.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'admin-shop-detail', group: 'Admin', name: 'Admin shop detail', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-detail-night', group: 'Admin', name: 'Admin shop detail · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-shop-new', group: 'Admin', name: 'Admin add shop', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-new-night', group: 'Admin', name: 'Admin add shop · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-shop-towns', group: 'Admin', name: 'Admin shop towns', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-towns-night', group: 'Admin', name: 'Admin shop towns · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-user-cash-paused', group: 'Admin', name: 'Admin user · cash shop pause', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
+  { id: 'admin-user-cash-paused-night', group: 'Admin', name: 'Admin user · cash shop pause · Night theme', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin', theme: 'night' },
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
   { id: 'driver-idle', group: 'Driver', name: 'Jobs · no job assigned, presence card offline (go-online not pressed)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle' },
@@ -486,6 +536,8 @@ const screens = [
   { id: 'admin-orders', group: 'Admin', name: 'All orders', route: '/admin/orders', file: 'src/app/admin/orders.tsx', role: 'admin' },
   { id: 'admin-order', group: 'Admin', name: 'Parcel · delivery code recovery', route: `/order/${proofRecovery.id}`, file: 'src/app/order/[id].tsx', role: 'admin' },
   { id: 'admin-users', group: 'Admin', name: 'Users', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
+  { id: 'admin-users-night', group: 'Admin', name: 'Users · Night theme', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-dashboard-night', group: 'Admin', name: 'Dashboard · Night theme', route: '/admin', file: 'src/app/admin/index.tsx', role: 'admin', theme: 'night' },
   { id: 'admin-captain-papers', group: 'Admin', name: 'Captain papers', route: '/admin/users', file: 'src/captain-papers-card.tsx', role: 'admin' },
   { id: 'admin-more', group: 'Admin', name: 'More: the pages that leave the phone tab bar', route: '/admin/more', file: 'src/app/admin/more.tsx', role: 'admin' },
   { id: 'admin-places-hidden', group: 'Admin', name: 'Public places: find one to hide, and the hidden ones to show again', route: '/admin/places', file: 'src/hidden-places.tsx', role: 'admin' },
@@ -925,6 +977,40 @@ for (const { language, theme } of variants) {
       await page.getByText(words.merchantGoLive, { exact: false }).first().waitFor();
     if (screen.id === 'merchant-rejected' || screen.id === 'merchant-rejected-night')
       await page.getByText(words.merchantRejected, { exact: false }).first().waitFor();
+    if (screen.id === 'merchant-insights' || screen.id === 'merchant-insights-night') {
+      await page.getByText(words.merchantSales, { exact: false }).first().waitFor();
+      await page.getByRole('radio', { name: words.merchant7Days, exact: true }).click();
+      await page.getByText(words.merchantTopItems, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-statement' || screen.id === 'merchant-statement-night') {
+      await page.getByRole('button', { name: new RegExp(words.merchantStatement) }).first().click();
+      await page.getByText(new RegExp(`(?:W-|${words.ledger_goods.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')})`)).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-detail' || screen.id === 'admin-shop-detail-night') {
+      await page.getByRole('button', { name: new RegExp(`${words.manage}.*مخبز الريحان`) }).first().click();
+      await page.getByRole('button', { name: words.adminShopIdentity, exact: true }).first().waitFor();
+      await page.getByText(words.merchantStatement, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-new' || screen.id === 'admin-shop-new-night') {
+      await page.getByRole('button', { name: words.adminShopNew, exact: true }).first().click();
+      await page.getByLabel(words.adminShopOwnerPhone, { exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-towns' || screen.id === 'admin-shop-towns-night') {
+      await page.getByRole('button', { name: words.adminShopTowns, exact: true }).first().click();
+      await page.getByText(city('ramallah')[language], { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-user-cash-paused' || screen.id === 'admin-user-cash-paused-night') {
+      await page.getByLabel(words.search, { exact: true }).fill('نادر سالم');
+      await page.getByRole('button', { name: /نادر سالم/ }).first().click();
+      await page.getByText(words.adminCashPaused, { exact: false }).first().waitFor();
+      await page.getByRole('button', { name: words.adminCashLift, exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
     if (audit) {
       await audit.check(page, screen, language, theme);
       if (screen.id === 'merchant-account') {
@@ -1073,7 +1159,7 @@ for (const { language, theme } of variants) {
       assert.ok(!all.includes(rgb(colors.day.ground)), `${screen.id} ${language}: a Day ground (${rgb(colors.day.ground)}) on a Night shot`);
       assert.ok(!surfaces.includes(rgb(colors.day.surface)), `${screen.id} ${language}: a Day surface (${rgb(colors.day.surface)}) on a Night shot`);
     }
-    if (screen.id === 'admin-dashboard') {
+    if (screen.id === 'admin-dashboard' || screen.id === 'admin-dashboard-night') {
       const bar = await page.getByRole('button', { name: new RegExp(`: ${copy[language].commissionRevenue} `) }).last().boundingBox();
       const label = await page.getByTestId('chart-day').last().boundingBox();
       assert.ok(label.y >= bar.y + bar.height, `${language}: the chart's days sit under the bars`);

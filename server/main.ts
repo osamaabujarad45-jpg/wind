@@ -4846,6 +4846,13 @@ const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, book
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), dispatchPickupEta, limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
+  owedCentsBatch: async driverIds => {
+    const result = new Map<number, number>();
+    if (!driverIds.length) return result;
+    const rows = await cashBalances(`u.id IN (${driverIds.map(() => '?').join(',')})`, ...driverIds);
+    for (const row of rows) result.set(Number(row.driverId), Number(row.owedCents));
+    return result;
+  },
   lockCashDriver,
   cashSnapshot: async driverId => {
     const shopReady = await shopTables(persistence);
@@ -6179,6 +6186,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
+    shopAttention: enabledServices.includes('shop') && await shopTables(persistence) ? await shop.attentionCount() : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
