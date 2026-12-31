@@ -515,10 +515,10 @@ export function Reason({ children }: { children: string }) {
 
 // A row of mutually exclusive options. `label` names the group for a screen reader (pass a translated word,
 // never an English literal); without it the group stays unnamed, as it was.
-export function Choices<K extends string>({ items, value, onChange, disabled, label, tabs, columns }: {
+export function Choices<K extends string>({ items, value, onChange, disabled, label, tabs, columns, outlined }: {
   items: { key: K; label: string; disabled?: boolean }[]; value: K; onChange: (key: K) => void; disabled?: boolean; label?: string;
   /** Use an underline for view tabs on the page. Legacy segmented controls keep the recessed track. */
-  tabs?: boolean | 'underline'; columns?: 2;
+  tabs?: boolean | 'underline'; columns?: 2; /** selected choice keeps an outlined ink treatment beside a filled footer action */ outlined?: boolean;
 }) {
   const { palette, colors, shadow } = useTheme();
   const styles = useStyles();
@@ -526,10 +526,10 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
   const choiceMotion = useChoiceMotion();
   const still = useReducedMotion();
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
-  const wraps = !!columns || items.length > 3; // five vehicles in one row split words: "Motorc/ycle"
   const underline = tabs === 'underline';
   // Large text: three answers side by side break their words, so they stand one under the other.
   const large = useTextScale() > wrapAbove, stacks = large && !underline && !columns && items.length === 3;
+  const wraps = !!columns || (!underline && items.length > 3) || (underline && large && items.length > 3); // underline tabs stay one row at normal text size
   const choiceLayout = columns ? { flexGrow: 1, flexBasis: (large ? '100%' : '45%') as DimensionValue } : wraps ? { flexGrow: 1, flexBasis: (large ? '45%' : '30%') as DimensionValue } : { flex: 1 };
   return <View style={[styles.choices, { flexDirection: stacks ? 'column' : row }, wraps && { flexWrap: 'wrap' }, underline ? styles.tabUnderline : tabs && styles.tabTrack]}
     accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}>
@@ -539,11 +539,12 @@ export function Choices<K extends string>({ items, value, onChange, disabled, la
         onPress={() => onChange(item.key)} onFocus={() => setFocusedKey(isKeyboardFocus() ? item.key : null)} onBlur={() => setFocusedKey(cur => cur === item.key ? null : cur)}
         onPressIn={() => { if (!isKeyboardFocus()) setFocusedKey(null); }}
         style={[webNoOutline, stacks ? null : choiceLayout]}>
-        <Animated.View style={[!still && !underline && choiceMotion.transition,
+        <Animated.View style={[!still && !underline && choiceMotion.transition, !stacks && { flex: 1 }, outlined && { flexDirection: row, alignItems: 'center', justifyContent: 'center', gap: space[1] },
           underline ? [styles.underlineChoice, on && { borderBottomColor: palette.forest }]
           : tabs ? [choiceMotion.choice, styles.tab, on && [{ backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field }, shadow]]
-          : [choiceMotion.choice, on && choiceMotion.choiceOn], focusedKey === item.key && focusRing(colors.focus)]}>
-          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
+          : [choiceMotion.choice, on && (outlined ? { backgroundColor: palette.card, borderColor: palette.ink, borderWidth: 2 } : choiceMotion.choiceOn)], focusedKey === item.key && focusRing(colors.focus)]}>
+          <Text maxFontSizeMultiplier={maxScale} style={[styles.choiceText, on && { color: tabs || outlined ? palette.ink : palette.onFill }, tabs && !on && { color: palette.secondary }, off && !on && { color: palette.faint }]}>{ownText(tailRoom(item.label, inkFit))}</Text>
+          {outlined && on && <Ionicons name="checkmark" size={iconSize.md} color={palette.ink} />}
         </Animated.View>
       </Pressable>;
     })}
@@ -1074,7 +1075,7 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   buttonText: { fontSize: 16, lineHeight: 28, fontFamily: face.semibold },
   buttonTextSmall: { fontSize: 15, lineHeight: 26 }, // size and line together, so large text keeps this ratio too (theme-context)
   buttonTextLarge: { fontSize: 18, lineHeight: 31, fontFamily: face.bold },
-  choices: { gap: space[2], marginBottom: space[2] },
+  choices: { gap: space[2], marginBottom: space[2], alignItems: 'stretch' },
   tabTrack: { backgroundColor: palette.muted, borderRadius: radius.lg, padding: space[1], gap: space[1] }, // Choices tabs: the sunken track
   tab: { borderWidth: 0, backgroundColor: 'transparent', minHeight: sizes.touchMin },
   tabUnderline: { gap: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line },

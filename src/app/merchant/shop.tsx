@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { api, useApi } from '../../api';
@@ -7,29 +7,44 @@ import { isolate, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
 import { ShopCover } from '../../shop-pictures';
-import { ErrorText, Header, Loading, Screen, useCopy } from '../../ui';
+import { Card, ErrorText, Header, ListRow, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { Plate, PlateRow } from '../../order-plates';
 import { space } from '../../theme';
+import { useTheme } from '../../theme-context';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
 export default function ShopSettings() {
   const { me } = useSession();
   const { c, err } = useCopy();
+  const { palette } = useTheme();
   const shop = me?.accountProfile?.mode === 'shop';
   const { data, error, reload } = useApi<{ merchant: Merchant | null }>(shop ? '/merchant' : null);
   const merchant = data?.merchant;
+  const catalogue = useApi<{ items: { id: number; available: boolean }[] }>(merchant ? '/merchant/catalogue' : null);
   const statement = useMerchantStatement(!!merchant && merchant.status !== 'pending');
   const [open, setOpen] = useState({ hours: false, days: false, prep: false, photo: false });
+  const [now] = useState(() => Date.now());
   const toggle = (key: keyof typeof open) => setOpen(value => ({ ...value, [key]: !value[key] }));
   if (!shop) return <Redirect href="/merchant" />;
   if (!merchant) return <Screen><Header title={c.merchantMode} />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
 
   const canPause = merchant.status !== 'pending';
+  const missing = [
+    !merchant.licenceNo || (merchant.licenceExpiresAt ?? 0) <= now ? { label: c.merchantLicence, path: '/merchant', icon: 'document-text-outline' as const } : null,
+    !merchant.hours.length ? { label: c.merchantHours, path: '/merchant/shop', icon: 'time-outline' as const } : null,
+    !(catalogue.data?.items ?? []).some(item => item.available) ? { label: c.merchantCatalogue, path: '/merchant/catalogue', icon: 'pricetags-outline' as const } : null,
+  ].filter(Boolean) as { label: string; path: string; icon: 'document-text-outline' | 'time-outline' | 'pricetags-outline' }[];
+  const isLive = !merchant.rejectedAt && merchant.status === 'active' && (merchant.publishedAt != null || missing.length === 0);
   return <Screen onRefresh={() => Promise.all([reload(), statement.reload()])}
     footer={canPause ? <MerchantControls merchant={merchant} reload={reload} pinned /> : undefined}>
     <Header title={isolate(merchant.name)} subtitle={merchantStatus(merchant, c)} />
     {!!error && <ErrorText>{err(error)}</ErrorText>}
+      <Card>
+       {merchant.rejectedAt ? <><Txt variant="title">{c.merchantRejected}</Txt><Txt>{merchant.rejectReason ?? ''}</Txt><ListRow icon="refresh-outline" label={c.merchantResubmit} onPress={() => router.push('/merchant')} /></>
+         : isLive ? <Row gap={space[2]}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive }} /><Txt variant="title">{c.merchantLiveNow}</Txt></Row>
+           : <><Txt variant="title" style={{ marginBottom: space[2] }}>{c.merchantGoLive}</Txt>{missing.map(item => <ListRow key={item.path} icon={item.icon} label={item.label} onPress={() => router.push(item.path as never)} />)}</>}
+     </Card>
     <Plate>
       <MerchantHours merchant={merchant} reload={reload} open={open.hours} onToggle={() => toggle('hours')} />
       <MerchantDaysOff merchant={merchant} reload={reload} open={open.days} onToggle={() => toggle('days')} />
@@ -40,6 +55,7 @@ export default function ShopSettings() {
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}><ShopCover merchant={{ ...merchant, cover: undefined, open: true }} height={168} /></View>
         </PhotoField></View>
       </PlateRow>
+      <PlateRow pad><Txt variant="label">{c.merchantPayoutMethod}</Txt><Txt variant="caption">{c.merchantPayoutOffice}</Txt></PlateRow>
     </Plate>
     {merchant.status !== 'pending' && <Plate><MerchantStatement {...statement} /></Plate>}
   </Screen>;

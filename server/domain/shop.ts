@@ -33,7 +33,7 @@ import { shopKindByKey, shopKindForCategory, type ShopKindKey } from '../../src/
 import { collectOrphanMedia, removeShopPhoto, parseMedia, readMediaBody, recordMedia } from './shop-media.ts';
 import {
   adminShopCancels, cashCeilingMinor, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
-  varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
+  varianceAllowed, doorCashMaxCents, latinDigits, crowKm, IN_CITY_DELIVERY_FARE, servedCity,
   type CityId, type HandoverException, type Merchant, type MerchantItem, type MerchantState, type Order, type Point, type Role,
   type Settings, type ShopCancelReason, type ShopChange, type ShopFault, type ShopLine, type ShopPolicy, type ShopView, type User, type VarianceReason,
 } from '../../src/model.ts';
@@ -73,6 +73,7 @@ export type ShopDeps = {
   adminIds: () => Promise<number[]>;
   /** Releases a shop order to captains: the same broadcast a parcel uses. */
   dispatch: (orderId: number, customerId: number) => Promise<unknown>;
+  dispatchPickupEta?: (from: Point, to: Point) => Promise<{ seconds: number }>;
   limit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
   /** The same allowance for a read: it never takes the request's write lock. */
   readLimit: (key: string, maximum: number, windowMs: number) => Promise<unknown>;
@@ -130,9 +131,10 @@ export async function pendingShopRequests(db: Persistence, ownerId: number, orde
   return { count: Number(pending.count), newest: pending.newest == null ? null : Number(pending.newest) };
 }
 
-const lineView = (l: Row): ShopLine => ({ id: Number(l.id), itemId: l.item_id == null ? null : Number(l.item_id), nameAr: l.name_ar, nameEn: l.name_en,
+  const lineView = (l: Row): ShopLine => ({ id: Number(l.id), itemId: l.item_id == null ? null : Number(l.item_id), nameAr: l.name_ar, nameEn: l.name_en,
   policy: l.policy, byWeight: !!l.by_weight, qtyMilli: Number(l.qty_milli), unitAgorot: Number(l.unit_agorot), estimateAgorot: Number(l.estimate_agorot),
-  finalAgorot: l.final_agorot == null ? null : Number(l.final_agorot), removed: !!l.removed, substituteFor: l.substitute_for == null ? null : Number(l.substitute_for) });
+    finalAgorot: l.final_agorot == null ? null : Number(l.final_agorot), removed: !!l.removed, substituteFor: l.substitute_for == null ? null : Number(l.substitute_for),
+    ...(l.photo && { photo: `/media/${l.photo}` }) });
 /** Goods now: the merchant's final price where recorded, the estimate otherwise, removed lines excluded. */
 export const goodsOf = (lines: Pick<ShopLine, 'removed' | 'finalAgorot' | 'estimateAgorot'>[]) =>
   lines.filter(l => !l.removed).reduce((sum, l) => sum + (l.finalAgorot ?? l.estimateAgorot), 0);
@@ -178,6 +180,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // A shop whose owner is blocked or deleted cannot answer, so customers neither see it nor order from it.
   const shopOwnerActive = "EXISTS (SELECT 1 FROM users owner WHERE owner.id = merchants.owner_user_id AND owner.status <> 'blocked')";
   const hoursOf = (merchantId: number) => db.all('SELECT weekday, open_min, close_min FROM merchant_hours WHERE merchant_id = ? ORDER BY weekday, open_min', merchantId);
+  const shopTownOpen = async (city: string) => {
+    if (db.backend === 'postgres' && !(await db.one("SELECT to_regclass('shop_towns') AS t"))?.t) return !town() || town() === city;
+    if (db.backend !== 'postgres' && !(await db.one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shop_towns'"))) return !town() || town() === city;
+    const count = Number((await db.one('SELECT COUNT(*) AS n FROM shop_towns'))?.n ?? 0);
+    if (!count) return !town() || town() === city;
+    return !!await db.one('SELECT 1 FROM shop_towns WHERE city = ? AND enabled = 1', city);
+  };
   const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
   async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean; day?: ShopDay; rating?: number | null; ratingCount?: number | null }): Promise<Merchant> {
@@ -185,7 +194,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const day = preloaded ? preloaded.day : await shopDay(db, Number(m.id));
     const busyExtra = day && day.busyUntil > now ? day.busyExtraMinutes : 0;
     const hours = preloaded ? preloaded.hours : await hoursOf(m.id);
-    const stocked = preloaded ? preloaded.stocked : !deps.profileModes || !!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 LIMIT 1', m.id);
+    const stocked = preloaded ? preloaded.stocked : !deps.profileModes || !!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 AND deleted_at IS NULL LIMIT 1', m.id);
     const point = merchantPoint(m);
     return { id: Number(m.id), name: m.name, category: m.category, city: m.city, point, phone: m.phone ?? null,
       kind: (shopKindByKey(m.kind)?.key ?? shopKindForCategory(m.category).key) as ShopKindKey, ...(m.cover && { cover: `/media/${m.cover}` }),
@@ -198,7 +207,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...(preloaded?.rating !== undefined && { rating: preloaded.rating, ratingCount: preloaded.ratingCount ?? null }),
-      ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at) }),
+      ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at),
+        rejectedAt: m.rejected_at == null ? null : Number(m.rejected_at), rejectReason: m.reject_reason ?? null, autoPublish: m.auto_publish !== 0, publishedAt: m.published_at == null ? null : Number(m.published_at) }),
       ...(operator && { ownerPhone: (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
   }
   const parseVariantGroupsStrict = (raw: unknown): { ok: true; groups: ItemVariantGroup[] } | { ok: false } => {
@@ -251,7 +261,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       id: Number(i.id), section: i.section, nameAr: i.name_ar, nameEn: i.name_en,
       descriptionAr: i.description_ar == null ? null : String(i.description_ar),
       descriptionEn: i.description_en == null ? null : String(i.description_en),
-      priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available,
+      priceAgorot: Number(i.price_agorot), byWeight: !!i.by_weight, available: !!i.available, unavailableUntil: i.unavailable_until == null ? null : Number(i.unavailable_until),
       ...(i.photo && { photo: `/media/${i.photo}` }),
       ...(groups.length ? { variantGroups: groups } : {}),
     };
@@ -260,10 +270,27 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const hoursInput = (v: unknown) => {
     if (v === undefined) return undefined;
     if (!Array.isArray(v) || v.length > 14) fail(400, 'invalid_input');
-    return (v as Row[]).map(h => {
+    const hours = (v as Row[]).map(h => {
       if (!Number.isInteger(h.weekday) || h.weekday < 0 || h.weekday > 6) fail(400, 'invalid_input');
       return { weekday: h.weekday as number, open: agorot(h.openMinute, 1439), close: agorot(h.closeMinute, 1440) };
     });
+    const counts = new Map<number, number>();
+    for (const h of hours) {
+      counts.set(h.weekday, (counts.get(h.weekday) ?? 0) + 1);
+      if ((counts.get(h.weekday) ?? 0) > 2 || h.open === h.close) fail(400, 'invalid_input');
+    }
+    const intervals: [number, number][] = [];
+    for (const h of hours) {
+      const start = h.weekday * 1440 + h.open;
+      if (h.close > h.open) intervals.push([start, h.weekday * 1440 + h.close]);
+      else intervals.push([start, (h.weekday + 1) * 1440], [((h.weekday + 1) % 7) * 1440, ((h.weekday + 1) % 7) * 1440 + h.close]);
+    }
+    const expanded = intervals.flatMap(([start, end]) => [[start, end], [start + 7 * 1440, end + 7 * 1440]] as [number, number][]);
+    for (let i = 0; i < expanded.length; i++) for (let j = i + 1; j < expanded.length; j++) {
+      const [start, end] = expanded[i]!, [otherStart, otherEnd] = expanded[j]!;
+      if (start < otherEnd && otherStart < end && Math.abs(start - otherStart) < 7 * 1440) fail(400, 'invalid_input');
+    }
+    return hours;
   };
   const saveHours = async (merchantId: number, hours: { weekday: number; open: number; close: number }[]) => {
     await db.run('DELETE FROM merchant_hours WHERE merchant_id = ?', merchantId);
@@ -273,6 +300,27 @@ export function registerShop(route: Register, deps: ShopDeps) {
       seen.add(`${h.weekday}:${h.open}`);
       await db.run('INSERT INTO merchant_hours (merchant_id, weekday, open_min, close_min) VALUES (?, ?, ?, ?)', merchantId, h.weekday, h.open, h.close);
     }
+  };
+
+  const nextHebronMidnight = (at: number) => {
+    const today = hebronClock(at).date;
+    let lo = at, hi = at + 26 * 60 * MINUTE;
+    while (hebronClock(hi).date === today) hi += 60 * MINUTE;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (hebronClock(mid).date !== today) hi = mid; else lo = mid;
+    }
+    return hi;
+  };
+  const prepDueAt = (acceptedAt: number, prepMinutes: number, pausedMs: number, now = Date.now(), pausedAt?: number | null) =>
+    acceptedAt + prepMinutes * MINUTE + pausedMs + (pausedAt == null ? 0 : Math.max(0, now - pausedAt));
+  const publishIfReady = async (tx: Persistence, merchantId: number) => {
+    const m = await tx.one('SELECT * FROM merchants WHERE id = ?', merchantId);
+    if (!m || !('published_at' in m) || m.auto_publish === 0 || m.published_at != null || m.status !== 'active' || !licenceValid(m)) return false;
+    if (!(await tx.one('SELECT 1 FROM merchant_hours WHERE merchant_id = ? LIMIT 1', merchantId))) return false;
+    if (!(await tx.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 AND deleted_at IS NULL LIMIT 1', merchantId))) return false;
+    if (!(await shopTownOpen(String(m.city)))) return false;
+    return !!(await tx.run('UPDATE merchants SET published_at = COALESCE(published_at, ?), updated_at = ? WHERE id = ? AND auto_publish = 1 AND published_at IS NULL', Date.now(), Date.now(), merchantId)).changes;
   };
 
   // ACC-06 / MER-08: a customer applies; an admin approves. Merchant mode is this same account (MER-05), never a role switch.
@@ -312,7 +360,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // MER-02: the shop edits its catalogue, hours and the pause; prices are integer agorot (PAY-01).
   route('GET', '/api/merchant/catalogue', async ({ user }) => {
     const m = await needMerchant(user, true);
-    return { items: (await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? ORDER BY section, sort, id', m.id)).map(itemView) };
+    return { items: (await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND deleted_at IS NULL ORDER BY section, sort, id', m.id)).map(itemView) };
   });
   // Serialize counts and assignments with batch creation, moderation and account erasure.
   const catalogueOwner = async (user: User) => {
@@ -369,6 +417,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (item) {
         // The same item again after a lost reply. The shop may have corrected the form meanwhile, so what it saves now is what stands.
         await photoOwned(m.id, i.photo);
+        if (item.deleted_at != null) fail(409, 'item_deleted');
         await db.run('UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?',
           i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.variantGroupsJson ?? null, i.photo ?? null,
           i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
@@ -376,24 +425,41 @@ export function registerShop(route: Register, deps: ShopDeps) {
       }
     }
     await photoOwned(m.id, i.photo);
-    if (Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ?', m.id))!.n) >= 500) fail(409, 'too_many_items');
-    return insertItem(m.id, i, requestId);
+    if (Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ? AND deleted_at IS NULL', m.id))!.n) >= 500) fail(409, 'too_many_items');
+    const created = await insertItem(m.id, i, requestId);
+    await publishIfReady(db, Number(m.id));
+    return created;
+  }));
+  // Keep the longer delete path ahead of the generic item update route. The
+  // lightweight router resolves parameter prefixes in registration order.
+  route('POST', '/api/merchant/items/:id/delete', async ({ user, params }) => inTx(async () => {
+    const m = await catalogueOwner(user), id = Number(params[0]);
+    const item = await db.one('SELECT id, deleted_at FROM merchant_items WHERE id = ? AND merchant_id = ?', id, m.id) ?? fail(404, 'not_found');
+    if (item.deleted_at != null) return { ok: true };
+    if (await db.one(`SELECT 1 FROM shop_lines l JOIN shop_orders s ON s.order_id = l.order_id JOIN orders o ON o.id = s.order_id
+      WHERE l.item_id = ? AND o.status NOT IN ('completed','cancelled','returned') AND COALESCE(s.merchant_state, '') <> 'handed_over' LIMIT 1`, id)) fail(409, 'item_in_open_order');
+    await db.run('UPDATE merchant_items SET deleted_at = ?, available = 0, unavailable_until = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL', Date.now(), Date.now(), id);
+    return { ok: true };
   }));
   route('POST', '/api/merchant/items/:id', async ({ user, params, body }) => inTx(async () => {
     const m = await catalogueOwner(user);
     const item = await db.one('SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ?', Number(params[0]), m.id) ?? fail(404, 'not_found');
+    if (item.deleted_at != null) fail(404, 'not_found');
     // Availability alone is the common edit (the HAAT/Souq "out of stock" toggle); a full edit sends every field.
-    if (Object.keys(body).length === 1 && typeof body.available === 'boolean') {
-      await db.run('UPDATE merchant_items SET available = ?, updated_at = ? WHERE id = ?', body.available ? 1 : 0, Date.now(), item.id);
+    if (typeof body.available === 'boolean' && Object.keys(body).every(key => key === 'available' || key === 'until')) {
+      const until = body.available ? null : body.until === '2h' ? Date.now() + 2 * 60 * MINUTE : body.until === 'today' ? nextHebronMidnight(Date.now()) : null;
+      if (!body.available && body.until !== undefined && body.until !== null && body.until !== '2h' && body.until !== 'today') fail(400, 'invalid_input');
+      await db.run('UPDATE merchant_items SET available = ?, unavailable_until = ?, updated_at = ? WHERE id = ?', body.available ? 1 : 0, until, Date.now(), item.id);
     } else {
       const i = itemInput(body);
       await photoOwned(Number(m.id), i.photo === undefined ? item.photo : i.photo);
       // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock; omitted variantGroups preserves existing variants.
       const nextVariantGroups = i.variantGroupsJson === undefined ? (item.variant_groups ?? null) : i.variantGroupsJson;
-      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?`,
+      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, unavailable_until = NULL, updated_at = ? WHERE id = ?`,
         i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, i.photo === undefined ? item.photo : i.photo,
         i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
     }
+    await publishIfReady(db, Number(m.id));
     return itemView((await db.one('SELECT * FROM merchant_items WHERE id = ?', item.id))!);
   }));
   route('POST', '/api/merchant/items/batch', async ({ user, body }) => inTx(async () => {
@@ -408,7 +474,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (saved.digest !== digest) fail(409, 'idempotency_conflict');
       return saved.response;
     }
-    const count = Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ?', m.id))!.n);
+    const count = Number((await db.one('SELECT COUNT(*) AS n FROM merchant_items WHERE merchant_id = ? AND deleted_at IS NULL', m.id))!.n);
     if (count + items.length > 500) fail(409, 'too_many_items');
     for (const item of items) await photoOwned(m.id, item.photo);
     const created: MerchantItem[] = [];
@@ -416,6 +482,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const response = { items: created };
     await db.run('INSERT INTO merchant_item_batches (merchant_id, request_id, result, created_at) VALUES (?, ?, ?, ?)',
       m.id, requestId, JSON.stringify({ digest, response }), Date.now());
+    await publishIfReady(db, Number(m.id));
     return response;
   }));
   route('POST', '/api/merchant/settings', async ({ user, body }) => {
@@ -428,7 +495,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       }
       const hours = hoursInput(body.hours);
       await saveShopDay(db, Number(m.id), body, fail);
-      if (deps.profileModes && hours?.length === 0) fail(409, 'shop_hours_required');
+      if (hours?.length === 0) fail(deps.profileModes ? 409 : 400, deps.profileModes ? 'shop_hours_required' : 'invalid_input');
       if (hours) await saveHours(Number(m.id), hours);
       if (body.paused !== undefined) {
         if (deps.profileModes && typeof body.paused !== 'boolean') fail(400, 'invalid_input');
@@ -437,11 +504,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
           if (m.status !== 'active') fail(409, 'shop_approval_required');
           if (!licenceValid(m)) fail(409, 'licence_expired');
           if (!(await hoursOf(m.id)).length) fail(409, 'shop_hours_required');
-          if (!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 LIMIT 1', m.id)) fail(409, 'shop_stock_required');
-          await db.run('UPDATE merchants SET published_at = COALESCE(published_at, ?) WHERE id = ?', Date.now(), m.id);
+          if (!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 AND deleted_at IS NULL LIMIT 1', m.id)) fail(409, 'shop_stock_required');
+          await db.run('UPDATE merchants SET auto_publish = 1, paused_new = 0, updated_at = ? WHERE id = ?', Date.now(), m.id);
+        } else if (body.paused) {
+          await db.run('UPDATE merchants SET auto_publish = 0, paused_new = 1, updated_at = ? WHERE id = ?', Date.now(), m.id);
         }
         await db.run('UPDATE merchants SET paused_new = ?, updated_at = ? WHERE id = ?', body.paused ? 1 : 0, Date.now(), m.id);
       }
+      if (hours || body.paused === false) await publishIfReady(db, Number(m.id));
       if (body.cover !== undefined) {
         const cover = photoInput(body.cover) ?? null;
         await photoOwned(Number(m.id), cover);
@@ -472,7 +542,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         hoursByMerchant.set(mid, list);
       }
       if (deps.profileModes) {
-        for (const s of await db.all(`SELECT DISTINCT merchant_id FROM merchant_items WHERE available = 1 AND merchant_id IN (${ph})`, ...merchantIds))
+        for (const s of await db.all(`SELECT DISTINCT merchant_id FROM merchant_items WHERE available = 1 AND deleted_at IS NULL AND merchant_id IN (${ph})`, ...merchantIds))
           stockedMerchants.add(Number(s.merchant_id));
       }
     }
@@ -499,11 +569,11 @@ export function registerShop(route: Register, deps: ShopDeps) {
     need(user, 'customer', 'admin'); await available();
     const m = await db.one(`SELECT * FROM merchants WHERE id = ? AND status IN ('active','paused') AND ${shopOwnerActive} ${deps.profileModes ? 'AND published_at IS NOT NULL' : ''}`, Number(params[0])) ?? fail(404, 'not_found');
     if (!isServiceCity(m.city)) fail(404, 'not_found');
-    const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? ORDER BY section, sort, id', m.id);
+    const items = await db.all('SELECT * FROM merchant_items WHERE merchant_id = ? AND deleted_at IS NULL ORDER BY section, sort, id', m.id);
     const popular = await db.all(`SELECT l.item_id, COUNT(DISTINCT l.order_id) AS orders
       FROM shop_lines l JOIN shop_orders s ON s.order_id = l.order_id JOIN orders o ON o.id = l.order_id
       JOIN merchant_items i ON i.id = l.item_id
-      WHERE s.merchant_id = ? AND o.status = 'completed' AND o.completed_at > ? AND i.available = 1 AND l.removed = 0
+      WHERE s.merchant_id = ? AND o.status = 'completed' AND o.completed_at > ? AND i.available = 1 AND i.deleted_at IS NULL AND l.removed = 0
       GROUP BY l.item_id HAVING COUNT(DISTINCT l.order_id) >= 3 ORDER BY orders DESC, l.item_id LIMIT 4`, m.id, Date.now() - 30 * DAY);
     const popularItemIds = popular.length >= 2 ? popular.map(row => Number(row.item_id)) : [];
     const ratingRow = await db.one('SELECT COUNT(merchant_rating) AS rating_count, AVG(merchant_rating) AS rating FROM shop_orders WHERE merchant_id = ?', m.id);
@@ -522,15 +592,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!open.length) return { merchants, items: [] };
     const shops = new Map(open.map(m => [m.id, m.name]));
     // Search names only (at most 200 visible shops × 500 items). Never load
-    // modifier JSON for the entire town, or truncate each catalogue at its first page.
-    const names = await db.all(`SELECT id, name_ar, name_en FROM merchant_items WHERE available = 1
+    const names = await db.all(`SELECT id, name_ar, name_en FROM merchant_items WHERE available = 1 AND deleted_at IS NULL
       AND merchant_id IN (${open.map(() => '?').join(',')}) ORDER BY merchant_id, section, sort, id LIMIT 100000`, ...shops.keys());
     const ids: number[] = [];
     for (const row of names) {
       if (normalizeSearch(row.name_ar).includes(q) || normalizeSearch(row.name_en).includes(q)) ids.push(row.id);
       if (ids.length === 50) break;
     }
-    const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE available = 1 AND id IN (${ids.map(() => '?').join(',')})
+    const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE available = 1 AND deleted_at IS NULL AND id IN (${ids.map(() => '?').join(',')})
       ORDER BY merchant_id, section, sort, id`, ...ids) : [];
     return { merchants, items: rows.map(row => ({ ...itemView(row), merchantId: row.merchant_id, merchantName: shops.get(row.merchant_id) })) };
   });
@@ -541,7 +610,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const liftMinimum = async (orderId: number, goods: number, minimum: number) => { if (goods < minimum) await db.run('UPDATE shop_orders SET min_order_agorot = 0 WHERE order_id = ?', orderId); };
   const shopRow = (orderId: number) => db.one(`SELECT s.*, (SELECT MAX(id) FROM shop_snapshots WHERE order_id = s.order_id) AS basket_revision, (SELECT id FROM shop_snapshots WHERE order_id = s.order_id AND reason = 'ready'
     ORDER BY id DESC LIMIT 1) AS ready_snapshot_id FROM shop_orders s WHERE s.order_id = ?`, orderId);
-  const linesOf = async (orderId: number) => (await db.all('SELECT * FROM shop_lines WHERE order_id = ? ORDER BY id', orderId)).map(lineView);
+  const linesOf = async (orderId: number) => (await db.all('SELECT l.*, i.photo FROM shop_lines l LEFT JOIN merchant_items i ON i.id = l.item_id WHERE l.order_id = ? ORDER BY l.id', orderId)).map(lineView);
   const snapshot = async (orderId: number, reason: string, s?: Row) => {
     const lines = await linesOf(orderId);
     await db.run('INSERT INTO shop_snapshots (order_id, reason, goods_agorot, body, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -563,7 +632,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         merchants.set(Number(m.id), m);
     }
     const lines = new Map<number, ShopLine[]>();
-    for (const l of await db.all(`SELECT * FROM shop_lines WHERE order_id IN (${ph}) ORDER BY order_id, id`, ...ids)) {
+    for (const l of await db.all(`SELECT l.*, i.photo FROM shop_lines l LEFT JOIN merchant_items i ON i.id = l.item_id WHERE l.order_id IN (${ph}) ORDER BY l.order_id, l.id`, ...ids)) {
       const oid = Number(l.order_id);
       const list = lines.get(oid) ?? [];
       list.push(lineView(l));
@@ -640,6 +709,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ? (r.dispute_status === 'open' ? 'open' : r.dispute_status ? 'done' : null) as 'open' | 'done' | null
       : null;
     const canSeeReturnCode = role === 'admin' || (role === 'merchant' && !driverTrackingEnded);
+    const handoverStarted = s.merchant_state === 'handed_over' || ['cancelled', 'in_transit', 'completed', 'returning', 'returned'].includes(String(r.status));
+    const accepted = s.accepted_at != null && s.merchant_state != null;
+    const prepDue = accepted && s.prep_minutes != null
+      ? prepDueAt(Number(s.accepted_at), Number(s.prep_minutes), Number(s.paused_ms ?? 0), Date.now(), s.paused_at == null ? null : Number(s.paused_at)) : null;
+    let captainEtaMinutes: number | undefined;
+    if (role === 'merchant' && r.driver_id != null && ['assigned', 'at_pickup'].includes(String(r.status)) && r.loc_lat != null && r.loc_lng != null
+      && r.loc_at != null && Date.now() - Number(r.loc_at) <= 120_000) {
+      const from = { latitude: Number(r.loc_lat), longitude: Number(r.loc_lng) };
+      if (batch) captainEtaMinutes = Math.max(1, Math.ceil(crowKm(from, merchantPoint(m)) / 30 * 60));
+      else if (deps.dispatchPickupEta) {
+        try { captainEtaMinutes = Math.ceil((await deps.dispatchPickupEta(from, merchantPoint(m))).seconds / 60); } catch { /* an ETA is optional */ }
+      }
+    }
     return {
       merchantId: Number(s.merchant_id), merchantName: m.name,
       merchantPoint: (role === 'customer' && s.merchant_state) || (role === 'driver' && viewer.id === r.driver_id) || role === 'merchant' || role === 'admin'
@@ -668,6 +750,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
       merchantRating: s.merchant_rating ?? null,
       customerRatingByMerchant: role === 'merchant' || role === 'admin' ? s.customer_rating_by_merchant ?? null : null, fault: (fault?.result as ShopFault) ?? null,
       review, refundAgorot,
+      ...(role === 'merchant' && !['completed', 'cancelled', 'returned'].includes(String(r.status)) && { shopNote: String(r.detail ?? '') }),
+      ...(role === 'merchant' && accepted && !handoverStarted && { landmark: r.dropoff_note ?? null, customerPhone: r.contact ?? r.recipient_phone ?? null }),
+      ...(role === 'merchant' && accepted && { prepDueAt: prepDue, prepPaused: s.paused_at != null, ...(captainEtaMinutes === undefined ? {} : { captainEtaMinutes }) }),
+      ...(role === 'merchant' && { cancelRequestedAt: s.cancel_requested_at == null ? null : Number(s.cancel_requested_at), cancelRequestReason: s.cancel_request_reason ?? null }),
       canCancel: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       canEditLines: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       ...(role === 'customer' && r.status === 'requested' && !s.merchant_state && { basketRevision: Number(s.basket_revision) }), // an edit names the basket it was made from
@@ -708,7 +794,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // One bounded catalogue read for all lines: do not mix revisions across individually awaited item queries.
   const catalogueFor = async (merchantId: number, itemIds: number[]) => {
     const ids = [...new Set(itemIds)];
-    const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE merchant_id = ? AND id IN (${ids.map(() => '?').join(',')})`, merchantId, ...ids) : [];
+    const rows = ids.length ? await db.all(`SELECT * FROM merchant_items WHERE merchant_id = ? AND deleted_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`, merchantId, ...ids) : [];
     return new Map(rows.map(i => [Number(i.id), i]));
   };
   /** Prices the basket from the shop's current items (including modifier variants). Weighed: 50 g to 50 kg; counted: whole units up to 99. */
@@ -1216,12 +1302,23 @@ export function registerShop(route: Register, deps: ShopDeps) {
   route('GET', '/api/merchant/orders', async ({ user }) => {
     const m = await needMerchant(user);
     const rows = await db.all(`SELECT o.id FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE s.merchant_id = ?
-      AND (o.status IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') OR o.updated_at > ?) ORDER BY o.id DESC LIMIT 100`, m.id, Date.now() - 2 * DAY);
+      AND (o.status IN ('requested','searching','assigned','at_pickup','in_transit','on_hold','returning') OR (o.status IN ('completed','cancelled','returned') AND COALESCE(o.completed_at, o.updated_at) > ?)) ORDER BY o.id DESC LIMIT 100`, m.id, Date.now() - 2 * DAY);
     const ids = rows.map(row => Number(row.id));
     const orders = deps.getOrders
       ? await deps.getOrders(ids, user)
       : await Promise.all(ids.map(id => getOrder(id, user)));
     return { merchant: await merchantView(m, false, true), orders };
+  });
+  route('GET', '/api/merchant/orders/history', async ({ user, query }) => {
+    const m = await needMerchant(user);
+    const limit = Math.min(50, Math.max(1, Number(query.get('limit') ?? 20) || 20));
+    const before = query.get('before');
+    const cursor = before == null || before === '' ? null : Number(before);
+    if (cursor !== null && (!Number.isSafeInteger(cursor) || cursor < 1)) fail(400, 'invalid_input');
+    const rows = await db.all(`SELECT o.id FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE s.merchant_id = ?
+      AND o.status IN ('completed','cancelled','returned') ${cursor === null ? '' : 'AND o.id < ?'} ORDER BY o.id DESC LIMIT ?`, m.id, ...(cursor === null ? [] : [cursor]), limit + 1);
+    const page = rows.slice(0, limit), orders = deps.getOrders ? await deps.getOrders(page.map(r => Number(r.id)), user) : await Promise.all(page.map(r => getOrder(Number(r.id), user)));
+    return { orders, nextBefore: rows.length > limit ? Number(page.at(-1)!.id) : null };
   });
   route('POST', '/api/merchant/orders/:id/accept', async ({ user, params, body }) => inTx(async () => {
     const { m, r, s } = await merchantOrder(user, Number(params[0]));
@@ -1235,8 +1332,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!Number.isInteger(prep) || prep < 1 || prep > 180) fail(400, 'invalid_input');
     const lead = (await settings()).shopDispatchLeadMinutes;
     // DLV-12: captains are sought so that arrival meets ready, not at placement.
+    const due = prepDueAt(now, prep, 0);
     await db.run(`UPDATE shop_orders SET merchant_state = 'accepted', accepted_at = ?, prep_minutes = ?, dispatch_at = ? WHERE order_id = ? AND merchant_state IS NULL`,
-      now, prep, now + Math.max(0, prep - lead) * MINUTE, r.id);
+      now, prep, Math.max(now, due - lead * MINUTE), r.id);
     await db.run('UPDATE orders SET updated_at = ? WHERE id = ?', now, r.id);
     await audit(user.id, r.id, 'SHOP_ACCEPTED', { prepMinutes: prep });
     await push([r.customer_id], 'shop_update', r.id);
@@ -1247,6 +1345,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (r.status !== 'requested' || s.merchant_state || Number(s.accept_deadline) <= Date.now()) fail(409, 'accept_expired');
     if (s.accept_extended) return getOrder(r.id, user); // sent again after a lost reply: the one extension is already there
     await db.run('UPDATE shop_orders SET accept_extended = 1, accept_deadline = accept_deadline + ? WHERE order_id = ?', (await settings()).shopAcceptMinutes * MINUTE, r.id);
+    return getOrder(r.id, user);
+  }));
+  route('POST', '/api/merchant/orders/:id/cancel-request', async ({ user, params, body }) => inTx(async () => {
+    const { r, s } = await merchantOrder(user, Number(params[0]));
+    const requestId = text(body.requestId, 80), reason = text(body.reason, 300);
+    if (!requestId || !reason) fail(400, 'invalid_input');
+    const prior = await db.all("SELECT detail FROM security_events WHERE order_id = ? AND action = 'SHOP_CANCEL_REQUEST' ORDER BY id DESC", r.id);
+    if (prior.some(event => { try { return JSON.parse(String(event.detail)).requestId === requestId; } catch { return false; } })) return getOrder(r.id, user);
+    if (s.cancel_requested_at != null) return getOrder(r.id, user);
+    if (!['accepted', 'preparing', 'ready'].includes(String(s.merchant_state)) || ['in_transit', 'completed', 'cancelled', 'returned'].includes(String(r.status))) fail(409, 'shop_state');
+    const now = Date.now();
+    const updated = await db.run('UPDATE shop_orders SET cancel_requested_at = ?, cancel_request_reason = ? WHERE order_id = ? AND cancel_requested_at IS NULL', now, reason, r.id);
+    if (!updated.changes) return getOrder(r.id, user);
+    await audit(user.id, r.id, 'SHOP_CANCEL_REQUEST', { requestId, reason });
+    await push(await adminIds(), 'attention', r.id, '/admin/shop/attention');
     return getOrder(r.id, user);
   }));
   route('POST', '/api/merchant/orders/:id/reject', async ({ user, params, body }) => inTx(async () => {
@@ -1329,7 +1442,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         specs.push({ lineId, kind: 'weight', policy: line.policy, fromAgorot, toAgorot });
       } else if (changeBody.substituteItemId !== undefined) {
         if (line.policy === 'remove') fail(409, 'substitution_refused');
-        const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+        const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1 AND deleted_at IS NULL${forShare}`, Number(changeBody.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
         const byWeight = !!item.by_weight;
         const qty = changeBody.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : changeBody.qtyMilli;
         if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
@@ -1431,7 +1544,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       p = { kind: 'weight', nameAr: line.nameAr, nameEn: line.nameEn, qtyMilli: body.weightGrams, fromAgorot: line.finalAgorot ?? line.estimateAgorot, toAgorot: lineAgorot(line.unitAgorot, body.weightGrams) };
     } else if (body.substituteItemId !== undefined) {
       if (line.policy === 'remove') fail(409, 'substitution_refused'); // the customer chose "remove if out of stock"
-      const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1${forShare}`, Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
+      const item = await db.one(`SELECT * FROM merchant_items WHERE id = ? AND merchant_id = ? AND available = 1 AND deleted_at IS NULL${forShare}`, Number(body.substituteItemId), m.id) ?? fail(409, 'unavailable_item');
       const byWeight = !!item.by_weight;
       const qty = body.qtyMilli === undefined ? defaultSubstituteQtyMilli(line, byWeight) : body.qtyMilli;
       if (!Number.isSafeInteger(qty) || (byWeight ? qty < 50 || qty > 50_000 : qty < 1000 || qty > 99_000 || qty % 1000 !== 0)) fail(400, 'invalid_input');
@@ -1601,7 +1714,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     // The shop state is re-checked in the same statement: a consent pause committed after the sweep's read keeps the order off the board.
     if (!(await db.run(`UPDATE orders SET status = 'searching', job_alerted_at = ?, updated_at = ? WHERE id = ? AND status = 'requested'
       AND EXISTS (SELECT 1 FROM shop_orders s WHERE s.order_id = orders.id AND s.merchant_state IN ('accepted','preparing','ready') AND s.paused_at IS NULL)`, now, now, orderId)).changes) return false;
-    await db.run('UPDATE shop_orders SET dispatch_at = ? WHERE order_id = ?', now, orderId);
+    // dispatch_at is calculated once at acceptance and then shifted only by consent pauses.
     wakeOrderLive?.(orderId);
     await deps.dispatch(orderId, customerId);
     return true;
@@ -1615,6 +1728,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
   async function sweep(now = Date.now()) {
     if (!deps.enabled()) return 0;
     if (!(await db.atomic({ purpose: 'shop_timers' }, () => shopTables(db)))) return 0;
+    await db.run(`UPDATE merchant_items SET available = 1, unavailable_until = NULL, updated_at = ?
+      WHERE available = 0 AND deleted_at IS NULL AND unavailable_until IS NOT NULL AND unavailable_until <= ?`, now, now);
     // Each timer runs in its own short transaction with a compare-and-set, so one bad row never blocks the rest.
     const timer = (work: () => Promise<number>) => db.atomic({ purpose: 'shop_timers' }, () => inTx(work));
     let changed = 0;
@@ -1908,6 +2023,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (body.licenceNo !== undefined) updates.push(['licence_no', text(body.licenceNo, 60)]);
     for (const [column, value] of updates) await db.run(`UPDATE merchants SET ${column} = ? WHERE id = ?`, value as string | number, m.id);
     await db.run('UPDATE merchants SET updated_at = ? WHERE id = ?', now, m.id);
+    if (status === 'active') await publishIfReady(db, Number(m.id));
     await audit(user.id, null, m.status === 'pending' && status === 'active' ? 'MERCHANT_APPROVED' : 'MERCHANT_UPDATED', { merchantId: Number(m.id), changes: Object.fromEntries(updates.map(([column, value]) => [column, column === 'licence_no' ? 'changed' : value])) }); // the log outlives the account
     if (m.status === 'pending' && status === 'active') await push([m.owner_user_id], 'approved', 0, '/merchant');
     return { ...(await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true)), ...(await statement(Number(m.id))) };

@@ -625,6 +625,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     : null;
   const nowMs = Date.now();
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
+  const shopRecord = r.service === 'shop' ? batch?.shopBatch?.shopOrders.get(Number(r.id)) ?? await reader.one('SELECT merchant_id, merchant_state, accepted_at, handed_over_at FROM shop_orders WHERE order_id = ?', r.id) : null;
+  const shopMerchantRecord = r.service === 'shop' && shopRecord
+    ? batch?.shopBatch?.merchants.get(Number(shopRecord.merchant_id)) ?? await reader.one('SELECT owner_user_id FROM merchants WHERE id = ?', shopRecord.merchant_id) : null;
+  const shopMerchant = !!shopRecord && !!shopMerchantRecord && Number(shopMerchantRecord.owner_user_id) === viewer.id && (!viewer.accountMode || viewer.accountMode === 'shop');
+  const shopAccepted = shopMerchant && shopRecord?.accepted_at != null && shopRecord?.merchant_state != null;
+  const shopCustomerWindow = shopAccepted && shopRecord?.merchant_state !== 'handed_over' && !['in_transit', 'completed', 'cancelled', 'returning', 'returned'].includes(String(r.status));
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
@@ -646,11 +652,11 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     pickupCity: r.pickup_city, dropoffCity: r.dropoff_city,
     pickupPoint: (owner || assigned) && r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null,
     dropoffPoint: (owner || assigned) && r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null,
-    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned ? r.dropoff_note : '',
-    detail: owner || assigned ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
-    contact: partyPhones ? r.contact : null, // drivers see phones only after accepting, and only inside the contact window
+    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned || shopCustomerWindow ? r.dropoff_note : '',
+    detail: owner || assigned || (shopMerchant && !['completed', 'cancelled', 'returned'].includes(String(r.status))) ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
+    contact: partyPhones || shopCustomerWindow ? r.contact : null, // shop contact starts after acceptance and ends at handover
     pickupContact: partyPhones ? r.pickup_contact ?? r.contact : null,
-    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
+    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones || shopCustomerWindow ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
@@ -4838,7 +4844,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
-  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
+  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), dispatchPickupEta, limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
   lockCashDriver,
   cashSnapshot: async driverId => {
@@ -7151,7 +7157,7 @@ let firebaseSweepRunning = false;
 let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
 let outboxSweepJob: Promise<void> = Promise.resolve();
 let outboxSweepRunning = false;
-const maintenanceTimers: Array<() => void> = [];
+const maintenanceTimers: (() => void)[] = [];
 const maintenanceJobs = new Set<Promise<void>>();
 function scheduleMaintenance(work: () => Promise<void>, ms: number, once = false) {
   const runJob = () => {

@@ -3,15 +3,15 @@ import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
-import { aloud, hhmm, isolate, latinDigits, ltr, minuteFromText, type Merchant } from './model';
-import { HOURS_PRESETS } from './merchant-catalogue';
+import { aloud, hhmm, isolate, ltr, type Merchant } from './model';
 import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
 import { CaptainDisclosure } from './captain-disclosure';
+import { MerchantHoursEditor } from './merchant-hours';
 import { space } from './theme';
-import { Button, Check, Choices, ErrorText, Field, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
+import { Button, Check, ErrorText, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
 
 type Statement = {
   balanceAgorot: number;
@@ -21,9 +21,11 @@ type Statement = {
 type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown> };
 
 export function merchantStatus(merchant: Merchant, c: Copy) {
+  if (merchant.rejectedAt) return c.merchantRejected;
   if (merchant.status === 'pending') return c.merchantPending;
   if (merchant.status === 'paused') return c.merchantLicencePaused;
   if (merchant.pausedNew) return c.merchantPausedNew;
+  if (merchant.status === 'active' && !merchant.hours.length) return c.shopClosed;
   return merchant.open ? c.shopOpen : merchant.dayOff ? c.shopClosedToday : c.shopClosed;
 }
 
@@ -49,17 +51,6 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
   </View>;
 }
 
-// A number pad has no colon: keep the digits and put the colon in after the hour (0830 -> 08:30, 830 -> 8:30).
-// A typed or pasted separator (9:30, 8.30) is honoured as it is.
-const clockText = (value: string) => {
-  const latin = latinDigits(value);
-  const parts = latin.split(/[:.٫]/);
-  if (parts.length > 1) return `${parts[0]!.replace(/\D/g, '').slice(0, 2)}:${parts[1]!.replace(/\D/g, '').slice(0, 2)}`;
-  const digits = latin.replace(/\D/g, '').slice(0, 4);
-  if (digits.length === 3 && Number(digits[0]) > 2) return `${digits[0]}:${digits.slice(1)}`; // 830: no hour starts above 2
-  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
-};
-
 type DisclosureProps = { open?: boolean; onToggle?: () => void };
 
 export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle }: MerchantSettingsProps & DisclosureProps) {
@@ -69,7 +60,6 @@ export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle
   const open = controlledOpen ?? internalOpen;
   const toggle = onToggle ?? (() => setInternalOpen(value => !value));
   const shopProfile = me?.accountProfile?.mode === 'shop';
-  const [saved, setSaved] = useState(false);
   const first = merchant.hours[0];
   const uniform = !merchant.hours.length || (merchant.hours.length === 7 && new Set(merchant.hours.map(h => h.weekday)).size === 7
     && merchant.hours.every(h => h.openMinute === first.openMinute && h.closeMinute === first.closeMinute));
@@ -77,64 +67,10 @@ export function MerchantHours({ merchant, reload, open: controlledOpen, onToggle
     : first.openMinute === 0 && first.closeMinute === 1440 ? c.merchantHours24 : ltr(`${hhmm(first.openMinute)}\u2013${hhmm(first.closeMinute)}`);
   return <PlateRow style={{ paddingHorizontal: space[4] }}>
     <CaptainDisclosure icon="time-outline" label={c.merchantHours} value={summary} expanded={open} onPress={toggle} />
-    <View style={open ? undefined : { display: 'none' }}><HoursEditor key={JSON.stringify(merchant.hours)} merchant={merchant} saved={saved} onSaved={done => {
-      setSaved(done);
-      if (done) void reload();
+    <View style={open ? undefined : { display: 'none' }}><MerchantHoursEditor key={JSON.stringify(merchant.hours)} merchant={merchant} onSaved={done => {
+      if (done) { void reload(); if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.saved)); }
     }} /></View>
   </PlateRow>;
-}
-
-function HoursEditor({ merchant, saved, onSaved }: { merchant: Merchant; saved: boolean; onSaved: (done: boolean) => void }) {
-  const { c, err } = useCopy();
-  const { me } = useSession();
-  const first = merchant.hours[0];
-  const uniform = !merchant.hours.length || (merchant.hours.length === 7 && new Set(merchant.hours.map(h => h.weekday)).size === 7
-    && merchant.hours.every(h => h.openMinute === first.openMinute && h.closeMinute === first.closeMinute));
-  const [opens, setOpens] = useState(first ? hhmm(first.openMinute) : '');
-  const [closes, setCloses] = useState(first ? hhmm(first.closeMinute) : '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const open = minuteFromText(opens), close = minuteFromText(closes);
-  const empty = !opens.trim() && !closes.trim();
-  const shopProfile = me?.accountProfile?.mode === 'shop';
-  const ok = empty ? !shopProfile : (open < 1440 && close >= 0 && open !== close);
-
-  async function save() {
-    setBusy(true); setError(''); onSaved(false);
-    try {
-      await api('/merchant/settings', { hours: empty ? [] : [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: open, closeMinute: close })) });
-      onSaved(true);
-      if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.saved));
-    } catch (error) { setError(err(error)); }
-    finally { setBusy(false); }
-  }
-
-  const edit = (set: (value: string) => void) => (value: string) => { set(value); if (saved) onSaved(false); };
-  const activePreset = HOURS_PRESETS.find(p => p.open === opens && p.close === closes)?.id ?? '';
-  return <View style={{ paddingBottom: 16 }}>
-    <Choices columns={2} label={c.merchantHours} value={activePreset} onChange={id => {
-      const preset = HOURS_PRESETS.find(p => p.id === id);
-      if (!preset) return;
-      setOpens(preset.open); setCloses(preset.close);
-      if (saved) onSaved(false);
-    }} items={HOURS_PRESETS.map(p => ({ key: p.id, label: p.allDay ? c.merchantHours24 : ltr(`${p.open}\u2013${p.close}`) }))} />
-    {!shopProfile && <Txt variant="caption">{c.merchantHoursHint}</Txt>}
-    <Row gap={12} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
-      <View style={{ flexGrow: 1, flexBasis: 138, minWidth: 0 }}>
-        <Field label={c.merchantOpens} value={opens} onChangeText={edit(v => setOpens(clockText(v)))} keyboardType="number-pad" maxLength={5} />
-      </View>
-      <View style={{ flexGrow: 1, flexBasis: 138, minWidth: 0 }}>
-        <Field label={c.merchantCloses} value={closes} onChangeText={edit(v => setCloses(clockText(v)))} keyboardType="number-pad" maxLength={5} onSubmitEditing={ok && !busy ? save : undefined} />
-      </View>
-    </Row>
-    {!!opens && !!closes && close > 0 && close < open && <Txt variant="caption">{c.merchantClosesNextDay}</Txt>}
-    {!uniform && <Txt variant="caption" style={{ marginTop: 4 }}>{c.merchantHoursReplace}</Txt>}
-    <View style={{ marginTop: 8, alignItems: 'flex-start' }}>
-      <Button title={c.merchantSaveHours} size="sm" variant="outline" loading={busy} disabled={!ok} reason={ok ? undefined : c.merchantHoursBad} onPress={save} />
-    </View>
-    {saved && <View accessibilityLiveRegion="polite"><Txt variant="caption" style={{ marginTop: 6 }}>{c.saved}</Txt></View>}
-    <ErrorText>{error}</ErrorText>
-  </View>;
 }
 
 export function MerchantPrep({ merchant, reload, open: controlledOpen, onToggle }: MerchantSettingsProps & DisclosureProps) {

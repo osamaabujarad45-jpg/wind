@@ -880,7 +880,7 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
 export const goodsCapFor = (estimateAgorot: number, fraction: number) => estimateAgorot + roundHalfUp(estimateAgorot * fraction);
-export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; descriptionAr?: string | null; descriptionEn?: string | null; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
+export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; descriptionAr?: string | null; descriptionEn?: string | null; priceAgorot: number; byWeight: boolean; available: boolean; unavailableUntil?: number | null; photo?: string; variantGroups?: ItemVariantGroup[] };
 export type Merchant = {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
   kind?: ShopKindKey; cover?: string;
@@ -890,10 +890,10 @@ export type Merchant = {
   dayOff?: true; // closed all of today, whatever the hours say
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
   commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
-  rating?: number | null; ratingCount?: number | null;
+  rating?: number | null; ratingCount?: number | null; rejectedAt?: number | null; rejectReason?: string | null; autoPublish?: boolean; publishedAt?: number | null;
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
-  qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };
+  qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null; photo?: string };
 export type ShopBatchChangeItem = {
   lineId: number; kind: 'removal' | 'weight' | 'substitution';
   nameAr: string; nameEn: string; fromAgorot: number; toAgorot: number;
@@ -925,5 +925,7 @@ export type ShopView = {
   review: 'open' | 'done' | null;
   refundAgorot: number;
   fault: ShopFault | null;
+  shopNote?: string; landmark?: string | null; customerPhone?: string | null; prepDueAt?: number | null; prepPaused?: boolean; captainEtaMinutes?: number;
+  cancelRequestedAt?: number | null; cancelRequestReason?: string | null;
   canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };

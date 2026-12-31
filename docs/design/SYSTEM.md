@@ -64,6 +64,12 @@ IBM Plex Sans Arabic, one file per weight (`face.regular|medium|semibold|bold`);
 
 ## 6. Components
 
+### Merchant counter rules
+
+- **B-SYS-1** Accept deadlines use three signals. Ink marks more than five minutes, amber marks under five minutes, and red marks under two minutes. Each state includes words and colour.
+- **B-SYS-2** `Choices` supports an outlined selected style for choices beside a filled footer action. The selected option uses a 2 px ink border and a check where the kit provides one.
+- **B-SYS-3** Time-critical merchant actions sit in the sticky footer. Money details remain collapsed until opened.
+
 Primitives live in `src/ui.tsx`: `Screen, Header, Row, Section, Card, ListGroup, Txt, Button, IconButton, Press, Check, Choices, Stepper, FilterChips, Field, CodeField, Badge, Pulse, Radar, Empty, Loading, ErrorText, Reason, Avatar, Logo, ListRow, TabBar, SideRail`. Map and flow components: `src/map-sheet.tsx` (`MapSheet`), `src/scene-map.tsx`, `src/parts.tsx` (`RouteLine`, `OrderRow`, `AccountScreen`), `src/shop-ui.tsx`. The design-system-3 kit is `src/wind-kit.tsx`: `MapControls, MapChip, ServiceTiles, SearchPill, StateMark, LiveStrip, OptionRow, PersonRow, JourneyRail, Countdown, Banner, Note, Skeleton, CodeCells, ProfileChip`. Service models and flat illustrations in `src/art.tsx`, `src/art-scene.tsx`. Shop pictures: `src/shop-pictures.tsx`, `src/photo-field.tsx`, `src/merchant-starters.tsx`. Profile switch: `src/profile-dock.tsx` (specs in [`system-2026-12/COMPONENTS.md`](system-2026-12/COMPONENTS.md)). Use a kit component where one exists, and never draw a local copy; a new shared component goes in the kit with anatomy, states and accessibility written in COMPONENTS.md.
 
 ## 7. The map contract

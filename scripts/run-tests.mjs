@@ -191,6 +191,7 @@ const suites = [
   "shop-endings.test.mjs",
   "shop-flow.test.mjs",
   "shop-w1a.test.mjs",
+  "merchant-w1b.test.mjs",
   "shop-media.test.mjs",
   "shop-recovery.test.mjs",
   "shop-rules.test.mjs",

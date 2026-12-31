@@ -127,9 +127,11 @@ try {
   await setup.run('INSERT INTO schema_migrations VALUES(70, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'traffic intel migration 71 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(71, 0)');
-  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'shop item description migration 72 is required');
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' }, 'merchant operations migration 73 is required');
   await setup.run('INSERT INTO schema_migrations VALUES(72, 0)');
-  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 72 });
+  assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });
+  await setup.run('INSERT INTO schema_migrations VALUES(73, 0)');
+  assert.deepEqual(await call('/ready'), { ok: true, backend: 'postgres', schema: 73 });
   await setup.run('DELETE FROM schema_migrations WHERE version=19');
   await setup.run('INSERT INTO schema_migrations VALUES(24, 0)');
   assert.deepEqual(await call('/ready', { expect: 503 }), { error: 'unavailable' });

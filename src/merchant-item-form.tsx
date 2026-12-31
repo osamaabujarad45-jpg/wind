@@ -5,6 +5,7 @@ import { api, ApiError } from './api';
 import { Art } from './art';
 import { newRequestId } from './command-id';
 import { resolveItemNames, sectionSuggestions } from './merchant-catalogue';
+import { knownShopSections, sectionLabel } from './shop-sections';
 import { groupsFromDrafts, optionDrafts } from './merchant-input';
 import { OptionGroupsEditor } from './merchant-options';
 import { minorFromText, type MerchantItem } from './model';
@@ -12,7 +13,7 @@ import { PhotoField, photoName } from './photo-field';
 import { itemArt } from './shop-art';
 import type { ShopKind, StarterItem } from './shop-kinds';
 import { space } from './theme';
-import { Button, Choices, ErrorText, Field, FilterChips, haptic, Header, ListRow, Screen, Txt, useCopy } from './ui';
+import { Button, Choices, ErrorText, Field, FilterChips, fill, haptic, Header, ListRow, Screen, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
 
 export function ItemForm({ item, starter, available, existingSections, kind, onRefresh, onCancel, onAdded, onDone }: {
@@ -26,6 +27,8 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
   const [nameEn, setNameEn] = useState(item?.nameEn ?? starter?.nameEn ?? '');
   const [price, setPrice] = useState(item ? String(item.priceAgorot / 100) : '');
   const [photo, setPhoto] = useState<string | null>(item?.photo ?? null);
+  const [descriptionAr, setDescriptionAr] = useState(item?.descriptionAr ?? '');
+  const [descriptionEn, setDescriptionEn] = useState(item?.descriptionEn ?? '');
   const [uploading, setUploading] = useState(false);
   const [byWeight, setByWeight] = useState(item?.byWeight ?? !!starter?.byWeight);
   const [options, setOptions] = useState(() => optionDrafts(item?.variantGroups));
@@ -33,9 +36,16 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const requestId = useRef<string | null>(null);
   const once = useOnce();
   const suggestions = useMemo(() => sectionSuggestions(existingSections, kind.category, language), [existingSections, kind.category, language]);
+  const sectionItems = useMemo(() => {
+    const seen = new Set<string>();
+    return [...suggestions.map(value => sectionLabel(value, language)), ...knownShopSections.map(value => value[language])]
+      .filter(label => { const key = label.trim().toLocaleLowerCase(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
+      .map(label => ({ key: label, label }));
+  }, [language, suggestions]);
   const names = resolveItemNames(nameAr, nameEn);
   const priceAgorot = minorFromText(price);
   const built = groupsFromDrafts(options);
@@ -54,14 +64,14 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
           // An edit that leaves the photo alone does not name it.
           ...(photoName(photo) !== photoName(item?.photo) && { photo: photoName(photo) }),
           // Only a shop that uses options sends them: an edit without the field leaves the saved ones as they are.
-          ...((built.groups.length > 0 || !!item?.variantGroups?.length) && { variantGroups: built.groups }), ...(!item && { requestId: requestId.current }) });
+          ...((built.groups.length > 0 || !!item?.variantGroups?.length) && { variantGroups: built.groups }), descriptionAr: descriptionAr.trim() || null, descriptionEn: descriptionEn.trim() || null, ...(!item && { requestId: requestId.current }) });
         haptic.success();
         if (keepOpen && !item) {
           requestId.current = null;
           setNameAr(''); setNameEn(''); setPrice(''); setPhoto(null); setOptions([]); setMore(false); setSaved(true);
           void onAdded();
         } else onDone();
-      } catch (e) { setError(err(e)); }
+      } catch (e) { setError(e instanceof ApiError && e.message === 'item_in_open_order' ? c.merchantItemBusy : err(e)); }
       finally { setBusy(false); }
     });
   }
@@ -86,12 +96,26 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
     {nameFields[0]}
     <Field label={byWeight ? c.merchantPricePerKg : c.merchantPrice} value={price} onChangeText={touched(setPrice)} keyboardType="decimal-pad" disabled={busy} />
     <Field label={c.merchantSection} value={section} onChangeText={touched(setSection)} maxLength={40} disabled={busy} />
-    {suggestions.length > 0 && <FilterChips label={c.merchantSection} value={section} onChange={touched(setSection)} disabled={busy} items={suggestions.map(s => ({ key: s, label: s }))} />}
+    <FilterChips label={c.merchantSection} value={section} onChange={touched(setSection)} disabled={busy} items={sectionItems} />
     <ListRow icon="options-outline" label={c.merchantMoreOptions} expanded={more} onPress={() => setMore(!more)} />
     {more && <View style={{ marginTop: space[2] }}>
       {nameFields[1]}
       <Choices label={c.merchantSoldBy} value={byWeight ? 'kg' : 'each'} onChange={k => { setByWeight(k === 'kg'); setSaved(false); }} disabled={busy} items={[{ key: 'each', label: c.merchantSoldEach }, { key: 'kg', label: c.merchantSoldKg }]} />
       <OptionGroupsEditor value={options} onChange={touched(setOptions)} disabled={busy} />
+       <Field label={c.merchantDescription} value={language === 'ar' ? descriptionAr : descriptionEn} onChangeText={touched(language === 'ar' ? setDescriptionAr : setDescriptionEn)} maxLength={160} multiline disabled={busy}
+         hint={((language === 'ar' ? descriptionAr : descriptionEn).length >= 120) ? `${(language === 'ar' ? descriptionAr : descriptionEn).length}/160` : undefined} />
+      {item && <View style={{ marginTop: space[3], gap: space[2] }}>
+        <Button title={c.merchantDeleteItem} variant="danger" disabled={busy} onPress={() => setDeleteOpen(value => !value)} />
+        {deleteOpen && <View style={{ gap: space[2] }}>
+          <Txt variant="label">{fill(c.merchantDeleteAsk, { item: language === 'ar' ? item.nameAr : item.nameEn })}</Txt>
+          <Button title={c.merchantDeleteItem} variant="danger" loading={busy} onPress={async () => {
+            setBusy(true); setError('');
+            try { await api(`/merchant/items/${item.id}/delete`, {}); onDone(); }
+            catch (e) { setError(e instanceof ApiError && e.message === 'item_in_open_order' ? c.merchantItemBusy : err(e)); }
+            finally { setBusy(false); }
+          }} />
+        </View>}
+      </View>}
     </View>}
   </Screen>;
 }

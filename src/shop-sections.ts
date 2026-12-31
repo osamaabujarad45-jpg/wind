@@ -22,4 +22,6 @@ export function shopSectionLabel(section: string, language: ShopSectionLanguage)
   return known.get(section.toLocaleLowerCase())?.[language] ?? section;
 }
 export const sectionLabel = shopSectionLabel;
-export const knownShopSections = pairs.map(([ar, en]) => ({ ar, en }));
+const canonical = new Map<string, { ar: string; en: string }>();
+for (const [ar, en] of pairs) if (!canonical.has(en.toLocaleLowerCase())) canonical.set(en.toLocaleLowerCase(), { ar, en });
+export const knownShopSections = [...canonical.values()];

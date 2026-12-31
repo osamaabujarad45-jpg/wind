@@ -164,16 +164,17 @@ test('a restricted request stays in the inbox without an Accept action', () => {
 test('Shop detail accepts up to the deadline and removes the action at the deadline', () => {
   const h = harness([request(1, 1200)]);
   assert.ok(accept(h.render('order/[id]')), 'a request with less than half a second left is still acceptable');
-  assert.ok(!h.render('order/[id]').props.footer, 'Accept is not pinned over a basket that may be off screen');
+  assert.ok(h.render('order/[id]').props.footer, 'Accept stays pinned in BoundedFooter (B-SYS-3)');
   h.advance(1200);
   assert.equal(accept(h.render('order/[id]')), undefined, 'the action is gone at the deadline');
+  assert.equal(h.render('order/[id]').props.footer, undefined, 'footer clears at the deadline');
   assert.deepEqual(h.notices, [c.shopAcceptExpired], 'expiry reaches the web live region once');
 });
 
 function elements(node) {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return Array.from(node).flatMap(elements);
-  return [node, ...elements(node.props.children)];
+  return [node, ...elements(node.props?.children), ...elements(node.props?.footer)];
 }
 
 for (const late of [true, false]) {
@@ -189,7 +190,7 @@ for (const late of [true, false]) {
     await pending;
     function check() {
       const nodes = elements(render());
-      const basket = nodes.findIndex(n => n.props.totalsOnly);
+      const basket = nodes.findIndex(n => n.props?.totalsOnly || n.props?.label === c.shopGoods);
       const alerts = nodes.filter(n => n.type === 'ErrorText' && n.props.children === 'Request failed');
       assert.equal(alerts.length, 1);
       assert.ok(basket >= 0 && nodes.indexOf(alerts[0]) > basket);

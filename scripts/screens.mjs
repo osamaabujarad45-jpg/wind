@@ -266,9 +266,21 @@ db.prepare("UPDATE shop_changes SET expires_at = ? WHERE order_id = ? AND status
 const shopNew = await shopOrder(omar, [{ itemId: kaak.id, qtyMilli: 6000, policy: 'remove' }, { itemId: labneh.id, qtyMilli: 1000, policy: 'ask_first' }]);
 // The accept screen hides its controls once the five minutes are up; give this order an hour so its capture shows them.
 db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 3_600_000, shopNew.id);
+const shopSeedBuyer = await register('0599000033', 'سامي خليل');
+const shopUrgent = await call('/orders', shopSeedBuyer.token, { service: 'shop', merchantId: bakery.id, lines: [{ itemId: kaak.id, qtyMilli: 7000, policy: 'remove' }],
+  dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.3150, longitude: 35.0250 }, dropoffNote: 'عمارة الأمل، الطابق الثالث', contact: shopSeedBuyer.user.phone,
+  detail: 'خبز ساخن ومقطع، بدون سمسم إضافي' });
+db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 95_000, shopUrgent.id);
 const shopReady = await shopOrder(omar, [{ itemId: bread.id, qtyMilli: 5000, policy: 'remove' }]);
 await call(`/merchant/orders/${shopReady.id}/accept`, baker.token, { prepMinutes: 10 });
 await call(`/merchant/orders/${shopReady.id}/preparing`, baker.token, {});
+const shopLate = await shopOrder(shopSeedBuyer, [{ itemId: bread.id, qtyMilli: 5000, policy: 'remove' }]);
+await call(`/merchant/orders/${shopLate.id}/accept`, baker.token, { prepMinutes: 15 });
+await call(`/merchant/orders/${shopLate.id}/preparing`, baker.token, {});
+const lateAt = Date.now() - 35 * 60_000;
+db.prepare("UPDATE shop_orders SET accepted_at = ?, preparing_at = ?, prep_minutes = 15 WHERE order_id = ?").run(lateAt, lateAt, shopLate.id);
+db.prepare("UPDATE orders SET driver_id = ?, status = 'assigned', updated_at = ? WHERE id = ?").run(ahmad.user.id, Date.now(), shopLate.id);
+await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
 // Keep the consent and new-order fixtures valid, then make the same catalogue item sell out.
 await call(`/merchant/items/${labneh.id}`, baker.token, { available: false });
 // Completed bakery history drives the real rating and popular-item queries used by
@@ -299,6 +311,14 @@ const sweets = await register('0599000021', 'حلويات السلطان');
 const sweetShop = (await call('/merchant/apply', sweets.token, { name: 'حلويات السلطان', kind: 'sweets', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3100, longitude: 35.0300 },
   phone: '0599000021', licenceNo: 'TK-3310', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${sweetShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
+const pendingBaker = await register('0599000031', 'خباز جاهز');
+const pendingShop = (await call('/merchant/apply', pendingBaker.token, { name: 'خباز جاهز', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3130, longitude: 35.0280 },
+  phone: '0599000031', licenceNo: 'TK-4411', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+await call(`/admin/merchants/${pendingShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
+const rejectedBaker = await register('0599000032', 'خباز مرفوض');
+const rejectedShop = (await call('/merchant/apply', rejectedBaker.token, { name: 'خباز مرفوض', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3140, longitude: 35.0270 },
+  phone: '0599000032', licenceNo: 'TK-5511', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+db.prepare('UPDATE merchants SET rejected_at = ?, reject_reason = ? WHERE id = ?').run(Date.now() - 3_600_000, 'يرجى تجديد رخصة المهن وإعادة الإرسال', rejectedShop.id);
 const hebron = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(Date.now()).map(x => [x.type, x.value]));
 const nowMinute = Number(hebron.hour) * 60 + Number(hebron.minute), opensAt = Math.ceil((nowMinute + 120) / 30) * 30 % 1440;
 // A failed delivery waiting for support for three days, at the second shop so the bakery's screens stay as they were:
@@ -412,6 +432,27 @@ const screens = [
   { id: 'merchant-preparing', group: 'Merchant', name: 'Merchant · preparing: weights, substitutes and the packing record', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-catalogue', group: 'Merchant', name: 'Merchant · items, prices and out-of-stock switch', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
   { id: 'merchant-settings', group: 'Merchant', name: 'Merchant · shop status, hours and balance', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx, src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-new-order-urgent', group: 'Merchant', name: 'Merchant · urgent new order under two minutes', route: `/merchant/order/${shopUrgent.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
+  { id: 'merchant-preparing-late', group: 'Merchant', name: 'Merchant · preparing late with captain row', route: `/merchant/order/${shopLate.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
+  { id: 'merchant-history', group: 'Merchant', name: 'Merchant · cursor-paged order history', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant' },
+  { id: 'merchant-item-snooze', group: 'Merchant', name: 'Merchant · catalogue item snooze choices', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
+  { id: 'merchant-item-edit', group: 'Merchant', name: 'Merchant · edit item description and delete disclosure', route: '/merchant/catalogue', file: 'src/merchant-item-form.tsx', role: 'merchant' },
+  { id: 'merchant-hours', group: 'Merchant', name: 'Merchant · split hours editor', route: '/merchant/shop', file: 'src/merchant-hours.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-go-live', group: 'Merchant', name: 'Merchant · go-live checklist', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'goLive', shopProfile: true },
+  { id: 'merchant-rejected', group: 'Merchant', name: 'Merchant · rejected application and resubmit', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'rejected', shopProfile: true },
+  { id: 'merchant-inbox-night', group: 'Merchant', name: 'Merchant inbox · Night theme', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-new-order-night', group: 'Merchant', name: 'Merchant new order · Night theme', route: `/merchant/order/${shopNew.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-preparing-night', group: 'Merchant', name: 'Merchant preparing · Night theme', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-catalogue-night', group: 'Merchant', name: 'Merchant catalogue · Night theme', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-settings-night', group: 'Merchant', name: 'Merchant shop settings · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-new-order-urgent-night', group: 'Merchant', name: 'Merchant urgent new order · Night theme', route: `/merchant/order/${shopUrgent.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-preparing-late-night', group: 'Merchant', name: 'Merchant late preparing · Night theme', route: `/merchant/order/${shopLate.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-history-night', group: 'Merchant', name: 'Merchant history · Night theme', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-item-snooze-night', group: 'Merchant', name: 'Merchant item snooze · Night theme', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-item-edit-night', group: 'Merchant', name: 'Merchant item edit · Night theme', route: '/merchant/catalogue', file: 'src/merchant-item-form.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-hours-night', group: 'Merchant', name: 'Merchant hours · Night theme', route: '/merchant/shop', file: 'src/merchant-hours.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-go-live-night', group: 'Merchant', name: 'Merchant go-live · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'goLive', theme: 'night', shopProfile: true },
+  { id: 'merchant-rejected-night', group: 'Merchant', name: 'Merchant rejected · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'rejected', theme: 'night', shopProfile: true },
   { id: 'admin-shops', group: 'Admin', name: 'Shops · orders that need attention, terms, licence, payouts', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
@@ -461,7 +502,7 @@ const screens = [
     { id: 'book-pin-failed', route: '/book?service=parcel&from=ramallah&to=nablus', role: 'customer', state: 'pin', keep: 'searchLabel' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
-const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
+const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token, goLive: pendingBaker.token, rejected: rejectedBaker.token };
 
 // ---------- 4. capture ----------
 const { chromium } = await import('playwright');
@@ -707,20 +748,22 @@ for (const { language, theme } of variants) {
       // The main screenshot fixture still exercises legacy merchant access. This view uses the same
       // seeded merchant and endpoints with the Shop profile presented to the app.
       let personal = false;
-      const withShop = me => ({ ...me, accountProfile: {
+      const withShop = (me, profileShop = bakery) => ({ ...me, accountProfile: {
         mode: personal ? 'personal' : 'shop', revision: personal ? 2 : 1, role: 'customer', captain: null, captainOnline: false, workInHand: false,
-        shop: { id: bakery.id, name: bakery.name, state: 'active' }, shopOrdersOpen: audit ? 1 : undefined,
+        shop: { id: profileShop.id, name: profileShop.name, state: profileShop === rejectedShop ? 'pending' : 'active' }, shopOrdersOpen: audit ? 1 : undefined,
       } });
       let account;
       await page.route(url => url.pathname === '/api/me', async route => {
         const response = await route.fetch();
         account = await response.json();
-        await route.fulfill({ response, json: withShop(account) });
+        const profileShop = screen.role === 'goLive' ? pendingShop : screen.role === 'rejected' ? rejectedShop : bakery;
+        await route.fulfill({ response, json: withShop(account, profileShop) });
       });
       if (audit) await page.route(url => url.pathname === '/api/session/mode', async route => {
         assert.deepEqual(route.request().postDataJSON(), { mode: 'personal', expectedRevision: 1 });
         personal = true;
-        await route.fulfill({ json: withShop(account) });
+        const profileShop = screen.role === 'goLive' ? pendingShop : screen.role === 'rejected' ? rejectedShop : bakery;
+        await route.fulfill({ json: withShop(account, profileShop) });
       });
     }
 
@@ -745,7 +788,8 @@ for (const { language, theme } of variants) {
     }
 
     // The server drops a driver fix after 120 s; send a fresh one so the live screen never depends on run time.
-    if (screen.fix) await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
+    if (screen.fix)
+      await call('/location', ahmad.token, { latitude: 32.318, longitude: 35.035, heading: 235 });
     const seededRoadIds = [];
     if (screen.id === 'roads' && !(await call('/roads', ahmad.token)).length) {
       const qalandiya = (await call('/admin/roads', boss.token, { name: 'حاجز قلنديا', cities: ['ramallah', 'jerusalem'] })).find(r => r.name === 'حاجز قلنديا');
@@ -755,7 +799,11 @@ for (const { language, theme } of variants) {
     }
     // The free wait lasts five minutes and the run is longer: start it just before each shot.
     if (screen.id === 'driver-ride-waiting') db.prepare('UPDATE ride_lifecycle SET arrived_at = ? WHERE order_id = ?').run(Date.now() - 90_000, atPickup[1].id);
+    if (screen.id === 'merchant-new-order-urgent' || screen.id === 'merchant-new-order-urgent-night')
+      db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 95_000, shopUrgent.id);
     if (screen.id !== 'shop-cart-far' && screen.id !== 'shop-cart-far-night') {
+      if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night')
+        await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
       await page.goto(base + screen.route, { waitUntil: 'load' });
     }
     if (audit) await audit.ready(page);
@@ -830,7 +878,7 @@ for (const { language, theme } of variants) {
       const cashRecord = words.cashRecord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       await page.getByRole('button', { name: new RegExp(`^${cashRecord}:`) }).waitFor();
     }
-    if (screen.id === 'merchant-settings') {
+    if (['merchant-settings', 'merchant-settings-night', 'merchant-hours', 'merchant-hours-night'].includes(screen.id)) {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
       const hoursBtn = page.getByRole('button', { name: new RegExp(words.merchantHours) });
       await hoursBtn.waitFor();
@@ -838,9 +886,45 @@ for (const { language, theme } of variants) {
       await hoursBtn.click();
       const saveHours = page.getByRole('button', { name: words.merchantSaveHours, exact: true });
       await saveHours.waitFor();
-      await hoursBtn.click();
-      await saveHours.waitFor({ state: 'hidden' });
+      if (screen.id === 'merchant-hours' || screen.id === 'merchant-hours-night')
+        await page.getByRole('radio', { name: '08:00–22:00' }).first().click();
+      if (screen.id === 'merchant-settings' || screen.id === 'merchant-settings-night') {
+        await hoursBtn.click();
+        await saveHours.waitFor({ state: 'hidden' });
+      }
     }
+    if (screen.id === 'merchant-new-order-urgent' || screen.id === 'merchant-new-order-urgent-night') {
+      await page.getByText(words.merchantNote, { exact: false }).first().waitFor();
+      await page.getByText(/1:/).first().waitFor();
+    }
+    if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night') {
+      await page.getByText(words.merchantPrepLate.split('{t}')[0].trim(), { exact: false }).waitFor();
+      await page.getByText(new RegExp(words.merchantCaptainEta.split('{name}')[1].split('{n}')[0].trim())).waitFor();
+    }
+    if (screen.id === 'merchant-history' || screen.id === 'merchant-history-night') {
+      await page.getByRole('radio', { name: new RegExp(words.merchantFilter_done) }).click();
+      await page.getByText(words.completed, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-item-snooze' || screen.id === 'merchant-item-snooze-night') {
+      await page.getByRole('switch', { checked: true }).first().click();
+      await page.getByRole('radio', { name: words.merchantOut2h, exact: true }).waitFor();
+      await page.getByRole('radio', { name: words.merchantOutToday, exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-item-edit' || screen.id === 'merchant-item-edit-night') {
+      await page.getByRole('button', { name: new RegExp(`^${words.edit}`) }).first().click();
+      const more = page.getByRole('button', { name: new RegExp(words.merchantMoreOptions) });
+      await more.waitFor();
+      await more.click();
+      await page.getByLabel(words.merchantDescription, { exact: true }).waitFor();
+      await page.getByRole('button', { name: words.merchantDeleteItem, exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-go-live' || screen.id === 'merchant-go-live-night')
+      await page.getByText(words.merchantGoLive, { exact: false }).first().waitFor();
+    if (screen.id === 'merchant-rejected' || screen.id === 'merchant-rejected-night')
+      await page.getByText(words.merchantRejected, { exact: false }).first().waitFor();
     if (audit) {
       await audit.check(page, screen, language, theme);
       if (screen.id === 'merchant-account') {
@@ -891,7 +975,7 @@ for (const { language, theme } of variants) {
       const ready = page.getByRole('button', { name: words.merchantReady, exact: true });
       await page.getByRole('radio', { name: words.merchantOpenBag.replace('{n}', '1'), exact: true }).click();
       assert.equal(await ready.isEnabled(), false, 'an empty open bag cannot be marked ready');
-      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) });
+      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) }).last();
       await item.click();
       assert.equal(await item.getAttribute('aria-checked'), 'true');
       assert.equal(await ready.isEnabled(), true, 'the packing record unlocks the pinned ready action');

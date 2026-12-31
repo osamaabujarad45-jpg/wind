@@ -62,13 +62,16 @@ assert.doesNotMatch(track, /\.catch\(\(\) => undefined\)/, 'no swallowed openURL
 
 // 1. Merchant Accept sits with the countdown and the preparation minutes, before the items and packing.
 const group = between(merchant, '{(requested || requestFailure) && <View', '{s.handoverException');
-const order_ = ['>{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />', 'title={c.merchantAccept}',
+const order_ = ['>{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />',
   "{requestFailure?.action === 'accept' && <ErrorText>"].map(marker => group.indexOf(marker));
 assert.ok(order_.every((at, i) => at >= 0 && (i === 0 || at > order_[i - 1])),
-  'in one group, before the items: countdown, preparation minutes, the totals Accept confirms, Accept, then its refusal');
+  'in one group, countdown, preparation minutes, totals, then the accept refusal');
+const footer = between(merchant, 'const footer =', 'return <Screen');
+assert.match(footer, /title={c\.merchantAccept}/, 'Accept stays in the sticky footer');
+assert.doesNotMatch(group, /title={c\.merchantAccept}/, 'Accept is not duplicated in the request group');
 assert.doesNotMatch(between(merchant, '{requestOpen && <>', '</>}'), /requestFailure\?\.action === 'accept'/, 'the accept refusal is not hidden inside the open request');
-assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <Plate><PlateRow[^>]*><ShopLines order=\{order\} totalsOnly \/><\/PlateRow><\/Plate>\}/,
-  'the totals show once: in the request group while it is shown, after the items otherwise');
+assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <Plate><PlateRow[^>]*><CaptainDisclosure[^>]*expanded=\{goodsOpen\}[^>]*\/><View style=\{goodsOpen \? undefined : \{ display: 'none' \}\}><ShopLines order=\{order\} totalsOnly \/><\/View><\/PlateRow><\/Plate>\}/,
+  'the totals show once: collapsed inside the request group while it is shown, collapsed after the items otherwise');
 
 // 1. Background location: Settings recovery next to the warning and in the optional card.
 assert.match(presence, /onOpenSettings\?: \(deviceOff: boolean\) => void/, 'background permission denial has a settings recovery action');
