@@ -789,12 +789,14 @@ export function Badge({ label, status, tone, icon }: { label: string; status?: O
 export const tones = themeKits.day.tones;
 
 // Settings list: one card per group, hairline between rows. Destructive rows go in their own group at the end.
-export function ListGroup({ children, bare }: { children: React.ReactNode; bare?: boolean }) {
+export function ListGroup({ children }: { children: React.ReactNode }) {
   const { shadow } = useTheme();
   const styles = useStyles();
   const items = React.Children.toArray(children);
-  return <View style={bare ? styles.bareGroup : [styles.group, shadow]}>
-    {items.map((child, i) => <View key={i} style={i > 0 && styles.groupDivider}>{child}</View>)}
+  return <View style={[styles.groupOuter, shadow]}>
+    <View style={styles.group}>
+      {items.map((child, i) => <View key={i} style={i > 0 && styles.groupDivider}>{child}</View>)}
+    </View>
   </View>;
 }
 
@@ -876,10 +878,10 @@ export function EmptyArt({ icon }: { icon: IconName }) {
   return art ? <Art name={art} size={96} rtl={rtl} /> : <View style={styles.emptyIcon}><Ionicons name={icon} size={32} color={palette.forest} /></View>;
 }
 
-export function Empty({ icon, title, body, action }: { icon: IconName; title: string; body?: string; action?: React.ReactNode }) {
+export function Empty({ icon, title, body, action, hideArt = false }: { icon: IconName; title: string; body?: string; action?: React.ReactNode; hideArt?: boolean }) {
   const styles = useStyles();
   return <Appear style={styles.empty}>
-    <EmptyArt icon={icon} />
+    {!hideArt && <EmptyArt icon={icon} />}
     <Txt variant="h2" center>{title}</Txt>
     {body && <Txt center style={{ maxWidth: 300 }}>{body}</Txt>}
     {action && <View style={{ alignSelf: 'stretch', marginTop: 8 }}>{action}</View>}
@@ -1108,8 +1110,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   badge: { alignItems: 'center', gap: 6, paddingVertical: 2, paddingHorizontal: space[2], borderRadius: radius.sm, alignSelf: 'flex-start', maxWidth: '100%' },
   badgeQuiet: { paddingHorizontal: 0 },
   badgeText: { fontSize: 13, lineHeight: 23, fontFamily: face.semibold, flexShrink: 1 }, // a long English status wraps inside its card instead of running past it
-  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[4] },
-  bareGroup: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden', marginBottom: space[4] },
+  groupOuter: { borderRadius: size.radius, overflow: 'visible', marginBottom: space[4] },
+  group: { backgroundColor: palette.card, borderRadius: size.radius, overflow: 'hidden' },
   groupDivider: { borderTopWidth: 1, borderTopColor: palette.hair },
   listRow: { alignItems: 'center', gap: space[3], minHeight: size.row, paddingHorizontal: space[4], paddingVertical: space[2] },
   listIcon: { width: space[8], height: space[8], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },

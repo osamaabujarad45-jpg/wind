@@ -34,6 +34,7 @@ import { layers, radius, sheet, sizes, space } from '../../theme';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, MapChip, MapControls, ProfileChip, SignPanel, SkeletonList, StopMark } from '../../wind-kit';
+import { EmptyScene } from '../../art-scene';
 
 type JobsPage = { version: 1; jobs: Order[]; nextCursor: string | null };
 
@@ -458,7 +459,7 @@ export default function Jobs() {
             <Txt variant="caption" clamp={1} style={{ flexShrink: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
           </Row>}
           label={`${firstName ? `${firstName}. ` : ''}${profile.captainOnline ? c.captainOnline : c.captainOffline}. ${profilesLabel(c, profileUpdates)}`} />
-          : <MapChip label={jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}
+           : <MapChip label={idleOffline ? c.jobs : jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}
         <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: space[2] }}>
           <MapChip icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
           {!profile && <ProfileButton />}
@@ -545,7 +546,7 @@ export default function Jobs() {
           <View style={styles.linkRow}><ListRow icon="navigate-outline" label={activeLabel} onPress={openActive} /></View>
         </Plate>}
         {connect && primary !== connect && <View style={styles.section}>{connect}</View>}
-                {idleOffline ? null : selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
+                {idleOffline ? <View style={styles.section}><EmptyScene art="car" /></View> : selected ? <View testID={`captain-job-decision-${selected.id}`} style={styles.decision}>
           {/* What it pays leads; the sign is taken while a trip is running, so there it stays plain. */}
           <View style={[styles.earnSign, assigned ? styles.earnPlain : { backgroundColor: colors.sign }]}>
             <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 0 }}>
@@ -631,7 +632,7 @@ export default function Jobs() {
             && <Button title={c.dispatchOfferSettings} variant="ghost" onPress={() => router.push('/profile')} />}
         </View> : !!jobs?.length || profile && offline ? null : pagingUnavailable ? <View style={styles.section}>
           <Txt variant="h2" header>{c.jobsPagingTitle}</Txt><Txt>{c.jobsPagingUnavailable}</Txt>
-        </View> : !jobs ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={3} />) : <View style={styles.section}>
+        </View> : !jobs ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={3} />) : <View style={styles.section}><EmptyScene art="car" />
           {(cursors.length > 0 || assigned || !!profile || showPresence) && <Txt variant="h2" header>{cursors.length ? c.jobsNoMore : c.noJobs}</Txt>}
           <Txt>{cursors.length ? c.jobsNoMoreDesc : c.noJobsDesc}</Txt>
         </View>}

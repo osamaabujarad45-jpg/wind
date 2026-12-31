@@ -46,6 +46,7 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '../../model': model,
     '../../map-sheet': { MapSheet: 'MapSheet', SIDE_SHEET: 340, useSideSheet: () => false },
     '../../driver-map': { DriverMap: 'DriverMap' },
+     '../../art-scene': { EmptyScene: 'EmptyScene' },
     '../../pickup-location': { pickupLocation: async () => { throw new Error('unused'); } },
     '../../driver-work': { acceptPosition: async () => null, useDriverWork: () => ({ orders: carrying, known: true, tracking, presenceState, presenceConsentAccepted: true, presencePending: false, presenceError: null, permission: { granted: true, canAskAgain: true }, diagnostics: {}, reload: async () => {}, update() {}, prepareTracking: async () => true, enablePresence: async () => {}, disablePresence: async () => {}, requestBackgroundTracking: async () => 'granted' }) },
     '../../background-location': { backgroundLocationEnabled: () => backgroundEnabled },

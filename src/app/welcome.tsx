@@ -16,7 +16,7 @@ import { colors, radius, type Line } from '../theme';
 const HERO = require('../../assets/welcome-hills.jpg');
 const SHEET_OVERLAP = 36;
 const HERO_RATIO = 460 / 390; // the illustration's artboard; the image is sized explicitly (on web an absoluteFill image kept its 1170 px pixel size)
-const NIGHT_INK = colors.day.inverse, INK = colors.day.ink; // the hero is the same pale morning sky in Day and Night, so what lies on it is ink in both
+const INK = colors.day.ink; // the hero is the same pale morning sky in Day and Night, so what lies on it is ink in both
 
 export default function Welcome() {
   const { palette } = useTheme();
@@ -45,7 +45,7 @@ export default function Welcome() {
     {/* The hero's sky is always pale at the top edge, even in Night theme. */}
     <StatusBar style="dark" />
     <ScrollView bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
-      <View style={{ minHeight: hero, width: column, paddingBottom: SHEET_OVERLAP, alignSelf: 'center', overflow: 'hidden', backgroundColor: colors.day.ground }}>
+      <View style={{ minHeight: hero, width: column, paddingBottom: SHEET_OVERLAP, alignSelf: 'center', overflow: 'hidden', backgroundColor: palette.paper }}>
         <Image source={HERO} style={{ position: 'absolute', top: 0, left: 0, width: column, height: artHeight }} resizeMode="cover" accessibilityIgnoresInvertColors
           accessible={false} importantForAccessibility="no" />
         <SafeAreaView edges={['top', 'left', 'right']}>
@@ -66,7 +66,7 @@ export default function Welcome() {
         <Txt style={{ color: palette.secondary }}>{body}</Txt>
         {lines.length > 0 && <Row gap={8} style={{ flexWrap: 'wrap', alignItems: 'stretch' }}>
           {lines.map(({ line, label }, i) => <Animated.View key={line} entering={reduced ? undefined : FadeInDown.duration(360).delay(120 + i * 90)} style={[styles.line, sideways && { flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'center', gap: 4 }]}>
-            <Art name={lineArt[line]} service={!sideways} size={sideways ? 34 : height < 700 ? 56 : 76} rtl={rtl} />
+            <Art hero name={lineArt[line]} size={sideways ? 34 : height < 700 ? 56 : 76} rtl={rtl} />
             <Txt variant="label" center style={{ flexShrink: 1 }}>{label}</Txt>
           </Animated.View>)}
         </Row>}
@@ -80,7 +80,7 @@ export default function Welcome() {
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  root: { flex: 1, backgroundColor: NIGHT_INK },
+  root: { flex: 1, backgroundColor: palette.paper },
   top: { paddingVertical: 10, paddingHorizontal: 20 },
   language: { paddingHorizontal: 14, minHeight: 48, minWidth: 48, borderRadius: 24, justifyContent: 'center', borderWidth: 1, borderColor: colors.day.ink },
   sheet: { flexGrow: 1, alignSelf: 'center', marginTop: -SHEET_OVERLAP, backgroundColor: palette.paper, borderTopLeftRadius: 28, borderTopRightRadius: 28,

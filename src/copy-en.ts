@@ -1633,7 +1633,7 @@ export const en: Copy = {
   roadCorridors: 'Intercity corridors',
   corridorDelay: '{m} min',
   roadUnknown: 'No recent reports',
-  roadAgreeing: '{n} matching reports',
+  roadAgreeing: 'Matching reports: {n}',
   roadReported: 'Report sent, thank you',
   roadRemove: 'Remove from the list',
   roadRemoveConfirm: 'Remove "{name}" from road status?',

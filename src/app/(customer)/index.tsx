@@ -23,7 +23,7 @@ import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { Banner, LiveStrip, MapChip, MapControls, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, MapControls, ProfileChip, QuickChips, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
 import { liveStripForm } from '../../map-sheet-geometry';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -42,7 +42,7 @@ const bookNearby = (service: Service, hit: EnrichedMapHit) => {
 
 const placeKey = (city: string, note: string) => `${city.length}:${city}:${note}`;
 
-const MORE_LINK = 44; // the row under the live strips: 44, not 48, so that it still fits the peek of a 360-wide phone
+const MORE_LINK = 48;
 
 export default function Home() {
   const { palette, shadow } = useTheme();
@@ -149,7 +149,6 @@ export default function Home() {
     })),
     ...recentPlaces,
   ];
-  const peekPlaces = primary || fontScale > wrapAbove || height < 740 ? 0 : 1;
   const renderPlaces = (start: number, end?: number) => {
     const visible = quickPlaces.slice(start, end);
     if (!visible.length || !service || service === 'shop') return null;
@@ -248,11 +247,25 @@ export default function Home() {
   const remaining = (peekSpace ?? 0) - stripContent;
   const linkGap = compact && remaining > 0 && remaining < MORE_LINK ? remaining : 0;
   // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
-  // The tall tiles and the pill need 201 dp of the closed sheet's 45% (map-sheet-geometry.ts); larger text adds to the tile name.
+  // Tile geometry follows the measured closed room. Tall needs 670 dp, medium needs 605 dp, and larger text adds 65 dp per scale step.
   const sheetRoom = (sceneHeight || height - sizes.tabbar - insets.bottom) - insets.top;
-  const shortHome = sheetRoom < 660 + 65 * Math.max(0, fontScale - 1);
+  const scaleRoom = 65 * Math.max(0, fontScale - 1);
+  const tileSize = active.length > 0 || fontScale > wrapAbove ? 'flat'
+    : sheetRoom >= 670 + scaleRoom ? 'tall' : sheetRoom >= 605 + scaleRoom ? 'medium' : 'flat';
+  const quickSaved = new Map(saved.filter(place => place.label === 'home' || place.label === 'work').map(place => [place.label, place]));
+  const quickChips = service && service !== 'shop' && !primary && fontScale <= wrapAbove ? <QuickChips items={[
+    { key: 'home', label: c.place_home, icon: quickSaved.has('home') ? 'home-outline' : 'add', saved: quickSaved.has('home'), accessibilityLabel: quickSaved.has('home') ? c.place_home : `${c.savePlace}: ${c.place_home}` },
+    { key: 'work', label: c.place_work, icon: quickSaved.has('work') ? 'briefcase-outline' : 'add', saved: quickSaved.has('work'), accessibilityLabel: quickSaved.has('work') ? c.place_work : `${c.savePlace}: ${c.place_work}` },
+    { key: 'other', label: '+', icon: 'add', saved: false, accessibilityLabel: `${c.savePlace}: ${c.place_other}` },
+  ]} onPress={item => {
+      const place = quickSaved.get(item.key as 'home' | 'work');
+    if (place && me && service) {
+      rememberHomeDestination(me.user.id, `saved:${place.id}`, { city: place.city, note: place.note, point: place.point ?? null });
+      book(service, { saved: String(place.id) });
+    } else router.push({ pathname: '/places', params: { add: item.key } });
+  }} /> : null;
   const services = choice && <View style={styles.services}>
-    <ServiceTiles compact={active.length > 0 || shortHome} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
+    <ServiceTiles size={tileSize} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
     <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
@@ -300,11 +313,11 @@ export default function Home() {
       onClose={() => setPlace(null)} onPeek={setPeek} />
     : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
-      header={!sheetOpen && <View style={{ paddingBottom: compact ? 0 : space[1] }}>
+      header={!sheetOpen && <View style={{ paddingBottom: 4 }}>
         {/* An enlarged service footer may leave less than one line. The grip opens the full list. */}
         {form !== 'none' && liveOrders}
         {!!error && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
-        {renderPlaces(0, peekPlaces)}
+        {quickChips}
       </View>}>
       {sheetOpen && liveOrders}
       <VerifyEmailNudge />

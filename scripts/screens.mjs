@@ -125,10 +125,14 @@ const register = (phone, name, extra = {}) => call('/auth/register', null, { pho
 
 const layla = await register('0599000001', 'ليلى حداد');
 const omar = await register('0599000004', 'عمر ناصر');
+const idleSaved = await register('0599000041', 'هالة منصور');
+await call('/me/places', idleSaved.token, { label: 'home', city: 'ramallah', note: 'البيت', point: { latitude: 31.9038, longitude: 35.2034 } });
+await call('/me/places', idleSaved.token, { label: 'work', city: 'ramallah', note: 'العمل', point: { latitude: 31.9072, longitude: 35.2008 } });
+const idleNew = await register('0599000042', 'طارق عابد');
 // One active ride per rider (this release): the ride on its way is Nour's, so Layla can still be finding a driver for hers.
 const nour = await register('0599000005', 'نور سعيد');
-const ahmad = await register('0599000002', 'أحمد يوسف', { role: 'driver', vehicle: 'car' });
-const sami = await register('0569000003', 'سامي خليل', { role: 'driver', vehicle: 'van' }); // stays pending
+const ahmad = await register('0599000002', 'أحمد يوسف', { role: 'driver', vehicle: 'car', plate: '7-3158-T' });
+const sami = await register('0569000003', 'سامي خليل', { role: 'driver', vehicle: 'van', plate: '8-2046-V' }); // stays pending
 const boss = await register('0599000009', 'إدارة ويند');
 await promote('0599000009');
 boss.token = (await call('/auth/login', null, { phone: '0599000009', password: 'Screenshot_Secret1' })).token;
@@ -183,7 +187,7 @@ await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
 await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
 
 // Two captains at a pickup: one without a location there (the wait has not started), one whose free wait is running.
-const [pickupCaptain, waitingCaptain, waitingRider, secondRider] = [await register('0599000091', 'سامر نصار', { role: 'driver', vehicle: 'car' }), await register('0599000092', 'رامي حداد', { role: 'driver', vehicle: 'car' }),
+const [pickupCaptain, waitingCaptain, waitingRider, secondRider] = [await register('0599000091', 'سامر نصار', { role: 'driver', vehicle: 'car', plate: '5-1720-S' }), await register('0599000092', 'رامي حداد', { role: 'driver', vehicle: 'car', plate: '4-9031-R' }),
   await register('0599000093', 'رنا خوري'), await register('0599000094', 'دانا عيسى')];
 const atPickup = [];
 for (const [captain, rider, there] of [[pickupCaptain, waitingRider, false], [waitingCaptain, secondRider, true]]) {
@@ -197,7 +201,7 @@ for (const [captain, rider, there] of [[pickupCaptain, waitingRider, false], [wa
 }
 
 // A separate driver carries one parcel with locked code attempts for the admin recovery flow.
-const recoveryDriver = await register('0599000006', 'يوسف عودة', { role: 'driver', vehicle: 'van' });
+const recoveryDriver = await register('0599000006', 'يوسف عودة', { role: 'driver', vehicle: 'van', plate: '3-6614-Y' });
 await call(`/admin/users/${recoveryDriver.user.id}/approve`, boss.token, {});
 const idleDriver = await register('0599000007', 'كريم علي', { role: 'driver', vehicle: 'car', plate: '6-4821-T' });
 await call(`/admin/users/${idleDriver.user.id}/approve`, boss.token, {});
@@ -224,7 +228,7 @@ for (const [pickupCity, dropoffCity, pickupNote, dropoffNote, onBoard] of [['ram
 // Shop delivery (SRS §7): a bakery in Tulkarm with a small catalogue. Layla has one order waiting on her answer to a
 // substitution; Omar's order is new in the shop's inbox; a third is packed and waiting for a captain.
 const baker = await register('0599000010', 'مخبز الريحان');
-const shopCaptain = await register('0599000035', 'سائق المحل', { role: 'driver', vehicle: 'car' });
+const shopCaptain = await register('0599000035', 'سائق المحل', { role: 'driver', vehicle: 'car', plate: '2-7401-S' });
 await call(`/admin/users/${shopCaptain.user.id}/approve`, boss.token, {});
 const heldCaptain = await register('0599000036', 'سائق النقد المعلّق', { role: 'driver', vehicle: 'car' });
 await call(`/admin/users/${heldCaptain.user.id}/approve`, boss.token, {});
@@ -404,6 +408,7 @@ await new Promise(resolve => web.listen(WEB_PORT, resolve));
 const screens = [
   { id: 'intro', group: 'Launch', name: 'Branded launch frame', route: '/', file: 'src/intro.tsx', role: 'customer', holdSession: true },
   { id: 'welcome', lands: '/welcome', group: 'Launch', name: 'Welcome', route: '/', file: 'src/app/welcome.tsx', role: null, fresh: true },
+  { id: 'welcome-night', lands: '/welcome', group: 'Launch', name: 'Welcome · Night theme', route: '/', file: 'src/app/welcome.tsx', role: null, fresh: true, theme: 'night' },
   { id: 'tour', group: 'Launch', name: 'App tour (from Help)', route: '/tour', file: 'src/welcome-carousel.tsx', role: 'customer' },
   { id: 'sign-in', group: 'Launch', name: 'Sign in', route: '/auth', file: 'src/app/auth.tsx', role: null },
   { id: 'sign-up', group: 'Launch', name: 'Create account (driver)', route: '/auth', file: 'src/app/auth.tsx', role: null, clicks: ['signUp', 'driver'] },
@@ -412,17 +417,26 @@ const screens = [
   { id: 'help', group: 'Launch', name: 'Help & support', route: '/help?topic=password', file: 'src/app/help.tsx', role: null },
 
   { id: 'home', needs: '[role=radiogroup]', group: 'Customer', name: 'Home', route: '/', file: 'src/app/(customer)/index.tsx', role: 'customer' },
+  { id: 'home-night', needs: '[role=radiogroup]', group: 'Customer', name: 'Home · Night theme', route: '/', file: 'src/app/(customer)/index.tsx', role: 'customer', theme: 'night' },
+  { id: 'home-idle', group: 'Customer', name: 'Home · idle with saved places', route: '/', file: 'src/app/(customer)/index.tsx', role: 'idleSaved' },
+  { id: 'home-idle-night', group: 'Customer', name: 'Home · idle with saved places · Night theme', route: '/', file: 'src/app/(customer)/index.tsx', role: 'idleSaved', theme: 'night' },
+  { id: 'home-idle-new', group: 'Customer', name: 'Home · idle with no saved places', route: '/', file: 'src/app/(customer)/index.tsx', role: 'idleNew' },
+  { id: 'home-idle-new-night', group: 'Customer', name: 'Home · idle with no saved places · Night theme', route: '/', file: 'src/app/(customer)/index.tsx', role: 'idleNew', theme: 'night' },
   { id: 'book-parcel', group: 'Customer', name: 'Book a parcel', route: '/book?service=parcel', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-ride', group: 'Customer', name: 'Book a ride', route: '/book?service=ride', file: 'src/app/book.tsx', role: 'customer' },
+  { id: 'book-ride-night', group: 'Customer', name: 'Book a ride · Night theme', route: '/book?service=ride', file: 'src/app/book.tsx', role: 'customer', theme: 'night' },
   { id: 'book-calculating', group: 'Customer', name: 'Book a ride · price being calculated (Request disabled, reason shown)', route: '/book?service=ride&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'calculating' },
   { id: 'book-pin', group: 'Customer', name: 'Book a parcel · confirm pickup pin', route: '/book?service=parcel&from=ramallah&to=nablus', file: 'src/app/book.tsx', role: 'customer', state: 'pin' },
   { id: 'book-freight', group: 'Customer', name: 'Book a load', route: '/book?service=freight', file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-again', group: 'Customer', name: 'Order again (form copied from a delivered order)', route: `/book?again=${completed.id}`, file: 'src/app/book.tsx', role: 'customer' },
   { id: 'book-send-another', group: 'Customer', name: 'Send another parcel (pickup copied, new recipient)', route: `/book?again=${proofRecovery.id}&keep=pickup`, file: 'src/app/book.tsx', role: 'customer' },
   { id: 'orders', group: 'Customer', name: 'My orders', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'customer' },
+  { id: 'orders-empty', group: 'Customer', name: 'My orders · empty', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'idleNew' },
+  { id: 'orders-empty-night', group: 'Customer', name: 'My orders · empty · Night theme', route: '/orders', file: 'src/app/(customer)/orders.tsx', role: 'idleNew', theme: 'night' },
   { id: 'order-searching', group: 'Customer', name: 'Order · finding a driver', route: `/order/${searching.id}`, file: 'src/app/order/[id].tsx', role: 'customer', motion: true },
   { id: 'order-scheduled', group: 'Customer', name: 'Parcel · scheduled, changing its time', route: `/order/${scheduled.id}`, file: 'src/app/order/[id].tsx', role: 'customer', expand: true, clicks: ['changeTime'] },
   { id: 'order-live', group: 'Customer', name: 'Order · on the way', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'rider', fix: true },
+  { id: 'order-live-night', group: 'Customer', name: 'Order · on the way · Night theme', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'rider', theme: 'night', fix: true },
   { id: 'order-parcel-live', group: 'Customer', name: 'Parcel · awaiting handover', route: `/order/${proofRecovery.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
   { id: 'track', group: 'Customer', name: 'Public tracking link (recipient, no sign-in)', route: shared.path, shown: '/track/{token}', file: 'src/app/track/[token].tsx', role: null }, // shown: the index must not churn on the random token
   { id: 'order-done', group: 'Customer', name: 'Order · delivered', route: `/order/${completed.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
@@ -439,6 +453,8 @@ const screens = [
   { id: 'profile-phone-change', group: 'Customer', name: 'Edit profile · change number form (new number and current password, synthetic capability)', route: '/profile', file: 'src/phone-card.tsx', role: 'customer', state: 'phone-change' },
   { id: 'place-suggest', group: 'Customer', name: 'Suggest a missing public place: its pin (Send waits for it), names, optional details, publication consent and earlier suggestions',
     route: `/place-suggest?city=tulkarm&name=${encodeURIComponent('صيدلية النور')}`, shown: '/place-suggest?city=tulkarm&name={typed}', file: 'src/place-suggestion.tsx', role: 'customer' },
+  { id: 'places-add', group: 'Customer', name: 'Add a saved place', route: '/places?add=home', file: 'src/app/places.tsx', role: 'customer' },
+  { id: 'places-add-night', group: 'Customer', name: 'Add a saved place · Night theme', route: '/places?add=home', file: 'src/app/places.tsx', role: 'customer', theme: 'night' },
 
   { id: 'shop-list', group: 'Customer', name: 'Shop delivery · shops in the pilot town', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
   { id: 'shop-store', group: 'Customer', name: 'Shop · catalogue (weighed items say estimate)', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
@@ -507,6 +523,9 @@ const screens = [
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
   { id: 'driver-idle', group: 'Driver', name: 'Jobs · no job assigned, presence card offline (go-online not pressed)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle' },
+  { id: 'driver-idle-night', group: 'Driver', name: 'Jobs · idle · Night theme', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle', theme: 'night' },
+  { id: 'driver-idle-open', group: 'Driver', name: 'Jobs · idle open sheet', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle', expand: true },
+  { id: 'driver-idle-open-night', group: 'Driver', name: 'Jobs · idle open sheet · Night theme', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle', theme: 'night', expand: true },
   { id: 'driver-run-sheet', group: 'Driver', name: 'Parcel run sheet (pickups and deliveries by city)', route: '/driver/trips', file: 'src/app/driver/trips.tsx', role: 'courier' },
   { id: 'driver-order', group: 'Driver', name: 'Active trip', route: `/order/${inTransit.id}`, file: 'src/app/order/[id].tsx', role: 'driver' },
   { id: 'driver-ride-pickup', group: 'Driver', name: 'Ride · at the pickup, the free wait not started', route: `/order/${atPickup[0].id}`, file: 'src/app/order/[id].tsx', role: 'atPickup', expand: true },
@@ -545,6 +564,9 @@ const screens = [
   { id: 'admin-subscriptions', group: 'Admin', name: 'Subscriptions', route: '/admin/subscriptions', file: 'src/app/admin/subscriptions.tsx', role: 'admin' },
   { id: 'admin-settings', group: 'Admin', name: 'Tariffs & settings', route: '/admin/settings', file: 'src/app/admin/settings.tsx', role: 'admin' },
   { id: 'roads', group: 'Customer', name: 'Roads · intercity corridor reliability board and checkpoints', route: '/roads', file: 'src/app/roads.tsx', role: 'customer' },
+  { id: 'roads-night', group: 'Customer', name: 'Roads · Night theme', route: '/roads', file: 'src/app/roads.tsx', role: 'customer', theme: 'night' },
+  { id: 'roads-empty', group: 'Customer', name: 'Roads · no checkpoints', route: '/roads', file: 'src/app/roads.tsx', role: 'idleNew' },
+  { id: 'roads-empty-night', group: 'Customer', name: 'Roads · no checkpoints · Night theme', route: '/roads', file: 'src/app/roads.tsx', role: 'idleNew', theme: 'night' },
   ...(audit ? [
     { id: 'not-found', route: '/missing-screen', role: 'customer' },
     { id: 'wallet', route: '/wallet', role: 'customer' },
@@ -554,7 +576,7 @@ const screens = [
     { id: 'book-pin-failed', route: '/book?service=parcel&from=ramallah&to=nablus', role: 'customer', state: 'pin', keep: 'searchLabel' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
-const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token, goLive: pendingBaker.token, rejected: rejectedBaker.token };
+const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, idleSaved: idleSaved.token, idleNew: idleNew.token, pending: sami.token, admin: boss.token, merchant: baker.token, goLive: pendingBaker.token, rejected: rejectedBaker.token };
 
 // ---------- 4. capture ----------
 const { chromium } = await import('playwright');
@@ -854,6 +876,8 @@ for (const { language, theme } of variants) {
     if (screen.id === 'merchant-new-order-urgent' || screen.id === 'merchant-new-order-urgent-night')
       db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 95_000, shopUrgent.id);
     if (screen.id !== 'shop-cart-far' && screen.id !== 'shop-cart-far-night') {
+      if (screen.id === 'roads-empty' || screen.id === 'roads-empty-night')
+        await page.route('**/api/roads*', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '[]' }));
       if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night')
         await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
       await page.goto(base + screen.route, { waitUntil: 'load' });
@@ -1039,6 +1063,8 @@ for (const { language, theme } of variants) {
       .map(d => d.scrollHeight - d.clientHeight)));
     if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min((page.viewportSize()?.height ?? viewport.height) + extra, 2600) }); await page.waitForTimeout(400); }
     await mapsReady(page, `${screen.id} ${language}`);
+    if (screen.id === 'order-live' || screen.id === 'order-live-night')
+      await page.getByText(/7-3158-T/).first().waitFor();
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
@@ -1151,7 +1177,8 @@ for (const { language, theme } of variants) {
         for (const el of document.querySelectorAll('div')) {
           const bg = getComputedStyle(el).backgroundColor;
           all.add(bg);
-          if (el.clientWidth >= 32 && el.clientHeight >= 32) surfaces.add(bg);
+          // Physical car number plates stay white with a black edge by day and by night per Wind 6 Monochrome (SYSTEM.md).
+          if (el.getAttribute('data-testid') !== 'number-plate' && el.clientWidth >= 32 && el.clientHeight >= 32) surfaces.add(bg);
         }
         return { all: [...all], surfaces: [...surfaces] };
       });
@@ -1466,7 +1493,7 @@ if (!only || only.some(id => id === 'book-calculating' || id === 'book-pin' || i
   if (offerRange) {
     const rider = await register('0599000013', 'رهف عمر');
     rangedJob = await smartOrder(rider, { service: 'ride', option: '1', pickupCity: 'ramallah', dropoffCity: 'bireh', pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: '' });
-    fresh = await register('0599000011', 'سائق اختبار', { role: 'driver', vehicle: 'car' });
+    fresh = await register('0599000011', 'سائق اختبار', { role: 'driver', vehicle: 'car', plate: '9-1182-F' });
     await call(`/admin/users/${fresh.user.id}/approve`, boss.token, {});
   }
   for (const { language, theme } of variants) {
@@ -1800,7 +1827,7 @@ if (!audit && (!only || only.some(id => id.startsWith('driver-')))) {
   const narrowDir = join(root, '.screens', 'narrow');
   mkdirSync(narrowDir, { recursive: true });
   // A fresh approved driver: the idle driver above logs out in an earlier step, which revokes its session.
-  const narrowDriver = await register('0599000012', 'سمير نصار', { role: 'driver', vehicle: 'car' });
+  const narrowDriver = await register('0599000012', 'سمير نصار', { role: 'driver', vehicle: 'car', plate: '1-5540-N' });
   await call(`/admin/users/${narrowDriver.user.id}/approve`, boss.token, {});
   for (const language of ['ar', 'en']) for (const [width, scale] of [[360, 1], [360, 1.3], [320, 2], [390, 1]]) {
     const context = await browser.newContext({ viewport: { width, height: 780 }, deviceScaleFactor: 2,

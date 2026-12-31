@@ -119,7 +119,7 @@ function account({ role = 'customer', mode = 'personal', language = 'en', wallet
     './use-once': { useOnce: () => work => work() },
     './entra-auth': { entraConfigured: false, prepareEntraRequest: async () => null, signInWithEntra: async () => null },
     './format-money': { formatMoney },
-    ...themeModules('./'), './wind-kit': { StopMark: 'StopMark' },
+    ...themeModules('./'), './wind-kit': { SignPanel: 'SignPanel', StopMark: 'StopMark' },
     './ui': {
       ...ui, iconSize: { xs: 14, sm: 16, md: 18, lg: 20, xl: 22 }, fill: (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? '')),
       confirm: (_text, yes) => yes(), haptic: { error() {}, success() {} },

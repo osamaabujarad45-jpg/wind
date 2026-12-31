@@ -13,7 +13,7 @@ import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type Enrich
 import { parsePostcode, spokenPostcode } from './postcode';
 import { LINK_INPUT_LIMIT, placeInputValue, needsLocalityReference, resolveLocalitySearch, sharedSearchInput, type SharedLocation, type SharedLocationError } from './shared-location';
 import type { CopyKey } from './copy';
-import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, RailContext, Txt, useCopy, type IconName } from './ui';
+import { Button, ErrorText, haptic, IconButton, iconSize, maxScale, Press, RailContext, Section, Txt, useCopy, type IconName } from './ui';
 import { lineArt } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
 import { face, layers, lineOf, radius, sizes, space } from './theme';
@@ -73,7 +73,7 @@ function Row({ icon, title, titleLine, accessibilityTitle, detail, detailLine, d
 /** Results on one plate, split by hairlines; nothing at all while it has no rows. */
 function Plate({ children }: { children: React.ReactNode }) {
   const styles = useStyles();
-  return Children.toArray(children).length ? <View style={styles.plate}><View style={styles.plateRows}>{children}</View></View> : null;
+  return Children.toArray(children).length ? <View style={styles.plateOuter}><View style={styles.plate}><View style={styles.plateRows}>{children}</View></View></View> : null;
 }
 
 export function TripSearch({ service, field, onField, pickupText, dropoffText, near, distanceFrom, places, locating, locationError, notice, onRetry, onPick, onMap, onLocate, onClose, onForget, onSuggest, intro }: {
@@ -313,15 +313,18 @@ export function TripSearch({ service, field, onField, pickupText, dropoffText, n
           </Plate>
           <Plate>{recentStops.map((p, i) => <Row key={`r${i}`} icon="time-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.point, c.km)} onPress={() => pick({ city: p.city, point: p.point ?? null, note: p.note })} />)}</Plate>
           {/* The towns stand like the board at a road junction: the name, and how far it is from the start. */}
-          <View style={[styles.plate, styles.towns, { flexDirection: row }]} accessibilityLabel={c.cities}>
-            {serviceCities.map(item => {
-              const distance = formatSearchDistance(distanceOrigin, item, c.km);
-              return <Press key={item.id} accessibilityLabel={[item[language], distance].filter(Boolean).join(', ')} onPress={() => pick({ city: item.id, point: null, note: '' })}
-                containerStyle={[styles.townCell, !!distance && styles.townWithDistance]} style={[styles.town, { flexDirection: row }]}>
-                <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1 }}>{item[language]}</Txt>
-                {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
-              </Press>;
-            })}
+          <Section title={c.cities} />
+          <View style={styles.townsOuter}>
+            <View style={[styles.towns, { flexDirection: row }]}>
+              {serviceCities.map(item => {
+                const distance = formatSearchDistance(distanceOrigin, item, c.km);
+                return <Press key={item.id} accessibilityLabel={[item[language], distance].filter(Boolean).join(', ')} onPress={() => pick({ city: item.id, point: null, note: '' })}
+                  containerStyle={[styles.townCell, !!distance && styles.townWithDistance]} style={[styles.town, { flexDirection: row }]}>
+                  <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1 }}>{item[language]}</Txt>
+                  {!!distance && <Txt variant="caption" style={styles.distance}>{distance}</Txt>}
+                </Press>;
+              })}
+            </View>
           </View>
         </>}
         <Plate>{saved.map(p => <Row key={p.key} icon="star-outline" title={p.note} detail={city(p.city)[language]} distance={formatSearchDistance(distanceOrigin, p.saved?.point, c.km)} onPress={() => pick({ city: p.city, point: p.saved?.point ?? null, note: p.note })} />)}
@@ -358,7 +361,8 @@ const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   input: { flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: space[3], fontSize: 17, lineHeight: 29, fontFamily: face.medium, color: palette.ink },
   inputOn: { fontFamily: face.semibold },
   list: { gap: space[3], paddingHorizontal: space[4], paddingBottom: space[6] },
-  plate: { borderRadius: radius.lg, backgroundColor: palette.card, overflow: 'hidden', ...shadow },
+  plateOuter: { borderRadius: radius.lg, backgroundColor: palette.card, ...shadow },
+  plate: { borderRadius: radius.lg, backgroundColor: palette.card, overflow: 'hidden' },
   plateRows: { marginBottom: -1 }, // the last hairline falls outside the plate
   choices: { flexWrap: 'wrap' },
   choiceCell: { flexGrow: 1, flexBasis: 'auto' },
@@ -368,9 +372,10 @@ const useStyles = themedStyles((palette, { shadow }) => StyleSheet.create({
   distance: { fontVariant: ['tabular-nums'], flexShrink: 0 },
   rowWrap: { alignItems: 'center', borderBottomWidth: 1, borderBottomColor: palette.hair },
   row: { alignItems: 'center', gap: space[3], minHeight: 60, paddingVertical: space[2], paddingHorizontal: space[3] },
-  towns: { flexWrap: 'wrap', paddingVertical: space[1] },
-  townCell: { flexGrow: 1, flexBasis: '50%', minWidth: 136 },
+  townsOuter: { borderRadius: radius.lg, backgroundColor: palette.hair, padding: 1, overflow: 'visible', ...shadow },
+  towns: { flexWrap: 'wrap', gap: 1, overflow: 'hidden', borderRadius: radius.lg },
+  townCell: { flexGrow: 1, flexBasis: '48%', minWidth: 136 },
   townWithDistance: { minWidth: 180 },
-  town: { minHeight: 48, alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
+  town: { minHeight: 48, alignItems: 'center', flexWrap: 'wrap', columnGap: space[2], paddingHorizontal: space[3], paddingVertical: space[1], backgroundColor: palette.card, borderRadius: 0 },
   wait: { paddingVertical: space[4], alignItems: 'center' },
 }));

@@ -147,7 +147,7 @@ export default function PinSheet({ title, hint, unavailable, start, onClose, onC
   const movePin = () => {
     dragged.current = true; request.current?.abort(); cameraTarget.current = null; setPositioning('gesture'); setLocating(false); setLocationError('');
   };
-  return <Modal visible animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
+  return <Modal visible transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
     <View style={styles.frame} accessibilityViewIsModal>
       {/* The map mounts at once and fills the entire screen; no bottom slide covers it. */}
       <View style={StyleSheet.absoluteFill}>

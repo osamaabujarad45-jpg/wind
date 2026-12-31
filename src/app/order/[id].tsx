@@ -962,7 +962,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <Plate><PlateRow pad>
         <CaptainCard title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} rating={order.driverRating}
-          vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved={isCustomer}
+          vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved={isCustomer}
           onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />
       </PlateRow></Plate>
     </Appear> : null}
@@ -1340,7 +1340,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!showParcelPickupCard && waitingClock}
           {codeSoon && <View>{codes}</View>}
           {isCustomer && order.driverName && <CaptainCard name={order.driverName} rating={order.driverRating}
-            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
+            vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
         </>)}
       </View>}
@@ -1773,11 +1773,11 @@ function PairBlock({ blocked, captain, busy, disabled, onChange }: { blocked: bo
 
 const starTarget = { flex: 1, minWidth: 48, height: 56, alignItems: 'center', justifyContent: 'center' } as const;
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
-  const { name, palette } = useTheme();
+  const { palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={starTarget}>
-    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? (name === 'night' ? palette.clay : palette.warn) : palette.field} />{/* amber-gold by day (7.1:1 on white) and yellow by night (10.8:1 on dark card); empty keeps a control edge */}
+    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? palette.warn : palette.field} />{/* amber rating stars keep the same attention tone in both themes */}
   </Pressable>;
 }
 

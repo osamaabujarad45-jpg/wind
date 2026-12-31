@@ -16,6 +16,7 @@ import { Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChip
 import { radius, sizes, space } from '../theme';
 import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
+import { EmptyScene } from '../art-scene';
 import { filterRoadsByCity, nearestRoad, roadCityIds, roadLook, selectVisibleCorridors, sortRoadsByUrgency } from '../roads-utils';
 import { pickupLocation } from '../pickup-location';
 
@@ -227,7 +228,7 @@ export default function Roads() {
           onPress={() => confirm(fill(c.roadRemoveConfirm, { name: isolate(road.name) }), () => send(`rm${road.id}`, `/admin/roads/${road.id}/remove`, {}, c.roadRemoved), c.roadRemove, c.no)} />}
       </Card>; }}
       ListHeaderComponent={header}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />}
+       ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <View style={{ gap: space[3] }}><EmptyScene art="pin" /><Empty hideArt icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} /></View>}
       ListFooterComponent={adminFooter}
       refreshControl={refreshControl}
       style={screenScrollStyle}

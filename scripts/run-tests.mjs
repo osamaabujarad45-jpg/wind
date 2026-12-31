@@ -174,6 +174,7 @@ const suites = [
   "map-sheet-closed-web.test.mjs",
   "remake-route-compact.test.mjs",
   "home-tracking-slice2.test.mjs",
+  "wave2-visual-craft.test.mjs",
   "booking-map-feedback.test.mjs",
   "driver-scope.test.mjs",
   "sqlite-review.test.mjs",

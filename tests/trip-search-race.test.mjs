@@ -124,6 +124,7 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       iconSize: { md: 20 },
       maxScale: 2,
       Press: 'Press', RailContext: { Provider: 'RailProvider' },
+      Section: 'Section',
       Txt: 'Txt',
       useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink }),
     },

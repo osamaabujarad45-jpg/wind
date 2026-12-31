@@ -10,9 +10,9 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 
 ### P-Home · Home — `src/app/(customer)/index.tsx`
 - **Job:** say where you are going. **Hero:** the question. **Primary:** none; the search pill is the way in.
-- **Layout:** map (browse: me dot, nearby cars) · top start `ProfileChip` (name, dot when another profile needs you) · top end `MapChip` Roads · end corner locate (done) · sheet peek: `ServiceTiles` (Ride · Send · Shop, enabled lines only), `SearchPill` (words follow the service), at most two shortcut rows (saved places first, then recent) · tab bar Home · Orders · Account.
+- **Layout:** map (browse: me dot, nearby cars) · top start `ProfileChip` (name, dot when another profile needs you) · top end `MapChip` Roads · end corner locate (done) · closed sheet header: `QuickChips` (Home, Work and icon-only add) directly above `ServiceTiles` when Ride or Send has no live order · `SearchPill` (words follow the service) · open sheet: saved and recent places · tab bar Home · Orders · Account.
 - **States:** first paint from cache with skeleton rows · location off → `Banner` neutral "Location is off · Turn on" at the top of the sheet, search and pin still work · offline → `Banner` neutral "No connection" · map failed → sunken ground with Retry in the free area, sheet unchanged · active orders → P-HomeActive · Shop selected → the pill reads "Deliver to <last address>" and opens P-ShopList.
-- **Inventory:** greeting card ("Good morning, Laila") → removed, the `ProfileChip` names the person · Help icon in the top row → Account › Help, and the live order's Help chip · "Use my current location" pill → locate button (done) · segmented Ride/Send/Shop → `ServiceTabs` · "Other current orders (5)" → P-HomeActive's "N more" link · "Later" → Review (When) · Roads chip → kept.
+- **Inventory:** greeting card ("Good morning, Laila") → removed, the `ProfileChip` names the person · Help icon in the top row → Account › Help, and the live order's Help chip · "Use my current location" pill → locate button (done) · segmented Ride/Send/Shop → `ServiceTiles` · "Other current orders (5)" → P-HomeActive's "N more" link · "Later" → Review (When) · Roads chip → kept.
 
 ### P-HomeActive · Home with live orders
 - Same as P-Home, plus up to two `LiveStrip`s at the top of the peek, most urgent first (attention before live before waiting), then "N more current orders" (text link to Orders), then the tabs and pill. The map shows the live car of the first strip if it is a ride.
@@ -127,10 +127,10 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **Inventory:** role, vehicle and plate at sign-up → Become a captain (C-Apply) · email → optional, asked after the first order (FLOWS S1/§0.6).
 
 ### P-Orders · Orders — `src/app/(customer)/orders.tsx`
-- Title, `Choices` Current · Past (with count), service `FilterChips`, `OrderRow`s (line glyph, route, one caption with time or what's needed, money over the state word). Past grouped by day.
+- Title, `Choices` Current · Past (with count), service `FilterChips`, `OrderRow`s (line glyph, route, one caption with time or what's needed, money over the state word). The first Current row is the one hero row with the tier-2 edge. Other Current rows use tier 1, while Past rows stay on the ground. A truly empty Current or Past view uses `EmptyScene` with the parcel. A filtered empty keeps the search glyph. Past grouped by day.
 
 ### P-Account · Account — `parts.tsx AccountScreen`
-- Profile header row (avatar with dot, name, phone LTR, "Personal", Switch button) → P-Switcher. Rows on the ground: Wind Plus, Wallet (balance when credits exist), Invite friends; Settings: Saved places, Language (the one in use, no chevron; the tap switches in place), Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
+- Profile header is the tier-2 identity plate (name, phone LTR, Personal and Switch button) → P-Switcher. Wind Plus, Wallet (balance when credits exist) and Invite friends sit in their own tier-1 group. Settings: Saved places, Language (the one in use, no chevron; the tap switches in place), Appearance, Notifications (blocked → "Off · Turn on" in amber), Email (Verify), Password; Help: Help and support, Privacy; Sign out. Delete account under Privacy.
 - **Inventory:** the Wind Plus card, invite card with code, appearance segmented card, notification explanation paragraph → rows that open their own screens · "My shop" row → the switcher · "Handover by your code" → Help (it is a how-to) · Roads → Home map chip.
 
 ### P-Wallet · Wallet — `src/app/wallet.tsx`
@@ -143,7 +143,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - Modal sheet: one row per profile with live state (Personal · 1 order on the way ✓; Captain · Offline; Shop · Open · 3 new orders with count). Add a profile rows only for profiles you don't have. Caption: "Switching keeps your drafts. You can't switch during a job." (FLOWS §2.3 rules).
 
 ### P-Roads · Roads — `src/app/roads.tsx`
-- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints. Four checkpoint states are Open, Light traffic, Heavy traffic and Closed, with a muted Unconfirmed state for stale or uncertain reports. Active people get a shared direction chip, one-tap reports, and Still / Changed confirmation buttons. A silent on-device nearby fix may show a `Plate` with the nearest pinned checkpoint within 2 km. The corridor board treats stale or uncertain Open checkpoints as unknown so it agrees with the cards. Operator placement controls stay available to admins.
+- Intercity corridors summary (`GET /api/corridors/reliability`, synced to the active city chip, disrupted corridors first with delay minutes) above crowd-reported checkpoints. With no checkpoints, a decorative `EmptyScene` with the pin stays above the admin body text. Four checkpoint states are Open, Light traffic, Heavy traffic and Closed, with a muted Unconfirmed state for stale or uncertain reports. Active people get a shared direction chip, one-tap reports, and Still / Changed confirmation buttons. A silent on-device nearby fix may show a `Plate` with the nearest pinned checkpoint within 2 km. The corridor board treats stale or uncertain Open checkpoints as unknown so it agrees with the cards. Operator placement controls stay available to admins.
 
 ### P-Help · Help — `src/app/help.tsx`, `support.tsx`
 - Context first: the current order row, then Emergency (danger, SOS), then the topics for that order, then "Anything else" topics. Footer "Message support" with the hours caption.
@@ -153,7 +153,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 ## Captain
 
 ### C-Offline · Jobs: offline — `src/app/driver/index.tsx`
-- **Primary:** Go online (`controlLg`). Top: `ProfileChip` with the wait dot and "Offline", Roads chip. End corner: locate. Sheet: "You're offline" `h1`, Heading to row, Today row (₪ · trips).
+- **Primary:** Go online (`controlLg`). Top: `ProfileChip` with the wait dot and "Offline", Roads chip. End corner: locate. Open sheet body: a decorative `EmptyScene` with the car, then "You're offline" `h1`, Heading to row and Today row (₪ · trips). The scene never appears in the peek.
 - **States:** location permission missing or GPS off → the primary becomes "Turn on location" (way through), and after it is granted, Go online · background location (optional) → asked once, after the first Go online, as a sheet with Allow / Not now · application under review → P-Home in Personal with the status (not this screen) · paused (cash cap, papers) → primary "Pay Wind ₪ 37.40" or "Renew licence", with the reason as one line · own ride due → "You have a ride booked for 14:30. You can go online after it ends." (FLOWS §2.3).
 - **Inventory:** the presence card (Offline title, explanation, Go online) → the sheet's title + primary · "Location details for support" card → Account › Help › Location diagnostics · "Your current order" outline → the Jobs tab opens the job when one is in hand · amber GPS card → the primary's label · Background location card → asked after Go online · exact-cash sentence → C-Online only, once.
 
@@ -190,7 +190,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - "Now · in this order": the run sheet as numbered rows (current step filled), then today's history rows with pay.
 
 ### C-Earnings · Earnings — `src/app/driver/earnings.tsx`
-- A SignPanel contains Today, 7 days and All time tabs, the take-home figure and one caption with the trip count and Wind's cut.
+- A tier-2 SignPanel contains Today, 7 days and All time tabs, the take-home figure and one caption with the trip count and Wind's cut. Settlement plates use tier 1 and the settlement amount is `h2`.
 - Cash settlement has the hand-in amount and pending handovers. The cash-limit warning moves into this card near the limit. Details opens period earnings, cash lines, the low-limit meter and the tips note in that order. Pending handover radio rows and the docked confirm/dispute footer remain available.
 
 ### C-Apply · Become a captain (S6) — `src/app/captain-apply.tsx`
@@ -214,7 +214,7 @@ Shared rules for every map screen: map full bleed (`SceneMap fill` / `RouteMap f
 - **States:** a filter miss in a populated catalogue shows "No matching items" / "لا أصناف مطابقة", announced only while the list is focused; a truly empty catalogue keeps "No items yet" / "لا أصناف بعد" and the Add item action. Search and stock controls remain available below four items while a search or stock filter is active.
 
 ### S-Settings · Shop — `src/app/merchant/shop.tsx`
-- The shop name appears once with its status in the header. One plate holds closed disclosures for Opening hours, Days off, Minutes to prepare and Shop photo, each showing its saved value.
+- A tier-2 SignPanel states the shop status once as the `h1` hero. The header keeps only the isolated shop name. One plate holds closed disclosures for Opening hours, Days off, Minutes to prepare and Shop photo, each showing its saved value.
 - Opening hours opens a two-column preset choice, Opens and Closes fields, a next-day warning when needed and Save hours. Days off keeps the next 14 checkboxes. Minutes to prepare keeps its stepper and save action. Shop photo keeps add, change and remove.
 - A second plate shows Balance owed and Statement when entries exist. The pinned footer contains only Pause new orders, with its hint shown in the non-pinned layout.
 

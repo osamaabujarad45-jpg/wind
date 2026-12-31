@@ -1,5 +1,5 @@
-// Draws the first-run picture: terraced hills, a stone town with its roof tanks, and the road to it, with a shared taxi on the way.
-//   node scripts/art/hills.mjs      writes flat/welcome-hills.svg and assets/welcome-hills.jpg; needs what scripts/art/flat.mjs needs
+// Draws the first-run picture and the quiet empty-state hills strip.
+//   node scripts/art/hills.mjs      writes flat/welcome-hills.svg, assets/welcome-hills.jpg and the Day/Night EmptyScene strips.
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +120,35 @@ function PIN(inset) {
   return `M${-r} ${cy}A${r} ${r} 0 0 1 ${r} ${cy}C${r} ${cy + r * .95} ${r * .3} ${tip - r * .4} 0 ${tip}C${-r * .3} ${tip - r * .4} ${-r} ${cy + r * .95} ${-r} ${cy}Z`;
 }
 
+/** A still, neutral 1024 px strip for EmptyScene. It deliberately has no vehicle or taxi yellow. */
+export function emptyHills(night = false) {
+  const sky = night ? '#141820' : '#EEF0F4';
+  const haze = night ? '#181C24' : '#F5F6F8';
+  const [far, mid, front] = night ? ['#202530', '#2A303E', '#353D4D'] : ['#DCE0E8', '#C9D0DC', '#B4BCCB'];
+  const stone = night ? '#414957' : '#8B93A3';
+  const stoneDark = night ? '#303744' : '#737C8D';
+  const terrace = night ? '#596273' : '#9FA7B5';
+  const road = night ? '#4A5364' : '#8B93A3';
+  const ridge = points => `${path(spline(points))}V256H${points[0][0]}Z`;
+  const linePath = points => path(spline(points));
+  const house = (x, y, w, h) => `<path d="M${x} ${y}V${y - h}h${w}v${h}Z" fill="${stone}"/><path d="M${x - 2} ${y - h}h${w + 4}v4H${x - 2}Z" fill="${stoneDark}"/><path d="M${x + w * .28} ${y - h + 20}q${w * .12} -${w * .18} ${w * .24} 0v10h-${w * .24}Z M${x + w * .68} ${y - h + 20}q${w * .12} -${w * .18} ${w * .24} 0v10h-${w * .24}Z" fill="${night ? '#171B23' : '#687181'}"/>`;
+  const village = (left, y) => [
+    house(left, y, 30, 25), house(left + 35, y + 2, 38, 34), house(left + 79, y + 1, 28, 24),
+    `<path d="M${left + 6} ${y - 25}h24v-4h-24ZM${left + 40} ${y - 32}h33v-4h-33Z" fill="${stoneDark}"/>`,
+  ].join('');
+  const cypress = (x, y, h = 40) => `<path d="M${x} ${y}c-12 -${h * .28} -10 -${h * .72} 0 -${h}c10 ${h * .28} 12 ${h * .72} 0 ${h}Z" fill="${stoneDark}"/>`;
+  const terraces = (points, offsets) => offsets.map(offset => `<path d="${linePath(points.map(([x, y]) => [x, y + offset]))}" fill="none" stroke="${terrace}" stroke-width="2" stroke-linecap="round"/>`).join('');
+  const roadPoints = [[80, 256, 22], [150, 238, 18], [220, 210, 14], [270, 177, 10], [300, 145, 7], [330, 116, 4]];
+  const roadLine = linePath(roadPoints);
+  const roadDashes = [0.18, 0.32, 0.46, 0.60, 0.74].map(t => {
+    const i = Math.min(roadPoints.length - 2, Math.floor(t * (roadPoints.length - 1)));
+    const [x, y] = roadPoints[i], [nx, ny] = roadPoints[i + 1];
+    return `<path d="M${x} ${y}L${x + (nx - x) * .18} ${y + (ny - y) * .18}" stroke="${night ? '#818B9E' : '#D8DCE4'}" stroke-width="2" stroke-linecap="round"/>`;
+  }).join('');
+  const minaret = `<path d="M862 109V52h9v57Z M858 57h17v4h-17Z M861 52q5 -12 10 0Z M866 38v-8" fill="${stoneDark}" stroke="${stoneDark}" stroke-width="2"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="256" viewBox="0 0 1024 256"><rect width="1024" height="256" fill="${sky}"/><path d="M0 66Q240 52 480 65T1024 62V82H0Z" fill="${haze}"/><path d="${ridge([[0, 112], [180, 84], [340, 102], [520, 78], [700, 96], [850, 76], [1024, 90]])}" fill="${far}"/><path d="${ridge([[0, 151], [160, 127], [330, 143], [510, 112], [690, 134], [850, 108], [1024, 128]])}" fill="${mid}"/>${terraces([[0, 151], [160, 127], [330, 143], [510, 112], [690, 134], [850, 108], [1024, 128]], [16, 30, 44])}<path d="${ridge([[0, 205], [170, 176], [335, 190], [500, 166], [680, 185], [850, 157], [1024, 177]])}" fill="${front}"/>${terraces([[0, 205], [170, 176], [335, 190], [500, 166], [680, 185], [850, 157], [1024, 177]], [15, 30, 45])}<g>${village(92, 157)}${village(150, 161)}${village(760, 151)}${village(820, 148)}${minaret}${cypress(75, 158, 42)}${cypress(235, 160, 34)}${cypress(914, 151, 46)}</g><path d="${roadLine}" fill="none" stroke="${road}" stroke-width="12" stroke-linecap="round" opacity=".55"/><path d="${roadLine}" fill="none" stroke="${road}" stroke-width="3" stroke-linecap="round"/>${roadDashes}</svg>`;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const at = file => fileURLToPath(new URL(file, import.meta.url)), svg = hills(), png = at('./flat/hills.tmp.png');
   writeFileSync(at('./flat/welcome-hills.svg'), svg);
@@ -127,5 +156,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try { execFileSync('python3', ['-c', `import sys
 from PIL import Image
 Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2], 'JPEG', quality=80, optimize=True, progressive=True)`, png, at('../../assets/welcome-hills.jpg')]); } finally { rmSync(png); }
-  console.log('assets/welcome-hills.jpg');
+  for (const [name, night] of [['hills-day', false], ['hills-night', true]]) {
+    const strip = at(`../../assets/art/${name}.webp`), tmp = at(`./flat/${name}.tmp.png`);
+    writeFileSync(tmp, draw(emptyHills(night), 1024));
+    try { execFileSync('python3', ['-c', `import sys
+from PIL import Image
+Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2], 'WEBP', quality=82, method=6)`, tmp, strip]); } finally { rmSync(tmp); }
+  }
+  console.log('assets/welcome-hills.jpg, assets/art/hills-day.webp, assets/art/hills-night.webp');
 }

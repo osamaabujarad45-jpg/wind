@@ -8,12 +8,12 @@ import { isolate, type Merchant } from '../../model';
 import { PhotoField } from '../../photo-field';
 import { useSession } from '../../session';
 import { ShopCover } from '../../shop-pictures';
-import { Card, ErrorText, Header, ListRow, Loading, Row, Screen, Txt, useCopy } from '../../ui';
+import { ErrorText, Header, ListRow, Loading, Row, Screen, Txt, useCopy } from '../../ui';
 import { CaptainDisclosure } from '../../captain-disclosure';
 import { Plate, PlateRow } from '../../order-plates';
 import { space } from '../../theme';
 import { useTheme } from '../../theme-context';
-import { SkeletonCard, SkeletonList } from '../../wind-kit';
+import { SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 export default function ShopSettings() {
   const { me } = useSession();
@@ -39,13 +39,14 @@ export default function ShopSettings() {
   const isLive = !merchant.rejectedAt && merchant.status === 'active' && (merchant.publishedAt != null || missing.length === 0);
   return <Screen onRefresh={() => Promise.all([reload(), statement.reload()])}
     footer={canPause ? <MerchantControls merchant={merchant} reload={reload} pinned /> : undefined}>
-    <Header title={isolate(merchant.name)} subtitle={merchantStatus(merchant, c)} />
+    <Header title={isolate(merchant.name)} />
     {!!error && <ErrorText>{err(error)}</ErrorText>}
-      <Card>
-       {merchant.rejectedAt ? <><Txt variant="title">{c.merchantRejected}</Txt><Txt>{merchant.rejectReason ?? ''}</Txt><ListRow icon="refresh-outline" label={c.merchantResubmit} onPress={() => router.push('/merchant')} /></>
+      <SignPanel style={{ marginBottom: space[4] }}>
+       <Txt variant="h1" header>{merchantStatus(merchant, c)}</Txt>
+       {merchant.rejectedAt ? <><Txt>{merchant.rejectReason ?? ''}</Txt><ListRow icon="refresh-outline" label={c.merchantResubmit} onPress={() => router.push('/merchant')} /></>
          : isLive ? <Row gap={space[2]}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: palette.olive }} /><Txt variant="title">{c.merchantLiveNow}</Txt></Row>
            : <><Txt variant="title" style={{ marginBottom: space[2] }}>{c.merchantGoLive}</Txt>{missing.map(item => <ListRow key={item.path} icon={item.icon} label={item.label} onPress={() => router.push(item.path as never)} />)}</>}
-     </Card>
+      </SignPanel>
     {merchant.status !== 'pending' && <MerchantInsights />}
     <Plate>
       <MerchantHours merchant={merchant} reload={reload} open={open.hours} onToggle={() => toggle('hours')} />

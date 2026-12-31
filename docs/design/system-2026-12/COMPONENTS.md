@@ -1,6 +1,6 @@
 # Components
 
-Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14; `ServiceTiles` (23 Dec, replacing `ServiceTabs`), `SearchPill`, `ProfileChip` and `MapChip` on Home and `OptionRow` on Book since 6 Dec; the rest wait for their slices). Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
+Boards: **Foundations**, **Components** (page "System"). New components live in `src/wind-kit.tsx` (added 3 Dec, type-checked; `LiveStrip` (Home) and `CodeCells` (order codes) are in use since 1.1.14; `ServiceTiles` (23 Dec, replacing `ServiceTabs`), `SearchPill`, `ProfileChip`, `MapChip` and `QuickChips` on Home, and `OptionRow` on Book. `CaptainBadge` lives with `CaptainCard`, and `EmptyScene` with `Art`.) Existing primitives stay in `src/ui.tsx` and `src/parts.tsx`.
 
 ## 1. Token additions (`src/theme.ts`)
 
@@ -40,8 +40,11 @@ export const layers = { map: 0, mapOverlay: 1, pin: 2, controls: 3, topBar: 4, s
 | `MapControls` | `wind-kit.tsx` | new | all map screens |
 | `MapChip` | `wind-kit.tsx` | **used** on Home (Roads; the name when profiles are off) | P-Home (Roads), C-* (Report), step titles |
 | `ProfileChip` | `wind-kit.tsx` | **used** on Home | P-Home, C-Offline, C-Online |
-| `ServiceTiles` | `wind-kit.tsx` | **used** — replaced `ServiceTabs` on Home (23 Dec) | P-Home, P-HomeActive |
-| `Art`, `ArtScene` | `art.tsx`, `art-scene.tsx` | **used** — service models and flat illustrations | Home, Book, Shop, Welcome, empty states, done moment, profile switch |
+| `ServiceTiles` | `wind-kit.tsx` | **used** — `tall`, `medium` and `flat` geometries replace `compact`; flat geometric hero objects | P-Home, P-HomeActive |
+| `QuickChips` | `wind-kit.tsx` | **used** — 48 dp Home and Work slots plus icon-only add | P-Home |
+| `Art`, `ArtScene` | `art.tsx`, `art-scene.tsx` | **used** — one flat geometric family, with 480 px hero objects and Day/Night hills | Home, Book, Shop, Welcome, empty states, done moment, profile switch |
+| `EmptyScene` | `art-scene.tsx` | **used** — still 128 dp decorative hills with a 72 dp object | empty Orders, Roads and driver idle |
+| `CaptainBadge` | `order-plates.tsx` | **used** — 48 dp muted person badge and approval corner mark | CaptainCard |
 | `ShopCover`, `ItemPicture`, `KindRail`, `KindGrid` | `shop-pictures.tsx` | **used** — replaced `ShopFront` | P-ShopList, P-Store, S-Items |
 | `PhotoField` | `photo-field.tsx` | **used** | S-Items, S-Settings |
 | `StarterShelf`, `StarterRail` | `merchant-starters.tsx` | **used** | S-Items |
@@ -83,9 +86,15 @@ Keep `soft` as the outline it is today (the 17 Nov review), so existing screens 
 
 **MapControls** sit 16 from the end edge and 16 above the sheet’s resting peek. On the right, leave room for the 44-point map credits button plus an 8-point gap. Use 48-point buttons (44-point compact web credits) joined in `ControlStrip`. In landscape add the side sheet’s width. Children are `IconButton`s (locate, zoom in, zoom out, Recenter, Safety).
 
-**ServiceTiles** — show enabled lines only (ONE-13). Each tile is a radio in a named group. Off: white surface with a 1 px `line` border. Selected: `actionSoft` fill with a 2 px `forest` ink border, ink label, and 1 px padding compensation so nothing shifts. At rest a 76 dp object stands above its name. On selection it lifts 5 dp and enters once in 460 ms. The taxi follows reading direction, the parcel drops and the bag swings. Reduced motion shows the selected state immediately. On short screens, during active orders or above `wrapAbove`, show the 34 dp flat object beside the name. Let the tiles wrap when needed.
+**ServiceTiles** — show enabled lines only (ONE-13). Each tile is a radio in a named group. Off: white surface with a 1 px `line` border. Selected: `actionSoft` fill with a 2 px `forest` ink border, ink label, and 1 px padding compensation so nothing shifts. `tall` is 96 dp with a 76 dp hero object, `medium` is 68 dp with 8 dp top and a 44 dp object stacked above the label, and `flat` is a 48 dp row with a 36 dp object and no selection scaling. The medium object sits 12 dp higher. The taxi follows reading direction, the parcel drops and the bag swings. Reduced motion shows the selected state immediately. Live orders, short rooms and text above `wrapAbove` use flat.
 
-**Art** (`src/art.tsx`) — the large service choices on Home and Welcome and the matching completed orders use Wind 4 models with Wind 6 Monochrome materials. A yellow shared taxi, a parcel with graphite tape and a plum bag give each service a distinct silhouette. Only vehicles turn in Arabic. These are three bundled 256 px WebP images. Rebuild them in the sandbox with Playwright Chromium and `THREE_DIR=/absolute/path/to/three-0.180.0 bash scripts/art/services.sh`. The script reads the original models from the pinned Wind 4 revision. Keep the flat SVG-derived set from `scripts/art/flat.mjs` for compact choices, lists, shop fallbacks and 480 px tour art. A picture is decorative and hidden from screen readers. Its visible label carries the meaning. Keep settings, warnings and amounts clear of artwork. `ArtScene` enters once and settles. Reduced motion shows a still picture.
+**Art** (`src/art.tsx`) — all service and empty-state objects come from the flat geometric WebP family. Use `hero` for objects above 52 dp and for matching completed orders where a hero exists. Only vehicles turn in Arabic. `EmptyScene` is a 128 dp still, decorative scene with a Day/Night hills strip and a 72 dp object. Pictures are hidden from screen readers and visible labels carry the meaning. `ArtScene` enters once and settles. Reduced motion shows a still picture.
+
+**QuickChips** — one 48 dp row with 8 dp gaps, `card` fill, `field` edge and radius 12. Home and Work show their 20 dp icons and labels, book a saved place immediately, or announce Save to my places and open `/places?add=home|work`. The trailing add control is 48×48 and icon-only and opens `/places?add=other`.
+
+**CaptainBadge** — a 48 dp muted square with radius 12, a 1 px line edge and a 26 dp person glyph. An approved captain gets an 18 dp card disc with the shield in the corner. `CaptainCard` orders name and rating first, then the complete LTR plate and vehicle. A missing non-bicycle plate says `Plate number: —` in attention ink.
+
+**EmptyScene** — a full-width, 128 dp, radius-20 decorative scene. Day and Night hills are quiet grey ridges with a stone town and road, no van and no yellow. The 72 dp hero object stands on the strip and never animates.
 
 **SearchPill** — 52 tall, sunken fill, search icon, the question in `title` with 10 vertical padding so Arabic marks above and below are not clipped. `clamp` caps a long Shop address (Home: 2 lines). When the visible question isolates user text, `accessibilityLabel` gives the spoken form without bidi marks. Its words follow the service: "Where to?", "Where are you sending it?", "Deliver to …".
 

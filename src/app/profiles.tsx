@@ -139,7 +139,7 @@ export default function Profiles() {
       <ProfileRow icon="car-sport" label={c.profileCaptain} current={mode === 'captain'} value={rowState('captain', captainState)} disabled={busy}
         expanded={profile.captain.available ? undefined : statusOpen}
         onPress={() => { if (profile.captain?.available) void select('captain'); else setStatusOpen(open => !open); }} />
-      {statusOpen && !profile.captain.available && <ListGroup bare><ListRow
+      {statusOpen && !profile.captain.available && <ListGroup><ListRow
         label={SUPPORT_URL?.startsWith('https://wa.me/') ? c.whatsappSupport : c.support}
         icon={SUPPORT_URL?.startsWith('https://wa.me/') ? 'logo-whatsapp' : 'chatbubble-ellipses-outline'} disabled={busy}
         onPress={() => { if (SUPPORT_URL) openLink(SUPPORT_URL); else router.push('/support'); }} /></ListGroup>}
@@ -156,7 +156,7 @@ export default function Profiles() {
       <View style={{ marginBottom: space[3] }}>
         {rows.map(row => <Fragment key={row.mode}>{row.node}</Fragment>)}
       </View>
-      {!noticeRef && profile.updates?.ref && <ListGroup bare><ListRow icon="notifications-outline"
+      {!noticeRef && profile.updates?.ref && <ListGroup><ListRow icon="notifications-outline"
         label={fill(c.profileUpdatesWaiting, { n: profile.updates.count })} disabled={busy}
         onPress={() => router.replace({ pathname: '/profiles', params: { notice: profile.updates!.ref! } })} /></ListGroup>}
       {confirm && !workInHand && primary !== 'confirm' && <View style={{ gap: 8, marginBottom: 16 }}>
@@ -164,13 +164,13 @@ export default function Profiles() {
         {submitSwitch}
         <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} />
       </View>}
-      {profile.mode === 'personal' && (!profile.captain || (!profile.shop && me?.capabilities?.enabledServices.includes('shop'))) && <ListGroup bare>
+      {profile.mode === 'personal' && (!profile.captain || (!profile.shop && me?.capabilities?.enabledServices.includes('shop'))) && <ListGroup>
         {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain} disabled={busy}
           onPress={() => router.push('/captain-apply')} />}
         {!profile.shop && me?.capabilities?.enabledServices.includes('shop') &&
           <ListRow icon="add-circle-outline" label={c.merchantApplyTitle} disabled={busy} onPress={() => router.push('/merchant')} />}
       </ListGroup>}
-      <ListGroup bare>
+      <ListGroup>
         <ListRow icon="log-out-outline" label={c.profileEndSessions} multiline expanded={signingOut} disabled={busy}
           onPress={() => {
             if (!signingOut) { setPageError(''); setNotice(''); setSigningOut(true); }

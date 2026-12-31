@@ -12,6 +12,7 @@ import { useTheme } from '../../theme-context';
 import { storage } from '../../storage';
 import { Button, Choices, EmptyArt, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
+import { EmptyScene } from '../../art-scene';
 
 const SEARCH_FROM = 8;
 const orderLine = (service: Service): PersonalService => service === 'parcel' || service === 'freight' ? 'send' : service;
@@ -104,9 +105,9 @@ export default function Orders() {
     </Row>}
     <ErrorText>{error && !failed ? err(error) : undefined}</ErrorText>
     <View accessibilityLiveRegion="polite" aria-live="polite">
-      {empty && !partialHistory && <View style={{ gap: space[4], alignItems: rtl ? 'flex-end' : 'flex-start', paddingVertical: space[8] }}>
-        <EmptyArt icon={filtered ? 'search-outline' : 'receipt-outline'} />
-        <Txt variant="h2" header>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
+      {empty && !partialHistory && <View style={{ gap: space[4], alignItems: filtered ? (rtl ? 'flex-end' : 'flex-start') : 'center', paddingVertical: space[8] }}>
+         {filtered ? <EmptyArt icon="search-outline" /> : <EmptyScene art="parcel" />}
+        <Txt variant="h2" header center={!filtered}>{filtered ? c.noOrdersFilter : period === 'current' ? c.personalNoCurrent : c.personalNoPast}</Txt>
       </View>}
     </View>
   </View>;
@@ -115,8 +116,8 @@ export default function Orders() {
       data={error && visible?.length === 0 ? [] : visible ?? []}
       extraData={rtl}
       keyExtractor={order => String(order.id)}
-      renderItem={({ item: order }) => <View style={period === 'current' ? { marginBottom: space[3] } : { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
-        <OrderRow order={order} grounded />
+       renderItem={({ item: order, index }) => <View style={period === 'current' ? { marginBottom: space[3] } : { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+         <OrderRow order={order} grounded hero={period === 'current' && index === 0} />
       </View>}
       ListHeaderComponent={header}
       ListEmptyComponent={!visible || (error && visible.length === 0)
