@@ -91,9 +91,13 @@ const modules = {
   '../../payment-rails': rails,
   '../../payment-method-selector': { PaymentMethodSelector: 'PaymentMethodSelector' },
   '../../shop-cart': { useCart: () => cart, storedCart: async required => { if (cartReadFails && required) throw new Error('basket unavailable'); return cart; }, clearCart: async () => { cartCleared = true; },
-    refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return true; },
+    refreshCart: async merchant => { cart = { ...cart, deliveryFeeAgorot: merchant.deliveryFeeAgorot, open: merchant.open }; return { changed: true, dropped: [], repriced: [], feesChanged: false }; },
     cartGoods: () => 2000, cartLineKey: (itemId, selectionKey = '') => `${itemId}::${selectionKey}`, setPolicy() {}, setQuantity() {}, setLineQuantity() {} },
   '../../captain-disclosure': { CaptainDisclosure: 'CaptainDisclosure' },
+  '../../wind-kit': { Banner: 'Banner', Note: 'Note' },
+  '../../shop-pictures': { MediaPhoto: 'MediaPhoto' },
+  '../../shop-eta': { shopEta: () => ({ low: 20, high: 30 }) },
+  '@expo/vector-icons/Ionicons': 'Ionicons',
   '../../shop-ui': { QtyControl: 'QtyControl' },
   '../../ui': ui,
   ...themeModules('../../'),
@@ -122,6 +126,11 @@ const enterDelivery = () => {
   openDeliveryPicker();
   find(render(), 'PinSheet').onConfirm({ latitude: 31.9, longitude: 35.2 });
   find(render(), 'Field', props => props.label === c.shopLandmark).onChangeText('Blue door');
+};
+const landmarkValue = (expected = 'Blue door') => {
+  const field = find(render(), 'Field', props => props.label === c.shopLandmark);
+  if (field) return field.value;
+  return String(find(render(), 'Txt', props => String(props.children).includes(expected))?.children ?? '').replace(/[\u2066-\u2069]/g, '');
 };
 for (rejectRetry of [false, true]) {
   state.length = references.length = posts.length = navigation.length = 0;
@@ -192,7 +201,10 @@ for (const receiptState of ['unknown', 'absent', 'present', 'present-new-price',
       cartReadFails = false;
       find(render(), 'Button', props => props.title === c.retry).onPress();
       await flush();
-      assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door', 'an absent restarted checkout restores the draft');
+      const collapsed = find(render(), 'Txt', props => String(props.children).includes('Blue door'));
+      assert.ok(collapsed, 'the selected Deliver to card displays the saved landmark');
+      find(render(), 'Press', props => props.accessibilityRole === 'link' && props.children?.some?.(child => String(child?.props?.children ?? '').includes(c.edit))).onPress();
+      assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door', 'Edit opens the saved landmark in the field');
       assert.equal(posts.length, 1);
     } else if (receiptState.startsWith('present')) {
       assert.deepEqual(navigation, ['/order/13'], 'the receipt takes precedence over the draft');
@@ -243,7 +255,7 @@ for (const outcome of ['restored', 'restored-on-reentry', 'reenter', 'expired', 
     find(render(), 'Button', props => props.title === action).onPress();
     await flush();
     if (outcome === 'committed') assert.deepEqual(navigation, ['/order/14'], 're-entry still honors a committed receipt');
-    else assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, outcome.startsWith('restored') ? 'Blue door' : '');
+    else assert.equal(landmarkValue(), outcome.startsWith('restored') ? 'Blue door' : '');
     assert.equal(posts.length, 1, 'retry after a storage failure cannot resend an expired POST');
     assert.equal(store.size, 0);
     assert.equal(protectedStore.size, outcome === 'reenter' ? 1 : 0, 're-entry leaves a temporarily unreadable draft until expiry');
@@ -268,7 +280,7 @@ try {
   assert.equal(posts.length, 1);
   assert.equal(store.size, 0, 'a first-send 403 releases the cart');
   assert.equal(protectedStore.size, 0);
-  assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door');
+  assert.equal(landmarkValue(), 'Blue door');
 } finally { dismiss(); }
 
 state.length = references.length = posts.length = 0;
@@ -281,7 +293,7 @@ try {
   await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts.length, 0, 'no order is sent when its encrypted draft cannot be saved');
   assert.equal(store.size, 0, 'no pending marker is created for an unsent order');
-  assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door');
+  assert.equal(landmarkValue(), 'Blue door');
 } finally { close(); }
 
 state.length = references.length = 0;
@@ -301,7 +313,7 @@ render();
 const closeFreshCheckout = focus();
 try {
   await flush();
-  assert.equal(addressField().value, 'Saved directions', 'the exact selection works on a fresh checkout');
+  assert.equal(landmarkValue('Saved directions'), 'Saved directions', 'the exact selection works on a fresh checkout');
   selectedOrder = { ...shopSelection, dropoffPoint: { latitude: 31.91, longitude: 35.21 } };
   assert.equal(addressField().value, '', 'an old address outside the shop town must be pinned again');
   selectedOrder = { ...shopSelection, customerId: 19 };
@@ -349,7 +361,7 @@ try {
   assert.equal(review.title, c.shopCartReview);
   await review.onPress();
   assert.equal(posts.length, 1, 'refreshing the cart does not place an order');
-  assert.equal(find(render(), 'Field', props => props.label === c.shopLandmark).value, 'Blue door');
+  assert.equal(landmarkValue(), 'Blue door');
   await find(render(), 'Button', props => props.title === c.shopPlace).onPress();
   assert.equal(posts[1].expectedDeliveryFeeAgorot, 950);
   assert.equal(posts[1].expectedServiceFeeAgorot, 0);
@@ -398,7 +410,7 @@ for (const capability of [{ ok: true }, { ok: true, protocol: { shopBasketTerms:
     assert.deepEqual(traffic, ['/health?protocol=1'], 'no booking POST to an unconfirmed version');
     assert.deepEqual([posts.length, store.size, protectedStore.size], [0, 0, 0]);
     assert.equal(find(render(), 'ErrorText').children, c.err_service_unavailable);
-    assert.equal(find(render(), 'Field', p => p.label === c.shopLandmark).value, 'Blue door');
+  assert.equal(landmarkValue(), 'Blue door');
     health = supported;
     await find(render(), 'Button', p => p.title === c.shopPlace).onPress();
     assert.deepEqual(traffic, ['/health?protocol=1', '/health?protocol=1', '/orders'], 'a new confirmation must probe again');

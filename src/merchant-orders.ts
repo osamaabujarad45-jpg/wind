@@ -3,8 +3,8 @@
 import type { Order } from './model.ts';
 
 export type MerchantBucket = 'new' | 'preparing' | 'ready' | 'done';
-export type MerchantFilter = 'all' | MerchantBucket;
-export const merchantFilters: MerchantFilter[] = ['all', 'new', 'preparing', 'ready', 'done'];
+export type MerchantFilter = MerchantBucket;
+export const merchantFilters: MerchantFilter[] = ['new', 'preparing', 'ready', 'done'];
 
 const finished = ['completed', 'cancelled', 'returned', 'returning'];
 /** pending → new; accepted, preparing, awaiting_approval → preparing; ready → ready; handed over, completed, cancelled → done. */
@@ -17,12 +17,16 @@ export function merchantBucket(order: Pick<Order, 'status' | 'shop'>): MerchantB
 }
 
 export function bucketCounts(orders: readonly Pick<Order, 'status' | 'shop'>[]): Record<MerchantFilter, number> {
-  const counts: Record<MerchantFilter, number> = { all: orders.length, new: 0, preparing: 0, ready: 0, done: 0 };
+  const counts: Record<MerchantFilter, number> = { new: 0, preparing: 0, ready: 0, done: 0 };
   for (const order of orders) counts[merchantBucket(order)]++;
   return counts;
 }
 export const filterOrders = <T extends Pick<Order, 'status' | 'shop'>>(orders: readonly T[], filter: MerchantFilter) =>
-  filter === 'all' ? [...orders] : orders.filter(order => merchantBucket(order) === filter);
+  orders.filter(order => merchantBucket(order) === filter);
+
+/** B-SYS-1 deadline ladder, kept as a pure helper so the counter and detail screen agree. */
+export const acceptDeadlineTone = (millisecondsLeft: number): 'ink' | 'amber' | 'red' =>
+  millisecondsLeft < 2 * 60_000 ? 'red' : millisecondsLeft < 5 * 60_000 ? 'amber' : 'ink';
 
 // ---- the offline copy: ids, the bucket, the line count, goods and (only while ready) the pickup code. No customer, address or note. ----
 export type MerchantRow = { id: number; bucket: Exclude<MerchantBucket, 'done'>; lines: number; goodsAgorot: number; pickupCode: string | null };

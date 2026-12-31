@@ -8,7 +8,7 @@ import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, orderCode, type Merchant, type MerchantItem, type Order, type ShopLine, aloud } from './model';
+import { city, handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, orderCode, servedCity, type Merchant, type MerchantItem, type Order, type Point, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftNote, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
@@ -21,6 +21,7 @@ import { announce } from './announcements';
 import { Button, Card, Choices, confirm, ErrorText, Field, fill, haptic, Row, Section, Txt, useCopy } from './ui';
 import { useTheme } from './theme-context';
 import { MoneyLine } from './wind-kit';
+import PinSheet from './pin-sheet';
 
 const WEIGHT_STEP = 250; // grams
 
@@ -125,7 +126,7 @@ export function shopExtensionLabel(c: Record<string, string>, minutes?: number) 
 const lineName = (l: Pick<ShopLine, 'nameAr' | 'nameEn'>, language: string) => language === 'ar' ? l.nameAr : l.nameEn;
 
 /** The basket with each line's price, estimate or final, and the money lines (DLV-03): goods, delivery fee, service fee, cash at the door. */
-export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsOnly?: boolean }) {
+export function ShopLines({ order, totalsOnly = false, itemsOnly = false }: { order: Order; totalsOnly?: boolean; itemsOnly?: boolean }) {
   const { palette } = useTheme();
   const { c, language, money, rtl } = useCopy();
   const s = order.shop!;
@@ -136,14 +137,14 @@ export function ShopLines({ order, totalsOnly = false }: { order: Order; totalsO
     </Row>)}
     {!totalsOnly && s.lines.some(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)) &&
       <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.shopRemovedLines, { items: s.lines.filter(l => l.removed && !s.lines.some(x => x.substituteFor === l.id)).map(l => isolate(lineName(l, language))).join(listSep(language)) })}</Txt>}
-    <View style={{ borderTopWidth: totalsOnly ? 0 : 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: totalsOnly ? 0 : 8, gap: 4 }}>
+    {!itemsOnly && <View style={{ borderTopWidth: totalsOnly ? 0 : 1, borderTopColor: palette.hair, marginTop: 8, paddingTop: totalsOnly ? 0 : 8, gap: 4 }}>
       <MoneyLine label={c.shopGoods} value={money(s.goodsAgorot / 100)} />
       <MoneyLine label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)}
         strikeValue={s.originalDeliveryFeeAgorot != null && s.originalDeliveryFeeAgorot > s.deliveryFeeAgorot ? money(s.originalDeliveryFeeAgorot / 100) : undefined} />
       {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
       <MoneyLine label={c.shopCashAtDoor} value={money(order.status === 'returned' ? 0 : s.cashAgorot / 100)} strong />
       {s.state !== 'handed_over' && order.status !== 'completed' && (!totalsOnly || s.lines.some(l => !l.removed && l.byWeight)) && <Txt variant="caption">{fill(c.shopAgreedLimit, { r: money(s.goodsCapAgorot / 100) })}</Txt>}
-    </View>
+    </View>}
   </>;
 }
 
@@ -243,15 +244,12 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
           : fill(c.shopConsentSub, { item: isolate(lineName(change, language)), to: money(change.toAgorot / 100) })}</Txt>}
       <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
         {goodsAfter !== null && <>
-          <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Txt variant="label" style={{ flexShrink: 1 }}>{c.shopConsentTotal}</Txt>
-            <Txt variant="display" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(goodsAfter / 100)}</Txt>
-          </Row>
-          {answerEnds ? <Txt variant="label">{c.shopConsentCancels}</Txt> : <>
-            <MoneyLine label={c.shopDeliveryFeeLine} value={money(s.deliveryFeeAgorot / 100)} />
-            {s.serviceFeeAgorot > 0 && <MoneyLine label={c.shopServiceFee} value={money(s.serviceFeeAgorot / 100)} />}
-            <MoneyLine label={c.shopCashAtDoor} value={money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)} strong />
-          </>}
+          <View>
+            <Txt variant="caption">{c.shopCashAtDoor}</Txt>
+            <Txt variant="display" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{money((goodsAfter + s.deliveryFeeAgorot + s.serviceFeeAgorot) / 100)}</Txt>
+          </View>
+          {answerEnds ? <Txt variant="label">{c.shopConsentCancels}</Txt>
+            : <Txt variant="caption">{fill(c.shopWas, { r: money(s.cashAgorot / 100) })}</Txt>}
         </>}
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 }}>
@@ -279,8 +277,11 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       <Section title={isolate(s.merchantName)} />
       {step !== statusText(c, order) && <Txt variant="label" style={{ marginBottom: 6 }}>{step}</Txt>}
       {!s.state && order.status === 'requested' && <AcceptClock until={s.acceptDeadline} />}
-      <Plate><PlateRow style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 }}><ShopLines order={order} /></PlateRow></Plate>
+      <Plate><PlateRow style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 }}><ShopLines order={order} itemsOnly={!!change} /></PlateRow></Plate>
+      {!s.state && order.status === 'requested' && <ShopDropoffEditor order={order} onReload={onReload} />}
       {(canEditShopNote(order) || canEditShopLines(order)) && <ShopEditor key={`${order.id}:${apiSessionRevision()}`} order={order} onReload={onReload} />}
+      {s.review === 'open' && <Card tone="warn"><Txt variant="label">{c.shopReviewing}</Txt>{!!order.dispute?.reason && <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.reason}</Txt>}</Card>}
+      {s.refundAgorot > 0 && <Card tone="olive"><Txt variant="label">{fill(c.shopRefundRecorded, { r: money(s.refundAgorot / 100) })}</Txt></Card>}
       {s.canCancel && <Button title={c.cancelOrder} variant="danger" loading={busy === 'cancel'}
         onPress={() => confirm(c.shopCancelFree, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.keepOrder)} />}
       {!s.canCancel && s.state === 'accepted' && <Txt variant="caption" style={{ marginTop: 6 }}>{c.shopCancelSupport}</Txt>}
@@ -294,6 +295,49 @@ export function ShopCustomerPanel({ order, onReload }: { order: Order; onReload:
       {!change && <ErrorText>{error}</ErrorText>}
     </View>
   </>;
+}
+
+function ShopDropoffEditor({ order, onReload }: { order: Order; onReload: () => Promise<unknown> }) {
+  const { c, err, language } = useCopy();
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState<Point | null>(order.dropoffPoint ?? null);
+  const [note, setNote] = useState(order.dropoffNote ?? '');
+  const [pinOpen, setPinOpen] = useState(false);
+  const expected = useRef<{ city: Order['dropoffCity']; point: Point | null }>({ city: order.dropoffCity, point: order.dropoffPoint ?? null });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (order.status !== 'requested' || order.shop?.state) return null;
+  const start = () => {
+    expected.current = { city: order.dropoffCity, point: order.dropoffPoint ?? null };
+    setPin(order.dropoffPoint ?? null); setNote(order.dropoffNote ?? ''); setError(''); setOpen(true);
+  };
+  const save = async () => {
+    if (!pin || !note.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api<Order>(`/orders/${order.id}/shop/edit`, {
+        dropoff: { city: order.dropoffCity, point: pin },
+        expectedDropoff: { city: expected.current.city, point: expected.current.point },
+        dropoffNote: note.trim(),
+      });
+      setOpen(false); await onReload();
+    } catch (e) { setError(e instanceof ApiError && e.message === 'edit_closed' ? c.shopEditClosed : err(e)); }
+    finally { setBusy(false); }
+  };
+  return <View style={{ marginTop: 8 }}>
+    {!open && <Button title={c.shopEditAddress} variant="ghost" icon="location-outline" disabled={busy} onPress={start} />}
+    {open && <View style={{ gap: 8 }}>
+      <Field label={c.shopLandmark} value={note} onChangeText={setNote} maxLength={200} disabled={busy} />
+      <Button title={pin ? c.shopPinChange : c.shopPinSet} variant="outline" icon="location-outline" disabled={busy}
+        onPress={() => setPinOpen(true)} />
+      <Button title={c.save} icon="checkmark" loading={busy} disabled={busy || !pin || !note.trim()} onPress={() => void save()} />
+      <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setOpen(false)} />
+      <ErrorText>{error}</ErrorText>
+      {pinOpen && <PinSheet title={c.shopEditAddress} start={pin ?? city(order.dropoffCity)} onClose={() => setPinOpen(false)}
+        pointIssue={next => servedCity(next) === order.dropoffCity ? undefined : fill(c.shopSameTown, { town: city(order.dropoffCity)[language] })}
+        onConfirm={next => { setPin(next); setPinOpen(false); }} />}
+    </View>}
+  </View>;
 }
 
 /** DLV-11: the customer's own changes: the drop-off note until the captain collects, the basket until the shop accepts. */

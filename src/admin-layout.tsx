@@ -62,7 +62,7 @@ export function AdminTabs<K extends string>({ items, value, onChange, label }: {
   const [focused, setFocused] = useState<K | null>(null);
   return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(label)}
     style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: palette.hair, marginBottom: space[2] }}>
-    <Rail gap={space[4]} reveal={box?.key === value ? box.layout : undefined}>
+    <Rail gap={space[2]} reveal={box?.key === value ? box.layout : undefined}>
       {items.map(item => {
         const selected = item.key === value;
         return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="radio" accessibilityState={{ checked: selected }}
@@ -86,5 +86,5 @@ const styles = StyleSheet.create({
   fields: { flexWrap: 'wrap', alignItems: 'flex-start' },
   dot: { width: 6, height: 6, borderRadius: 3 },
   disclosure: { minHeight: sizes.touchMin, justifyContent: 'center' },
-  tab: { minHeight: sizes.touchMin, paddingHorizontal: space[2], justifyContent: 'center', borderBottomWidth: 3 },
+  tab: { minHeight: sizes.touchMin, paddingHorizontal: space[1], justifyContent: 'center', borderBottomWidth: 3 },
 });

@@ -625,6 +625,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     : null;
   const nowMs = Date.now();
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
+  const shopRecord = r.service === 'shop' ? batch?.shopBatch?.shopOrders.get(Number(r.id)) ?? await reader.one('SELECT merchant_id, merchant_state, accepted_at, handed_over_at FROM shop_orders WHERE order_id = ?', r.id) : null;
+  const shopMerchantRecord = r.service === 'shop' && shopRecord
+    ? batch?.shopBatch?.merchants.get(Number(shopRecord.merchant_id)) ?? await reader.one('SELECT owner_user_id FROM merchants WHERE id = ?', shopRecord.merchant_id) : null;
+  const shopMerchant = !!shopRecord && !!shopMerchantRecord && Number(shopMerchantRecord.owner_user_id) === viewer.id && (!viewer.accountMode || viewer.accountMode === 'shop');
+  const shopAccepted = shopMerchant && shopRecord?.accepted_at != null && shopRecord?.merchant_state != null;
+  const shopCustomerWindow = shopAccepted && shopRecord?.merchant_state !== 'handed_over' && !['in_transit', 'completed', 'cancelled', 'returning', 'returned'].includes(String(r.status));
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
   const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
@@ -646,12 +652,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     pickupCity: r.pickup_city, dropoffCity: r.dropoff_city,
     pickupPoint: (owner || assigned) && r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null,
     dropoffPoint: (owner || assigned) && r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null,
-    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned ? r.dropoff_note : '',
-    detail: owner || assigned ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
-    contact: partyPhones ? r.contact : null, // drivers see phones only after accepting, and only inside the contact window
+    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned || shopCustomerWindow ? r.dropoff_note : '',
+    detail: owner || assigned || (shopMerchant && !['completed', 'cancelled', 'returned'].includes(String(r.status))) ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
+    contact: partyPhones || shopCustomerWindow ? r.contact : null, // shop contact starts after acceptance and ends at handover
     // A captain calls the shop while the job runs; once it ends, the shop's number is no longer theirs to keep.
     pickupContact: partyPhones && (r.service !== 'shop' || owner || activeStatuses.includes(r.status)) ? r.pickup_contact ?? r.contact : null,
-    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
+    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones || shopCustomerWindow ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
@@ -1640,7 +1646,12 @@ async function clearFirebaseReset(userId: number) {
 async function revokeUserAccess(userId: number) {
   await run('DELETE FROM sessions WHERE user_id = ?', userId);
   await run('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
+  await deleteNativePushTokens('user_id = ?', userId);
   await clearFirebaseReset(userId);
+}
+async function deleteNativePushTokens(whereSql: string, ...args: SQLInputValue[]) {
+  if (persistence.backend === 'postgres' && !(await one("SELECT to_regclass('native_push_tokens') AS t"))?.t) return;
+  await run(`DELETE FROM native_push_tokens WHERE ${whereSql}`, ...args);
 }
 async function endRoleBenefits(userId: number) {
   // Keep paid revenue history while ending benefits belonging to the previous role.
@@ -1679,7 +1690,14 @@ async function sendEmail(to: string, subject: string, lines: string[]) {
   if (!sent) fail(503, 'email_unavailable');
 }
 
-const codeKey = randomBytes(32); // in memory only: a database copy cannot recover live codes; a restart voids pending ones
+// Keep recovery-code and public-share HMACs stable across restarts. Set WIND_CODE_HMAC_SECRET and
+// WIND_SHARE_REF_SECRET separately, or set WIND_HMAC_SECRET as their shared fallback. Purpose-specific
+// subkeys prevent cross-use between the two token families.
+const persistentHmacKey = (name: string, purpose: string) => {
+  const secret = process.env[name]?.trim() || process.env.WIND_HMAC_SECRET?.trim();
+  return secret ? createHmac('sha256', secret).update(`wind:${purpose}`).digest() : randomBytes(32);
+};
+const codeKey = persistentHmacKey('WIND_CODE_HMAC_SECRET', 'email-code');
 const codeHash = (r: Row, purpose: CodePurpose, code: string, sessionHash?: string) =>
   createHmac('sha256', codeKey).update(`${purpose}:${r.id}:${String(r.email).toLowerCase()}:${code}:${sessionHash ?? ''}`).digest('hex');
 async function reserveEmailCode(r: Row, purpose: CodePurpose, sessionHash?: string) {
@@ -1947,6 +1965,7 @@ route('POST', '/api/auth/reset', async ({ body }) => {
     (await run('UPDATE users SET password = ? WHERE id = ?', password, r.id));
     (await run('DELETE FROM sessions WHERE user_id = ?', r.id)); // a reset ends the session on every device
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', r.id));
+    (await deleteNativePushTokens('user_id = ?', r.id));
     await clearFirebaseReset(r.id);
     await loginThrottle.forget(current.phone, current.email?.toLowerCase());
     (await persistence.exec('COMMIT'));
@@ -1960,6 +1979,7 @@ route('POST', '/api/auth/logout', async ({ user, req }) => {
     if (!current) return { ok: true };
     const hash = sha(bearer(req)!);
     await run('DELETE FROM push_subscriptions WHERE user_id = ? AND auth_session_hash = ?', current.id, hash);
+    await deleteNativePushTokens('user_id = ? AND auth_session_hash = ?', current.id, hash);
     await run('DELETE FROM sessions WHERE user_id = ? AND token_hash = ?', current.id, hash);
     if (!await captainOnline(persistence, current.id)) {
       if (current.accountMode === 'captain') await setCaptainOffline(persistence, current.id);
@@ -1970,6 +1990,7 @@ route('POST', '/api/auth/logout', async ({ user, req }) => {
   forgetDriver(user.id); // off the nearby-cars map at once (nearby.ts)
   (await run('DELETE FROM sessions WHERE user_id = ?', user.id));
   (await run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id)); // every session ended, so every browser stops alerting
+  (await deleteNativePushTokens('user_id = ?', user.id));
   return { ok: true };
 });
 route('GET', '/api/me', async ({ user, query, req }) => {
@@ -2184,6 +2205,7 @@ async function eraseAccount(userId: number, phone: unknown, actorId: number | nu
   await clearFirebaseReset(userId);
   await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', userId);
   (await run('DELETE FROM push_subscriptions WHERE user_id = ?', userId));
+  (await deleteNativePushTokens('user_id = ?', userId));
   if (persistence.backend === 'sqlite') {
     await run('DELETE FROM push_outbox WHERE user_id = ?', userId); // each row holds a device's push address
     // The papers log is append-only and names the vehicle by id, so the record stays and the plate goes. A plate belongs to one captain,
@@ -2264,7 +2286,9 @@ function readDeletions() {
       const { userId, createdAt, reason } = JSON.parse(line);
       if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
       left.set(`${userId}:${createdAt}`, reason !== 'not_deleted');
-    } catch { console.error('Wind API: skipped an unreadable line in the deletion ledger'); }
+    } catch (error) {
+      logServerError('deletion_ledger_corrupt_line', error);
+    }
   }
   return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
 }
@@ -2295,7 +2319,7 @@ export async function replayDeletions() {
     }
   } catch (error) {
     if (restored) throw error; // never open a restored backup with deleted accounts in it
-    logServerError('deletion_ledger_failed', error); // an ordinary start goes on; deletions themselves fail until the file can be written
+    logServerError('deletion_ledger_failed', error); // ordinary starts remain available while the ledger is repaired
   }
   return erased;
 }
@@ -3258,7 +3282,7 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   try { trip = await roadRoute(from, to); } catch { routingCounters.fallbacks++; /* estimate */ }
   const km = trip?.km ?? distanceKm(from, to), minutes = trip?.minutes ?? Math.round(km * 1.2);
   const pricingMinutes = trip?.rawMinutes ?? minutes;
-  const reports = (await roads());
+  const reports = (await roads()).filter(r => r.confidence === 'fresh');
   // A positioned checkpoint counts when the route passes it; one without a position counts for its cities.
   const onTrip = (r: Awaited<ReturnType<typeof roads>>[number]) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
     : r.cities.includes(b.pickupCity) || r.cities.includes(b.dropoffCity);
@@ -4132,7 +4156,7 @@ route('POST', '/api/orders/:id/share/revoke', async ({ user, params }) => {
   wakeOrderLive(Number(params[0]), true);
   return { ok: true };
 });
-const shareRefKey = randomBytes(32); // in memory only: public driver refs must not be invertible from the link itself
+const shareRefKey = persistentHmacKey('WIND_SHARE_REF_SECRET', 'share-driver-ref');
 // Per link and per assignment: A, then B, then A again gives a new ref, so a follower never redraws A's earlier fix (Sol M5).
 const shareDriverRef = (token: string, r: Row) => createHmac('sha256', shareRefKey).update(`${token}:${r.driver_id}:${r.assigned_at ?? ''}`).digest('hex').slice(0, 12);
 route('GET', '/api/track/([a-f0-9]{64})', async ({ params, req }) => {
@@ -4821,8 +4845,15 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
-  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
+  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), dispatchPickupEta, limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
+  owedCentsBatch: async driverIds => {
+    const result = new Map<number, number>();
+    if (!driverIds.length) return result;
+    const rows = await cashBalances(`u.id IN (${driverIds.map(() => '?').join(',')})`, ...driverIds);
+    for (const row of rows) result.set(Number(row.driverId), Number(row.owedCents));
+    return result;
+  },
   lockCashDriver,
   cashSnapshot: async driverId => {
     const shopReady = await shopTables(persistence);
@@ -4881,6 +4912,11 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
 });
 
+const proofMatches = (supplied: unknown, expected: unknown) => {
+  const actual = Buffer.from(String(supplied ?? ''), 'utf8');
+  const wanted = Buffer.from(String(expected ?? ''), 'utf8');
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+};
 async function advanceOrder(user: User, id: number, body: Row, requestId: string, oldCaptainApp = false) {
   // PostgreSQL: lock the row first, so a support takeover or custody recovery committing meanwhile is seen by the custody check
   // below instead of racing it (SQLite's BEGIN IMMEDIATE already serialises both; Sonnet L6 on PR #101, G-PG).
@@ -4892,6 +4928,16 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   // D-7: only the last step of a ride may end without the rider's trip code (see below); anywhere else the flag is refused.
   const noCode = body.noCode === true && r.service === 'ride' && next === 'completed';
   if (body.noCode !== undefined && !noCode) fail(400, 'invalid_input');
+  if (noCode) {
+    const recent = Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE actor_id = ? AND action = 'RIDE_ENDED_WITHOUT_CODE' AND created_at >= ?", user.id, Date.now() - DAY))?.n ?? 0);
+    if (recent >= 3) {
+      // driverCommand catches HttpError to record order_actions. detached ensures this audit survives even when
+      // an enclosing transaction rolls back.
+      void persistence.detached(() => run("INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RIDE_NOCODE_LIMIT_HIT', ?)", user.id, r.id, Date.now()))
+        .catch(error => logServerError('ride_nocode_limit_audit_failed', error));
+      fail(409, 'nocode_limit');
+    }
+  }
   if (r.service === 'ride' && next === 'completed' && r.handover_code && oldCaptainApp) fail(426, 'client_update_required'); // D-7: it cannot ask for the code
   // A11 + 7 Dec cash payer: sender-paid parcels collect cash at pickup (at_pickup -> in_transit); recipient-paid/legacy parcels and shop orders collect at delivery (in_transit -> completed).
   const doorAtPickup = r.service === 'parcel' && r.cash_payer === 'sender' && next === 'in_transit';
@@ -4918,7 +4964,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     const expected = noCode ? null : next === 'completed' ? r.handover_code : r.return_code;
     // Five wrong codes lock the order for both paths: "the rider has no code" is not a way round the lock (SHIP-05, D-7).
     if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
-    if (expected && latinDigits(String(body.code ?? '').trim()) !== expected) {
+    if (expected && !proofMatches(latinDigits(String(body.code ?? '').trim()), expected)) {
       (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
       if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`); // the fifth miss locks it
@@ -4951,7 +4997,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     // SHIP-04: parcel pickup code verification (5-strike lockout, cleared on pickup so delivery gets its own 5 attempts).
     if (next === 'in_transit' && r.service === 'parcel' && r.pickup_code) {
       if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
-      if (latinDigits(String(body.code ?? '').trim()) !== r.pickup_code) {
+      if (!proofMatches(latinDigits(String(body.code ?? '').trim()), r.pickup_code)) {
         (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
         (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
         if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`);
@@ -5486,8 +5532,8 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
 // A known driver heading is a bearing hint so the route starts the way the car moves. Full geometry: simplified lines
 // cut corners through buildings at street zoom.
 // The closed checkpoints a route must go around; one request reads the road state once and passes it on.
-const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'closed' && r.point) as { id: number; name: string; point: Point }[];
-const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.point) as { id: number; name: string; point: Point }[];
+const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'closed' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
+const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
 type CheckpointState = { closed: ReturnType<typeof closedCheckpoints>; slow: ReturnType<typeof slowCheckpoints> };
 const checkpointsFor = (state: RoadRow[]): CheckpointState => ({ closed: closedCheckpoints(state), slow: slowCheckpoints(state) });
 async function roadRoute(a: Point, b: Point, heading: number | null = null, checkpoints?: CheckpointState): Promise<RoadRoute> {
@@ -6018,6 +6064,8 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   if (!['in_transit', 'returning'].includes(order.status) && !(order.service === 'parcel' && order.status === 'at_pickup')) fail(409, 'cannot_advance');
   await writeTransaction(async () => {
     needStaff(await staffActor(persistence, user, true), fail, 'support');
+    const resets = Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE order_id = ? AND action IN ('PROOF_RESET', 'PROOF_ATTEMPTS_RESET')", order.id))?.n ?? 0);
+    if (resets >= 2) fail(409, 'proof_reset_limit');
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', order.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PROOF_RESET', ?, ?)`, user.id, order.id, JSON.stringify({ reason }), Date.now()));
     await queuePush([order.driverId ?? null], 'support', order.id); // the driver can enter the code again
@@ -6139,6 +6187,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
+    shopAttention: enabledServices.includes('shop') && await shopTables(persistence) ? await shop.attentionCount() : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
@@ -6569,6 +6618,7 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
       if (!(await run('UPDATE users SET password = ? WHERE id = ? AND password = ?', hashed, target.id, target.password)).changes) fail(409, 'identity_check_required');
       (await run('DELETE FROM sessions WHERE user_id = ?', target.id));
       (await run('DELETE FROM push_subscriptions WHERE user_id = ?', target.id));
+      (await deleteNativePushTokens('user_id = ?', target.id));
       await clearFirebaseReset(target.id);
       await loginThrottle.forget(current.phone, current.email?.toLowerCase());
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUPPORT_PASSWORD_RESET', ?, ?)`,
@@ -6820,7 +6870,9 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     res.once('finish', recordOutcome);
     res.once('close', recordOutcome);
   }
-  if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  res.setHeader('Cross-Origin-Opener-Policy', entra ? 'same-origin-allow-popups' : 'same-origin');
   res.setHeader('Access-Control-Allow-Origin', '*'); // Bearer [REDACTED], no cookies: open CORS is safe
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Wind-Client, X-Wind-Mode-Revision');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
@@ -7114,7 +7166,7 @@ let firebaseSweepRunning = false;
 let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
 let outboxSweepJob: Promise<void> = Promise.resolve();
 let outboxSweepRunning = false;
-const maintenanceTimers: Array<() => void> = [];
+const maintenanceTimers: (() => void)[] = [];
 const maintenanceJobs = new Set<Promise<void>>();
 function scheduleMaintenance(work: () => Promise<void>, ms: number, once = false) {
   const runJob = () => {

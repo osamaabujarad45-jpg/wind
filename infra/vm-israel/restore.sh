@@ -1,5 +1,5 @@
 #!/bin/bash
-# Restore a raw SQLite backup on the Israel Central host: sudo bash restore.sh <file> [--open]
+# Restore a raw SQLite backup on the Israel Central host: sudo bash restore.sh <file> [--open] [deletions.jsonl]
 # <file> is /data/backups/wind-<date>.db, a pre-install-*.db, or a copy fetched from off-host storage.
 # The systemd port of infra/vm/wind-restore.sh (Sol ops review 21 Nov, HIGH 1; recheck of PR #101):
 # - One database operation at a time: install-release.sh, this script and the backup job lock the /data directory itself.
@@ -14,10 +14,12 @@
 # - After restore, --open asserts that reconciliation is complete. An earlier hold, recovery-email data in either
 #   database or a missing database on an initialized host keeps ingress held. Finish reconciliation, then:
 #   sudo rm /etc/wind-ingress-hold && sudo systemctl start caddy
+# The optional deletion ledger is a wind-readable JSONL file.
 set -euo pipefail
-COPY=$(realpath -s -- "${1:?backup file}"); OPEN=${2:-} # absolute before the cd below (Haiku C1)
+COPY=$(realpath -s -- "${1:?backup file}"); OPEN=${2:-}; RAW_LEDGER_INPUT=${3:-}; LEDGER_INPUT=$RAW_LEDGER_INPUT # absolute before the cd below (Haiku C1)
+if [ -n "$RAW_LEDGER_INPUT" ]; then LEDGER_INPUT=$(realpath -e -- "$RAW_LEDGER_INPUT") || { echo "no such deletion ledger: $RAW_LEDGER_INPUT" >&2; exit 1; }; fi
 cd / # the service user's commands never start in a directory it cannot read
-[ -z "$OPEN" ] || [ "$OPEN" = --open ] || { echo "usage: restore.sh <file> [--open]" >&2; exit 1; }
+[ -z "$OPEN" ] || [ "$OPEN" = --open ] || { echo "usage: restore.sh <file> [--open] [deletions.jsonl]" >&2; exit 1; }
 DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold; SWAP=/etc/wind-db-swap
 EXPECTED_SCHEMA=${WIND_EXPECTED_SCHEMA:-3}
 [ -f "$COPY" ] || { echo "no such backup: $COPY" >&2; exit 1; }
@@ -104,6 +106,13 @@ HALT=""; NEWINO=""; RERUN=""
 # could be steered by a symlink or a swapped directory; as wind it can only reach what wind already can (Haiku H1, N1, N5).
 as_wind() { sudo -u wind "$@" 8<&-; }
 say() { echo "restore: $*" >&2; }
+if [ -z "$LEDGER_INPUT" ]; then
+  COPY_DIR=$(dirname "$COPY")
+  inferred=$(as_wind find "$COPY_DIR" -maxdepth 1 -type f -name 'wind-deletions-*.jsonl' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1{sub(/^[^ ]+ /,""); print}') || true
+  if [ -n "$inferred" ]; then LEDGER_INPUT="$inferred"
+  else LEDGER_INPUT=$(as_wind find "$DATA/backups" -maxdepth 1 -type f -name 'wind-deletions-*.jsonl' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1{sub(/^[^ ]+ /,""); print}') || true
+  fi
+fi
 write_hold() {
   {
     printf '%s\ndisplaced database: %s\nfailed replacement: %s\n' "$1" "$KEPT" "$FAILED"
@@ -236,6 +245,10 @@ if [[ -s "$input_path-wal" || -s "$input_path-journal" || -s "$COPY-wal" || -s "
 fi
 as_wind sh -c 'umask 077; cat -- "$1" > "$2"' sh "$COPY" "$WORK/wind.db" \
   || { say "could not stage $COPY: the service user cannot read it, or there is no space. See the repository runbook, docs/operations/deploy.md (restore)."; exit 1; }
+if [ -n "$LEDGER_INPUT" ] && { ! as_wind test -f "$LEDGER_INPUT" || ! as_wind test -r "$LEDGER_INPUT"; }; then
+  say "the wind user cannot read the deletion ledger; stage it readable by wind"
+  exit 1
+fi
 EMAIL_RECORDS_JS='
   const hasTable = name => db.prepare("SELECT 1 FROM sqlite_schema WHERE type = ? AND name = ?").get("table", name);
   const needsReview = ["firebase_email_attempts", "recovery_email_proofs", "firebase_resets"].some(
@@ -273,6 +286,34 @@ stopped caddy || { say "Caddy did not stop; nothing was changed"; exit 1; }
 write_hold "restore of $COPY in progress ($(date -u +%FT%TZ))" # register this restore even if an earlier hold exists
 drain_backup || { say "a backup is still running or queued; nothing was changed"; exit 1; }
 stopped wind-api || { say "the API did not stop for certain; nothing was changed"; exit 1; }
+if [ -n "$LEDGER_INPUT" ] && as_wind test -f "$LEDGER_INPUT"; then
+  as_wind cat -- "$LEDGER_INPUT" | as_wind env LOCAL_LEDGER="$DATA/deletions.jsonl" OUT_LEDGER="$WORK/deletions.jsonl" /opt/node/bin/node -e '
+const fs=require("node:fs"); const map=new Map();
+const choose=(oldValue, value) => {
+  if (!oldValue) return value;
+  const oldDeleted = typeof oldValue.deletedAt === "number" && Number.isFinite(oldValue.deletedAt) ? oldValue.deletedAt : -Infinity;
+  const deleted = typeof value.deletedAt === "number" && Number.isFinite(value.deletedAt) ? value.deletedAt : -Infinity;
+  if (deleted !== oldDeleted) return deleted > oldDeleted ? value : oldValue;
+  const oldActual=oldValue.reason !== "not_deleted", actual=value.reason !== "not_deleted";
+  return actual && !oldActual ? value : oldValue;
+};
+for (const [file, source] of [["source", fs.readFileSync(0, "utf8")], [process.env.LOCAL_LEDGER, null]]) {
+  if (!file || (source === null && !fs.existsSync(file))) continue;
+  for (const line of (source === null ? fs.readFileSync(file,"utf8") : source).split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const value=JSON.parse(line);
+      if (!value || typeof value !== "object" || !Number.isSafeInteger(value.userId) || !Number.isSafeInteger(value.createdAt)) throw Error("not a deletion record");
+      const key=`${value.userId}:${value.createdAt}`;
+      map.set(key, choose(map.get(key), value));
+    } catch (error) { process.stderr.write(`restore: skipped unreadable deletion ledger line (${file})\n`); }
+  }
+}
+fs.writeFileSync(process.env.OUT_LEDGER, map.size ? [...map.values()].map(JSON.stringify).join("\n")+"\n" : "", { mode: 0o600 });
+' || { say "could not merge the deletion ledger; restore is stopped"; exit 1; }
+  as_wind chmod 600 "$WORK/deletions.jsonl"
+  as_wind mv -Tf -- "$WORK/deletions.jsonl" "$DATA/deletions.jsonl"
+fi
 RECONCILE=""
 if [[ -n "$PREHOLD" || -n "$PREVIOUS_SWAP_PENDING" || "$STAGED" = *'email reconciliation required'* ]]; then RECONCILE=1; fi
 if [[ "$OPEN" = --open && -z "$RECONCILE" && ! -s "$DB" && -e "$DATA/.wind-db-expected" ]]; then

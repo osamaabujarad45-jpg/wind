@@ -39,6 +39,8 @@ for (const engine of [chromium, firefox, webkit]) {
       assert.equal(await page.title(), title);
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
       assert.equal(await page.locator('#steps li:visible').count(), 3);
+      assert.equal(await page.locator('#how-to-use li:visible').count(), 4);
+      assert.ok(await page.locator('#ios-updates').isVisible());
       assert.ok(await page.locator('#ios-push-guide').isVisible());
       assert.equal(await page.locator('#iphone a.action').getAttribute('href'), '/');
       assert.equal(await page.locator('#apk').getAttribute('href'), '/download/wind.apk');

@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { storage } from './storage';
 import { browserPickupWatch, findPickup, pickupMemory, pickupPermission, withPickupPermission } from './customer-location';
+import { rememberShopFix } from './model';
 
 export function pickupLocation(signal: AbortSignal, canRequest = true) {
   return findPickup(Platform.OS === 'web' ? async (receive, fail, lifetime) => {
@@ -22,7 +23,10 @@ export function pickupLocation(signal: AbortSignal, canRequest = true) {
 }
 
 const personal = pickupMemory();
-export const rememberHere = personal.remember;
+export function rememberHere(owner: number | null, fix: { city: import('./model').CityId; point: import('./model').Point; accuracy: number; capturedAt: number }) {
+  personal.remember(owner, fix);
+  if (owner) rememberShopFix(owner, fix);
+}
 let retired = false;
 export function rememberedHere(accountId: number | null) {
   // Never read the old unowned GPS cache. Retire only that transient key, not any saved place.

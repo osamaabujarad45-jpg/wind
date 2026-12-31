@@ -219,7 +219,7 @@ export function tripTitle(order: TripPlaces, language: 'ar' | 'en', rtl: boolean
 export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
 }) {
-  const { lines, palette, shadow, statusTone } = useTheme();
+  const { lines, palette, shadow, stateLook } = useTheme();
   const styles = useStyles();
   const { c, language, money, rtl } = useCopy();
   const { time, stamp } = useFormat();
@@ -248,7 +248,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
     const service = c[order.service] + (order.shared ? `${comma(language)}${c.shared}` : '');
     const when = state === c.searching_booked && order.scheduledFor ? time(order.scheduledFor) : scheduled ?? stamp(order.createdAt);
     const label = [orderCode(order.id), service, route, money(total), state, when].join(comma(language));
-    const badge = <Row><Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /></Row>;
+    const badge = <Row><Badge label={state} status={order.status} {...yourTurn && { tone: stateLook.attention, icon: 'alert-circle-outline' as const }} /></Row>;
     const mark = <Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={lines[lineOf[order.service]].color} />;
     // A live order is a plate: what is happening and what it costs on top, the road under it. An order that is over is one
     // quiet line of a list, with its price in the end column. The two never look alike.
@@ -324,7 +324,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
             {/* private is the default and sat on every row; only shared, the exception, is marked */}
             <Txt variant="caption" numberOfLines={1}>{c[order.service]}{order.shared ? `${comma(language)}${c.shared}` : ''}</Txt>
             <Row style={{ justifyContent: 'space-between', marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
-              {status ? <Badge label={state} status={order.status} {...yourTurn && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} /> : <View />}
+              {status ? <Badge label={state} status={order.status} {...yourTurn && { tone: stateLook.attention, icon: 'alert-circle-outline' as const }} /> : <View />}
               {/* time and code are separate facts: two plain labels, no separator glyph */}
               {/* wraps at large text: on one line the code ran off the card's edge (A53, 200%) */}
               <Row gap={8} style={{ flexWrap: 'wrap', flexShrink: 1 }}>
@@ -668,7 +668,7 @@ export function AccountScreen() {
   const mode = profile?.mode === 'captain' ? c.profileCaptain : profile?.mode === 'shop' ? profile.shop?.name ?? c.profileShop : c.profilePersonal;
   const updates = profile?.updates?.count ?? 0;
   const facts = [
-    user.vehicle && c[user.vehicle],
+    user.vehicle && (profile ? profile.mode === 'captain' : user.role === 'driver') && c[user.vehicle],
     user.rating != null && `★ ${user.rating}`,
     user.priceRating != null && fill(c.priceStars, { r: user.priceRating }),
     user.role === 'driver' && !!user.trips && fill(c.tripsCount, { n: user.trips }),

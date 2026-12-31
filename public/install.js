@@ -14,7 +14,10 @@ const megabytes = bytes => Math.max(1, Math.round(bytes / 1048576));
 function describeApk() {
   const meta = document.getElementById('apk-meta'), sha = document.getElementById('apk-sha');
   if (!meta || !apk) return;
-  meta.textContent = language === 'ar' ? `الإصدار ${apk.version} · ${megabytes(apk.bytes)} م.ب · أندرويد 7 أو أحدث` : `Version ${apk.version} · ${megabytes(apk.bytes)} MB · Android 7 or newer`;
+  const versionCode = Number.isSafeInteger(apk.versionCode) && apk.versionCode > 0 ? apk.versionCode : null;
+  meta.textContent = language === 'ar'
+    ? (versionCode ? `الإصدار \u2066${apk.version} (${versionCode})\u2069 · ${megabytes(apk.bytes)} م.ب · أندرويد 7 أو أحدث` : `الإصدار ${apk.version} · ${megabytes(apk.bytes)} م.ب · أندرويد 7 أو أحدث`)
+    : (versionCode ? `Version ${apk.version} (${versionCode}) · ${megabytes(apk.bytes)} MB · Android 7 or newer` : `Version ${apk.version} · ${megabytes(apk.bytes)} MB · Android 7 or newer`);
   if (sha && apk.sha256) sha.textContent = `SHA-256 ${apk.sha256}`;
 }
 function translate() {

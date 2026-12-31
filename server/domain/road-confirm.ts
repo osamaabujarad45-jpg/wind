@@ -25,13 +25,11 @@ export function registerRoadConfirmRoutes(route: Register, deps: {
       WHERE c.id = ? AND c.active = 1 AND u.status <> 'blocked' AND r.id = ? AND r.created_at >= ?`, checkpointId, reportId, Date.now() - REPORT_WINDOW_MS);
     if (!report) deps.fail(404, 'not_found');
     if (Number(report.reporter_id) === user.id) deps.fail(409, 'own_report');
-    try {
-      await deps.db.run('INSERT INTO checkpoint_confirmations (report_id, user_id, still, created_at) VALUES (?, ?, ?, ?)', reportId, user.id, body.still ? 1 : 0, Date.now());
-    } catch (error) {
-      const detail = String((error as { message?: unknown }).message ?? '');
-      if ((error as { code?: string }).code === '23505' || /UNIQUE constraint failed|duplicate key/i.test(detail)) deps.fail(409, 'already_confirmed');
-      throw error;
-    }
+    const inserted = await deps.db.run(
+      'INSERT INTO checkpoint_confirmations (report_id, user_id, still, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(report_id, user_id) DO NOTHING',
+      reportId, user.id, body.still ? 1 : 0, Date.now(),
+    );
+    if (!inserted.changes) deps.fail(409, 'already_confirmed');
     deps.onChange?.();
     return deps.roads(user.id);
   });

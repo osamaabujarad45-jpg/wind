@@ -18,6 +18,7 @@ const modules = {
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
   '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session }, '../api': {}, '../api-client': {},
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
+  '../release-reload': { watchForRelease: () => () => {} },
   '../map-host': { MapHostProvider: 'MapHostProvider', mapHostSupported: () => false },
   '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
 };

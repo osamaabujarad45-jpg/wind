@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 16097,
+    "copyWords": 15779,
     "pushWords": 584,
     "workerWords": 364
   },
@@ -231,8 +231,8 @@
       "reasons": 0
     },
     "src/app/shop/cart.tsx": {
-      "explanations": 9,
-      "words": 164,
+      "explanations": 8,
+      "words": 147,
       "reasons": 1
     },
     "src/app/shop/index.tsx": {
@@ -441,8 +441,8 @@
       "reasons": 0
     },
     "src/merchant-settings.tsx": {
-      "explanations": 4,
-      "words": 94,
+      "explanations": 2,
+      "words": 28,
       "reasons": 1
     },
     "src/merchant-starters.tsx": {

@@ -21,7 +21,7 @@ sqlite.exec(`
  CREATE TABLE shop_snapshots(id INTEGER PRIMARY KEY,order_id INTEGER,reason TEXT,body TEXT);
  CREATE TABLE merchants(id INTEGER PRIMARY KEY,owner_user_id INTEGER,name TEXT,category TEXT,city TEXT,lat REAL,lng REAL,status TEXT,paused_new INTEGER,licence_expires_at INTEGER,min_order_agorot INTEGER,delivery_fee_agorot INTEGER,service_fee_agorot INTEGER,prep_minutes INTEGER);
  CREATE TABLE merchant_hours(merchant_id INTEGER,weekday INTEGER,open_min INTEGER,close_min INTEGER);
- CREATE TABLE merchant_items(id INTEGER PRIMARY KEY,merchant_id INTEGER,section TEXT,name_ar TEXT,name_en TEXT,price_agorot INTEGER,by_weight INTEGER,available INTEGER,variant_groups TEXT);
+ CREATE TABLE merchant_items(id INTEGER PRIMARY KEY,merchant_id INTEGER,section TEXT,name_ar TEXT,name_en TEXT,price_agorot INTEGER,by_weight INTEGER,available INTEGER,variant_groups TEXT,deleted_at INTEGER);
  INSERT INTO users VALUES(2,'active');
 `);
 const point=model.city('tulkarm'), merchantId=90, customer={id:20,role:'customer'};
@@ -42,7 +42,7 @@ const catalogue = [
  [7,'طبق','Dish',2000,0,1,'{bad'],
  [9,'عصير','Juice',400,0,1,null],
 ];
-for(const row of catalogue)sqlite.prepare('INSERT INTO merchant_items VALUES(?,?,?,?,?,?,?,?,?)').run(row[0],merchantId,'Food',...row.slice(1));
+ for(const row of catalogue)sqlite.prepare('INSERT INTO merchant_items VALUES(?,?,?,?,?,?,?,?,?,?)').run(row[0],merchantId,'Food',...row.slice(1),null);
 const past=(itemId,nameAr,nameEn,unitAgorot,group=null,optionId=null)=>{
  const priced=group?priceItemWithVariants(unitAgorot,[group],[{groupId:group.id,optionIds:[optionId]}]):null;
  if(priced){assert.equal(priced.ok,true);unitAgorot=priced.unitAgorot;nameAr+=` · ${priced.summaryAr}`;nameEn+=` · ${priced.summaryEn}`;}
@@ -68,7 +68,7 @@ const renamedItems=[
  [33,'شراب · بارد','Drink · Cold',500,0,1,null],
  [34,'صحن · حجم كبير','Plate · New',2000,0,1,null],
 ];
-for(const row of renamedItems)sqlite.prepare('INSERT INTO merchant_items VALUES(?,?,?,?,?,?,?,?,?)').run(row[0],merchantId,'Food',...row.slice(1));
+ for(const row of renamedItems)sqlite.prepare('INSERT INTO merchant_items VALUES(?,?,?,?,?,?,?,?,?,?)').run(row[0],merchantId,'Food',...row.slice(1),null);
 const renamedOrders=[
  [301,[past(30,'وجبة · غداء','Lunch · Menu',2000,optional,'garlic'),bread]],
  [302,[past(31,'خبز · طازج','Bread · Fresh',300)]],

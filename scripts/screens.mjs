@@ -100,7 +100,7 @@ process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}`;
 // would turn presence off. The web export below sets its own production build environment.
 delete process.env.NODE_ENV;
 const { db, server, promote } = await import('../server/main.ts');
-const { quote, defaultSettings } = await import('../src/model.ts');
+const { quote, defaultSettings, city } = await import('../src/model.ts');
 const { formatMoney } = await import('../src/format-money.ts');
 const { scheduleSlots } = await import('../src/booking.ts');
 const { copy } = await import('../src/copy.ts');
@@ -224,6 +224,10 @@ for (const [pickupCity, dropoffCity, pickupNote, dropoffNote, onBoard] of [['ram
 // Shop delivery (SRS §7): a bakery in Tulkarm with a small catalogue. Layla has one order waiting on her answer to a
 // substitution; Omar's order is new in the shop's inbox; a third is packed and waiting for a captain.
 const baker = await register('0599000010', 'مخبز الريحان');
+const shopCaptain = await register('0599000035', 'سائق المحل', { role: 'driver', vehicle: 'car' });
+await call(`/admin/users/${shopCaptain.user.id}/approve`, boss.token, {});
+const heldCaptain = await register('0599000036', 'سائق النقد المعلّق', { role: 'driver', vehicle: 'car' });
+await call(`/admin/users/${heldCaptain.user.id}/approve`, boss.token, {});
 const bakery = (await call('/merchant/apply', baker.token, { name: 'مخبز الريحان', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
   phone: '0599000010', licenceNo: 'TK-2291', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${bakery.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
@@ -240,9 +244,41 @@ const exampleCart = { merchantId: bakery.id, merchantName: bakery.name, city: 't
   deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, lines: [{ itemId: cheese.id, nameAr: cheese.nameAr, nameEn: cheese.nameEn,
     unitAgorot: cheese.priceAgorot, byWeight: true, qtyMilli: 500, policy: 'ask_first' }] };
 const labneh = await shopItem('ألبان', 'لبنة', 'Labneh', 1800);
-await shopItem('ألبان', 'لبن رائب', 'Yogurt', 900);
+const yogurt = await shopItem('ألبان', 'لبن رائب', 'Yogurt', 900);
+// W1A catalogue evidence uses real descriptions and one unavailable row. Keep the
+// item records in the same API path as merchant edits so the capture exercises the
+// production shape rather than a browser-only fixture.
+for (const [item, descriptionAr, descriptionEn, available] of [
+  [kaak, 'مخبوز طازج بالسمسم', 'Fresh sesame bread', true],
+  [bread, 'خبز طابون من الفرن', 'Oven-baked taboon bread', true],
+  [manakish, 'مناقيش زعتر مع زيت الزيتون', 'Zaatar flatbread with olive oil', true],
+  [cheese, 'جبنة نابلسية مالحة', 'Salty Nabulsi cheese', true],
+  [labneh, 'لبنة كريمية', 'Creamy labneh', true],
+  [yogurt, 'لبن رائب بارد', 'Cold drinking yogurt', true],
+ ]) await call(`/merchant/items/${item.id}`, baker.token, { ...item, descriptionAr, descriptionEn, available });
 const shopOrder = (who, lines) => call('/orders', who.token, { service: 'shop', merchantId: bakery.id, lines, dropoffCity: 'tulkarm',
   dropoffPoint: { latitude: 32.3150, longitude: 35.0250 }, dropoffNote: 'عمارة الأمل، الطابق الثالث', contact: who.user.phone });
+async function deliverForInsights(who, qtyMilli, captain = shopCaptain) {
+  const order = await shopOrder(who, [{ itemId: bread.id, qtyMilli, policy: 'remove' }]);
+  await call(`/merchant/orders/${order.id}/accept`, baker.token, { prepMinutes: 12 });
+  await call(`/merchant/orders/${order.id}/preparing`, baker.token, {});
+  await call(`/merchant/orders/${order.id}/ready`, baker.token, { packages: [{ sealed: true }] });
+  db.prepare('UPDATE shop_orders SET accepted_at = ready_at - ? WHERE order_id = ?').run(11 * 60_000, order.id);
+  await call(`/jobs/${order.id}/accept`, captain.token, {});
+  await call(`/orders/${order.id}/advance`, captain.token, { expectedStatus: 'assigned', requestId: randomUUID() });
+  const ownerView = await call(`/orders/${order.id}`, baker.token);
+  await call(`/orders/${order.id}/shop/handover`, captain.token, {
+    expectedStatus: 'at_pickup', expectedProofVersion: ownerView.proofVersion, requestId: randomUUID(), code: ownerView.shop.pickupCode, check: { result: 'ok' },
+  });
+  const customerView = await call(`/orders/${order.id}`, who.token);
+  const dueCents = customerView.shop.goodsAgorot + customerView.shop.deliveryFeeAgorot + customerView.shop.serviceFeeAgorot;
+  const inTransit = await call(`/orders/${order.id}`, captain.token);
+  await call(`/orders/${order.id}/advance`, captain.token, {
+    expectedStatus: 'in_transit', expectedProofVersion: inTransit.proofVersion, requestId: randomUUID(), code: customerView.handoverCode,
+    seals: [{ no: 1, intact: true }], collectedCents: dueCents,
+  });
+  return order;
+}
 const shopConsent = await shopOrder(layla, [{ itemId: bread.id, qtyMilli: 3000, policy: 'remove' }, { itemId: cheese.id, qtyMilli: 500, policy: 'similar' },
   { itemId: kaak.id, qtyMilli: 4000, policy: 'ask_first' }]);
 await call(`/merchant/orders/${shopConsent.id}/accept`, baker.token, { prepMinutes: 25 });
@@ -255,9 +291,56 @@ db.prepare("UPDATE shop_changes SET expires_at = ? WHERE order_id = ? AND status
 const shopNew = await shopOrder(omar, [{ itemId: kaak.id, qtyMilli: 6000, policy: 'remove' }, { itemId: labneh.id, qtyMilli: 1000, policy: 'ask_first' }]);
 // The accept screen hides its controls once the five minutes are up; give this order an hour so its capture shows them.
 db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 3_600_000, shopNew.id);
+const shopSeedBuyer = await register('0599000033', 'سامي خليل');
+const insightsSettled = await deliverForInsights(layla, 4000);
+const insightsHeld = await deliverForInsights(shopSeedBuyer, 5000, heldCaptain);
+const insightsCash = await call('/driver/cash', shopCaptain.token);
+const insightsRemittance = await call('/admin/cash/remittance', boss.token, { driverId: shopCaptain.user.id, amountCents: insightsCash.owedCents, requestId: randomUUID() });
+await call(`/driver/cash/${insightsRemittance.id}/confirm`, shopCaptain.token, { decision: 'confirm' });
+const pausedBuyer = await register('0599000034', 'نادر سالم');
+for (let i = 0; i < 2; i++) {
+  const refused = await shopOrder(pausedBuyer, [{ itemId: bread.id, qtyMilli: 4000, policy: 'remove' }]);
+  const refusedAt = Date.now() - (i + 1) * 86_400_000;
+  db.prepare("UPDATE orders SET status = 'returned', exception_reason = 'absent', updated_at = ? WHERE id = ?").run(refusedAt, refused.id);
+  db.prepare('INSERT INTO shop_faults(order_id, result, actor_id, note, created_at) VALUES(?, \'none\', ?, ?, ?)').run(refused.id, boss.user.id, 'W1B-2 PAY-09 fixture', refusedAt);
+}
+const shopUrgent = await call('/orders', shopSeedBuyer.token, { service: 'shop', merchantId: bakery.id, lines: [{ itemId: kaak.id, qtyMilli: 7000, policy: 'remove' }],
+  dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.3150, longitude: 35.0250 }, dropoffNote: 'عمارة الأمل، الطابق الثالث', contact: shopSeedBuyer.user.phone,
+  detail: 'خبز ساخن ومقطع، بدون سمسم إضافي' });
+db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 95_000, shopUrgent.id);
 const shopReady = await shopOrder(omar, [{ itemId: bread.id, qtyMilli: 5000, policy: 'remove' }]);
 await call(`/merchant/orders/${shopReady.id}/accept`, baker.token, { prepMinutes: 10 });
 await call(`/merchant/orders/${shopReady.id}/preparing`, baker.token, {});
+const shopLate = await shopOrder(shopSeedBuyer, [{ itemId: bread.id, qtyMilli: 5000, policy: 'remove' }]);
+await call(`/merchant/orders/${shopLate.id}/accept`, baker.token, { prepMinutes: 15 });
+await call(`/merchant/orders/${shopLate.id}/preparing`, baker.token, {});
+const lateAt = Date.now() - 35 * 60_000;
+db.prepare("UPDATE shop_orders SET accepted_at = ?, preparing_at = ?, prep_minutes = 15 WHERE order_id = ?").run(lateAt, lateAt, shopLate.id);
+db.prepare("UPDATE orders SET driver_id = ?, status = 'assigned', updated_at = ? WHERE id = ?").run(ahmad.user.id, Date.now(), shopLate.id);
+await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
+// Keep the consent and new-order fixtures valid, then make the same catalogue item sell out.
+await call(`/merchant/items/${labneh.id}`, baker.token, { available: false });
+// Completed bakery history drives the real rating and popular-item queries used by
+// the W1A list/store captures. Three distinct completed baskets share two items.
+const bakeryHistory = [];
+for (const [who, rating] of [[layla, 5], [omar, 4], [nour, 5]]) {
+  const history = await shopOrder(who, [{ itemId: kaak.id, qtyMilli: 4000, policy: 'remove' }, { itemId: bread.id, qtyMilli: 2000, policy: 'remove' }]);
+  bakeryHistory.push(history);
+  const t = Date.now() - 60_000;
+  db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(t, t, history.id);
+  db.prepare("UPDATE shop_orders SET merchant_state = 'handed_over', handed_over_at = ?, goods_agorot = goods_estimate_agorot, merchant_rating = ? WHERE order_id = ?").run(t, rating, history.id);
+}
+// A requested order remains editable by Layla, while a delivered order exposes the
+// support review and recorded refund card without relying on an interactive scenario.
+const shopEditable = await shopOrder(layla, [{ itemId: bread.id, qtyMilli: 4000, policy: 'remove' }]);
+db.prepare('UPDATE shop_orders SET accept_deadline = ?, merchant_state = NULL WHERE order_id = ?').run(Date.now() + 3_600_000, shopEditable.id);
+const shopRefund = await shopOrder(layla, [{ itemId: kaak.id, qtyMilli: 7000, policy: 'remove' }]);
+const refundAt = Date.now() - 90_000;
+db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(refundAt, refundAt, shopRefund.id);
+ db.prepare("INSERT INTO order_disputes (order_id, customer_id, reason, status, created_at) VALUES (?, ?, 'صنف ناقص', 'open', ?)").run(shopRefund.id, layla.user.id, refundAt);
+db.prepare("UPDATE shop_orders SET merchant_state = 'handed_over', handed_over_at = ?, goods_agorot = goods_estimate_agorot, merchant_rating = 5 WHERE order_id = ?").run(refundAt, shopRefund.id);
+db.prepare("INSERT INTO shop_ledger (book, merchant_id, order_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at) VALUES ('wind', ?, ?, 'refund', -600, 'W1A screenshot refund', 'screens-refund', ?, ?, ?)")
+  .run(bakery.id, shopRefund.id, boss.user.id, `screens-refund-${shopRefund.id}`, refundAt);
 // Hours (DLV-01): the bakery is open all day; a second shop opens in two hours, so the list shows a closed shop with today's hours.
 const everyDay = (open, close) => [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, openMinute: open, closeMinute: close }));
 await call('/merchant/settings', baker.token, { hours: everyDay(0, 1440) });
@@ -265,6 +348,14 @@ const sweets = await register('0599000021', 'حلويات السلطان');
 const sweetShop = (await call('/merchant/apply', sweets.token, { name: 'حلويات السلطان', kind: 'sweets', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3100, longitude: 35.0300 },
   phone: '0599000021', licenceNo: 'TK-3310', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
 await call(`/admin/merchants/${sweetShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
+const pendingBaker = await register('0599000031', 'خباز جاهز');
+const pendingShop = (await call('/merchant/apply', pendingBaker.token, { name: 'خباز جاهز', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3130, longitude: 35.0280 },
+  phone: '0599000031', licenceNo: 'TK-4411', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+await call(`/admin/merchants/${pendingShop.id}`, boss.token, { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 });
+const rejectedBaker = await register('0599000032', 'خباز مرفوض');
+const rejectedShop = (await call('/merchant/apply', rejectedBaker.token, { name: 'خباز مرفوض', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3140, longitude: 35.0270 },
+  phone: '0599000032', licenceNo: 'TK-5511', licenceExpiresAt: Date.now() + 365 * 86_400_000 })).merchant;
+db.prepare('UPDATE merchants SET rejected_at = ?, reject_reason = ? WHERE id = ?').run(Date.now() - 3_600_000, 'يرجى تجديد رخصة المهن وإعادة الإرسال', rejectedShop.id);
 const hebron = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Hebron', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(Date.now()).map(x => [x.type, x.value]));
 const nowMinute = Number(hebron.hour) * 60 + Number(hebron.minute), opensAt = Math.ceil((nowMinute + 120) / 30) * 30 % 1440;
 // A failed delivery waiting for support for three days, at the second shop so the bakery's screens stay as they were:
@@ -355,12 +446,64 @@ const screens = [
   { id: 'shop-cart', needs: 'input,textarea', group: 'Customer', name: 'Shop · checkout and delivery details', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
   { id: 'shop-on-hold', group: 'Customer', name: 'Shop order · on hold after a failed delivery (the order header names the hold)', route: `/order/${shopHold.id}`, file: 'src/app/order/[id].tsx, src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
   { id: 'shop-consent', group: 'Customer', name: 'Shop order · the shop asks before a substitution (approve, decline, add time)', route: `/order/${shopConsent.id}`, file: 'src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer' },
+  { id: 'shop-list-night', group: 'Customer', name: 'Shop delivery · Night theme', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-store-night', group: 'Customer', name: 'Shop catalogue · Night theme', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-item-night', group: 'Customer', name: 'Shop item · Night theme', route: `/shop/${bakery.id}`, file: 'src/shop-item-sheet.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-cart-night', needs: 'input,textarea', group: 'Customer', name: 'Shop cart · Night theme', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-on-hold-night', group: 'Customer', name: 'Shop hold · Night theme', route: `/order/${shopHold.id}`, file: 'src/app/order/[id].tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-consent-night', group: 'Customer', name: 'Shop consent · Night theme', route: `/order/${shopConsent.id}`, file: 'src/shop-ui.tsx (ShopCustomerPanel)', role: 'customer', theme: 'night' },
+  { id: 'shop-list-photo', group: 'Customer', name: 'Shop list · photo, rating and order again', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer' },
+  { id: 'shop-store-soldout', group: 'Customer', name: 'Shop store · popular items and sold out', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer' },
+  { id: 'shop-cart-changed', group: 'Customer', name: 'Shop cart · changed lines', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
+  { id: 'shop-cart-far', group: 'Customer', name: 'Shop cart · far address confirmation', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer' },
+  { id: 'shop-edit-address', group: 'Customer', name: 'Shop order · edit delivery address', route: `/order/${shopEditable.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
+  { id: 'shop-refund', group: 'Customer', name: 'Shop order · refund recorded', route: `/order/${shopRefund.id}`, file: 'src/app/order/[id].tsx', role: 'customer' },
+  { id: 'shop-list-photo-night', group: 'Customer', name: 'Shop list · photo, rating and order again · Night theme', route: '/shop', file: 'src/app/shop/index.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-store-soldout-night', group: 'Customer', name: 'Shop store · popular items and sold out · Night theme', route: `/shop/${bakery.id}`, file: 'src/app/shop/[id].tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-cart-changed-night', group: 'Customer', name: 'Shop cart · changed lines · Night theme', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-cart-far-night', group: 'Customer', name: 'Shop cart · far address confirmation · Night theme', route: '/shop/cart', file: 'src/app/shop/cart.tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-edit-address-night', group: 'Customer', name: 'Shop order · edit delivery address · Night theme', route: `/order/${shopEditable.id}`, file: 'src/app/order/[id].tsx', role: 'customer', theme: 'night' },
+  { id: 'shop-refund-night', group: 'Customer', name: 'Shop order · refund recorded · Night theme', route: `/order/${shopRefund.id}`, file: 'src/app/order/[id].tsx', role: 'customer', theme: 'night' },
   { id: 'merchant-inbox', group: 'Merchant', name: 'Merchant mode · inbox with a new order and its accept clock', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant' },
   { id: 'merchant-new-order', group: 'Merchant', name: 'Merchant · accept with preparation minutes or decline with a reason', route: `/merchant/order/${shopNew.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-preparing', group: 'Merchant', name: 'Merchant · preparing: weights, substitutes and the packing record', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
   { id: 'merchant-catalogue', group: 'Merchant', name: 'Merchant · items, prices and out-of-stock switch', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
   { id: 'merchant-settings', group: 'Merchant', name: 'Merchant · shop status, hours and balance', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx, src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-new-order-urgent', group: 'Merchant', name: 'Merchant · urgent new order under two minutes', route: `/merchant/order/${shopUrgent.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
+  { id: 'merchant-preparing-late', group: 'Merchant', name: 'Merchant · preparing late with captain row', route: `/merchant/order/${shopLate.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant' },
+  { id: 'merchant-history', group: 'Merchant', name: 'Merchant · cursor-paged order history', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant' },
+  { id: 'merchant-item-snooze', group: 'Merchant', name: 'Merchant · catalogue item snooze choices', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant' },
+  { id: 'merchant-item-edit', group: 'Merchant', name: 'Merchant · edit item description and delete disclosure', route: '/merchant/catalogue', file: 'src/merchant-item-form.tsx', role: 'merchant' },
+  { id: 'merchant-hours', group: 'Merchant', name: 'Merchant · split hours editor', route: '/merchant/shop', file: 'src/merchant-hours.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-go-live', group: 'Merchant', name: 'Merchant · go-live checklist', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'goLive', shopProfile: true },
+  { id: 'merchant-rejected', group: 'Merchant', name: 'Merchant · rejected application and resubmit', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'rejected', shopProfile: true },
+  { id: 'merchant-inbox-night', group: 'Merchant', name: 'Merchant inbox · Night theme', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-new-order-night', group: 'Merchant', name: 'Merchant new order · Night theme', route: `/merchant/order/${shopNew.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-preparing-night', group: 'Merchant', name: 'Merchant preparing · Night theme', route: `/merchant/order/${shopReady.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-catalogue-night', group: 'Merchant', name: 'Merchant catalogue · Night theme', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-settings-night', group: 'Merchant', name: 'Merchant shop settings · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-new-order-urgent-night', group: 'Merchant', name: 'Merchant urgent new order · Night theme', route: `/merchant/order/${shopUrgent.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-preparing-late-night', group: 'Merchant', name: 'Merchant late preparing · Night theme', route: `/merchant/order/${shopLate.id}`, file: 'src/app/merchant/order/[id].tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-history-night', group: 'Merchant', name: 'Merchant history · Night theme', route: '/merchant', file: 'src/app/merchant/index.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-item-snooze-night', group: 'Merchant', name: 'Merchant item snooze · Night theme', route: '/merchant/catalogue', file: 'src/app/merchant/catalogue.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-item-edit-night', group: 'Merchant', name: 'Merchant item edit · Night theme', route: '/merchant/catalogue', file: 'src/merchant-item-form.tsx', role: 'merchant', theme: 'night' },
+  { id: 'merchant-hours-night', group: 'Merchant', name: 'Merchant hours · Night theme', route: '/merchant/shop', file: 'src/merchant-hours.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-go-live-night', group: 'Merchant', name: 'Merchant go-live · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'goLive', theme: 'night', shopProfile: true },
+  { id: 'merchant-rejected-night', group: 'Merchant', name: 'Merchant rejected · Night theme', route: '/merchant/shop', file: 'src/app/merchant/shop.tsx', role: 'rejected', theme: 'night', shopProfile: true },
   { id: 'admin-shops', group: 'Admin', name: 'Shops · orders that need attention, terms, licence, payouts', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shops-night', group: 'Admin', name: 'Shops · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'merchant-insights', group: 'Merchant', name: 'Merchant insights', route: '/merchant/shop', file: 'src/merchant-insights.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-insights-night', group: 'Merchant', name: 'Merchant insights · Night theme', route: '/merchant/shop', file: 'src/merchant-insights.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'merchant-statement', group: 'Merchant', name: 'Merchant dated statement', route: '/merchant/shop', file: 'src/merchant-settings.tsx', role: 'merchant', shopProfile: true },
+  { id: 'merchant-statement-night', group: 'Merchant', name: 'Merchant dated statement · Night theme', route: '/merchant/shop', file: 'src/merchant-settings.tsx', role: 'merchant', theme: 'night', shopProfile: true },
+  { id: 'admin-shop-detail', group: 'Admin', name: 'Admin shop detail', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-detail-night', group: 'Admin', name: 'Admin shop detail · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-shop-new', group: 'Admin', name: 'Admin add shop', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-new-night', group: 'Admin', name: 'Admin add shop · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-shop-towns', group: 'Admin', name: 'Admin shop towns', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin' },
+  { id: 'admin-shop-towns-night', group: 'Admin', name: 'Admin shop towns · Night theme', route: '/admin/merchants', file: 'src/app/admin/merchants.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-user-cash-paused', group: 'Admin', name: 'Admin user · cash shop pause', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
+  { id: 'admin-user-cash-paused-night', group: 'Admin', name: 'Admin user · cash shop pause · Night theme', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin', theme: 'night' },
   { id: 'driver-pending', group: 'Driver', name: 'Awaiting approval', route: '/driver', file: 'src/app/driver/index.tsx', role: 'pending' },
   { id: 'driver-jobs', group: 'Driver', name: 'Jobs', route: '/driver', file: 'src/app/driver/index.tsx', role: 'driver' },
   { id: 'driver-idle', group: 'Driver', name: 'Jobs · no job assigned, presence card offline (go-online not pressed)', route: '/driver', file: 'src/app/driver/index.tsx', role: 'idle' },
@@ -393,6 +536,8 @@ const screens = [
   { id: 'admin-orders', group: 'Admin', name: 'All orders', route: '/admin/orders', file: 'src/app/admin/orders.tsx', role: 'admin' },
   { id: 'admin-order', group: 'Admin', name: 'Parcel · delivery code recovery', route: `/order/${proofRecovery.id}`, file: 'src/app/order/[id].tsx', role: 'admin' },
   { id: 'admin-users', group: 'Admin', name: 'Users', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin' },
+  { id: 'admin-users-night', group: 'Admin', name: 'Users · Night theme', route: '/admin/users', file: 'src/app/admin/users.tsx', role: 'admin', theme: 'night' },
+  { id: 'admin-dashboard-night', group: 'Admin', name: 'Dashboard · Night theme', route: '/admin', file: 'src/app/admin/index.tsx', role: 'admin', theme: 'night' },
   { id: 'admin-captain-papers', group: 'Admin', name: 'Captain papers', route: '/admin/users', file: 'src/captain-papers-card.tsx', role: 'admin' },
   { id: 'admin-more', group: 'Admin', name: 'More: the pages that leave the phone tab bar', route: '/admin/more', file: 'src/app/admin/more.tsx', role: 'admin' },
   { id: 'admin-places-hidden', group: 'Admin', name: 'Public places: find one to hide, and the hidden ones to show again', route: '/admin/places', file: 'src/hidden-places.tsx', role: 'admin' },
@@ -409,34 +554,93 @@ const screens = [
     { id: 'book-pin-failed', route: '/book?service=parcel&from=ramallah&to=nablus', role: 'customer', state: 'pin', keep: 'searchLabel' },
   ] : []),
 ].filter(s => (!only || only.includes(s.id)) && (!audit || s.group !== 'Admin'));
-const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token };
+const tokens = { atPickup: pickupCaptain.token, waiting: waitingCaptain.token, customer: layla.token, rider: nour.token, driver: ahmad.token, courier: recoveryDriver.token, idle: idleDriver.token, pending: sami.token, admin: boss.token, merchant: baker.token, goLive: pendingBaker.token, rejected: rejectedBaker.token };
 
 // ---------- 4. capture ----------
 const { chromium } = await import('playwright');
 // Without a named GL backend the headless compositor drops the top of a full-screen map canvas: the canvas is whole, the PNG is not.
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   ...(process.env.SCREENS_CHROMIUM && { executablePath: process.env.SCREENS_CHROMIUM }) });
-// Draw the repository's own transparent objects on a warm background. Upload
-// through the real API so every captured URL exercises the same serving path.
+// Paint photographic studio still lifes on a warm background. Upload through the
+// real API so every captured URL exercises the same serving path.
 const studio = await browser.newPage();
 async function shopPhoto(token, names, background) {
-  const objects = names.map(name => readFileSync(join(root, 'assets', 'art', name + '.webp')).toString('base64'));
-  const base64 = await studio.evaluate(async ({ objects, background }) => {
+  // The capture fixture intentionally paints a small studio still life instead of
+  // reusing the app's illustrative art. The resulting JPEGs exercise the real
+  // merchant photo upload and serving path while keeping A-SYS-1 photographic.
+  const base64 = await studio.evaluate(async ({ names, background }) => {
     const canvas = document.createElement('canvas');
-    canvas.width = objects.length === 1 ? 320 : 800;
-    canvas.height = 320;
+    canvas.width = names.length === 1 ? 640 : 1200;
+    canvas.height = 720;
     const context = canvas.getContext('2d');
-    context.fillStyle = background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    for (const [index, bytes] of objects.entries()) {
-      const image = new Image();
-      image.src = 'data:image/webp;base64,' + bytes;
-      await image.decode();
-      const size = objects.length === 1 || index === 1 ? 272 : 208;
-      context.drawImage(image, (index + 0.5) * canvas.width / objects.length - size / 2, (canvas.height - size) / 2, size, size);
+    const { width, height } = canvas;
+    const light = context.createRadialGradient(width * 0.5, height * 0.18, 24, width * 0.5, height * 0.35, width * 0.82);
+    light.addColorStop(0, '#fff8e8'); light.addColorStop(0.55, background); light.addColorStop(1, '#b87845');
+    context.fillStyle = light; context.fillRect(0, 0, width, height);
+    context.fillStyle = 'rgba(116,67,36,.16)'; context.fillRect(0, height * 0.68, width, height * 0.32);
+    for (let i = 0; i < 900; i++) {
+      const x = (i * 83) % width, y = (i * 47) % height;
+      context.fillStyle = `rgba(255,245,220,${0.015 + (i % 5) * 0.004})`;
+      context.fillRect(x, y, 1 + (i % 3), 1);
     }
-    return canvas.toDataURL('image/jpeg', 0.84).split(',')[1];
-  }, { objects, background });
+    const shadow = (x, y, rx, ry, alpha = .25) => {
+      context.save(); context.filter = `blur(${Math.max(8, ry * .18)}px)`;
+      context.fillStyle = `rgba(48,28,17,${alpha})`; context.beginPath(); context.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); context.fill(); context.restore();
+    };
+    const bread = (x, y, scale, sesame = false) => {
+      shadow(x, y + 120 * scale, 150 * scale, 34 * scale);
+      const g = context.createRadialGradient(x - 40 * scale, y - 42 * scale, 12, x, y, 150 * scale);
+      g.addColorStop(0, '#e7ad58'); g.addColorStop(.62, '#b9652c'); g.addColorStop(1, '#6c341e');
+      context.fillStyle = g; context.beginPath(); context.ellipse(x, y, 150 * scale, 102 * scale, -.08, 0, Math.PI * 2); context.fill();
+      context.strokeStyle = 'rgba(255,220,148,.7)'; context.lineWidth = 9 * scale;
+      for (let i = -1; i <= 1; i++) { context.beginPath(); context.moveTo(x + i * 55 * scale, y - 60 * scale); context.quadraticCurveTo(x + i * 35 * scale, y, x + i * 45 * scale, y + 60 * scale); context.stroke(); }
+      if (sesame) for (let i = 0; i < 34; i++) { const a = i * 1.91, r = (i % 7) / 7 * 75 * scale; context.fillStyle = '#f6df9b'; context.beginPath(); context.ellipse(x + Math.cos(a) * r, y + Math.sin(a) * r * .58, 4 * scale, 2 * scale, a, 0, Math.PI * 2); context.fill(); }
+    };
+    const flatbread = (x, y, scale) => {
+      shadow(x, y + 95 * scale, 156 * scale, 28 * scale);
+      const g = context.createRadialGradient(x - 36 * scale, y - 34 * scale, 10, x, y, 150 * scale);
+      g.addColorStop(0, '#e7c77f'); g.addColorStop(.7, '#aa6d36'); g.addColorStop(1, '#5d341f');
+      context.fillStyle = g; context.beginPath(); context.ellipse(x, y, 158 * scale, 94 * scale, -.12, 0, Math.PI * 2); context.fill();
+      for (let i = 0; i < 24; i++) { const a = i * 2.4, r = 28 + (i % 5) * 18; context.fillStyle = i % 2 ? '#65712a' : '#9a7623'; context.beginPath(); context.arc(x + Math.cos(a) * r * scale, y + Math.sin(a) * r * .55 * scale, 5 * scale, 0, Math.PI * 2); context.fill(); }
+      context.strokeStyle = 'rgba(255,225,155,.5)'; context.lineWidth = 7 * scale; context.beginPath(); context.ellipse(x, y, 138 * scale, 76 * scale, -.12, 0, Math.PI * 2); context.stroke();
+    };
+    const dairy = (x, y, scale) => {
+      shadow(x, y + 96 * scale, 110 * scale, 25 * scale);
+      const bowl = context.createLinearGradient(x, y - 18 * scale, x, y + 82 * scale); bowl.addColorStop(0, '#fffef7'); bowl.addColorStop(1, '#b9c4c7');
+      context.fillStyle = bowl; context.beginPath(); context.ellipse(x, y + 30 * scale, 112 * scale, 72 * scale, 0, 0, Math.PI * 2); context.fill();
+      const cream = context.createRadialGradient(x - 22 * scale, y - 24 * scale, 6, x, y, 92 * scale); cream.addColorStop(0, '#fffef1'); cream.addColorStop(1, '#e1d4a9');
+      context.fillStyle = cream; context.beginPath(); context.ellipse(x, y, 91 * scale, 42 * scale, 0, 0, Math.PI * 2); context.fill();
+      context.fillStyle = '#6d8e57'; for (let i = 0; i < 10; i++) { const a = i * .9; context.beginPath(); context.ellipse(x + Math.cos(a) * 52 * scale, y + Math.sin(a) * 20 * scale, 5 * scale, 2 * scale, a, 0, Math.PI * 2); context.fill(); }
+    };
+    const pastry = (x, y, scale) => {
+      shadow(x, y + 86 * scale, 118 * scale, 24 * scale);
+      const g = context.createRadialGradient(x - 30 * scale, y - 30 * scale, 8, x, y, 120 * scale);
+      g.addColorStop(0, '#ffe2a0'); g.addColorStop(.62, '#c88345'); g.addColorStop(1, '#71391f');
+      context.fillStyle = g; context.beginPath(); context.roundRect(x - 118 * scale, y - 58 * scale, 236 * scale, 116 * scale, 26 * scale); context.fill();
+      context.fillStyle = 'rgba(255,244,190,.62)'; context.beginPath(); context.ellipse(x, y - 10 * scale, 74 * scale, 26 * scale, 0, 0, Math.PI * 2); context.fill();
+      context.strokeStyle = 'rgba(255,224,142,.7)'; context.lineWidth = 5 * scale;
+      for (let i = -2; i <= 2; i++) { context.beginPath(); context.moveTo(x - 78 * scale, y + i * 16 * scale); context.quadraticCurveTo(x, y + i * 16 * scale - 12 * scale, x + 78 * scale, y + i * 16 * scale); context.stroke(); }
+    };
+    const knafeh = (x, y, scale) => {
+      shadow(x, y + 92 * scale, 130 * scale, 24 * scale);
+      const g = context.createLinearGradient(x, y - 65 * scale, x, y + 65 * scale); g.addColorStop(0, '#ffc95d'); g.addColorStop(.55, '#b96b22'); g.addColorStop(1, '#6d351a');
+      context.fillStyle = g; context.beginPath(); context.roundRect(x - 125 * scale, y - 62 * scale, 250 * scale, 124 * scale, 22 * scale); context.fill();
+      context.fillStyle = '#88a849'; for (let i = 0; i < 26; i++) { const a = i * 1.7, rx = 95 * scale, ry = 39 * scale; context.beginPath(); context.ellipse(x + Math.cos(a) * rx * .7, y + Math.sin(a) * ry, 5 * scale, 3 * scale, a, 0, Math.PI * 2); context.fill(); }
+      context.strokeStyle = 'rgba(255,239,165,.75)'; context.lineWidth = 3 * scale; for (let i = -3; i < 4; i++) { context.beginPath(); context.moveTo(x - 108 * scale, y + i * 15 * scale); context.lineTo(x + 108 * scale, y + i * 15 * scale + 20 * scale); context.stroke(); }
+    };
+    names.forEach((name, index) => {
+      const x = width * (index + .5) / names.length, scale = names.length === 1 ? 1.22 : .72;
+      const y = height * .54 + (index % 2) * 10;
+      if (name === 'kaak') bread(x, y, scale, true);
+      else if (name === 'bread') bread(x, y, scale, false);
+      else if (name === 'manakish') flatbread(x, y, scale);
+      else if (name === 'milk' || name === 'cheese') dairy(x, y, scale);
+      else if (name === 'knafeh') knafeh(x, y, scale);
+      else if (name === 'cake' || name === 'cookie') pastry(x, y, scale);
+      else { pastry(x, y, scale); }
+    });
+    return canvas.toDataURL('image/jpeg', .9).split(',')[1];
+  }, { names, background });
   const result = await fetch(api + '/merchant/photos', { method: 'POST', body: Uint8Array.from(atob(base64), ch => ch.charCodeAt(0)),
     headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` } });
   assert.equal(result.status, 200);
@@ -544,27 +748,74 @@ for (const { language, theme } of variants) {
       if (cart) localStorage.setItem(cartKey, JSON.stringify(cart));
     }, { token: screen.role ? tokens[screen.role] : null, language, onboarded: !screen.fresh, theme: audit ? theme : screen.theme ?? 'day',
       // The cart belongs to one account (shopCartKey in src/shop-cart.ts); the device-wide v1 key of older builds is never read.
-      cart: screen.id === 'shop-cart' ? exampleCart : null, cartKey: `wind.shopCart.v2.${layla.user.id}` });
+      cart: ['shop-cart', 'shop-cart-night', 'shop-cart-changed', 'shop-cart-changed-night', 'shop-cart-far', 'shop-cart-far-night'].includes(screen.id) ? exampleCart : null, cartKey: `wind.shopCart.v2.${layla.user.id}` });
     const page = await context.newPage();
     const base = `http://localhost:${WEB_PORT}`;
+    if (screen.id === 'shop-cart-far' || screen.id === 'shop-cart-far-night') {
+      await context.grantPermissions(['geolocation'], { origin: base });
+      await context.setGeolocation({ latitude: 31.9000, longitude: 35.2000, accuracy: 10 });
+      // Keep the customerShopFix module state alive. A second tab or a document reload resets it.
+      await page.addInitScript(() => {
+        const markResolved = success => position => {
+          window.__windFixResolved = true;
+          success(position);
+        };
+        const getCurrentPosition = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
+        navigator.geolocation.getCurrentPosition = (success, error, options) => getCurrentPosition(markResolved(success), error, options);
+        const watchPosition = navigator.geolocation.watchPosition.bind(navigator.geolocation);
+        navigator.geolocation.watchPosition = (success, error, options) => watchPosition(markResolved(success), error, options);
+      });
+      await page.goto(`${base}/book`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__windFixResolved === true, undefined, { timeout: 10_000 });
+      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: copy[language].back, exact: true }).first().click();
+      await page.getByRole('radio', { name: copy[language].personalShop, exact: true }).click();
+      const escapeNav = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      await page.getByRole('button', {
+        name: new RegExp(`^(${escapeNav(copy[language].personalShopNoAddress)}|${escapeNav(copy[language].personalShopWhere.split('{address}')[0].trim())})`),
+      }).first().click();
+      await page.getByRole('button', { name: new RegExp(`^${copy[language].shopViewCart.split('{shop}')[0].trim()}`) }).click();
+    }
+    if (screen.id === 'shop-cart-changed' || screen.id === 'shop-cart-changed-night') {
+      // The cart is opened with a real basket, then the latest catalogue response
+      // changes one line so the checkout's normal retry path raises its refresh Banner.
+      await page.route(url => url.pathname === `/api/shop/merchants/${bakery.id}`, async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const item = body.items.find(item => item.id === cheese.id);
+        if (item) item.priceAgorot += 100;
+        await route.fulfill({ response, json: body });
+      });
+      await page.route(url => url.pathname === '/api/orders', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        return route.fulfill({
+          status: 409,
+          headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type' },
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'price_changed' }),
+        });
+      });
+    }
     if (screen.shopProfile) {
       // The main screenshot fixture still exercises legacy merchant access. This view uses the same
       // seeded merchant and endpoints with the Shop profile presented to the app.
       let personal = false;
-      const withShop = me => ({ ...me, accountProfile: {
+      const withShop = (me, profileShop = bakery) => ({ ...me, accountProfile: {
         mode: personal ? 'personal' : 'shop', revision: personal ? 2 : 1, role: 'customer', captain: null, captainOnline: false, workInHand: false,
-        shop: { id: bakery.id, name: bakery.name, state: 'active' }, shopOrdersOpen: audit ? 1 : undefined,
+        shop: { id: profileShop.id, name: profileShop.name, state: profileShop === rejectedShop ? 'pending' : 'active' }, shopOrdersOpen: audit ? 1 : undefined,
       } });
       let account;
       await page.route(url => url.pathname === '/api/me', async route => {
         const response = await route.fetch();
         account = await response.json();
-        await route.fulfill({ response, json: withShop(account) });
+        const profileShop = screen.role === 'goLive' ? pendingShop : screen.role === 'rejected' ? rejectedShop : bakery;
+        await route.fulfill({ response, json: withShop(account, profileShop) });
       });
       if (audit) await page.route(url => url.pathname === '/api/session/mode', async route => {
         assert.deepEqual(route.request().postDataJSON(), { mode: 'personal', expectedRevision: 1 });
         personal = true;
-        await route.fulfill({ json: withShop(account) });
+        const profileShop = screen.role === 'goLive' ? pendingShop : screen.role === 'rejected' ? rejectedShop : bakery;
+        await route.fulfill({ json: withShop(account, profileShop) });
       });
     }
 
@@ -589,7 +840,8 @@ for (const { language, theme } of variants) {
     }
 
     // The server drops a driver fix after 120 s; send a fresh one so the live screen never depends on run time.
-    if (screen.fix) await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
+    if (screen.fix)
+      await call('/location', ahmad.token, { latitude: 32.318, longitude: 35.035, heading: 235 });
     const seededRoadIds = [];
     if (screen.id === 'roads' && !(await call('/roads', ahmad.token)).length) {
       const qalandiya = (await call('/admin/roads', boss.token, { name: 'حاجز قلنديا', cities: ['ramallah', 'jerusalem'] })).find(r => r.name === 'حاجز قلنديا');
@@ -599,7 +851,13 @@ for (const { language, theme } of variants) {
     }
     // The free wait lasts five minutes and the run is longer: start it just before each shot.
     if (screen.id === 'driver-ride-waiting') db.prepare('UPDATE ride_lifecycle SET arrived_at = ? WHERE order_id = ?').run(Date.now() - 90_000, atPickup[1].id);
-    await page.goto(base + screen.route, { waitUntil: 'load' });
+    if (screen.id === 'merchant-new-order-urgent' || screen.id === 'merchant-new-order-urgent-night')
+      db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() + 95_000, shopUrgent.id);
+    if (screen.id !== 'shop-cart-far' && screen.id !== 'shop-cart-far-night') {
+      if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night')
+        await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
+      await page.goto(base + screen.route, { waitUntil: 'load' });
+    }
     if (audit) await audit.ready(page);
     else {
       await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => console.log(`no network idle on ${screen.id}, capturing anyway`)); // a live screen holds a long-poll open
@@ -637,7 +895,7 @@ for (const { language, theme } of variants) {
       await page.getByRole('button', { name: `${words.papersRecord}: كريم علي`, exact: true }).click();
       await page.getByRole('textbox', { name: words.docCameraRefLabel, exact: true }).scrollIntoViewIfNeeded();
     }
-    if (screen.id === 'shop-item') {
+    if (screen.id === 'shop-item' || screen.id === 'shop-item-night') {
       const name = item => language === 'ar' ? item.nameAr : item.nameEn;
       await page.getByRole('button', { name: words.shopAddItem.replace('{item}', name(manakish)), exact: true }).click();
       const [size, extras] = manakish.variantGroups;
@@ -647,7 +905,7 @@ for (const { language, theme } of variants) {
       await page.getByRole('button', { name: new RegExp(`^${words.shopAddItem.replace('{item}', name(manakish))}.*13`) }).waitFor(); // 6 + 4 + 3
       await page.waitForTimeout(300);
     }
-    if (screen.id === 'shop-consent') {
+    if (screen.id === 'shop-consent' || screen.id === 'shop-consent-night') {
       assert.equal(await page.getByRole('button', { name: words.shopApprove, exact: true }).isEnabled(), true);
       assert.equal(await page.getByRole('button', { name: words.shopDecline, exact: true }).isEnabled(), true);
       // The label states the server's interval, with the number kept left to right between invisible marks.
@@ -672,7 +930,7 @@ for (const { language, theme } of variants) {
       const cashRecord = words.cashRecord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       await page.getByRole('button', { name: new RegExp(`^${cashRecord}:`) }).waitFor();
     }
-    if (screen.id === 'merchant-settings') {
+    if (['merchant-settings', 'merchant-settings-night', 'merchant-hours', 'merchant-hours-night'].includes(screen.id)) {
       await page.getByRole('button', { name: words.merchantPause, exact: true }).waitFor();
       const hoursBtn = page.getByRole('button', { name: new RegExp(words.merchantHours) });
       await hoursBtn.waitFor();
@@ -680,8 +938,78 @@ for (const { language, theme } of variants) {
       await hoursBtn.click();
       const saveHours = page.getByRole('button', { name: words.merchantSaveHours, exact: true });
       await saveHours.waitFor();
-      await hoursBtn.click();
-      await saveHours.waitFor({ state: 'hidden' });
+      if (screen.id === 'merchant-hours' || screen.id === 'merchant-hours-night')
+        await page.getByRole('radio', { name: '08:00–22:00' }).first().click();
+      if (screen.id === 'merchant-settings' || screen.id === 'merchant-settings-night') {
+        await hoursBtn.click();
+        await saveHours.waitFor({ state: 'hidden' });
+      }
+    }
+    if (screen.id === 'merchant-new-order-urgent' || screen.id === 'merchant-new-order-urgent-night') {
+      await page.getByText(words.merchantNote, { exact: false }).first().waitFor();
+      await page.getByText(/1:/).first().waitFor();
+    }
+    if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night') {
+      await page.getByText(words.merchantPrepLate.split('{t}')[0].trim(), { exact: false }).waitFor();
+      await page.getByText(new RegExp(words.merchantCaptainEta.split('{name}')[1].split('{n}')[0].trim())).waitFor();
+    }
+    if (screen.id === 'merchant-history' || screen.id === 'merchant-history-night') {
+      await page.getByRole('radio', { name: new RegExp(words.merchantFilter_done) }).click();
+      await page.getByText(words.completed, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-item-snooze' || screen.id === 'merchant-item-snooze-night') {
+      await page.getByRole('switch', { checked: true }).first().click();
+      await page.getByRole('radio', { name: words.merchantOut2h, exact: true }).waitFor();
+      await page.getByRole('radio', { name: words.merchantOutToday, exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-item-edit' || screen.id === 'merchant-item-edit-night') {
+      await page.getByRole('button', { name: new RegExp(`^${words.edit}`) }).first().click();
+      const more = page.getByRole('button', { name: new RegExp(words.merchantMoreOptions) });
+      await more.waitFor();
+      await more.click();
+      await page.getByLabel(words.merchantDescription, { exact: true }).waitFor();
+      await page.getByRole('button', { name: words.merchantDeleteItem, exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-go-live' || screen.id === 'merchant-go-live-night')
+      await page.getByText(words.merchantGoLive, { exact: false }).first().waitFor();
+    if (screen.id === 'merchant-rejected' || screen.id === 'merchant-rejected-night')
+      await page.getByText(words.merchantRejected, { exact: false }).first().waitFor();
+    if (screen.id === 'merchant-insights' || screen.id === 'merchant-insights-night') {
+      await page.getByText(words.merchantSales, { exact: false }).first().waitFor();
+      await page.getByRole('radio', { name: words.merchant7Days, exact: true }).click();
+      await page.getByText(words.merchantTopItems, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'merchant-statement' || screen.id === 'merchant-statement-night') {
+      await page.getByRole('button', { name: new RegExp(words.merchantStatement) }).first().click();
+      await page.getByText(new RegExp(`(?:W-|${words.ledger_goods.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')})`)).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-detail' || screen.id === 'admin-shop-detail-night') {
+      await page.getByRole('button', { name: new RegExp(`${words.manage}.*مخبز الريحان`) }).first().click();
+      await page.getByRole('button', { name: words.adminShopIdentity, exact: true }).first().waitFor();
+      await page.getByText(words.merchantStatement, { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-new' || screen.id === 'admin-shop-new-night') {
+      await page.getByRole('button', { name: words.adminShopNew, exact: true }).first().click();
+      await page.getByLabel(words.adminShopOwnerPhone, { exact: true }).waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-shop-towns' || screen.id === 'admin-shop-towns-night') {
+      await page.getByRole('button', { name: words.adminShopTowns, exact: true }).first().click();
+      await page.getByText(city('ramallah')[language], { exact: false }).first().waitFor();
+      await page.waitForTimeout(150);
+    }
+    if (screen.id === 'admin-user-cash-paused' || screen.id === 'admin-user-cash-paused-night') {
+      await page.getByLabel(words.search, { exact: true }).fill('نادر سالم');
+      await page.getByRole('button', { name: /نادر سالم/ }).first().click();
+      await page.getByText(words.adminCashPaused, { exact: false }).first().waitFor();
+      await page.getByRole('button', { name: words.adminCashLift, exact: true }).waitFor();
+      await page.waitForTimeout(150);
     }
     if (audit) {
       await audit.check(page, screen, language, theme);
@@ -709,7 +1037,7 @@ for (const { language, theme } of variants) {
     const extra = fullScreenMap ? 0 : await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('div')]
       .filter(d => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 4)
       .map(d => d.scrollHeight - d.clientHeight)));
-    if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min(viewport.height + extra, 2600) }); await page.waitForTimeout(400); }
+    if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min((page.viewportSize()?.height ?? viewport.height) + extra, 2600) }); await page.waitForTimeout(400); }
     await mapsReady(page, `${screen.id} ${language}`);
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
@@ -733,7 +1061,7 @@ for (const { language, theme } of variants) {
       const ready = page.getByRole('button', { name: words.merchantReady, exact: true });
       await page.getByRole('radio', { name: words.merchantOpenBag.replace('{n}', '1'), exact: true }).click();
       assert.equal(await ready.isEnabled(), false, 'an empty open bag cannot be marked ready');
-      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) });
+      const item = page.getByRole('checkbox', { name: new RegExp(language === 'ar' ? bread.nameAr : bread.nameEn) }).last();
       await item.click();
       assert.equal(await item.getAttribute('aria-checked'), 'true');
       assert.equal(await ready.isEnabled(), true, 'the packing record unlocks the pinned ready action');
@@ -766,6 +1094,55 @@ for (const { language, theme } of variants) {
       assert.equal(sends[1], sends[0], 'restored checkout retries the exact command body');
       console.log(`Shop checkout passed a browser restart in ${language}`);
     }
+    if (screen.id === 'shop-cart-changed' || screen.id === 'shop-cart-changed-night') {
+      await page.getByRole('button', { name: words.shopPinSet, exact: true }).click();
+      await page.getByRole('button', { name: words.confirmPin, exact: true }).click();
+      await page.getByLabel(words.shopLandmark, { exact: true }).fill('Changed basket door');
+      await page.getByRole('button', { name: words.shopPlace, exact: false }).click();
+      await page.getByRole('alert').filter({ hasText: words.shopCartReview }).waitFor();
+      await page.getByRole('button', { name: words.shopCartReview, exact: true }).first().click();
+      await page.getByRole('alert').filter({ hasText: words.shopRepriced.split('{items}')[0].trim() }).waitFor();
+      const extra = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('div')]
+        .filter(d => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 4)
+        .map(d => d.scrollHeight - d.clientHeight)));
+      if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min((page.viewportSize()?.height ?? viewport.height) + extra, 2600) }); await page.waitForTimeout(400); }
+      await page.screenshot({ path: join(outDir, language, `${screen.id}.png`) });
+    }
+    if (screen.id === 'shop-cart-far' || screen.id === 'shop-cart-far-night') {
+      const pinBtn = page.getByRole('button', { name: words.shopPinSet, exact: true });
+      if (await pinBtn.count()) {
+        await pinBtn.click();
+        await page.getByRole('button', { name: words.confirmPin, exact: true }).click();
+      }
+      const landmarkInput = page.getByLabel(words.shopLandmark, { exact: true });
+      if (await landmarkInput.count()) await landmarkInput.fill('Far address door');
+      const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const [farPrefix, farSuffix] = words.shopFarPin.split('{n}');
+      await page.getByText(new RegExp(`${escapeRegExp(farPrefix)}[\\s\\u200e\\u200f\\u2066-\\u2069]*\\d+(?:\\.\\d+)?[\\s\\u200e\\u200f\\u2066-\\u2069]*${escapeRegExp(farSuffix)}`), { exact: false }).waitFor();
+      await page.getByRole('button', { name: words.shopFarOk, exact: true }).waitFor();
+      const extra = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('div')]
+        .filter(d => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 4)
+        .map(d => d.scrollHeight - d.clientHeight)));
+      if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min((page.viewportSize()?.height ?? viewport.height) + extra, 2600) }); await page.waitForTimeout(400); }
+      await page.screenshot({ path: join(outDir, language, `${screen.id}.png`) });
+    }
+    if (screen.id === 'shop-edit-address' || screen.id === 'shop-edit-address-night') {
+      await page.getByText(words.shopEditAddress, { exact: true }).first().click();
+      await page.getByLabel(words.shopLandmark, { exact: true }).waitFor();
+      await page.getByRole('button', { name: words.shopPinChange, exact: true }).waitFor();
+      const extra = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('div')]
+        .filter(d => ['auto', 'scroll'].includes(getComputedStyle(d).overflowY) && d.scrollHeight > d.clientHeight + 4)
+        .map(d => d.scrollHeight - d.clientHeight)));
+      if (extra) { await page.setViewportSize({ width: viewport.width, height: Math.min((page.viewportSize()?.height ?? viewport.height) + extra, 2600) }); await page.waitForTimeout(400); }
+      await page.screenshot({ path: join(outDir, language, `${screen.id}.png`) });
+    }
+    if (screen.id === 'shop-store-soldout' || screen.id === 'shop-store-soldout-night') {
+      await page.getByText(words.shopSoldOut, { exact: true }).waitFor();
+    }
+    if (screen.id === 'shop-refund' || screen.id === 'shop-refund-night') {
+      await page.getByText(words.shopReviewing, { exact: true }).waitFor();
+      await page.getByText(words.shopRefundRecorded.replace('{r}', ''), { exact: false }).waitFor();
+    }
     if (screen.theme === 'night') {
       // Compare actual surfaces with the current generated Wind palette.
       // Tiny (<32px) white glyphs (StopMark, JourneyRail line) use colors.night.onSign (#FFFFFF) on SignPanels, not a Day surface.
@@ -782,7 +1159,7 @@ for (const { language, theme } of variants) {
       assert.ok(!all.includes(rgb(colors.day.ground)), `${screen.id} ${language}: a Day ground (${rgb(colors.day.ground)}) on a Night shot`);
       assert.ok(!surfaces.includes(rgb(colors.day.surface)), `${screen.id} ${language}: a Day surface (${rgb(colors.day.surface)}) on a Night shot`);
     }
-    if (screen.id === 'admin-dashboard') {
+    if (screen.id === 'admin-dashboard' || screen.id === 'admin-dashboard-night') {
       const bar = await page.getByRole('button', { name: new RegExp(`: ${copy[language].commissionRevenue} `) }).last().boundingBox();
       const label = await page.getByTestId('chart-day').last().boundingBox();
       assert.ok(label.y >= bar.y + bar.height, `${language}: the chart's days sit under the bars`);
@@ -1630,7 +2007,9 @@ if (!audit && (!only || only.includes('booking-narrow'))) {
     for (const name of view.open?.(t) ?? []) await page.getByRole('button', { name, exact: true }).or(page.getByRole('radio', { name, exact: true })).first().click();
     if (view.service) {
       await page.getByRole('button', { name: new RegExp(`^${t.whenTitle}:`) }).click();
-      await page.getByRole('radio', { name: t.later, exact: true }).click();
+      const later = page.getByRole('radio', { name: t.later, exact: true });
+      await later.and(page.locator(':not([aria-disabled="true"])')).click();
+      await later.and(page.locator('[aria-checked="true"]')).waitFor({ timeout: 5000 });
       const textbox = name => page.getByRole('textbox', { name, exact: true });
       await textbox(view.service === 'ride' ? t.pickupNote_ride : t.pickupNote).fill('مدخل المبنى');
       await textbox(view.service === 'ride' ? t.dropoffNote_ride : t.dropoffNote).fill('الباب الرئيسي');

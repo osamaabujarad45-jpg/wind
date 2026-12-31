@@ -357,7 +357,7 @@ for (const [input, expected] of [
       '../../announcements': { useAnnouncement: announce },
       '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items: items() }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
-      '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
+      '../../command-id': { newRequestId: newId }, '../../model': model, '../../shop-sections': { knownShopSections: [{ ar: 'بقالة', en: 'Groceries' }], sectionLabel: (value, language) => value === 'بقالة' && language === 'en' ? 'Groceries' : value }, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
       '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' }, '../../order-plates': { Plate: 'Plate', PlateRow: 'PlateRow' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
       '../../shop-art': { itemArt: () => 'basket', kindOf: () => ({ key: 'grocery', category: 'grocery' }) }, '../../shop-pictures': { ItemPicture: 'ItemPicture' },
@@ -391,7 +391,7 @@ for (const [input, expected] of [
     items = [{ ...item, nameEn: 'Refreshed name', available: false }];
     await button(renderItemForm(), c.save).onPress();
     assert.deepEqual(edits, [{ path: '/merchant/items/1', body: {
-      section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', priceAgorot: item.priceAgorot, byWeight: false, available: false,
+      section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', descriptionAr: null, descriptionEn: null, priceAgorot: item.priceAgorot, byWeight: false, available: false,
     } }]);
   });
 

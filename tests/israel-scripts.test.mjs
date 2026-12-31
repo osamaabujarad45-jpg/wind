@@ -246,7 +246,9 @@ try {
     .replaceAll('/etc/wind-ingress-hold', hold)
     .replaceAll('/etc/caddy/Caddyfile', caddyConfig)
     .replaceAll('/etc/caddy/wind-tls-alias', join(root, 'tls-alias')));
-  const provision = () => spawnSync('bash', [preflight, 'pilot.example.org'], { encoding: 'utf8' });
+  const provision = () => spawnSync('bash', [preflight, 'pilot.example.org'], {
+    encoding: 'utf8', env: { ...process.env, WIND_SUPPORT_CONTACT: '+972597127547' },
+  });
   assert.equal(provision().status, 0, 'fresh host can provision');
   writeFileSync(caddyConfig, 'pilot.example.org {\n    respond 503\n}\n');
   assert.match(provision().stderr, /in maintenance/);
@@ -733,6 +735,23 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(r.status, 0, r.err);
   assert.match(r.err, /displaced database needs email reconciliation/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for the displaced journal');
+
+  // 8c. The restore ledger merge tolerates crash-truncated and marker lines, and a real deletion wins over
+  // an older local not_deleted record for the same account. An inferred external ledger can reopen Caddy.
+  rmSync(hold, { force: true }); setUnits(); freshDb(db);
+  const externalLedger = join(root, 'wind-deletions-20990101.jsonl');
+  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n{"\n{}\n');
+  writeFileSync(join(data, 'deletions.jsonl'), '{"userId":7,"createdAt":70,"deletedAt":100,"reason":"not_deleted"}\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  assert.equal(unit('caddy'), 'active', '--open reopens Caddy after a valid merged ledger');
+  const mergedLedger = readFileSync(join(data, 'deletions.jsonl'), 'utf8');
+  assert.match(mergedLedger, /"reason":"account_deleted"/);
+  assert.doesNotMatch(mergedLedger, /not_deleted/);
+  r = run(restore, [cleanCopy, '--open', join(root, 'missing-deletions.jsonl')]);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /no such deletion ledger: .*missing-deletions\.jsonl/);
+  rmSync(join(data, 'deletions.jsonl'), { force: true }); rmSync(externalLedger, { force: true });
 
   const earlierHold = 'install recovery pending\n';
   writeFileSync(hold, earlierHold);
