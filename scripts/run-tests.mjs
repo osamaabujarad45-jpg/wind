@@ -256,6 +256,7 @@ const suites = [
   "native-push-session.test.mjs",
   "native-push-navigation.test.mjs",
   "install-locale.test.mjs",
+  "release-watch.test.mjs",
   "perf-and-ios-pwa.test.mjs",
   "onboarding-guides.test.mjs",
   "android-map-touch.test.mjs",
