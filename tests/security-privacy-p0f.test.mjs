@@ -66,7 +66,8 @@ const caddyLegacy = read('../infra/vm/Caddyfile');
 const caddyIsrael = read('../infra/vm-israel/Caddyfile');
 assert.ok(caddyLegacy.includes('request_header -X-Wind-Control'), 'legacy Caddyfile strips X-Wind-Control');
 assert.ok(caddyIsrael.includes('request_header -X-Wind-Control'), 'Israel Caddyfile strips X-Wind-Control');
-assert.ok(caddyIsrael.includes('Strict-Transport-Security "max-age=31536000"'), 'Israel Caddyfile /download/* sets HSTS');
+assert.ok(caddyIsrael.includes('Strict-Transport-Security "max-age=31536000; includeSubDomains"'), 'Israel Caddyfile /download/* sets HSTS');
+assert.ok(caddyIsrael.includes('max_size 2MB'), 'Israel Caddyfile caps request bodies');
 assert.ok(caddyIsrael.includes('Referrer-Policy "no-referrer"'), 'Israel Caddyfile /download/* sets Referrer-Policy');
 
 const intentSrc = read('../src/app/+native-intent.ts');

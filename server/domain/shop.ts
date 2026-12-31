@@ -8,7 +8,7 @@
 // disputes and admin tools keep working. Every statement uses `?` placeholders and runs on SQLite and PostgreSQL.
 // The line is hidden unless WIND_ENABLED_SERVICES lists `shop` (ONE-13), and D-2 keeps it off in production until
 // PostgreSQL, off-host backup and a restore drill are in place.
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
 import type { PaymentRailId } from '../../src/payment-rails.ts';
@@ -1654,7 +1654,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       s!.pickup_failures = 0;
     }
     if (Number(s!.pickup_failures) >= lockedTries) fail(409, 'proof_locked');
-    if (latinDigits(String(body.code ?? '').trim()) !== s!.pickup_code) {
+    const actual = Buffer.from(latinDigits(String(body.code ?? '').trim()), 'utf8');
+    const wanted = Buffer.from(String(s!.pickup_code ?? ''), 'utf8');
+    if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) {
       await db.run('UPDATE shop_orders SET pickup_failures = pickup_failures + 1 WHERE order_id = ?', id);
       await audit(user.id, id, 'SHOP_PICKUP_FAILED');
       if (Number(s!.pickup_failures) + 1 === lockedTries) await push(await adminIds(), 'attention', id, '/admin/orders');

@@ -28,6 +28,8 @@ export default function Profile() {
   const [saved, setSaved] = useState(false);
   if (!me) return null;
   const { user } = me;
+  const showVehicle = me.accountProfile ? me.accountProfile.mode === 'captain' : user.role === 'driver';
+  const profileBits = [user.role !== 'customer' && c[user.role], showVehicle && user.vehicle && c[user.vehicle]].filter(Boolean);
   const changed = name.trim() !== user.name && name.trim().length > 0;
 
   async function save() {
@@ -78,8 +80,8 @@ export default function Profile() {
                   onSubmitEditing={changed ? save : undefined} />
               </View>
             </Row>
-            {(user.role !== 'customer' || user.vehicle) && <Txt variant="caption" style={{ marginBottom: space[3] }}>
-              {[user.role !== 'customer' && c[user.role], user.vehicle && c[user.vehicle]].filter(Boolean).join(' · ')}
+            {profileBits.length > 0 && <Txt variant="caption" style={{ marginBottom: space[3] }}>
+              {profileBits.join(' · ')}
             </Txt>}
             <ErrorText>{error}</ErrorText>
             {saved && !changed && <Txt variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, marginBottom: space[3] }}>{c.nameSaved}</Txt>}

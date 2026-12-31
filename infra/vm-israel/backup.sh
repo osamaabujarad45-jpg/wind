@@ -29,11 +29,12 @@ flock -w 900 8 || { echo "the database lock was held for 15 minutes (install or 
 mkdir -p "$DIR"
 exec 9>"$DIR/.lock" # one backup at a time, so every temporary file found here was left by a run that was killed (Sol recheck L4)
 flock -n 9 || { echo "another backup is running" >&2; exit 1; }
-find "$DIR" -maxdepth 1 \( -name '.wind-*.db.tmp' -o -name '.media-*.tmp' \) -delete
+find "$DIR" -maxdepth 1 \( -name '.wind-*.db.tmp' -o -name '.media-*.tmp' -o -name '.deletions-*.tmp' \) -delete
 STAMP=$(date +%F)
 TMP=$(mktemp --suffix=.db.tmp "$DIR/.wind-XXXXXX") # empty: VACUUM INTO accepts an empty target
 HDR=""; LIST=""; TAR=""
-trap 'rm -f -- "$TMP" ${HDR:+"$HDR"} ${LIST:+"$LIST"} ${TAR:+"$TAR"}' EXIT
+DELETIONS=""
+trap 'rm -f -- "$TMP" ${HDR:+"$HDR"} ${LIST:+"$LIST"} ${TAR:+"$TAR"} ${DELETIONS:+"$DELETIONS"}' EXIT
 DB_PATH="$DB" TARGET="$TMP" /opt/node/bin/node --disable-warning=ExperimentalWarning -e "
 const { DatabaseSync } = require('node:sqlite');
 const src = new DatabaseSync(process.env.DB_PATH, { readOnly: true, timeout: 5000 }); // never creates a file; tolerates active WAL writers
@@ -59,6 +60,18 @@ AT=$(date -u +%Y%m%dT%H%M%SZ); NAME="wind-$AT.db"
 # The bearer token goes to curl in a private header file, never on its command line (Haiku PR #101 M3).
 HDR=$(mktemp); chmod 600 "$HDR"
 printf 'Authorization: Bearer %s\nx-ms-version: 2023-11-03\nx-ms-blob-type: BlockBlob\nIf-None-Match: *\n' "$TOKEN" > "$HDR"; unset TOKEN
+DELETION_NAME="wind-deletions-$AT.jsonl"
+if [ -s /data/deletions.jsonl ]; then
+  DELETIONS=$(mktemp --suffix=.tmp "$DIR/.deletions-XXXXXX")
+  SOURCE_HASH=$(sha256sum /data/deletions.jsonl | awk '{print $1}')
+  cp -- /data/deletions.jsonl "$DELETIONS"
+  SNAPSHOT_HASH=$(sha256sum "$DELETIONS" | awk '{print $1}')
+  SOURCE_HASH_AFTER=$(sha256sum /data/deletions.jsonl | awk '{print $1}')
+  [ -n "$SOURCE_HASH" ] && [ "$SOURCE_HASH" = "$SNAPSHOT_HASH" ] && [ "$SOURCE_HASH" = "$SOURCE_HASH_AFTER" ] \
+    || { echo "deletion ledger hash verification failed or ledger changed during snapshot" >&2; exit 1; }
+  install -m 600 -- "$DELETIONS" "$DIR/wind-deletions-$STAMP.jsonl"
+  find "$DIR" -maxdepth 1 -name 'wind-deletions-*.jsonl' -mtime +13 -delete
+fi
 send_photos() { # called in a condition, where set -e does not act: every step checks itself
   local need SET
   # The snapshot says which photos must leave the VM, so an archive that lacks one is never taken for complete.
@@ -92,5 +105,10 @@ PHOTOS=sent; send_photos || PHOTOS=failed # orders and money still leave the VM 
 curl -fsS -m 300 -X PUT -T "$DIR/wind-$STAMP.db" -H @"$HDR" \
   "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/$NAME" -o /dev/null
 [ "$PHOTOS" = sent ] || { echo "the database was copied off the VM but the shop photos were not; last-ok not updated" >&2; exit 1; }
+if [ -n "$DELETIONS" ]; then
+  curl -fsS -m 300 -X PUT -T "$DELETIONS" -H @"$HDR" \
+    "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/$DELETION_NAME" -o /dev/null \
+    || { echo "the database was copied off the VM but the deletion ledger was not; last-ok not updated" >&2; exit 1; }
+fi
 touch "$DIR/last-ok"
 echo "backed up, verified and copied off the VM: wind-$STAMP.db -> $ACCOUNT/$CONTAINER/$NAME"

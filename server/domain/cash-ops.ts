@@ -67,14 +67,29 @@ export function registerCashOpsRoutes(route: Register, deps: Deps): void {
   // its own. The audit row links the two entries, and both stay on the captain's statement.
   const manual = "kind = 'adjustment' AND amount_cents > 0 AND order_id IS NULL AND (source IS NULL OR source = 'payout')";
   const reversalOf = async (entryId: number) => {
-    const event = await deps.one("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED' AND detail LIKE ? LIMIT 1", `{"entryId":${entryId},%`);
-    return event ? Number(JSON.parse(event.detail).reversalId) : null;
+    const events = await deps.all("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED'");
+    for (const event of events) {
+      try {
+        const detail = JSON.parse(String(event.detail));
+        if (Number(detail.entryId) === entryId) return Number(detail.reversalId);
+      } catch { /* malformed audit rows do not match a reversal */ }
+    }
+    return null;
   };
   route('GET', '/api/admin/cash/:id/adjustments', async ({ user, params }) => {
     deps.need(user, 'admin');
     await deps.needCashFinance(user);
     const rows = await deps.all(`SELECT * FROM cash_entries WHERE driver_id = ? AND ${manual} ORDER BY id DESC LIMIT 20`, Number(params[0]));
-    return Promise.all(rows.map(async row => ({ ...deps.cashEntry(row), reversedBy: await reversalOf(Number(row.id)) })));
+    const events = await deps.all("SELECT detail FROM security_events WHERE action = 'CASH_REVERSED'");
+    const reversals = new Map<number, number>();
+    for (const event of events) {
+      try {
+        const detail = JSON.parse(String(event.detail));
+        if (Number.isSafeInteger(Number(detail.entryId)) && Number.isSafeInteger(Number(detail.reversalId)))
+          reversals.set(Number(detail.entryId), Number(detail.reversalId));
+      } catch { /* malformed audit rows do not match a reversal */ }
+    }
+    return rows.map(row => ({ ...deps.cashEntry(row), reversedBy: reversals.get(Number(row.id)) ?? null }));
   });
   route('POST', '/api/admin/cash/:id/reverse', async ({ user, params, body }) => deps.settle(async () => {
     deps.need(user, 'admin');

@@ -668,7 +668,7 @@ export function AccountScreen() {
   const mode = profile?.mode === 'captain' ? c.profileCaptain : profile?.mode === 'shop' ? profile.shop?.name ?? c.profileShop : c.profilePersonal;
   const updates = profile?.updates?.count ?? 0;
   const facts = [
-    user.vehicle && c[user.vehicle],
+    user.vehicle && (profile ? profile.mode === 'captain' : user.role === 'driver') && c[user.vehicle],
     user.rating != null && `★ ${user.rating}`,
     user.priceRating != null && fill(c.priceStars, { r: user.priceRating }),
     user.role === 'driver' && !!user.trips && fill(c.tripsCount, { n: user.trips }),

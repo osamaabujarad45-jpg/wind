@@ -309,6 +309,7 @@ const suites = [
   "captain-papers.test.mjs",
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",
+  "wave0-p0-hardening.test.mjs",
   "ops-intake-reconcile-p0e.test.mjs",
   "shift-reconcile-day.test.mjs",
   "ux-hardening-p1dh.test.mjs",

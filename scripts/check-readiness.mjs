@@ -1,7 +1,7 @@
 // Wider UI regression after test:scenarios. Reuses its web export and an isolated API/database.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -15,6 +15,7 @@ const output = join(root, '.expo/readiness');
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-readiness-')), 'readiness.db');
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
+if (!existsSync(process.env.WEB_ROOT)) throw new Error(`Missing web export at ${process.env.WEB_ROOT}; run check-scenarios or expo export first`);
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 const readinessServices = (process.env.WIND_READINESS_SERVICES ?? process.env.WIND_ENABLED_SERVICES ?? 'parcel,ride,freight')
