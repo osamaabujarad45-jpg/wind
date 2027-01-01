@@ -6,7 +6,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { api, ApiError, apiSessionRevision, errorCode, storage, useApi } from '../api';
-import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, newBooking, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
+import { againForm, orderRequest, pendingKey, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking, scheduleSlots, type PendingBooking, type PendingOutcome } from '../booking';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../booking-submit';
 import { pickupErrorKey, pickupHintMs, watchPickupHint } from '../customer-location';
 import { pickupLocation, rememberedHere, rememberHere } from '../pickup-location';
 import { city, clampParcelPieceCount, CLOSED_MINUTES, isLocalParcel, isServiceCity, isServiceStop, isolate, isValidPhone, ltr, normalizePhone, offerRange, optionsFor, orderCode, parcelTierFare, quote, roadAlerts, sameDayBookingOpen, servedCity, sharedRideAllowed, SLOW_MINUTES, smartPrice, type CashPayer, type CityId, type PricePart, type Order, type ParcelPriority, type Places, type Point, type PriceQuote, type RecentRecipient, type Referral, type Road, type SavedPlace, type Service, aloud } from '../model';
@@ -897,16 +898,9 @@ function BookForm() {
       haptic.error(); setSlot(null); setSlotBucket({ bucket: Math.floor(at / (30 * 60_000)), at });
       setError(c.err_invalid_schedule); setScheduleOpen(true); setSheetOpen(true); return;
     }
-    const problems = {
-      pickupNote: pickupNote.trim() ? undefined : c.fieldRequired,
-      dropoffNote: dropoffNote.trim() ? undefined : c.fieldRequired,
-      detail: service === 'ride' || detail.trim() ? undefined : c.fieldRequired,
-      contact: isValidPhone(contact) ? undefined : err('invalid_phone'),
-      recipientPhone: !pending && service !== 'ride' && (!!recipientPhone.trim() || !!recipientName.trim()) && !isValidPhone(recipientPhone) ? err('invalid_phone') : undefined,
-      goods: service === 'ride' || pending || goodsOk ? undefined : c.prohibitedNeeded, // a pending replay was confirmed when it was first sent
-      riderPhone: !pending && forOtherRide && !isValidPhone(riderPhone) ? err('invalid_phone') : undefined,
-      rider: !pending && forOtherRide && !riderOk ? c.fieldRequired : undefined,
-    };
+    const problems = bookingProblems({ pending: !!pending, service, pickupNote, dropoffNote, detail, contact,
+      recipientPhone, recipientName, goodsOk, forOtherRide, riderPhone, riderOk,
+      fieldRequired: c.fieldRequired, prohibitedNeeded: c.prohibitedNeeded, invalidPhone: err('invalid_phone') });
     if (Object.values(problems).some(Boolean)) {
       haptic.error();
       setInvalid(problems);
@@ -920,8 +914,7 @@ function BookForm() {
     if (!pending && service === 'parcel' && priority === 'same_day' && !sameDayOpen) { setPriority('standard'); haptic.error(); setError(c.err_priority_cutoff); setSheetOpen(true); return; } // the next Request sends standard
     // A queued tap may still hold the last rendered callback after a device resumes.
     // Never use the fresh-fare fence for an already-sent command: recovery keeps its original identity.
-    const freshHoldExpired = () => !pending && !!smart?.quoteId && smart.quoteExpiresAt !== undefined
-      && deadlineMilliseconds(smart.quoteExpiresAt, smart.eta) === 0;
+    const freshHoldExpired = () => quoteHoldExpired(pending, smart, deadlineMilliseconds);
     if (freshHoldExpired()) { recheckQuoteClock(n => n + 1); return; }
     setInvalid({});
     sending.current = true;
@@ -931,17 +924,10 @@ function BookForm() {
     let saved = retrying; // a pending command is already on the device
     try {
       // Retry keeps the stored identity and payload: the server's command idempotency makes a lost answer safe to repeat.
-      const command = pending ? { ...pending, attemptedAt: Date.now() }
-        : newBooking({ service, pickupCity, dropoffCity, pickupPoint, ...(dropoffPoint && { dropoffPoint }), pickupNote, dropoffNote,
-          contact, detail, option, loadingHelp, shared: sharedSeats, quotedPrice: price,
-          ...(declaredScope && { declaredScope }), ...(service === 'ride' && askCaptainOffline && { confirmCaptainOffline: true as const }),
-          ...(service === 'parcel' && priority === 'same_day' && sameDayAllowed && { priority }),
-          ...(service === 'parcel' && payCash && { cashPayer }), // who pays cash; a non-cash rail is paid by the booker
-          ...(!payCash && { paymentMethod: selectedRail }),
-          ...(service === 'parcel' && { pieceCount }),
-          ...(service !== 'ride' && recipientPhone.trim() && { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }), ...(scheduledFor !== null && { scheduledFor }),
-          ...(forOtherRide && { pickupContact: riderPhone.trim(), riderConsent: true as const }),
-          ...(applied && { promoCode: applied.code, expectedDiscount: applied.discount }), ...(smart && { pricing: 'smart' as const }), ...(smart?.quoteId && { quoteId: smart.quoteId }) });
+      const command = buildBookingCommand({ pending, attemptedAt: Date.now(), service, pickupCity, dropoffCity, pickupPoint, dropoffPoint,
+        pickupNote, dropoffNote, contact, detail, option, loadingHelp, sharedSeats, quotedPrice: price, declaredScope,
+        askCaptainOffline, priority, sameDayAllowed, payCash, cashPayer, selectedRail, pieceCount, recipientName,
+        recipientPhone, scheduledFor, forOtherRide, riderPhone, applied, smart });
       setOutcome(null); // a new attempt invalidates the answer that arrived before it
       await storage.set(savedKey, JSON.stringify(command), true);
       saved = true;
@@ -969,40 +955,39 @@ function BookForm() {
       if (!current()) return;
       haptic.error();
       setSheetOpen(true);
+      const code = errorCode(e);
+      const actions = e instanceof ApiError && code !== 'network' ? classifyBookingApiError(code, e.status, retrying) : null;
       // Once the command is persisted, a transport failure is "saved, awaiting connection" —
       // the pending card below is already on screen. A failed write never claims it was saved.
       // A lost connection is ApiError('network'); a plain Error is a failed storage write.
-      if (!(e instanceof ApiError) || errorCode(e) === 'network') {
+      if (!actions) {
         setError(saved ? c.bookingOfflineSaved : c.bookingStorageError);
         if (saved && latest.current) void checkPending(latest.current); // an unknown answer arms the deadline re-check
       } else {
-        const confirmOffline = !retrying && errorCode(e) === 'captain_confirm_offline';
-        const consentNeeded = errorCode(e) === 'rider_consent_needed';
-        if (consentNeeded) {
+        if (actions.consentNeeded) {
           setForOther(true);
           setInvalid(i => ({ ...i, rider: c.fieldRequired }));
           setError(c.fixMarked);
           fixMarked.current = true;
           if (Platform.OS !== 'web') AccessibilityInfo.announceForAccessibility(aloud(c.fixMarked));
         } else {
-          setError(confirmOffline ? '' : err(e));
+          setError(actions.confirmOffline ? '' : err(e));
         }
-        if (confirmOffline) setOfflineAskedFor(consentKey);
-        if (e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status) && errorCode(e) !== 'idempotency_conflict'
-          && (!retrying || errorCode(e) === 'priority_cutoff') && errorCode(e) !== 'booking_command_expired') {
+        if (actions.confirmOffline) setOfflineAskedFor(consentKey);
+        if (actions.clearSavedCommand) {
           try { await storage.set(savedKey, null, true); if (!current()) return; latest.current = null; setPending(null); setOutcome(null); }
           catch { if (current()) setError(c.bookingStorageError); }
         // A retry refusal alone says nothing about an earlier POST. Check the durable receipt.
-        } else if (latest.current) void checkPending(latest.current);
+        } else if (actions.recheckPending && latest.current) void checkPending(latest.current);
       }
-      if (!retrying && errorCode(e) === 'price_changed') { await refresh(); if (!current()) return; requote(); } // new tariff or road state: customer confirms again
+      if (actions?.refreshAfterPriceChange) { await refresh(); if (!current()) return; requote(); } // new tariff or road state: customer confirms again
       if (!current()) return;
-      if (!retrying && ['quote_expired', 'quote_consumed', 'itinerary_changed', 'quote_not_found'].includes(errorCode(e) ?? '')) requote();
-      if (!retrying && ['invalid_promo', 'promo_used', 'invite_first_order_only'].includes(errorCode(e) ?? '')) {
+      if (actions?.requoteAfterExpiry) requote();
+      if (actions?.refreshPromo) {
         setPromo(null);
         api<Referral>('/me/referral').then(r => { if (current()) setCredits(r.credits); }).catch(() => undefined); // a used credit leaves the chip
       }
-      if (!retrying && errorCode(e) === 'promo_changed' && applied) void applyPromo(applied.code); // show the new discount, customer confirms again
+      if (actions?.reapplyPromo && applied) void applyPromo(applied.code); // show the new discount, customer confirms again
     } finally { sending.current = false; if (alive.current) setBusy(false); } // busy flags clear while mounted; only data writes are revision-gated
   }
 

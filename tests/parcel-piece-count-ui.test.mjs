@@ -30,7 +30,8 @@ assert.equal('pieceCount' in rideBody, false, 'rides never carry parcel piece co
 
 const book = source('../src/app/book.tsx');
 assert.doesNotMatch(book.slice(book.indexOf('const priceKey'), book.indexOf('const priceKey') + 500), /pieceCount/, 'piece count is outside quote inputs');
-assert.match(book, /service === 'parcel' && \{ pieceCount \}/, 'parcel booking adds piece count at submit');
+// tests/booking-submit.test.mjs checks that only a parcel command carries the count.
+assert.match(book, /buildBookingCommand\(\{[^}]*\bpieceCount\b[^}]*\}\)/, 'the booking command is built from the selected piece count');
 const driver = source('../src/app/driver/index.tsx');
 assert.match(driver, /parcelPieceCountText\(c\.parcelPiecesValue, selected\.pieceCount\)/, 'captain card uses the visibility helper');
 const order = source('../src/app/order/[id].tsx');

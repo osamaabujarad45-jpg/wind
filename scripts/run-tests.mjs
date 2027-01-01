@@ -158,6 +158,7 @@ const suites = [
   "booking-auth.test.mjs",
   "booking-gps-gesture.test.mjs",
   "booking-submit-guards.test.mjs",
+  "booking-submit.test.mjs",
   "booking-confirm-reentry.test.mjs",
   "booking-session-actions.test.mjs",
   "booking-retry-receipt.test.mjs",

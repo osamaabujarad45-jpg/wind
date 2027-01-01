@@ -10,7 +10,9 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { ApiError, errorCode } from '../src/api-client.ts';
 import { newBooking, orderRequest, pendingKey, pendingOutcome, pendingReleasable, readBooking } from '../src/booking.ts';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../src/booking-submit.ts';
 import { isServiceStop, isValidPhone } from '../src/model.ts';
+import { deadlineMilliseconds } from '../src/api-clock.ts';
 
 // Exercise the same onPress closure twice, not two calls through mutable React-state getters.
 // The first POST really commits in the Wind SQLite HTTP handler. No server listens on a port.
@@ -52,12 +54,14 @@ async function screen(phone, drop = false) {
   let loseResponse = drop, scheduledPending = null, holdClear;
   const ref = () => ({ current: false });
   const render = runInNewContext(code, {
-    newBooking, orderRequest, ApiError, errorCode, isValidPhone, isServiceStop, busy: false, alive: { current: true }, sending: ref(), settled, latest,
+    newBooking, orderRequest, bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired, deadlineMilliseconds,
+    ApiError, errorCode, isValidPhone, isServiceStop, busy: false, alive: { current: true }, sending: ref(), settled, latest,
     apiSessionRevision: () => 1, savedKey: pendingKey(userId), submitBlocked: false, scopeIncomplete: false,
-    routeChosen: true, scheduledFor: null, service: 'parcel', priority: 'standard', cashPayer: 'sender', payCash: true, goodsOk: true,
+    routeChosen: true, scheduledFor: null, service: 'parcel', priority: 'standard', sameDayAllowed: true, askCaptainOffline: false,
+    cashPayer: 'sender', selectedRail: 'cash', payCash: true, goodsOk: true,
     pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: { latitude: 31.906, longitude: 35.2 }, dropoffPoint: null,
     pickupNote: 'Fixture gate', dropoffNote: 'Fixture door', detail: 'Fixture box', contact: phone, option: 'small', pieceCount: 1,
-    loadingHelp: false, sharedSeats: false, forOtherRide: false, declaredScope: null, recipientPhone: '', recipientName: '',
+    loadingHelp: false, sharedSeats: false, forOtherRide: false, riderPhone: '', riderOk: false, declaredScope: null, recipientPhone: '', recipientName: '',
     applied: null, smart: null, price: 20, fixMarked: ref(), c: {}, err: e => e.message, haptic: { tap: noop, success: noop, error: noop },
     setInvalid: noop, setBusy: noop, setError: noop, setOutcome: noop, setSheetOpen: noop,
     setPending: next => { scheduledPending = next; },
