@@ -48,6 +48,8 @@ import { useTextScale } from '../use-text-scale';
 import { themedStyles, useTheme } from '../theme-context';
 
 const pointKey = (p: Point | null) => p ? `${p.latitude},${p.longitude}` : '';
+const isUnsupportedAgainOrder = (order: Pick<Order, 'service'> | null, keep?: string): boolean =>
+  !!order && keep !== 'dropoff' && (order.service === 'shop' || (keep === 'pickup' && order.service !== 'parcel'));
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
@@ -709,11 +711,15 @@ function BookForm() {
         });
         if (!mounted) return;
         const alreadyChosen = copied.current === 'manual';
+        const unsupportedAgainService = isUnsupportedAgainOrder(old, params.keep);
         const unsupportedPickup = old && params.keep !== 'dropoff' && !isServiceStop(old.pickupCity, old.pickupPoint);
         const unsupportedDropoff = old && params.keep !== 'pickup' && !isServiceStop(old.dropoffCity, old.dropoffPoint);
-        if (old && !alreadyChosen) setPieceCount(1); // Order again starts a fresh booking; a retry restores the stored payload above.
+        if (old && !alreadyChosen && !unsupportedAgainService) setPieceCount(1); // Order again starts a fresh booking; a retry restores the stored payload above.
         if (alreadyChosen) {
           // User already picked a stop while the order-again lookup was in flight; do not overwrite their route.
+        } else if (unsupportedAgainService) {
+          setCopyFailed(true);
+          setError(c.orderAgainFailed);
         } else if (unsupportedPickup || unsupportedDropoff) {
           setError(homeDestination ? c.placeUnavailable : c.err_invalid_city);
         } else if (old && params.keep === 'dropoff') {

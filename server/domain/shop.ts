@@ -162,7 +162,8 @@ export const goodsOf = (lines: Pick<ShopLine, 'removed' | 'finalAgorot' | 'estim
 
 export function registerShop(route: Register, deps: ShopDeps) {
   const { db, need, needActive, fail, text, bookedPoint, normalizePhone, settings, queuePush: push, wakeOrderLive, getOrder, adminIds } = deps;
-  const available = async () => { if (!deps.enabled() || !(await shopTables(db))) fail(409, 'service_unavailable'); };
+  const tablesReady = async () => { if (!(await shopTables(db))) fail(409, 'service_unavailable'); };
+  const available = async () => { if (!deps.enabled()) fail(409, 'service_unavailable'); await tablesReady(); };
   const inTx = async <T>(work: () => Promise<T>): Promise<T> => {
     if (db.inTransaction) return db.backend === 'sqlite' ? db.savepoint(work) : work();
     await db.exec('BEGIN IMMEDIATE');
@@ -193,7 +194,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const needMerchant = async (user: User, setup = false) => {
     if (user.accountMode !== 'shop') need(user, 'customer');
     if (user.accountMode && user.accountMode !== 'shop') fail(403, 'forbidden');
-    needActive(user); await available();
+    needActive(user);
+    await (setup ? available() : tablesReady());
     const m = await merchantOf(user.id);
     if (!m || (m.status === 'pending' && !(setup && user.accountMode === 'shop'))) fail(403, 'not_merchant');
     return m!;
@@ -380,7 +382,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // ACC-06 / MER-08: a customer applies; an admin approves. Merchant mode is this same account (MER-05), never a role switch.
   route('POST', '/api/merchant/apply', async ({ user, body }) => {
     if (user.accountMode !== 'shop') need(user, 'customer');
-    needActive(user); await available();
+    needActive(user);
+    await available();
     await deps.limit(deps.identityKey('merchant-apply', user.id), 5, DAY);
     await applicationTarget(user, body);
     const requestedKind = body.kind === undefined ? undefined : shopKindByKey(body.kind) ?? fail(409, 'category_closed');
@@ -1000,8 +1003,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
 
   // ---------- customer: edit, cancel, consent, again, rate ----------
-  const customerOrder = async (user: User, id: number) => {
-    need(user, 'customer'); await available();
+  const customerOrder = async (user: User, id: number, requireEnabled = true) => {
+    need(user, 'customer');
+    await (requireEnabled ? available() : tablesReady());
     const r = await db.one(`SELECT * FROM orders WHERE id = ? AND customer_id = ? AND service = 'shop'${forUpdate}`, id, user.id) ?? fail(404, 'not_found');
     return { r, s: (await shopRow(r.id))! };
   };
@@ -1122,7 +1126,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // Customer cancel (DLV-11, D-2): free until the shop accepts, then support only while `accepted`, never from `preparing` on.
   async function customerCancel(user: User, orderId: number) {
     return inTx(async () => {
-      const { r, s } = await customerOrder(user, orderId);
+      const { r, s } = await customerOrder(user, orderId, false);
       if (r.status === 'cancelled') return getOrder(r.id, user);
       if (r.status !== 'requested' || s.merchant_state) fail(409, 'cancel_refused');
       await cancelWith(r, s, 'customer_before_accept', user.id);
@@ -1187,7 +1191,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     });
   }
   route('POST', '/api/orders/:id/shop/consent', async ({ user, params, body }) => inTx(async () => {
-    const { r, s } = await customerOrder(user, Number(params[0]));
+    const { r, s } = await customerOrder(user, Number(params[0]), false);
     const c = await db.one("SELECT * FROM shop_changes WHERE id = ? AND order_id = ?", Number(body.changeId), r.id) ?? fail(404, 'not_found');
     if (await sameConsent(r.id, c, body)) return getOrder(r.id, user);
     if (c.status !== 'pending' || s.merchant_state !== 'awaiting_approval' || Number(c.expires_at) <= Date.now()) fail(409, 'consent_closed');
@@ -1352,7 +1356,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   // CON-08: the customer rates the shop and the shop rates the customer, separately from the captain, once each.
   route('POST', '/api/orders/:id/shop/rate', async ({ user, params, body }) => inTx(async () => {
-    await available();
+    await tablesReady();
     const r = await db.one("SELECT * FROM orders WHERE id = ? AND service = 'shop'", Number(params[0])) ?? fail(404, 'not_found');
     const role = await roleOn(r, user);
     const stars = Number.isInteger(body.rating) && body.rating >= 1 && body.rating <= 5 ? body.rating as number : fail(400, 'invalid_input');
@@ -1867,7 +1871,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
   /** One pass of every shop timer (run each minute, and by tests with a chosen `now`). The timers only expire an unanswered
    * accept or consent and raise flags; no clock ever prepares, delivers or pays anything. */
   async function sweep(now = Date.now()) {
-    if (!deps.enabled()) return 0;
     if (!(await db.atomic({ purpose: 'shop_timers' }, () => shopTables(db)))) return 0;
     await db.run(`UPDATE merchant_items SET available = 1, unavailable_until = NULL, updated_at = ?
       WHERE available = 0 AND deleted_at IS NULL AND unavailable_until IS NOT NULL AND unavailable_until <= ?`, now, now);
@@ -2328,7 +2331,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return readShopMoneyReceipt(deps, { targetId: merchantId, requestId: body.moneyRequestId }, 'payout');
   }));
   const adminOrder = async (user: User, id: number, ...scopes: string[]) => {
-    need(user, 'admin'); await available();
+    need(user, 'admin'); await tablesReady();
     needStaff(await staffActor(db, user as never, true), fail, ...scopes); // authority before the order row, as every admin write
     const r = await db.one(`SELECT * FROM orders WHERE id = ? AND service = 'shop'${forUpdate}`, id) ?? fail(404, 'not_found');
     return { r, s: (await shopRow(r.id))! };

@@ -81,6 +81,7 @@ const suites = [
   "ui-scale-ux-w4.test.mjs",
   "privacy-location.test.mjs",
   "policy-version.test.mjs",
+  "service-availability.test.mjs",
   "admin-settings.test.mjs",
   "admin-review.test.mjs",
   "admin-audit.test.mjs",
