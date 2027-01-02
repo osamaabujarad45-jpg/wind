@@ -3378,10 +3378,28 @@ async function guardCaptainBooking(userId: number, service: Service, scheduledFo
 }
 
 class QuoteRouteStale extends Error {}
-type QuoteRouteHint = { from: Point; to: Point; checkpointsKey: string; line: [number, number][] | null; estimated: boolean; final?: boolean };
+type QuoteRouteHint = { from: Point; to: Point; checkpointsKey: string | null; line: [number, number][] | null; estimated: boolean; final?: boolean };
 type OrderRouting = { price?: number; km?: number; quoteRoute?: QuoteRouteHint };
 const sameRoutePoint = (a: Point, b: Point) => a.latitude === b.latitude && a.longitude === b.longitude;
 const pointsMoved = (a: Point, b: Point) => Math.abs(a.latitude - b.latitude) > 1e-4 || Math.abs(a.longitude - b.longitude) > 1e-4;
+const hasValue = (value: unknown) => value != null && value !== '';
+const quotedText = (value: unknown) => typeof value === 'string' ? value : '';
+
+function fillQuoteText(quotedValue: unknown, bodyValue: unknown, max: number, required = true) {
+  const quoted = quotedText(quotedValue);
+  if (bodyValue === undefined) return quoted;
+  const supplied = text(String(bodyValue), max, required);
+  if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
+  return quoted || supplied;
+}
+
+function fillQuotePhone(quotedValue: unknown, bodyValue: unknown): string | null {
+  const quoted = quotedText(quotedValue);
+  if (!hasValue(bodyValue)) return quoted || null;
+  const supplied = normalizePhone(String(bodyValue)) ?? fail(400, 'invalid_phone');
+  if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
+  return quoted || supplied;
+}
 
 function checkpointRouteKey({ closed, slow }: { closed: { id: number; point: Point }[]; slow: { id: number; point: Point }[] }) {
   const fmt = (prefix: string, list: { id: number; point: Point }[]) => list.map(c => `${prefix}${c.id}@${c.point.longitude},${c.point.latitude}`).join(',');
@@ -3444,6 +3462,43 @@ function resolveQuotePoints(quoted: Row, body: Row, pickupCity: CityId, dropoffC
   return { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom: effPoint ?? city(pickupCity), effTo: effDropoffPoint ?? city(dropoffCity) };
 }
 
+function validateQuoteNotes(quoted: Row, body: Row) {
+  if (!quoteMatchesItinerary(quoted, body)) fail(409, 'itinerary_changed');
+  const ride = quoted.service === 'ride';
+  const effPickupNote = fillQuoteText(quoted.pickup_note, body.pickupNote, 200);
+  const effDropoffNote = fillQuoteText(quoted.dropoff_note, body.dropoffNote, 200);
+  const effDetail = fillQuoteText(quoted.detail, body.detail, 500, !ride);
+  if (!effPickupNote || !effDropoffNote) fail(400, 'invalid_input');
+  if (!ride && !effDetail) fail(400, 'invalid_input');
+  return { effPickupNote, effDropoffNote, effDetail };
+}
+
+function validateQuoteContacts(user: User, quoted: Row, body: Row) {
+  const effContact = fillQuotePhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
+  const effPickupContact = fillQuotePhone(quoted.pickup_contact, body.pickupContact);
+  riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
+  return { effContact, effPickupContact };
+}
+
+function validateQuoteRecipient(quoted: Row, body: Row) {
+  if (quoted.service === 'ride' && hasValue(body.recipientPhone)) fail(400, 'invalid_input');
+  const effRecipientPhone = fillQuotePhone(quoted.recipient_phone, body.recipientPhone);
+  const effRecipientName = effRecipientPhone ? fillQuoteText(quoted.recipient_name, body.recipientName, 60, false) : '';
+  return { effRecipientPhone, effRecipientName };
+}
+
+function validateQuoteItinerary(user: User, quoted: Row, body: Row) {
+  const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
+  const notes = validateQuoteNotes(quoted, body);
+  const contacts = validateQuoteContacts(user, quoted, body);
+  // Added parcel pins can keep the immutable quote only within the same tariff category.
+  const points = resolveQuotePoints(quoted, body, pickupCity, dropoffCity);
+  apartPins(points.effPoint, points.effDropoffPoint);
+  if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, ...points })) fail(409, 'itinerary_changed');
+  const recipient = validateQuoteRecipient(quoted, body);
+  return { ...notes, ...contacts, ...points, ...recipient };
+}
+
 function quoteReadyForRoute(quoted: Row | undefined, customerId: number) {
   if (!quoted) return false;
   if (Number(quoted.customer_id) !== customerId) return false;
@@ -3454,14 +3509,28 @@ function quoteReadyForRoute(quoted: Row | undefined, customerId: number) {
   return Date.now() <= Number(quoted.expires_at);
 }
 
-function tryResolveQuotePoints(quoted: Row, input: Row) {
+function tryValidateQuoteItinerary(user: User, quoted: Row, input: Row) {
+  try { return validateQuoteItinerary(user, quoted, input); }
+  catch { return undefined; }
+}
+
+async function readCheckpointsSafe() {
   try {
-    const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
-    const points = resolveQuotePoints(quoted, input, pickupCity, dropoffCity);
-    apartPins(points.effPoint, points.effDropoffPoint);
-    if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, ...points })) return undefined;
-    return points;
-  } catch { return undefined; }
+    const checkpoints = await readCheckpointsForRouting();
+    return { checkpoints, key: checkpointRouteKey(checkpoints) };
+  } catch { return null; }
+}
+
+async function resolveQuoteBookingRoute(precomputed: QuoteRouteHint | undefined, effFrom: Point, effTo: Point) {
+  if (!osrmUrl) return { line: null as [number, number][] | null, estimated: true };
+  const snap = await readCheckpointsSafe();
+  if (!snap) return { line: null as [number, number][] | null, estimated: true };
+  if (matchesQuoteRoute(precomputed, effFrom, effTo, snap.key)) return { line: precomputed!.line, estimated: precomputed!.estimated };
+  if (precomputed && !precomputed.final) throw new QuoteRouteStale();
+  try {
+    const trip = await roadRoute(effFrom, effTo, null, snap.checkpoints);
+    return { line: trip.line, estimated: false };
+  } catch { return { line: null as [number, number][] | null, estimated: true }; }
 }
 
 async function precomputeQuoteRoute(user: User, input: Row, final = false): Promise<OrderRouting | undefined> {
@@ -3469,17 +3538,17 @@ async function precomputeQuoteRoute(user: User, input: Row, final = false): Prom
   if (input.service === 'shop') return undefined;
   const quoted = await fetchQuote(persistence, String(input.quoteId));
   if (!quoteReadyForRoute(quoted, user.id)) return undefined;
-  if (!quoteMatchesItinerary(quoted!, input)) return undefined;
-  const points = tryResolveQuotePoints(quoted!, input);
-  if (!points) return undefined;
-  const checkpoints = await readCheckpointsForRouting();
+  const resolved = tryValidateQuoteItinerary(user, quoted!, input);
+  if (!resolved) return undefined;
+  const snap = await readCheckpointsSafe();
+  if (!snap) return { quoteRoute: { from: resolved.effFrom, to: resolved.effTo, checkpointsKey: null, line: null, estimated: true, final } };
   let line: [number, number][] | null = null, estimated = true;
   try {
-    const trip = await roadRoute(points.effFrom, points.effTo, null, checkpoints);
+    const trip = await roadRoute(resolved.effFrom, resolved.effTo, null, snap.checkpoints);
     line = trip.line;
     estimated = false;
   } catch { /* chord fallback below */ }
-  return { quoteRoute: { from: points.effFrom, to: points.effTo, checkpointsKey: checkpointRouteKey(checkpoints), line, estimated, final } };
+  return { quoteRoute: { from: resolved.effFrom, to: resolved.effTo, checkpointsKey: snap.key, line, estimated, final } };
 }
 
 async function createOrder(user: User, body: Row, smart?: OrderRouting, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
@@ -3524,58 +3593,13 @@ async function createOrder(user: User, body: Row, smart?: OrderRouting, authoriz
     // Itinerary/scope immutability: a field supplied at booking must match the quote.
     // A field left unspecified at quote time ('' or a null pin) may be filled in at booking;
     // it then becomes part of the committed order. Effective values are used for the order.
-    const quotedText = (value: unknown) => typeof value === 'string' ? value : '';
-    const fillText = (quotedValue: unknown, bodyValue: unknown, max: number, required = true) => {
-      const quoted = quotedText(quotedValue);
-      if (bodyValue === undefined) return quoted;
-      const supplied = text(String(bodyValue), max, required);
-      if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
-      return quoted || supplied;
-    };
-    const fillPhone = (quotedValue: unknown, bodyValue: unknown): string | null => {
-      const quoted = quotedText(quotedValue);
-      if (bodyValue === undefined || bodyValue === null || bodyValue === '') return quoted || null;
-      const supplied = normalizePhone(String(bodyValue)) ?? fail(400, 'invalid_phone');
-      if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
-      return quoted || supplied;
-    };
-    // For fields that are optional in the price request, only check when the booking body provides them.
-    if (!quoteMatchesItinerary(quoted, body)) fail(409, 'itinerary_changed');
-    const effPickupNote = fillText(quoted.pickup_note, body.pickupNote, 200);
-    const effDropoffNote = fillText(quoted.dropoff_note, body.dropoffNote, 200);
-    const effDetail = fillText(quoted.detail, body.detail, 500, quoted.service !== 'ride');
-    if (!effPickupNote || !effDropoffNote) fail(400, 'invalid_input');
-    if (quoted.service !== 'ride' && !effDetail) fail(400, 'invalid_input');
-    const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
-    const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
-    riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
-    // Added parcel pins can keep the immutable quote only within the same tariff category.
-    const { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom, effTo } = resolveQuotePoints(quoted, body, pickupCity, dropoffCity);
-    apartPins(effPoint, effDropoffPoint);
-    if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, pickupPoint, dropoffPoint, effPoint, effDropoffPoint })) fail(409, 'itinerary_changed');
-    if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
-    const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);
-    const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
+    const {
+      effPickupNote, effDropoffNote, effDetail, effContact, effPickupContact,
+      effPoint, effDropoffPoint, effFrom, effTo, effRecipientPhone, effRecipientName,
+    } = validateQuoteItinerary(user, quoted, body);
     // Re-evaluate current prohibition on the same road geometry the quote used.
     // The straight chord cuts corners the road bends around (and vice versa).
-    const precomputed = smart?.quoteRoute;
-    let bookingLine: [number, number][] | null = null, bookingEstimated = true;
-    if (osrmUrl) {
-      const checkpoints = await readCheckpointsForRouting();
-      const checkpointsKey = checkpointRouteKey(checkpoints);
-      if (matchesQuoteRoute(precomputed, effFrom, effTo, checkpointsKey)) {
-        bookingLine = precomputed!.line;
-        bookingEstimated = precomputed!.estimated;
-      } else if (precomputed && !precomputed.final) {
-        throw new QuoteRouteStale();
-      } else {
-        try {
-          const trip = await roadRoute(effFrom, effTo, null, checkpoints);
-          bookingLine = trip.line;
-          bookingEstimated = false;
-        } catch { /* chord fallback below */ }
-      }
-    }
+    const { line: bookingLine, estimated: bookingEstimated } = await resolveQuoteBookingRoute(smart?.quoteRoute, effFrom, effTo);
     const currentFeasibility = (await evaluateQuoteFeasibility(persistence, { service: quoted.service, routeLine: bookingLine, estimated: bookingEstimated, pickup: effFrom, dropoff: effTo }));
     // Current uncertain evidence does not block a valid uncertain quote.
     if (currentFeasibility.verdict.feasibility === 'infeasible') fail(409, 'route_prohibited');
