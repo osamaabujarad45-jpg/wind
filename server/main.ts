@@ -972,8 +972,7 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
       && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
-      && !await orderTownPaused(persistence, r)
-      && (allowLapsedSearching || !await eligibility.documentExpired(viewer.id))) ||
+      && (allowLapsedSearching || (!await orderTownPaused(persistence, r) && !await eligibility.documentExpired(viewer.id)))) ||
     (await shop.merchantSees(r, viewer));
   if (!canSee || released) fail(404, 'not_found');
   const order = await toOrder(r, viewer);
