@@ -926,7 +926,7 @@ function FieldInputBox(props: {
   const inputProps = buildFieldInputProps({ ...props, palette });
   return <View style={fieldWrapStyle({ styles, bare, row, focused, disabled, error, multiline, beside })}>
     {fieldLeadIcon(icon, error, multiline, palette)}
-    <TextInput {...inputProps} multiline={multiline} aria-invalid={!!error} maxFontSizeMultiplier={maxScale} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }} style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, ...extraStyle]} />
+    <TextInput {...inputProps} multiline={multiline} aria-invalid={!!error} maxFontSizeMultiplier={maxScale} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }} /* measured: onContentSizeChange re-reads the height on every font change, and maxHeight caps it */ style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, ...extraStyle]} />
     <FieldAndroidTouchShield focused={focused} disabled={disabled} onPress={() => { inputRef.current?.focus(); inputRef.current?.setSelection(value.length, value.length); }} />
     <FieldRevealButton canReveal={canReveal} disabled={disabled} visible={visible} onToggle={onToggleReveal} />
   </View>;
