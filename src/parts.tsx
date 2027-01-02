@@ -216,6 +216,10 @@ export function tripTitle(order: TripPlaces, language: 'ar' | 'en', rtl: boolean
   return `${rtl ? '\u200f' : '\u200e'}${from} ${rtl ? '←' : '→'} ${to}`;
 }
 
+function endAutoMargin(rtl: boolean) {
+  return rtl ? { marginRight: 'auto' as const } : { marginLeft: 'auto' as const };
+}
+
 export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false, hero = false }: {
   order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean; hero?: boolean;
 }) {
@@ -279,7 +283,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
     }
     return <Press accessibilityLabel={label} onPress={open} style={{ paddingVertical: space[3], minHeight: sizes.rowTall }}>
       <Row gap={space[3]} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <Row gap={space[3]} style={{ flex: 1, minWidth: 190, alignItems: 'flex-start' }}>
+        <Row gap={space[3]} style={{ flex: 1, minWidth: 156, alignItems: 'flex-start' }}>
           <View style={{ height: 26, justifyContent: 'center' }}>{mark}</View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Txt variant="label">{route}</Txt>
@@ -287,7 +291,8 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
             <Txt variant="micro">{service + ' · ' + ltr(orderCode(order.id))}</Txt>
           </View>
         </Row>
-        <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end' }}>
+        {/* Under the route at large text it keeps to the end edge, where the other rows have it. */}
+        <View style={[{ alignItems: rtl ? 'flex-start' : 'flex-end' }, endAutoMargin(rtl)]}>
           <Txt variant="label" style={[styles.figure, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{money(total)}</Txt>
           {badge}
         </View>

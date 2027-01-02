@@ -138,7 +138,7 @@ assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the del
 assert.match(order, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/);
 
 // 6. Line edit failures show inside the open line editor, next to the action that failed.
-const editor = between(merchant, '{editing === l.id && <View', '{s.state === \'preparing\' && <View style={{ marginBottom: space[5] }}>');
+const editor = between(merchant, '{editing === l.id && <View', '{preparing && <View style={{ marginBottom: space[5] }}>');
 for (const action of ['w', 's', 'r']) assert.match(editor, new RegExp(`<ErrorText>\\{lineFailure\\(\`${action}\\$\\{l\\.id\\}\`\\)\\}</ErrorText>`), `${action} failure in the editor`);
 assert.match(merchant, /requestFailure \|\| \/\^\[wsr\]\\d\+\$\/\.test\(failure\?\.action \?\? ''\) \? undefined : failure\?\.message/, 'line failures stay out of the Ready area');
 assert.ok(['w12', 's3', 'r40'].every(a => /^[wsr]\d+$/.test(a)) && !['ready', 'prep', 'reject'].some(a => /^[wsr]\d+$/.test(a)), 'only line actions match');

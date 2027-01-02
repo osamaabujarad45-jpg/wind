@@ -312,7 +312,7 @@ export default function Home() {
     {place ? <PlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
     : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
-      footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
+      footer={<BoundedFooter>{footerUrgentStrip(sheetOpen, form, strips)}{services}{entry}</BoundedFooter>}
       header={!sheetOpen && <View style={{ paddingBottom: 4 }}>
         {/* An enlarged service footer may leave less than one line. The grip opens the full list. */}
         {form !== 'none' && liveOrders}
@@ -353,6 +353,12 @@ export default function Home() {
       </>}
     </MapSheet>}
   </View>;
+}
+
+/** At large text the services leave no line above them: the most urgent order leads them instead of disappearing. */
+function footerUrgentStrip(sheetOpen: boolean, form: 'card' | 'short' | 'line' | 'none', strips: Order[]) {
+  if (sheetOpen || form !== 'none' || !strips[0]) return null;
+  return <View style={{ marginBottom: space[2] }}><LiveOrderStrip order={strips[0]} compact form="line" /></View>;
 }
 
 /** One live order as a strip: the state word, then who · plate · where (or the route before a captain is assigned). */

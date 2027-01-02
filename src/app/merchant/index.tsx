@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'reac
 import { router } from 'expo-router';
 import { AppState, useWindowDimensions, View } from 'react-native';
 import { ApiError, api, useApi } from '../../api';
-import type { Copy } from '../../copy';
 import { serverNow } from '../../api-clock';
 import { apiSessionRevision, apiSessionSigningOut, subscribeApiSessionRevision } from '../../api-client';
 import { cacheMerchantOrders, merchantSnapshotRemainingMs, savedMerchantOrders, watchSavedMerchantOrders } from '../../merchant-offline';
 import { ShopApplication, type ShopSubmission } from '../../merchant-application';
 import { acceptDeadlineTone, bucketCounts, filterOrders, merchantFilters, type MerchantFilter, type MerchantSnapshot } from '../../merchant-orders';
+import { counterProblem, merchantStep } from '../../merchant-order-state';
 import { weekKey } from '../../merchant-schedule';
-import { merchantStatus } from '../../merchant-settings';
+import { MerchantControls, merchantOpeningLabel, merchantStatus } from '../../merchant-settings';
 import { ProfileButton } from '../../profile-switch';
 import { isOpen, isolate, ltr, type Merchant, type Order } from '../../model';
 import { ItemPicture } from '../../shop-pictures';
@@ -81,23 +81,29 @@ function useSavedInbox({ actorId, merchantId, orders, canReadSaved, sessionRev }
   return scopedSaved && merchantSnapshotRemainingMs(scopedSaved.snapshot) > 0 ? scopedSaved.snapshot : null;
 }
 
-function inboxQueue(orders: Order[], now: number, filter: MerchantFilter) {
+function inboxQueue(orders: Order[], now: number, filter: MerchantFilter | null) {
   const open = orders.filter(isOpen);
   // Put the most urgent requests first, even if the server returned a different order.
   const fresh = open.filter(order => shopAcceptable(order, now))
     .sort((a, b) => (shopAcceptDeadline(a) ?? Infinity) - (shopAcceptDeadline(b) ?? Infinity));
   const awaiting = new Set(fresh);
-  const ordered = [...fresh, ...open.filter(order => !awaiting.has(order)), ...orders.filter(order => !isOpen(order))];
+  const waiting = open.filter(order => !awaiting.has(order));
+  const ordered = [...fresh, ...waiting.filter(counterProblem), ...waiting.filter(order => !counterProblem(order)), ...orders.filter(order => !isOpen(order))];
   const counts = bucketCounts(ordered);
-  const activeFilter = counts[filter] > 0 ? filter : merchantFilters.find(key => counts[key] > 0) ?? filter;
+  const defaultFilter = fresh.length ? 'new' : waiting.some(counterProblem) ? 'preparing' : null;
+  const activeFilter = pickInboxFilter(filter, defaultFilter, counts);
   const shown = filterOrders(ordered, activeFilter);
   const requests = shown.filter(order => awaiting.has(order));
   const rest = shown.filter(order => !awaiting.has(order));
   return { openCount: open.length, fresh, counts, activeFilter, requests, rest };
 }
 
+function pickInboxFilter(filter: MerchantFilter | null, fallback: MerchantFilter | null, counts: Record<MerchantFilter, number>) {
+  if (filter && counts[filter] > 0) return filter;
+  return fallback ?? merchantFilters.find(key => counts[key] > 0) ?? filter ?? 'new';
+}
+
 export default function MerchantHome() {
-  const { palette } = useTheme();
   const { c, err, language } = useCopy();
   const { me, signingOut } = useSession();
   const sessionRev = useSyncExternalStore(subscribeApiSessionRevision, apiSessionRevision, apiSessionRevision);
@@ -109,7 +115,7 @@ export default function MerchantHome() {
   useEffect(() => { if (working) void registerNativePush(language, 'always'); }, [working, language]);
   const inbox = useApi<{ merchant: Merchant; orders: Order[] }>(working ? '/merchant/orders' : null, 10_000);
   const orders = inbox.data?.orders;
-  const [filter, setFilter] = useState<MerchantFilter>('new');
+  const [filter, setFilter] = useState<MerchantFilter | null>(null);
   const actorId = me?.user?.id, merchantId = merchant?.id;
   const offline = !!inbox.error && !orders;
   const canReadSaved = offline && !signingOut && !apiSigningOut;
@@ -143,15 +149,7 @@ export default function MerchantHome() {
   return <Screen onRefresh={() => Promise.all([mine.reload(), inbox.reload()])} footer={footer}>
     <Header title={c.merchantInbox} back={!shopProfile} right={shopProfile ? <ProfileButton /> : undefined} />
     {!!mine.error && <ErrorText>{err(mine.error)}</ErrorText>}
-    <Plate>
-      <PlateRow pad><Row gap={space[3]}>
-        <Txt variant="title" style={{ flex: 1 }}>{isolate(merchant.name)}</Txt>
-        <Row gap={space[2]}>
-          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: merchant.status === 'active' && !merchant.pausedNew ? palette.olive : palette.field }} />
-          <Txt variant="label" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
-        </Row>
-      </Row></PlateRow>
-    </Plate>
+    <InboxShopStatus merchant={merchant} reload={mine.reload} shopProfile={shopProfile} />
     {!shopProfile && <Row style={{ flexWrap: 'wrap', marginBottom: space[2] }}>
       <Txt variant="label">{c.merchantOpenOrders}</Txt><Txt variant="label" style={{ fontVariant: ['tabular-nums'] }}>{openCount}</Txt>
     </Row>}
@@ -171,6 +169,27 @@ export default function MerchantHome() {
       <ListRow icon="storefront-outline" label={c.merchantMode} onPress={() => router.push('/merchant/shop')} />
     </PlateRow></Plate>}
   </Screen>;
+}
+
+function InboxShopStatus({ merchant, reload, shopProfile }: {
+  merchant: Merchant; reload: () => Promise<unknown>; shopProfile: boolean;
+}) {
+  const { c, language } = useCopy();
+  const { palette } = useTheme();
+  const { nextOpening, pausedNew, status } = merchant;
+  const acceptsOrders = status === 'active' && !pausedNew;
+  const canReopen = shopProfile && !acceptsOrders;
+  return <Plate>
+    <PlateRow pad><Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+      <Txt variant="title" style={{ flexShrink: 1 }}>{isolate(merchant.name)}</Txt>
+      <Row gap={space[2]} style={{ flexShrink: 1 }}>
+        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: merchant.open ? palette.olive : palette.field }} />
+        <Txt variant="label" style={{ flexShrink: 1 }}>{merchantStatus(merchant, c)}</Txt>
+      </Row>
+    </Row>
+    {nextOpening && <Txt variant="label">{merchantOpeningLabel(nextOpening, c, language)}</Txt>}</PlateRow>
+    {canReopen && <PlateRow pad><MerchantControls merchant={merchant} reload={reload} pinned /></PlateRow>}
+  </Plate>;
 }
 
 function InboxFilters({ counts, value, onChange }: {
@@ -204,15 +223,6 @@ function SavedOrders({ rows, onRetry }: { rows: MerchantSnapshot['orders']; onRe
   </View>;
 }
 
-function inboxStep(order: Order, c: Copy) {
-  const s = order.shop!;
-  if (order.status === 'cancelled') return s.cancelReason ? c[`shopCancel_${s.cancelReason}`] : c.cancelled;
-  if (order.status === 'completed') return c.completed;
-  if (order.status === 'returning') return c.merchantReturning;
-  if (order.status === 'returned') return c.returned;
-  return s.state ? c[`merchantState_${s.state}`] : c.merchantStateNew;
-}
-
 function InboxRow({ order, merchant, lead }: { order: Order; merchant: Merchant; lead?: 'first' | 'next' }) {
   const { colors, palette, shadow } = useTheme();
   const { c, money, language } = useCopy();
@@ -220,7 +230,7 @@ function InboxRow({ order, merchant, lead }: { order: Order; merchant: Merchant;
   const acceptDeadline = shopAcceptDeadline(order);
   const requested = acceptDeadline !== null;
   const clock = useMerchantAcceptClock(acceptDeadline, s.shopAcceptUntil);
-  const step = inboxStep(order, c);
+  const step = merchantStep(c, order);
   const code = ltr(`W-${String(order.id).padStart(5, '0')}`);
   const live = s.lines.filter(l => !l.removed);
   const summary = live.slice(0, 2).map(l => `${isolate(language === 'ar' ? l.nameAr : l.nameEn)} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join(language === 'ar' ? '، ' : ', ')

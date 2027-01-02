@@ -25,18 +25,22 @@ import {
 import { needStaff, staffActor } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
 import { shopCollection } from './money.ts';
-import { checkNewRefund, moneyDecision, prepareRefund, readShopMoneyReceipt, recordPayout } from './shop-money.ts';
+import { moneyDecision, readShopMoneyReceipt, recordPayout } from './shop-money.ts';
+import { cashSnapshotOf } from './shop-refund-books.ts';
+import { recordShopRefund, refundCredits, type FundedRefund } from './shop-refund-custody.ts';
 import { moneyDetail } from '../../src/shop-money-rules.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
-import { hebronClock, openNow, prepNow, shiftsOverlap, weekKey, type WeeklyShift } from '../../src/merchant-schedule.ts';
+import { merchantCommission } from '../../src/merchant-order-state.ts';
+import { merchantAvailability, merchantOrderFields, openAt } from './shop-merchant-view.ts';
+import { hebronClock, prepNow, shiftsOverlap, weekKey, type WeeklyShift } from '../../src/merchant-schedule.ts';
 import { MediaError } from './shop-image.ts';
 import { normalizeSearch } from '../../src/merchant-catalogue.ts';
 import { shopKindByKey, shopKindForCategory, type ShopKindKey } from '../../src/shop-kinds.ts';
 import { collectOrphanMedia, removeShopPhoto, parseMedia, readMediaBody, recordMedia, retainReplacedPhoto } from './shop-media.ts';
 import {
   adminShopCancels, merchantRequestAllowed, cashCeilingMinor, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
-  varianceAllowed, doorCashMaxCents, latinDigits, crowKm, IN_CITY_DELIVERY_FARE, servedCity,
+  varianceAllowed, doorCashMaxCents, latinDigits, IN_CITY_DELIVERY_FARE, servedCity,
   type CityId, type HandoverException, type Merchant, type MerchantItem, type MerchantState, type Order, type Point, type Role,
   type Settings, type ShopCancelReason, type ShopChange, type ShopFault, type ShopLine, type ShopPolicy, type ShopView, type User, type VarianceReason,
 } from '../../src/model.ts';
@@ -92,6 +96,7 @@ export type ShopDeps = {
   flushPush: () => Promise<unknown>;
   /** PostgreSQL ledger: door cash owed to the shop and to Wind (goods, service fee), and failed-trip pay. No-op on SQLite. */
   journal: (orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }) => Promise<unknown>;
+  refundJournal: (refund: FundedRefund) => Promise<unknown>;
   /** main.ts's replayable driver command envelope: a lost acknowledgement replays the stored outcome. */
   driverCommand: (user: User, id: number, body: Row, apply: (user: User, id: number, input: Row) => Promise<Order>) => Promise<unknown>;
   safetyFree: (orderId: number, proof: Row) => Promise<void>;
@@ -100,9 +105,7 @@ export type ShopDeps = {
 const MINUTE = 60_000, DAY = 86_400_000;
 const lockedTries = 5; // SHIP-05: the same five misses as the delivery code
 const code4 = () => String(randomInt(1000, 10000));
-/** Inside the shop's weekly hours (src/merchant-schedule.ts), and not on a day off. */
-export const openAt = (hours: { weekday: number; open_min: number; close_min: number }[], at: number, daysOff: readonly string[] = []) =>
-  openNow(hours.map(h => ({ weekday: Number(h.weekday), openMin: Number(h.open_min), closeMin: Number(h.close_min) })), daysOff, at);
+export { openAt } from './shop-merchant-view.ts';
 
 /** DLV-06, in the SRS order. `askFirst` is an "ask me first" substitution; `T` the goods after the change; fees in agorot. */
 export function evaluateChange(o: { goodsAfter: number; fees: number; ceiling: number; askFirst: boolean; minimum: number; cap: number }):
@@ -230,16 +233,17 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const hours = preloaded ? preloaded.hours : await hoursOf(m.id);
     const stocked = preloaded ? preloaded.stocked : !deps.profileModes || !!await db.one('SELECT 1 FROM merchant_items WHERE merchant_id = ? AND available = 1 AND deleted_at IS NULL LIMIT 1', m.id);
     const point = merchantPoint(m);
+    const availability = merchantAvailability({ hours, owner, now, daysOff: day?.daysOff,
+      canTrade: stocked && m.status === 'active' && !m.paused_new && servedCity(point) === m.city && licenceValid(m, now) });
     return { id: Number(m.id), name: m.name, category: m.category, city: m.city, point, phone: m.phone ?? null,
       kind: (shopKindByKey(m.kind)?.key ?? shopKindForCategory(m.category).key) as ShopKindKey, ...(m.cover && { cover: `/media/${m.cover}` }),
       status: m.status, pausedNew: !!m.paused_new,
-      open: stocked && m.status === 'active' && !m.paused_new && servedCity(point) === m.city && licenceValid(m) && openAt(hours as never, now, day?.daysOff),
+      ...availability,
       minOrderAgorot: Number(m.min_order_agorot), deliveryFeeAgorot: Number(m.delivery_fee_agorot), serviceFeeAgorot: Number(m.service_fee_agorot),
       // Customers see what an order takes now; the shop and support see the usual time and the rush beside it.
       prepMinutes: operator || owner ? Number(m.prep_minutes) : prepNow(Number(m.prep_minutes), busyExtra, day?.busyUntil ?? 0, now),
       ...(day?.daysOff.includes(hebronClock(now).date) && { dayOff: true }),
       ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
-      hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...(preloaded?.rating !== undefined && { rating: preloaded.rating, ratingCount: preloaded.ratingCount ?? null }),
       ...((operator || owner) && { updatedAt: Number(m.updated_at), commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at),
         rejectedAt: m.rejected_at == null ? null : Number(m.rejected_at), rejectReason: m.reject_reason ?? null, autoPublish: m.auto_publish !== 0, publishedAt: m.published_at == null ? null : Number(m.published_at) }),
@@ -786,17 +790,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const canSeeReturnCode = role === 'admin' || (role === 'merchant' && !driverTrackingEnded);
     const handoverStarted = s.merchant_state === 'handed_over' || ['cancelled', 'in_transit', 'completed', 'returning', 'returned'].includes(String(r.status));
     const accepted = s.accepted_at != null && s.merchant_state != null;
-    const prepDue = accepted && s.prep_minutes != null
-      ? prepDueAt(Number(s.accepted_at), Number(s.prep_minutes), Number(s.paused_ms ?? 0), Date.now(), s.paused_at == null ? null : Number(s.paused_at)) : null;
-    let captainEtaMinutes: number | undefined;
-    if (role === 'merchant' && r.driver_id != null && ['assigned', 'at_pickup'].includes(String(r.status)) && r.loc_lat != null && r.loc_lng != null
-      && r.loc_at != null && Date.now() - Number(r.loc_at) <= 120_000) {
-      const from = { latitude: Number(r.loc_lat), longitude: Number(r.loc_lng) };
-      if (batch) captainEtaMinutes = Math.max(1, Math.ceil(crowKm(from, merchantPoint(m)) / 30 * 60));
-      else if (deps.dispatchPickupEta) {
-        try { captainEtaMinutes = Math.ceil((await deps.dispatchPickupEta(from, merchantPoint(m))).seconds / 60); } catch { /* an ETA is optional */ }
-      }
-    }
+    const merchantFields = role === 'merchant'
+      ? await merchantOrderFields({ db, order: r, shop: s, merchantPoint: merchantPoint(m), batch: !!batch, minimumAgorot: minimumOf(s, m),
+          accepted, prepDueAt, dispatchPickupEta: deps.dispatchPickupEta }) : {};
     return {
       merchantId: Number(s.merchant_id), merchantName: m.name,
       merchantPoint: (role === 'customer' && s.merchant_state) || (role === 'driver' && viewer.id === r.driver_id) || role === 'merchant' || role === 'admin'
@@ -811,7 +807,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(r.recommended_price != null && Math.round(Number(r.recommended_price) * 100) > Number(s.delivery_fee_agorot)
         ? { originalDeliveryFeeAgorot: Math.round(Number(r.recommended_price) * 100) } : {}),
       cashAgorot: goods + Number(s.delivery_fee_agorot) + Number(s.service_fee_agorot),
-      ...(role === 'merchant' && { minimumAgorot: minimumOf(s, m) }),
+      ...merchantFields,
       // The captain sees what to collect and how many packages, not the basket's names until they hold it.
       lines: role === 'driver' && viewer.id !== r.driver_id ? [] : lines,
       change: role === 'driver' ? null : change, cancelReason: s.cancel_reason ?? null, handoverException: s.handover_exception ?? null,
@@ -827,7 +823,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
       review, refundAgorot,
       ...(role === 'merchant' && !['completed', 'cancelled', 'returned'].includes(String(r.status)) && { shopNote: String(r.detail ?? '') }),
       ...(role === 'merchant' && accepted && !handoverStarted && { landmark: r.dropoff_note ?? null, customerPhone: r.contact ?? r.recipient_phone ?? null }),
-      ...(role === 'merchant' && accepted && { prepDueAt: prepDue, prepPaused: s.paused_at != null, ...(captainEtaMinutes === undefined ? {} : { captainEtaMinutes }) }),
       ...await cancellationView(db, { viewer, role, order: r, shop: s }),
       canCancel: role === 'customer' && r.status === 'requested' && !s.merchant_state,
       canEditLines: role === 'customer' && r.status === 'requested' && !s.merchant_state,
@@ -1754,26 +1749,22 @@ export function registerShop(route: Register, deps: ShopDeps) {
   }
   async function releaseSettledGoodsForDriver(driverId: number, actor: number, detail: Row) {
     await deps.lockCashDriver(driverId);
-    const { owedCents: owed, settledCents: settled, cashSeq } = await deps.cashSnapshot(driverId);
-    if (!Number.isSafeInteger(owed) || !Number.isSafeInteger(settled) || !Number.isSafeInteger(cashSeq)) return;
-    const rows = await db.all(`SELECT o.id, (SELECT e.detail FROM security_events e WHERE e.order_id = o.id
-        AND e.action = 'SHOP_GOODS_CASH_OWED' ORDER BY e.id LIMIT 1) AS owed
+    const { owedCents, settledCents: settled, cashSeq } = await deps.cashSnapshot(driverId);
+    if (!Number.isSafeInteger(owedCents) || !Number.isSafeInteger(settled) || !Number.isSafeInteger(cashSeq)) return;
+    const rows = await db.all(`SELECT o.id, e.id AS owed_id, e.detail AS owed
       FROM orders o JOIN shop_orders s ON s.order_id = o.id
+      LEFT JOIN security_events e ON e.id = (SELECT MIN(a.id) FROM security_events a
+        WHERE a.order_id = o.id AND a.action = 'SHOP_GOODS_CASH_OWED')
       WHERE o.driver_id = ? AND o.status = 'completed'
         AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'SHOP_GOODS_CASH_CLEARED')
       ORDER BY o.id`, driverId);
     if (!rows.length) return;
 
-    const snapshotOf = (value: unknown): { owedCents: number; settledCents: number; cashSeq: number } | null => {
-      try {
-        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-        if (!parsed || typeof parsed !== 'object') return null;
-        const snapshot = parsed as Row;
-        const result = { owedCents: snapshot.owedCents, settledCents: snapshot.settledCents, cashSeq: snapshot.cashSeq };
-        return Object.values(result).every(value => typeof value === 'number' && Number.isSafeInteger(value)) ? result as { owedCents: number; settledCents: number; cashSeq: number } : null;
-      } catch { return null; }
-    };
-    const validThens = rows.map(row => snapshotOf(row.owed)).filter((then): then is { owedCents: number; settledCents: number; cashSeq: number } => then !== null);
+    const validThens = rows.flatMap(row => {
+      const then = cashSnapshotOf(row.owed);
+      return then ? [then] : [];
+    });
+    const { owed, creditAt } = await refundCredits(db, driverId, owedCents);
     let manualNegatives: Row[] = [];
     let reversedOrigin = new Map<number, number>();
     if (owed > 0 && validThens.length) {
@@ -1792,7 +1783,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       }
     }
     for (const row of rows) {
-      const then = snapshotOf(row.owed);
+      const then = cashSnapshotOf(row.owed);
       let manualCredit = 0;
       if (owed > 0 && then) {
         for (const adjustment of manualNegatives) {
@@ -1803,7 +1794,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
           manualCredit += credit;
         }
       }
-      if (owed <= 0 || (then !== null && (settled - then.settledCents) + manualCredit >= then.owedCents)) {
+      if (owed <= 0 || (then !== null && (settled - then.settledCents) + manualCredit + creditAt(row.owed_id) >= then.owedCents)) {
         await db.run(`INSERT INTO security_events(actor_id, order_id, action, detail, created_at)
           VALUES (?, ?, 'SHOP_GOODS_CASH_CLEARED', ?, ?)`, actor, Number(row.id), JSON.stringify(detail), Date.now());
       } else if (then === null) {
@@ -2048,7 +2039,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (next === 'completed') {
       await db.run('UPDATE shop_orders SET goods_agorot = ? WHERE order_id = ?', goods, r.id);
       const rate = await merchantRateBps(s);
-      const commission = Math.round(goods * rate / 10_000);
+      const commission = merchantCommission(goods, rate);
       await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'goods', goods, 'Goods of a delivered order', actor, `shop-goods-${r.id}`);
       if (commission) {
         await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -commission, `Commission ${rate / 100}%`, actor, `shop-commission-m-${r.id}`);
@@ -2336,6 +2327,21 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const r = await db.one(`SELECT * FROM orders WHERE id = ? AND service = 'shop'${forUpdate}`, id) ?? fail(404, 'not_found');
     return { r, s: (await shopRow(r.id))! };
   };
+  // Both the version check and the installed-client handler use this order.
+  // The first read is only a hint. Never fund a different captain after waiting.
+  const lockRefundOrder = async (id: number) => {
+    const hint = await db.one("SELECT driver_id FROM orders WHERE id = ? AND service = 'shop' AND status = 'completed'", id);
+    if (hint?.driver_id != null) await deps.lockCashDriver(hint.driver_id);
+    const r = await db.one(`SELECT * FROM orders WHERE id = ? AND service = 'shop'${forUpdate}`, id) ?? fail(404, 'not_found');
+    if (r.status === 'completed' && r.driver_id !== hint?.driver_id) fail(409, 'order_changed');
+    return r;
+  };
+  const refundTarget = async (user: User, id: number) => {
+    need(user, 'admin'); await available();
+    needStaff(await staffActor(db, user as never, true), fail, 'finance');
+    const r = await lockRefundOrder(id);
+    return { r, s: (await shopRow(r.id))! };
+  };
   // DLV-23: an operator cancels only with one of the allowed reasons, at the allowed stage, with a note.
   route('POST', '/api/admin/orders/:id/shop/cancel', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await adminOrder(user, Number(params[0]), 'support', 'dispatcher'); // every reason can post a captain's trip pay
@@ -2403,39 +2409,19 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-22: a refund of goods found wrong, missing or damaged, paid by whoever the fault result names.
   route('POST', '/api/admin/orders/:id/shop/refund', ({ req, user, params, body }) => moneyDecision(deps, inTx,
     { kind: 'refund', actor: user, targetId: Number(params[0]), body,
-      confirmSession: () => deps.lockMoneySession(req, user.id), lock: () => adminOrder(user, Number(params[0]), 'finance') },
+      confirmSession: () => deps.lockMoneySession(req, user.id), lock: () => refundTarget(user, Number(params[0])) },
     async ({ r, s }) => {
-    const fault = await db.one('SELECT result FROM shop_faults WHERE order_id = ?', r.id) ?? fail(409, 'fault_required');
-    if (r.status !== 'completed') fail(409, 'shop_state');
-    // A refund is one business event per requestId, as a payout is: a retried request after a lost response pays once.
-    const amount = agorot(body.amountAgorot, 10_000_000);
-    const reason = text(body.reason, 500);
-    const refund = { orderId: r.id, actorId: user.id, amount, reason };
-    const next = await prepareRefund(deps, body, refund);
-    const result = () => body.moneyRequestId === undefined ? getOrder(r.id, user)
-      : readShopMoneyReceipt(deps, { targetId: r.id, requestId: body.moneyRequestId }, 'refund');
-    if (!next) return result();
-    const { key, refunded } = next;
-    // Only goods paid in cash are refunded, split as `afterFinish` splits the door cash: delivery fee, then goods, then service fee.
-    const goods = Number(s.goods_agorot);
-    const goodsPaid = Math.min(goods, Math.max(0, Number(r.collected_cents ?? 0) - Number(s.delivery_fee_agorot)));
-    if (amount + refunded > goodsPaid) fail(400, 'invalid_amount');
-    await checkNewRefund(deps, body, refund, refunded);
-    if (fault!.result === 'none') fail(409, 'fault_required');
-    await ledger(fault!.result === 'merchant' ? 'merchant' : 'wind', { merchant: Number(s.merchant_id), order: r.id }, 'refund', -amount, reason, user.id, `shop-refund-${key}`);
-    if (fault!.result === 'merchant') { // the commission this order paid on the refunded goods comes back to the shop, pro rata
-      const charged = -Number((await db.one('SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE business_ref = ?', `shop-commission-m-${r.id}`))!.n);
-      const returned = Number((await db.one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND order_id = ? AND business_ref LIKE 'shop-refund-cm-%'", r.id))!.n);
-      // From the running total, so the same goods give back the same commission in one refund or many.
-      const back = Math.max(0, Math.round((refunded + amount) * charged / goods) - returned);
-      await ledger('merchant', { merchant: Number(s.merchant_id), order: r.id }, 'commission', back, 'Commission on refunded goods', user.id, `shop-refund-cm-${key}`);
-      await ledger('wind', { merchant: Number(s.merchant_id), order: r.id }, 'commission', -back, 'Commission on refunded goods', user.id, `shop-refund-cw-${key}`);
-    }
-    // The office pays the customer; the captain still owes the cash he collected at the door.
-    await audit(user.id, r.id, 'SHOP_REFUND', { amount, payer: fault!.result, reason });
-    await push([r.customer_id], 'shop_update', r.id);
-    return result();
-  }));
+      const refund = await recordShopRefund(deps, { order: r, shop: s, post: ledger }, body, {
+        orderId: r.id, actorId: user.id, amount: agorot(body.amountAgorot, 10_000_000), reason: text(body.reason, 500),
+      });
+      if (refund) {
+        await audit(user.id, r.id, 'SHOP_REFUND', refund);
+        if (refund.source === 'captain') await releaseSettledGoodsForDriver(refund.driverId, user.id, { refund: refund.businessRef });
+        await push([r.customer_id], 'shop_update', r.id);
+      }
+      return body.moneyRequestId === undefined ? getOrder(r.id, user)
+        : readShopMoneyReceipt(deps, { targetId: r.id, requestId: body.moneyRequestId }, 'refund');
+    }));
   route('POST', '/api/admin/orders/:id/shop/reset-pickup', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await adminOrder(user, Number(params[0]), 'support');
     const reason = text(body.reason, 500);
@@ -2487,6 +2473,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
 
   return { readPhoto, place, view, preload, merchantSees, driverExcluded, jobPaused, customerCancel, sweep, holdCents, handover, beforeAdvance, doorCash, afterFinish, guardCaptainExit, guardResolve, blockTripPay,
     attentionCount,
-    releaseSettledGoods, legacyPayoutChanges, shopReattempted,
+    releaseSettledGoods, lockRefundOrder, legacyPayoutChanges, shopReattempted,
     recordSeals, exceptionReasons: shopExceptionReasons as readonly string[] };
 }

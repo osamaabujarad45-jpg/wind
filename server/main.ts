@@ -11,7 +11,7 @@ import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.t
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { emptyDriverStats, maskShopRatings, serviceStatKey, submitOrderRating, toCustomerStats, toDriverStats, visibleShopperRating, type CustomerStats } from './domain/ratings.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
-import { versionedCommand } from './domain/commands.ts';
+import { isShopRefund, versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
 import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, openTownSql, orderTownPaused, registerEligibilityRoutes } from './domain/eligibility.ts';
 import { Presence, registerPresenceRoutes } from './domain/presence.ts';
@@ -38,6 +38,7 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
+import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -2674,11 +2675,11 @@ async function pushKeys() {
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
 // One ordinary account's phone rings instead (domain/alert-account.ts). It learns that something needs review, never what or whose.
 export { alertAccountId };
-const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
+const queuePushCount = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   if (path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) {
     const { id: alertUser } = await alertTarget(persistence);
-    if (alertUser !== null) await queuePush([alertUser], kind, 0, '/');
+    if (alertUser !== null) await queuePushCount([alertUser], kind, 0, '/');
   }
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return 0;
@@ -2693,6 +2694,10 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
   if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
   return queued;
+};
+
+const queuePush = async (...args: Parameters<typeof queuePushCount>): Promise<void> => {
+  await queuePushCount(...args);
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -3166,7 +3171,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   drivers = await filterEligiblePushDrivers(drivers, orderId, service, job?.price != null ? Number(job.price) : undefined);
   if (!drivers.length) return emptyOk;
   try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
-  const queued = await queuePush(drivers.map(d => d.id as number), 'job', orderId);
+  const queued = await queuePushCount(drivers.map(d => d.id as number), 'job', orderId);
   return emptyOk || queued > 0;
 }
 const canDispatchRide = async (service: Service) => service === 'ride' && dispatch.enabled() && await dispatch.available();
@@ -3964,7 +3969,7 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
         const raced = evaluatePartnerMapping(await one('SELECT order_id, payload_hash FROM partner_orders WHERE external_ref = ?', ref), hashes);
         if (raced.kind !== 'missing') {
           await persistence.exec('ROLLBACK');
-          if (raced.kind === 'conflict') fail(409, 'idempotency_conflict');
+          if (raced.kind === 'conflict') return fail(409, 'idempotency_conflict');
           return (await getOrder(raced.orderId, user));
         }
         if (await intake.isPaused()) fail(503, 'intake_paused');
@@ -4366,7 +4371,7 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
 // administrators read for support. Never part of the public tracking view.
 async function chatAccess(user: User, id: number) {
   const r = (await one('SELECT id, status, customer_id, driver_id, assigned_at, assignment_epoch, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
-  const role = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
+  const role: 'customer' | 'driver' | 'admin' = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
     : r.driver_id === user.id && (!user.accountMode || user.accountMode === 'captain') ? 'driver'
     : user.role === 'admin' ? 'admin' : fail(404, 'not_found');
   return { r, role, active: activeStatuses.includes(r.status) };
@@ -4410,7 +4415,7 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     // The job may have changed while checking the retry id or the rate limit.
     const current = await one(`SELECT driver_id, assigned_at, assignment_epoch, status FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
     if (!current || !activeStatuses.includes(current.status) || current.driver_id !== r.driver_id
-      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) fail(409, 'chat_closed');
+      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) return fail(409, 'chat_closed');
     const createdAt = Math.max(Date.now(), Number(current.assigned_at ?? 0));
     const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
       r.id, user.id, r.driver_id, role, message, createdAt, requestId);
@@ -4883,7 +4888,7 @@ const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, book
     const shopReady = await shopTables(persistence);
     const row = await one(`SELECT ${owedColumns(shopReady)},
         ${cashSum("kind = 'remittance' AND status = 'confirmed'")} settled_remitted,
-        ${shopReady ? "COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE l.book = 'captain' AND l.driver_id = u.id), 0)" : '0'} settled_shop_pay,
+        ${shopReady ? `COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE ${captainTripPaySql} AND l.driver_id = u.id), 0)` : '0'} settled_shop_pay,
         COALESCE((SELECT SUM(-e.amount_cents) FROM cash_entries e WHERE e.driver_id = u.id
           AND e.kind = 'adjustment' AND e.amount_cents < 0 AND e.source IN ('trip_pay', 'pickup_pay')), 0) settled_opex,
         COALESCE((SELECT MAX(e.id) FROM cash_entries e WHERE e.driver_id = u.id), 0) cash_seq
@@ -4895,7 +4900,7 @@ const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, book
       cashSeq: Number(row.cash_seq),
     };
   },
-  flushPush, journal: postShopJournal,
+  flushPush, journal: postShopJournal, refundJournal: refund => ledger.postShopRefund(refund),
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
 const shop = registerShop(route, shopDeps);
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */
@@ -5740,7 +5745,7 @@ route('GET', '/api/driver/earnings', async ({ user }) => {
     // A returned order collected no fare (DRV-17), and an unpaid one only Wind's promo; a shop return's failed-trip pay comes from the shop ledger.
     const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 WHEN ${unpaidFareSql('orders')} THEN COALESCE(discount, 0) ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
       FROM orders WHERE driver_id = ? AND status IN (${finishedSql}) AND completed_at >= ?`, user.id, from))!;
-    const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = 'captain' AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
+    const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE ${captainTripPaySql} AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
     const gross = Math.round((Number(r.gross) + trip) * 100) / 100;
     const tripPayCents = await captainPayAvailable() ? Number((await one(`SELECT -COALESCE(SUM(amount_cents), 0) n FROM cash_entries WHERE driver_id = ?
       AND source IN ('trip_pay', 'pickup_pay') AND created_at >= ?`, user.id, from))!.n) : 0;
@@ -5758,9 +5763,9 @@ const cashSum = (filter: string) => `COALESCE((SELECT SUM(amount_cents) FROM cas
 const cashMinor = (column: 'commission' | 'discount') => persistence.backend === 'postgres' ? `${column}_minor` : `CAST(ROUND(${column} * 100) AS INTEGER)`;
 // The four inputs of cashOwed, as columns of one row per driver `u`.
 // All shop cash collected at completed shop doors above the delivery fee: goods, the service fee and any over-collection (DLV-15),
-// less captain pay from the shop ledger (DRV-17).
+// less trip pay and goods cash already refunded by the captain (DRV-17, DLV-22).
 const shopDue = (shop: boolean) => shop ? `COALESCE((SELECT SUM(CASE WHEN COALESCE(o.collected_cents, 0) - s.delivery_fee_agorot <= 0 THEN 0 ELSE COALESCE(o.collected_cents, 0) - s.delivery_fee_agorot END)
-    FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE o.driver_id = u.id AND o.status = 'completed'), 0) - COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE l.book = 'captain' AND l.driver_id = u.id), 0)` : '0';
+    FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE o.driver_id = u.id AND o.status = 'completed'), 0) - COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE ${captainBookSql} AND l.driver_id = u.id), 0)` : '0';
 // DRV-17 (19 Nov): a return collects no fare, so it owes no commission and earns no promo relief. A return this release closed carries
 // commission 0 and the RETURN_NO_FARE marker; any other return keeps what it was booked with.
 const owedColumns = (shop: boolean) => `${shopDue(shop)} shop_due, COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${finishedSql})), 0) commission,
@@ -6099,7 +6104,7 @@ route('POST', '/api/subscriptions', async ({ user, body, req }) => {
   if (!subscriptionsEnabled) fail(409, 'service_unavailable');
   const plan = resolveSubscriptionPlan(user.role, user.accountMode) ?? fail(403, 'forbidden');
   const parsed = normalizeSubscriptionRequestId(body?.requestId, req.headers['idempotency-key']);
-  if (!parsed.ok) fail(400, parsed.error);
+  if (!parsed.ok) return fail(400, parsed.error);
   const { requestId } = parsed;
   const sessionHash = sha(bearer(req)!);
   const findReplay = async (): Promise<Row | null> => {
@@ -7040,7 +7045,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           const order = await one('SELECT id, driver_id FROM orders WHERE id=? FOR UPDATE', orderId);
           if (order && (user?.role === 'admin' || (user?.role === 'driver' && user.id === order.driver_id))
             && await paymentsAvailable(persistence)) await payments.settlementGate(orderId, 'cash');
-        } else await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
+        } else if (!isShopRefund(url.pathname)) await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
       }
       const driverWork = /^\/api\/jobs\/(\d+)\/(accept|offer)$/.exec(url.pathname);
       const customerOffer = /^\/api\/orders\/(\d+)\/offers\/(\d+)\/accept$/.exec(url.pathname);
@@ -7164,7 +7169,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         && !(await durableProtocolAvailable(persistence))) fail(503, 'durable_schema_required');
       let failure: HttpError | undefined;
       payload = await persistence.atomic({ id: user?.id, correlationId, purpose: user ? undefined : url.pathname.startsWith('/api/partner/') ? 'partner_api' : 'http_public' }, async () => {
-        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
+        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined, lockRefundOrder: shop.lockRefundOrder }); }
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;

@@ -362,7 +362,7 @@ async function handleEscalateIncident(deps: SafetyDeps, ctx: Ctx) {
       now,
     });
     await deps.queuePush(fallbackIds, 'safety', 0, '/admin/orders');
-    return { ok: true, incidentId: Number(fresh.id), fallbackIds, escalatedAt: now, ...(await stateOf(deps, fresh)) };
+    return { ok: true, incidentId: Number(fresh.id), fallbackIds, ...(await stateOf(deps, fresh)) };
   });
 }
 

@@ -11,10 +11,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingShopRequests, registerShop } from '../server/domain/shop.ts';
 import { copy, statusText } from '../src/copy.ts';
+import { merchantCommission } from '../src/merchant-order-state.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
 import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
+import { checkRefundCustody } from './support/shop-refund.mjs';
 import { checkCancellationRequests } from './support/shop-cancellation.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -27,6 +29,7 @@ delete process.env.OSRM_URL;
 const { persistence, shutdown, server, promote, shopSweep, remindOfficeJobs, recoverBlockReviews } = await import('../server/main.ts');
 // One reader for both backends: tests/pg-shop.mjs runs this same file on PostgreSQL.
 const one = (sql, ...args) => persistence.atomic({ purpose: 'test' }, () => persistence.one(sql, ...args));
+export let refundCases;
 await new Promise(resolve => server.listen(0, resolve));
 const realFetch = globalThis.fetch;
 const sends = [];
@@ -356,6 +359,8 @@ try {
   const [job] = await call('/jobs', { token: captain.token });
   assert.equal(job.id, order.id);
   assert.equal(job.shop.pickupCode, null);
+  assert.equal(job.shop.captainName, undefined);
+  assert.equal((await call(`/orders/${order.id}`, { token: owner.token })).shop.captainName, undefined, 'no captain is assigned yet');
   assert.equal(job.handoverCode, null);
   assert.equal(job.pickupContact, null, 'the job board hides the shop phone');
 
@@ -364,6 +369,12 @@ try {
   assert.equal(order.status, 'assigned');
   assert.equal(order.commission, commissionOn(10, defaultSettings.commission), 'commission is on the delivery fee only');
   assert.equal(order.shop.pickupCode, null);
+  const merchantOrderView = () => call(`/orders/${order.id}`, { token: owner.token });
+  const merchantAssigned = await merchantOrderView();
+  assert.ok(merchantAssigned.shop.captainName);
+  assert.equal(merchantAssigned.shop.captainName, order.driverName);
+  assert.equal(merchantAssigned.driverPhone, undefined);
+  assert.equal(order.shop.captainName, undefined, 'the display field belongs to the shop view only');
   const advance = (expectedStatus, extra = {}, expect = 200) => call(`/orders/${order.id}/advance`, { token: captain.token, body: {
     expectedStatus, expectedProofVersion: order.proofVersion ?? null, requestId: randomUUID(), ...extra }, expect });
   const handoverBody = (code) => ({ expectedStatus: 'at_pickup', expectedProofVersion: order.proofVersion ?? null,
@@ -371,6 +382,14 @@ try {
   const captainView = () => call(`/orders/${order.id}`, { token: captain.token });
   order = await advance('assigned');
   assert.equal(order.status, 'at_pickup');
+  const blockPair = [customer.user.id, captain.user.id];
+  await persistence.atomic({ purpose: 'test' }, () => persistence.run(
+    'INSERT INTO user_pair_blocks (blocker_id, blocked_id, order_id, created_at) VALUES (?, ?, ?, ?)', ...blockPair, order.id, Date.now()));
+  try {
+    assert.equal((await merchantOrderView()).shop.captainName, undefined);
+  } finally {
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run('DELETE FROM user_pair_blocks WHERE blocker_id = ? AND blocked_id = ?', ...blockPair));
+  }
   assert.deepEqual([order.pickupContact, order.contact], ['0599510002', '0599510003'], 'pickup exposes the shop phone separately');
   await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE orders SET pickup_contact = NULL WHERE id = ?', order.id));
   try {
@@ -530,6 +549,13 @@ try {
   // ---- payout waits for the captain's handover (MER-07) ----
   let statement = await call('/merchant/statement', { token: owner.token });
   assert.equal(statement.balanceAgorot, goods - 300);
+  // The order names the rate it was placed at, so "Your share" on the shop's order is the amount its balance grew by.
+  const sold = (await call(`/orders/${order.id}`, { token: owner.token })).shop;
+  assert.equal(sold.commissionBps, 1000);
+  assert.equal(sold.captainName, undefined, 'a completed order omits the assigned captain name field');
+  assert.deepEqual([sold.shareAgorot, sold.goodsAgorot - merchantCommission(sold.goodsAgorot, sold.commissionBps)], [statement.balanceAgorot, statement.balanceAgorot]);
+  assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).shop.commissionBps, undefined, 'the commission is between Wind and the shop');
+  assert.ok(statement.entries.every(e => e.createdAt > 0), 'every row of the statement has its day');
   assert.equal(statement.payableAgorot, 0, 'nothing is payable while the captain still holds the cash');
   const blockedPayout = { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } };
   await err(`/admin/merchants/${merchantId}/payout`, blockedPayout, 409, 'insufficient_balance');
@@ -677,6 +703,10 @@ try {
   const payable = async () => (await call('/merchant/statement', { token: owner.token })).payableAgorot;
   const cleared = await payable();
   assert.ok(cleared > 0);
+  // Keep one agora outstanding even after all paid goods are refunded, so
+  // the earlier trip credits cannot settle this shop during the hold test.
+  const startDebt = (await call('/driver/cash', { token: captain.token })).owedCents;
+  if (startDebt <= 0) await owe(1 - startDebt);
   const short = await soldFor(value => value - 1000, 'PARTIAL_PAYMENT', 'wind');
   assert.equal(await payable(), cleared, 'a new unpaid delivery holds only its net merchant contribution');
   await err(...refundOf(short.id, short.value - 999), 400, 'invalid_amount');
@@ -697,6 +727,7 @@ try {
   assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
     'goods refunded in pieces leave no commission');
+  assert.equal((await call(`/orders/${full.id}`, { token: owner.token })).shop.shareAgorot, 0, 'the shop reads that nothing of a refunded order is left to it');
   const over = await soldFor((value, service) => value + service + 700, 'INCORRECT_CASH', 'wind');
   await err(...refundOf(over.id, over.value + 1), 400, 'invalid_amount'); // the excess is its own debt, not goods
   await call(...refundOf(over.id, over.value));
@@ -725,6 +756,8 @@ try {
   };
   const reverseSynthetic = id => call(`/admin/cash/${id}/reverse`, { token: admin.token, body: { reason: 'MER-07 cleanup', requestId: randomUUID() } });
 
+  refundCases = await checkRefundCustody({ call, err, db: persistence, one, admin, owner, captain,
+    soldFor, captainCash, zeroCaptainBalance, owe });
   // A newer cash job must not release goods until the last agora of this order is handed over.
   await zeroCaptainBalance();
   const fifo = await finishHeldShop();
@@ -947,8 +980,16 @@ try {
 
   if (persistence.backend === 'sqlite') {
     assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+    const refundedSale = refundCases.merchant;
     const sold = (await one("SELECT order_id FROM shop_ledger WHERE book = 'wind' AND kind = 'commission' ORDER BY id LIMIT 1")).order_id;
     assertDamageCaught(process.env.DB_PATH, [
+      ['shop_refund_transfer', refundedSale, "DELETE FROM shop_ledger WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET amount_agorot = 999 WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET driver_id = actor_id WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET reference = 'other' WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET order_id = NULL WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "DELETE FROM security_events WHERE action = 'SHOP_REFUND' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET driver_id = actor_id WHERE kind = 'refund' AND order_id = ?"],
       ['shop_commission', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'wind' AND kind = 'commission' AND order_id = ?"],
       ['shop_goods', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'merchant' AND kind = 'goods' AND order_id = ?"],
       ['shop_service_fee', sold, 'UPDATE shop_orders SET service_fee_agorot = service_fee_agorot + 1 WHERE order_id = ?'],

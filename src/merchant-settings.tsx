@@ -1,17 +1,21 @@
 import { useState } from 'react';
 import { PlateRow } from './order-plates';
 import { AccessibilityInfo, Platform, View } from 'react-native';
+import { router } from 'expo-router';
 import { api, useApi } from './api';
 import type { Copy } from './copy';
 import { aloud, hhmm, isolate, ltr, orderCode, type Merchant } from './model';
 import { BUSY_EXTRA_MINUTES_VALUES, nextDates } from './merchant-schedule';
+import { windPause } from './merchant-availability';
 import { serverNow } from './api-clock';
 import { dayLabel, useFormat } from './parts';
 import { useSession } from './session';
+import { useTextScale } from './use-text-scale';
 import { CaptainDisclosure } from './captain-disclosure';
 import { MerchantHoursEditor } from './merchant-hours';
+import { wrapAbove } from './text-scale';
 import { space } from './theme';
-import { Button, Check, ErrorText, FilterChips, fill, ListRow, Loading, Row, Stepper, Txt, useCopy } from './ui';
+import { Button, Check, ErrorText, FilterChips, fill, ListRow, Loading, Press, Row, Stepper, Txt, useCopy } from './ui';
 
 type Statement = {
   balanceAgorot: number;
@@ -25,18 +29,33 @@ type MerchantSettingsProps = { merchant: Merchant; reload: () => Promise<unknown
 export function merchantStatus(merchant: Merchant, c: Copy) {
   if (merchant.rejectedAt) return c.merchantRejected;
   if (merchant.status === 'pending') return c.merchantPending;
-  if (merchant.status === 'paused') return c.merchantLicencePaused;
+  const pause = windPause(merchant, serverNow());
+  if (pause) return pause === 'licence' ? c.merchantLicencePaused : c.merchantStatus_paused;
   if (merchant.pausedNew) return c.merchantPausedNew;
-  if (merchant.status === 'active' && !merchant.hours.length) return c.shopClosed;
+  if (!merchant.hours.length) return c.shopClosed;
   return merchant.open ? c.shopOpen : merchant.dayOff ? c.shopClosedToday : c.shopClosed;
 }
 
+export function merchantOpeningLabel(opening: NonNullable<Merchant['nextOpening']>, c: Copy, language: 'ar' | 'en') {
+  const day = dayLabel(Date.parse(opening.date + 'T12:00:00Z'), language, c, serverNow());
+  return [c.merchantOpens, day, ltr(hhmm(opening.minute))].join(' ');
+}
+
 export function MerchantControls({ merchant, reload, pinned = false }: MerchantSettingsProps & { pinned?: boolean }) {
+  const { c } = useCopy();
+  if (windPause(merchant, serverNow())) {
+    return <Button title={c.support} icon="chatbubble-ellipses-outline" onPress={() => router.push('/support')} />;
+  }
+  return <MerchantPauseControl merchant={merchant} reload={reload} pinned={pinned} />;
+}
+
+function MerchantPauseControl({ merchant, reload, pinned }: MerchantSettingsProps & { pinned: boolean }) {
   const { me } = useSession();
   const { c, err } = useCopy();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const shopProfile = me?.accountProfile?.mode === 'shop';
+  const primary = pinned && merchant.pausedNew;
 
   async function togglePause() {
     setBusy(true); setError('');
@@ -47,10 +66,15 @@ export function MerchantControls({ merchant, reload, pinned = false }: MerchantS
 
   return <View style={{ gap: 8, marginBottom: pinned ? 0 : 12 }}>
     {!pinned && <Txt variant="caption">{c.merchantPauseHint}</Txt>}
-    <Button title={merchant.pausedNew ? shopProfile ? c.merchantOpenForOrders : c.merchantResume : c.merchantPause}
-      variant={pinned && merchant.pausedNew ? 'primary' : 'outline'} loading={busy} onPress={togglePause} />
+    <Button title={pauseActionLabel(c, merchant.pausedNew, shopProfile)}
+      variant={primary ? 'primary' : 'outline'} loading={busy} onPress={togglePause} />
     <ErrorText>{error}</ErrorText>
   </View>;
+}
+
+function pauseActionLabel(c: Copy, paused: boolean, shopProfile: boolean) {
+  if (!paused) return c.merchantPause;
+  return shopProfile ? c.merchantOpenForOrders : c.merchantResume;
 }
 
 type DisclosureProps = { open?: boolean; onToggle?: () => void };
@@ -157,6 +181,7 @@ export function MerchantDaysOff({ merchant, reload, open: controlledOpen, onTogg
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const days = nextDates(serverNow(), 14);
+  const dayWidth = useTextScale() > wrapAbove ? '100%' : 138; // two columns cut a day's name in two at large text
   const off = (merchant.daysOff ?? []).filter(date => date >= days[0]!);
   const label = (date: string) => dayLabel(Date.parse(`${date}T12:00:00Z`), language, c, serverNow());
   async function toggle(date: string) {
@@ -169,7 +194,7 @@ export function MerchantDaysOff({ merchant, reload, open: controlledOpen, onTogg
     <CaptainDisclosure icon="calendar-outline" label={c.merchantDaysOff} value={off.length ? off.map(label).join(' · ') : c.merchantBusyNone} expanded={open} onPress={toggleOpen} />
     <View style={open ? { paddingBottom: 16 } : { display: 'none' }}>
       <Row style={{ flexWrap: 'wrap', columnGap: 16, rowGap: 0 }}>
-        {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: 138 }}>
+        {days.map(date => <View key={date} style={{ flexGrow: 1, flexBasis: dayWidth }}>
           <Check checked={off.includes(date)} label={label(date)} disabled={busy} onChange={() => { void toggle(date); }} />
         </View>)}
       </Row>
@@ -190,7 +215,6 @@ export function MerchantStatement(props: ReturnType<typeof useMerchantStatement>
 
 function MerchantStatementBody({ data, error, reload, entriesOpen, setEntriesOpen }: ReturnType<typeof useMerchantStatement> & { entriesOpen: boolean; setEntriesOpen: (open: boolean) => void }) {
   const { c, money, err } = useCopy();
-  const { date } = useFormat();
   const [entries, setEntries] = useState<Statement['entries'] | null>(null);
   const [nextBefore, setNextBefore] = useState<number | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -198,10 +222,9 @@ function MerchantStatementBody({ data, error, reload, entriesOpen, setEntriesOpe
   if (!data) return <PlateRow pad><Loading failed={!!error} onRetry={reload} error={error} /></PlateRow>;
   const current = data;
   const shown = entries ?? current.entries;
+  const before = nextBefore === undefined ? current.nextBefore : nextBefore;
   async function loadMore() {
-    if (busy || nextBefore === null || current.nextBefore === null) return;
-    const before = nextBefore ?? current.nextBefore;
-    if (before == null) return;
+    if (busy || before == null) return;
     setBusy(true);
     try {
       setPageError('');
@@ -212,11 +235,11 @@ function MerchantStatementBody({ data, error, reload, entriesOpen, setEntriesOpe
   }
   return <>
     <PlateRow pad>
-      <Row gap={12}>
-        <Txt variant="title" header style={{ flex: 1 }}>{c.merchantBalance}</Txt>
-      <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(current.balanceAgorot / 100)}</Txt>
+      <Row gap={12} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <Txt variant="title" header style={{ flexShrink: 1 }}>{c.merchantBalance}</Txt>
+        <Txt variant="h1" style={{ fontVariant: ['tabular-nums'] }}>{money(current.balanceAgorot / 100)}</Txt>
       </Row>
-      <Txt variant="caption">{fill(c.merchantPayable, { r: money(current.payableAgorot / 100) })}</Txt>
+      <Txt variant="caption">{fill(c.adminShopPayable, { r: money(current.payableAgorot / 100) })}</Txt>
       {current.heldAgorot > 0 && <Txt variant="caption">{fill(c.merchantHeld, { r: money(current.heldAgorot / 100) })}</Txt>}
     </PlateRow>
     {!!error && <PlateRow pad><ErrorText>{err(error)}</ErrorText></PlateRow>}
@@ -224,16 +247,26 @@ function MerchantStatementBody({ data, error, reload, entriesOpen, setEntriesOpe
       <PlateRow style={{ paddingHorizontal: space[4] }}>
         <CaptainDisclosure icon="list-outline" label={c.merchantStatement} expanded={entriesOpen} onPress={() => setEntriesOpen(!entriesOpen)} />
       </PlateRow>
-      {entriesOpen && shown.map(e => <PlateRow key={e.id} pad><Row gap={12} style={{ justifyContent: 'space-between' }}>
-        <Txt variant="caption" style={{ flex: 1 }}>{[
-          date(e.createdAt),
-          (c as Record<string, string>)[`ledger_${e.kind}`] ?? e.kind,
-          e.orderId ? ltr(orderCode(e.orderId)) : e.reference ? isolate(e.reference) : null,
-        ].filter(Boolean).join(' · ')}</Txt>
-        <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(e.amountAgorot / 100)}</Txt>
-      </Row></PlateRow>)}
+      {entriesOpen && shown.map(entry => <StatementRow key={entry.id} entry={entry} />)}
       {!!pageError && <PlateRow pad><ErrorText>{pageError}</ErrorText></PlateRow>}
-      {entriesOpen && (nextBefore ?? current.nextBefore) != null && <PlateRow pad><Button title={c.loadMore} variant="outline" loading={busy} onPress={() => { void loadMore(); }} /></PlateRow>}
+      {entriesOpen && before != null && <PlateRow pad><Button title={c.loadMore} variant="outline" loading={busy} onPress={() => { void loadMore(); }} /></PlateRow>}
     </>}
   </>;
+}
+
+function StatementRow({ entry }: { entry: Statement['entries'][number] }) {
+  const { c, money } = useCopy();
+  const { time } = useFormat();
+  const { orderId } = entry;
+  const label = [
+    time(entry.createdAt),
+    (c as Record<string, string>)[`ledger_${entry.kind}`] ?? entry.kind,
+    orderId ? ltr(orderCode(orderId)) : null,
+    entry.reference ? isolate(entry.reference) : null,
+  ].filter(Boolean).join(' · ');
+  const row = <Row gap={12} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+    <Txt variant="caption" style={{ flexShrink: 1 }}>{label}</Txt>
+    <Txt variant="label" style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{money(entry.amountAgorot / 100)}</Txt>
+  </Row>;
+  return <PlateRow pad>{orderId ? <Press accessibilityRole="link" onPress={() => router.push(`/merchant/order/${orderId}`)}>{row}</Press> : row}</PlateRow>;
 }

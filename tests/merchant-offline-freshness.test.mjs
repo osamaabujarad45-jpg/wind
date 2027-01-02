@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as merchantOrders from '../src/merchant-orders.ts';
+import * as merchantOrderState from '../src/merchant-order-state.ts';
 
 // Execute the actual merchant offline module; only the asynchronous protected-store adapter,
 // session revision and clocks are deterministic fakes. No encryption/provider/native/host calls.
@@ -181,7 +182,7 @@ function merchantScreen(h, language = 'en') {
     'expo-router': { router: { push() {} } }, 'react-native': { View: 'View', AppState: h.appState },
     '../../api': { api() { throw new Error('no network in fixture'); }, useApi: path => path === '/merchant' ? mine : inbox },
     '../../api-client': h.apiClient, '../../api-clock': { serverNow: () => h.now },
-    '../../merchant-offline': h.api, '../../merchant-orders': merchantOrders, '../../merchant-input': {},
+    '../../merchant-offline': h.api, '../../merchant-orders': merchantOrders, '../../merchant-order-state': merchantOrderState, '../../merchant-input': {},
     '../../merchant-settings': { merchantStatus: () => 'fixture', useMerchantStatement: () => ({ reload() {} }) },
     '../../profile-switch': { ProfileButton: 'ProfileButton' },
     '../../model': { isOpen: () => false, isolate: x => x, ltr: x => x, serviceCities: [] },

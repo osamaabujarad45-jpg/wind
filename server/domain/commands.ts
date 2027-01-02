@@ -4,6 +4,14 @@ import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-polic
 import { priorityIdentity } from './priority.ts';
 import { lockStaffRow, needStaff, staffActor } from './ops.ts';
 type Failure = Error & { status: number };
+export const isShopRefund = (path: string) => /^\/api\/admin\/orders\/\d+\/shop\/refund$/.test(path);
+type Policy = { requirePermanentDriverApproval?: boolean; sessionHash?: string; lockRefundOrder?: (id: number) => Promise<Row> };
+
+async function commandOrder(db: Persistence, policy: Policy, path: string, id: number) {
+  if (isShopRefund(path)) return policy.lockRefundOrder?.(id);
+  return db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', id);
+}
+
 /** The duty each staff command asks for, as in its handler: a saved reply is read back only by someone who still holds it. */
 const staffDuties: [RegExp, ...string[]][] = [
   [/^\/api\/admin\/cash\/(?:adjustment|remittance|\d+\/(?:resolve|reverse))$/, 'finance'],
@@ -19,7 +27,7 @@ const canonical = (value: any): any => Array.isArray(value) ? value.map(canonica
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 export async function versionedCommand(db: Persistence, user: { id: number } | null, body: Row, path: string, method: string,
   invoke: () => unknown, fail: (status: number, message: string) => never, isFailure: (error: unknown) => boolean, authorizeOrder: (id: number, allowLapsed?: boolean) => Promise<unknown>,
-  policy: { requirePermanentDriverApproval?: boolean; sessionHash?: string } = {}) {
+  policy: Policy = {}) {
   if (body.commandId === undefined) return await invoke();
   if (db.backend !== 'postgres') fail(409, 'durable_protocol_unavailable');
   if (!user) fail(401, 'unauthorized');
@@ -91,7 +99,7 @@ export async function versionedCommand(db: Persistence, user: { id: number } | n
     if (target) {
       await lockStaffRow(db, user.id); // before the order; only an administrator's row matches
       await authorizeOrder(Number(target[1]), true);
-      const row = await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', Number(target[1])) ?? fail(404, 'not_found');
+      const row = await commandOrder(db, policy, path, Number(target[1])) ?? fail(404, 'not_found');
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) fail(400, 'invalid_version');
       if (row.version !== input.expectedVersion) fail(409, 'VERSION_CONFLICT');
       if (input.expectedStatus === undefined) input.expectedStatus = row.status;
