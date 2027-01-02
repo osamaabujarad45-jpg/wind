@@ -31,6 +31,8 @@ async function fullyRefunded(db: Persistence, { orderId, referrerId }: { orderId
   if (db.backend !== 'postgres') return false;
   await db.one('SELECT id FROM orders WHERE id = ? FOR NO KEY UPDATE', orderId);
   await db.one('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', `wind_referral:${referrerId}`);
+  const tables = await db.one("SELECT to_regclass('payment_intents') AS intents");
+  if (!tables?.intents) return false;
   return Boolean(await db.one("SELECT 1 FROM payment_intents WHERE order_id = ? AND status = 'refunded'", orderId));
 }
 

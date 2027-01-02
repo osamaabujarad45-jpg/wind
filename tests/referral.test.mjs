@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultSettings as standard, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
+import { applyReferralReward } from '../server/domain/referral-rewards.ts';
 // Discount maths were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
 const defaultSettings = { ...standard, parcelPrice: 49 };
 
@@ -21,7 +22,42 @@ const advance = (token, order, extra = {}) =>
   call(`/orders/${order.id}/advance`, { token, body: { expectedStatus: order.status, requestId: randomUUID(), ...extra } });
 const register = (phone, name, extra = {}) => call('/auth/register', { body: { phone, name, password: 'secret1', ...extra } });
 
+async function checkPrePaymentsPostgres() {
+  const pending = { referee_id: 3, referrer_id: 2 };
+  const queries = [
+    [/r\.order_id = \?/, [41], pending],
+    [/FOR NO KEY UPDATE/, [41], { id: 41 }],
+    [/pg_advisory_xact_lock/, ['wind_referral:2'], {}],
+    [/^SELECT to_regclass\('payment_intents'\) AS intents$/, [], { intents: null }],
+    [/r\.order_id = \?/, [41], pending],
+    [/SELECT COUNT\(\*\)/, [2, 1_000], { n: 0 }],
+  ];
+  const now = 30 * 24 * 60 * 60_000 + 1_000;
+  const postgres = {
+    backend: 'postgres',
+    async one(sql, ...args) {
+      const expected = queries.shift();
+      assert.ok(expected, `Unexpected query: ${sql}`);
+      assert.match(sql, expected[0]);
+      assert.deepEqual(args, expected[1]);
+      return expected[2];
+    },
+    async run(sql, ...args) {
+      assert.equal(sql, 'UPDATE referrals SET reward_promo_id = ? WHERE referee_id = ?');
+      writes.push(args);
+    },
+  };
+  const writes = [];
+  await applyReferralReward(postgres, { id: 41, now }, async (ownerId, at) => {
+    assert.deepEqual([ownerId, at], [2, now]);
+    return 7;
+  });
+  assert.deepEqual(queries, []);
+  assert.deepEqual(writes, [[7, 3]]);
+}
+
 try {
+  await checkPrePaymentsPostgres();
   const admin = await register('0599130001', 'Admin');
   await promote('0599130001');
   admin.token = (await call('/auth/login', { body: { phone: '0599130001', password: 'secret1' } })).token;
