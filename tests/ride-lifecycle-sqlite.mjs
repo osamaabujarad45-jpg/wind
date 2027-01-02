@@ -210,7 +210,11 @@ try {
     const nearby = await call('/drivers/nearby?service=ride&near=31.9012,35.1912', { token: customer.token });
     assert.equal(nearby.count, 1);
     assert.deepEqual(Object.keys(nearby.cars[0]).sort(), ['latitude', 'longitude', 'vehicle']);
-    assert.ok(Math.abs(nearby.cars[0].latitude - 31.9012) <= 0.0011 && Math.abs(nearby.cars[0].longitude - 35.1912) <= 0.0011);
+    // 0.002° grid rounds 31.9012, 35.1912 to 31.902, 35.192 (exact rounded spot, never precise coordinates).
+    assert.equal(nearby.cars[0].latitude, 31.902);
+    assert.equal(nearby.cars[0].longitude, 35.192);
+    assert.notEqual(nearby.cars[0].latitude, 31.9012);
+    assert.notEqual(nearby.cars[0].longitude, 35.1912);
     assert.ok(!JSON.stringify(nearby).includes('0599800002'));
     await call('/auth/logout', { token: nearbySession.token, body: {} });
     assert.equal((await call('/drivers/nearby?service=ride&near=31.9012,35.1912', { token: customer.token })).count, 0);

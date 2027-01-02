@@ -291,8 +291,9 @@ try {
   const firstOffer = await myOffer(t28, order.id, near.driver);
   assert.ok(firstOffer?.id, 'first driver received an offer');
 
-  // Expire the first offer and verify the first driver cannot accept it; processExpiries dispatches the next driver.
-  await t28.db.run('UPDATE dispatch_offers SET expires_at=? WHERE id=?::uuid', Date.now() - 1000, firstOffer.id);
+  // Expire the first offer (keeping issued_at < expires_at < now) and verify the first driver cannot accept it; processExpiries dispatches the next driver.
+  const expireAt = Date.now() - 1000;
+  await t28.db.run('UPDATE dispatch_offers SET issued_at=?, expires_at=? WHERE id=?::uuid', expireAt - 20_000, expireAt, firstOffer.id);
   assert.equal((await acceptOffer(t28, order.id, near.driver, firstOffer, {}, 409)).error, 'offer_expired');
   const httpFail = (status, message) => { throw Object.assign(new Error(message), { status }); };
   const dispatcher = new Dispatch(t28.db, new Eligibility(t28.db, httpFail), httpFail);
@@ -328,6 +329,15 @@ try {
   // Complete the trip and reconcile a single completed ride.
   await t28.call('/location', { token: backup.driver.token, body: { latitude: 31.9, longitude: 35.19, accuracy: 20 } });
   await t28.call(`/orders/${order.id}/arrive`, { token: backup.driver.token, body: {} });
+  // Profile-specific grace-extension + replay: captain mode is forbidden; dual-role personal profile extends and keeps boarding PIN on both fresh and replayed replies.
+  const epoch = Number(row.assignment_epoch);
+  await assert.rejects(() => svc.extendGrace({ id: t28.customer.user.id, role: 'customer', status: 'active', accountMode: 'captain' }, order.id, { expectedAssignmentEpoch: epoch }), { status: 403, message: 'forbidden' });
+  const personalGrace = await svc.extendGrace({ id: t28.customer.user.id, role: 'driver', status: 'active', accountMode: 'personal' }, order.id, { expectedAssignmentEpoch: epoch });
+  assert.equal(personalGrace.ride.graceExtended, true);
+  assert.equal(personalGrace.ride.boardingCode, pin, 'fresh grace-extension preserves accountMode and boarding PIN');
+  const personalGraceReplay = await svc.extendGrace({ id: t28.customer.user.id, role: 'driver', status: 'active', accountMode: 'personal' }, order.id, { expectedAssignmentEpoch: epoch });
+  assert.equal(personalGraceReplay.ride.graceExtended, true);
+  assert.equal(personalGraceReplay.ride.boardingCode, pin, 'replayed grace-extension preserves accountMode and boarding PIN');
   await advance(t28, backup.driver.token, order.id, 'assigned');
   await advance(t28, backup.driver.token, order.id, 'at_pickup', { boardingCode: pin });
   assert.equal((await t28.call(`/orders/${order.id}`, { token: t28.customer.token })).ride.boardingCode, undefined, 'PIN hidden after boarding');

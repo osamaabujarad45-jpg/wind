@@ -318,7 +318,7 @@ export class RideLifecycle {
     if (order.service !== 'ride' || Number(order.customer_id) !== user.id) this.fail(404, 'not_found');
     // A tap or retry from before a reassignment never extends the next captain's grace (Sol R2-M2).
     if (Number(order.assignment_epoch) !== body.expectedAssignmentEpoch) this.fail(409, 'assignment_changed');
-    const viewer = { id: user.id, role: user.role };
+    const viewer: Viewer = { id: user.id, role: user.role, accountMode: user.accountMode };
     const ride = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?' + this.lock, orderId);
     if (!ride || ride.arrived_at == null || Number(ride.assignment_epoch) !== Number(order.assignment_epoch) || Number(ride.driver_id) !== Number(order.driver_id)) this.fail(409, 'ride_grace_not_running');
     if (ride.grace_extended_at != null) return { ok: true, orderId, ride: await this.summary(orderId, viewer, order) };
