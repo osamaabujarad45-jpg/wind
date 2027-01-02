@@ -4,11 +4,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   MAP_WIRE_BUDGET_BYTES,
+  ROUTE_BUDGET_ETA_LABEL,
   assertMapWireBudget,
   assetPathname,
   checkAssetEncoding,
+  routeBudgetEtaGlyphMatches,
   summarizeMapTransfer,
 } from '../scripts/lib/scenario-wire-budget.mjs';
+import { ARABIC_INDIC_SEVEN, MISSING_GLYPH_FALLBACK_PROBE } from '../scripts/map-assets/browser.mjs';
 import { resolveHarnessTilesDir } from '../scripts/lib/tiles-dir.mjs';
 
 const baseColdAssets = [
@@ -143,12 +146,20 @@ try {
   rmSync(tempRoot, { recursive: true, force: true });
 }
 
-// Verify scripts/map-assets/browser.mjs ('٧' glyph check) and scripts/check-scenarios.mjs stay aligned.
-const browserHelper = readFileSync(new URL('../scripts/map-assets/browser.mjs', import.meta.url), 'utf8');
+// Verify shared ETA label matches scripts/map-assets/browser.mjs glyph probe and rejects ASCII '7'.
+assert.ok(
+  MISSING_GLYPH_FALLBACK_PROBE.includes(ARABIC_INDIC_SEVEN),
+  'browser.mjs glyph probe must include Arabic-Indic 7',
+);
+assert.equal(routeBudgetEtaGlyphMatches(ROUTE_BUDGET_ETA_LABEL, ARABIC_INDIC_SEVEN), true);
+assert.equal(routeBudgetEtaGlyphMatches('7 \u062f\u0642\u0627\u0626\u0642', ARABIC_INDIC_SEVEN), false);
+assert.equal(routeBudgetEtaGlyphMatches('\u0667 \u062f\u0642\u0627\u0626\u0642 7', ARABIC_INDIC_SEVEN), false);
+assert.equal(routeBudgetEtaGlyphMatches(null, ARABIC_INDIC_SEVEN), false);
+
+// Verify scripts/check-scenarios.mjs uses ROUTE_BUDGET_ETA_LABEL without hardcoded Western '7'.
 const scenarios = readFileSync(new URL('../scripts/check-scenarios.mjs', import.meta.url), 'utf8');
 const routeAssetsBlock = scenarios.match(/const routeAssets = await measureFirstPartyMap\([\s\S]*?\);/)?.[0] ?? '';
-assert.match(browserHelper, /'\u0667'/, 'browser.mjs missing Arabic-Indic 7 glyph probe');
-assert.match(routeAssetsBlock, /eta: '\u0667 دقائق'/, 'check-scenarios.mjs routeAssets must use Arabic-Indic 7 ETA label');
+assert.match(routeAssetsBlock, /eta:\s*ROUTE_BUDGET_ETA_LABEL/, 'check-scenarios.mjs routeAssets must use ROUTE_BUDGET_ETA_LABEL');
 assert.doesNotMatch(scenarios, /7 دقائق/, 'check-scenarios.mjs must not mix Western 7 into Arabic ETA labels');
 assert.match(scenarios, /assertMapWireBudget\(/, 'check-scenarios.mjs must enforce assertMapWireBudget');
 assert.match(scenarios, /checkMissingGlyphRange\(/, 'check-scenarios.mjs must run checkMissingGlyphRange');

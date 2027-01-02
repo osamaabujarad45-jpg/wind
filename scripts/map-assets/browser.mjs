@@ -65,6 +65,9 @@ export function renderedBasemap() {
     && (!needsRoad || feature.sourceLayer === 'transportation'));
 }
 
+export const ARABIC_INDIC_SEVEN = '\u0667';
+export const MISSING_GLYPH_FALLBACK_PROBE = ['\uFE8E', '\uFEFB', ARABIC_INDIC_SEVEN, '5'];
+
 // Block the presentation-forms request while preserving both digit ranges.
 // Test the actual renderer so a fallback that merely swallows a 404 fails.
 export async function checkMissingGlyphRange(missingRange, base, pickup) {
@@ -80,15 +83,14 @@ export async function checkMissingGlyphRange(missingRange, base, pickup) {
     const properties = feature.properties;
     return /[\u0621-\u064a]/.test(properties['name:ar'] ?? properties.name);
   }));
-  const fallback = await missingRange.evaluate(async () => {
+  const fallback = await missingRange.evaluate(async label => {
     const stack = 'Noto Sans Regular';
-    const label = ['\uFE8E', '\uFEFB', '٧', '5'];
     const glyphs = await window.windMap.style.glyphManager.getGlyphs({ [stack]: { default: label } });
     return label.map(id => {
       const glyph = glyphs[stack].default[id];
       return { visible: !!glyph?.bitmap.data.some(Boolean), local: !!glyph?.metrics.isDoubleResolution };
     });
-  });
+  }, MISSING_GLYPH_FALLBACK_PROBE);
   assert.ok(blockedRanges > 0, 'presentation forms must exercise the failed request');
   assert.ok(fallback.every(glyph => glyph.visible), 'missing range cannot blank a mixed label');
   assert.deepEqual(fallback.map(glyph => glyph.local), [true, true, false, false]);

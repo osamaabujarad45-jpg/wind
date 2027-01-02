@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
 import { checkMissingGlyphRange } from './map-assets/browser.mjs';
-import { MAP_WIRE_BUDGET_BYTES, assertMapWireBudget } from './lib/scenario-wire-budget.mjs';
+import { MAP_WIRE_BUDGET_BYTES, ROUTE_BUDGET_ETA_LABEL, assertMapWireBudget } from './lib/scenario-wire-budget.mjs';
 import { resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { parcelLifecycleTrace } from './lib/parcel-lifecycle-evidence.mjs';
@@ -548,7 +548,7 @@ async function checkMapTransfer(pickup, dropoff) {
   const warmAssetsSecond = await measureFirstPartyMap(false);
   // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
   const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
-    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '٧ دقائق' });
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: ROUTE_BUDGET_ETA_LABEL });
   await budgetCtx.close();
 
   assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
@@ -1462,7 +1462,7 @@ async function fullScenario() {
     const passengerMap = await newPage(language);
     const rtl = language === 'ar';
     const name = rtl ? 'المدخل الرئيسي لمستشفى طولكرم' : 'Tulkarm hospital main entrance';
-    const eta = rtl ? '٧ دقائق' : '7 min';
+    const eta = rtl ? ROUTE_BUDGET_ETA_LABEL : '7 min';
     const driver = theme === 'night' ? jerichoCar : nearbyCar;
     const config = { mode: 'route', language, theme, driver, pickup: stop, dropoff, padding: 40 };
     await passengerMap.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);

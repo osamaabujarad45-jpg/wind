@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 
 export const MAP_WIRE_BUDGET_BYTES = 330_000;
+export const ROUTE_BUDGET_ETA_LABEL = '\u0667 \u062f\u0642\u0627\u0626\u0642';
+
+/**
+ * Returns true when an Arabic route ETA label contains the expected
+ * Arabic-Indic glyph probe digit and no mixed ASCII digits.
+ */
+export function routeBudgetEtaGlyphMatches(label, expectedDigit = '\u0667') {
+  return typeof label === 'string' && label.includes(expectedDigit) && !/[0-9]/.test(label);
+}
 
 const IDENTITY_ENCODINGS = new Set(['none', 'identity', '']);
 const PRECOMPRESSED_BINARY_RE = /\.(?:png|webp|jpg|jpeg|woff2)$/i;
