@@ -8,10 +8,11 @@ import { needStaff, staffActor } from './ops.ts';
 type Fail = (status: number, message: string) => never;
 type Viewer = { id: number; role: string; accountMode?: string | null };
 type Actor = Viewer & { status: string };
-const isCustomerViewer = (viewer: Viewer, customerId: unknown) =>
+const isPersonalActor = (viewer: Viewer) =>
   viewer.role !== 'admin'
-  && viewer.id === Number(customerId)
   && (viewer.accountMode ? viewer.accountMode === 'personal' : viewer.role === 'customer');
+const isCustomerViewer = (viewer: Viewer, customerId: unknown) =>
+  isPersonalActor(viewer) && viewer.id === Number(customerId);
 type Context = { user: Actor; body: Row; params: string[]; query?: URLSearchParams };
 type Register = (method: string, path: string, handler: (ctx: Context) => Promise<unknown>, isPublic?: boolean) => unknown;
 
@@ -310,7 +311,7 @@ export class RideLifecycle {
 
   /** RIDE-06/A11Y-08: the rider adds 2 minutes once, only while the grace is still running. Replays return the same summary. */
   async extendGrace(user: Actor, orderId: number, body: Row) {
-    if (user.role === 'admin' || (user.accountMode ? user.accountMode !== 'personal' : user.role !== 'customer')) this.fail(403, 'forbidden');
+    if (!isPersonalActor(user)) this.fail(403, 'forbidden');
     if (!(await this.graceExtensionAvailable())) this.fail(409, 'ride_lifecycle_unavailable');
     this.fields(body, ['expectedAssignmentEpoch']);
     if (!Number.isSafeInteger(body.expectedAssignmentEpoch)) this.fail(400, 'invalid_input'); // the assignment the rider saw, as the no-show

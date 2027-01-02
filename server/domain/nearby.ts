@@ -39,6 +39,14 @@ export function forgetDriver(driverId: number) { seen.delete(driverId); }
 /** Tests only. */
 export function clearNearby() { seen.clear(); }
 
+const parseNear = (raw: string | null): Point | null => {
+  const parts = (raw ?? '').split(',');
+  if (parts.length !== 2 || !parts.every(part => part.trim() !== '')) return null;
+  const [latitude, longitude] = parts.map(Number);
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 && Number.isFinite(longitude) && Math.abs(longitude) <= 180
+    ? { latitude, longitude } : null;
+};
+
 export function registerNearbyRoutes(route: Register, deps: Deps): void {
   route('GET', '/api/drivers/nearby', async ({ user, query }) => {
     deps.need(user, 'customer');
@@ -46,13 +54,11 @@ export function registerNearbyRoutes(route: Register, deps: Deps): void {
     // The home map asks every fifteen seconds: 4 a minute. The minute window stops a burst; the ten-minute one bounds the rest.
     await deps.limit(`${deps.limitKey(user.id)}:minute`, 12, 60_000);
     await deps.limit(deps.limitKey(user.id), 60, 10 * 60_000);
-    const parts = (query.get('near') ?? '').split(',');
-    const [lat, lng] = parts.length === 2 && parts.every(part => part.trim() !== '') ? parts.map(Number) : [NaN, NaN];
-    if (!(Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180)) deps.fail(400, 'invalid_location');
+    const here = parseNear(query.get('near')) ?? deps.fail(400, 'invalid_location');
     const service = (query.get('service') ?? 'ride') as Service;
     if (!['ride', 'parcel'].includes(service)) deps.fail(400, 'invalid_service');
     if (!deps.enabledServices().includes(service)) return { cars: [], count: 0, withinKm: NEARBY_KM };
-    const now = Date.now(), here = { latitude: lat, longitude: lng };
+    const now = Date.now();
     prune(now);
     const near = [...seen.entries()]
       .map(([id, s]) => ({ id, s, km: crowKm(here, s.point) }))
