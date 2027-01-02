@@ -153,6 +153,22 @@ try {
   assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
   await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'cash_adjustment' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
 
+  // Any pending non-merchant financial approval targeting the user blocks deletion regardless of subject_type.
+  await persistence.run(
+    "INSERT INTO financial_approvals (subject_type, subject_id, amount_minor, requested_by, status, reason, created_at) VALUES ('wallet_payout', ?, 900, ?, 'pending', 'Custom approval type', ?)",
+    String(approvalUser.user.id), admin.user.id, now,
+  );
+  assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
+  await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'wallet_payout' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
+
+  // Open support_cases row blocks deletion until resolved/closed.
+  const supportCase = await persistence.one(
+    "INSERT INTO support_cases (reporter_id, category, severity, status, created_at, updated_at) VALUES (?, 'billing', 'normal', 'open', ?, ?) RETURNING id",
+    approvalUser.user.id, now, now,
+  );
+  assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
+  await persistence.run("UPDATE support_cases SET status = 'closed', resolved_at = ?, updated_at = ? WHERE id = ?", now, now, supportCase.id);
+
   // 2. Eligible deletion revokes sessions, dispatch_offers, private_object_reads, share links, command_results, and quotes.
   const leaver = await register('0599470008', 'PG Leaver');
   const device2 = await login('0599470008');
@@ -200,6 +216,8 @@ try {
   await call('/me', { token: device2.token, expect: 401 });
   await call(`/track/${share.token}`, { expect: 404 });
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM private_object_reads WHERE order_id = ?', leaveOrder.id)).n), 0);
+  const expiredObj = await persistence.one('SELECT retention_until FROM private_objects WHERE id = ?::uuid', objId);
+  assert.ok(Number(expiredObj.retention_until) <= Date.now(), 'finished order private object retention expired on erasure');
   assert.equal(Number((await persistence.one('SELECT COUNT(*) AS n FROM command_results WHERE actor_id = ?', leaver.user.id)).n), 0);
   const redactedReply = JSON.parse((await persistence.one('SELECT response FROM command_results WHERE actor_id = ? AND command_id = ?', admin.user.id, adminReplyCmd)).response);
   assert.deepEqual(redactedReply, { redactedOrderId: leaveOrder.id });

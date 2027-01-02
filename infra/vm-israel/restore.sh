@@ -288,28 +288,44 @@ drain_backup || { say "a backup is still running or queued; nothing was changed"
 stopped wind-api || { say "the API did not stop for certain; nothing was changed"; exit 1; }
 if [ -n "$LEDGER_INPUT" ] && as_wind test -f "$LEDGER_INPUT"; then
   as_wind cat -- "$LEDGER_INPUT" | as_wind env LOCAL_LEDGER="$DATA/deletions.jsonl" OUT_LEDGER="$WORK/deletions.jsonl" /opt/node/bin/node -e '
-const fs=require("node:fs"); const map=new Map();
-const choose=(oldValue, value) => {
-  if (!oldValue) return value;
-  const oldDeleted = typeof oldValue.deletedAt === "number" && Number.isFinite(oldValue.deletedAt) ? oldValue.deletedAt : -Infinity;
-  const deleted = typeof value.deletedAt === "number" && Number.isFinite(value.deletedAt) ? value.deletedAt : -Infinity;
-  if (deleted !== oldDeleted) return deleted > oldDeleted ? value : oldValue;
-  const oldActual=oldValue.reason !== "not_deleted", actual=value.reason !== "not_deleted";
-  return actual && !oldActual ? value : oldValue;
+const fs=require("node:fs");
+const classify = v => {
+  const attemptId = typeof v.attemptId === "string" && v.attemptId ? v.attemptId : undefined;
+  if (v.type === "pending") return { status: "pending", attemptId };
+  if (v.type === "deleted") return { status: "deleted", attemptId };
+  if (v.type === "not_deleted" || v.reason === "not_deleted") return { status: "not_deleted", attemptId };
+  return { status: "deleted", attemptId };
 };
+const ignoreRollback = (prev, next) => {
+  if (next.status !== "not_deleted" || !prev) return false;
+  if (prev.status === "deleted" && next.attemptId) return true;
+  return Boolean(prev.status === "pending" && next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
+};
+const rank = s => s === "pending" ? 0 : s === "not_deleted" ? 1 : 2;
+const records = [];
 for (const [file, source] of [["source", fs.readFileSync(0, "utf8")], [process.env.LOCAL_LEDGER, null]]) {
   if (!file || (source === null && !fs.existsSync(file))) continue;
   for (const line of (source === null ? fs.readFileSync(file,"utf8") : source).split("\n")) {
     if (!line.trim()) continue;
-    try {
-      const value=JSON.parse(line);
-      if (!value || typeof value !== "object" || !Number.isSafeInteger(value.userId) || !Number.isSafeInteger(value.createdAt)) throw Error("not a deletion record");
-      const key=`${value.userId}:${value.createdAt}`;
-      map.set(key, choose(map.get(key), value));
-    } catch (error) { process.stderr.write(`restore: skipped unreadable deletion ledger line (${file})\n`); }
+    let value;
+    try { value = JSON.parse(line); }
+    catch { throw Error(`unreadable deletion ledger line (${file})`); }
+    if (!value || typeof value !== "object" || !Number.isSafeInteger(value.userId) || !Number.isSafeInteger(value.createdAt))
+      throw Error(`invalid deletion ledger record (${file})`);
+    const deletedAt = typeof value.deletedAt === "number" && Number.isFinite(value.deletedAt) ? value.deletedAt : -Infinity;
+    const state = classify(value);
+    records.push({ key: `${value.userId}:${value.createdAt}`, deletedAt, state, value, order: records.length });
   }
 }
-fs.writeFileSync(process.env.OUT_LEDGER, map.size ? [...map.values()].map(JSON.stringify).join("\n")+"\n" : "", { mode: 0o600 });
+records.sort((a, b) => (a.deletedAt - b.deletedAt) || (rank(a.state.status) - rank(b.state.status)) || (a.order - b.order));
+const winners = new Map();
+for (const rec of records) {
+  const prev = winners.get(rec.key);
+  if (prev && ignoreRollback(prev.state, rec.state)) continue;
+  winners.set(rec.key, rec);
+}
+const out = [...winners.values()].map(rec => JSON.stringify(rec.value));
+fs.writeFileSync(process.env.OUT_LEDGER, out.length ? out.join("\n")+"\n" : "", { mode: 0o600 });
 ' || { say "could not merge the deletion ledger; restore is stopped"; exit 1; }
   as_wind chmod 600 "$WORK/deletions.jsonl"
   as_wind mv -Tf -- "$WORK/deletions.jsonl" "$DATA/deletions.jsonl"

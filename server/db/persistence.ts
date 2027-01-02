@@ -305,6 +305,22 @@ export class Persistence {
     finally { release?.(); }
   }
 
+  private async releaseEnvelopeSavepoint(owner: Owner, savepoint: { name: string; effects: number; rollbackEffects: number }, rollback: boolean): Promise<Effect[]> {
+    try {
+      if (!rollback) {
+        await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
+        return [];
+      }
+      await this.run(`ROLLBACK TO SAVEPOINT ${savepoint.name}`);
+      await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
+      owner.pending.length = savepoint.effects;
+      return owner.rollbackEffects.splice(savepoint.rollbackEffects);
+    } catch (error) {
+      owner.rollbackOnly ??= { error };
+      throw error;
+    }
+  }
+
   private async execEnvelopeSavepoint(owner: Owner, command: 'BEGIN' | 'BEGIN IMMEDIATE' | 'COMMIT' | 'ROLLBACK') {
     const stack = owner.savepoints!;
     if (command.startsWith('BEGIN')) {
@@ -315,18 +331,7 @@ export class Persistence {
     }
     const savepoint = stack.pop();
     if (!savepoint) { if (command === 'ROLLBACK') return; throw new Error('Missing legacy transaction'); }
-    let rolledBack: Effect[] = [];
-    try {
-      if (command === 'ROLLBACK') {
-        await this.run(`ROLLBACK TO SAVEPOINT ${savepoint.name}`);
-        owner.pending.length = savepoint.effects;
-        rolledBack = owner.rollbackEffects.splice(savepoint.rollbackEffects);
-      }
-      await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
-    } catch (error) {
-      owner.rollbackOnly ??= { error };
-      throw error;
-    }
+    const rolledBack = await this.releaseEnvelopeSavepoint(owner, savepoint, command === 'ROLLBACK');
     if (rolledBack.length) await this.runEffects(rolledBack, 'rollback_effect_failed');
   }
 
@@ -446,12 +451,13 @@ export class Persistence {
       await this.run('RELEASE SAVEPOINT business_mutation');
       return result;
     } catch (error) {
+      let rolledBack: Effect[] = [];
       try {
         await this.run('ROLLBACK TO SAVEPOINT business_mutation');
         await this.run('RELEASE SAVEPOINT business_mutation');
+        owner.pending.length = effects;
+        rolledBack = owner.rollbackEffects.splice(rollbackStart);
       } catch { owner.rollbackOnly ??= { error }; }
-      owner.pending.length = effects;
-      const rolledBack = owner.rollbackEffects.splice(rollbackStart);
       if (rolledBack.length) await this.runEffects(rolledBack, 'rollback_effect_failed');
       throw error;
     }

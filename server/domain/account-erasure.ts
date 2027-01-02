@@ -50,6 +50,7 @@ export type LedgerRead = {
   ledgerPath: string;
   logServerError: (kind: string, error: unknown) => void;
   requireExisting?: boolean;
+  failOnCorrupt?: boolean;
 };
 
 export type QuoteAuthLock = {
@@ -113,6 +114,22 @@ function alreadyRecordedAsDeleted(input: { ledgerPath: string | null; current: R
   return readDeletionLedger({ ledgerPath: input.ledgerPath, logServerError: input.logServerError })(input.current);
 }
 
+function shouldSkipDeletionRecord(input: {
+  ledgerPath: string | null;
+  current: Row | undefined;
+  alreadyDeleted: boolean;
+  logServerError: (kind: string, error: unknown) => void;
+}): input is {
+  ledgerPath: string | null;
+  current: Row;
+  alreadyDeleted: boolean;
+  logServerError: (kind: string, error: unknown) => void;
+} {
+  if (!input.current) return false;
+  if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return false;
+  return true;
+}
+
 /** Phase 1 (pre-commit): durably append and fsync a pending deletion intent before a PG savepoint releases. */
 export function recordPendingDeletion(input: {
   ledgerPath: string | null;
@@ -122,8 +139,7 @@ export function recordPendingDeletion(input: {
   alreadyDeleted: boolean;
   logServerError: (kind: string, error: unknown) => void;
 }): DeletionEntry | undefined {
-  if (!input.ledgerPath || !input.current) return undefined;
-  if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return undefined;
+  if (!input.ledgerPath || !shouldSkipDeletionRecord(input)) return undefined;
   const entry: DeletionEntry = {
     type: 'pending',
     attemptId: randomUUID(),
@@ -142,7 +158,6 @@ export function confirmPendingDeletion(input: { ledgerPath: string | null; pendi
 
 /** Phase 2 (rollback): cancel a previously fsynced pending deletion intent after a definite DB rollback. */
 export function cancelPendingDeletion(input: { ledgerPath: string | null; pending: DeletionEntry }): void {
-  if (input.pending.reason === 'recorded_later') return;
   recordDeletionEntry({
     ledgerPath: input.ledgerPath,
     entry: { ...input.pending, type: 'not_deleted', reason: 'not_deleted' },
@@ -158,8 +173,7 @@ export function recordDeletionIfMissing(input: {
   alreadyDeleted: boolean;
   logServerError: (kind: string, error: unknown) => void;
 }): DeletionEntry | undefined {
-  if (!input.current) return undefined;
-  if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return undefined;
+  if (!shouldSkipDeletionRecord(input)) return undefined;
   const entry: DeletionEntry = {
     type: 'deleted',
     userId: input.userId,
@@ -203,12 +217,22 @@ export function validateDeletionLedgerPath(ledgerPath: string | null): void {
   withCheckedLedgerFd(ledgerPath, () => {});
 }
 
+function writeAllSync(fd: number, data: string): void {
+  const buffer = Buffer.from(data, 'utf8');
+  let offset = 0;
+  while (offset < buffer.length) {
+    const written = writeSync(fd, buffer, offset, buffer.length - offset);
+    if (written <= 0) throw new Error('Short write to deletion ledger');
+    offset += written;
+  }
+}
+
 /** Append and fsync a zero-PII deletion tombstone with strict plain-file and 0600 checks. */
 export function recordDeletionEntry(write: LedgerWrite): void {
   if (!write.ledgerPath) return;
   withCheckedLedgerFd(write.ledgerPath, fd => {
     const line = JSON.stringify({ schemaVersion: 2, ...write.entry, deletedAt: Date.now() });
-    writeSync(fd, `\n${line}`, undefined, 'utf8');
+    writeAllSync(fd, `\n${line}`);
     fsyncSync(fd);
   });
 }
@@ -239,7 +263,7 @@ export function readDeletionLedgerState(config: LedgerRead): LedgerState {
   if (lines) {
     for (const line of lines) {
       if (!line.trim()) continue;
-      applyLedgerLine(states, { line, logServerError: config.logServerError });
+      applyLedgerLine(states, { line, logServerError: config.logServerError, failOnCorrupt: config.failOnCorrupt });
     }
   }
   return {
@@ -270,7 +294,7 @@ function shouldIgnoreStaleRollback(prev: LedgerEntryStatus | undefined, next: Le
 
 function applyLedgerLine(
   states: Map<string, LedgerEntryStatus>,
-  input: { line: string; logServerError: (kind: string, error: unknown) => void },
+  input: { line: string; logServerError: (kind: string, error: unknown) => void; failOnCorrupt?: boolean },
 ): void {
   try {
     const parsed = JSON.parse(input.line) as Record<string, unknown>;
@@ -281,6 +305,9 @@ function applyLedgerLine(
     if (shouldIgnoreStaleRollback(states.get(key), next)) return;
     states.set(key, next);
   } catch (error) {
+    if (input.failOnCorrupt) {
+      throw Object.assign(new Error('deletion_ledger_corrupt', { cause: error }), { code: 'DELETION_LEDGER_CORRUPT' });
+    }
     input.logServerError('deletion_ledger_corrupt_line', error);
   }
 }
@@ -308,10 +335,52 @@ export async function findErasureHold(deps: AccountErasureDeps, target: ErasureT
   const driverHold = await findDriverSettlementHold(deps, target);
   if (driverHold) return driverHold;
   if (await hasActiveOrderCustody(deps, target)) return 'active_orders';
+  const reviewHold = await findOpenReviewHold({ db: deps.db, userId: target.userId });
+  if (reviewHold) return reviewHold;
   const merchant = await inspectOwnedMerchant(deps, target);
   if (merchant.hold) return merchant.hold;
   if (deps.db.backend === 'postgres') {
     return findPostgresFinancialHold({ db: deps.db, userId: target.userId, merchantId: merchant.merchantId });
+  }
+  return null;
+}
+
+type ReviewCheck = { table: string; sql: string; args: (userId: number) => SQLInputValue[]; postgresOnly?: boolean };
+
+const REVIEW_HOLD_CHECKS: ReviewCheck[] = [
+  {
+    table: 'order_disputes',
+    sql: `SELECT 1 FROM order_disputes d
+     LEFT JOIN orders o ON o.id = d.order_id
+     WHERE d.status = 'open' AND (d.customer_id = ? OR o.driver_id = ?)
+     LIMIT 1`,
+    args: userId => [userId, userId],
+  },
+  {
+    table: 'safety_incidents',
+    sql: `SELECT 1 FROM safety_incidents s
+     LEFT JOIN orders o ON o.id = s.order_id
+     WHERE s.status <> 'resolved' AND (s.reporter_id = ? OR o.customer_id = ? OR o.driver_id = ?)
+     LIMIT 1`,
+    args: userId => [userId, userId, userId],
+  },
+  {
+    table: 'support_cases',
+    postgresOnly: true,
+    sql: `SELECT 1 FROM support_cases c
+     LEFT JOIN orders o ON o.id = c.order_id
+     WHERE c.status NOT IN ('resolved','closed')
+       AND (c.reporter_id = ? OR c.owner_id = ? OR o.customer_id = ? OR o.driver_id = ?)
+     LIMIT 1`,
+    args: userId => [userId, userId, userId, userId],
+  },
+];
+
+async function findOpenReviewHold(scope: UserScope): Promise<ErasureHoldReason | null> {
+  for (const check of REVIEW_HOLD_CHECKS) {
+    if (check.postgresOnly && scope.db.backend !== 'postgres') continue;
+    if (!(await tableExists(scope.db, { name: check.table }))) continue;
+    if (await scope.db.one(check.sql, ...check.args(scope.userId))) return 'review_pending';
   }
   return null;
 }
@@ -419,7 +488,7 @@ async function hasUnsettledRefund(scope: UserScope): Promise<boolean> {
 async function hasPendingFinancialApproval(scope: UserScope): Promise<boolean> {
   if (!(await tableExists(scope.db, { name: 'financial_approvals' }))) return false;
   const userApproval = await scope.db.one(
-    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type IN ('user','driver','captain','cash_adjustment') AND subject_id = ? LIMIT 1",
+    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type <> 'merchant' AND subject_id = ? LIMIT 1",
     String(scope.userId),
   );
   if (userApproval) return true;
@@ -547,10 +616,40 @@ async function scrubBackendPushAndGrants(scope: UserScope): Promise<void> {
     await scope.db.run('DELETE FROM push_outbox WHERE user_id = ?', scope.userId);
     return;
   }
-  if (!(await tableExists(scope.db, { name: 'private_object_reads' }))) return;
+  await purgePostgresOutbox(scope);
+  await scrubPostgresPrivateObjects(scope);
+}
+
+async function purgePostgresOutbox(scope: UserScope): Promise<void> {
+  if (!(await tableExists(scope.db, { name: 'outbox' }))) return;
+  if (!(await tableExists(scope.db, { name: 'domain_events' }))) return;
   await scope.db.run(
-    'DELETE FROM private_object_reads WHERE subject_id = ? OR order_id IN (SELECT id FROM orders WHERE customer_id = ?)',
+    `DELETE FROM outbox
+     WHERE status IN ('pending','processing')
+       AND event_id IN (
+         SELECT id FROM domain_events
+         WHERE actor_id = ? OR order_id IN (SELECT id FROM orders WHERE customer_id = ?)
+       )`,
     scope.userId, scope.userId,
+  );
+}
+
+async function scrubPostgresPrivateObjects(scope: UserScope): Promise<void> {
+  if (await tableExists(scope.db, { name: 'private_object_reads' })) {
+    await scope.db.run(
+      'DELETE FROM private_object_reads WHERE subject_id = ? OR order_id IN (SELECT id FROM orders WHERE customer_id = ?)',
+      scope.userId, scope.userId,
+    );
+  }
+  if (!(await tableExists(scope.db, { name: 'private_objects' }))) return;
+  const now = Date.now();
+  await scope.db.run(
+    `UPDATE private_objects
+     SET retention_until = LEAST(retention_until, ?), updated_at = ?
+     WHERE (uploader_id = ? OR order_id IN (SELECT id FROM orders WHERE customer_id = ?))
+       AND retention_until > ?
+       AND order_id IN (SELECT id FROM orders WHERE status IN ('completed','cancelled','returned'))`,
+    now, now, scope.userId, scope.userId, now,
   );
 }
 
@@ -643,7 +742,12 @@ export async function replayDeletedAccounts(deps: AccountErasureDeps, callbacks:
   }
   let erased = 0;
   try {
-    const state = readDeletionLedgerState({ ledgerPath: deps.ledgerPath, logServerError: deps.logServerError, requireExisting: restored });
+    const state = readDeletionLedgerState({
+      ledgerPath: deps.ledgerPath,
+      logServerError: deps.logServerError,
+      requireExisting: restored,
+      failOnCorrupt: restored,
+    });
     if (restored) erased = await runRestoreReplay(deps, callbacks, state);
     await reconcileLedgerEntries(deps, state);
   } catch (error) {

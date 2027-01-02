@@ -945,11 +945,11 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.match(r.err, /displaced database needs email reconciliation/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for the displaced journal');
 
-  // 8c. The restore ledger merge tolerates crash-truncated and marker lines, and a real deletion wins over
-  // an older local not_deleted record for the same account. An inferred external ledger can reopen Caddy.
+  // 8c. The restore ledger merge preserves monotonic deleted/pending states over stale attemptId rollbacks,
+  // fails closed on corrupt lines, and lets a real deletion win over an older local not_deleted record.
   rmSync(hold, { force: true }); setUnits(); freshDb(db);
   const externalLedger = join(root, 'wind-deletions-20990101.jsonl');
-  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n{"\n{}\n');
+  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n');
   writeFileSync(join(data, 'deletions.jsonl'), '{"userId":7,"createdAt":70,"deletedAt":100,"reason":"not_deleted"}\n');
   r = run(restore, [cleanCopy, '--open']);
   assert.equal(r.status, 0, r.err);
@@ -957,6 +957,31 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   const mergedLedger = readFileSync(join(data, 'deletions.jsonl'), 'utf8');
   assert.match(mergedLedger, /"reason":"account_deleted"/);
   assert.doesNotMatch(mergedLedger, /not_deleted/);
+
+  // A stale not_deleted(A) with a later deletedAt must never overwrite deleted(B) or pending(B).
+  setUnits(); freshDb(db);
+  writeFileSync(externalLedger, [
+    JSON.stringify({ schemaVersion: 2, type: 'deleted', attemptId: 'att-b', userId: 11, createdAt: 110, deletedAt: 200, reason: 'self' }),
+    JSON.stringify({ schemaVersion: 2, type: 'pending', attemptId: 'att-p', userId: 12, createdAt: 120, deletedAt: 200, reason: 'self' }),
+  ].join('\n') + '\n');
+  writeFileSync(join(data, 'deletions.jsonl'), [
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-a', userId: 11, createdAt: 110, deletedAt: 300, reason: 'not_deleted' }),
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-old', userId: 12, createdAt: 120, deletedAt: 300, reason: 'not_deleted' }),
+  ].join('\n') + '\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  const monoMerged = readFileSync(join(data, 'deletions.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(monoMerged.find(e => e.userId === 11)?.type, 'deleted');
+  assert.equal(monoMerged.find(e => e.userId === 11)?.attemptId, 'att-b');
+  assert.equal(monoMerged.find(e => e.userId === 12)?.type, 'pending');
+  assert.equal(monoMerged.find(e => e.userId === 12)?.attemptId, 'att-p');
+
+  // A corrupt line in either ledger fails closed and stops the restore before installing.
+  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n{"\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /could not merge the deletion ledger/);
+
   r = run(restore, [cleanCopy, '--open', join(root, 'missing-deletions.jsonl')]);
   assert.equal(r.status, 1);
   assert.match(r.err, /no such deletion ledger: .*missing-deletions\.jsonl/);
@@ -970,7 +995,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.ok(readFileSync(hold, 'utf8').endsWith(earlierHold));
   rmSync(hold);
 
-  writeFileSync(join(data, 'deletions.jsonl'), '{}');
+  writeFileSync(join(data, 'deletions.jsonl'), '\n');
   setUnits();
   r = spawnSync('bash', [restore, 'copy-clean.db', '--open'], { encoding: 'utf8', cwd: root, env: env({}) });
   assert.equal(r.status, 0, r.stderr);
@@ -982,7 +1007,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(r.status, 0, r.err);
   assert.match(r.err, /no deletion ledger/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress when the ledger is gone');
-  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '{}');
+  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '\n');
   // A release that cannot replay deletions would put deleted accounts back in service, so ingress waits for the operator.
   setUnits(); freshDb(db);
   r = run(restore, [cleanCopy, '--open'], { FAKE_NO_REPLAY: '1' });

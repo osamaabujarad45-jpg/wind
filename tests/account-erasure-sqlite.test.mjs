@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  cancelPendingDeletion,
   readDeletionLedger,
   readDeletionLedgerState,
   recordDeletionEntry,
@@ -60,6 +61,15 @@ const ledgerPath = join(dir, 'deletions.jsonl');
   const monoState = readDeletionLedgerState({ ledgerPath: monoLedger, logServerError: () => {} });
   assert.equal(monoState.isDeleted({ id: 12, created_at: 4000 }), true, 'late not_deleted(A) must never downgrade confirmed deleted(B)');
   assert.equal(monoState.hasPending(), false);
+
+  // cancelPendingDeletion records not_deleted(attemptId) even when pending reason was recorded_later.
+  const retryLedger = join(dir, 'retry-cancel.jsonl');
+  const retryPending = { type: 'pending', attemptId: 'att-retry', userId: 13, createdAt: 5000, reason: 'recorded_later' };
+  recordDeletionEntry({ ledgerPath: retryLedger, entry: retryPending });
+  cancelPendingDeletion({ ledgerPath: retryLedger, pending: retryPending });
+  const retryState = readDeletionLedgerState({ ledgerPath: retryLedger, logServerError: () => {} });
+  assert.equal(retryState.isPending({ id: 13, created_at: 5000 }), false);
+  assert.equal(retryState.isDeleted({ id: 13, created_at: 5000 }), false);
 }
 
 process.env.DB_PATH = dbPath;
@@ -285,8 +295,6 @@ try {
     restoreQuoteGuards(db);
   }
   db.exec('CREATE TABLE deletion_replay (id INTEGER)');
-  appendFileSync(ledgerPath, '\n{"schemaVersion":2,"partial');
-
   const replayed = await persistence.scope(replayDeletions);
   assert.equal(replayed, 1, 'restored deleted account re-erased');
   assert.equal(db.prepare('SELECT phone FROM users WHERE id = ?').get(leaver.user.id).phone, `deleted-${leaver.user.id}`);
@@ -295,6 +303,58 @@ try {
   assert.equal(db.prepare('SELECT contact FROM quotes WHERE id = ?').get(leaveQuote.quoteId).contact, '');
   assert.equal(db.prepare('SELECT price FROM orders WHERE id = ?').get(leaveOrder.id).price, leaveOrder.price);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 0);
+
+  // Restore must fail closed on a corrupt/truncated ledger line, keeping deletion_replay intact.
+  const corruptBackup = join(dir, 'deletions.corrupt-backup.jsonl');
+  renameSync(ledgerPath, corruptBackup);
+  writeFileSync(ledgerPath, `${readFileSync(corruptBackup, 'utf8')}\n{"schemaVersion":2,"partial`);
+  db.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  try {
+    await assert.rejects(() => persistence.scope(replayDeletions), /deletion_ledger_corrupt/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 1);
+  } finally {
+    db.exec('DROP TABLE IF EXISTS deletion_replay');
+    renameSync(corruptBackup, ledgerPath);
+  }
+
+  // Open dispute and safety incident holds must block deletion with review_pending until resolved.
+  const reviewUser = await register('0599460010', 'Review Hold');
+  const reviewQuote = await call('/price', { token: reviewUser.token, body: parcelInput('0599460010') });
+  const reviewOrder = await call('/orders', { token: reviewUser.token, body: { ...parcelInput('0599460010'), quoteId: reviewQuote.quoteId } });
+  await call(`/orders/${reviewOrder.id}/cancel`, { token: reviewUser.token, body: {} });
+  db.prepare("INSERT INTO order_disputes (order_id, customer_id, reason, status, created_at) VALUES (?, ?, 'Missing box', 'open', ?)")
+    .run(reviewOrder.id, reviewUser.user.id, now);
+  assert.equal((await call('/me/delete', { token: reviewUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
+  db.prepare("UPDATE order_disputes SET status = 'resolved', resolved_at = ? WHERE order_id = ?").run(now, reviewOrder.id);
+
+  db.prepare("INSERT INTO safety_incidents (order_id, reporter_id, reporter_role, kind, note, status, created_at) VALUES (?, ?, 'customer', 'other', 'Issue', 'open', ?)")
+    .run(reviewOrder.id, reviewUser.user.id, now);
+  assert.equal((await call('/me/delete', { token: reviewUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
+  db.prepare("UPDATE safety_incidents SET status = 'resolved', resolved_at = ? WHERE order_id = ?").run(now, reviewOrder.id);
+
+  // Generic savepoint(): failed ROLLBACK TO SAVEPOINT must NOT fire onRollback until an actual outer rollback succeeds.
+  let rollbackFired = false;
+  let firedBeforeOuterRollback = false;
+  const origRun = persistence.run.bind(persistence);
+  await persistence.scope(async () => {
+    await persistence.exec('BEGIN IMMEDIATE');
+    try {
+      await assert.rejects(() => persistence.savepoint(async () => {
+        persistence.onRollback(() => { rollbackFired = true; });
+        persistence.run = async (sql, ...args) => {
+          if (String(sql).startsWith('ROLLBACK TO SAVEPOINT')) throw new Error('forced_savepoint_rollback_failure');
+          return origRun(sql, ...args);
+        };
+        throw new Error('inner_failure');
+      }), /inner_failure/);
+      firedBeforeOuterRollback = rollbackFired;
+    } finally {
+      persistence.run = origRun;
+      await persistence.exec('ROLLBACK');
+    }
+  });
+  assert.equal(firedBeforeOuterRollback, false, 'failed ROLLBACK TO SAVEPOINT must not run onRollback');
+  assert.equal(rollbackFired, true, 'definite outer ROLLBACK still runs retained onRollback effect');
 
   // Sanity check that the backup file itself was untouched.
   const backupCheck = new DatabaseSync(backupPath, { readOnly: true });

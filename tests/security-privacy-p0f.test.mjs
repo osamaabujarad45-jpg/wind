@@ -253,8 +253,8 @@ try {
   // An account deleted by a release that kept no ledger.
   old.prepare("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES (900, 'deleted-900', '—', '', 'customer', 'blocked', 1)").run();
   old.close();
-  // The ledger also holds deletions by other people who had a living customer's id, before and after them, and a line a crash cut short.
-  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}\n{"schemaVersion":2,"us`);
+  // The ledger also holds deletions by other people who had a living customer's id, before and after them.
+  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}`);
   // From here the API finds the ledger where production keeps it: beside the database.
   const liveLedger = join(data, 'deletions.jsonl');
   copyFileSync(ledgerPath, liveLedger);
@@ -288,6 +288,17 @@ try {
   assert.deepEqual(recorded(), ['recorded_later']);
   assert.doesNotMatch(await boot(), /erased again/, 'an ordinary start replays nothing');
   assert.deepEqual(recorded(), ['recorded_later'], 'and records nothing twice');
+  // A corrupt trailing line stops a restored backup (fail closed) and leaves deletion_replay intact.
+  const validLedger = readFileSync(liveLedger, 'utf8');
+  writeFileSync(liveLedger, `${validLedger}\n{"schemaVersion":2,"us`);
+  const markedCorrupt = new DatabaseSync(copy);
+  markedCorrupt.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  markedCorrupt.close();
+  await assert.rejects(boot());
+  const stillMarked = new DatabaseSync(copy, { readOnly: true });
+  assert.equal(stillMarked.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 1);
+  stillMarked.close();
+  writeFileSync(liveLedger, validLedger);
   // An unreadable ledger never stops an ordinary start, and always stops a restored one.
   rmSync(liveLedger); mkdirSync(liveLedger);
   await boot();
