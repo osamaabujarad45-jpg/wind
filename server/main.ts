@@ -3189,7 +3189,7 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   const pickupPoint = bookedPoint(b.pickupPoint, b.pickupCity), dropoffPoint = bookedPoint(b.dropoffPoint, b.dropoffCity);
   const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
   const at = Number.isInteger(b.scheduledFor) ? b.scheduledFor as number : Date.now();
-  const allRoads = await roads();
+  const allRoads = await readRoadsSnapshot().catch(() => [] as RoadRow[]);
   let trip: RoadRoute | null = null;
   try { trip = await roadRoute(from, to, null, checkpointsFor(allRoads)); } catch { routingCounters.fallbacks++; /* estimate */ }
   const km = trip?.km ?? distanceKm(from, to), minutes = trip?.minutes ?? Math.round(km * 1.2);
@@ -5429,11 +5429,13 @@ const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === '
 const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
 type CheckpointState = { closed: ReturnType<typeof closedCheckpoints>; slow: ReturnType<typeof slowCheckpoints> };
 const checkpointsFor = (state: RoadRow[]): CheckpointState => ({ closed: closedCheckpoints(state), slow: slowCheckpoints(state) });
+async function readRoadsSnapshot(): Promise<RoadRow[]> {
+  return persistence.backend === 'postgres' && persistence.inTransaction
+    ? persistence.savepoint(() => roads())
+    : roads();
+}
 async function readCheckpointsForRouting(): Promise<CheckpointState> {
-  const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
-    ? await persistence.savepoint(() => roads())
-    : await roads();
-  return checkpointsFor(roadRows);
+  return checkpointsFor(await readRoadsSnapshot());
 }
 async function roadRoute(a: Point, b: Point, heading: number | null = null, checkpoints?: CheckpointState): Promise<RoadRoute> {
   routingCounters.routeRequests++;

@@ -49,18 +49,13 @@ const osrm = createServer(async (req, res) => {
   res.end(JSON.stringify({ code: 'Ok', routes, waypoints: pts.map(() => ({ distance: 5 })) }));
 });
 
-const dir = mkdtempSync(join(tmpdir(), 'wind-cp-quote-'));
-await new Promise(resolve => osrm.listen(0, '127.0.0.1', resolve));
-process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}/`;
-process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'ride,parcel';
-process.env.WIND_SQLITE_QUOTES = '1';
-process.env.WIND_SEARCHING_LIMIT = '100';
-
-const { server, db, persistence, promote, shutdown } = await import('../server/main.ts');
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const base = () => `http://127.0.0.1:${server.address().port}/api`;
-const call = apiCaller(base);
+let dir;
+let osrmListening = false;
+let shutdown;
+let db;
+let persistence;
+let promote;
+let call;
 
 async function rewriteQuote(sql, ...params) {
   await persistence.run('DROP TRIGGER quotes_immutable');
@@ -77,6 +72,22 @@ function setPerMinute(value) {
 }
 
 try {
+  dir = mkdtempSync(join(tmpdir(), 'wind-cp-quote-'));
+  await new Promise(resolve => osrm.listen(0, '127.0.0.1', resolve));
+  osrmListening = true;
+  process.env.OSRM_URL = `http://127.0.0.1:${osrm.address().port}/`;
+  process.env.DB_PATH = join(dir, 'test.db');
+  process.env.WIND_ENABLED_SERVICES = 'ride,parcel';
+  process.env.WIND_SQLITE_QUOTES = '1';
+  process.env.WIND_SEARCHING_LIMIT = '100';
+
+  const app = await import('../server/main.ts');
+  const { server } = app;
+  ({ db, persistence, promote, shutdown } = app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = () => `http://127.0.0.1:${server.address().port}/api`;
+  call = apiCaller(base);
+
   const admin = await call('/auth/register', { body: { phone: '0599600001', name: 'Cp Admin', password: 'secret123' } });
   await promote('0599600001');
   admin.token = (await call('/auth/login', { body: { phone: '0599600001', password: 'secret123' } })).token;
@@ -84,7 +95,9 @@ try {
   const driver = await call('/auth/register', { body: { phone: '0599600003', name: 'Cp Driver', password: 'secret123', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
 
-  const dayAt = Date.UTC(2026, 11, 7, 10, 0);
+  // Tomorrow at 12:00 UTC is always 14:00 or 15:00 in Asia/Hebron (daytime, within the 30m..7d schedule window).
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60_000);
+  const dayAt = Date.UTC(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth(), tomorrow.getUTCDate(), 12, 0, 0);
   const ramallah = { latitude: 31.9038, longitude: 35.2034 };
   const nablus = { latitude: 32.2211, longitude: 35.2544 };
   const rideBase = {
@@ -253,7 +266,7 @@ try {
 
   console.log('checkpoint-route-quote: ok');
 } finally {
-  await shutdown();
-  await new Promise(resolve => osrm.close(resolve));
-  rmSync(dir, { recursive: true, force: true });
+  if (shutdown) try { await shutdown(); } catch {}
+  if (osrmListening) try { await new Promise(resolve => osrm.close(resolve)); } catch {}
+  if (dir) try { rmSync(dir, { recursive: true, force: true }); } catch {}
 }
