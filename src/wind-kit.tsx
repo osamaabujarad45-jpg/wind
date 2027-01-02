@@ -97,9 +97,43 @@ const arrival = {
 } as const;
 const { lift } = css.create({ lift: { transitionProperty: 'transform', transitionDuration: '260ms', transitionTimingFunction: cubicBezier(0.34, 1.45, 0.64, 1) } });
 
+type ServiceTileSize = 'tall' | 'medium' | 'flat';
+function serviceTileSizeStyle(styles: ReturnType<typeof useStyles>, size: ServiceTileSize, flat: boolean, row: 'row' | 'row-reverse') {
+  if (flat) return [styles.serviceFlat, { flexDirection: row }];
+  return size === 'medium' ? styles.serviceMedium : styles.serviceTall;
+}
+function serviceTileArtSize(size: ServiceTileSize, flat: boolean) {
+  if (flat) return 36;
+  return size === 'medium' ? 44 : 76;
+}
+function serviceTileBorderStyle(on: boolean, flat: boolean, colors: ReturnType<typeof useTheme>['colors'], palette: ReturnType<typeof useTheme>['palette']) {
+  const frame = { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? palette.forest : palette.line, borderWidth: on ? 2 : 1 };
+  if (on) return frame;
+  return [frame, flat ? { paddingHorizontal: space[1] + 1, paddingVertical: space[1] + 1 } : { paddingHorizontal: space[1] + 1, paddingBottom: space[1] + 1 }];
+}
+function serviceArrivalStyle(line: Line, on: boolean, rtl: boolean, reduced: boolean) {
+  if (!on || reduced) return undefined;
+  const key = line === 'ride' && rtl ? 'rideRtl' : line;
+  return { animationName: arrival[key], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) };
+}
+function serviceArtLiftStyle(opts: { styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; on: boolean; reduced: boolean }) {
+  const artSlot = opts.size === 'medium' ? opts.styles.serviceArtMedium : opts.styles.serviceArt;
+  return [!opts.reduced && lift, !opts.flat && artSlot, !opts.flat && { transform: [{ translateY: opts.on ? -5 : 0 }, { scale: opts.on ? 1.1 : 0.94 }] }];
+}
+
+function serviceTilePressStyle(opts: { styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; large: boolean; on: boolean; focused: boolean; pressed: boolean; reduced: boolean; row: 'row' | 'row-reverse'; colors: ReturnType<typeof useTheme>['colors']; palette: ReturnType<typeof useTheme>['palette'] }) {
+  const widthStyle = opts.large ? opts.styles.serviceLarge : opts.styles.serviceEqual;
+  return [
+    webNoOutline, opts.styles.service, serviceTileSizeStyle(opts.styles, opts.size, opts.flat, opts.row), widthStyle,
+    serviceTileBorderStyle(opts.on, opts.flat, opts.colors, opts.palette),
+    opts.focused && focusRing(opts.colors.focus),
+    !opts.reduced && opts.pressed && { transform: [{ scale: motion.press.scale }] },
+  ];
+}
+
 /** The three lines on Home as a radio group of tiles (only enabled lines). The chosen one uses actionSoft fill with a 2 px ink
  *  border and its object stands taller, so the choice never depends on hue. `size` selects the tall, medium, or flat layout for the available room. */
-export function ServiceTiles({ value, onChange, items, label: groupLabel, size = 'tall' }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; size?: 'tall' | 'medium' | 'flat' }) {
+export function ServiceTiles({ value, onChange, items, label: groupLabel, size = 'tall' }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; size?: ServiceTileSize }) {
   const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
@@ -107,27 +141,31 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, size =
   const reduced = useReducedMotion();
   // Large text: tiles take the width their words need and wrap, instead of squeezing three labels into thirds.
   const large = useTextScale() > wrapAbove, flat = size === 'flat' || large;
+  const wrap = flat || Platform.OS === 'web';
   // Browser text enlargement can leave fontScale at 1. Let flex layout measure each object and word together before
   // deciding how many equal tiles fit on the row.
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (flat || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
-    {items.map(({ line, label }) => {
-      const on = line === value;
-      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
-        onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
-        style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : size === 'medium' ? styles.serviceMedium : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
-          { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? palette.forest : palette.line, borderWidth: on ? 2 : 1 },
-          !on && (flat ? { paddingHorizontal: space[1] + 1, paddingVertical: space[1] + 1 } : { paddingHorizontal: space[1] + 1, paddingBottom: space[1] + 1 }),
-          focused === line && focusRing(colors.focus),
-          !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
-        <Moving.View style={[!reduced && lift, !flat && (size === 'medium' ? styles.serviceArtMedium : styles.serviceArt), !flat && { transform: [{ translateY: on ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
-          <Moving.View style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
-            <Art name={lineArt[line]} size={flat ? 36 : size === 'medium' ? 44 : 76} rtl={rtl} />
-          </Moving.View>
-        </Moving.View>
-        <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
-      </Pressable>;
-    })}
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, wrap && { flexWrap: 'wrap' }]}>
+    {items.map(({ line, label }) => <ServiceTile key={line} line={line} label={label} on={line === value} onChange={onChange}
+      focused={focused === line} setFocused={setFocused} styles={styles} size={size} flat={flat} large={large} reduced={reduced} row={row} rtl={rtl} colors={colors} palette={palette} />)}
   </View>;
+}
+
+function ServiceTile({ line, label, on, onChange, focused, setFocused, styles, size, flat, large, reduced, row, rtl, colors, palette }: {
+  line: Line; label: string; on: boolean; onChange: (line: Line) => void; focused: boolean; setFocused: React.Dispatch<React.SetStateAction<Line | null>>;
+  styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; large: boolean; reduced: boolean; row: 'row' | 'row-reverse'; rtl: boolean;
+  colors: ReturnType<typeof useTheme>['colors']; palette: ReturnType<typeof useTheme>['palette'];
+}) {
+  const widthStyle = large ? styles.serviceLarge : styles.serviceEqual;
+  return <Pressable accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
+    onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
+    style={({ pressed }) => [...serviceTilePressStyle({ styles, size, flat, large, on, focused, pressed, reduced, row, colors, palette }), widthStyle, focused && focusRing(colors.focus)]}>
+    <Moving.View style={serviceArtLiftStyle({ styles, size, flat, on, reduced })}>
+      <Moving.View style={serviceArrivalStyle(line, on, rtl, reduced)}>
+        <Art name={lineArt[line]} size={serviceTileArtSize(size, flat)} rtl={rtl} />
+      </Moving.View>
+    </Moving.View>
+    <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
+  </Pressable>;
 }
 
 /** The question of the home screen ("Where to?"), opening Search: the destination mark, the question, and the way on. */
@@ -154,6 +192,14 @@ export function StateMark({ status }: { status: OrderStatus }) {
   return icon ? <Ionicons name={icon} size={iconSize.lg} color={look.mark} /> : null;
 }
 
+function liveStripLead(status: OrderStatus, waitsOnYou: boolean | undefined, attentionColor: string) {
+  return waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={attentionColor} /> : <StateMark status={status} />;
+}
+function liveStripStyle(styles: ReturnType<typeof useStyles>, opts: { compact: boolean; form: 'card' | 'short' | 'line'; row: 'row' | 'row-reverse' }) {
+  const tight = opts.compact || opts.form === 'short';
+  return [styles.strip, tight && { paddingVertical: space[1] }, opts.form === 'line' && { minHeight: sizes.touchMin, paddingVertical: 0 }, { flexDirection: opts.row }];
+}
+
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
 /** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change).
  *  `tight` is one 48 px line, the state alone, for a peek with no room for both lines; the spoken label keeps the rest. */
@@ -162,40 +208,69 @@ export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, (compact || form === 'short') && { paddingVertical: space[1] }, form === 'line' && { minHeight: sizes.touchMin, paddingVertical: 0 }, { flexDirection: row }]}>
-    {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
+  const titleClamp = form === 'card' ? undefined : 1;
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={liveStripStyle(styles, { compact, form, row })}>
+    {liveStripLead(status, waitsOnYou, stateLook.attention.mark)}
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={2} clamp={form === 'card' ? undefined : 1} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      <Txt variant="title" numberOfLines={2} clamp={titleClamp} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
       {form !== 'line' && <Txt variant="caption" numberOfLines={1} clamp={form === 'short' ? 1 : undefined}>{subtitle}</Txt>}
     </View>
     <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
   </Press>;
 }
 
+function optionNeedsArt(art: ArtName | undefined, line: Line | null, icon: IconName | undefined) {
+  if (art) return true;
+  return line !== null && !icon;
+}
+
+function OptionVisual({ art, line, service, icon, subtitle, rtl }: { art?: ArtName; line: Line | null; service?: Service; icon?: IconName; subtitle?: string; rtl: boolean }) {
+  const { palette, lines } = useTheme();
+  const styles = useStyles();
+  if (optionNeedsArt(art, line, icon)) {
+    const fallback = service === 'freight' ? 'truck' : lineArt[line!];
+    return <Art name={art ?? fallback} size={subtitle ? 52 : 40} rtl={rtl} />;
+  }
+  if (!icon) return null;
+  const tileBg = line ? lines[line].tint : palette.muted;
+  const iconColor = line ? lines[line].color : palette.ink;
+  return <View style={[styles.tile, { backgroundColor: tileBg }]}>
+    <Ionicons name={icon} size={iconSize.lg} color={iconColor} />
+  </View>;
+}
+
+function optionRowStyle(opts: { styles: ReturnType<typeof useStyles>; row: 'row' | 'row-reverse'; subtitle?: string; selected: boolean; palette: ReturnType<typeof useTheme>['palette']; colors: ReturnType<typeof useTheme>['colors'] }) {
+  const edge = opts.selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
+  return [opts.styles.option, { flexDirection: opts.row, minHeight: opts.subtitle ? 72 : sizes.row,
+    backgroundColor: opts.selected ? opts.colors.actionSoft : opts.palette.card, borderColor: opts.selected ? opts.palette.forest : opts.palette.field,
+    borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }];
+}
+
+function OptionAmount({ price }: { price?: string }) {
+  if (!price) return null;
+  return <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
+}
+
 /** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px action-colour edge on its tint. */
 export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
-  const { palette, colors, lines } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const large = useTextScale() > wrapAbove;
   const line = service ? lineOf[service] : null;
-  const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
+  const spoken = accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ');
+  const rowStyle = optionRowStyle({ styles, row, subtitle, selected, palette, colors });
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
-  const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
-  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
-      backgroundColor: selected ? colors.actionSoft : palette.card, borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
-    {art || (line && !icon) ? <Art name={art ?? (service === 'freight' ? 'truck' : lineArt[line!])} size={subtitle ? 52 : 40} rtl={rtl} />
-      : !!icon && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
-        <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
+  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={spoken} style={rowStyle}>
+    <OptionVisual art={art} line={line} service={service} icon={icon} subtitle={subtitle} rtl={rtl} />
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
       {!!subtitle && <Txt variant="caption">{subtitle}</Txt>}
-      {large && amount}
+      {large && <OptionAmount price={price} />}
     </View>
-    {!large && amount}
+    {!large && <OptionAmount price={price} />}
   </Press>;
 }
 
@@ -241,6 +316,12 @@ export function Awning({ open, stripes, drop }: { open: boolean; stripes: number
 
 const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', transitionDuration: `${motion.cameraFit}ms`, transitionTimingFunction: 'ease-out' } });
 
+function journeyRailGlyph({ done, live, ground, attentionMark, rtl }: { done: boolean; live: boolean; ground: string; attentionMark: string; rtl: boolean }) {
+  if (done) return <Ionicons name="checkmark" size={iconSize.sm} color={ground} />;
+  if (live) return <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} />;
+  return <Ionicons name="eye-outline" size={iconSize.sm} color={attentionMark} />;
+}
+
 /** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): the solid line is behind, the
  *  lane dashes are ahead, the yellow vehicle is now, and the pin is where it is going. `sign` draws it on a SignPanel. */
 export function JourneyRail({ step, label, live = false, sign = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean; sign?: boolean }) {
@@ -254,8 +335,7 @@ export function JourneyRail({ step, label, live = false, sign = false }: { step:
     {step > 0 && <StopMark size={14} color={road} hole={ground} />}
     <Moving.View style={[styles.roadDone, { backgroundColor: road }, !still && roadEase, { flexGrow: step }]} />
     <View style={[styles.roadHere, { backgroundColor: live ? palette.clay : done ? road : stateLook.attention.bg }]}>
-      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={ground} />
-        : live ? <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} /> : <Ionicons name="eye-outline" size={iconSize.sm} color={stateLook.attention.mark} />}
+      {journeyRailGlyph({ done, live, ground, attentionMark: stateLook.attention.mark, rtl })}
     </View>
     {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
       {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={[styles.roadDash, { backgroundColor: ahead }]} />)}
@@ -283,15 +363,21 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
   </View>;
 }
 
+function bannerLook(tone: 'attention' | 'neutral' | 'problem', theme: ReturnType<typeof useTheme>) {
+  if (tone === 'attention') return { bg: theme.stateLook.attention.bg, fg: theme.stateLook.attention.fg };
+  if (tone === 'problem') return { bg: theme.stateLook.problem.bg, fg: theme.stateLook.problem.fg };
+  return { bg: theme.palette.muted, fg: theme.palette.ink };
+}
+
 /** The blocker and its fix, in one line ("Location is off · Turn on"). Never a paragraph. */
 export function Banner({ icon, text, action, onAction, tone = 'attention', role }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem'; role?: 'alert' }) {
-  const { palette, stateLook } = useTheme();
+  const theme = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const scale = useTextScale(); // at large text the action stacks on its own row so narrow 320dp screens never overflow
   const hasAction = !!(action && onAction);
   const stack = hasAction && scale > 1.2;
-  const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
+  const look = bannerLook(tone, theme);
   return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: stack ? 'column' : row, alignItems: stack ? 'stretch' : 'center' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
     <View style={{ flexDirection: row, alignItems: 'center', gap: space[3], flex: stack ? undefined : 1, minWidth: 0 }}>
       <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
