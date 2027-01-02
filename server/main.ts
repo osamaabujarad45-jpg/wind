@@ -12,7 +12,7 @@ import { customerStatistics, driverStatistics } from './domain/statistics.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
-import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
+import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, openTownSql, orderTownPaused, registerEligibilityRoutes } from './domain/eligibility.ts';
 import { Presence, registerPresenceRoutes } from './domain/presence.ts';
 import { Dispatch, dispatchAvailable, registerDispatchRoutes, straightLineEta } from './domain/dispatch.ts';
 import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
@@ -3092,7 +3092,8 @@ async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'servic
 async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0, emptyOk = false) {
   if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
-  const job = await one('SELECT shared, option FROM orders WHERE id = ?', orderId);
+  const job = await one('SELECT shared, option, pickup_city, dropoff_city FROM orders WHERE id = ?', orderId);
+  if (job && await orderTownPaused(persistence, job)) return emptyOk;
   const next = { shared: !!Number(job?.shared ?? 0), option: job?.option == null ? null : String(job.option) };
   const fits = vehicles.filter(v => vehicleServices[v].includes(service) && canTake([], service, next, v));
   if (!fits.length) return emptyOk;
@@ -3186,7 +3187,7 @@ async function releaseJobAlerts(now: number) {
   try {
     // A pickup already past is not a new job; a throttled customer's order is retried next minute.
     for (const o of (await all(`SELECT id, service, customer_id FROM orders WHERE status = 'searching' AND scheduled_for IS NOT NULL
-      AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL LIMIT 50`, now + RELEASE_BEFORE, now)))
+      AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL ${await openTownSql(persistence, 'orders')} LIMIT 50`, now + RELEASE_BEFORE, now)))
       if ((await dispatchOrBroadcast(o.service as Service, o.id as number, o.customer_id as number))) (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ? AND job_alerted_at IS NULL', now, o.id));
     for (const o of (await all(`SELECT id, customer_id FROM orders WHERE service = 'ride' AND status = 'searching' AND scheduled_for IS NOT NULL
       AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL ORDER BY scheduled_for, id LIMIT 50`, now + UNACCEPTED_NOTICE_BEFORE, now)))
@@ -4587,6 +4588,7 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) ${headingSql}
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
     ${await pairOpenSql(persistence, String(Number(user.id)), 'o.customer_id')}
+    ${await openTownSql(persistence, 'o')}
     ${accountModes ? 'AND o.customer_id <> ?' : ''}
     ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
       WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
@@ -4654,7 +4656,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
       if (shippingOrder(offered)) await recordAssignedFrom(offered.id, user.id, user.id, body.position);
-      const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
+      const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
       const changedOffer = (await run(
         offeredLowered !== null
           ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
@@ -4695,7 +4697,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   await guardRideAssignment(order.id);
   const now = Date.now();
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
-  const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
+  const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
   const changed = (await run(
     loweredAgorot !== null
       ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?

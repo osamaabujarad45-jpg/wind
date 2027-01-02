@@ -2,7 +2,7 @@ import { orderPairBlocked, pairOpenSql } from './pair-blocks.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Point, type Service } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults } from './eligibility.ts';
+import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults, orderTownPaused } from './eligibility.ts';
 import { enqueuePush } from './events.ts';
 
 type Fail = (status: number, message: string) => never;
@@ -151,7 +151,7 @@ export class Dispatch {
     if (!this.enabled() || !(await this.available())) return null;
     const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId);
     await this.db.one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `dispatch:${orderId}`);
-    if (!order || order.service !== 'ride' || order.status !== 'searching') return null;
+    if (!order || order.service !== 'ride' || order.status !== 'searching' || await orderTownPaused(this.db, order)) return null;
     const started = await this.startRoundLocked(order, now);
     return started?.offer ? started : null;
   }

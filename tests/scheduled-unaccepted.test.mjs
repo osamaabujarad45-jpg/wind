@@ -1,11 +1,12 @@
 // RIDE-12: a scheduled ride gets one no-captain-yet push in the ten-minute window.
 // tests/pg-scheduled-unaccepted.mjs runs this same file against PostgreSQL (WIND_UNACCEPTED_TEST_POSTGRES=1).
 import assert from 'node:assert/strict';
-import { createDecipheriv, createECDH, createHmac } from 'node:crypto';
+import { createDecipheriv, createECDH, createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
+import { commissionOn, defaultSettings } from '../src/model.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-scheduled-unaccepted-'));
 process.env.DB_PATH = join(dir, 'test.db');
@@ -212,7 +213,7 @@ try {
 
   // Dispatch.startRound() returns null when no eligible offer is issued (0 eligible offers must not read as alerted).
   const { Dispatch } = await import('../server/domain/dispatch.ts');
-  const { Eligibility } = await import('../server/domain/eligibility.ts');
+  const { Eligibility, openToDriver, setTownPaused } = await import('../server/domain/eligibility.ts');
   const prevEnv = process.env.NODE_ENV;
   const prevFlag = process.env.WIND_DISPATCH_TEST_ONLY;
   process.env.NODE_ENV = 'test';
@@ -235,6 +236,7 @@ try {
         if (sql.includes("FROM dispatch_rounds WHERE order_id=? AND state='open'")) return roundState?.state === 'open' ? roundState : undefined;
         if (sql.includes('FROM dispatch_rounds WHERE id=?::uuid')) return roundState ?? undefined;
         if (sql.includes('FROM order_requirements WHERE order_id=?')) return undefined;
+        if (sql.includes('FROM settings')) return undefined;
         throw new Error(`unexpected dispatch fake one(): ${sql}`);
       },
       async run(sql, ...args) {
@@ -257,6 +259,66 @@ try {
     if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
     if (prevFlag === undefined) delete process.env.WIND_DISPATCH_TEST_ONLY; else process.env.WIND_DISPATCH_TEST_ONLY = prevFlag;
   }
+  // Ticket #16: pause one town without pausing neighbouring towns or losing in-transit custody.
+  const admin16 = await call('/auth/register', { body: { phone: '0599700104', name: 'Rami', password: 'secret1' } });
+  await persistence.run("UPDATE users SET role = 'admin', status = 'active' WHERE id = ?", admin16.user.id);
+  const addParcel = async (pickupCity, dropoffCity, scheduledFor = null, extra = {}) => Number((await persistence.one(`INSERT INTO orders
+    (customer_id, service, shared, pickup_city, dropoff_city, pickup_note, dropoff_note, contact, detail, option,
+     loading_help, price, recommended_price, handover_code, pickup_code, status, created_at, updated_at, scheduled_for)
+    VALUES (?, 'parcel', 0, ?, ?, 'Gate', 'Door', '0599700101', 'Test parcel', 'small', 0, 20, 20, ?, ?, 'searching', ?, ?, ?)
+    RETURNING id`, customer.user.id, pickupCity, dropoffCity, extra.handoverCode ?? '1234', extra.pickupCode ?? '5678', Date.now(), Date.now(), scheduledFor)).id);
+  const t16 = Date.now() + 60 * 60_000;
+  const heldA = await addParcel('ramallah', 'bireh', null, { handoverCode: '1234', pickupCode: '5678' });
+  const staleA = await addParcel('ramallah', 'bireh', null);
+  const schedA = await addParcel('ramallah', 'bireh', t16 + 20 * 60_000);
+  const jobB = await addParcel('nablus', 'jenin', null);
+  const schedB = await addParcel('nablus', 'jenin', t16 + 20 * 60_000);
+  const staleOfferRev = randomUUID();
+  await persistence.run('INSERT INTO order_offers (order_id, driver_id, price, created_at, revision) VALUES (?, ?, 20, ?, ?)',
+    staleA, driver15.user.id, Date.now(), staleOfferRev);
+  await call(`/jobs/${heldA}/accept`, { token: driver15.token, body: {} });
+  await call(`/orders/${heldA}/advance`, { token: driver15.token, body: { requestId: randomUUID(), expectedStatus: 'assigned' } });
+  await call(`/orders/${heldA}/advance`, { token: driver15.token, body: { requestId: randomUUID(), expectedStatus: 'at_pickup', code: '5678' } });
+  const driver15Actor = { id: driver15.user.id, role: 'driver', status: 'active', vehicle: 'car' };
+  assert.equal(await openToDriver(persistence, driver15Actor, await persistence.one('SELECT * FROM orders WHERE id = ?', staleA), t16), true, 'town A open before pause');
+  assert.equal((await setTownPaused(persistence, 'ramallah', true, admin16.user.id, 'Temporary safety closure', t16)).changed, true);
+  assert.equal(await openToDriver(persistence, driver15Actor, await persistence.one('SELECT * FROM orders WHERE id = ?', staleA), t16), false, 'paused town A hidden in openToDriver');
+  assert.equal(await openToDriver(persistence, driver15Actor, await persistence.one('SELECT * FROM orders WHERE id = ?', jobB), t16), true, 'neighbouring town B stays open in openToDriver');
+  const pausedJobs = (await call('/jobs', { token: driver15.token })).map(j => j.id);
+  assert.ok(!pausedJobs.includes(staleA) && !pausedJobs.includes(schedA), 'paused town A excluded from GET /api/jobs');
+  assert.ok(pausedJobs.includes(jobB), 'neighbouring town B stays visible in GET /api/jobs');
+  assert.equal((await call(`/jobs/${staleA}/accept`, { token: driver15.token, body: {}, expect: 409 })).error, 'route_not_permitted', 'stale direct accept refused in paused town A');
+  assert.equal((await call(`/orders/${staleA}/offers/${driver15.user.id}/accept`, { token: customer.token, body: { expectedPrice: 20, expectedRevision: staleOfferRev }, expect: 409 })).error, 'offer_expired', 'stale offer accept refused in paused town A');
+  await alertReleasedJobs(t16);
+  await settle();
+  assert.equal(await jobAlertedAt(schedA), null, 'paused town A scheduled job stays unalerted');
+  assert.equal(await jobAlerts(schedA), 0, 'paused town A queues 0 alerts');
+  assert.equal(await jobAlertedAt(schedB), t16, 'neighbouring town B scheduled job releases normally');
+  assert.equal(await jobAlerts(schedB), 1, 'neighbouring town B queues 1 alert');
+  assert.equal((await call(`/jobs/${jobB}/accept`, { token: driver15.token, body: {} })).status, 'assigned', 'neighbouring town B accepts normally');
+  const completedA = await call(`/orders/${heldA}/advance`, { token: driver15.token, body: { requestId: randomUUID(), expectedStatus: 'in_transit', code: '1234' } });
+  assert.equal(completedA.status, 'completed', 'held parcel in paused town A completes normally');
+  assert.equal(completedA.commission, commissionOn(20, defaultSettings.commission), 'held parcel keeps exact commission');
+  if (postgres) {
+    const ledger = await persistence.one(`SELECT count(DISTINCT j.id) AS journals,
+      COALESCE(SUM(e.debit_minor), 0) AS debits, COALESCE(SUM(e.credit_minor), 0) AS credits
+      FROM ledger_journals j JOIN ledger_entries e ON e.journal_id = j.id WHERE j.order_id = ?`, heldA);
+    assert.ok(Number(ledger.journals) >= 1, 'completed held parcel posts balanced ledger journal');
+    assert.equal(Number(ledger.debits), Number(ledger.credits), 'ledger journal debits equal credits');
+  }
+  // Reopen twice: idempotent, no duplicate TOWN_RESUMED event, alert or offer anomaly.
+  assert.equal((await setTownPaused(persistence, 'ramallah', false, admin16.user.id, 'Closure lifted', t16 + 500)).changed, true);
+  assert.equal((await setTownPaused(persistence, 'ramallah', false, admin16.user.id, 'Closure lifted', t16 + 600)).changed, false);
+  const resumedEvents = Number((await persistence.one("SELECT count(*) AS n FROM security_events WHERE action = 'TOWN_RESUMED'")).n);
+  assert.equal(resumedEvents, 1, 'reopening town A twice writes one TOWN_RESUMED event');
+  await alertReleasedJobs(t16 + 1_000);
+  await alertReleasedJobs(t16 + 2_000);
+  await settle();
+  assert.equal(await jobAlertedAt(schedA), t16 + 1_000, 'reopened town A scheduled job releases once');
+  assert.equal(await jobAlerts(schedA), 1, 'reopened town A queues exactly 1 alert');
+  assert.equal(await jobAlerts(schedB), 1, 'town B alert count unchanged across reopen');
+  assert.equal(Number((await persistence.one('SELECT count(*) AS n FROM order_offers WHERE order_id = ?', staleA)).n), 1, 'reopen creates no duplicate offers');
+  assert.ok((await call('/jobs', { token: driver15.token })).some(j => j.id === staleA), 'reopened town A job returns to GET /api/jobs');
   console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} scheduled unaccepted: ok`);
 } finally {
   globalThis.fetch = realFetch;

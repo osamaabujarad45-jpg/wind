@@ -30,9 +30,8 @@ try {
   assert.equal((await call(`/jobs/${detour.id}/accept`,{token:d1.token,body:{},expect:409})).error,'route_not_permitted');
   const revised=await post('/areas',{...f.common,key:'synthetic_from',state:'suspended',geometry:polygon(35.19,31.89,35.21,31.91)});
   assert.equal(revised.version,2);
-  assert.equal((await db.one('SELECT activated FROM eligibility_policy')).activated,0,'coverage edit closes measured activation');
-  // Even after explicit policy review, superseded area IDs cannot grant authorization.
-  await f.activatePolicy();
+  assert.equal((await db.one('SELECT activated FROM eligibility_policy')).activated,1,'suspending one area keeps global policy active for neighbouring towns');
+  // Suspended area denies new acceptance immediately without deactivating neighbouring towns.
   const blocked=await f.book();await f.assess(blocked,{items:[{count:1,gramsEach:1,lengthMm:1,widthMm:1,heightMm:1}]});
   assert.equal((await call(`/jobs/${blocked.id}/accept`,{token:d1.token,body:{},expect:409})).error,'route_not_permitted');
   assert.ok(matrix.from.id);
