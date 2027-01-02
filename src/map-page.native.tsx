@@ -9,7 +9,7 @@ import { palettes } from './theme';
 
 const PAGE = `${API_URL}/map/v1/map.html`;
 const MAP_ORIGIN = (() => { try { return new URL(PAGE).origin; } catch { return API_URL; } })();
-const ATTRIBUTION_HOSTS = new Set(['openstreetmap.org', 'www.openstreetmap.org', 'openfreemap.org', 'www.openfreemap.org', 'maplibre.org', 'www.maplibre.org']);
+const ATTRIBUTION_HOSTS = new Set(['openstreetmap.org', 'www.openstreetmap.org', 'maplibre.org', 'www.maplibre.org']);
 const isAttributionUrl = (raw: string) => {
   try {
     const u = new URL(raw);

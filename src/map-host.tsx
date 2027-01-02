@@ -8,9 +8,9 @@ import { registerMapHost, type MapHost } from './map-host-state';
 import { SceneMapView, type SceneMapProps } from './scene-map';
 import { useTheme } from './theme-context';
 
-/** Android keeps one shared page under Home, Book and live Order. Metro replaces react-native-screens' non-sheet wrapper
- * with a plain React Native View so pointerEvents can pass empty map space through. iOS and web keep per-screen maps. */
-const HOST_PLATFORMS: readonly string[] = ['android'];
+/** Android and web keep one shared page under Home, Book and live Order. Metro replaces the navigation layers so pointerEvents
+ * can pass empty map space through. iOS remains per-screen until its touch pass. */
+export const HOST_PLATFORMS: readonly string[] = ['android', 'web'];
 export const mapHostSupported = () => HOST_PLATFORMS.includes(Platform.OS);
 /** A screen hands the page over in the same navigation; the page waits this long for the next claim before hiding. */
 export const HANDOVER_MS = 600;
@@ -42,6 +42,9 @@ function hostStore(setClaim: (claim: Claim | null) => void, setShown: (shown: bo
     claim(id, props) {
       alive.set(id, props); setActive(true);
       if (id !== top()) return;
+      if (!store.latest || store.latest.id !== id) {
+        try { (globalThis as { __windClientDiagnostics?: { incrementCounter: (name: string) => void } }).__windClientDiagnostics?.incrementCounter(store.latest ? 'map_host_reuse_total' : 'map_host_boot_total'); } catch {}
+      }
       store.stop();
       show({ id, props }); setShown(true);
     },
@@ -118,5 +121,9 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  scene: { backgroundColor: 'transparent', pointerEvents: 'box-none' },
   parked: { opacity: 0 }, // alive (no reboot when the customer comes back), but neither seen nor touched
 });
+
+// RNW compiles box-none into rules for both the scene and its children only via StyleSheet.create.
+export const mapSceneStyle = styles.scene;

@@ -133,7 +133,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // A camera command carries its zoom, so the page centres and zooms in one move.
     const message = echo ? changed : { ...changed, center, ...(Number.isFinite(parsed.zoom) && { zoom: parsed.zoom }) };
     if (!Object.keys(message).length) return;
-    send.current(JSON.stringify(message));
+    const payload = JSON.stringify(message); try { clientDiagnostics.incrementCounter('map_bridge_bytes_total', payload.length); clientDiagnostics.incrementCounter('map_bridge_messages_total'); } catch {} send.current(payload);
   }, [state, update, boot]);
   const receive = (data: unknown) => {
     if (terminal.current || typeof data !== 'string') return;

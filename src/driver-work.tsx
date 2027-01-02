@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { api, ApiError, apiSessionRevision, errorCode } from './api';
@@ -10,11 +10,12 @@ import { MIN_GAP, clockProblem, fixAge, locationCadence, movingHeading, type Loc
 import { driverLocationDiagnostics, sameDiagnostics, type DriverLocationDiagnostics } from './driver-location-diagnostics';
 import { deliverPresenceFix, startPresence, stopPresence, subscribePresence, subscribePresenceError, suspendPresence } from './driver-presence-runtime';
 import type { PresenceState } from './driver-presence';
-import { requestBackgroundTracking, type BackgroundResult } from './background-permission';
+import { requestBackgroundTracking } from './background-permission';
 import { createPresenceStartGuard } from './presence-start-guard';
 import { keepScreenOn } from './keep-screen-on';
 import { createLocationWebClock } from './location-web-clock';
 import { boundedPermission } from './location-permission-timeout';
+import { DriverWorkContext, type DriverWork as Work } from './driver-work-context';
 
 function toAcceptedPosition(fix: Location.LocationObject | null) {
   if (!fix) return;
@@ -50,11 +51,6 @@ type TrackingResult = {
 type Lifecycle = { active: boolean; revision: number };
 type RefBox<T> = { current: T };
 type StateSetter<T> = (value: T | ((previous: T) => T)) => void;
-type Work = { order: Order | null; orders: Order[]; known: boolean; error?: string; tracking: Tracking; diagnostics: DriverLocationDiagnostics; reload: () => Promise<void>; update: (order: Order) => void;
-  permission: ReturnType<typeof Location.useForegroundPermissions>[0]; requestPermission: ReturnType<typeof Location.useForegroundPermissions>[1]; prepareTracking: () => Promise<boolean>;
-  presenceState: PresenceState | 'permission_denied'; presencePending:boolean; presenceError?:string|ApiError; presenceConsentAccepted:boolean;
-  enablePresence:()=>Promise<void>; disablePresence:()=>Promise<void>; backgroundGranted: boolean | null; requestBackgroundTracking:()=>Promise<BackgroundResult> };
-const Context = createContext<Work | null>(null);
 type WorkResult = { actor: number; revision: number; orders: Order[]; error?: string };
 type WorkScope = { actor: number; revision: number };
 const EMPTY_ORDERS: Order[] = [];
@@ -822,11 +818,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     presenceState, presencePending, presenceError, presenceConsentAccepted, enablePresence, disablePresence,
     requestBackgroundPermission, backgroundGranted]);
 
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <DriverWorkContext.Provider value={value}>{children}</DriverWorkContext.Provider>;
 }
 
-export function useDriverWork() {
-  const work = useContext(Context);
-  if (!work) throw new Error('DriverWorkProvider is missing');
-  return work;
-}
+export { useDriverWork } from './driver-work-context';

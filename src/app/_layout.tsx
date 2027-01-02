@@ -6,7 +6,6 @@ import { watchForRelease } from '../release-reload';
 import * as SplashScreen from 'expo-splash-screen';
 import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
-import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
 import { apiSessionCredential, apiSessionRevision, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
@@ -17,8 +16,8 @@ import { statusText } from '../copy';
 import type { OfflineSummary } from '../offline-summary';
 import { ThemeProvider, useTheme } from '../theme-context';
 import { AnnouncementRegion } from '../announcements';
-import { MapHostProvider, mapHostSupported } from '../map-host';
-import { ProfileDock } from '../profile-dock';
+import { MapHostProvider, mapHostSupported, mapSceneStyle } from '../map-host';
+import { DriverWorkProvider, SessionDock, visibleSummary } from '../session-workspace';
 import { CrashGuard } from '../crash-guard';
 import { UpdateRequiredScreen } from '../update-help-panel';
 
@@ -44,7 +43,10 @@ export default function RootLayout() {
   return <SessionProvider><ThemeProvider>
     <AnnouncementRegion />
     <ThemedStatusBar />
-    <CrashGuard><DriverWorkProvider><Routes /></DriverWorkProvider></CrashGuard>
+    <CrashGuard>
+      <DriverWorkProvider><Routes /></DriverWorkProvider>
+      <SessionDock />
+    </CrashGuard>
     <IntroOverlay />
   </ThemeProvider></SessionProvider>;
 }
@@ -111,13 +113,6 @@ function renderOfflineGate(paper: string, c: ReturnType<typeof useCopy>['c'], re
   </ScrollView>;
 }
 
-function visibleOfflineSummary(me: ReturnType<typeof useSession>['me'], offlineSummary: OfflineSummary | null) {
-  if (!me) return offlineSummary;
-  if (!offlineSummary || me.user.status !== 'active') return null;
-  if (me.accountProfile?.mode === 'shop') return null;
-  return me.user.id === offlineSummary.actorId && me.user.role === offlineSummary.role ? offlineSummary : null;
-}
-
 function canMountMerchant(role: string | undefined, profile: NonNullable<ReturnType<typeof useSession>['me']>['accountProfile'], shopEnabled: boolean) {
   if (role !== 'customer' || !shopEnabled) return false;
   if (!profile || profile.mode === 'shop') return true;
@@ -128,16 +123,16 @@ function renderProtectedStack(
   paper: string,
   me: ReturnType<typeof useSession>['me'],
   onboarded: boolean,
-  signingOut: boolean,
 ) {
   const role = me?.user.role;
   const profile = me?.accountProfile;
   const shopEnabled = !!me?.capabilities?.enabledServices?.includes('shop');
+  const mapHostKey = me ? `${me.user.id}:${me.accountProfile?.mode ?? me.user.role}` : 'anon';
   // Each role only has its own screens; landing on another role's route redirects to the first allowed one.
-  // FLOWS D7: Android shares one page under Home, Book and a live order. The Metro wrapper replacement lets empty map
-  // space pass through; iOS and web keep their per-screen maps and opaque ground.
-  const onMap = mapHostSupported() ? { contentStyle: { backgroundColor: 'transparent', pointerEvents: 'box-none' as const } } : undefined;
-  return <><NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: paper } }}>
+  // FLOWS D7: Android and web share one page under Home, Book and a live order. The Metro wrapper replacement lets empty map
+  // space pass through; iOS keeps per-screen maps until its dedicated touch pass.
+  const onMap = mapHostSupported() ? { contentStyle: mapSceneStyle } : undefined;
+  return <NavigationThemed><MapHostProvider key={mapHostKey}><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: paper } }}>
     <Stack.Protected guard={!me && !onboarded}>
       <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
     </Stack.Protected>
@@ -181,11 +176,7 @@ function renderProtectedStack(
     <Stack.Screen name="tour" options={{ animation: 'fade' }} />
     {/* A shared trip link opens for anyone, signed in or not. */}
     <Stack.Screen name="track/[token]" />
-  </Stack></MapHostProvider></NavigationThemed>
-    {/* The dock is a modal, not part of any screen. Keep it inside the same gate as navigation,
-        and never carry one person's pending switch into another person's session. */}
-    {!signingOut && me?.user.status === 'active' && <ProfileDock key={me.user.id} />}
-  </>;
+  </Stack></MapHostProvider></NavigationThemed>;
 }
 
 function renderUpdateGate(
@@ -204,7 +195,8 @@ function renderUpdateGate(
 
 function Routes() {
   const { palette } = useTheme();
-  const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, onboarded, refresh, language } = useSession();
+  const session = useSession();
+  const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, me, onboarded, refresh, language } = session;
   useEffect(() => {
     if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [language]);
@@ -216,7 +208,7 @@ function Routes() {
     syncNativePushNavigation(canOpenNotification, signingOut ? null : me);
     return () => syncNativePushNavigation(false, null);
   }, [canOpenNotification, signingOut, me]);
-  const summary = visibleOfflineSummary(me, offlineSummary);
+  const summary = visibleSummary(session);
   // The server refused this build (426): nothing else works, but help and read-only re-check remain reachable.
   if (mustUpdate) return renderUpdateGate(summary, me, signingOut, refresh);
   if (!ready) return null;
@@ -225,7 +217,7 @@ function Routes() {
     <Empty icon="location-outline" title={c.profileLocationCleanup} action={<Button title={c.retry} onPress={refresh} />} />
   </View>;
   if (offline) return renderOfflineGate(palette.paper, c, refresh, summary);
-  return renderProtectedStack(palette.paper, me, onboarded, signingOut);
+  return renderProtectedStack(palette.paper, me, onboarded);
 }
 
 // The navigators paint their own ground (tab scenes, transitions) from the navigation theme: without it a Night screen showed

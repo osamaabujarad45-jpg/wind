@@ -1,6 +1,7 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useDeferredComponent } from '../../use-deferred-component';
 import { useTextScale } from '../../use-text-scale';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -16,7 +17,6 @@ import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-locat
 import { SceneMap } from '../../scene-map';
 import { mapHostActive } from '../../map-host-state';
 import type { MapPlaceTap } from '../../map-bridge';
-import { PlaceSheet } from '../../place-sheet';
 import { needsVerifyEmailNudge, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
@@ -29,6 +29,7 @@ import { liveStripForm } from '../../map-sheet-geometry';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
+type PlaceSheetProps = { place: MapPlaceTap; here?: Point | null; service?: Service; topClearance?: number; onClose: () => void; onPeek?: (height: number) => void };
 // Attention before live before waiting (P-HomeActive); among equals a live ride leads.
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
 const liveRide = (order: Order) => order.service === 'ride' && activeStatuses.includes(order.status) ? 1 : 0;
@@ -309,9 +310,9 @@ export default function Home() {
     {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + 72 }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
-    {place ? <PlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
+    {place ? <HomePlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
-    : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+      : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
       footer={<BoundedFooter>{footerUrgentStrip(sheetOpen, form, strips)}{services}{entry}</BoundedFooter>}
       header={!sheetOpen && <View style={{ paddingBottom: 4 }}>
         {/* An enlarged service footer may leave less than one line. The grip opens the full list. */}
@@ -353,6 +354,23 @@ export default function Home() {
       </>}
     </MapSheet>}
   </View>;
+}
+
+const loadPlace = () => import('../../place-sheet').then(module => module.PlaceSheet);
+
+function HomePlaceSheet(props: PlaceSheetProps) {
+  const { Component: PlaceSheet, status } = useDeferredComponent(loadPlace);
+  const { c } = useCopy();
+  if (PlaceSheet) return <PlaceSheet {...props} />;
+  return <MapSheet open={false} onOpenChange={() => undefined} expandable={false} scrollHeader
+    topClearance={props.topClearance} onPeek={props.onPeek} safeBottom={false}
+    header={<View>
+      <Row gap={space[2]}>
+        <Txt variant="h1" header clamp={2} style={{ flex: 1 }}>{isolate(props.place.name)}</Txt>
+        <IconButton icon="close" label={c.close} tone="muted" onPress={props.onClose} />
+      </Row>
+      <Loading {...status} />
+    </View>} />;
 }
 
 /** At large text the services leave no line above them: the most urgent order leads them instead of disappearing. */

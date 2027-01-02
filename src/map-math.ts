@@ -160,13 +160,19 @@ const charRange = (a: number, n: number) => Array.from({ length: n }, (_, i) => 
 const HEBREW_LETTERS = charRange(0x5d0, 27);
 const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
 const hasLetter = (letters: readonly string[]) => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
-const localName = ['let', 'n', ['to-string', ['get', 'name']],
+/** Return the first raw OSM name value. OSM commonly stores multilingual values as `a;b`. */
+const trimTrailingSpace = (value: unknown) => ['case', ['>', ['length', value], 0],
+  ['case', ['==', ['slice', value, ['-', ['length', value], 1]], ' '], ['slice', value, 0, ['-', ['length', value], 1]], value], value];
+export const firstSemicolonPart = (expr: unknown) => ['let', 's', ['to-string', expr],
+  ['let', 'i', ['index-of', ';', ['var', 's']], ['let', 'part', ['case', ['>=', ['var', 'i'], 0], ['slice', ['var', 's'], 0, ['var', 'i']], ['var', 's']], trimTrailingSpace(['var', 'part'])]]];
+const first = (field: string) => ['case', ['has', field], firstSemicolonPart(['get', field]), ['get', '__wind_missing_name']];
+const localName = ['let', 'n', first('name'),
   ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
-const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
+const arabicName = ['let', 'n', first('name'),
   ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], arabicName]
-  : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
+  ? ['coalesce', first('name:ar'), arabicName]
+  : ['coalesce', first('name:en'), first('name:latin'), localName];
 
 /** "Less than N minutes" wording for a short estimate: N from the upper bound (3, 5 or 10), else null. Missing, negative or non-finite input gets no bucket. */
 export const etaBucket = (hiMinutes: number | null | undefined): 3 | 5 | 10 | null =>

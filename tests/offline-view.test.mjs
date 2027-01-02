@@ -18,7 +18,7 @@ const modules = {
   'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   'expo-router': { Stack: { Protected: 'Protected', Screen: 'Route' }, ThemeProvider: 'NavigationTheme', DefaultTheme: { colors: {} }, DarkTheme: { colors: {} }, useRootNavigationState: () => ({ key: 'test-root' }) },
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
-  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session },
+  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../use-deferred-component': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session },
   '../api': { api: (...args) => mockApi(...args), get API_URL() { return apiUrls.API_URL; }, get SUPPORT_URL() { return apiUrls.SUPPORT_URL; }, get UPDATE_URL() { return apiUrls.UPDATE_URL; }, privacyUrl: lang => `https://test.invalid/privacy${lang === 'ar' ? '#ar' : ''}` },
   '../api-client': { apiSessionRevision: () => 1 },
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
@@ -36,10 +36,17 @@ const helpModules = {
 const helpContext = { exports: {}, require: name => { assert.ok(name in helpModules, name); return helpModules[name]; } };
 runInNewContext(helpSource, helpContext);
 modules['../update-help-panel'] = helpContext.exports;
-const source = ts.transpileModule(readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8'),
+const compile = file => ts.transpileModule(readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+const workspace = { exports: {}, require(name) {
+  const key = name.replace(/^\.\//, '../');
+  assert.ok(key in modules, name);
+  return modules[key];
+} };
+runInNewContext(compile('session-workspace.tsx'), workspace);
+modules['../session-workspace'] = workspace.exports;
 const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };
-runInNewContext(source + '\nexports.TestRoutes = Routes; exports.TestOfflineOrders = OfflineOrders; exports.TestUpdateHelpPanel = helpContext.exports.UpdateHelpPanel;', context);
+runInNewContext(compile('app/_layout.tsx') + '\nObject.assign(exports, { TestRoutes: Routes, TestOfflineOrders: OfflineOrders }); exports.TestUpdateHelpPanel = helpContext.exports.UpdateHelpPanel;', context);
 function hasSummary(node) {
   if (!node || typeof node !== 'object') return false;
   if (node.type === context.exports.TestOfflineOrders) return true;
@@ -122,9 +129,14 @@ assert.equal(navigationReady, false, 'an upgrade blocks notification navigation 
 console.log('Offline view warns about staleness and preserves actor and forced-update boundaries');
 
 // The profile dock is a modal above the screen, so testing Routes alone is not sufficient.
-// Expand the real RootLayout's Routes child as React would, retaining the dock as a sentinel.
+// The modal must stay outside the branch replaced on a captain role change.
 function rootDocks(node) {
   if (!node || typeof node !== 'object') return [];
+  if (node.type === workspace.exports.DriverWorkProvider) {
+    assert.deepEqual(rootDocks(node.props.children), [], 'the captain runtime cannot remount the dock');
+    return [];
+  }
+  if (node.type === workspace.exports.SessionDock) return rootDocks(workspace.exports.SessionDock());
   if (node.type === context.exports.TestRoutes) return rootDocks(context.exports.TestRoutes());
   if (node.type === 'ProfileDock') return [node];
   return [node.props?.children].flat(Infinity).flatMap(child => rootDocks(child));

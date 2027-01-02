@@ -1,7 +1,7 @@
-// The baseline map (MapLibre + OpenFreeMap, public/map.html) as the screens use it. One SceneMap can change between a plain
+// The baseline self-hosted MapLibre page (public/map.html) as the screens use it. One SceneMap can change between a plain
 // map, a centre pin and a drawn trip without reloading, so a booking keeps one map from search to request.
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import type { MapPlaceTap } from './map-bridge';
 import { currentMapHost, type MapHost } from './map-host-state';
@@ -87,6 +87,35 @@ function HostedScene({ host, ...props }: SceneMapProps & { host: MapHost }) {
   return null;
 }
 
+function useWebMounted() {
+  const [mounted, setMounted] = useState(Platform?.OS !== 'web');
+  useEffect(() => {
+    if (Platform?.OS !== 'web') return;
+    const frame = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return mounted;
+}
+
+function renderSceneMapFailure({ fill, height, ground, fallback, insets, failure, retryLabel, onRetry, styles }: {
+  fill?: boolean; height: number; ground: string; fallback?: ReactNode;
+  insets: { top: number; bottom: number; left: number; right: number };
+  failure?: string; retryLabel: string; onRetry: () => void; styles: ReturnType<typeof useStyles>;
+}) {
+  return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
+    {fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
+    <ScrollView style={{ position: 'absolute', ...insets }} contentContainerStyle={styles.slot}>
+      <Pressable onPress={onRetry} accessibilityRole="button"
+        accessibilityLiveRegion={failure ? 'polite' : 'none'}
+        accessibilityLabel={aloud(failure ? `${failure} — ${retryLabel}` : retryLabel)}
+        style={styles.retry}>
+        {!!failure && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{failure}</Text>}
+        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{retryLabel}</Text>
+      </Pressable>
+    </ScrollView>
+  </View>;
+}
+
 export function SceneMapView(props: SceneMapProps) {
   const theme = useTheme(), { palette } = theme;
   const styles = useStyles();
@@ -101,6 +130,7 @@ export function SceneMapView(props: SceneMapProps) {
   const run = `${language}:${attempt}`;
   // A failure belongs to the page that failed: a Retry or a new language boots a new page, which loads before it is ready.
   const [failedRun, setFailedRun] = useState<string | null>(null);
+  const webMounted = useWebMounted();
   const failed = failedRun === run;
   useMapRecovery(failed, () => setAttempt(n => n + 1));
   const loading = useRef(props.onLoading);
@@ -109,18 +139,10 @@ export function SceneMapView(props: SceneMapProps) {
   // The pin panel names the failure and explains how to recover without a map.
   const failure = mode === 'pin' && props.onFail ? undefined : c.mapLoadFailed;
   const { top = 0, bottom = 0, left = 0, right = 0 } = insets ?? {};
-  if (failed) return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
-    <ScrollView style={{ position: 'absolute', top, bottom, left, right }} contentContainerStyle={styles.slot}>
-      <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button"
-        accessibilityLiveRegion={failure ? 'polite' : 'none'}
-        accessibilityLabel={aloud(failure ? `${failure} — ${c.retry}` : c.retry)}
-        style={styles.retry}>
-        {!!failure && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{failure}</Text>}
-        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
-      </Pressable>
-    </ScrollView>
-  </View>;
+  if (failed) return renderSceneMapFailure({
+    fill, height, ground, fallback: props.fallback, insets: { top, bottom, left, right },
+    failure, retryLabel: c.retry, onRetry: () => setAttempt(n => n + 1), styles,
+  });
   const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null, ...(props.driverVehicle && { vehicle: props.driverVehicle }) } : null;
   const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
   const margin = props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))); // markers clear of the edges without zooming a short map out
@@ -142,8 +164,8 @@ export function SceneMapView(props: SceneMapProps) {
       accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={aloud(c.loadingState)}>
       <ActivityIndicator color={palette.forest} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden />
     </View>}
-    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
-      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />
+    {webMounted && <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
+      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />}
   </View>;
 }
 

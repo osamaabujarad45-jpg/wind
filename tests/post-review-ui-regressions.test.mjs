@@ -123,7 +123,6 @@ assert.match(between(track, '{error && <View style={styles.note}>', '</View>}'),
 
 // 3. D1: the device-off cause is told apart (behaviour in background-permission.test.mjs) and has its own words.
 assert.match(driverWork, /services:Location\.hasServicesEnabledAsync/, 'device location is read with expo-location hasServicesEnabledAsync');
-assert.match(driverWork, /requestBackgroundTracking:\(\)=>Promise<BackgroundResult>/);
 assert.match(presence, /result === 'device_off' \? c\.presence_bg_device_off : c\.presence_bg_not_on/);
 assert.notEqual(copy.en.presence_bg_device_off, copy.en.presence_bg_not_on);
 

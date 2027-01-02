@@ -88,6 +88,7 @@ async function mount(options = {}) {
     './location-web-clock': { createLocationWebClock: () => ({}) },
     './location-permission-timeout': { boundedPermission: (fn, ms) => h.boundedPermission ? h.boundedPermission(fn, ms) : fn() },
     './keep-screen-on': { keepScreenOn: () => { h.screenHeld = (h.screenHeld ?? 0) + 1; return () => { h.screenHeld--; }; } },
+    './driver-work-context': { DriverWorkContext: { Provider: 'DriverWorkProvider' }, useDriverWork: () => null },
   };
   const sandbox = {
     exports: {}, Promise, Date, Error,

@@ -12,6 +12,12 @@ const ts = require('typescript');
 // Shallow-render the real TSX with the platform primitives replaced by inspectable elements.
 function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options = {}) {
   const hooks = [];
+  const frames = new Map();
+  let nextFrame = 0;
+  function requestFrame(callback) {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  }
   let cursor = 0;
   const layoutEffects = [], passiveEffects = [];
   function schedule(queue, fn, deps) {
@@ -78,16 +84,23 @@ function renderer(file, rtl = false, dims = { width: 800, height: 360 }, options
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   const module = { exports: {} };
-  new Function('require', 'module', 'exports', 'window', 'document', compiled)(id => {
+  new Function('require', 'module', 'exports', 'window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', compiled)(id => {
     if (id in mocks) return mocks[id];
     if (id.endsWith('.js') || id.endsWith('.ts') || id.endsWith('.tsx')) return {};
     throw new Error(`Unexpected import ${id} in ${file}`);
-  }, module, module.exports, options.browser?.window, options.browser?.document);
+  }, module, module.exports, options.browser?.window, options.browser?.document, requestFrame, id => frames.delete(id));
   return {
     exports: module.exports,
     state,
     pressBack: () => [...backListeners].reverse().some(fn => fn()),
     backCount: () => backListeners.size,
+    pendingFrames: () => frames.size,
+    frame() {
+      const pending = [...frames.values()];
+      frames.clear();
+      for (const callback of pending) callback();
+    },
+    unmount() { for (const hook of hooks) hook.cleanup?.(); },
     render(component, props, layoutOnly = false) { cursor = 0; const tree = component(props); flush(layoutEffects); if (!layoutOnly) flush(passiveEffects); return tree; },
   };
 }
@@ -180,10 +193,27 @@ check('Arabic landscape sheet is on the reading end and expanded body remains us
   assert.ok(360 - 48 - 58 - 70 > 0, 'the expanded form has a positive scroll viewport');
 });
 
+check('web defers MapPage until its frame and cancels a pending mount, Android mounts immediately', () => {
+  const props = { mode: 'route', fill: true };
+  const page = view => find(view.render(view.exports.SceneMapView, props), node => node.type === 'MapPage');
+  const web = renderer('scene-map.tsx');
+  assert.equal(page(web), null);
+  assert.equal(web.pendingFrames(), 1);
+  web.unmount();
+  assert.equal(web.pendingFrames(), 0);
+  const android = renderer('scene-map.tsx', false, undefined, { os: 'android' });
+  assert.ok(page(android));
+  assert.equal(android.pendingFrames(), 0);
+  android.unmount();
+});
+
 check('booking Retry scrolls within the uncovered map at 200% and only the pin panel announces pin failure', () => {
   const view = renderer('scene-map.tsx');
   const props = { mode: 'route', fill: true, insets: { top: 80, bottom: 220, right: 340 } };
   let tree = view.render(view.exports.SceneMapView, props);
+  assert.equal(find(tree, node => node.type === 'MapPage'), null);
+  view.frame();
+  tree = view.render(view.exports.SceneMapView, props);
   find(tree, node => node.type === 'MapPage').props.onFail();
   tree = view.render(view.exports.SceneMapView, props);
   const retry = find(tree, node => node.type === 'Pressable');
