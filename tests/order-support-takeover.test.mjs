@@ -86,29 +86,34 @@ test('live reconnect restores latest order, deduplicates chat, and closes revoke
   assert.match(screen, /order\.status === 'completed' && isDriver && mine && <RateCustomer/);
 });
 
-test('snapshot revocation stays revoked across focus/foreground recovery and clears retained state', () => {
-  const { normalized, valid } = normalizeTrackToken('A'.repeat(64));
-  assert.equal(valid, true);
+function createTrackRevocationHarness(normalized, valid) {
   let revokedToken = null;
-  const polled = {
-    orderCode: 'W-32', status: 'assigned', service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus',
-    updatedAt: 1000, driver: { firstName: 'Sami', vehicle: 'car', ref: 'ref-1' },
-    driverLocation: { latitude: 31.9, longitude: 35.2, updatedAt: 1000 },
-  };
-  const activePath = error => (valid && revokedToken !== normalized ? `/track/${normalized}` : null);
+  const activePath = () => (valid && revokedToken !== normalized ? `/track/${normalized}` : null);
   const latch = (error, liveRevoked = false, etaError = undefined) => {
     const anyRevoked = error === 'not_found' || liveRevoked || etaError === 'not_found';
     if (anyRevoked && revokedToken !== normalized) revokedToken = normalized;
     return error === 'not_found' || revokedToken === normalized || anyRevoked;
   };
-  assert.equal(activePath(undefined), `/track/${normalized}`);
+  return { getRevokedToken: () => revokedToken, activePath, latch };
+}
+
+test('snapshot revocation stays revoked across focus/foreground recovery and clears retained state', () => {
+  const { normalized, valid } = normalizeTrackToken('A'.repeat(64));
+  assert.equal(valid, true);
+  const polled = {
+    orderCode: 'W-32', status: 'assigned', service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus',
+    updatedAt: 1000, driver: { firstName: 'Sami', vehicle: 'car', ref: 'ref-1' },
+    driverLocation: { latitude: 31.9, longitude: 35.2, updatedAt: 1000 },
+  };
+  const h = createTrackRevocationHarness(normalized, valid);
+  assert.equal(h.activePath(), `/track/${normalized}`);
   // Snapshot returns 404 not_found: latches revocation immediately.
-  assert.equal(latch('not_found'), true);
-  assert.equal(revokedToken, normalized);
+  assert.equal(h.latch('not_found'), true);
+  assert.equal(h.getRevokedToken(), normalized);
   // Simulated focus / foreground recovery with error cleared stays revoked and never reconnects.
-  const ended = latch(undefined);
+  const ended = h.latch(undefined);
   assert.equal(ended, true);
-  assert.equal(activePath(undefined), null);
+  assert.equal(h.activePath(), null);
   assert.equal(trackLivePath({ normalized, polled, active: valid && !ended }), null);
   const sample = resolveTrackSample({
     revoked: ended, polled, live: { value: undefined, driverChanged: false, orderChangeSeq: 0 },
