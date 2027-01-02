@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 75;
+export const POSTGRES_SCHEMA_VERSION = 76;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -305,13 +305,19 @@ export async function initializePostgres(database: Persistence, schema: string) 
       await database.run(readFileSync(new URL('./postgres-traffic-intel.sql', import.meta.url), 'utf8'));
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(71,?)', Date.now());
     }
-    await migrateShopOperations(database);
+    await migrateRecentFeatures(database);
     // Any row an import or an older build left without a revision gets one (cheap: only live offers are stored).
     await database.run('UPDATE order_offers SET revision = gen_random_uuid()::text WHERE revision IS NULL');
   });
 }
 
-async function migrateShopOperations(database: Persistence) {
+async function migratePromoScope(database: Persistence) {
+  if (await database.one('SELECT version FROM schema_migrations WHERE version = 76')) return;
+  await database.run('ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS service_lines TEXT');
+  await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(76,?)', Date.now());
+}
+
+async function migrateRecentFeatures(database: Persistence) {
   if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 72'))) {
     await database.run(readFileSync(new URL('./postgres-shop-item-description.sql', import.meta.url), 'utf8'));
     await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(72,?)', Date.now());
@@ -328,5 +334,6 @@ async function migrateShopOperations(database: Persistence) {
     await database.run(readFileSync(new URL('./postgres-subscriptions-idempotency.sql', import.meta.url), 'utf8'));
     await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(75,?)', Date.now());
   }
+  await migratePromoScope(database);
 }
 

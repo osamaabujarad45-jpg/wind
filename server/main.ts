@@ -66,6 +66,8 @@ import { activePlaceWithdrawals, registerPlaceWithdrawalRoutes } from './domain/
 import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerMarketRoutes } from './domain/markets.ts';
+import { applyReferralReward } from './domain/referral-rewards.ts';
+import { cappedDiscount, promoFor, promoServiceLines, promoUses, recordBenefit, REFERRAL_REWARD } from './domain/benefits.ts';
 import { registerWalletRoutes } from './domain/wallet.ts';
 import { positiveId, registerSupportRoutes } from './domain/support.ts';
 import { escalateOpenIncidents, incidentOwner, loadIncidentStates, registerSafetyRoutes } from './domain/safety.ts';
@@ -2519,47 +2521,17 @@ route('DELETE', '/api/me/places/:id', async ({ user, params }) => {
   return (await places(user));
 });
 
-// Promo codes (SPEC-promo-codes.md): fixed shekel discounts the customer does not pay in cash; Wind funds them
-// through the driver's cash ledger. A cancelled order frees its use.
-const promoUses = `SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id = pr.order_id WHERE o.status <> 'cancelled' AND pr.promo_id = ?`;
-async function promoFor(user: User, input: unknown, price: number) {
-  const code = String(input ?? '').trim().toUpperCase();
-  const valid = /^[A-Z0-9]{4,16}$/.test(code);
-  const p = valid ? (await one('SELECT * FROM promo_codes WHERE code = ? AND active = 1 AND expires_at > ?', code, Date.now())) : undefined;
-  if (!p) {
-    // A friend's invite code (SPEC-referral.md): first order only, never your own.
-    const ref = (valid ? (await one("SELECT r.user_id FROM referral_codes r JOIN users u ON u.id = r.user_id WHERE r.code = ? AND r.active = 1 AND u.status = 'active'", code)) : undefined)
-      ?? fail(400, 'invalid_promo');
-    if (ref.user_id === user.id) fail(400, 'invalid_promo');
-    if ((await one("SELECT id FROM orders WHERE customer_id = ? AND status <> 'cancelled'", user.id))) fail(409, 'invite_first_order_only');
-    if (price < 2) fail(409, 'promo_not_applicable');
-    return { id: null, referrerId: ref.user_id as number, code, discount: Math.min(REFERRAL_REWARD, price - 1) };
-  }
-  if (((await one('SELECT user_id FROM promo_owners WHERE promo_id = ?', p.id))?.user_id ?? user.id) !== user.id) fail(400, 'invalid_promo'); // someone's reward
-  // T26: the use count and the redemption insert share the caller's write transaction; PostgreSQL takes a
-  // per-promo-and-customer advisory lock so concurrent bookings cannot slip past the count under READ
-  // COMMITTED. A cancelled order frees its redemption (promoUses ignores cancelled orders), so a plain
-  // unique index would wrongly block the legitimate re-use of a cancelled booking's code.
-  if (persistence.backend === 'postgres')
-    (await run("SELECT pg_advisory_xact_lock(hashtextextended('wind_promo_use:' || ? || ':' || ?, 0))", p.id, user.id));
-  if ((await one(`${promoUses} AND pr.customer_id = ?`, p.id, user.id))!.n > 0 || (await one(promoUses, p.id))!.n >= p.max_uses
-    || (p.first_order_only && (await one("SELECT id FROM orders WHERE customer_id = ? AND status <> 'cancelled'", user.id)))) fail(409, 'promo_used');
-  if (price < 2) fail(409, 'promo_not_applicable'); // the fare never drops below ₪1, so nothing would be discounted
-  return { id: p.id as number, referrerId: null, code, discount: Math.min(p.amount, price - 1) };
-}
+const benefits = { db: persistence, fail };
 route('POST', '/api/promos/check', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
   (await limit(identityKey('promo', user.id), 20, 60 * 60_000)); // codes are short words; no guessing at scale
   const price = Number(body.price);
   if (!Number.isFinite(price) || price < 1) fail(400, 'invalid_input');
-  const { code, discount } = (await promoFor(user, body.code, price));
+  const { code, discount } = await promoFor(benefits, { customerId: user.id, input: body.code, price, service: body.service });
   return { code, discount };
 });
 // Personal codes: invite codes (W…) and inviter rewards (R…) share the promo namespace.
-const REFERRAL_REWARD = 10;
-// ponytail: flat cap against farming with throwaway accounts; per-phone verification is the real fix once SMS exists.
-const REFERRAL_REWARDS_PER_30_DAYS = 5;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const codeTaken = async (code: string) => !!((await one('SELECT id FROM promo_codes WHERE code = ?', code)) ?? (await one('SELECT user_id FROM referral_codes WHERE code = ?', code)));
 async function freshCode(prefix: string, length: number) {
@@ -2577,25 +2549,10 @@ async function ownedCode(prefix: string, ownerId: number, amount: number, create
 }
 /** The inviter's reward, once, when the friend's first order is delivered. */
 export async function rewardReferral(orderId: number, now: number) {
-  return persistence.scope(async () => {
-    if (persistence.backend === 'postgres' && !persistence.inTransaction) {
-      await persistence.exec('BEGIN');
-      try { const res = await applyReferralReward(orderId, now); await persistence.exec('COMMIT'); return res; }
-      catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
-    }
-    return applyReferralReward(orderId, now);
-  });
-}
-async function applyReferralReward(orderId: number, now: number) {
-  const ref = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
-  if (!ref) return;
-  // Serialize concurrent completions for the same inviter on PostgreSQL so the 30-day cap cannot be exceeded.
-  if (persistence.backend === 'postgres') await run("SELECT pg_advisory_xact_lock(hashtextextended('wind_referral:' || ?, 0))", ref.referrer_id);
-  const stillPending = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
-  if (!stillPending || (await one('SELECT COUNT(*) n FROM referrals r JOIN promo_codes p ON p.id = r.reward_promo_id WHERE r.referrer_id = ? AND p.created_at > ?',
-    stillPending.referrer_id, now - 30 * DAY))!.n >= REFERRAL_REWARDS_PER_30_DAYS) return;
-  const promoId = (await ownedCode('R', stillPending.referrer_id, REFERRAL_REWARD, stillPending.referrer_id, now));
-  (await run('UPDATE referrals SET reward_promo_id = ? WHERE referee_id = ?', promoId, stillPending.referee_id));
+  const issue = (ownerId: number, at: number) => ownedCode('R', ownerId, REFERRAL_REWARD, ownerId, at);
+  const reward = () => applyReferralReward(persistence, { id: orderId, now }, issue);
+  if (persistence.inTransaction) return reward();
+  return persistence.transaction(reward, { commandId: `referral:${orderId}` });
 }
 route('GET', '/api/me/referral', async ({ user }) => {
   need(user, 'customer');
@@ -2611,7 +2568,7 @@ route('GET', '/api/me/referral', async ({ user }) => {
 });
 const adminPromos = 'SELECT * FROM promo_codes WHERE id NOT IN (SELECT promo_id FROM promo_owners) ORDER BY active DESC, id DESC LIMIT 100';
 const promoRow = async (p: Row) => ({ id: p.id, code: p.code, amount: p.amount, maxUses: p.max_uses, uses: (await one(promoUses, p.id))!.n,
-  expiresAt: p.expires_at, firstOrderOnly: !!p.first_order_only, active: !!p.active,
+  services: p.service_lines?.split(',') ?? null, expiresAt: p.expires_at, firstOrderOnly: !!p.first_order_only, active: !!p.active,
   live: !!p.active && p.expires_at > Date.now() });
 route('GET', '/api/admin/promos', async ({ user }) => { need(user, 'admin'); return (await Promise.all((await all(adminPromos)).map(promoRow))); });
 route('POST', '/api/admin/promos', async ({ user, body }) => {
@@ -2620,12 +2577,13 @@ route('POST', '/api/admin/promos', async ({ user, body }) => {
   const code = String(body.code ?? '').trim().toUpperCase();
   const whole = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (!/^[A-Z0-9]{4,16}$/.test(code) || !whole(body.amount, 1, 100) || !whole(body.maxUses, 1, 10_000) || !whole(body.days, 1, 90)) fail(400, 'invalid_input');
+  const lines = promoServiceLines(body.services, fail);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     needStaff(await staffActor(persistence, user, true), fail, 'finance');
     if ((await codeTaken(code))) fail(409, 'promo_exists');
-    (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now()));
+    (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at, service_lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now(), lines));
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await Promise.all((await all(adminPromos)).map(promoRow)));
@@ -3639,21 +3597,12 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const price = Number(quoted.price_minor) / 100;
     await guardCashCeiling(price); // the ceiling may have been lowered since the quote
     const nowTs = Date.now();
-    const promo = body.promoCode == null ? null : (await promoFor(user, body.promoCode, price));
+    const promo = body.promoCode == null ? null : await promoFor(benefits, { customerId: user.id, input: body.promoCode, price, service, reserve: true });
     if (promo && body.expectedDiscount != null && Number(body.expectedDiscount) !== promo.discount) fail(409, 'promo_changed');
     const scheduledFor = quoted.scheduled_for as number | null;
     if (scheduledFor !== null && !(Number.isInteger(scheduledFor) && scheduledFor >= nowTs + RELEASE_BEFORE && scheduledFor <= nowTs + 7 * DAY)) fail(400, 'invalid_schedule');
     if (scheduledFor !== null) await guardScheduledCap(user.id);
     else await guardOpenRide(user.id, service);
-    // Promo last-budget race: lock the promo row when applicable.
-    if (promo?.id) {
-      // SQLite has no row locks; BEGIN IMMEDIATE already serializes the booking (as on the legacy path below).
-      const promoRow = (await one(persistence.backend === 'postgres' ? 'SELECT * FROM promo_codes WHERE id=? FOR UPDATE' : 'SELECT * FROM promo_codes WHERE id=?', promo.id)) ?? fail(409, 'promo_used');
-      const uses = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND o.status <> \'cancelled\'', promo.id))!.n);
-      if (uses >= Number(promoRow.max_uses)) fail(409, 'promo_used');
-      const perCustomer = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND pr.customer_id=? AND o.status <> \'cancelled\'', promo.id, user.id))!.n);
-      if (perCustomer > 0) fail(409, 'promo_used');
-    }
     const contact = effContact;
     const pickupContact = effPickupContact;
     const point = effPoint;
@@ -3682,9 +3631,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
     price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount, paymentMethod)).lastInsertRowid);
-    if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
-    else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
+    await recordBenefit(benefits, promo, { id, customerId: user.id, now: nowTs });
     // WP12: commit the declared scope with the order. A scope supplied at
     // booking must match the quoted scope; it never changes the price.
     {
@@ -3739,15 +3686,8 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   if (body.quotedPrice != null && Number(body.quotedPrice) !== price) fail(409, 'price_changed');
   await guardCashCeiling(price);
   const now = Date.now();
-  const promo = body.promoCode == null ? null : (await promoFor(user, body.promoCode, price));
+  const promo = body.promoCode == null ? null : await promoFor(benefits, { customerId: user.id, input: body.promoCode, price, service, reserve: true });
   if (promo && body.expectedDiscount != null && Number(body.expectedDiscount) !== promo.discount) fail(409, 'promo_changed');
-  if (promo?.id) {
-    const promoRow = (await one(persistence.backend === 'postgres' ? 'SELECT * FROM promo_codes WHERE id=? FOR UPDATE' : 'SELECT * FROM promo_codes WHERE id=?', promo.id)) ?? fail(409, 'promo_used');
-    const uses = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND o.status <> \'cancelled\'', promo.id))!.n);
-    if (uses >= Number(promoRow.max_uses)) fail(409, 'promo_used');
-    const perCustomer = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND pr.customer_id=? AND o.status <> \'cancelled\'', promo.id, user.id))!.n);
-    if (perCustomer > 0) fail(409, 'promo_used');
-  }
   const scheduledFor = body.scheduledFor ?? null;
   if (scheduledFor !== null && !(Number.isInteger(scheduledFor) && scheduledFor >= now + RELEASE_BEFORE && scheduledFor <= now + 7 * DAY)) fail(400, 'invalid_schedule');
   if (scheduledFor !== null) await guardScheduledCap(user.id);
@@ -3776,10 +3716,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
   }
-  if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, now));
-  // Only reachable again after the earlier first order was cancelled (promoFor refuses otherwise).
-  else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, now));
+  await recordBenefit(benefits, promo, { id, customerId: user.id, now });
   if (scheduledFor == null) { (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ?', now, id)); (await dispatchOrBroadcast(service, id, user.id)); }
   return (await getOrder(id, user));
 }
@@ -4804,11 +4741,10 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     const now = await nextAssignedAt(one, order.id, order.assigned_at);
     if (shippingOrder(order)) await recordAssignedFrom(order.id, Number(f.id), user.id);
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
-    const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));
-    const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
+    const discount = await restoredDiscount(order.id, Number(f.price), order.discount);
     const assigned = await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
       commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'
-      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id);
+      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, discount, commissionOn(f.price, rate), f.revision, now, now, order.id);
     if (!assigned.changes) fail(409, 'offer_expired');
     await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
     await rideLifecycle.ensureAssignment(order.id, Number(f.id), 'legacy');
@@ -4830,9 +4766,9 @@ async function promoCapFor(orderId: number, current: number | null, reader = per
 }
 
 async function restoredDiscount(orderId: number, price: number, current: number | null) {
-  if (current == null || price < 2) return current;
+  if (current == null) return null;
   const cap = await promoCapFor(orderId, current);
-  return cap == null ? current : Math.min(cap, price - 1);
+  return cappedDiscount(cap ?? current, price);
 }
 
 registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrderLive });

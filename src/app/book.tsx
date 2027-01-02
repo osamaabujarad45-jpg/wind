@@ -313,7 +313,7 @@ function BookForm() {
     }
   };
   const [scheduleOpen, setScheduleOpen] = useState(params.when === 'later');
-  const [promo, setPromo] = useState<{ code: string; discount: number; price: number } | null>(null);
+  const [promo, setPromo] = useState<{ code: string; discount: number; price: number; service: Service } | null>(null);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoInput, setPromoInput] = useState('');
   const [promoError, setPromoError] = useState('');
@@ -865,7 +865,7 @@ function BookForm() {
     : part.key === 'shared' ? fill(c.priceShared, { n: ltr(String(part.seats ?? 1)) }) : part.key === 'night' ? c.nightRate : c.pricePlus;
   // A checked code holds for the fare it was checked against; the server re-checks it on booking.
   const applied = pending ? (pending.payload.promoCode ? { code: pending.payload.promoCode, discount: pending.payload.expectedDiscount ?? 0 } : null)
-    : promo && promo.price === price ? promo : null;
+    : promo && promo.price === price && promo.service === service ? promo : null;
   const pay = price - (applied?.discount ?? 0);
   const routeClosedNow = service === 'parcel' && !pending && routeChosen && !parcelNeedsPin && !quoting && !quoteFailed && !!smart && smart.closed.length > 0 && scheduledFor === null;
   const submitBlocked = !ready || locating || (!!pending && resolving) || (!pending && (quoting || quoteFailed || parcelNeedsPin || routeClosedNow || checking || !available));
@@ -876,9 +876,9 @@ function BookForm() {
     if (!current() || promoBlocked || checking || !code.trim()) return;
     setChecking(true); setPromoError('');
     try {
-      const r = await api<{ code: string; discount: number }>('/promos/check', { code, price });
+      const r = await api<{ code: string; discount: number }>('/promos/check', { code, price, service });
       if (!current()) return;
-      setPromo({ ...r, price }); setPromoInput(''); haptic.success();
+      setPromo({ ...r, price, service }); setPromoInput(''); haptic.success();
       AccessibilityInfo.announceForAccessibility(aloud(fill(c.promoApplied, { code: r.code, d: money(r.discount) })));
     } catch (e) { if (current()) { haptic.error(); setPromo(null); setPromoError(err(e)); } } finally { if (alive.current) setChecking(false); }
   }

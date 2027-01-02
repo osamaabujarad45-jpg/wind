@@ -10,6 +10,11 @@ export const BOOKING_COMMAND_TTL_MS = 10 * 60_000;
 // The client's 20 s request timeout plus margin: past the deadline by this much, no POST can still be committing.
 const SETTLED_AFTER_MS = 30_000;
 
+function validDiscount(amount: unknown): boolean {
+  return typeof amount === 'number' && Number.isFinite(amount) && amount > 0 && amount <= 100
+    && Number(amount.toFixed(2)) === amount;
+}
+
 export type BookingPayload = {
   service: Service; pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint?: Point | null;
   pickupNote: string; dropoffNote: string; contact: string; detail: string;
@@ -85,7 +90,7 @@ export function readBooking(saved: string | null): PendingBooking | null {
     || !Number.isFinite(p.quotedPrice) || p.quotedPrice < 1
     || ['pickupNote', 'dropoffNote', 'contact', 'detail'].some(key => typeof p[key as 'detail'] !== 'string')
     || (p.scheduledFor !== undefined && !Number.isInteger(p.scheduledFor))
-    || (p.promoCode !== undefined && (typeof p.promoCode !== 'string' || !Number.isInteger(p.expectedDiscount)))
+    || (p.promoCode !== undefined && (typeof p.promoCode !== 'string' || !validDiscount(p.expectedDiscount)))
     || ['recipientName', 'recipientPhone'].some(key => p[key as 'recipientName'] !== undefined && typeof p[key as 'recipientName'] !== 'string')
     || (p.pricing !== undefined && p.pricing !== 'smart')
     || !validParcelPriority(p.service, p.priority)

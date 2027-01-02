@@ -11,7 +11,7 @@ const defaultSettings = { ...standard, parcelPrice: 49 };
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-promo-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
 process.env.SOUQ_PARTNER_KEY = 'test-partner-key-that-is-at-least-32-characters';
 const { shutdown, server, db, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
@@ -52,6 +52,19 @@ try {
   assert.equal(partner.discount, 0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM promo_redemptions').get().n, 0);
 
+  const check = (token, body, expect) => call('/promos/check', { token, body, expect });
+  await call('/admin/promos', { token: admin.token, body: { code: 'RIDEONLY', amount: 7, maxUses: 1, days: 7, services: ['ride'] } });
+  await call('/admin/promos', { token: admin.token, body: { code: 'SHOPONLY', amount: 7, maxUses: 1, days: 7, services: ['shop'] }, expect: 400 });
+  assert.equal((await check(customer.token, { code: 'RIDEONLY', price, service: 'parcel' }, 409)).error, 'promo_wrong_service');
+  assert.equal((await book(customer.token, { promoCode: 'RIDEONLY' }, 409)).error, 'promo_wrong_service');
+  assert.equal((await check(customer.token, { code: 'RIDEONLY', price, service: 'ride' })).discount, 7);
+  assert.equal((await check(customer.token, { code: 'HUGE99', price, service: 'shop' }, 409)).error, 'promo_wrong_service');
+  assert.equal((await check(customer.token, { code: 'HUGE99', price: 1.01 })).discount, 0.01);
+  assert.equal((await check(customer.token, { code: 'HUGE99', price: 1 }, 409)).error, 'promo_not_applicable');
+  const fraction = await check(customer.token, { code: 'HUGE99', price: 49.37 });
+  assert.equal(Math.round(fraction.discount * 100), 4837);
+  assert.equal(4937 - Math.round(fraction.discount * 100), 100);
+
   // Check and apply.
   assert.deepEqual(await call('/promos/check', { token: customer.token, body: { code: ' welcome10 ', price } }), { code: 'WELCOME10', discount: 10 });
   assert.equal((await call('/promos/check', { token: customer.token, body: { code: 'NOPE', price }, expect: 400 })).error, 'invalid_promo');
@@ -75,8 +88,18 @@ try {
   assert.equal((await call('/promos/check', { token: third.token, body: { code: 'FIRST20', price } })).discount, 20);
 
   // Expired and deactivated codes.
-  db.prepare("UPDATE promo_codes SET expires_at = ? WHERE code = 'HUGE99'").run(Date.now() - 1000);
-  assert.equal((await call('/promos/check', { token: third.token, body: { code: 'HUGE99', price }, expect: 400 })).error, 'invalid_promo');
+  const realNow = Date.now;
+  const expiresAt = realNow() + 1_000;
+  db.prepare("UPDATE promo_codes SET expires_at = ? WHERE code = 'HUGE99'").run(expiresAt);
+  try {
+    Date.now = () => expiresAt - 1;
+    assert.equal((await check(third.token, { code: 'HUGE99', price })).discount, 48);
+    Date.now = () => expiresAt;
+    assert.equal((await check(third.token, { code: 'HUGE99', price }, 400)).error, 'invalid_promo');
+    assert.equal((await book(third.token, { promoCode: 'HUGE99' }, 400)).error, 'invalid_promo');
+  } finally {
+    Date.now = realNow;
+  }
   const promos = await call('/admin/promos', { token: admin.token });
   const first20 = promos.find(p => p.code === 'FIRST20');
   assert.equal(promos.find(p => p.code === 'WELCOME10').uses, 2);
@@ -92,9 +115,18 @@ try {
   assert.equal(order.discount, 10);
   order = await advance(driver.token, await advance(driver.token, order));
   const { handoverCode } = await call(`/orders/${order.id}`, { token: customer.token });
-  await advance(driver.token, order, { code: handoverCode });
+  const proof = { expectedStatus: order.status, requestId: randomUUID(), code: handoverCode, collectedCents: 3900 };
+  const complete = () => call(`/orders/${order.id}/advance`, { token: driver.token, body: proof });
+  const [done, replay] = await Promise.all([complete(), complete()]);
+  assert.equal(done.status, 'completed');
+  assert.equal(replay.id, done.id);
+  const collected = db.prepare('SELECT door_expected_cents, collected_cents FROM orders WHERE id = ?').get(order.id);
+  assert.deepEqual([collected.door_expected_cents, collected.collected_cents], [4900 - 1000, 3900]);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM promo_redemptions WHERE order_id = ?').get(order.id).n, 1);
+  const wallet = await call('/me/wallet', { token: customer.token });
+  assert.deepEqual([wallet.availableMinor, wallet.creditCount, wallet.credits], [0, 0, []]);
   const cash = await call('/driver/cash', { token: driver.token });
-  assert.equal(cash.owedCents, Math.round(order.commission * 100) - 1000);
+  assert.equal(cash.owedCents, 735 - 1000);
   assert.equal(cash.discountsCents, 1000);
   // The promo outweighs the commission: Wind owes the driver, and an admin settles it with a payout adjustment.
   assert.ok(cash.owedCents < 0);

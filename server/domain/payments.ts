@@ -1,3 +1,4 @@
+import { revokeReferralReward } from './referral-rewards.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -243,13 +244,23 @@ export class Payments {
       }
       const moved = await this.db.run('UPDATE refunds SET status=? WHERE id=?::uuid AND status=?', next, refundId, from);
       if (next === 'completed' && Number(moved.changes) > 0) {
-        const intent = (await this.db.one('SELECT amount_minor FROM payment_intents WHERE id=?::uuid FOR UPDATE', intentId))!;
-        const total = Number((await this.db.one("SELECT COALESCE(sum(amount_minor),0) AS total FROM refunds WHERE intent_id=?::uuid AND status='completed'", intentId))!.total);
-        await this.db.run("UPDATE payment_intents SET status=?,updated_at=? WHERE id=?::uuid AND status IN ('captured','partially_refunded')", total >= Number(intent.amount_minor) ? 'refunded' : 'partially_refunded', Date.now(), intentId);
+        await this.applyRefundTotal(intentId);
       }
       return (await this.db.one('SELECT * FROM refunds WHERE id=?::uuid', refundId))!;
     });
   }
+  private async applyRefundTotal(intentId: string) {
+    // Share the order lock with completion before it tests eligibility or issues a referral benefit.
+    await this.db.one(`SELECT o.id FROM orders o JOIN payment_intents p ON p.order_id = o.id
+      WHERE p.id = ?::uuid FOR NO KEY UPDATE OF o`, intentId);
+    const intent = (await this.db.one('SELECT order_id, amount_minor FROM payment_intents WHERE id=?::uuid FOR UPDATE', intentId))!;
+    const total = Number((await this.db.one("SELECT COALESCE(sum(amount_minor),0) AS total FROM refunds WHERE intent_id=?::uuid AND status='completed'", intentId))!.total);
+    const full = total >= Number(intent.amount_minor);
+    await this.db.run("UPDATE payment_intents SET status=?,updated_at=? WHERE id=?::uuid AND status IN ('captured','partially_refunded')",
+      full ? 'refunded' : 'partially_refunded', Date.now(), intentId);
+    if (full) await revokeReferralReward(this.db, intent);
+  }
+
   /**
    * Bounded sweep for refunds stuck after an uncertain provider call. A claim is a compare-and-set
    * (`requested` -> `approved`), so one worker owns the retry; it reuses the stored business ref as

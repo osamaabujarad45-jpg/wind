@@ -459,7 +459,7 @@ export const en: Copy = {
   err_below_minimum: "The total is below this shop's minimum order.",
   err_unavailable_item: 'An item in your cart is no longer available. Check your cart.',
   shopCartReview: 'Update cart',
-  err_promo_wrong_service: 'This code does not apply to shop delivery.',
+  err_promo_wrong_service: 'This code does not apply to this service.',
   err_shop_cash_paused: 'Cash shop orders are paused on your account after two orders were not received. Contact support for a review.',
   err_cancel_refused: 'The shop has started preparing your order, so it can no longer be cancelled.',
   err_use_shop_cancel: 'Shop orders are cancelled with a specific reason from the order screen.',

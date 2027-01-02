@@ -69,6 +69,25 @@ function migrateSubscriptionsSchema(db: DatabaseSync) {
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
 
+function migrateBookingColumns(db: DatabaseSync) {
+  const columns = db.prepare('PRAGMA table_info(promo_codes)').all();
+  if (!columns.some(column => column.name === 'service_lines')) db.exec('ALTER TABLE promo_codes ADD COLUMN service_lines TEXT');
+
+  // Parcel cash payer & pickup code (7 Dec 2026): additive nullable columns; user_version stays 3 for older builds.
+  const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as Row[]).map(r => r.name);
+  if (!orderCols.includes('cash_payer'))
+    db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
+  if (!orderCols.includes('pickup_code'))
+    db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+  for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
+    if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
+  // Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
+  // and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
+  if (!orderCols.includes('payment_method'))
+    db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
+  initializeSqliteAccountProfiles(db);
+}
+
 export function initializeSqlite(db: DatabaseSync) {
 // A write that cannot take the lock waits a quarter of a second, then fails with a retryable 503. A long wait would
 // block the event loop (one connection, synchronous SQLite) and freeze every other request behind it.
@@ -597,19 +616,8 @@ if (!String((db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND 
   } finally { db.exec('PRAGMA foreign_keys = ON'); }
 }
 if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database foreign-key check failed');
-// Parcel cash payer & pickup code (7 Dec 2026): additive nullable columns; user_version stays 3 for older builds.
-const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as Row[]).map(r => r.name);
-if (!orderCols.includes('cash_payer'))
-  db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
-if (!orderCols.includes('pickup_code'))
-  db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
-for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
-  if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
-// Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
-// and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
-if (!orderCols.includes('payment_method'))
-  db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
-initializeSqliteAccountProfiles(db);
+migrateBookingColumns(db);
+
 // Wave 6 Step 2: additive nullable variant_groups JSON on merchant_items; user_version stays 3 for rollback.
 const merchantItemCols = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
 if (!merchantItemCols.includes('variant_groups'))
