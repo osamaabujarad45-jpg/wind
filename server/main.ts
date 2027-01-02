@@ -39,7 +39,7 @@ import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/o
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
 import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
-import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
+import { serveMedia } from './domain/shop-media.ts';
 import {
   cancelPendingDeletion, confirmPendingDeletion, findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote,
   recordPendingDeletion, replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
