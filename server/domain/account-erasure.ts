@@ -35,6 +35,7 @@ export type LedgerWrite = {
 export type LedgerRead = {
   ledgerPath: string;
   logServerError: (kind: string, error: unknown) => void;
+  requireExisting?: boolean;
 };
 
 export type QuoteAuthLock = {
@@ -118,6 +119,11 @@ export function recordDeletionIfMissing(input: {
   return entry;
 }
 
+/** Check whether a user row has already been converted to a deleted-* tombstone. */
+export function isDeletedUserRow(row: Row | undefined): boolean {
+  return Boolean(row && String(row.phone).startsWith('deleted-'));
+}
+
 /** Check whether a table exists in the current SQLite database or PostgreSQL search_path. */
 export async function tableExists(db: Persistence, table: { name: string }): Promise<boolean> {
   if (db.backend === 'postgres') {
@@ -126,22 +132,34 @@ export async function tableExists(db: Persistence, table: { name: string }): Pro
   return Boolean(await db.one("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", table.name));
 }
 
-/** Append and fsync a zero-PII deletion tombstone with strict plain-file and 0600 checks. */
-export function recordDeletionEntry(write: LedgerWrite): void {
-  if (!write.ledgerPath) return;
+function withCheckedLedgerFd(ledgerPath: string, action: (fd: number) => void): void {
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND
     | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  const fd = openSync(write.ledgerPath, flags, 0o600);
+  const fd = openSync(ledgerPath, flags, 0o600);
   try {
     const file = fstatSync(fd);
     if (!file.isFile() || file.nlink !== 1) throw new Error('The deletion ledger must be a plain file');
-    enforceLedgerPermissions({ fd, ledgerPath: write.ledgerPath });
-    const line = JSON.stringify({ schemaVersion: 2, ...write.entry, deletedAt: Date.now() });
-    writeSync(fd, `\n${line}`, undefined, 'utf8');
-    fsyncSync(fd);
+    enforceLedgerPermissions({ fd, ledgerPath });
+    action(fd);
   } finally {
     closeSync(fd);
   }
+}
+
+/** Verify the deletion ledger path is a plain 0600 writable file without appending a tombstone. */
+export function validateDeletionLedgerPath(ledgerPath: string | null): void {
+  if (!ledgerPath) return;
+  withCheckedLedgerFd(ledgerPath, () => {});
+}
+
+/** Append and fsync a zero-PII deletion tombstone with strict plain-file and 0600 checks. */
+export function recordDeletionEntry(write: LedgerWrite): void {
+  if (!write.ledgerPath) return;
+  withCheckedLedgerFd(write.ledgerPath, fd => {
+    const line = JSON.stringify({ schemaVersion: 2, ...write.entry, deletedAt: Date.now() });
+    writeSync(fd, `\n${line}`, undefined, 'utf8');
+    fsyncSync(fd);
+  });
 }
 
 function enforceLedgerPermissions(file: { fd: number; ledgerPath: string }): void {
@@ -153,14 +171,24 @@ function enforceLedgerPermissions(file: { fd: number; ledgerPath: string }): voi
   }
 }
 
+function loadLedgerLines(config: LedgerRead): string[] | null {
+  if (existsSync(config.ledgerPath)) {
+    return readFileSync(config.ledgerPath, 'utf8').split('\n');
+  }
+  if (config.requireExisting) {
+    throw Object.assign(new Error(`Deletion ledger missing during backup restore: ${config.ledgerPath}`), { code: 'ENOENT' });
+  }
+  return null;
+}
+
 /** Parse who left, keyed by userId and createdAt so reused IDs after restore cannot collide. */
 export function readDeletionLedger(config: LedgerRead): (user: Row) => boolean {
+  const lines = loadLedgerLines(config);
+  if (!lines) return () => false;
   const left = new Map<string, boolean>();
-  if (existsSync(config.ledgerPath)) {
-    for (const line of readFileSync(config.ledgerPath, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      applyLedgerLine(left, { line, logServerError: config.logServerError });
-    }
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    applyLedgerLine(left, { line, logServerError: config.logServerError });
   }
   return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
 }
@@ -312,7 +340,7 @@ async function hasUnsettledRefund(scope: UserScope): Promise<boolean> {
 async function hasPendingFinancialApproval(scope: UserScope): Promise<boolean> {
   if (!(await tableExists(scope.db, { name: 'financial_approvals' }))) return false;
   const userApproval = await scope.db.one(
-    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type IN ('user','driver','captain') AND subject_id = ? LIMIT 1",
+    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type IN ('user','driver','captain','cash_adjustment') AND subject_id = ? LIMIT 1",
     String(scope.userId),
   );
   if (userApproval) return true;
@@ -518,11 +546,14 @@ async function scrubPostgresCommandResults(scope: UserScope): Promise<void> {
 
 /** Replay the deletion ledger on startup after a SQLite or PostgreSQL backup restore, then reconcile tombstones. */
 export async function replayDeletedAccounts(deps: AccountErasureDeps, callbacks: ReplayCallbacks): Promise<number> {
-  if (!deps.ledgerPath) return 0;
   const restored = await tableExists(deps.db, { name: 'deletion_replay' });
+  if (!deps.ledgerPath) {
+    if (restored) throw new Error('Deletion ledger path is required during backup restore');
+    return 0;
+  }
   let erased = 0;
   try {
-    const left = readDeletionLedger({ ledgerPath: deps.ledgerPath, logServerError: deps.logServerError });
+    const left = readDeletionLedger({ ledgerPath: deps.ledgerPath, logServerError: deps.logServerError, requireExisting: restored });
     if (restored) {
       erased = await replayRestoredBackup(deps, callbacks, left);
     }

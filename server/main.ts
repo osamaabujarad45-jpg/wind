@@ -41,9 +41,9 @@ import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type Sho
 import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import {
-  findErasureHold, lockActiveCustomerForQuote, recordDeletionEntry, recordDeletionIfMissing,
+  findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote, recordDeletionEntry, recordDeletionIfMissing,
   replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
-  type AccountErasureDeps, type DeletionEntry,
+  validateDeletionLedgerPath, type AccountErasureDeps, type DeletionEntry,
 } from './domain/account-erasure.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -2225,6 +2225,39 @@ async function createLockedQuoteRecord(req: IncomingMessage, userId: number, inp
   });
 }
 
+async function enforceEligibleDeletion(userId: number, proof?: Partial<EntraProof>) {
+  const hold = await findErasureHold(erasureDeps(), { userId });
+  if (hold) fail(409, hold);
+  if (proof?.oid) await spendEntraProof(proof as EntraProof);
+}
+
+async function auditAdminDeletion(userId: number, actorId: number | null, alreadyDeleted: boolean) {
+  if (alreadyDeleted) return;
+  if (actorId === null) return;
+  if (actorId === userId) return;
+  await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
+    actorId, JSON.stringify({ targetId: userId }), Date.now());
+}
+
+function persistDeletionLedger(current: Row | undefined, userId: number, actorId: number | null, alreadyDeleted: boolean): DeletionEntry | undefined {
+  // Inside a PostgreSQL atomic() envelope, exec('COMMIT') only releases a savepoint: validate the ledger
+  // now (rolling back on symlink/permission errors) and append the tombstone only after the real PG commit.
+  if (persistence.inEnvelope) {
+    validateDeletionLedgerPath(deletionLedger);
+    persistence.defer(() => {
+      recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+    });
+    return undefined;
+  }
+  return recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+}
+
+function recordDeletionRollback(recorded: DeletionEntry | undefined) {
+  if (!recorded || recorded.reason === 'recorded_later') return;
+  try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, reason: 'not_deleted' } }); }
+  catch (e) { logServerError('deletion_ledger_failed', e); }
+}
+
 async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
   let recorded: DeletionEntry | undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
@@ -2242,25 +2275,15 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       if (proof.passwordHash !== undefined && current?.password !== proof.passwordHash) fail(401, 'wrong_password');
       if (proof.oid !== undefined && (current?.entra_oid !== proof.oid || !proof.challengeHash || !proof.tokenHash || !proof.expiresAt || proof.expiresAt <= now || !proof.authenticatedAt || proof.authenticatedAt < now - 5 * 60_000 - 999)) fail(401, 'invalid_token');
     }
-    const alreadyDeleted = Boolean(current && String(current.phone).startsWith('deleted-'));
-    if (!alreadyDeleted) {
-      const hold = await findErasureHold(erasureDeps(), { userId: user.id });
-      if (hold) fail(409, hold);
-      if (proof?.oid) await spendEntraProof(proof as EntraProof);
-    }
+    const alreadyDeleted = isDeletedUserRow(current);
+    if (!alreadyDeleted) await enforceEligibleDeletion(user.id, proof);
     await eraseAccount(user.id, current?.phone, actorId);
-    if (!alreadyDeleted && actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
-      actorId, JSON.stringify({ targetId: user.id }), Date.now()));
-    // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
-    // and enforce 0600 permissions even when the ledger file already exists.
-    recorded = recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId: user.id, actorId, alreadyDeleted, logServerError });
+    await auditAdminDeletion(user.id, actorId, alreadyDeleted);
+    recorded = persistDeletionLedger(current, user.id, actorId, alreadyDeleted);
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
-    if (recorded && recorded.reason !== 'recorded_later') {
-      try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, reason: 'not_deleted' } }); }
-      catch (e) { logServerError('deletion_ledger_failed', e); }
-    }
+    recordDeletionRollback(recorded);
     throw error;
   }
   corridorBoard.invalidate();
@@ -2275,11 +2298,18 @@ route('POST', '/api/me/delete', async ({ user, body, req }) => {
   // A typed password is counted before it is checked (parallel guesses); it is tried first, so an Entra outage cannot refuse it.
   if (typeof body.password === 'string') {
     await limit(key, 5, 10 * 60_000);
-    if (body.password.length <= 100 && await checkPassword(body.password, current.password))
-      return persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), passwordHash: current.password }));
+    if (body.password.length <= 100 && await checkPassword(body.password, current.password)) {
+      const result = await persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), passwordHash: current.password }));
+      await persistence.flushEffects();
+      return result;
+    }
   }
   const proof = await entraProof('delete', token, body, current.entra_oid);
-  if (proof) return persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), ...proof }));
+  if (proof) {
+    const result = await persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), ...proof }));
+    await persistence.flushEffects();
+    return result;
+  }
   if (typeof body.password !== 'string') await limit(key, 5, 10 * 60_000); // a failed Entra-only attempt counts too
   fail(401, body.idToken ? 'invalid_token' : 'wrong_password');
 });

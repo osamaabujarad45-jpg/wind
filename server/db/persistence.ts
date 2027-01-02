@@ -180,6 +180,8 @@ export class Persistence {
     return value;
   }
 
+  get inEnvelope(): boolean { return Boolean(this.owner()?.envelope); }
+
   defer(effect: Effect) {
     const owner = this.owner();
     if (!owner) throw new Error('Effects require an owned request scope');

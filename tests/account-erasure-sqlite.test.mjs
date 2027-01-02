@@ -1,7 +1,7 @@
 // Ticket #46 (ACC-08, NFR-04): SQLite account erasure, exact holds, in-flight quotes, crash retry, and restore replay.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,7 +48,49 @@ delete process.env.OSRM_URL;
 
 const { server, db, persistence, promote, replayDeletions, shutdown } = await import('../server/main.ts');
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
-const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+const base = () => `http://127.0.0.1:${server.address().port}/api`;
+const call = apiCaller(base);
+
+async function postRaw(path, { token, body }) {
+  const res = await fetch(base() + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+function assertScrubbedQuoteRow(row, expectedPriceMinor) {
+  assert.deepEqual(
+    {
+      contact: row.contact,
+      pickup_note: row.pickup_note,
+      dropoff_note: row.dropoff_note,
+      detail: row.detail,
+      pickup_lat: row.pickup_lat,
+      pickup_lng: row.pickup_lng,
+      dropoff_lat: row.dropoff_lat,
+      dropoff_lng: row.dropoff_lng,
+      recipient_name: row.recipient_name,
+      recipient_phone: row.recipient_phone,
+      itinerary_hash: row.itinerary_hash,
+    },
+    {
+      contact: '',
+      pickup_note: '',
+      dropoff_note: '',
+      detail: '',
+      pickup_lat: null,
+      pickup_lng: null,
+      dropoff_lat: null,
+      dropoff_lng: null,
+      recipient_name: null,
+      recipient_phone: null,
+      itinerary_hash: '',
+    },
+  );
+  assert.equal(Number(row.price_minor), expectedPriceMinor);
+}
 
 const register = (phone, name, extra = {}) =>
   call('/auth/register', { body: { phone, name, password: 'Synthetic-password', ...extra } });
@@ -139,13 +181,21 @@ try {
   await call(`/orders/${leaveOrder.id}/cancel`, { token: leaver.token, body: {} });
   assert.equal((await call(`/track/${share.token}`)).id, leaveOrder.id, 'share link active before deletion');
 
-  // Race an in-flight quote against deletion.
-  const [delResult, quoteRace] = await Promise.allSettled([
+  // Race an in-flight quote against deletion: only 200 (fully scrubbed) or 401/403 (rejected) are allowed.
+  const [delResult, quoteRace] = await Promise.all([
     call('/me/delete', { token: leaver.token, body: { password: 'Synthetic-password' } }),
-    call('/price', { token: secondDevice.token, body: leaveInput }),
+    postRaw('/price', { token: secondDevice.token, body: leaveInput }),
   ]);
-  assert.equal(delResult.status, 'fulfilled');
-  assert.ok(quoteRace.status === 'fulfilled' || quoteRace.status === 'rejected');
+  assert.deepEqual(delResult, { ok: true });
+  assert.ok([200, 401, 403].includes(quoteRace.status), `unexpected quote race status ${quoteRace.status}: ${JSON.stringify(quoteRace.data)}`);
+  if (quoteRace.status === 200) {
+    assert.ok(quoteRace.data.quoteId, 'accepted racing quote must include quoteId');
+    const racedQuote = db.prepare('SELECT contact, pickup_note, dropoff_note, detail, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, recipient_name, recipient_phone, itinerary_hash, price_minor FROM quotes WHERE id = ?').get(quoteRace.data.quoteId);
+    assert.ok(racedQuote, 'accepted racing quote must exist before scrub');
+    assertScrubbedQuoteRow(racedQuote, quoteRace.data.priceMinor);
+  } else {
+    assert.ok(['unauthorized', 'forbidden', 'account_pending'].includes(quoteRace.data.error), `unexpected quote race error: ${JSON.stringify(quoteRace.data)}`);
+  }
 
   await call('/me', { token: leaver.token, expect: 401 });
   await call('/me', { token: secondDevice.token, expect: 401 });
@@ -171,37 +221,7 @@ try {
 
   const quotesLeft = db.prepare('SELECT contact, pickup_note, dropoff_note, detail, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, recipient_name, recipient_phone, itinerary_hash, price_minor FROM quotes WHERE customer_id = ?').all(leaver.user.id);
   assert.ok(quotesLeft.length >= 1);
-  for (const q of quotesLeft) {
-    assert.deepEqual(
-      {
-        contact: q.contact,
-        pickup_note: q.pickup_note,
-        dropoff_note: q.dropoff_note,
-        detail: q.detail,
-        pickup_lat: q.pickup_lat,
-        pickup_lng: q.pickup_lng,
-        dropoff_lat: q.dropoff_lat,
-        dropoff_lng: q.dropoff_lng,
-        recipient_name: q.recipient_name,
-        recipient_phone: q.recipient_phone,
-        itinerary_hash: q.itinerary_hash,
-      },
-      {
-        contact: '',
-        pickup_note: '',
-        dropoff_note: '',
-        detail: '',
-        pickup_lat: null,
-        pickup_lng: null,
-        dropoff_lat: null,
-        dropoff_lng: null,
-        recipient_name: null,
-        recipient_phone: null,
-        itinerary_hash: '',
-      },
-    );
-    assert.equal(Number(q.price_minor), leaveQuote.priceMinor);
-  }
+  for (const q of quotesLeft) assertScrubbedQuoteRow(q, leaveQuote.priceMinor);
 
   // 4. Crash-retry idempotency:
   // (a) Pre-commit crash: ledger written before commit while DB still open -> replayDeletions warns, retry finishes cleanly.
@@ -256,6 +276,18 @@ try {
   const backupCheck = new DatabaseSync(backupPath, { readOnly: true });
   assert.equal(backupCheck.prepare('SELECT phone FROM users WHERE id = ?').get(leaver.user.id).phone, `deleted-${leaver.user.id}`);
   backupCheck.close();
+
+  // Restore must fail closed when the deletion ledger file is missing, leaving deletion_replay intact.
+  const movedLedger = join(dir, 'deletions.moved.jsonl');
+  renameSync(ledgerPath, movedLedger);
+  db.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  try {
+    await assert.rejects(() => persistence.scope(replayDeletions), /Deletion ledger missing/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 1);
+  } finally {
+    db.exec('DROP TABLE IF EXISTS deletion_replay');
+    renameSync(movedLedger, ledgerPath);
+  }
 
   console.log('Account erasure (SQLite): holds, revocations, quote race, crash retries, and backup-restore ledger replay passed');
 } finally {

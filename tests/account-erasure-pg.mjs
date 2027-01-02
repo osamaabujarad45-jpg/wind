@@ -2,10 +2,10 @@
 import { closeAndDropSchema, freshPostgres, selectRuntime } from './pg-support.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { recordDeletionEntry } from '../server/domain/account-erasure.ts';
+import { recordDeletionEntry, validateDeletionLedgerPath } from '../server/domain/account-erasure.ts';
 import { apiCaller } from './support/api.mjs';
 
 const pg = await freshPostgres('account_erasure');
@@ -21,7 +21,26 @@ process.env.SOUQ_PARTNER_KEY = 'ticket46-erasure-pg-partner-key-32-chars';
 
 const { server, persistence, promote, replayDeletions, shutdown } = await import('../server/main.ts');
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
-const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
+const base = () => `http://127.0.0.1:${server.address().port}/api`;
+const call = apiCaller(base);
+
+async function postRaw(path, { token, body }) {
+  const res = await fetch(base() + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() };
+}
+
+function assertScrubbedPgQuote(row, expectedPriceMinor) {
+  assert.deepEqual({ ...row, price_minor: Number(row.price_minor) }, {
+    contact: '', pickup_note: '', dropoff_note: '', detail: '',
+    pickup_lat: null, pickup_lng: null, dropoff_lat: null, dropoff_lng: null,
+    recipient_name: null, recipient_phone: null, itinerary_hash: '',
+    price_minor: expectedPriceMinor,
+  });
+}
 
 const register = (phone, name, extra = {}) =>
   call('/auth/register', { body: { phone, name, password: 'Synthetic-password', ...extra } });
@@ -126,6 +145,14 @@ try {
   assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
   await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'user' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
 
+  // Real driver debt-forgiveness approval type consumed by server/main.ts recordCash().
+  await persistence.run(
+    "INSERT INTO financial_approvals (subject_type, subject_id, amount_minor, requested_by, status, reason, created_at) VALUES ('cash_adjustment', ?, 1200, ?, 'pending', 'Driver debt forgiveness', ?)",
+    String(approvalUser.user.id), admin.user.id, now,
+  );
+  assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
+  await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'cash_adjustment' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
+
   // 2. Eligible deletion revokes sessions, dispatch_offers, private_object_reads, share links, command_results, and quotes.
   const leaver = await register('0599470008', 'PG Leaver');
   const device2 = await login('0599470008');
@@ -153,12 +180,21 @@ try {
     admin.user.id, adminReplyCmd, 'hash-46', JSON.stringify({ id: leaveOrder.id, pickupCity: 'ramallah', contact: '0599470008' }), now,
   );
 
-  // Race deletion against an in-flight quote on PostgreSQL.
-  const [delResult] = await Promise.allSettled([
+  // Race deletion against an in-flight quote on PostgreSQL: only 200 (fully scrubbed) or 401/403 (rejected) are allowed.
+  const [delResult, quoteRace] = await Promise.all([
     call('/me/delete', { token: leaver.token, body: { password: 'Synthetic-password' } }),
-    call('/price', { token: device2.token, body: leaveInput }),
+    postRaw('/price', { token: device2.token, body: leaveInput }),
   ]);
-  assert.equal(delResult.status, 'fulfilled');
+  assert.deepEqual(delResult, { ok: true });
+  assert.ok([200, 401, 403].includes(quoteRace.status), `unexpected quote race status ${quoteRace.status}: ${JSON.stringify(quoteRace.data)}`);
+  if (quoteRace.status === 200) {
+    assert.ok(quoteRace.data.quoteId, 'accepted racing quote must include quoteId');
+    const racedQuote = await persistence.one('SELECT contact, pickup_note, dropoff_note, detail, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, recipient_name, recipient_phone, itinerary_hash, price_minor FROM quotes WHERE id = ?::uuid', quoteRace.data.quoteId);
+    assert.ok(racedQuote, 'accepted racing quote must exist before scrub');
+    assertScrubbedPgQuote(racedQuote, quoteRace.data.priceMinor);
+  } else {
+    assert.ok(['unauthorized', 'forbidden', 'account_pending'].includes(quoteRace.data.error), `unexpected quote race error: ${JSON.stringify(quoteRace.data)}`);
+  }
 
   await call('/me', { token: leaver.token, expect: 401 });
   await call('/me', { token: device2.token, expect: 401 });
@@ -168,12 +204,7 @@ try {
   const redactedReply = JSON.parse((await persistence.one('SELECT response FROM command_results WHERE actor_id = ? AND command_id = ?', admin.user.id, adminReplyCmd)).response);
   assert.deepEqual(redactedReply, { redactedOrderId: leaveOrder.id });
   const scrubbedQuote = await persistence.one('SELECT contact, pickup_note, dropoff_note, detail, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, recipient_name, recipient_phone, itinerary_hash, price_minor FROM quotes WHERE id = ?::uuid', leaveQuote.quoteId);
-  assert.deepEqual({ ...scrubbedQuote, price_minor: Number(scrubbedQuote.price_minor) }, {
-    contact: '', pickup_note: '', dropoff_note: '', detail: '',
-    pickup_lat: null, pickup_lng: null, dropoff_lat: null, dropoff_lng: null,
-    recipient_name: null, recipient_phone: null, itinerary_hash: '',
-    price_minor: leaveQuote.priceMinor,
-  });
+  assertScrubbedPgQuote(scrubbedQuote, leaveQuote.priceMinor);
 
   // 3. Driver deletion revokes open dispatch_offers.
   const departingDriver = await register('0599470009', 'Departing Driver', { role: 'driver', vehicle: 'car' });
@@ -218,6 +249,34 @@ try {
   assert.equal((await persistence.one('SELECT phone FROM users WHERE id = ?', living.user.id)).phone, '0599470011');
   assert.equal((await persistence.one('SELECT share_token_hash FROM orders WHERE id = ?', leaveOrder.id)).share_token_hash, null);
   assert.equal((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t, null);
+
+  // 6. Deferred ledger write inside PG atomic(): outer rollback must never leave a false deletion tombstone.
+  const rollbackUser = await register('0599470012', 'PG Rollback');
+  const beforeLedger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : '';
+  await assert.rejects(() => persistence.atomic({ id: rollbackUser.user.id }, async () => {
+    assert.equal(persistence.inEnvelope, true);
+    await persistence.exec('BEGIN IMMEDIATE');
+    validateDeletionLedgerPath(ledgerPath);
+    persistence.defer(() => {
+      recordDeletionEntry({ ledgerPath, entry: { userId: rollbackUser.user.id, createdAt: 1, reason: 'self' } });
+    });
+    await persistence.exec('COMMIT');
+    throw new Error('outer_atomic_rollback');
+  }), /outer_atomic_rollback/);
+  const afterLedger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : '';
+  assert.equal(afterLedger, beforeLedger, 'outer PG rollback must not persist a deletion tombstone');
+
+  // 7. Restore must fail closed when the deletion ledger file is missing, leaving deletion_replay intact.
+  const movedLedger = join(dir, 'deletions.moved.jsonl');
+  renameSync(ledgerPath, movedLedger);
+  await persistence.run('CREATE TABLE deletion_replay (id INTEGER)');
+  try {
+    await assert.rejects(() => persistence.scope(replayDeletions), /Deletion ledger missing/);
+    assert.ok((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t);
+  } finally {
+    await persistence.run('DROP TABLE IF EXISTS deletion_replay');
+    renameSync(movedLedger, ledgerPath);
+  }
 
   console.log('Account erasure (PostgreSQL): financial holds, revocations, quote race, crash retry, and restore replay passed');
 } finally {
