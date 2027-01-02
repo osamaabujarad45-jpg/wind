@@ -196,12 +196,13 @@ async function assetResponse(event, request) {
 async function keepScripts(page, link) {
   const named = [...page.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
   const cache = await caches.open(STATIC_CACHE);
-  const targets = [...new Set(named)].map(resolveSafeAssetUrl).filter(Boolean);
+  const targets = [...new Set(named)].map(resolveSafeAssetUrl).filter(target => target && !target.pathname.startsWith('/tiles/'));
   await Promise.all(targets.map(async target => {
     const request = new Request(target, { credentials: 'omit' });
-    if (await readValidCached(cache, request, isPublicAssetResponse)) return;
+    const validate = res => isPublicAssetResponse(res, target.pathname) && /javascript/i.test(res.headers?.get?.('content-type') || '');
+    if (await readValidCached(cache, request, validate)) return;
     const response = await fetch(request);
-    if (isPublic(response) && /javascript/i.test(response.headers?.get?.('content-type') || '')) await cache.put(request, response);
+    if (validate(response)) await cache.put(request, response);
   }));
 }
 

@@ -219,11 +219,63 @@ sudo -u wind test -x "$REL/backup.sh" 8<&- || { say "backup.sh is not executable
 # A failed dry run can leave verified objects, never a new live manifest.
 as_wind /opt/node/bin/node "$REL/server/map-release.ts" "$REL/web/tiles" > "$WORK/map-files"
 [ -s "$WORK/map-files" ] || { say "empty production map inventory"; exit 1; }
-active_caddy=$(sed 's/#.*//' /etc/caddy/Caddyfile)
-grep -Eq '^[[:space:]]*handle[[:space:]]+/tiles/manifest\.json([[:space:]]|\{|$)' <<< "$active_caddy" &&
-  grep -Eq '^[[:space:]]*@fixture([[:space:]]|$)' <<< "$active_caddy" &&
-  grep -Eq '^[[:space:]]*respond[[:space:]]+@fixture[[:space:]]+404([[:space:]]|$)' <<< "$active_caddy" ||
-  { say "install the map Caddy configuration first"; exit 1; }
+check_map_caddy() {
+  /opt/node/bin/node - /etc/caddy/Caddyfile /srv/wind-tiles <<'NODE'
+const fs = require('node:fs');
+const [caddyPath, tilesRoot] = process.argv.slice(2);
+const stripComments = text => text.split(/\r?\n/).map(line => {
+  let quoted = false, escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (escaped) { escaped = false; continue; }
+    if (quoted && ch === '\\') { escaped = true; continue; }
+    if (ch === '"') { quoted = !quoted; continue; }
+    if (!quoted && ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}).join('\n');
+const blocks = (text, headerRe) => {
+  const found = [];
+  for (const m of text.matchAll(headerRe)) {
+    let depth = 1, i = m.index + m[0].length;
+    while (i < text.length && depth > 0) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') depth--;
+      i++;
+    }
+    if (depth === 0) found.push(text.slice(m.index + m[0].length, i - 1));
+  }
+  return found;
+};
+const directLines = body => {
+  const out = [];
+  let depth = 0;
+  for (const raw of body.split('\n')) {
+    const line = raw.trim();
+    if (depth === 0 && line) out.push(line);
+    for (const ch of raw) {
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+    }
+  }
+  return out;
+};
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const src = stripComments(fs.readFileSync(caddyPath, 'utf8'));
+const manifestOk = blocks(src, /^[ \t]*handle[ \t]+\/tiles\/manifest\.json[ \t]*\{/gm)
+  .some(body => directLines(body).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
+const rootRe = new RegExp(`^root[ \\t]+\\*[ \\t]+${esc(tilesRoot)}(?:[ \\t]|$)`);
+const tilesOk = blocks(src, /^[ \t]*handle_path[ \t]+\/tiles\/\*[ \t]*\{/gm)
+  .some(body => {
+    const lines = directLines(body);
+    return lines.some(line => rootRe.test(line))
+      && lines.some(line => /^@fixture[ \t]+path[ \t]+\/\*-ci\.\*(?:[ \t]|$)/.test(line))
+      && lines.some(line => /^respond[ \t]+@fixture[ \t]+404(?:[ \t]|$)/.test(line));
+  });
+process.exit(manifestOk && tilesOk ? 0 : 1);
+NODE
+}
+check_map_caddy || { say "install the map Caddy configuration first"; exit 1; }
 install -d -m 755 /srv/wind-tiles
 while IFS= read -r -d '' name; do
   case "$name" in /*|*..*|*\\*) say "unsafe map asset path"; exit 1;; esac

@@ -213,14 +213,19 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     ['partial-206', makeResponse('part', 'application/javascript', true, 'basic', 206)],
   ]) {
     state.nextResponse = res;
-    const url = `https://wind.example/_expo/static/reject-${label}-1234567890abcdef1234567890abcdef.js`;
-    await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    const url = `https://wind.example/_expo/static/js/web/reject-${label}-1234567890abcdef1234567890abcdef.js`;
+    const handled = dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.notEqual(handled, null, `${label} URL must enter SW handler`);
+    await handled;
     assert.equal(store.get('wind-static-v4').has(url), false, `${label} response must never be stored in cache`);
   }
 
   const deferredEntry = 'https://wind.example/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js';
   const singleQuotedChunk = 'https://wind.example/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js';
   const crossOrigin = 'https://evil.example/_expo/static/js/web/index-fedcba9876543210fedcba9876543210.js';
+  const preloadedTileAr = 'https://wind.example/tiles/style-ar-abcdef0123456789.json';
+  const preloadedTileDay = 'https://wind.example/tiles/style-day-abcdef0123456789.json';
+  state.fetchCalls.length = 0;
   state.fetchHandler = async req => {
     state.fetchCalls.push(req.url);
     if (req.url === 'https://wind.example/' || req.url === 'https://wind.example/welcome') {
@@ -229,7 +234,9 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
         '<script src=\'/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js\' async></script>',
         '<script defer src="/_expo/static/js/web/not-hashed.js"></script>',
         `<script defer src="${crossOrigin}"></script>`,
-      ].join(''), 'text/html; charset=utf-8');
+      ].join(''), 'text/html; charset=utf-8', true, 'basic', 200, {
+        link: '</tiles/style-ar-abcdef0123456789.json>; rel=preload, </tiles/style-day-abcdef0123456789.json>; rel=preload',
+      });
     }
     return makeResponse(`script:${req.url}`, 'application/javascript');
   };
@@ -238,6 +245,10 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
   assert.equal(store.get('wind-static-v4').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
   assert.equal(store.get('wind-static-v4').has('https://wind.example/_expo/static/js/web/not-hashed.js'), false, 'non-immutable script is skipped');
   assert.equal(store.get('wind-static-v4').has(crossOrigin), false, 'cross-origin script is skipped');
+  assert.equal(state.fetchCalls.includes(preloadedTileAr), false, 'preloaded /tiles/style-ar-*.json is never fetched during install');
+  assert.equal(store.get('wind-static-v4').has(preloadedTileAr), false, 'preloaded /tiles/style-ar-*.json is never stored during install');
+  assert.equal(state.fetchCalls.includes(preloadedTileDay), false, 'preloaded /tiles/style-day-*.json is never fetched during install');
+  assert.equal(store.get('wind-static-v4').has(preloadedTileDay), false, 'preloaded /tiles/style-day-*.json is never stored during install');
 });
 
 test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth responses, and isolates shell cache on sign-out', async () => {

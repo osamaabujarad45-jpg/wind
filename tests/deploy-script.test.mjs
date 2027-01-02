@@ -2,7 +2,7 @@
 // Runs infra/vm/deploy.sh against stub docker/curl/sleep commands. Needs a POSIX sh: CI runs it, Windows skips it.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,6 +28,9 @@ stub('azure-token', 'echo "azure-token $*" >> "$CALLS"; [ -z "$FAKE_TOKEN_FAIL" 
 stub('backup', 'echo backup >> "$CALLS"');
 const source = readFileSync(new URL('../infra/vm/deploy.sh', import.meta.url), 'utf8');
 const envFile = join(dir, 'wind-api.env');
+const tilesDir = join(dir, 'wind-tiles');
+mkdirSync(tilesDir);
+assert.ok(source.includes('${WIND_TILES_HOST_DIR:-/srv/wind-tiles}'), 'the script defaults tiles mount to /srv/wind-tiles');
 assert.equal(source.split('/srv/wind-backup.sh').length, 2, 'the script calls the backup exactly once');
 assert.equal(source.split('/srv/azure-token.sh').length, 2, 'the script asks for one registry token');
 writeFileSync(join(dir, 'deploy.sh'), source.replace('/srv/wind-backup.sh', join(dir, 'backup')).replace('/srv/azure-token.sh', join(dir, 'azure-token')).replaceAll('/srv/wind-api.env', envFile));
@@ -38,7 +41,7 @@ const image = `${registry}/wind-api@${digest}`;
 const deploy = (args, env = {}) => {
   rmSync(log, { force: true }); rmSync(`${log}.n`, { force: true });
   const run = spawnSync('sh', [join(dir, 'deploy.sh'), ...args], { encoding: 'utf8',
-    env: { PATH: `${dir}:${process.env.PATH}`, CALLS: log, FAKE_REVISION: revision, ...env } });
+    env: { PATH: `${dir}:${process.env.PATH}`, CALLS: log, FAKE_REVISION: revision, WIND_TILES_HOST_DIR: tilesDir, ...env } });
   return { status: run.status, err: run.stderr, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [],
     tries: existsSync(`${log}.n`) ? Number(readFileSync(`${log}.n`, 'utf8')) : 0 };
 };
@@ -49,7 +52,10 @@ try {
   assert.equal(r.status, 0, r.err);
   assert.deepEqual(r.calls.slice(2, 6), [`azure-token acr ${registry}`,
     `docker login --username 00000000-0000-0000-0000-000000000000 --password-stdin ${registry}`, `docker pull ${image}`, `docker logout ${registry}`]);
-  assert.ok(r.calls.find(c => c.startsWith('docker run -d'))?.endsWith(` ${image}`), 'runs the digest');
+  const runCall = r.calls.find(c => c.startsWith('docker run -d'));
+  assert.ok(runCall?.endsWith(` ${image}`), 'runs the digest');
+  assert.ok(runCall?.includes('-v /srv/wind-data:/data '), 'mounts host data directory');
+  assert.ok(runCall?.includes(`-v ${tilesDir}:/app/web/tiles:ro `), 'mounts verified tiles directory read-only');
   assert.ok(!r.calls.some(c => c.includes(`wind-api:${tag}`)), 'the tag is never pulled or run');
   assert.ok(r.calls.includes('backup') && r.calls.indexOf('backup') < r.calls.indexOf('docker stop wind-api'), 'backup before the switch');
   assert.ok(r.calls.includes(`docker rename wind-api wind-api-pre-${tag}`));
@@ -102,6 +108,20 @@ try {
   assert.notEqual(r.status, 0);
   assert.equal(r.calls.at(-1), `docker logout ${registry}`, 'the registry login is dropped when the pull fails');
   assert.ok(!r.calls.some(c => /backup|docker (stop|rename|run)/.test(c)));
+
+  // A missing or invalid tiles host directory is refused before docker or backup is touched.
+  r = deploy([tag, digest, revision], { WIND_TILES_HOST_DIR: join(dir, 'missing-tiles') });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /tiles directory missing/);
+  assert.deepEqual(r.calls, [], 'missing tiles directory refuses before docker calls');
+  r = deploy([tag, digest, revision], { WIND_TILES_HOST_DIR: 'relative/tiles' });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /must be an absolute path/);
+  assert.deepEqual(r.calls, [], 'relative tiles directory refuses before docker calls');
+  r = deploy([tag, digest, revision], { WIND_TILES_HOST_DIR: `${tilesDir}:extra` });
+  assert.equal(r.status, 2);
+  assert.match(r.err, /must not contain ':'/);
+  assert.deepEqual(r.calls, [], 'colon in tiles directory refuses before docker calls');
 
   // PostgreSQL needs a reviewed backend-aware migration and forward-recovery path, never this SQLite container rollback.
   writeFileSync(envFile, 'DB_PATH=/data/wind.db\nWIND_DATABASE_URL=postgresql://db.internal/fastship\n');

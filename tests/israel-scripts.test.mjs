@@ -159,7 +159,7 @@ const configPath = join(root, 'wind-api.env'), processEnvPath = join(root, 'proc
 const configSwap = ['API_ENV=/etc/wind-api.env', `API_ENV=${configPath}`];
 const processSwap = ['"/proc/$pid/environ"', `"${processEnvPath}"`];
 const tileStore = join(root, 'wind-tiles'), mapConfig = join(root, 'map.Caddyfile');
-writeFileSync(mapConfig, readFileSync(new URL('../infra/vm-israel/Caddyfile', import.meta.url)));
+writeFileSync(mapConfig, readFileSync(new URL('../infra/vm-israel/Caddyfile', import.meta.url), 'utf8').replaceAll('/srv/wind-tiles', tileStore));
 const install = script('install-release.sh', [nodeSwap,
   ['/srv/wind-tiles', tileStore], ['/etc/caddy/Caddyfile', mapConfig],
   ['RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold', `RELEASES=${releases}; LIVE=${live}; DATA=${data}; DB=${db}; HOLD=${hold}`],
@@ -553,10 +553,16 @@ try {
   const realCaddyfile = readFileSync(mapConfig, 'utf8');
   for (const [label, broken] of [
     ['commented manifest handler', realCaddyfile.replace('handle /tiles/manifest.json', '# handle /tiles/manifest.json')],
+    ['wrong manifest proxy', realCaddyfile.replace(/handle \/tiles\/manifest\.json\s*\{\s*reverse_proxy 127\.0\.0\.1:4000/, 'handle /tiles/manifest.json {\n\t\treverse_proxy 127.0.0.1:9999')],
+    ['commented manifest proxy', realCaddyfile.replace(/handle \/tiles\/manifest\.json\s*\{\s*reverse_proxy 127\.0\.0\.1:4000/, 'handle /tiles/manifest.json {\n\t\t# reverse_proxy 127.0.0.1:4000')],
+    ['wrong tile root', realCaddyfile.replace(`root * ${tileStore}`, 'root * /tmp/wrong')],
+    ['commented tile root', realCaddyfile.replace(`root * ${tileStore}`, `# root * ${tileStore}`)],
     ['missing @fixture', realCaddyfile.replace('@fixture path /*-ci.*', '')],
+    ['wrong @fixture matcher', realCaddyfile.replace('@fixture path /*-ci.*', '@fixture path /other')],
     ['missing respond @fixture 404', realCaddyfile.replace('respond @fixture 404', '')],
     ['commented @fixture guard', realCaddyfile.replace('@fixture path /*-ci.*', '# @fixture path /*-ci.*').replace('respond @fixture 404', '# respond @fixture 404')],
     ['wrong @fixture status', realCaddyfile.replace('respond @fixture 404', 'respond @fixture 4040')],
+    ['@fixture guard outside tiles block', realCaddyfile.replace('@fixture path /*-ci.*', '').replace('respond @fixture 404', '') + '\n@fixture path /*-ci.*\nrespond @fixture 404\n'],
   ]) {
     writeFileSync(mapConfig, broken);
     const badCaddy = run(install, release());
