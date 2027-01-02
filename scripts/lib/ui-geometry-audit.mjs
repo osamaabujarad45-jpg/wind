@@ -3,6 +3,24 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
+// Measure words, not whole lines. A name or filter may wrap between words.
+export async function checkWholeWords(locator, description) {
+  const splits = await locator.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const words = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (const match of node.textContent.matchAll(/[\p{L}\p{M}]+/gu)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        if (new Set([...range.getClientRects()].map(r => r.top)).size !== 1) words.push(match[0]);
+      }
+    }
+    return words;
+  });
+  assert.deepEqual(splits, [], description);
+}
+
 // Help leaves the form mounted. Back must preserve typing without revealing the password.
 export async function checkPasswordAfterHelp(page, c) {
   const input = page.getByLabel(c.password, { exact: true });
@@ -23,16 +41,17 @@ export async function checkInstallIcons(page) {
     if (!response.ok) throw new Error(`Install manifest returned ${response.status}`);
     const manifest = await response.json();
     const apple = document.querySelector('link[rel="apple-touch-icon"]');
-    return Promise.all([...manifest.icons, { src: apple.href, sizes: apple.sizes.value }].map(async icon => {
+    return Promise.all([...manifest.icons, { src: apple.href, sizes: apple.sizes.value, purpose: 'apple' }].map(async icon => {
       const img = new Image();
       img.src = new URL(icon.src, response.url).href;
       await img.decode();
       const size = `${img.naturalWidth}x${img.naturalHeight}`;
       if (icon.sizes !== size) throw new Error(`Incorrect install icon size: ${icon.src} (${size})`);
-      return size;
+      return { url: img.src, kind: `${icon.purpose ?? 'any'} ${size}` };
     }));
   });
-  assert.deepEqual(icons.sort(), ['180x180', '192x192', '512x512']);
+  assert.deepEqual(icons.map(icon => icon.kind).sort(), ['any 192x192', 'any 512x512', 'apple 180x180', 'maskable 512x512']);
+  assert.equal(new Set(icons.map(icon => icon.url)).size, 4, 'Maskable artwork must have its own URL');
 }
 
 /**
@@ -42,14 +61,148 @@ export async function checkInstallIcons(page) {
 export async function applyFontScale200(page) {
   await page.evaluate(() => {
     for (const el of document.querySelectorAll('body *')) {
-      if (el.dataset.windQaScaled || ![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim())) continue;
+      const isInput = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+      if (el.dataset.windQaScaled || (!isInput && ![...el.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))) continue;
       el.dataset.windQaScaled = '1';
       const computed = getComputedStyle(el);
-      el.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
-      if (computed.lineHeight !== 'normal') el.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
+      // Read both computed values before writing either: getComputedStyle is live, so mutating fontSize first can double unitless/em line-height.
+      const fontSize = parseFloat(computed.fontSize);
+      const lineHeight = computed.lineHeight === 'normal' ? null : parseFloat(computed.lineHeight);
+      el.style.fontSize = `${fontSize * 2}px`;
+      if (lineHeight !== null && Number.isFinite(lineHeight)) el.style.lineHeight = `${lineHeight * 2}px`;
     }
   });
   await page.waitForTimeout(350);
+}
+
+const visibleLine = ({ seen }) => seen.bottom - seen.top > 2 && seen.right - seen.left > 2;
+const plain = text => text.replace(/\s+/g, ' ').trim().toLowerCase(); // as Playwright's hasText compares
+const sampledLabel = ({ text, points }, expected = '') => points > 0 && plain(text).length > 0 && plain(text).includes(plain(expected));
+
+/** A partially visible line loses at most 4 CSS pixels on either axis. Ignore lines scrolled out of view. */
+export function readingFindings({ lines, labels }, { expectStopLabel = true, expectedText } = {}) {
+  const visible = lines.filter(visibleLine);
+  // Private-use icon glyphs, or an unrelated row that happened to render first, cannot stand in for the caption.
+  const measured = visible.some(({ text }) => expectedText ? text.includes(expectedText) : /[\p{L}\p{N}]/u.test(text));
+  return [
+    ...(!measured ? [{ kind: 'MISSING_TEXT', expectedText }] : []),
+    ...(expectStopLabel && !labels.some(label => sampledLabel(label, expectedText)) ? [{ kind: 'MISSING_STOP_LABEL', expectedText }] : []),
+    ...visible.flatMap(({ text, line, seen, covered, omittedHeight = 0 }) => {
+      const cutXPx = Math.round((seen.left - line.left) + (line.right - seen.right));
+      const cutYPx = Math.round(Math.max(omittedHeight, (seen.top - line.top) + (line.bottom - seen.bottom)));
+      const cut = Math.max(cutXPx, cutYPx);
+      return cut > 4 || covered.length
+        ? [{ kind: 'CUT_TEXT', text, line, seen, cutXPx, cutYPx, cutPx: cut > 4 ? cut : 0, coveredBy: covered }] : [];
+    }),
+    ...labels.flatMap(({ text, rect, points, covered }) => covered.length
+      ? [{ kind: 'MAP_LABEL_COVERED', text, rect, coveredPoints: `${covered.length}/${points}`, coveredBy: [...new Set(covered)] }] : []),
+  ];
+}
+
+/** Read every visible line and stop label of the settled page. Boxes are CSS pixels of the outer page. */
+export async function measureReading(page, { routeLabels } = {}) {
+  return page.evaluate(routeLabels => {
+    const box = r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    const name = el => (el?.getAttribute?.('data-testid') || el?.getAttribute?.('aria-label') || el?.textContent || el?.tagName || 'nothing').trim().slice(0, 60);
+    const clips = value => /^(hidden|scroll|auto|clip)$/.test(value);
+    const clamped = style => parseInt(style.webkitLineClamp, 10) > 0;
+    // SCREENS.md P-Review: only the two named, editable, single-line stops may elide the
+    // trailing edge. The captain's screens grant no exception, even when RN sets ellipsis.
+    const routeStop = (el, style, text) => {
+      if (!routeLabels || style.textOverflow !== 'ellipsis' || style.whiteSpace !== 'nowrap' || !clips(style.overflowX)) return false;
+      const label = el.closest('[role="button"],button')?.getAttribute('aria-label');
+      return label && (label === routeLabels.pickup || label === routeLabels.dropoff)
+        && label.endsWith(': ' + text.replace(/[\u2066-\u2069]/g, ''));
+    };
+    const covering = (el, seen, passive) => {
+      // Hit-testing a passive caption normally returns whatever is *behind* it. Make only
+      // that caption hit-testable for the synchronous probes, preserving the stacking order.
+      const original = el.getAttribute('style');
+      const covered = new Set();
+      try {
+        if (passive) el.style.setProperty('pointer-events', 'auto', 'important');
+        for (const down of [0.2, 0.5, 0.8]) for (const at of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+          const hit = document.elementFromPoint(seen.left + (seen.right - seen.left) * at, seen.top + (seen.bottom - seen.top) * down);
+          if (hit && !hit.contains(el) && !el.contains(hit)) covered.add(name(hit));
+        }
+      } finally {
+        if (passive) {
+          if (original === null) el.removeAttribute('style');
+          else el.setAttribute('style', original);
+        }
+      }
+      return [...covered];
+    };
+    const lines = [], labels = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    nodes: for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      const text = node.textContent.trim();
+      if (!text || !el || el.closest('iframe, script, style, svg, [aria-hidden="true"], [inert]')) continue;
+      const style = getComputedStyle(el);
+      if (style.visibility !== 'visible') continue;
+      const clip = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      // The lowest edge nobody can scroll past, and the part of it set by a line clamp.
+      let hard = Infinity, clamp = Infinity, scrolls = false;
+      for (let p = el; p; p = p.parentElement) {
+        const s = getComputedStyle(p), r = p.getBoundingClientRect();
+        if (s.display === 'none' || parseFloat(s.opacity) < 0.05) continue nodes;
+        if (s.display === 'inline') continue; // overflow does not clip a non-replaced inline
+        const left = r.left + p.clientLeft, top = r.top + p.clientTop;
+        scrolls ||= /^(auto|scroll)$/.test(s.overflowY);
+        if (!scrolls && clamped(s)) clamp = Math.min(clamp, top + p.clientHeight);
+        if (!scrolls && (clamped(s) || clips(s.overflowY))) hard = Math.min(hard, top + p.clientHeight);
+        if (clips(s.overflowY) || clamped(s)) { clip.top = Math.max(clip.top, top); clip.bottom = Math.min(clip.bottom, top + p.clientHeight); }
+        if (clips(s.overflowX)) { clip.left = Math.max(clip.left, left); clip.right = Math.min(clip.right, left + p.clientWidth); }
+      }
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      // A box can end between two lines, leaving no partly visible rect. Count those lost lines once, on the
+      // first line of the same text that shows. Text that is all below a closed panel is not on the screen.
+      const rects = [...range.getClientRects()];
+      const lost = rects.filter(r => r.width >= 3 && r.height >= 3 && hard - r.top <= 2);
+      let omittedHeight = lost.reduce((sum, r) => sum + r.height, 0);
+      const ellipsis = routeStop(el, style, text);
+      for (const r of rects) {
+        if (r.width < 3 || r.height < 3) continue;
+        const line = box(r);
+        if (ellipsis) {
+          const left = el.getBoundingClientRect().left + el.clientLeft;
+          if (style.direction === 'rtl') line.left = Math.max(line.left, left);
+          else line.right = Math.min(line.right, left + el.clientWidth);
+        }
+        const seen = { left: Math.max(line.left, clip.left), top: Math.max(line.top, clip.top), right: Math.min(line.right, clip.right), bottom: Math.min(line.bottom, clip.bottom) };
+        if (seen.right - seen.left <= 2 || seen.bottom - seen.top <= 2) continue;
+        const covered = covering(el, seen, style.pointerEvents === 'none');
+        lines.push({ text, line, seen, covered, omittedHeight });
+        omittedHeight = 0;
+      }
+      // A clamp cuts one text made of several parts: a part that is lost whole still counts while the clamp shows.
+      if (omittedHeight && lost.length === rects.length && clamp === clip.bottom && clip.bottom - clip.top > 2 && clip.right - clip.left > 2) {
+        lines.push({ text, line: box(lost[0]), seen: clip, covered: [], omittedHeight });
+      }
+    }
+    for (const frame of document.querySelectorAll('iframe[data-wind-map]')) {
+      if (frame.closest('[aria-hidden="true"], [inert]') || !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const at = frame.getBoundingClientRect();
+      for (const el of frame.contentDocument?.querySelectorAll('.stop-label') ?? []) {
+        const r = el.getBoundingClientRect();
+        if (el.hidden || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.width < 2 || r.height < 2) continue;
+        const rect = { left: at.left + r.left, top: at.top + r.top, right: at.left + r.right, bottom: at.top + r.bottom };
+        const covered = [];
+        let points = 0;
+        for (const across of [0.1, 0.5, 0.9]) for (const down of [0.2, 0.8]) {
+          const x = rect.left + r.width * across, y = rect.top + r.height * down;
+          if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || x < at.left || y < at.top || x >= at.right || y >= at.bottom) continue;
+          points++;
+          const hit = document.elementFromPoint(x, y);
+          if (hit !== frame) covered.push(name(hit));
+        }
+        if (points && el.innerText.trim()) labels.push({ text: el.innerText.trim(), rect, points, covered });
+      }
+    }
+    return { lines, labels };
+  }, routeLabels);
 }
 
 /**
@@ -59,6 +212,7 @@ export async function applyFontScale200(page) {
  * - OVERLAP_TEXT_CONTROL: visible text node overlaps an unrelated interactive control
  * - MAP_CHROME_OVERLAP: MapLibre iframe chrome (#tilt, #recenter, .stop-label) overlaps an outer control
  * - CLIPPED_X: visible control clips outside horizontal viewport (excluding intentional horizontal scrollers)
+ * - MISSING_TEXT, MISSING_STOP_LABEL, CUT_TEXT, MAP_LABEL_COVERED: only with checkReading
  * - MAP_CRUSHED: full-screen map peek screen leaves less than minMapPct% unobstructed map height
  */
 export async function auditPage(page, stage, lang, {
@@ -68,6 +222,7 @@ export async function auditPage(page, stage, lang, {
   minMapPct = null,
   expectMapOpen = false,
   checkMapChrome = true,
+  checkReading = false,
   settleMs = 350,
 } = {}) {
   if (settleMs > 0) await page.waitForTimeout(settleMs);
@@ -324,12 +479,20 @@ export async function auditPage(page, stage, lang, {
     }
   }
 
+  // 8. Opt-in: whole lines and uncovered stop labels (V7, the 711px captain screens)
+  if (checkReading) {
+    const sample = await measureReading(page, checkReading);
+    report.reading = { lines: sample.lines.length, labels: sample.labels.length };
+    report.findings.push(...readingFindings(sample, checkReading));
+  }
+
   const key = `${lang}-${stage}`.replace(/[^a-z0-9_-]/gi, '_');
   if (outDir && (alwaysShot || (saveShot && report.findings.length > 0))) {
     await page.screenshot({ path: join(outDir, 'shots', `${key}.png`) }).catch(() => {});
   }
   return {
     stage, lang,
+    ...(checkReading && { reading: report.reading }),
     controlCount: report.controlCount,
     disabledControls: report.disabledControls,
     findings: report.findings,

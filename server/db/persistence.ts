@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import { Pool, types, type PoolClient, type PoolConfig } from 'pg';
-import { logServerError } from '../domain/diagnostics.ts';
+import { logServerError, type ErrorCategory } from '../domain/diagnostics.ts';
 
 export type Row = Record<string, any>;
 export type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
 type Effect = () => void | Promise<void>;
-type Owner = { envelope?: boolean; savepoints?: { name: string; effects: number }[]; rollbackOnly?: { error: unknown }; client?: PoolClient; clientFailure?: Error; clientError?: (error: Error) => void; release?: () => void; active: boolean; closed: boolean; pending: Effect[]; committed: Effect[]; memo: Map<string, Promise<unknown>> };
+type Owner = { envelope?: boolean; savepoints?: { name: string; effects: number; rollbackEffects: number }[]; rollbackOnly?: { error: unknown }; client?: PoolClient; clientFailure?: Error; clientError?: (error: Error) => void; release?: () => void; active: boolean; closed: boolean; pending: Effect[]; rollbackEffects: Effect[]; committed: Effect[]; memo: Map<string, Promise<unknown>>; guard?: () => Promise<void> };
 export type PersistenceOptions = {
   sqlite?: DatabaseSync; connectionString?: string; pool?: PoolConfig;
   poolSize?: number; acquireTimeoutMs?: number; statementTimeoutMs?: number; lockTimeoutMs?: number;
@@ -137,6 +137,14 @@ export class Persistence {
 
   get inTransaction() { return this.owner()?.active ?? false; }
   detached<T>(work: () => Promise<T>) { return this.owners.run(undefined, () => this.scope(work)); }
+  /** Runs `check` first in every transaction this request scope opens (not in its savepoints). A throw rolls it back. */
+  guardTransactions(check: () => Promise<void>) {
+    const owner = this.owner();
+    if (!owner || owner.active) throw new Error('A transaction guard is set in a request scope, before its first transaction');
+    owner.guard = check;
+  }
+  /** The guarded write has committed: what follows reads its result, or records money a provider already moved. */
+  clearTransactionGuard() { const owner = this.owner(); if (owner) owner.guard = undefined; }
   private owner() {
     const owner = this.owners.getStore();
     if (owner?.closed) throw new Error('Database request scope already closed');
@@ -146,7 +154,7 @@ export class Persistence {
   /** A request/cron/CLI unit owns its connection, transaction and notifications through every await. */
   async scope<T>(work: () => Promise<T>): Promise<T> {
     if (this.owner()) return work();
-    const owner: Owner = { active: false, closed: false, pending: [], committed: [], memo: new Map() };
+    const owner: Owner = { active: false, closed: false, pending: [], rollbackEffects: [], committed: [], memo: new Map() };
     return this.owners.run(owner, async () => {
       try { return await work(); }
       finally {
@@ -172,17 +180,27 @@ export class Persistence {
     return value;
   }
 
+  get inEnvelope(): boolean { return Boolean(this.owner()?.envelope); }
+
   defer(effect: Effect) {
     const owner = this.owner();
     if (!owner) throw new Error('Effects require an owned request scope');
     (owner.active ? owner.pending : owner.committed).push(effect);
   }
+  onRollback(effect: Effect) {
+    const owner = this.owner();
+    if (!owner) throw new Error('Effects require an owned request scope');
+    if (owner.active) owner.rollbackEffects.push(effect);
+  }
+  private async runEffects(effects: Effect[], kind: ErrorCategory) {
+    for (const effect of effects) {
+      try { await effect(); } catch (error) { logServerError(kind, error); }
+    }
+  }
   async flushEffects() {
     const owner = this.owner();
     if (!owner) return;
-    for (const effect of owner.committed.splice(0)) {
-      try { await effect(); } catch (error) { logServerError('committed_effect_failed', error); }
-    }
+    await this.runEffects(owner.committed.splice(0), 'committed_effect_failed');
   }
 
   private async sqliteLock() {
@@ -287,31 +305,43 @@ export class Persistence {
     finally { release?.(); }
   }
 
+  private async releaseEnvelopeSavepoint(owner: Owner, savepoint: { name: string; effects: number; rollbackEffects: number }, rollback: boolean): Promise<Effect[]> {
+    try {
+      if (!rollback) {
+        await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
+        return [];
+      }
+      await this.run(`ROLLBACK TO SAVEPOINT ${savepoint.name}`);
+      await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
+      owner.pending.length = savepoint.effects;
+      return owner.rollbackEffects.splice(savepoint.rollbackEffects);
+    } catch (error) {
+      owner.rollbackOnly ??= { error };
+      throw error;
+    }
+  }
+
+  private async execEnvelopeSavepoint(owner: Owner, command: 'BEGIN' | 'BEGIN IMMEDIATE' | 'COMMIT' | 'ROLLBACK') {
+    const stack = owner.savepoints!;
+    if (command.startsWith('BEGIN')) {
+      const name = `legacy_${stack.length}`;
+      await this.run(`SAVEPOINT ${name}`);
+      stack.push({ name, effects: owner.pending.length, rollbackEffects: owner.rollbackEffects.length });
+      return;
+    }
+    const savepoint = stack.pop();
+    if (!savepoint) { if (command === 'ROLLBACK') return; throw new Error('Missing legacy transaction'); }
+    const rolledBack = await this.releaseEnvelopeSavepoint(owner, savepoint, command === 'ROLLBACK');
+    if (rolledBack.length) await this.runEffects(rolledBack, 'rollback_effect_failed');
+  }
+
   /** Legacy boundaries retain their deliberate commit-before-error semantics. No implicit nesting. */
   async exec(command: 'BEGIN' | 'BEGIN IMMEDIATE' | 'COMMIT' | 'ROLLBACK') {
     const owner = this.owner();
     if (!owner) throw new Error('Transactions require an owned request scope');
     owner.memo.clear();
     if (owner.envelope) {
-      const stack = owner.savepoints!;
-      if (command.startsWith('BEGIN')) {
-        const name = `legacy_${stack.length}`;
-        await this.run(`SAVEPOINT ${name}`);
-        stack.push({ name, effects: owner.pending.length });
-        return;
-      }
-      const savepoint = stack.pop();
-      if (!savepoint) { if (command === 'ROLLBACK') return; throw new Error('Missing legacy transaction'); }
-      try {
-        if (command === 'ROLLBACK') {
-          await this.run(`ROLLBACK TO SAVEPOINT ${savepoint.name}`);
-          owner.pending.length = savepoint.effects;
-        }
-        await this.run(`RELEASE SAVEPOINT ${savepoint.name}`);
-      } catch (error) {
-        owner.rollbackOnly ??= { error };
-        throw error;
-      }
+      await this.execEnvelopeSavepoint(owner, command);
       return;
     }
     if (command.startsWith('BEGIN')) {
@@ -329,6 +359,10 @@ export class Persistence {
         catch (error) { owner.release(); owner.release = undefined; throw error; }
       }
       owner.active = true;
+      if (owner.guard) {
+        try { await owner.guard(); }
+        catch (error) { await this.rollbackQuietly(owner); throw error; }
+      }
       return;
     }
     if (!owner.active) { if (command === 'ROLLBACK') return; throw new Error('No owned transaction'); }
@@ -337,6 +371,7 @@ export class Persistence {
       await this.rollbackQuietly(owner);
       throw error;
     }
+    let rolledBack: Effect[] = [];
     try {
       if (owner.clientFailure) throw owner.clientFailure;
       if (owner.client) {
@@ -346,6 +381,7 @@ export class Persistence {
       }
       else this.sqlite!.exec(command);
       if (command === 'COMMIT') owner.committed.push(...owner.pending);
+      else rolledBack = owner.rollbackEffects.splice(0);
     } catch (error) {
       // COMMIT failure has an unknown outcome on connection loss: never replay or publish.
       if (owner.client) this.releaseClient(owner, true);
@@ -359,11 +395,13 @@ export class Persistence {
       throw error;
     } finally {
       owner.pending.length = 0;
+      owner.rollbackEffects.length = 0;
       owner.active = false;
       owner.rollbackOnly = undefined;
       this.releaseClient(owner);
       owner.release?.(); owner.release = undefined;
     }
+    if (rolledBack.length) await this.runEffects(rolledBack, 'rollback_effect_failed');
   }
 
   /** Preserve the work error while exec disposes of any unusable connection. */
@@ -406,17 +444,21 @@ export class Persistence {
     const owner = this.owner();
     if (!owner?.active) throw new Error('Savepoints require an active transaction');
     const effects = owner.pending.length;
+    const rollbackStart = owner.rollbackEffects.length;
     await this.run('SAVEPOINT business_mutation');
     try {
       const result = await work();
       await this.run('RELEASE SAVEPOINT business_mutation');
       return result;
     } catch (error) {
+      let rolledBack: Effect[] = [];
       try {
         await this.run('ROLLBACK TO SAVEPOINT business_mutation');
         await this.run('RELEASE SAVEPOINT business_mutation');
+        owner.pending.length = effects;
+        rolledBack = owner.rollbackEffects.splice(rollbackStart);
       } catch { owner.rollbackOnly ??= { error }; }
-      owner.pending.length = effects;
+      if (rolledBack.length) await this.runEffects(rolledBack, 'rollback_effect_failed');
       throw error;
     }
   }

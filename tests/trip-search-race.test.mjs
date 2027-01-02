@@ -81,6 +81,9 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
         if (!states[idx] || deps.some((d, k) => !Object.is(d, states[idx].deps[k]))) states[idx] = { deps, value: fn() };
         return states[idx].value;
       },
+      useCallback(fn, deps) {
+        return mocks.react.useMemo(() => fn, deps);
+      },
       useLayoutEffect(fn, deps) { mocks.react.useEffect(fn, deps); },
       useRef(initial) {
         const idx = refCursor++;
@@ -123,12 +126,14 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
       IconButton: 'IconButton',
       iconSize: { md: 20 },
       maxScale: 2,
-      Press: 'Press',
+      Press: 'Press', RailContext: { Provider: 'RailProvider' },
+      Section: 'Section',
       Txt: 'Txt',
       useCopy: () => ({ c: copy[language], language, row: language === 'ar' ? 'row-reverse' : 'row', rtl: language === 'ar', align: language === 'ar' ? 'right' : 'left', openLink }),
     },
-    './theme-context': { useTheme: () => ({ palette: {} }), themedStyles: fn => () => fn({}) },
-    './theme': { face: { medium: 'ReadexPro_500Medium' }, layers: { modal: 7 } },
+    './art': { Art: 'Art' }, './booking-views': { Road: 'Road' }, './wind-kit': { lineArt: {} },
+    './theme-context': { useTheme: () => ({ palette: {}, colors: {}, shadow: {} }), themedStyles: fn => () => fn({}, { colors: {}, shadow: {}, floatShadow: {} }) },
+    './theme': { face: { medium: 'ReadexPro_500Medium' }, layers: { modal: 7 }, lineOf: {}, radius: {}, sizes: {}, space: [] },
   };
 
   const { TripSearch, formatSearchDistance } = compileModule('src/trip-search.tsx', mocks, {
@@ -181,6 +186,33 @@ const deferred = () => {
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 };
+
+{
+  const entrance = { name: 'East Gate', detail: 'Tulkarm', latitude: 32.31462, longitude: 35.03005 };
+  const requests = [];
+  const h = createTripSearchHarness({ AbortControllerCtor: AbortController, apiImpl: async path => {
+    requests.push(path);
+    if (requests.length === 1) throw new Error('offline');
+    return { hits: [entrance] };
+  } });
+  const props = { field: 'dropoff', onField() {}, pickupText: '', dropoffText: '', near: null,
+    places: { saved: [{ id: 1, city: 'tulkarm', label: 'other', note: 'East Gate at home' }], recent: [] },
+    locating: false, onPick() {}, onMap() {}, onLocate() {}, onClose() {}, onForget() {} };
+  collect(h.render(props)).filter(node => node.type === 'TextInput')[1].props.onChangeText(entrance.name);
+  h.render(props); h.flushTimers();
+  await Promise.resolve(); await Promise.resolve();
+  const offline = collect(h.render(props));
+  assert.ok(offline.some(node => node.props?.title === 'East Gate at home'));
+  offline.find(node => node.type === 'Button' && node.props.title === copy.en.retry).props.onPress();
+  h.render(props); h.flushTimers();
+  await Promise.resolve(); await Promise.resolve();
+  const recovered = collect(h.render(props));
+  assert.deepEqual(requests, [requests[0], requests[0]], 'retry preserves the query without adding a GPS anchor');
+  assert.ok(!requests[0].includes('&near='));
+  assert.ok(recovered.some(node => node.props?.title === entrance.name));
+  assert.ok(!recovered.some(node => node.props?.children === copy.en.searchOffline));
+  h.unmount();
+}
 
 // A map-only result is a positive answer. Do not show an empty-state instruction alongside it.
 for (const language of ['en', 'ar']) {
@@ -734,6 +766,9 @@ for (const language of ['en', 'ar']) {
   const nablus = { latitude: 32.2211, longitude: 35.2544 }; // ~35 km north
   const nearby = { latitude: 31.9165, longitude: 35.2034 }; // ~1.4 km north
   const unit = copy[language].km;
+  assert.equal(h.formatSearchDistance(near, near, unit), '', 'the town at the anchor has no zero-distance label');
+  assert.equal(h.formatSearchDistance(near, { ...near, latitude: near.latitude + 0.0004 }, unit), '', '44 m rounds to zero');
+  assert.equal(h.formatSearchDistance(near, { ...near, latitude: near.latitude + 0.0005 }, unit), `0.1\u00a0${unit}`, '56 m is visible');
   assert.equal(h.formatSearchDistance(near, nearby, unit), `1.4\u00a0${unit}`);
   assert.equal(h.formatSearchDistance(near, nablus, unit), `36\u00a0${unit}`);
   assert.equal(h.formatSearchDistance(null, nearby, unit), '');

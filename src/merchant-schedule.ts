@@ -1,6 +1,22 @@
 // When a shop takes orders and how long it needs, shared by the server and the shop's own settings. Asia/Hebron throughout.
 
 export type ShiftWindow = { weekday: number; openMin: number; closeMin: number }; // 0 = Sunday; closing before opening runs past midnight
+export type WeeklyShift = { weekday: number; openMinute: number; closeMinute: number };
+
+/** Transport order and object identity can change between reads of the same week. */
+export function weekKey(hours: readonly WeeklyShift[]) {
+  return hours.map(h => [h.weekday, h.openMinute, h.closeMinute].join(':')).sort().join('|');
+}
+
+/** Half-open shifts may touch. Compare the last closing with the next Sunday's opening too. */
+export function shiftsOverlap(hours: readonly WeeklyShift[]) {
+  const ordered = hours.map(({ weekday, openMinute, closeMinute }) => ({
+    start: weekday * 1440 + openMinute,
+    end: weekday * 1440 + closeMinute + (closeMinute < openMinute ? 1440 : 0),
+  })).sort((a, b) => a.start - b.start);
+  return ordered.some(({ end }, i) => end > (ordered[i + 1]?.start ?? ordered[0]!.start + 7 * 1440));
+}
+
 export const BUSY_EXTRA_MINUTES_VALUES = [0, 10, 15, 20, 30, 45] as const;
 export const MAX_HOLIDAY_DATES = 30;
 export const MAX_PREP_MINUTES = 180;

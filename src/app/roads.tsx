@@ -1,10 +1,13 @@
 // Road status: crowd-reported checkpoint conditions (SPEC-road-status.md). Everyone signed in reads it;
-// active drivers and administrators report; administrators choose which checkpoints are listed.
+// active users and administrators report; administrators choose which checkpoints are listed.
+import { Plate } from '../order-plates';
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { AccessibilityInfo, FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import { api, useApi } from '../api';
-import type { CorridorReliability } from '../corridor-reliability';
+import { announce } from '../announcements';
+import type { Copy } from '../copy';
+import { isCorridorUnknown, type CorridorReliability } from '../corridor-reliability';
 import { cities, city, isServiceCity, isolate, ltr, type CityId, type Point, type Road, aloud } from '../model';
 import PinSheet from '../pin-sheet';
 import { canPin } from '../route-map';
@@ -13,9 +16,44 @@ import { Badge, Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChip
 import { radius, sizes, space } from '../theme';
 import { useTheme } from '../theme-context';
 import { SkeletonList } from '../wind-kit';
-import { filterRoadsByCity, roadCityIds, selectVisibleCorridors, sortRoadsByUrgency } from '../roads-utils';
+import { EmptyScene } from '../art-scene';
+import { filterRoadsByCity, nearestRoad, roadCityIds, roadLook, selectVisibleCorridors, sortRoadsByUrgency } from '../roads-utils';
+import { pickupLocation } from '../pickup-location';
 
 const roadTone = { open: 'olive', slow: 'warn', delayed: 'warn', closed: 'error' } as const;
+
+type RoadDirection = 'both' | 'inbound' | 'outbound';
+type ReportGridProps = {
+  road: Road;
+  direction: RoadDirection;
+  busy: string | null;
+  now: number;
+  c: Copy;
+  language: 'ar' | 'en';
+  onReport: (key: string, path: string, body: object, done?: string) => Promise<boolean>;
+};
+
+function ReportGrid({ road, direction, busy, now, c, language, onReport }: ReportGridProps) {
+  if (road.reportAgainAt && road.reportAgainAt > now) return <Txt variant="caption">{c.roadReported}</Txt>;
+  const directionText = direction === 'both' ? c.road_both
+    : `${direction === 'inbound' ? c.road_inbound : c.road_outbound}${road.cities[0] ? ` ${city(road.cities[0])[language]}` : ''}`;
+  const actions = [
+    { status: 'open' as const, label: c.road_open },
+    { status: 'slow' as const, level: 'light' as const, label: c.road_light },
+    { status: 'slow' as const, level: 'heavy' as const, label: c.road_heavy },
+    { status: 'closed' as const, label: c.road_closed },
+  ];
+  return <View>
+    <Txt variant="caption" style={{ marginBottom: space[2] }}>{fill(c.roadReportAs, { s: directionText })}</Txt>
+    <Row style={{ flexWrap: 'wrap', gap: space[2] }}>
+      {actions.map(action => <View key={`${action.status}${action.level ?? ''}`} style={{ flexGrow: 1, flexBasis: 132 }}>
+        <Button title={action.label} variant="outline" hint={c.wait_busy} loading={busy === `${road.id}${action.status}${action.level ?? ''}`} disabled={!!busy}
+          label={fill(c.roadReportLabel, { name: aloud(road.name), s: direction === 'both' ? action.label : `${action.label} · ${directionText}` })}
+          onPress={() => { void onReport(`${road.id}${action.status}${action.level ?? ''}`, `/roads/${road.id}/report`, { status: action.status, ...(action.level && { level: action.level }), direction }, c.roadReported); }} />
+      </View>)}
+    </Row>
+  </View>;
+}
 
 export default function Roads() {
   const { palette, tones } = useTheme();
@@ -38,13 +76,22 @@ export default function Roads() {
   const [cityChoice, setCityChoice] = useState<{ param?: string; city: CityId | 'all' } | null>(null);
   const cityFilter = cityChoice && cityChoice.param === initialCity ? cityChoice.city : defaultCity;
   const [now, setNow] = useState(Date.now);
+  const [direction, setDirection] = useState<RoadDirection>('both');
+  const [fix, setFix] = useState<Point | null>(null);
   useFocusEffect(useCallback(() => { // report ages stay current while the screen is open
     setNow(Date.now());
+    setDirection('both');
+    const controller = new AbortController();
+    void pickupLocation(controller.signal, false).then(res => {
+      if (!controller.signal.aborted && res?.point) setFix(res.point);
+    }).catch(() => undefined);
     const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    return () => { controller.abort(); clearInterval(timer); setFix(null); };
   }, []));
   const isAdmin = me?.user.role === 'admin';
-  const canReport = isAdmin || (me?.user.role === 'driver' && me.user.status === 'active');
+  const canReport = isAdmin || me?.user.status === 'active';
+  const nearby = fix && data ? nearestRoad(data, fix, 2) : null;
+  const nearbyShowing = canReport && !!nearby && !(nearby.reportAgainAt && nearby.reportAgainAt > now);
   const activeCities = roadCityIds(data ?? []);
   const activeCity: CityId | 'all' = cityFilter !== 'all' && !activeCities.includes(cityFilter) ? 'all' : cityFilter;
   const visibleRoads = sortRoadsByUrgency(filterRoadsByCity(data ?? [], activeCity));
@@ -60,7 +107,7 @@ export default function Roads() {
       setData(await api<Road[]>(path, body));
       void reloadCorridors();
       haptic.success();
-      if (done) AccessibilityInfo.announceForAccessibility(aloud(done));
+      if (done) announce(aloud(done));
       return true;
     } catch (e) { haptic.error(); fail(err(e)); return false; } finally { setBusy(null); }
   }
@@ -70,35 +117,57 @@ export default function Roads() {
   const header = <View>
     <Header title={c.roads} back />
     <Txt variant="caption" style={{ marginBottom: space[3] }}>{c.roadsIntro}</Txt>
-    <ErrorText>{failure || (error && err(error))}</ErrorText>
+    <ErrorText>{failure || (data && error && err(error))}</ErrorText>
     {!!data?.length && activeCities.length > 1 && <View style={{ marginBottom: space[3] }}>
       <FilterChips label={c.roadCities} value={activeCity} onChange={city => setCityChoice({ param: initialCity, city })}
         items={[{ key: 'all' as const, label: c.all }, ...activeCities.map(id => ({ key: id, label: city(id)[language] }))]} />
     </View>}
-    {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: space[3] }}>
+    {(visibleCorridors.length > 0 || !!corridors.error) && <View style={{ marginBottom: space[4] }}>
       <Txt variant="label" header style={{ marginBottom: space[2] }}>{c.roadCorridors}</Txt>
       {!!corridors.error && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: space[2] }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
+        <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(corridors.error)}</ErrorText></View>
         <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadCorridors(); }} />
       </Row>}
-      {visibleCorridors.map(item => {
+      <Plate>{visibleCorridors.map(item => {
         const routeLabel = fill(c.routeFromTo, { from: city(item.from)[language], to: city(item.to)[language] });
-        const stateLabel = c[`road_${item.state}`];
-        const delayLabel = item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
+        const unknown = isCorridorUnknown(item);
+        const stateLabel = unknown ? c.roadUnknown : c[`road_${item.state}`];
+        const delayLabel = !unknown && item.delayMinutes > 0 ? fill(c.corridorDelay, { m: ltr(`+${item.delayMinutes}`) }) : '';
         return <View key={item.key} accessible accessibilityLabel={aloud([routeLabel, stateLabel, delayLabel].filter(Boolean).join(' · '))}
-          style={{ paddingVertical: space[2], borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.line }}>
+          style={{ backgroundColor: palette.card, paddingHorizontal: space[4], paddingVertical: space[2] }}>
           <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
-            <Txt variant="label" style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{routeLabel}</Txt>
+            <Txt variant="label" style={{ flex: 1, minWidth: 140 }}>{routeLabel}</Txt>
             <Row gap={space[2]} style={{ alignItems: 'center' }}>
               {!!delayLabel && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'], color: tones[roadTone[item.state]].fg }}>{delayLabel}</Txt>}
-              <Badge label={stateLabel} tone={tones[roadTone[item.state]]} />
+              <Badge label={stateLabel} tone={unknown ? tones.muted : tones[roadTone[item.state]]} />
             </Row>
           </Row>
         </View>;
-      })}
+      })}</Plate>
       {moreCorridors && <Button title={c.showMore} variant="ghost" size="sm" onPress={() => setCorridorsExpanded(true)} />}
     </View>}
+    {canReport && !!data?.length && <View style={{ marginBottom: space[3] }}>
+      <FilterChips label={c.roadDirection} value={direction} onChange={setDirection}
+        items={[{ key: 'both' as const, label: c.road_both }, { key: 'inbound' as const, label: c.road_inbound }, { key: 'outbound' as const, label: c.road_outbound }]} />
+    </View>}
+    {nearbyShowing && nearby && <View style={{ marginBottom: space[3] }}><Plate>
+      <View style={{ backgroundColor: palette.card, padding: space[4], gap: space[2] }}>
+        <Txt variant="label">{fill(c.roadNearby, { name: isolate(nearby.name) })}</Txt>
+        <ReportGrid road={nearby} direction={direction} busy={busy} now={now} c={c} language={language} onReport={report} />
+      </View>
+    </Plate></View>}
   </View>;
+
+  const directionTextFor = (road: Road, value: RoadDirection) => {
+    if (value === 'both') return c.road_both;
+    const name = road.cities[0] ? city(road.cities[0])[language] : '';
+    return `${value === 'inbound' ? c.road_inbound : c.road_outbound}${name ? ` ${name}` : ''}`;
+  };
+  async function report(key: string, path: string, body: object, done?: string) {
+    const ok = await send(key, path, body, done);
+    if (ok) setDirection('both');
+    return ok;
+  }
   const adminFooter = isAdmin ? <Card tone="muted">
     <Txt variant="title" style={{ marginBottom: space[2] }}>{c.roadAdd}</Txt>
     <Field label={c.roadName} value={draft.name} onChangeText={name => setDraft(d => ({ ...d, name }))} maxLength={80} disabled={!!busy} />
@@ -109,7 +178,7 @@ export default function Roads() {
         return <Press key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={item[language]}
           disabled={!!busy || (!on && draft.cities.length >= 3)}
           onPress={() => setDraft(d => ({ ...d, cities: on ? d.cities.filter(x => x !== item.id) : [...d.cities, item.id] }))}
-          style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
+          style={{ minHeight: sizes.touchMin, paddingHorizontal: space[4], borderRadius: radius.md, justifyContent: 'center', backgroundColor: on ? palette.forest : palette.card }}>
           <Txt variant="label" style={{ color: on ? palette.onFill : palette.ink }}>{item[language]}</Txt>
         </Press>;
       })}
@@ -127,33 +196,39 @@ export default function Roads() {
     <FlatList
       ref={list}
       data={data?.length ? visibleRoads : []}
-      extraData={{ busy, now, pinRetry, language, canReport, isAdmin }}
+      extraData={{ busy, now, pinRetry, language, canReport, isAdmin, direction, nearbyId: nearbyShowing ? nearby?.id : null }}
       keyExtractor={road => String(road.id)}
-      renderItem={({ item: road }) => <Card>
-        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }}>
-          <View style={{ flex: 1 }}>
+      renderItem={({ item: road }) => { const look = roadLook(road); return <Card>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2], flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 140 }}>
             <Txt variant="title">{isolate(road.name)}</Txt>
             <Txt variant="caption">{road.cities.map(id => city(id)[language]).join(' · ')}</Txt>
           </View>
-          <Badge label={road.status ? c[`road_${road.status}`] : c.roadUnknown} tone={road.status ? tones[roadTone[road.status]] : tones.muted} />
+          <Badge label={c[look.key]} tone={tones[look.tone]} />
         </Row>
-        {road.reportedAt && <Txt variant="caption" style={{ marginTop: space[2] }}>{`${ago(road.reportedAt)} · ${fill(c.roadAgreeing, { n: road.agreeing })}`}</Txt>}
+        {road.reportedAt && look.key !== 'roadUnknown' && <Txt variant="caption" style={{ marginTop: space[2] }}>{`${look.prefixUnconfirmed ? `${c.roadUnconfirmed} · ` : ''}${ago(road.reportedAt)} · ${fill(c.roadAgreeing, { n: road.agreeing })}${road.direction && road.direction !== 'both' ? ` · ${directionTextFor(road, road.direction)}` : ''}`}</Txt>}
         {!!road.note && <Txt style={{ marginTop: space[1] }}>{isolate(road.note)}</Txt>}
-        {canReport && <Row gap={space[2]} style={{ marginTop: space[3], flexWrap: 'wrap' }}>
-          {(['open', 'slow', 'closed'] as const).map(status => <View key={status} style={{ flexGrow: 1, flexBasis: 90 }}>
-            <Button title={fill(c.roadReportAs, { s: c[`road_${status}`] })} label={fill(c.roadReportLabel, { name: road.name, s: c[`road_${status}`] })}
-              variant={status === 'open' ? 'soft' : 'outline'} loading={busy === `${road.id}${status}`} disabled={!!busy} reason={c.wait_busy}
-              onPress={() => send(`${road.id}${status}`, `/roads/${road.id}/report`, { status }, c.roadReported)} />
-          </View>)}
+        {canReport && road.reportId != null && !road.youReported && !road.youConfirmed && road.confidence !== 'none' && look.key !== 'roadUnconfirmed' && <Row gap={space[2]} style={{ marginTop: space[3] }}>
+          <View style={{ flex: 1 }}><Button title={c.roadStill} icon="checkmark" variant="outline" disabled={!!busy} hint={c.wait_busy}
+            label={fill(c.roadStillLabel, { name: aloud(road.name), s: c[look.key] })}
+            loading={busy === `confirm${road.id}still`}
+            onPress={() => { void send(`confirm${road.id}still`, `/roads/${road.id}/confirm`, { reportId: road.reportId, still: true }, c.roadConfirmed); }} /></View>
+          <View style={{ flex: 1 }}><Button title={c.roadChanged} icon="close" variant="outline" disabled={!!busy} hint={c.wait_busy}
+            label={fill(c.roadChangedLabel, { name: aloud(road.name), s: c[look.key] })}
+            loading={busy === `confirm${road.id}changed`}
+            onPress={() => { void send(`confirm${road.id}changed`, `/roads/${road.id}/confirm`, { reportId: road.reportId, still: false }, c.roadConfirmed); }} /></View>
         </Row>}
+        {canReport && !(nearbyShowing && nearby?.id === road.id) && <View style={{ marginTop: space[3] }}>
+          <ReportGrid road={road} direction={direction} busy={busy} now={now} c={c} language={language} onReport={report} />
+        </View>}
         {isAdmin && <Txt variant="caption" style={{ marginTop: space[2], color: road.point ? palette.olive : palette.warn }}>{road.point ? c.roadPlaced : c.roadUnplaced}</Txt>}
         {isAdmin && canPin && <Button title={road.point ? c.roadMove : c.roadPlace} icon="location-outline" variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
           loading={busy === `pin${road.id}`} onPress={() => setPinFor({ id: road.id, start: pinRetry[road.id] ?? road.point ?? city(road.cities[0]) })} />}
         {isAdmin && <Button title={c.roadRemove} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy}
           onPress={() => confirm(fill(c.roadRemoveConfirm, { name: isolate(road.name) }), () => send(`rm${road.id}`, `/admin/roads/${road.id}/remove`, {}, c.roadRemoved), c.roadRemove, c.no)} />}
-      </Card>}
+      </Card>; }}
       ListHeaderComponent={header}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} />}
+       ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <View style={{ gap: space[3] }}><EmptyScene art="pin" /><Empty hideArt icon="trail-sign-outline" title={c.noRoads} body={isAdmin ? c.noRoadsAdmin : undefined} /></View>}
       ListFooterComponent={adminFooter}
       refreshControl={refreshControl}
       style={screenScrollStyle}

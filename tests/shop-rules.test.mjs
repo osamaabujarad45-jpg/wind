@@ -1,3 +1,5 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Shop delivery rules (SRS §7, D-2): the timers (accept, consent, no captain), who may cancel and when, the merchant's
 // typed rejection, failed delivery → return to the shop with the shop's return code, the fault result and unsellable
 // credit, captain pay for a failed trip, the PAY-09 pause, the stale-demand sweep, and the cash cap with goods cash.
@@ -57,8 +59,8 @@ try {
   await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
   const { merchant } = await call('/merchant/apply', { token: owner.token, body: { name: 'Corner Grocery', category: 'grocery', city: 'tulkarm', point: shopPoint,
-    phone: '0599520002', licenceNo: 'TL-9', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
-  await call(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
+    phone: '0599520002', licenceNo: 'TL-9', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
+  await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
   const rice = await call('/merchant/items', { token: owner.token, body: { section: 'Pantry', nameAr: 'أرز', nameEn: 'Rice', priceAgorot: 1500 } });
   const milk = await call('/merchant/items', { token: owner.token, body: { section: 'Dairy', nameAr: 'حليب', nameEn: 'Milk', priceAgorot: 800 } });
   const milk2 = await call('/merchant/items', { token: owner.token, body: { section: 'Dairy', nameAr: 'حليب آخر', nameEn: 'Other milk', priceAgorot: 900 } });
@@ -66,6 +68,33 @@ try {
     call('/orders', { token: customer.token, body: { service: 'shop', merchantId: merchant.id, lines, dropoffCity: 'tulkarm', dropoffPoint: home,
       dropoffNote: 'Gate', contact: '0599520003', requestId: randomUUID() } });
   const row = id => db.prepare('SELECT o.status, s.* FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?').get(id);
+
+  // ---- an order keeps the minimum it was placed under, and a customer's yes keeps the order (DLV-06) ----
+  const tomato = await call('/merchant/items', { token: owner.token, body: { section: 'Veg', nameAr: 'بندورة', nameEn: 'Tomato', priceAgorot: 1500, byWeight: true } });
+  const smallMilk = await call('/merchant/items', { token: owner.token, body: { section: 'Dairy', nameAr: 'حليب صغير', nameEn: 'Small milk', priceAgorot: 400 } });
+  const minimum = minOrderAgorot => callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin.token, body: { minOrderAgorot } });
+  const preparing = async lines => {
+    const { id } = await place(lines);
+    await call(`/merchant/orders/${id}/accept`, { token: owner.token, body: {} });
+    return call(`/merchant/orders/${id}/preparing`, { token: owner.token, body: {} });
+  };
+  const weigh = (order, weightGrams) => call(`/merchant/orders/${order.id}/lines/${order.shop.lines.find(l => l.byWeight).id}`, { token: owner.token, body: { weightGrams } });
+  const swapMilk = async order => call(`/merchant/orders/${order.id}/lines/${order.shop.lines.find(l => l.nameEn === 'Milk').id}`, { token: owner.token, body: { substituteItemId: smallMilk.id } });
+  const answer = async (order, decision) => call(`/orders/${order.id}/shop/consent`, { token: customer.token, body: { changeId: (await call(`/orders/${order.id}`, { token: customer.token })).shop.change.id, decision } });
+  const kilos = [{ itemId: tomato.id, qtyMilli: 2000, policy: 'remove' }];
+  let early = await preparing(kilos);
+  await minimum(5000);
+  assert.equal((await call(`/orders/${early.id}`, { token: owner.token })).shop.minimumAgorot, 2000, 'the shop is warned by the same minimum');
+  early = await weigh(early, 2000);
+  assert.deepEqual([early.status, early.shop.state], ['requested', 'preparing'], 'a later, higher minimum never ends an order already placed');
+  assert.equal((await weigh(early, 1000)).shop.cancelReason, 'below_minimum', 'its own minimum still does');
+  await minimum(2000);
+  let agreed = await swapMilk(await preparing([...kilos.map(l => ({ ...l, qtyMilli: 1000 })), { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' }]));
+  assert.equal(agreed.shop.state, 'awaiting_approval');
+  agreed = await answer(agreed, 'approve');
+  assert.deepEqual([agreed.status, agreed.shop.state, agreed.shop.goodsAgorot], ['requested', 'preparing', 1900], 'approve returns the order to preparing');
+  assert.equal((await weigh(agreed, 990)).shop.state, 'preparing', 'and the next weight does not end what the customer agreed to');
+  assert.equal((await answer(await swapMilk(await preparing()), 'decline')).shop.cancelReason, 'below_minimum', 'a decline still follows the minimum');
 
   // ---- the merchant declines with a typed reason (DLV-07) ----
   let o = await place();
@@ -76,7 +105,7 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ?').get(o.id).n, 0, 'a rejection moves no money');
 
   // ---- no answer: the accept timer cancels at no charge, once; one extension is allowed (DLV-07, A11Y-08) ----
-  await call('/admin/settings', { token: admin.token, body: { shopAcceptMinutes: 7, shopConsentMinutes: 8 } });
+  await saveAdminSettings(call, admin.token, { shopAcceptMinutes: 7, shopConsentMinutes: 8 });
   o = await place();
   const awaiting = await call(`/orders/${o.id}`, { token: owner.token });
   assert.equal(awaiting.shop.acceptExtensionMinutes, 7, 'merchant sees the configured extension');
@@ -89,7 +118,7 @@ try {
   assert.equal(row(o.id).status, 'cancelled');
   assert.equal(row(o.id).cancel_reason, 'accept_expired');
   assert.equal(await shopSweep(Date.now() + 16 * MIN), 0, 'a second pass changes nothing');
-  await call('/admin/settings', { token: admin.token, body: { shopAcceptMinutes: 5 } });
+  await saveAdminSettings(call, admin.token, { shopAcceptMinutes: 5 });
 
   // ---- the customer cancels free before acceptance (D-2) ----
   o = await place();
@@ -114,7 +143,7 @@ try {
     body: { changeId: pendingChange.id, extend: true } })).shop.change.expiresAt;
   assert.equal(newDeadline - pendingChange.expiresAt, 8 * MIN);
   await shopSweep(Date.now() + 17 * MIN);
-  await call('/admin/settings', { token: admin.token, body: { shopConsentMinutes: 5 } });
+  await saveAdminSettings(call, admin.token, { shopConsentMinutes: 5 });
   assert.equal(row(o.id).status, 'cancelled', 'rice alone (₪15) is below the ₪20 minimum, so the expired consent cancels');
   assert.equal(row(o.id).cancel_reason, 'below_minimum');
   assert.ok(dispatchBefore > 0);
@@ -156,9 +185,9 @@ try {
   await call(`/merchant/orders/${o.id}/accept`, { token: owner.token, body: { prepMinutes: 5 } });
   await call(`/merchant/orders/${o.id}/preparing`, { token: owner.token, body: {} });
   await call(`/merchant/orders/${o.id}/ready`, { token: owner.token, body: { packages: [{ sealed: true }] } });
-  await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: 25, driverCashCap: 25 } });
+  await saveAdminSettings(call, admin.token, { orderCashCeiling: 25, driverCashCap: 25 });
   await err(`/jobs/${o.id}/accept`, { token: captain.token, body: {} }, 409, 'cash_cap_exceeded');
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1000, orderCashCeiling: 500 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 1000, orderCashCeiling: 500 });
   o = await call(`/jobs/${o.id}/accept`, { token: captain.token, body: {} });
 
   // ---- a captain cannot cancel at the shop; after collection a failure is a hold (§2.1) ----
@@ -215,7 +244,7 @@ try {
   assert.equal(owedAfter - owedBefore, 3000 - 500 + Math.round(10 * 0.15 * 100), 'the captain owes the goods he collected plus his commission');
   // a shop-fault refund gives back the commission taken on the refunded goods (MER-09)
   await call(`/admin/orders/${o.id}/shop/fault`, { token: admin.token, body: { result: 'merchant', note: 'Rice bag was out of date' } });
-  await call(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { commissionBps: 2000 } }); // a later rate change does not change what this order paid
+  await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin.token, body: { commissionBps: 2000 } }); // a later rate change does not change what this order paid
   await err(`/admin/orders/${o.id}/shop/refund`, { token: admin.token, body: { amountAgorot: 1000, reason: 'Out-of-date rice bag' } }, 400, 'invalid_input');
   const refundId = randomUUID();
   await call(`/admin/orders/${o.id}/shop/refund`, { token: admin.token, body: { amountAgorot: 1000, reason: 'Out-of-date rice bag', requestId: refundId } });
@@ -229,7 +258,12 @@ try {
   // He paid 2500 of the 3000 for goods. Refunding it in pieces returns the commission of 2500, whatever the split.
   const refund = amountAgorot => ({ token: admin.token, body: { amountAgorot, reason: 'Out-of-date rice bag', requestId: randomUUID() } });
   await err(`/admin/orders/${o.id}/shop/refund`, refund(1501), 400, 'invalid_amount');
-  for (const piece of [509, 509, 482]) await call(`/admin/orders/${o.id}/shop/refund`, refund(piece));
+  const path = `/admin/orders/${o.id}/shop/refund`;
+  await call(path, refund(509));
+  await err(path, refund(509), 409, 'refund_already_recorded');
+  const repeat = refund(509);
+  await call(path, { ...repeat, body: { ...repeat.body, expectedRefundAgorot: 1509, additionalRefund: true } });
+  await call(path, refund(482));
   await err(`/admin/orders/${o.id}/shop/refund`, refund(1), 400, 'invalid_amount');
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND order_id = ?").get(o.id).n, 3000 - 150 - 2500 + 125);
 
@@ -309,7 +343,7 @@ try {
   assert.deepEqual({ ...db.prepare('SELECT status, name, phone, licence_no FROM merchants WHERE id = ?').get(merchant.id) },
     { status: 'paused', name: 'Corner Grocery', phone: null, licence_no: '—' }, 'past orders keep the shop name; its phone and licence go');
   assert.equal(db.prepare("SELECT COUNT(*) n FROM orders WHERE service = 'shop' AND pickup_contact <> ''").get().n, 0, 'the shop phone goes from the orders it received');
-  await err(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active' } }, 404, 'not_found');
+  await err(`/admin/merchants/${merchant.id}`, { token: admin.token, body: { status: 'active', expectedUpdatedAt: 0 } }, 404, 'not_found');
   assert.ok((await call('/admin/merchants', { token: admin.token })).merchants.some(m => m.id === merchant.id), 'admin still sees its history');
 
   console.log('Shop rules: change evaluator, hours, typed reject, accept timer and extension, free cancel window, consent timeout below minimum, no-captain flag and T21 exclusion, cash cap with goods, captain cannot cancel, hold and return to the shop, captain trip pay, fault and unsellable credit, PAY-09 pause and review, licence pause passed');

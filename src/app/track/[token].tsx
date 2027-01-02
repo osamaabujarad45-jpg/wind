@@ -4,57 +4,52 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
-import { locationState, newerFix, publicEtaRemainingMs, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
+import { locationState, publicEtaRemainingMs, publicFixClock } from '../../location-state';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
-import { city, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
-import { isLiveWatchableStatus, trackLiveStateTag } from '../../order-live-state';
+import { city, ltr } from '../../model';
+import { trackLiveStateTag } from '../../order-live-state';
 import { EtaLine, RouteLine, statusText } from '../../parts';
-import { shopStepOpen, trackShopKey, type TrackShopState } from '../../track-shop';
+import { shopStepOpen, trackShopKey } from '../../track-shop';
+import { nextKeptFix, nextTrackRevocation, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, trackSnapshotPath, type KeptFix, type TrackFix, type Tracking } from '../../track-state';
 import RouteMap from '../../route-map';
 import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
-
-type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
-  driverTrackingEnded?: true; shopState?: TrackShopState;
-  driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
-  driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
+import { Plate, PlateRow } from '../../order-plates';
+import { Banner, PersonRow, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 export default function TrackScreen() {
-  const { palette, statusTone } = useTheme();
+  const { colors, palette } = useTheme();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, err, language } = useCopy();
   // Chat apps upper-case hex links: normalise before validating and before the request, so a valid link still opens.
-  const normalizedToken = (token ?? '').trim().toLowerCase();
-  const valid = /^[a-f0-9]{64}$/.test(normalizedToken);
+  const { normalized: normalizedToken, valid } = normalizeTrackToken(token);
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
-  const { data: polled, error, reload } = useApi<Tracking>(valid ? `/track/${normalizedToken}` : null, 10_000);
+  const [revokedToken, setRevokedToken] = useState<string | null>(null);
+  const { data: polled, error, reload } = useApi<Tracking>(trackSnapshotPath({ normalized: normalizedToken, valid, revokedToken }), 10_000);
+  const revoked = error === 'not_found' || revokedToken === normalizedToken;
   // Driver position over the live push; the 10 s poll carries status and revocation.
-  const livePath = valid && polled && isLiveWatchableStatus(polled.status)
-    ? polled.driver ? `/track/${normalizedToken}/live?driver=${polled.driver.ref}` : `/track/${normalizedToken}/live`
-    : null;
-  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled ? trackLiveStateTag(polled) : undefined);
-  const fresh = polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
+  const live = useLiveFix<TrackFix>(trackLivePath({ normalized: normalizedToken, polled, active: valid && !revoked }), polled && !revoked ? trackLiveStateTag(polled) : undefined);
   // The server stops sending a fix after 120 s: keep the last one seen for this driver, faded as "last known",
   // instead of dropping the car (a reload or a new link starts without it).
-  const assignment = polled?.driver?.ref ?? null;
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
-  const [kept, setKept] = useState<{ assignment: string | null; fix?: NonNullable<Tracking['driverLocation']>; clock?: ReturnType<typeof publicFixClock> }>();
-  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
-    setKept({ assignment, fix: fresh ?? undefined });
-  const keptFix = kept?.assignment === assignment ? kept?.fix ?? null : null;
+  const [kept, setKept] = useState<KeptFix>();
   // Both the poll and the live channel can retain an old answer during a network failure.
-  const candidate = fresh ?? keptFix;
-  const fixClock = kept?.assignment === assignment ? kept.clock : undefined;
-  const fixAge = candidate ? publicFixAgeMs(candidate, now, fixClock, monotonic) : Infinity;
-  const shown = retainedPublicFix(candidate, now, fixClock, monotonic);
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
-  const data = polled && { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) };
-  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && shown && assignment && polled && !live.driverChanged ? `/track/${normalizedToken}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
+  const { fresh, assignment, candidate, fixClock, fixAge, shown, data } = resolveTrackSample({ revoked, polled, live, kept, now, monotonic });
+  const keptUpdate = nextKeptFix({ kept, valid, revoked, assignment, fresh });
+  if (keptUpdate.changed) setKept(keptUpdate.value);
+  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(
+    valid && !revoked ? trackEtaPath({ normalized: normalizedToken, polled, shown, assignment, driverChanged: live.driverChanged }) : null,
+    15_000,
+  );
+  const { nextRevokedToken, ended } = nextTrackRevocation({
+    normalized: normalizedToken, revokedToken, error, liveRevoked: live.revoked, etaError: etaApi.error,
+  });
+  if (nextRevokedToken !== revokedToken) setRevokedToken(nextRevokedToken);
   // A fix change invalidates the ETA and its approach immediately, without adding a
   // route request for every GPS sample. The city-to-city road does not depend on that fix.
   const etaData = etaApi.data;
@@ -63,6 +58,7 @@ export default function TrackScreen() {
   // Refresh at the earlier deadline, not at the next ten-second label tick. Reconcile
   // both clocks on navigation focus and resume; a suspended app may have missed a timer.
   useFocusEffect(useCallback(() => {
+    if (ended || !valid) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       const wall = Date.now(), elapsed = performance.now();
@@ -80,14 +76,14 @@ export default function TrackScreen() {
     const subscription = AppState.addEventListener('change', resume);
     resume(AppState.currentState ?? 'active');
     return () => { clearTimeout(timer); subscription.remove(); };
-  }, [candidate, fixClock, etaData]));
-  useEffect(() => { if (live.driverChanged || live.orderChangeSeq > 0) void reload(); }, [live.driverChanged, live.orderChangeSeq, reload]);
+  }, [candidate, ended, fixClock, etaData, valid]));
+  useEffect(() => { if (!ended && (live.driverChanged || live.orderChangeSeq > 0)) void reload(); }, [ended, live.driverChanged, live.orderChangeSeq, reload]);
   const eta = etaCurrent ? etaData?.minutes : undefined, delayed = !!etaData?.delayed;
 
   // A failed poll must not leave revoked tracking or stale GPS visible — but it must not blank the page either:
   // the last answer stays with a note that the updates are paused.
   const homeAction = <Button title={c.home} onPress={() => router.replace('/')} />;
-  if (error === 'not_found') return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
+  if (ended) return <Screen><Header title={c.trackTitle} /><Empty icon="link-outline" title={c.trackEnded} action={homeAction} /></Screen>;
   if (!data) return <Screen><Header title={c.trackTitle} />
     {!valid ? <Empty icon="link-outline" title={c.trackEnded} action={homeAction} /> : error
       ? <Empty icon="cloud-offline-outline" title={err(error)} action={<Button title={c.retry} onPress={reload} />} />
@@ -99,7 +95,7 @@ export default function TrackScreen() {
   const location = data.driverLocation && freshness ? { ...data.driverLocation, ageSeconds: freshness.ageSeconds } : null;
   // The leg the driver is on: towards the pickup until it is collected, towards the dropoff after that.
   const toPickup = ['assigned', 'at_pickup', 'returning'].includes(data.status);
-  const showEta = !!location && !freshness?.stale && eta != null;
+  const showEta = !!location && !freshness?.stale && eta != null && data.status !== 'at_pickup'; // arrived: no minutes left to that stop
   const open = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
   const mapsAction = location && !freshness?.stale ? <Button title={c.navigate} icon="map-outline"
     onPress={() => open(`https://www.google.com/maps/search/?api=1&query=${location.latitude},${location.longitude}`)} /> : undefined;
@@ -110,17 +106,14 @@ export default function TrackScreen() {
   return <Screen onRefresh={reload} footer={footer}>
     <Header title={c.trackTitle} subtitle={ltr(data.orderCode)} />
     {error && <View style={styles.note}><Banner icon="cloud-offline-outline" tone="attention" text={c.trackPaused} action={c.retry} onAction={() => { void reload(); }} /></View>}
-    <View style={styles.summary}>
+    <SignPanel style={styles.summary}>
       {/* Only the status is live: the ETA line changes with every estimate and would talk over the page. */}
-      <Row gap={8}>
-        <View style={[styles.mark, { backgroundColor: statusTone[data.status].mark }]} />
-        <View style={{ flex: 1 }} accessibilityLiveRegion="polite"><Txt variant={showEta ? 'label' : 'h2'}>{statusText(c, data)}</Txt></View>
-      </Row>
-      {showEta && <EtaLine eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
+      <View accessibilityLiveRegion="polite"><Txt variant={showEta ? 'label' : 'h1'} style={{ color: showEta ? colors.onSignSoft : colors.onSign }}>{statusText(c, data)}</Txt></View>
+      {showEta && <EtaLine sign hero eta={etaData?.eta ? [Math.ceil(etaData.eta.minSeconds / 60), Math.ceil(etaData.eta.maxSeconds / 60)] : etaRange(eta)}
         now={now} slow={delayed} toPickup={toPickup} />}
-      {data.shopState && shopStepOpen(data.status) && <Txt variant="label">{c[trackShopKey(data.shopState)]}</Txt>}
-      {showEta && delayed && <Txt variant="caption" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
-    </View>
+      {data.shopState && shopStepOpen(data.status) && <Txt variant="label" style={{ color: colors.onSign }}>{c[trackShopKey(data.shopState)]}</Txt>}
+      {showEta && delayed && <Txt variant="label" style={{ color: palette.warn }}>{c.trackDelayed}</Txt>}
+    </SignPanel>
     <View style={styles.map}>
       {/* Anonymous tracking draws the free baseline only: a Google-keyed build still makes zero paid calls here (T15). */}
       <RouteMap forceBaseline pickup={from} dropoff={to} focus={toPickup ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
@@ -130,18 +123,18 @@ export default function TrackScreen() {
     {location && <Txt variant="caption" style={[styles.note, freshness?.stale && { color: palette.warn }]}>
       {fill(freshness?.stale ? c.lastDriver : c.trackUpdated, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })}
     </Txt>}
-    <RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} />
-    {data.driver && <View style={styles.driver}><PersonRow name={data.driver.firstName} initial={data.driver.firstName} detail={data.driver.vehicle ? c[data.driver.vehicle] : undefined} /></View>}
-    {location && etaData?.sharedRun && <Txt variant="caption" style={styles.note}>{c.courierRun}</Txt>}
+    <Plate>
+      {data.driver && <PlateRow pad><PersonRow name={data.driver.firstName} initial={data.driver.firstName} detail={data.driver.vehicle ? c[data.driver.vehicle] : undefined} />
+        {location && etaData?.sharedRun && <Txt variant="caption">{c.courierRun}</Txt>}</PlateRow>}
+      <PlateRow pad><RouteLine from={from[language]} to={to[language]} ride={data.service === 'ride'} /></PlateRow>
+    </Plate>
     {/* The recipient may never have used Wind: say whose page this is (design review D-41). */}
     <Row gap={space[2]} style={{ justifyContent: 'center', marginTop: space[4] }}><Logo size={28} decorative /><Txt variant="h2">{c.brand}</Txt></Row>
   </Screen>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles(() => StyleSheet.create({
   summary: { gap: space[1], marginBottom: space[3] },
-  mark: { width: 8, height: 8, borderRadius: 4 },
   map: { borderRadius: radius.lg, overflow: 'hidden', marginBottom: space[2] },
   note: { marginBottom: space[3] },
-  driver: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: space[3], marginTop: space[3] },
 }));

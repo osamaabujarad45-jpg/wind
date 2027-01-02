@@ -53,6 +53,7 @@ export function readOrder(value: unknown): Order {
   requireContract(object(value)); const o = value as RecordValue;
   requireContract(validParcelPriority(o.service, o.priority));
   requireContract(o.paymentMethod === undefined || isPaymentRailId(o.paymentMethod)); // absent (older server) reads as cash
+  requireContract(o.cancelledBy === undefined || ['customer', 'support', 'no_show', 'expired'].includes(o.cancelledBy));
   requireContract(integer(o.id,1) && services.includes(o.service) && statuses.includes(o.status) && isCity(o.pickupCity) && isCity(o.dropoffCity)
     && finite(o.price) && integer(o.createdAt) && integer(o.updatedAt) && typeof o.pickupNote === 'string' && typeof o.dropoffNote === 'string');
   for (const id of [o.customerId,o.driverId]) requireContract(id === null || integer(id,1));
@@ -101,7 +102,7 @@ export function readOrder(value: unknown): Order {
 
 export function readPriceQuote(value: unknown): PriceQuote {
   requireContract(object(value)); const q = value as RecordValue;
-  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
+  requireContract(finite(q.price) && finite(q.km) && finite(q.minutes) && (q.pricingMinutes === undefined || finite(q.pricingMinutes)) && finite(q.delayMinutes) && typeof q.estimated === 'boolean');
   requireContract(q.priority === undefined || parcelPriorities.includes(q.priority));
   if (q.quoteId !== undefined) requireContract(uuid(q.quoteId) && integer(q.quoteExpiresAt) && q.currency === 'ILS' && integer(q.priceMinor) && (q.commissionMinor === null || integer(q.commissionMinor)));
   for (const key of ['slow','closed','avoids']) requireContract(Array.isArray(q[key]) && q[key].every((item: unknown) => typeof item === 'string'));
@@ -116,6 +117,44 @@ export function readPriceQuote(value: unknown): PriceQuote {
   }
   if (q.eta !== undefined) readEta(q.eta);
   return q as PriceQuote;
+}
+
+function checkMerchantCreation(value: unknown) {
+  const merchant = object(value) && value.merchant;
+  requireContract(hasCity(merchant) && integer(merchant.id, 1) && merchant.status === 'pending');
+}
+
+function checkMerchantList(value: unknown) {
+  requireContract(object(value) && cityList(value.merchants) && (value.town == null || isCity(value.town)));
+}
+
+function checkMerchantOrders(value: unknown) {
+  requireContract(object(value) && Array.isArray(value.orders));
+  (value as RecordValue).orders.forEach(readOrder);
+}
+
+function checkShopResponse(path: string, method: string, value: unknown) {
+  if (method === 'POST' && path.endsWith('/api/admin/merchants')) {
+    checkMerchantCreation(value);
+    return true;
+  }
+  if (/\/api\/(?:shop|admin)\/merchants$/.test(path)) {
+    checkMerchantList(value);
+    return true;
+  }
+  if (/\/api\/(?:shop\/merchants\/\d+|orders\/\d+\/shop\/again)$/.test(path)) {
+    requireContract(object(value) && hasCity(value.merchant));
+    return true;
+  }
+  if (method === 'POST' && /\/api\/merchant\/orders\/\d+\/(?:accept|extend|reject|preparing|ready|lines\/\d+)$/.test(path)) {
+    readOrder(value);
+    return true;
+  }
+  if (path.endsWith('/api/admin/shop/attention') || path.endsWith('/api/merchant/orders')) {
+    checkMerchantOrders(value);
+    return true;
+  }
+  return false;
 }
 
 /** Validate the high-value interfaces we use; unknown additive fields remain compatible. */
@@ -182,23 +221,7 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (/\/api\/orders\/\d+\/destination\/quote$/.test(path)) { requireContract(hasCity(value)); return; }
-  if (/\/api\/(?:shop|admin)\/merchants$/.test(path)) {
-    requireContract(object(value) && cityList(value.merchants) && (value.town == null || isCity(value.town)));
-    return;
-  }
-  if (/\/api\/(?:shop\/merchants\/\d+|orders\/\d+\/shop\/again)$/.test(path)) {
-    requireContract(object(value) && hasCity(value.merchant));
-    return;
-  }
-  if (method === 'POST' && /\/api\/merchant\/orders\/\d+\/(?:accept|extend|reject|preparing|ready|lines\/\d+)$/.test(path)) {
-    readOrder(value);
-    return;
-  }
-  if (path.endsWith('/api/admin/shop/attention') || path.endsWith('/api/merchant/orders')) {
-    requireContract(object(value) && Array.isArray(value.orders));
-    (value as RecordValue).orders.forEach(readOrder);
-    return;
-  }
+  if (checkShopResponse(path, method, value)) return;
   if (path.endsWith('/api/me')) {
     requireContract(object(value) && object(value.user) && integer(value.user.id,1) && ['customer','driver','admin'].includes(value.user.role)
       && ['active','pending','blocked'].includes(value.user.status) && object(value.settings));

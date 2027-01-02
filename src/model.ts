@@ -2,6 +2,7 @@
 import { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM, type CityId, type Point } from './service-area.ts';
 import { isSameTownParcel, PRICING_AREAS_V1, type ParcelStops } from './pricing-areas.ts';
 import type { ItemVariantGroup } from './shop-variants.ts';
+import type { PrivatePayout } from './merchant-payout-rules.ts';
 // The city catalogue and the service-area geometry live in service-area.ts, a leaf module that pricing-areas.ts also
 // imports, so model.ts and pricing-areas.ts never import each other.
 export { cities, crowKm, serviceCities, SERVICE_KM, WEST_BANK_BORDER_POCKETS, WEST_BANK_POCKET_MAX_KM };
@@ -26,6 +27,14 @@ export const validParcelPieceCount = (service: unknown, count: unknown) =>
 export function clampParcelPieceCount(value: number): number {
   if (!Number.isFinite(value)) return PARCEL_PIECE_MIN;
   return Math.min(PARCEL_PIECE_MAX, Math.max(PARCEL_PIECE_MIN, Math.trunc(value)));
+}
+
+export function tripCountKey(n: number): 'zero' | 'one' | 'two' | 'few' | 'many' {
+  if (n === 0) return 'zero';
+  if (n === 1) return 'one';
+  if (n === 2) return 'two';
+  const mod = n % 100;
+  return mod >= 3 && mod <= 10 ? 'few' : 'many';
 }
 /** A compact parcel count for the sender, captain and order details. One piece is the default and stays implicit. */
 export function parcelPieceCountText(template: string, count?: number | null): string | null {
@@ -85,7 +94,9 @@ export function varianceAllowed(collectedCents: number, dueCents: number, reason
   return reason === 'PARTIAL_PAYMENT' ? collectedCents > 0 : reason === 'CUSTOMER_DID_NOT_PAY' ? collectedCents === 0 : true;
 }
 export type Dispute = { status: 'open' | 'resolved'; reason: string; resolution: string | null; credit?: { code: string; amount: number } | null };
-export type Road = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number };
+export type Road = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number;
+  reportId?: number | null; level?: '' | 'light' | 'heavy'; direction?: 'both' | 'inbound' | 'outbound';
+  confidence?: 'fresh' | 'stale' | 'none'; uncertain?: boolean; youReported?: boolean; youConfirmed?: boolean; reportAgainAt?: number | null };
 /** Checkpoints touching either city with a recent slow/closed report: booking warning and live ETA wording. */
 export const roadAlerts = (roads: Road[], ...on: CityId[]) =>
   roads.filter(r => (r.status === 'slow' || r.status === 'closed') && r.cities.some(c => on.includes(c)));
@@ -106,6 +117,21 @@ export type DestinationChange = {
 };
 
 export const services: Service[] = ['parcel', 'ride', 'freight', 'shop'];
+
+type CustomerShopFix = { owner: number; point: Point; accuracy: number; capturedAt: number };
+let customerShopFix: CustomerShopFix | null = null;
+/** A five-minute, in-memory customer fix used only for the shop's far-address warning. */
+export function rememberShopFix(owner: number, fix: Omit<CustomerShopFix, 'owner'>) {
+  if (Number.isSafeInteger(owner) && owner > 0 && Number.isFinite(fix.capturedAt) && Number.isFinite(fix.accuracy))
+    customerShopFix = { owner, point: { ...fix.point }, accuracy: fix.accuracy, capturedAt: fix.capturedAt };
+}
+export function readShopFix(owner: number | null, now = Date.now()) {
+  if (!customerShopFix || customerShopFix.owner !== owner || now - customerShopFix.capturedAt > 5 * 60_000 || now < customerShopFix.capturedAt) {
+    if (customerShopFix?.owner === owner) customerShopFix = null;
+    return null;
+  }
+  return { point: { ...customerShopFix.point }, accuracy: customerShopFix.accuracy, capturedAt: customerShopFix.capturedAt };
+}
 export const vehicles: Vehicle[] = ['motorcycle', 'bicycle', 'car', 'van', 'truck'];
 export const statusFlow: OrderStatus[] = ['searching', 'assigned', 'at_pickup', 'in_transit', 'completed'];
 // on_hold and returning keep the driver assigned: they still hold the item.
@@ -264,8 +290,11 @@ export function settingVisible(
   }
 }
 
+/** What a captain wrote about the car when applying. */
+export type CaptainCar = { make?: string; colour?: string; year?: number; seats?: number; sharedRides?: boolean };
 export type User = {
-  captainApproval?: { applicationId: string; revision: number; state: 'under_review' | 'review' };
+  captainApproval?: { applicationId: string; revision: number; state: 'under_review' | 'review'; papers?: { licence?: string; registration?: string } };
+  captainCar?: CaptainCar; // admin lists only
   accountMode?: AccountMode;
   modeRevision?: number;
   id: number; phone: string; name: string; role: Role; status: UserStatus;
@@ -312,6 +341,7 @@ export type Order = {
   destinationChange?: DestinationChange | null; canChangeDestination?: boolean;
   status: OrderStatus; handoverCode: string | null; pickupCode?: string | null; pickupCodeRequired?: boolean; proofLocked?: boolean; rating: number | null;
   collected?: { cents: number; reason: VarianceReason | null }; // door cash: the driver on the order and admins only
+  fareUnpaid?: { commissionCents: number; canRestore?: boolean }; // the customer paid nothing: the commission Wind dropped, until support records a later payment; same readers as `collected`
   returnCode: string | null; exceptionReason: ExceptionReason | typeof pickupRefusal | null; exceptionDetail: PickupRefusalDetail | null; dispute: Dispute | null; sharing: boolean; scheduledFor: number | null; discount: number;
   reattemptAllowed?: boolean; // SHIP-08, admin view of a held parcel or freight order
   returnCash?: { cents: number; from: 'captain' | 'office' }; // fare a sender-paid parcel gives back when it returns
@@ -326,10 +356,11 @@ export type Order = {
   assignmentEpoch?: number; // negotiated live tracking
   blockReview?: { dueAt: number; tripPayCents: number; decidedAt: number | null; cleared: boolean | null; paidCents: number | null; blockedBy: number }; // DRV-17, admin only
   safetyHold: boolean; safetyReport: { status: 'open' | 'resolved'; kind: SafetyKind; resolution: string | null; filedAt?: number } | null;
+  cancelledBy?: 'customer' | 'support' | 'no_show' | 'expired'; // a cancelled order opened on its own: who ended it
   proofVersion?: number; // assigned Captain's proof version after a safety hold resolves
   createdAt: number; updatedAt: number;
   assignedAt?: number | null; pickedUpAt?: number | null; completedAt?: number | null; // status timeline
-  customerName?: string; driverName?: string; driverPhone?: string; driverVehicle?: Vehicle | null;
+  customerName?: string; driverName?: string; driverPhone?: string; driverVehicle?: Vehicle | null; driverCar?: string;
   driverPlate?: string | null; driverRating?: number | null;
   pairBlocked?: boolean; // the viewer asked not to be matched with the other person again (completed orders, the viewer's own choice only)
   sharedRun?: boolean; // the driver carries other orders right now: no straight-to-you ETA (SPEC-courier-run-eta.md)
@@ -360,7 +391,7 @@ export type Order = {
 export type DriverStats = { rating: number | null; priceRating: number | null; trips: number };
 export type Offer = DriverStats & { driverId: number; name: string; vehicle: Vehicle | null; price: number; createdAt: number; revision: string };
 /** What booking shows next to the recommended price. */
-export type PriceQuote = { price: number; km: number; minutes: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
+export type PriceQuote = { price: number; km: number; minutes: number; pricingMinutes?: number; delayMinutes: number; night: boolean; slow: string[]; closed: string[]; avoids: string[]; estimated: boolean;
   priority?: ParcelPriority; // parcels only: the quote carries the attribute it commits
   eta?: import('./journey-contracts.ts').JourneyEta; standard?: boolean; parts?: PricePart[]; quoteId?: string; quoteExpiresAt?: number }; // a parcel: one standard price, no breakdown; quoteId only when the server locked the quote
 
@@ -418,7 +449,8 @@ export const foldPlace = (text: string) => text.normalize('NFKC').normalize('NFD
 
 /** The same place listed twice: the same folded name within a few hundred metres (also the server's rule for approved
  * suggestions, server/domain/place-index.ts). A namesake in another town, or a different place next door, is a different place. */
-export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) => foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3;
+export const samePlace = (a: Point & { name: string }, b: Point & { name: string }) =>
+  foldPlace(a.name) === foldPlace(b.name) && crowKm(a, b) < 0.3 && servedCity(a) === servedCity(b);
 
 // ponytail: straight-line km x1.3 road factor; swap for a routing API once West Bank road data is validated.
 export function distanceKm(a: Point, b: Point): number {
@@ -505,6 +537,13 @@ export function quote(s: Settings, o: {
   if (o.shared) total *= 1 - s.sharedDiscount;
   if (o.plus) total *= 1 - s.plusDiscount;
   return Math.max(1, roundHalfUp(total));
+}
+
+/** Whether the server would refuse this job for the captain's cash limit (`guardCashCap`): its commission, and for a shop order the
+ *  most cash its door can collect, must fit in what is left. Unknown room never holds a job back. */
+export function overCashCap(leftCents: number | undefined, order: Pick<Order, 'shop'>, fare: number, rate: number): boolean {
+  if (leftCents === undefined) return false;
+  return Math.round(commissionOn(fare, rate) * 100) + (order.shop ? order.shop.goodsCapAgorot + order.shop.serviceFeeAgorot : 0) > leftCents;
 }
 
 // Smart recommended price (SPEC-driver-offers.md + cash pricing 7 Dec 2026): private ride ₪8 + ₪1.10/km (min ₪10),
@@ -600,6 +639,9 @@ export function captainEarningsBreakdown(price: number, commissionRate: number) 
   const fee = commissionOn(price, commissionRate);
   return { price, fee, earn: Math.round((price - fee) * 100) / 100 };
 }
+/** What the captain earned on an order, in shekels: the fare less Wind's commission, or on a fare nobody paid only what Wind's promo covers. */
+export const captainShareOf = (order: Pick<Order, 'price' | 'discount' | 'commission' | 'fareUnpaid'>, commissionRate: number) =>
+  order.fareUnpaid ? order.discount : order.price - (order.commission ?? commissionOn(order.price, commissionRate));
 /** Captain cash-collection breakdown (D-Collect, 7 Dec 2026): agreed fare, Wind promo, payer cash due, Wind commission, captain net. */
 export function collectCashSummary(order: Pick<Order, 'price' | 'discount' | 'commission' | 'service' | 'shop'>, commissionRate: number) {
   const shop = order.service === 'shop' && order.shop ? order.shop : null;
@@ -634,7 +676,7 @@ export function shopDeliveryBreakdown(goodsAgorot: number, deliveryFeeShekels: n
   return { goods, delivery, serviceFee, collect, fee, earn, pct };
 }
 export function sharedRideSummary(
-  order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price'>,
+  order: Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'recommendedPrice'>,
   carrying: readonly Pick<Order, 'id' | 'service' | 'shared' | 'option' | 'price' | 'pickupCity' | 'customerName' | 'pickupArea' | 'pickupNote' | 'pickupKm'>[],
   vehicle: Vehicle | null | undefined,
   commissionRate: number,
@@ -644,12 +686,19 @@ export function sharedRideSummary(
   const totalSeats = vehicle === undefined ? 4 : seatsFor(vehicle);
   const bookedSeats = activeRiders.reduce((n, o) => n + seatsOf(o), 0) + incomingSeats;
   const freeSeatsAfter = Math.max(0, totalSeats - bookedSeats);
-  const perSeatPrice = Math.max(1, Math.round(order.price / Math.max(1, incomingSeats)));
+  // A multi-seat Plus fare is rounded as a total. Explain its average without re-rounding
+  // it to a whole shekel (e.g. ₪19 for two seats is ₪9.50/seat, not ₪10/seat).
+  const pricedSeats = Math.max(1, incomingSeats);
+  const perSeatPrice = order.price / pricedSeats;
   const totalFare = activeRiders.reduce((sum, o) => sum + o.price, 0) + order.price;
   const fee = commissionOn(totalFare, commissionRate);
   const earn = Math.round((totalFare - fee) * 100) / 100;
   const pct = totalFare > 0 ? Math.round((fee / totalFare) * 100) : Math.round(commissionRate * 100);
-  const seatOfferRange = offerRange(perSeatPrice, 1);
+  // The paid/quoted fare and the recommendation can differ after a captain releases:
+  // the server keeps the lower agreed fare but still uses the original recommendation
+  // for its offer band. Legacy orders without one keep the existing fare fallback.
+  const [offerMin, offerMax] = offerRange(order.recommendedPrice ?? order.price, pricedSeats);
+  const seatOfferRange = [offerMin / pricedSeats, offerMax / pricedSeats] as const;
   return { activeRiders, incomingSeats, totalSeats, bookedSeats, freeSeatsAfter, perSeatPrice, totalFare, fee, earn, pct, seatOfferRange };
 }
 /** Whole-shekel offer band (80%–125%, rounded inward). Shared rides round per seat, then multiply by seats. */
@@ -697,7 +746,7 @@ export function offerRangeChips(lo: number, hi: number, recommended: number): nu
 }
 
 export function commissionOn(price: number, rate: number): number {
-  return Math.round(price * rate * 100) / 100;
+  return roundHalfUp(price * rate * 100) / 100;
 }
 
 /** Arabic-Indic and Persian digits typed on an Arabic keyboard, as ASCII. */
@@ -792,7 +841,7 @@ export function isolate(text: string): string {
 export function aloud(text: string): string;
 export function aloud(text: string | undefined): string | undefined;
 export function aloud(text: string | undefined) {
-  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\s+/g, ' ').trim();
+  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** The list comma of the reading language: Arabic "\u060c ", English ", ". */
@@ -834,6 +883,12 @@ export const merchantRejects: MerchantReject[] = ['merchant_closed', 'out_of_sto
 export type ShopCancelReason = 'customer_before_accept' | 'customer_via_support_accepted' | 'accept_expired' | 'below_minimum' | 'no_captain'
   | 'operational' | MerchantReject | 'merchant_request' | 'handover_exception_unresolved';
 /** The reasons an operator may give (DLV-23); accept_expired and below_minimum are set by the server alone. */
+// At acceptance only the shop's recorded request permits this reason.
+// Later support can also take the request directly from the shop.
+export function merchantRequestAllowed(state: MerchantState | null, requestedAt?: number | null) {
+  if (state === 'accepted') return requestedAt != null;
+  return state === 'preparing' || state === 'awaiting_approval' || state === 'ready';
+}
 export const adminShopCancels: ShopCancelReason[] = ['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'];
 export type HandoverException = 'missing_item' | 'wrong_item' | 'damaged' | 'package_count';
 export const handoverExceptions: HandoverException[] = ['missing_item', 'wrong_item', 'damaged', 'package_count'];
@@ -843,20 +898,23 @@ export type ShopFault = 'merchant' | 'wind' | 'none';
 /** A weighed line's quantity is grams; a counted line's is units × 1000. Either way the estimate is price × qty / 1000, half up. */
 export const lineAgorot = (unitAgorot: number, qtyMilli: number) => Math.round(unitAgorot * qtyMilli / 1000);
 /** DLV-04: the agreed limit as a goods cap, in agorot, from the estimate and the customer's chosen fraction over it. */
-export const goodsCapFor = (estimateAgorot: number, fraction: number) => Math.round(estimateAgorot * (1 + fraction));
-export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; priceAgorot: number; byWeight: boolean; available: boolean; photo?: string; variantGroups?: ItemVariantGroup[] };
-export type Merchant = {
+export const goodsCapFor = (estimateAgorot: number, fraction: number) => estimateAgorot + roundHalfUp(estimateAgorot * fraction);
+export type MerchantItem = { id: number; section: string; nameAr: string; nameEn: string; descriptionAr?: string | null; descriptionEn?: string | null; priceAgorot: number; byWeight: boolean; available: boolean; unavailableUntil?: number | null; photo?: string; variantGroups?: ItemVariantGroup[] };
+export type Merchant = PrivatePayout & {
   id: number; name: string; category: ShopCategory; city: CityId; point: Point; phone: string | null;
   kind?: ShopKindKey; cover?: string;
   status: 'pending' | 'active' | 'paused'; pausedNew: boolean; open: boolean;
   minOrderAgorot: number; deliveryFeeAgorot: number; serviceFeeAgorot: number; prepMinutes: number;
   hours: { weekday: number; openMinute: number; closeMinute: number }[];
   dayOff?: true; // closed all of today, whatever the hours say
+  nextOpening?: { date: string; minute: number }; // shop owner only, in Hebron wall time
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
-  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
+  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; updatedAt?: number; // operator and owner only
+  ownerPhone?: string; // operator only
+  rating?: number | null; ratingCount?: number | null; rejectedAt?: number | null; rejectReason?: string | null; autoPublish?: boolean; publishedAt?: number | null;
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
-  qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null };
+  qtyMilli: number; unitAgorot: number; estimateAgorot: number; finalAgorot: number | null; removed: boolean; substituteFor: number | null; photo?: string };
 export type ShopBatchChangeItem = {
   lineId: number; kind: 'removal' | 'weight' | 'substitution';
   nameAr: string; nameEn: string; fromAgorot: number; toAgorot: number;
@@ -874,6 +932,10 @@ export type ShopView = {
   originalDeliveryFeeAgorot?: number;
   /** What the captain collects at the door now: goods so far plus both fees. */
   cashAgorot: number;
+  minimumAgorot?: number; // the owning shop only: goods below this end the order
+  commissionBps?: number; // the owning shop only: Wind's share of the goods, as agreed when the order was placed
+  shareAgorot?: number; // the owning shop only, once delivered: what its book holds for this order, refunds included
+  captainName?: string; // owning shop, during an unblocked assignment at the counter
   lines: ShopLine[]; change: ShopChange | null; cancelReason: ShopCancelReason | null; handoverException: HandoverException | null;
   handoverOverdue?: boolean; // DLV-13, admin view: the exception is past the owner-set minutes
   handoverExceptionAt?: number | null; // admin view: the open exception episode a support decision binds to
@@ -884,6 +946,11 @@ export type ShopView = {
   returnCode: string | null; // the merchant, while the goods come back (DLV-21)
   merchantRating: number | null;
   customerRatingByMerchant: number | null; // the shop's stars for the customer (the merchant and support only)
+  review: 'open' | 'done' | null;
+  refundAgorot: number;
   fault: ShopFault | null;
+  shopNote?: string; landmark?: string | null; customerPhone?: string | null; prepDueAt?: number | null; prepPaused?: boolean; captainEtaMinutes?: number;
+  cancelRequestedAt?: number | null; cancelRequestReason?: string | null;
+  attention?: ('no_captain' | 'late' | 'handover' | 'locked' | 'fault')[]; // admin attention list only
   canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };

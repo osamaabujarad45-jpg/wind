@@ -6,13 +6,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { farJump, fitBounds, glideMs, overviewFrame, pinFrame, routeFramePoints, turn, type OverviewFrame } from './map-math';
+import { bearing, farJump, fitBounds, glideMs, overviewFrame, pinFrame, routeFramePoints, routePadding, turn, type OverviewFrame } from './map-math';
 import RoutePreview, { type PinMapProps, type RouteMapProps } from './route-preview';
 import { mapReadyMs } from './runtime-config';
 import { fill, focusRing, isKeyboardFocus, maxScale, useCopy, webNoOutline } from './ui';
 import { loadGoogleMaps } from './google-maps-loader';
 import { themedStyles, useTheme } from './theme-context';
-import { face, palettes } from './theme';
+import { face, mapColors, palettes } from './theme';
 import { aloud } from './model';
 // Google draws its map in the day style whatever the app theme, so what is drawn on the map keeps the Day colours.
 const onMap = palettes.day;
@@ -33,7 +33,7 @@ function loadGoogle(): Promise<any> {
 
 /** SVG path symbols with the same shapes the other renderers draw: dots, square pin, no-entry, car arrow. */
 const symbol = (path: string, color: string, opts: { rotation?: number } = {}) => ({
-  path, fillColor: color, fillOpacity: 1, strokeColor: onMap.onFill, strokeWeight: 3,
+  path, fillColor: color, fillOpacity: 1, strokeColor: color === onMap.clay ? onMap.ink : onMap.onFill, strokeWeight: 3,
   rotation: opts.rotation ?? 0,
 });
 const DOT = 'M 0 -9 A 9 9 0 1 1 -0.01 -9 Z'; // circle
@@ -42,35 +42,7 @@ const NO_ENTRY = 'M 0 -11 A 11 11 0 1 1 -0.01 -11 Z M -7 -1.5 L 7 -1.5 L 7 1.5 L
 const ARROW = 'M 0 -12 L 8 10 L 0 4 L -8 10 Z';
 
 // The live camera: the car is centred at street level (Uber keeps it in the middle, not zoomed in and out).
-const FOLLOW_ZOOM = 15;
-const DEFAULT_FIT_MARGIN = 44;
-const MIN_FIT_SPAN = 40;
-const TARGET_FIT_SPAN = 80;
-
-/** Preserve measured overlay insets and shrink only discretionary margin on short/narrow surfaces; null when 0x0 or collapsed. */
-function webFitPadding(
-  size: { width: number; height: number },
-  insets?: RouteMapProps['insets'],
-  margin?: number,
-): { top: number; right: number; bottom: number; left: number } | null {
-  if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width <= 0 || size.height <= 0) return null;
-  const topInset = Math.max(0, insets?.top ?? 0);
-  const rightInset = Math.max(0, insets?.right ?? 0);
-  const bottomInset = Math.max(0, insets?.bottom ?? 0);
-  const leftInset = Math.max(0, insets?.left ?? 0);
-  const clearWidth = size.width - leftInset - rightInset;
-  const clearHeight = size.height - topInset - bottomInset;
-  if (clearWidth < MIN_FIT_SPAN || clearHeight < MIN_FIT_SPAN) return null;
-  const requested = Math.max(0, margin ?? DEFAULT_FIT_MARGIN);
-  const sideMargin = Math.min(requested, Math.max(0, Math.floor((clearWidth - TARGET_FIT_SPAN) / 2)));
-  const vertMargin = Math.min(requested, Math.max(0, Math.floor((clearHeight - TARGET_FIT_SPAN) / 2)));
-  return {
-    top: topInset + vertMargin,
-    right: rightInset + sideMargin,
-    bottom: bottomInset + vertMargin,
-    left: leftInset + sideMargin,
-  };
-}
+const FOLLOW_ZOOM = 16;
 
 /** Read live at each animation: the user can change the setting while the map is open. */
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -82,10 +54,10 @@ export default function RouteMap(props: RouteMapProps) {
   const [recenterFocused, setRecenterFocused] = useState(false);
   const host = useRef<View>(null);
   const state = useRef<{ map?: GMap; maps?: any; el?: { clientWidth?: number; clientHeight?: number };
-    size?: { width: number; height: number }; ls: Listener[]; road?: any; approach?: any; closed: any[];
-    driver?: any; halo?: any; shown?: { latitude: number; longitude: number }; at?: number; rotation?: number;
+    size?: { width: number; height: number }; ls: Listener[]; stops: any[]; road?: any; approach?: any; closed: any[];
+    driver?: any; halo?: any; shown?: { latitude: number; longitude: number }; at?: number; rotation?: number; iconAngle?: number; haloAt?: number;
     frame?: number; moved?: boolean; overview?: OverviewFrame | null; following?: string; routeFrame?: string }>(
-    { ls: [], closed: [] });
+    { ls: [], closed: [], stops: [] });
   const [failed, setFailed] = useState(false);
   // A terminal failure goes to the provider boundary, which owns fallback and retry for this attempt.
   const reportFailure = useRef(props.onFail);
@@ -100,7 +72,7 @@ export default function RouteMap(props: RouteMapProps) {
   const stop = props.focus === 'pickup' ? pickup : props.focus === 'dropoff' ? dropoff : undefined;
   const points = routeFramePoints({ pickup, dropoff, driver, focus: props.focus, road: props.road, approach: props.approach });
   const pointsKey = JSON.stringify(points);
-  const roadKey = JSON.stringify([props.road, props.approach, props.stale]);
+  const roadKey = JSON.stringify([props.road, props.approach, props.stale, !!driver]);
   const closedKey = (props.closed ?? []).map(p => `${p.latitude},${p.longitude}`).join('|');
   const driverKey = driver ? `${driver.latitude},${driver.longitude},${driver.heading},${driver.accuracy},${props.focus}` : '';
   const recordSize = (width: number, heightValue: number) => {
@@ -162,21 +134,29 @@ export default function RouteMap(props: RouteMapProps) {
       };
       s.ls.push(map.addListener('dragstart', stopFollow));
       el.addEventListener('wheel', stopFollow, { passive: true });
-      el.addEventListener('touchstart', stopFollow, { passive: true });
-      s.ls.push({ remove: () => { el.removeEventListener('wheel', stopFollow); el.removeEventListener('touchstart', stopFollow); } });
+      el.addEventListener('dblclick', stopFollow);
+      // A pinch, or a double tap (it zooms without a drag). One tap leaves the camera following.
+      let tapped = -Infinity;
+      const touch = (event: TouchEvent) => {
+        if (event.touches.length >= 2 || event.timeStamp - tapped < 300) stopFollow();
+        tapped = event.timeStamp;
+      };
+      el.addEventListener('touchstart', touch, { passive: true });
+      s.ls.push({ remove: () => { el.removeEventListener('wheel', stopFollow); el.removeEventListener('dblclick', stopFollow); el.removeEventListener('touchstart', touch); } });
       // Tiles drawn, not map constructed, is the readiness signal: a revoked key or exhausted quota never
       // draws tiles, and the deadline below turns that into the labelled fallback.
       const tiles = map.addListener('tilesloaded', () => { if (disposed || terminal.current) return; tiles.remove(); setReady(true); });
       s.ls.push(tiles);
       latest.current.frameCamera();
       s.road = new maps.Polyline({ map, path: [], strokeColor: onMap.forest, strokeOpacity: 0.85, strokeWeight: 4 });
-      s.approach = new maps.Polyline({ map, path: [], strokeColor: onMap.blue, strokeOpacity: 0.9, strokeWeight: 5 });
-      s.halo = new maps.Circle({ map, center: toLng(maps, pickup), radius: 0, fillColor: onMap.blue, fillOpacity: 0.12,
-        strokeColor: onMap.blue, strokeOpacity: 0.3, strokeWeight: 1, clickable: false });
-      s.driver = new maps.Marker({ map, position: toLng(maps, pickup), clickable: false, icon: symbol(ARROW, onMap.blue) });
+      s.approach = new maps.Polyline({ map, path: [], strokeColor: onMap.forest, strokeOpacity: 0.9, strokeWeight: 5 });
+      s.halo = new maps.Circle({ map, center: toLng(maps, pickup), radius: 0, fillColor: onMap.forest, fillOpacity: 0.12,
+        strokeColor: onMap.forest, strokeOpacity: 0.3, strokeWeight: 1, clickable: false });
+      s.driver = new maps.Marker({ map, position: toLng(maps, pickup), clickable: false, icon: symbol(ARROW, onMap.clay) });
+      s.iconAngle = 0;
       s.driver.setVisible(false);
-      for (const [p, path, color] of [[pickup, DOT, onMap.olive], [dropoff, SQUARE, onMap.clay]] as const)
-        new maps.Marker({ map, position: toLng(maps, p), clickable: false, icon: symbol(path, color) });
+      for (const [p, path] of [[pickup, DOT], [dropoff, SQUARE]] as const)
+        s.stops.push(new maps.Marker({ map, position: toLng(maps, p), clickable: false, icon: symbol(path, onMap.forest) }));
       latest.current.drawLines(); latest.current.drawClosed(); latest.current.drawDriver();
     }).catch(() => { if (!disposed) { terminal.current = true; setFailed(true); } });
     return () => {
@@ -186,8 +166,10 @@ export default function RouteMap(props: RouteMapProps) {
       s.ls.forEach(l => l.remove());
       s.road?.setMap(null); s.approach?.setMap(null); s.halo?.setMap(null); s.driver?.setMap(null);
       s.closed.forEach(m => m.setMap(null));
+      s.stops.forEach(m => m.setMap(null));
+      if (s.map) s.maps.event.clearInstanceListeners(s.map);
       (s.map?.getDiv?.() as HTMLElement | undefined)?.remove();
-      state.current = { ls: [], closed: [] }; // a retry builds a fresh map: no listener or overlay survives
+      state.current = { ls: [], closed: [], stops: [] }; // a retry builds a fresh map: no listener or overlay survives
     };
   }, [attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -213,7 +195,7 @@ export default function RouteMap(props: RouteMapProps) {
       s.routeFrame = undefined;
       if (!props.follow && stop) {
         s.following = undefined;
-        const padding = webFitPadding(viewport, props.insets, props.padding);
+        const padding = routePadding(viewport, props.insets, props.padding);
         if (!padding) return;
         const frameKey = JSON.stringify([props.focus, stop.latitude, stop.longitude, viewport.width, viewport.height,
           padding.top, padding.right, padding.bottom, padding.left]);
@@ -239,7 +221,7 @@ export default function RouteMap(props: RouteMapProps) {
     }
     s.overview = null;
     s.following = undefined;
-    const padding = webFitPadding(viewport, props.insets, props.padding);
+    const padding = routePadding(viewport, props.insets, props.padding);
     if (!padding) return;
     const key = `${pointsKey}|${viewport.width}x${viewport.height}|${padding.top},${padding.right},${padding.bottom},${padding.left}`;
     if (s.routeFrame !== key) {
@@ -259,9 +241,7 @@ export default function RouteMap(props: RouteMapProps) {
     const s = state.current;
     if (!s.maps) return;
     s.road.setPath((props.road ?? []).map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
-    const shown = s.shown;
-    s.approach.setPath(!driver || props.stale || !props.approach ? [] : [[shown?.longitude ?? null, shown?.latitude ?? null], ...props.approach]
-      .filter((p): p is [number, number] => p[0] != null).map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
+    s.approach.setPath(!driver || props.stale || !props.approach ? [] : props.approach.map(([longitude, latitude]) => ({ lat: latitude, lng: longitude })));
   }
 
   function drawClosed() {
@@ -284,30 +264,34 @@ export default function RouteMap(props: RouteMapProps) {
     const target = { latitude: driver.latitude, longitude: driver.longitude };
     const from = s.shown ?? target;
     const moving = Math.abs(from.latitude - target.latitude) + Math.abs(from.longitude - target.longitude) > 0.0001;
-    const heading = driver.heading ?? (moving ? bearingOf(from, target) : null);
+    const heading = driver.heading ?? (moving ? bearing(from, target) : null);
     const snap = farJump(from, target);
     const origin = snap ? target : from;
     const span = snap ? 0 : glideMs(s.at === undefined ? 0 : performance.now() - s.at);
     s.at = performance.now();
     const still = reducedMotion();
     const turnFrom = s.rotation ?? heading;
+    s.driver.setVisible(true);
+    s.driver.setOpacity(props.stale ? 0.45 : 1);
+    s.halo.setRadius(driver.accuracy ?? 0);
+    s.halo.set('fillOpacity', props.stale ? 0.05 : 0.12);
     const step = (t: number) => {
       const k = still ? 1 : Math.min(1, Math.max(0, span ? (t - s.at!) / span : 1));
       const lat = origin.latitude + (target.latitude - origin.latitude) * k;
       const lng = origin.longitude + (target.longitude - origin.longitude) * k;
       s.shown = { latitude: lat, longitude: lng };
       s.driver.setPosition({ lat, lng });
-      s.driver.setVisible(true);
-      s.driver.setOpacity(props.stale ? 0.45 : 1);
       if (heading != null) {
         s.rotation = turn(turnFrom ?? heading, heading, k === 1 ? 1 : (t - s.at!) / 500);
-        s.driver.setIcon(symbol(ARROW, onMap.blue, { rotation: s.rotation }));
+        if (s.iconAngle == null || Math.abs((s.rotation - s.iconAngle + 540) % 360 - 180) >= 0.5) {
+          s.iconAngle = s.rotation;
+          s.driver.setIcon(symbol(ARROW, onMap.clay, { rotation: s.rotation }));
+        }
       }
-      s.halo.setCenter({ lat, lng });
-      s.halo.setRadius(driver.accuracy ?? 0);
-      s.halo.set('fillOpacity', props.stale ? 0.05 : 0.12);
-      if (props.stale) s.approach.setPath([]); // no road left to follow behind a stale fix
-      else latest.current.drawLines(); // keep the approach starting under the drawn car
+      if (k === 1 || s.haloAt == null || t - s.haloAt >= 100) {
+        s.haloAt = t;
+        s.halo.setCenter({ lat, lng });
+      }
       if (k < 1) s.frame = requestAnimationFrame(step);
       else s.frame = undefined;
     };
@@ -356,25 +340,27 @@ export default function RouteMap(props: RouteMapProps) {
     {ready && !failed && moved && <Pressable onPress={recenter} accessibilityRole="button" accessibilityLabel={c.recenter}
       onFocus={() => setRecenterFocused(isKeyboardFocus())} onBlur={() => setRecenterFocused(false)} onPressIn={() => { if (!isKeyboardFocus()) setRecenterFocused(false); }}
       style={[webNoOutline, styles.recenter, { bottom: 34 + (props.insets?.bottom ?? 0) }, rtl ? { left: 10 + (props.insets?.left ?? 0) } : { right: 10 + (props.insets?.right ?? 0) }, shadow, recenterFocused && focusRing(colors.focus)]}>
-      <Ionicons name="locate" size={20} color={palette.blue} />
+      <Ionicons name="locate" size={20} color={palette.forest} />
     </Pressable>}
     {/* Google renders its own attribution and logo; nothing of theirs is redrawn or hidden here. */}
   </View>;
 }
 
 /** Fixed centre pin over a draggable Google map; reports the centre when the map stops moving. */
-export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 320, insets }: PinMapProps) {
+export function PinMap({ center, onChange, onGesture, onMoving, onLoading, onFail, onReady, fill, user, height = 320, insets }: PinMapProps) {
   const { palette } = useTheme();
   const styles = useStyles();
   const { c } = useCopy();
   const host = useRef<View>(null);
-  const callbacks = useRef({ onChange, onGesture, onFail, onReady });
-  useEffect(() => { callbacks.current = { onChange, onGesture, onFail, onReady }; });
+  const callbacks = useRef({ onChange, onGesture, onMoving, onFail, onReady });
+  useEffect(() => { callbacks.current = { onChange, onGesture, onMoving, onFail, onReady }; });
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const mapRef = useRef<GMap>(null);
   const centerRef = useRef(center);
+  const pendingCenter = useRef<PinMapProps['center'] | null>(null);
+  const sdk = useRef<GMap>(null);
   useEffect(() => { centerRef.current = center; });
   useEffect(() => {
     let disposed = false;
@@ -392,8 +378,12 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
       const el = document.createElement('div');
       el.style.cssText = 'position:absolute;inset:0';
       (hostElement as unknown as HTMLElement).appendChild(el);
-      const gesture = () => { if (!disposed && !broken) callbacks.current.onGesture?.(); };
-      el.addEventListener('pointerdown', gesture);
+      const gesture = () => {
+        if (disposed || broken) return;
+        pendingCenter.current = null;
+        callbacks.current.onGesture?.();
+        callbacks.current.onMoving?.();
+      };
       el.addEventListener('wheel', gesture, { passive: true });
       const map = new maps.Map(el, {
         center: { lat: centerRef.current.latitude, lng: centerRef.current.longitude }, zoom: 16, gestureHandling: 'greedy',
@@ -402,12 +392,16 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
       const listeners = [map.addListener('idle', () => {
         if (disposed || broken) return;
         const p = map.getCenter();
+        const target = pendingCenter.current;
+        if (target && Math.abs(p.lat() - target.latitude) + Math.abs(p.lng() - target.longitude) > 0.000001) return;
+        pendingCenter.current = null;
         callbacks.current.onChange({ latitude: p.lat(), longitude: p.lng() });
-      }), map.addListener('dragstart', () => { if (!disposed && !broken) callbacks.current.onGesture?.(); }),
+      }), map.addListener('dragstart', gesture), map.addListener('zoom_changed', gesture),
       map.addListener('tilesloaded', () => { if (!disposed && !broken) { clearTimeout(timer); setReady(true); } })];
+      sdk.current = maps;
       mapRef.current = map;
       cleanup = () => { listeners.forEach(l => l.remove()); maps.event.clearInstanceListeners(map);
-        el.removeEventListener('pointerdown', gesture); el.removeEventListener('wheel', gesture); el.remove(); mapRef.current = null; };
+        sdk.current = null; el.removeEventListener('wheel', gesture); el.remove(); mapRef.current = null; };
     }).catch(fail);
     return () => { disposed = true; clearTimeout(timer); cleanup?.(); };
   }, [attempt]);
@@ -416,22 +410,36 @@ export function PinMap({ center, onChange, onGesture, onFail, onReady, height = 
     callbacks.current.onReady?.();
   }, [ready]);
   useEffect(() => {
+    const maps = sdk.current, map = mapRef.current;
+    if (!ready || failed || !user || !maps || !map) return;
+    const position = toLng(maps, user);
+    const dot = new maps.Marker({ map, position, clickable: false, icon: symbol(DOT, mapColors.user) });
+    const halo = !!user.accuracy && new maps.Circle({ map, center: position, radius: user.accuracy, clickable: false,
+      fillColor: mapColors.user, fillOpacity: 0.12, strokeColor: mapColors.user, strokeOpacity: 0.25, strokeWeight: 1 });
+    return () => { dot.setMap(null); if (halo) halo.setMap(null); };
+  }, [user, ready, failed]);
+  useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const p = map.getCenter();
-    if (Math.abs(p.lat() - center.latitude) + Math.abs(p.lng() - center.longitude) > 0.000001)
+    if (Math.abs(p.lat() - center.latitude) + Math.abs(p.lng() - center.longitude) > 0.000001) {
+      pendingCenter.current = { latitude: center.latitude, longitude: center.longitude };
       map.setCenter({ lat: center.latitude, lng: center.longitude });
+    } else pendingCenter.current = null;
   }, [center.latitude, center.longitude]);
   // The map's centre is the pin: its frame is centred on what the top bar and the panel leave visible.
-  return <View style={{ height, width: '100%' }}>
+  return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
     <View style={pinFrame(insets)}>
       <View ref={host} style={StyleSheet.absoluteFill} />
       <View pointerEvents="none" style={[styles.pin, failed && { opacity: 0 }]}>
-        <Ionicons name="location-sharp" size={44} color={palette.clay} />
+        <Ionicons name="location-sharp" size={44} color={palette.forest} />
       </View>
     </View>
     {failed && <View style={[StyleSheet.absoluteFill, styles.failure]}>
-      <Pressable onPress={() => { setReady(false); setFailed(false); setAttempt(n => n + 1); }} accessibilityRole="button" accessibilityLabel={c.retry} style={styles.retry}>
+      <Pressable onPress={() => {
+        pendingCenter.current = null; onLoading?.();
+        setReady(false); setFailed(false); setAttempt(n => n + 1);
+      }} accessibilityRole="button" accessibilityLabel={c.retry} style={styles.retry}>
         <Text maxFontSizeMultiplier={maxScale} style={{ fontFamily: face.medium, color: palette.ink }}>{c.retry}</Text>
       </Pressable>
     </View>}
@@ -445,19 +453,10 @@ const toBounds = (maps: any, [[w, s], [e, n]]: [[number, number], [number, numbe
   bounds.extend(new maps.LatLng(n, e));
   return bounds;
 };
-// Local helpers over map-math: these take Point objects like map-math's bearing() and return signed degrees.
-const bearingOf = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
-  const rad = (d: number) => d * Math.PI / 180;
-  const y = Math.sin(rad(b.longitude - a.longitude)) * Math.cos(rad(b.latitude));
-  const x = Math.cos(rad(a.latitude)) * Math.sin(rad(b.latitude)) -
-    Math.sin(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.cos(rad(b.longitude - a.longitude));
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-};
-
 const useStyles = themedStyles(palette => StyleSheet.create({
   placeholder: { justifyContent: 'center' },
   failure: { backgroundColor: palette.mapWash, justifyContent: 'center', alignItems: 'center' },
-  recenter: { position: 'absolute', bottom: 34, width: 44, height: 44, borderRadius: 22, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
+  recenter: { position: 'absolute', bottom: 34, width: 48, height: 48, borderRadius: 24, backgroundColor: palette.card, alignItems: 'center', justifyContent: 'center' },
   pin: { position: 'absolute', left: '50%', top: '50%', marginLeft: -22, marginTop: -42 },
-  retry: { padding: 12, backgroundColor: palette.card, borderRadius: 12 },
+  retry: { minWidth: 48, minHeight: 48, padding: 12, backgroundColor: palette.card, borderRadius: 12 },
 }));

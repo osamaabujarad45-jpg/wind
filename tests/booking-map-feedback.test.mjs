@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { sizes } from '../src/theme.ts';
+import { brotliCompressSync, constants } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const page = read('../public/map.html'), book = read('../src/app/book.tsx'), ar = read('../src/copy-ar.ts'), copy = ar + read('../src/copy-en.ts');
@@ -11,38 +13,127 @@ const segment = (from, to) => {
   assert.ok(start >= 0 && end > start, `${from} must be present`);
   return page.slice(start, end);
 };
+// MP-02. This guards the page's contribution. The scenario separately measures all assets and headers.
+assert.ok(brotliCompressSync(page, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length < 17_837,
+  'the inline page stays smaller than the LF-normalized 20092d6a baseline');
+
 const state = { labels: { pickup: 'Pickup' }, eta: null, insets: { top: 60, bottom: 100, left: 340, right: 0 } };
 const styles = new Map();
 const style = { setProperty: (key, value) => styles.set(key, value) };
 const mapEl = { clientWidth: 844, style, classList: { toggle() {} } };
 const context = { state, padding: 40, mapEl, document: { documentElement: { style } } };
 runInNewContext(`${segment('const hasStopLabel =', 'insetCss();')} globalThis.fit = fitPadding; globalThis.free = freePadding; globalThis.insetCss = insetCss;`, context);
-assert.equal(context.fit().left, 430, 'Arabic landscape framing reserves the left sheet');
-assert.equal(context.fit().right, 90);
+assert.equal(context.fit().left, 388, 'Arabic landscape framing reserves the left sheet');
+assert.equal(context.fit().right, 48);
 assert.equal(context.fit().top, 144, 'the chip can clear the top edge without covering the stop');
+mapEl.clientHeight = 384;
+assert.equal(context.fit().top, 120, 'a short route keeps its top chip, inset and 16px minimum margin');
+assert.equal(context.fit().bottom, 140, 'the bottom marker clears the sheet even at the minimum margin');
+mapEl.clientHeight = 760;
+assert.equal(context.fit().top, 144, 'normal route margins return with space');
 assert.equal(context.free().left, 340, 'pin camera and the visible pin reserve the same side');
 context.insetCss();
 assert.equal(styles.get('--inset-left'), '340px');
 mapEl.clientWidth = 516;
 context.insetCss();
-assert.equal(styles.get('--stop-chip-width'), '128px');
-assert.equal(516 - context.fit().left - context.fit().right, 40);
+assert.equal(styles.get('--stop-chip-width'), '152px');
+assert.equal(516 - context.fit().left - context.fit().right, 80);
 mapEl.clientWidth = 844;
 runInNewContext(`${segment('const followOffset =', 'let drawnLines')} globalThis.follow = followOffset;`, context);
 assert.equal(context.follow()[0], 170, 'follow camera shifts away from a left sheet');
 state.insets = { top: 0, bottom: 0, left: 0, right: 340 };
-assert.equal(context.fit().right, 430);
+assert.equal(context.fit().right, 388);
 assert.equal(context.free().right, 340);
 assert.equal(context.follow()[0], -170);
+{
+  const visibility = { poi_cafe: 'visible', poi_shops: 'none', airport_label: 'visible', 'highway-name': 'visible' };
+  const paints = [];
+  const live = {
+    state: { journey: true, follow: true, focus: 'dropoff', driver: { latitude: 32, longitude: 35 },
+      approach: [[35, 32], [35, 32], [35, 32.002]], insets: { top: 80, bottom: 240 } },
+    mapEl: { clientWidth: 390, clientHeight: 844, classList: { toggle() {} } },
+    map: {
+      getStyle: () => ({ layers: Object.keys(visibility).map(id => ({ id, type: 'symbol' })) }),
+      getLayer: id => id in visibility, getLayoutProperty: id => visibility[id],
+      setLayoutProperty: (id, key, value) => { visibility[id] = value; },
+      setPaintProperty: (...args) => paints.push(args),
+    },
+    rad: deg => deg * Math.PI / 180, free: () => false, moved: false,
+    validPoint: Boolean, validLine: a => a?.length >= 2,
+  };
+  runInNewContext(`${segment('const followOffset =', 'const framePoints =')}
+    globalThis.redraw = () => { updateJourney(wantsJourney()); return followOffset(); };`, live);
+  const north = live.redraw();
+  assert.ok(north[1] > -20 && north[1] < 0, 'northbound car sits below the clear centre');
+  assert.equal(visibility.poi_cafe, 'none');
+  assert.equal(visibility.airport_label, 'none', 'airport place names also leave the focused layer');
+  assert.equal(visibility['highway-name'], 'visible');
+  assert.equal(paints[0][2], 0, 'only the active road remains');
+  live.state.approach = [[35, 32], [35, 32.0003], [35.002, 32.0003]];
+  const bend = live.redraw();
+  assert.ok(bend[0] < 0 && bend[1] < north[1] && bend[1] > -80, 'looks along both segments of a right bend');
+  live.state.approach = [[35, 32], [35.00001, 32]];
+  assert.ok(Math.abs(live.redraw()[0]) < 1, 'lead vanishes at the stop');
+  assert.equal(paints.length, 2, 'moving does not repaint route opacity');
+  live.moved = true; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible');
+  assert.equal(visibility.airport_label, 'visible', 'manual exploration restores airport place names');
+  assert.equal(visibility.poi_shops, 'none', 'restores the actual style');
+  assert.equal(paints.at(-1)[2], 0.35);
+  live.moved = false; live.state.insets.left = 340; live.mapEl.clientWidth = 711;
+  live.state.approach = [[35, 32], [34.999, 32]];
+  assert.ok(live.redraw()[0] > 170, 'recenter considers left-side sheet and westward road');
+  live.state.stale = true; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible');
+  live.state.stale = false; live.state.follow = false; live.redraw();
+  assert.equal(visibility.poi_cafe, 'none', 'rider has a clean overview');
+  live.state.journey = false; live.redraw();
+  assert.equal(visibility.poi_cafe, 'visible', 'next scene has full context');
+}
+// MP-01. During the first 375x669 paint the sheet still occupies its tablet footprint. The camera lands in the same frame
+// as the resize: a refit that waits moves the map in paints a person sees, and each move marks its tiles as not drawn.
+{
+  const fits = [];
+  let resize;
+  const scene = { mode: 'route', driver: null, labels: { pickup: 'A' }, insets: { top: 165, bottom: 512 } };
+  const box = { ...mapEl, clientHeight: 1138, clientWidth: 711 };
+  const ctx = { state: scene, mapEl: box, padding: 40, moved: false, previousOverview: null, framed: '',
+    framePoints: () => [{}], validPoint: Boolean, fitBounds: x => x, failed: false, webglLost: false, reduced: true, redraws: 0,
+    window: { windBaseTile: false }, still: () => ctx.reduced, frameChanged: () => false,
+    ready: true, drawnMode: 'route', labelTop: () => 0, document: { documentElement: { style: { setProperty() {} } } }, free: () => false, applyMode() {}, drawUser() {}, fade() {},
+    map: { on: (_, fn) => { resize = fn; }, fitBounds: (_, options) => fits.push(options), redraw: () => { ctx.redraws++; } } };
+  runInNewContext(segment('const hasStopLabel =', 'insetCss();') + segment('function refit(', 'function draw(paddingChanged')
+    + segment("map.on('resize', () => {", 'map.resize();') + 'globalThis.fit = fitPadding; function draw(paddingChanged) {'
+    + segment('  if (!state.driver && !moved && (paddingChanged', '}\nfunction frameChanged(') + '}'
+    + segment('const safeInset =', 'const state =') + segment('window.wind = update => {', 'function centerPin('), ctx);
+  Object.assign(box, { clientWidth: 375, clientHeight: 669 });
+  resize();
+  assert.equal(ctx.fit().top, 165 + 44);
+  assert.equal(ctx.fit().bottom, 512 + 24, 'no extra margin when the labels already exhaust the height');
+  assert.equal(fits.length, 1, 'the resize itself frames the route');
+  assert.equal(fits[0].duration, 0, 'without a glide');
+  assert.equal(fits[0].padding.top + fits[0].padding.bottom, 669 - 80, 'old insets still leave a strip of map');
+  assert.equal(fits[0].padding.top, Math.floor(589 * 209 / (209 + 536)));
+  const insets = { top: 112, bottom: 301 };
+  ctx.window.wind({ insets });
+  assert.equal(fits[1].padding.top, 112 + 44 + 16, 'the new insets correct the camera and keep the normal short-screen margin');
+  assert.deepEqual([fits[1].duration, ctx.redraws], [0, 1], 'without motion the corrected map is drawn at once');
+  ctx.window.wind({ insets });
+  assert.equal(fits.length, 2, 'the same insets leave the camera alone');
+  ctx.reduced = false; ctx.window.wind({ insets: { ...insets, bottom: 260 } });
+  assert.deepEqual([fits[2].padding.top, fits[2].duration, ctx.redraws], [112 + 44 + (669 - 156 - 284 - 160) / 2, 800, 1], 'with motion it glides; more room gives a wider margin');
+  ctx.moved = true; resize(); ctx.window.wind({ insets });
+  assert.equal(fits.length, 3, 'a gesture owns the camera');
+}
 state.labels = null;
 assert.equal(context.fit().left, 40, 'unlabelled maps only reserve their base padding');
 state.eta = '10 min';
-assert.equal(context.fit().left, 90, 'an ETA without stop names still needs room');
+assert.equal(context.fit().left, 48, 'an ETA without stop names still needs room');
 for (const selector of ['#pin {', '#pin-base {']) {
   const css = segment(selector, '\n');
   assert.ok(css.includes('var(--pin-left) - var(--pin-right)'), 'the pin uses both horizontal sides of the applied padding');
 }
-assert.ok(page.includes("recenter.style.left = 'calc(var(--inset-left) + 10px)'"));
+assert.ok(page.includes("rail.style.left = 'calc(var(--inset-left) + 12px)'"));
 assert.ok(page.includes("map.on('click',"), 'a map tap is a non-drag way to move the pin');
 const movestart = segment("  map.on('movestart',", "  map.on('dragstart',");
 {
@@ -91,19 +182,21 @@ runInNewContext(`let pinDragged = false;\n${click}`, { map: { on: (_, handler) =
   pinning: () => true, send: event => still.push(event), centerPin: () => false });
 assert.deepEqual(still.map(event => event.type), ['gesture', 'center']);
 assert.equal(still[1].latitude, 31.9);
-assert.match(book, /if \(step === 'pin'\) \{ setPinCenter\(result\.point\); setPinPoint\(result\.point\); setPinLabel\(null\); setPinMoving\(false\); \}/,
-  'locating on the pin step updates pinPoint and clears the previous place label immediately');
+assert.match(book, /if \(step === 'pin'\) \{ pinPointRef\.current = result\.point; setPinCenter\(result\.point\); setPinPoint\(result\.point\); setPinLabel\(null\); setPinMoving\(false\); \}/,
+  'locating on the pin step updates pinPointRef and pinPoint and clears the previous place label immediately');
 assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET \} : \{ right: SIDE_SHEET \}\)/);
 assert.match(book, /side && \(rtl \? \{ left: SIDE_SHEET, right: 0 \} : \{ right: SIDE_SHEET \}\)/);
 assert.match(book, /<Button title=\{c.searchLabel\}[^\n]*setField\(pinFor\)[^\n]*setStep\('search'\)/, 'search stays reachable from pin placement, including a failed map');
 assert.match(book, /setSwapNotice\(fill\(c.swapDone/);
 assert.match(book, /<View accessibilityLiveRegion="polite"[^\n]*<Txt[^\n]*swapNotice/, 'swap feedback uses a native live-region host, not an unsupported Txt prop');
-assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && <View style=\{\[styles.quoteWindow/, 'loading, failure and a settled quote share the same region');
-assert.match(book, /quoteWindow: \{ minHeight: (?:4[89]|[5-9]\d|sizes\.control)/, 'the quote region keeps space as its state changes');
-assert.ok(sizes.control >= 48, 'sizes.control (the quote region floor) is still at least 48');
+assert.match(book, /\(showFare \|\| pending \|\| quoteStatus\) && !quoteFailed && <PriceSign loading=\{quoting\} amount=\{money\(pay\)\}/, 'loading and a settled quote share one sign');
+assert.match(book, /\{quoteFailed && !!quoteStatus && <View accessibilityLiveRegion="polite"[^\n]*\n\s*<Note [^\n]*>\{quoteStatus\}<\/Note>/, 'a failed quote says why in its place');
+const sign = read('../src/booking-views.tsx');
+assert.match(sign, /signPrice: \{[^}]*minHeight: 68/, 'the sign keeps its height as its state changes');
+assert.match(sign, /accessibilityLiveRegion="polite" style=\{\[styles\.signPrice/, 'a price that arrives or changes is announced');
 assert.match(book, /const showCash = !!pending \|\| \(\(showFare \|\| quoting \|\| quoteFailed\) && !keyboardInset\)/, 'payment terms stay in the peek when the quote arrives before form completion');
 assert.match(book, /const hasQuote = !pending && ready && available && routeChosen && !scopeIncomplete && !parcelNeedsPin && !routeClosedNow && !quoting && !quoteFailed && !!smart/, 'a loading, failed, unpinned or closed-route quote cannot supply the fare');
-assert.match(book, /\{quoteStatus \? <View accessibilityLiveRegion="polite"><Reason>\{quoteStatus\}<\/Reason><\/View> : <>[\s\S]*?<Txt variant="display" header>\{money\(pay\)\}/, 'the loading or failure reason replaces the price');
+assert.match(sign, /\{loading \? <Skeleton[^\n]*\n\s*: <Txt variant="display" header[^\n]*\{amount\}/, 'no figure is shown while the price loads');
 assert.match(book, /const bookingSummary = [\s\S]*?money\(pay\)[\s\S]*?bookingCashTerms[\s\S]*?noChangeBook[\s\S]*?RouteLine[\s\S]*?holdReason[\s\S]*?header=\{sheetOpen \? null : bookingSummary\}\s*footer=\{<View testID="booking-action"[\s\S]*?title=\{requestTitle\}[\s\S]*?\{sheetOpen && bookingSummary\}/,
   'fare, cash terms, route and blocking reason scroll above a separate, pinned Request action');
 assert.match(ar, /swapDone: '[^']*[\u0600-\u06ff]/);
@@ -113,7 +206,7 @@ for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].ts
 for (const file of ['../src/app/(customer)/index.tsx', '../src/app/order/[id].tsx', '../src/app/driver/index.tsx']) {
   assert.match(read(file), /side && \(rtl \? \{ left: SIDE_SHEET, right: 0 \} : \{ right: SIDE_SHEET \}\)/, `${file} keeps top controls outside the sheet`);
 }
-assert.match(read('../src/app/(customer)/index.tsx'), /rtl \? \{ left: 12 \+ \(side \? SIDE_SHEET : 0\) \}/, 'the Arabic Home locate control clears its left sheet');
+assert.match(read('../src/app/(customer)/index.tsx'), /<MapControls bottom=\{side \? 0 : peek\} sideInset=\{side \? SIDE_SHEET : 0\}>/, 'the Arabic Home locate control clears its left sheet');
 // The page is LTR: without its own direction a long Arabic landmark is cut at its start, and only its end shows.
 assert.ok(page.includes("createElement('span'), { textContent: text, dir: 'auto' }"), 'map pin names take their direction from their text');
 // The page's own policy runs its inline script only when the fingerprint matches: a stale one leaves every map blank.
@@ -125,24 +218,23 @@ assert.ok(page.includes(`'sha256-${createHash('sha256').update(inline).digest('b
 {
   const drawPinFn = segment('function drawPin()', 'drawPin();');
   const pinEl = { dataset: {}, innerHTML: '' };
-  const pinCtx = { state: { pinKind: 'pickup' }, pinEl, night: false, M: { ring: '#12342A' }, C: { clay: '#CB6845' } };
+  const pinCtx = { state: { pinKind: 'pickup' }, pinEl, night: false, M: { ring: '#12342A', markFill: '#FFFFFF' }, C: { clay: '#CB6845' } };
   runInNewContext(`${drawPinFn} globalThis.drawPin = drawPin;`, pinCtx);
   pinCtx.drawPin();
   assert.equal(pinEl.dataset.pinKind, 'pickup');
-  assert.ok(pinEl.innerHTML.includes('#12342A') && !pinEl.innerHTML.includes('#CB6845'), 'pickup pin uses Wind ink ring, not clay teardrop');
+  const pickupShape = pinEl.innerHTML;
+  assert.ok(pickupShape.includes('#12342A') && pickupShape.includes('<circle') && !pickupShape.includes('9 15 9 15'), 'the pickup is a ring on a stem');
   pinCtx.state.pinKind = 'dropoff';
   pinCtx.drawPin();
   assert.equal(pinEl.dataset.pinKind, 'dropoff');
-  assert.ok(pinEl.innerHTML.includes('#CB6845'), 'destination pin uses Wind clay teardrop');
+  assert.ok(pinEl.innerHTML.includes('9 15 9 15') && pinEl.innerHTML !== pickupShape, 'the destination is a filled drop: the two differ by shape, not by colour alone');
 }
 assert.ok(page.includes("map.on('zoomend',") && page.includes("type: 'zoom'"), 'pin map syncs zoom changes back to React');
 const bridge = read('../src/map-bridge.ts');
 assert.ok(bridge.includes("m.type === 'zoom'") && bridge.includes('reportedZoom'), 'map-bridge tracks reported zoom without echo loops');
 assert.match(book, /pinKind=\{pinFor\}/, 'booking map distinguishes pickup vs dropoff pin');
-assert.match(book, /const railTop = pinTopHeight \+ \(shortLandscape \|\| rtl \? 8 : 60\);[\s\S]*?styles\.pinDock, \{ top: railTop \}[\s\S]*?flex: 1, marginBottom: space\[1\][\s\S]*?styles\.locate[\s\S]*?maxHeight: '100%'/, 'map controls scroll clear of MapLibre attribution and the action dock in short landscape');
-assert.match(book, /pointerEvents=\{pinMoving \? 'none' : 'box-none'\}[\s\S]*?style=\{\[styles\.locate/, 'floating map control container never intercepts map drags and hides while moving');
-assert.match(book, /<IconButton compact icon="remove" label=\{c\.pinZoomOut\}/, 'map controls use compact visual discs inside 48dp hit targets');
-assert.doesNotMatch(book, /styles\.pinPanel\b|styles\.pinFooter\b|PIN_SIDE_SHEET/, 'no opaque bottom or side slide covers the map while choosing a pin');
+assert.match(book, /const pinRail = Math\.max\(sizes\.control, viewportHeight - pinTopHeight - pin\.height - space\[6\]\)/, 'the control strip gets the room between the top strip and the panel');
+assert.match(book, /pointerEvents=\{pinMoving \? 'none' : 'box-none'\}[\s\S]*?maxHeight: pinRail[\s\S]*?<ControlStrip>[\s\S]*?label=\{c\.pinZoomOut\}/, 'the strip scrolls in that room, and never intercepts a map drag');
 assert.match(book, /pinZoomState\.stop === pinFor \? pinZoomState\.zoom : 15/, 'switching or re-editing a stop resets pin zoom to street overview');
 assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsRaisedSheet\.current\)/, 'closing Booking options restores collapsed sheet state');
 
@@ -189,38 +281,127 @@ assert.match(book, /const toggleBookingOptions = \(\) => \{[\s\S]*?if \(optionsR
   onFail();
   assert.deepEqual(state.pinCenter, A, 'non-pin failure does not overwrite pinCenter');
   const pinSheet = read('../src/pin-sheet.tsx');
-  assert.match(pinSheet, /onFail=\{\(\) => \{ setReady\(false\); setFailed\(true\); setCreditsOpen\(false\); \}\}/,
-    'pin-sheet map failure also clears stale open credits before the map controls unmount');
+  assert.match(pinSheet, /onLoading=\{\(\) => \{ cameraTarget\.current = null; setPositioning\(false\); setReady\(false\); setFailed\(false\); setCreditsOpen\(false\); \}\}/,
+    'pin-sheet map reload clears stale drag, camera target, and open credits');
+  assert.match(pinSheet, /onFail=\{\(\) => \{ cameraTarget\.current = null; setPositioning\(false\); setReady\(false\); setFailed\(true\); setCreditsOpen\(false\); \}\}/,
+    'pin-sheet map failure clears stale drag, camera target, and open credits before the map controls unmount');
 }
 
-// MAP-3 (Uber-style full-screen map pin): no bottom sheet/slide covers the map. Only a single floating Confirm pill sits
-// at the bottom (and recedes while dragging) with one fixed unmeasured bottom clearance, while the resolved address and
-// Search live in a compact floating top pill with fixed-height skeleton slots so nothing shifts under the finger.
+// A new language or Retry creates a new page (SceneMapView's run). A previously ready
+// booking must not confirm the old pin until that specific replacement page is ready.
+{
+  const start = book.indexOf('<SceneMap fill shared');
+  const scene = book.slice(start, book.indexOf('/>', start));
+  const point = { latitude: 31.9, longitude: 35.2 };
+  const state = { ready: false, failed: false, moving: false, credits: false, camera: null, applied: [] };
+  const ctx = {
+    step: 'pin', pinPointRef: { current: point }, setPinCenter: value => { state.camera = value; },
+    setMapReady: value => { state.ready = value; }, setMapFailed: value => { state.failed = value; },
+    setPinMoving: value => { state.moving = value; }, setCreditsOpen: value => { state.credits = value; },
+    get mapReady() { return state.ready; }, get pinMoving() { return state.moving; },
+    locating: false, pinPoint: point, pinServed: 'nablus', pinNote: 'Synthetic stop', pinFor: 'pickup',
+    haptic: { success() {} }, setPinNote() {}, applyPlace: (_field, value) => { state.applied.push(value.point); },
+  };
+  const event = name => {
+    const cb = new RegExp(name + '=\\{(\\(\\) => \\{[^\\n]*?\\})\\}').exec(scene)?.[1];
+    if (cb) runInNewContext('(' + cb + ')', ctx)();
+  };
+  const confirmStart = book.indexOf('function confirmPinSpot()');
+  const confirm = runInNewContext('(' + book.slice(confirmStart, book.indexOf('\n  }', confirmStart) + 4) + ')', ctx);
+  event('onReady'); confirm();
+  assert.deepEqual(state.applied, [point], 'a ready page allows the settled pin');
+  state.applied.length = 0; state.credits = true;
+  event('onLoading'); confirm();
+  assert.equal(state.applied.length, 0, 'changing language cannot confirm the old ready pin while the next map boots');
+  assert.equal(state.credits, false, 'a new page cannot leave the old attribution panel open');
+  assert.deepEqual(state.camera, point, 'the replacement page receives the last settled pin as its camera target');
+  event('onFail'); confirm();
+  assert.equal(state.failed, true); assert.equal(state.applied.length, 0, 'failed map never confirms');
+  event('onLoading'); confirm();
+  assert.equal(state.failed, false, 'retry leaves the failure state for loading');
+  assert.equal(state.applied.length, 0, 'the retry request itself never enables Confirm');
+  event('onReady'); confirm();
+  assert.deepEqual(state.applied, [point], 'only new ready allows the settled pin again');
+}
+
+// Keyboard panning emits moving without gesture. A late location result must never beat a manual pin,
+// and even a successful location lookup must leave an existing pickup draft untouched until Confirm.
+{
+  const locateSrc = book.slice(book.indexOf('  async function locate()'), book.indexOf('  // Opening the screen reuses consent'));
+  const moveSrc = book.match(/onMoving=\{(\(\) => \{[\s\S]*?\})\} onGesture=/)[1];
+  const gestureSrc = book.match(/onGesture=\{(\(\) => \{[^\n]*\})\}/)[1];
+  const centerSrc = book.match(/onCenter=\{(point => \{[^}]+\})\}/)[1];
+  const leaveSrc = book.slice(book.indexOf('    const leave ='), book.indexOf('    if (!focused) return;', book.indexOf('    const leave =')));
+  const openSrc = ts.transpileModule(book.slice(book.indexOf('  const openPin = ('), book.indexOf('  const pinServed =')),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const old = { latitude: 31.9, longitude: 35.2 };
+  const manual = { latitude: 31.91, longitude: 35.21 };
+  const gps = { latitude: 31.94, longitude: 35.23 };
+  for (const pinFor of ['pickup', 'dropoff']) for (const action of ['moving', 'gesture', 'cancel', 'denied', 'preview']) {
+    let resolve, reject, signal, locating = false, point = old, adopted = 0, error = '', step = 'pin';
+    const ctx = {
+      AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: old },
+      cancelIncomingShare() {}, get step() { return step; }, setStep: v => { step = v; }, routeChosen: true, pinFor, localityPin: false, accountId: 1,
+      describeSeq: { current: 0 }, pickupChosen: true, dropoffChosen: true, pickupPoint: old, dropoffPoint: old, here: null,
+      setLocalityPreview() {}, setPinFor() {}, setPinNote() {},
+      pickupLocation: next => { signal = next; return new Promise((ok, fail) => { resolve = ok; reject = fail; }); },
+      setLocating: v => { locating = v; }, setLocationError: v => { error = v; }, setHere() {}, rememberHere() {},
+      setPinCenter() {}, setPinPoint: v => { point = { ...v }; }, setPinLabel() {}, setPinMoving() {}, setPinMoved() {},
+      setPickupNote() {}, adoptFix() { adopted++; }, pickupErrorKey: () => 'denied', c: { denied: 'Location denied' },
+    };
+    runInNewContext(locateSrc + leaveSrc + openSrc + ';globalThis.locate=locate;globalThis.leave=leave;globalThis.openPin=openPin;globalThis.moving=' + moveSrc
+      + ';globalThis.gesture=' + gestureSrc + ';globalThis.center=' + centerSrc, ctx);
+    const pending = ctx.locate(); assert.equal(locating, true);
+    if (action === 'moving' || action === 'gesture') {
+      ctx[action](); ctx.center(manual);
+      assert.equal(signal.aborted, true, pinFor + ' ' + action + ': direct manual input cancels GPS');
+    } else if (action === 'cancel') {
+      assert.equal(ctx.leave(), true); assert.equal(signal.aborted, true); ctx.openPin(pinFor);
+    }
+    if (action === 'denied') reject(new Error('denied')); else resolve({ point: gps, accuracy: 8, capturedAt: 10 });
+    await pending; assert.equal(locating, false);
+    if (action === 'moving' || action === 'gesture') assert.deepEqual(point, manual, 'late fix cannot replace manual centre');
+    else if (action === 'preview') {
+      assert.deepEqual(point, gps);
+      assert.deepEqual({ ...ctx.pinPointRef.current }, gps, 'pin GPS syncs pinPointRef immediately before passive effects');
+      assert.equal(ctx.leave(), true); ctx.openPin(pinFor);
+      assert.deepEqual(point, old, 'reopen restores the original unconfirmed stop');
+      assert.deepEqual({ ...ctx.pinPointRef.current }, old, 'openPin syncs pinPointRef immediately before passive effects');
+    }
+    else assert.deepEqual(point, old, 'cancel or deny preserves the previous preview');
+    if (action === 'denied') assert.equal(error, 'Location denied');
+    assert.equal(adopted, 0, 'pin GPS is a preview; it cannot update the pickup draft without confirmation');
+  }
+}
+
+// MAP-3 (full-screen map pin): the map fills the screen under three pieces that never move. A strip on top closes, names the
+// step and opens Search; one strip holds the map's controls; one panel of a height that is never measured (src/pin-layout.ts)
+// holds the address, its postcode and Confirm, with skeletons in the same slots, so nothing shifts under the finger.
 {
   assert.doesNotMatch(book, /setPinPanel|onLayout=\{e => setPinPanel|setPinFloat|onLayout=\{e => setPinFloat/, 'the bottom clearance is never measured');
-  assert.match(book, /const pinFloat = Math\.round\(PIN_FLOAT \+ PIN_FLOAT_GROWTH \* \(pinScale - 1\)\) \+ safe\.bottom;/, 'one fixed bottom clearance from text scale and safe area');
-  assert.match(book, /const pinClear = pinFloat \+ \(service === 'parcel' && !shortLandscape \? PIN_ASK : 0\);/, 'a parcel adds one fixed row for its Ask Wind pill, never a measured one');
-  assert.match(book, /\? \{ top: pinTopHeight, bottom: pinClear, left: safe\.left, right: safe\.right \}/, 'the pin step map inset uses the fixed floating clearance plus horizontal safe areas');
+  assert.match(book, /const pin = pinPanel\(\{ scale: pinScale, width: viewportWidth, height: viewportHeight, bottom: safe\.bottom,/, 'one fixed bottom clearance from text scale, window and safe area');
+  assert.match(book, /\? \{ top: pinTopHeight, bottom: pin\.height, left: safe\.left, right: safe\.right \}/, 'the pin step map inset uses the fixed panel plus horizontal safe areas');
   const pinSection = book.slice(book.indexOf("{step === 'pin' && <>"), book.indexOf("{step === 'trip' && <MapSheet"));
-  const topPill = pinSection.slice(pinSection.indexOf('styles.pinTopCard'), pinSection.indexOf('</SafeAreaView>', pinSection.indexOf('styles.pinTopCard')));
-  const locateStack = pinSection.slice(pinSection.indexOf('styles.locate'), pinSection.indexOf('{!!locationError'));
-  assert.match(pinSection, /styles\.pinTopCard/, 'resolved address and search float in a compact top pill');
-  assert.match(topPill, /height: Math\.round\(PIN_ADDRESS \* pinScale\)/, 'top address scroll slot keeps one fixed height across all states');
-  assert.doesNotMatch(topPill, /pinPhone|pinWebsite/, 'phone and website buttons stay out of the top pill so the address keeps full width at 320dp');
-  assert.match(locateStack, /pinPhone[\s\S]*?pinWebsite/, 'phone and website buttons sit in the floating end-corner control stack');
-  assert.equal((pinSection.match(/c\.pinUnavailable/g) ?? []).length, 1, 'map-failed message is shown once, not duplicated in top and bottom');
-  assert.match(topPill, /\{!mapFailed && <IconButton compact icon="search"/, 'top Search icon hides on map failure so Search appears once');
-  assert.match(pinSection, /styles\.pinDock,[\s\S]*?pinMoving && styles\.pinHidden[\s\S]*?styles\.locate[\s\S]*?styles\.pinAction, \{ minHeight: pinFloat \}/, 'bottom Confirm pill floats directly over the map and recedes while dragging');
-  assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools|borderTopLeftRadius/, 'no opaque bottom sheet, field, keyboard lift or growing tools box on the pin step');
-  assert.match(pinSection, /numberOfLines=\{1\}>\{isolate\(pinNote/, 'the address is one line');
+  const top = pinSection.slice(0, pinSection.indexOf('</SafeAreaView>'));
+  const panel = pinSection.slice(pinSection.indexOf('styles.pinPanel,'));
+  assert.ok(top && panel);
+  assert.match(panel, /height: pin\.height/, 'the panel has one height in every state');
+  assert.match(panel, /height: Math\.round\(pin\.address \+ \(mapFailed \? pin\.slot : 0\)\)/, 'the address scrolls in one fixed slot across all states, reclaiming pin.slot on mapFailed');
+  assert.match(panel, /styles\.pinSlot, \{ flexDirection: row, height: pin\.slot \}/, 'the postcode and coach row keeps its 48dp height when empty');
+  assert.match(pinSection, /<ControlStrip>[\s\S]*?pinPhone[\s\S]*?pinWebsite[\s\S]*?<\/ControlStrip>/, 'phone and website live in the vertical ControlStrip so 320dp postcode row stays uncrowded');
+  assert.equal((pinSection.match(/<Txt[^>]*>\{c\.pinUnavailable\}/g) ?? []).length, 1, 'map-failed message is shown once');
+  assert.match(top, /\{!mapFailed && <IconButton icon="search"/, 'the top Search hides on map failure, where Search is the panel’s own button');
+  assert.match(panel, /mapFailed \? <Button title=\{c\.searchLabel\}/);
+  assert.doesNotMatch(pinSection, /keyboardInset|<Field|pinTools/, 'no field, keyboard lift or growing tools box on the pin step');
+  assert.match(pinSection, /clamp=\{1\}>\{isolate\(pinNote/, 'the address is one line');
   assert.match(pinSection, /<Skeleton width="62%"[\s\S]*?<Skeleton width="38%"/, 'moving and locating hold both address lines with kit Skeleton shimmer');
   assert.match(pinSection, /accessibilityLabel=\{[\s\S]*?pinCoordinatesSpoken/, 'UX-03: the pin coordinates are still read aloud');
   assert.match(book, /const \[creditsOpen, setCreditsOpen\] = useState\(false\);/, 'booking tracks whether MapLibre credits are expanded');
   assert.match(book, /<SceneMap[\s\S]*?onCredits=\{setCreditsOpen\}/, 'booking forwards the credits state from the map in Arabic and English');
   assert.match(book, /!creditsOpen && <PinLocationNotice message=\{locationError\} top=\{pinTopHeight\}/, 'a location error floats under the top chip, outside the measured top inset, and yields to expanded credits');
-  assert.match(book, /!creditsOpen && !locationError && !side && !shortPin && pinScale <= 1\.3 && <PinDragCoach/, 'the first-pin coach yields to credits/notices and moves into the action dock outside short landscape or large text');
-  assert.match(book, /const inlineActions = shortLandscape && viewportWidth - safe\.left - safe\.right >= 480;/, 'short landscape puts Confirm and Ask Wind side by side so large text cannot cover the pin');
-  assert.match(book, /styles\.pinActionInner, inlineActions && \{ maxWidth: 640 \}/, 'the inline action row widens only in short landscape');
+  assert.match(book, /!creditsOpen && !locationError && !shortLandscape && pinScale <= 1\.3 && <PinDragCoach/, 'the first-pin coach yields to credits/notices and moves into the action dock outside short landscape or large text');
+  assert.match(read('../src/pin-layout.ts'), /const inline = height < 520 && width > height && safeWidth >= 480;/, 'short landscape puts the address and Confirm side by side when 480dp safe width is available');
+  assert.match(panel, /pin\.inline && \{ flexDirection: row/);
   assert.doesNotMatch(copy, /pinTypedLabel|pinTypedMove/, 'typed coordinates live in Search (GEO-03), not on the pin');
 }
 // MAP-2: a finger on the map owns the camera. Padding that arrives mid-gesture waits for moveend, then eases.

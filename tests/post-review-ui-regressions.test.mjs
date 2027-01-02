@@ -7,10 +7,11 @@ import { copy, fill } from '../src/copy.ts';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const track = read('../src/app/track/[token].tsx');
 const merchant = read('../src/app/merchant/order/[id].tsx');
-const merchantHome = read('../src/app/merchant/index.tsx');
+const merchantHome = read('../src/merchant-application.tsx');
 const driver = read('../src/app/driver/index.tsx');
 const driverMap = read('../src/driver-map.tsx');
 const driverWork = read('../src/driver-work.tsx');
+const driverWorkContext = read('../src/driver-work-context.ts');
 const presence = read('../src/driver-presence-card.tsx');
 const receipt = read('../src/app/receipt/[id].tsx');
 const map = read('../src/map-page.tsx');
@@ -52,8 +53,8 @@ for (const gone of ['merchantPinOutsideTown', 'supportImprovements', 'supportImp
 
 // 1. Guest tracking: pull to refresh, a polite status, a support way out, and feedback when a link will not open.
 assert.match(track, /<Screen onRefresh=\{reload\}/, 'guest tracking exposes pull-to-refresh');
-const summary = between(track, '<View style={styles.summary}>', '<View style={styles.map}>');
-assert.match(summary, /accessibilityLiveRegion="polite"><Txt variant=\{showEta \? 'label' : 'h2'\}>\{statusText\(c, data\)\}/, 'the status is announced');
+const summary = between(track, '<SignPanel style={styles.summary}>', '<View style={styles.map}>');
+assert.match(summary, /accessibilityLiveRegion="polite"><Txt variant=\{showEta \? 'label' : 'h1'\}[^>]*>\{statusText\(c, data\)\}/, 'the status is announced');
 assert.doesNotMatch(between(summary, 'accessibilityLiveRegion', '</View>'), /EtaLine/, 'the ETA line is outside the live region (it changes every estimate)');
 assert.match(track, /SUPPORT_URL \? <Button title=\{c\.support\}[^>]*variant="ghost"[^>]*onPress=\{\(\) => open\(SUPPORT_URL!\)\}/, 'support is a second choice that opens the support line');
 assert.match(track, /Linking\.openURL\(url\)\.catch\(\(\) => setLinkFailed\(true\)\)/, 'a link that will not open is not swallowed');
@@ -62,13 +63,16 @@ assert.doesNotMatch(track, /\.catch\(\(\) => undefined\)/, 'no swallowed openURL
 
 // 1. Merchant Accept sits with the countdown and the preparation minutes, before the items and packing.
 const group = between(merchant, '{(requested || requestFailure) && <View', '{s.handoverException');
-const order_ = ['<Txt variant="display">{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />', 'title={c.merchantAccept}',
+const order_ = ['>{ltr(clock.text)}</Txt>', '<Stepper value={prep}', '<ShopLines order={order} totalsOnly />',
   "{requestFailure?.action === 'accept' && <ErrorText>"].map(marker => group.indexOf(marker));
 assert.ok(order_.every((at, i) => at >= 0 && (i === 0 || at > order_[i - 1])),
-  'in one group, before the items: countdown, preparation minutes, the totals Accept confirms, Accept, then its refusal');
+  'in one group, countdown, preparation minutes, totals, then the accept refusal');
+const footer = between(merchant, 'const footer =', 'return <Screen');
+assert.match(footer, /title={c\.merchantAccept}/, 'Accept stays in the sticky footer');
+assert.doesNotMatch(group, /title={c\.merchantAccept}/, 'Accept is not duplicated in the request group');
 assert.doesNotMatch(between(merchant, '{requestOpen && <>', '</>}'), /requestFailure\?\.action === 'accept'/, 'the accept refusal is not hidden inside the open request');
-assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <View style=\{\{ marginBottom: 16 \}\}><ShopLines order=\{order\} totalsOnly \/><\/View>\}/,
-  'the totals show once: in the request group while it is shown, after the items otherwise');
+assert.match(merchant, /\{!\(requested \|\| requestFailure\) && <Plate><PlateRow[^>]*><CaptainDisclosure[^>]*expanded=\{goodsOpen\}[^>]*\/><View style=\{goodsOpen \? undefined : \{ display: 'none' \}\}><ShopLines order=\{order\} totalsOnly \/><\/View><\/PlateRow><\/Plate>\}/,
+  'the totals show once: collapsed inside the request group while it is shown, collapsed after the items otherwise');
 
 // 1. Background location: Settings recovery next to the warning and in the optional card.
 assert.match(presence, /onOpenSettings\?: \(deviceOff: boolean\) => void/, 'background permission denial has a settings recovery action');
@@ -91,7 +95,7 @@ assert.match(scene, /accessibleTitle: mode === 'pin' \? c\.setOnMap : spokenLabe
 // 1. map.html: the role follows the mode the update leads to. Run the page's own lines against a fake map element.
 {
   const start = mapPage.indexOf('window.wind = update => {');
-  const body = mapPage.slice(mapPage.indexOf('\n', start) + 1, mapPage.indexOf('  const refit_', start)).replace('if (failed) return;', '');
+  const body = mapPage.slice(mapPage.indexOf('\n', start) + 1, mapPage.indexOf('  const refit_', start)).replace("if (failed || !update || typeof update !== 'object' || Array.isArray(update)) return;", '');
   assert.match(body, /\(update\.mode \?\? state\.mode\) === 'pin'/, 'the next mode is decided before the state is assigned');
   const step = new Function('state', 'mapEl', 'update', `${body}\nObject.assign(state, update);`);
   const element = () => { const attrs = new Map(); return { attrs, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: k => attrs.delete(k) }; };
@@ -120,7 +124,7 @@ assert.match(between(track, '{error && <View style={styles.note}>', '</View>}'),
 
 // 3. D1: the device-off cause is told apart (behaviour in background-permission.test.mjs) and has its own words.
 assert.match(driverWork, /services:Location\.hasServicesEnabledAsync/, 'device location is read with expo-location hasServicesEnabledAsync');
-assert.match(driverWork, /requestBackgroundTracking:\(\)=>Promise<BackgroundResult>/);
+assert.match(driverWorkContext, /requestBackgroundTracking:\s*\(\)\s*=>\s*Promise<BackgroundResult>/);
 assert.match(presence, /result === 'device_off' \? c\.presence_bg_device_off : c\.presence_bg_not_on/);
 assert.notEqual(copy.en.presence_bg_device_off, copy.en.presence_bg_not_on);
 
@@ -135,9 +139,15 @@ assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the del
 assert.match(order, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/);
 
 // 6. Line edit failures show inside the open line editor, next to the action that failed.
-const editor = between(merchant, '{editing === l.id && <View', '{s.state === \'preparing\' && <View style={{ marginBottom: 20 }}>');
-for (const action of ['w', 's', 'r']) assert.match(editor, new RegExp(`<ErrorText>\\{lineFailure\\(\`${action}\\$\\{l\\.id\\}\`\\)\\}</ErrorText>`), `${action} failure in the editor`);
-assert.match(merchant, /requestFailure \|\| \/\^\[wsr\]\\d\+\$\/\.test\(failure\?\.action \?\? ''\) \? undefined : failure\?\.message/, 'line failures stay out of the Ready area');
+const editor = between(merchant, 'function OrderLineEditor(', 'type PackingSectionModel =');
+assert.match(between(editor, 'function OrderLineEditor(', 'function formatActualWeightText('), /<LineWeightEditor\b[\s\S]*?<LineSubstituteEditor\b[\s\S]*?<ErrorText>\{lineFailure\(`r\$\{l\.id\}`\)\}<\/ErrorText>/, 'r failure in OrderLineEditor');
+assert.match(between(editor, 'function LineWeightEditor(', 'function substituteOptions('), /<ErrorText>\{lineFailure\(`w\$\{l\.id\}`\)\}<\/ErrorText>/, 'w failure in LineWeightEditor');
+assert.match(between(merchant, 'function LineSubstituteEditor(', 'type PackingSectionModel ='), /<ErrorText>\{lineFailure\(`s\$\{l\.id\}`\)\}<\/ErrorText>/, 's failure in LineSubstituteEditor');
+assert.match(merchant, /const REQUEST_ACTIONS = \['accept', 'extend', 'reject'\];/);
+assert.match(merchant, /const LINE_ACTION_RE = \/\^\[wsr\]\\d\+\$\/;/);
+assert.match(merchant, /const isRequestFailure = \(failure: ReportedFailure\) =>\s*failure !== null && REQUEST_ACTIONS\.includes\(failure\.action\);/);
+assert.match(merchant, /const isLineFailure = \(failure: ReportedFailure\) =>\s*failure !== null && LINE_ACTION_RE\.test\(failure\.action\);/);
+assert.match(merchant, /const requestFailure = isRequestFailure\(failure\) \? failure : null;\s*const lineFailure = \(action: string\) => failure\?\.action === action \? failure\.message : undefined;\s*const hiddenActionError = Boolean\(requestFailure\) \|\| isLineFailure\(failure\);\s*const actionError = hiddenActionError \? undefined : failure\?\.message;/, 'line failures stay out of the Ready area');
 assert.ok(['w12', 's3', 'r40'].every(a => /^[wsr]\d+$/.test(a)) && !['ready', 'prep', 'reject'].some(a => /^[wsr]\d+$/.test(a)), 'only line actions match');
 
 // 7. Rating the customer: one request per tap, with a busy state.
@@ -170,10 +180,12 @@ assert.equal(fill(copy.ar.routeFromTo, { from: 'رام الله', to: 'نابل�
 assert.equal(fill(copy.en.routeFromTo, { from: 'Ramallah', to: 'Nablus' }), 'Ramallah to Nablus');
 
 // 12. The language switch is labelled in context and tagged with the language it is written in.
-for (const [name, source] of [['welcome', welcome], ['auth', auth]])
+for (const [name, source] of [['welcome', welcome], ['auth', read('../src/auth-sign.tsx')]])
   assert.match(source, /<Press accessibilityLabel=\{c\.languageSwitch\} accessibilityLanguage=\{language === 'ar' \? 'en' : 'ar'\}/, `${name} language switch`);
 assert.ok(!arabic.test(copy.ar.languageSwitch) && copy.ar.languageSwitch.includes(copy.ar.language), 'Arabic screen: the switch speaks English ("Language: English")');
 assert.ok(arabic.test(copy.en.languageSwitch) && copy.en.languageSwitch.includes(copy.en.language), 'English screen: the switch speaks Arabic');
+// Account shows the language in use, like the values beside it (copy.X.language names the other one); no chevron, the tap switches in place.
+assert.match(read('../src/parts.tsx'), /label=\{c\.languageTitle\} value=\{copy\[language === 'ar' \? 'en' : 'ar'\]\.language\} action /, 'Account language row shows the current language');
 assert.match(ui, /accessibilityHint=\{aloud\(accessibilityHint\)\} accessibilityLanguage=\{accessibilityLanguage\} \{\.\.\.lang\}/, 'Press forwards the hint and language');
 assert.match(ui, /Platform\.OS === 'web' && accessibilityLanguage \? \{ lang: accessibilityLanguage \}/, 'the web gets a lang attribute');
 
@@ -212,14 +224,15 @@ assert.match(order, /accessibilityState=\{\{ selected: on, disabled \}\}[^\n]*on
 assert.match(auth, /accessibilityLiveRegion="polite"><Txt variant="caption" center[^\n]*\{notice\}/);
 assert.match(auth, /if \(busy\) return;\s*setNotice\(''\);/);
 const book = read('../src/app/book.tsx');
-assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/g) ?? []).length, 2, 'a recipient name without a phone blocks both the field error and the sheet');
-assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
-assert.match(order, /disabled=\{!!order\.rating \|\| busy\}/, 'stars wait while another action runs');
+// tests/booking-submit.test.mjs checks the field rule itself, including that a replayed booking is never blocked by it.
+assert.match(book, /bookingProblems\(\{ pending: !!pending, service,[^}]*\brecipientPhone, recipientName\b[^}]*\}\)/, 'the field errors use the shared recipient rule');
+assert.match(book, /!pending && service !== 'ride' && \(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/, 'a recipient name without a phone also blocks the sheet');
+assert.match(order, /disabled=\{!!value \|\| busy\} onPress=\{\(\) => onRate\(n\)\}/, 'stars wait while another action runs');
 assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"[^>]*><Banner icon="refresh-outline" text=\{c\.updatesPaused\} tone="attention" action=\{c\.retry\} onAction=\{\(\) => \{ void reload\(\); \}\} \/><\/View>/, 'the paused-updates banner is announced');
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.
 assert.match(ui, /onFocus=\{\(\) => setRing\(Platform\.OS === 'web' && keyboardFocus\)\}/, 'Press draws a ring after Tab on the web');
 assert.match(ui, /ring && focusRing\(colors\.focus\)/, 'the ring uses the system focus colour, not a service hue');
-assert.match(ui, /\{!!error && <ErrorText>\{err\(error\)\}<\/ErrorText>\}<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
+assert.match(ui, /\{!!error && <Row[\s\S]{0,420}\{err\(error\)\}<\/Txt><\/View>\s*<\/Row>\}\s*<Button title=\{c\.retry\}/, 'Loading shows the reason above Retry');
 assert.match(adminSupport, /<Loading failed=\{!!list\.error\} onRetry=\{list\.reload\} error=\{list\.error\} \/>/, 'the support list pairs its error with Retry');
 // 18. Pulling to refresh the captain's earnings reloads the cash settlement too; reaching the cash limit is announced.
 const earnings = read('../src/app/driver/earnings.tsx');
@@ -231,7 +244,9 @@ assert.match(kit, /accessibilityRole=\{role\} accessibilityLiveRegion="polite"/,
 assert.match(ui, /export const size = \{ control: sizes\.control, large: sizes\.controlLg, small: sizes\.controlSm, row: sizes\.row, radius: radius\.lg, gutter: space\[4\] \};/, 'ui.tsx size reads theme.ts');
 // 20. A failed location send is not "starting" (K18): the diagnostics carry the receipt's failure and the captain's status says so.
 assert.match(driver, /locating && work\.diagnostics\.lastSendFailed \? c\.offline : locating \? c\.locationStarting : c\.locationOff/, 'a failed send reads as offline');
-assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true \};\n\s*setState\(denied \|\| denials !== at \? current : 'starting', session\);/, 'web marks a failed send');
+assert.match(read('../src/driver-work.tsx'), /diagnosticReceipt = \{ \.\.\.\(diagnosticReceipt \?\? \{ id: '', lastSentAt: 0, fixAt: 0 \}\), failed: true, problem: undefined \};\n\s*setState\(denied \|\| denials !== at \? current : 'starting', session\);/, 'web marks a failed send');
+// A forged place, a wrong clock or a mock-location app is named before the general "starting" (F8 to F10).
+assert.match(driver, /located \? c\.sharingLocation : trouble \? c\[`location_\$\{trouble\}`\] : locating/, 'the captain is told what is wrong with the position');
 // A send that settles after its effect stopped (or for another session) leaves the receipt and state alone; a denial holds "off".
 assert.match(read('../src/driver-work.tsx'), /const setState = \(value[^\n]*=> \{\n\s*if \(!live\(session\)\) return;/, 'a stale web effect cannot set the state');
 assert.equal(read('../src/driver-work.tsx').match(/if \(!live\(session\)\) return;/g)?.length, 3, 'an answered and a failed send check they are still live');

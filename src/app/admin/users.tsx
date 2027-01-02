@@ -5,7 +5,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AdminActions, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, ApiError, useApi } from '../../api';
-import { CaptainPapersCard } from '../../captain-papers-card';
+import { CaptainFacts, CaptainPapersCard } from '../../captain-papers-card';
 import { isolate, listSep, ltr, vehicles, type Role, type User, type Vehicle } from '../../model';
 import { useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
@@ -15,20 +15,74 @@ import {
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
 
+function shopReviewPath(user: User | undefined, profiles?: boolean) {
+  if (!user) return null;
+  const personalCaptain = profiles && user.role === 'driver';
+  if (user.role !== 'customer' && !personalCaptain) return null;
+  return `/admin/users/${user.id}/shop-review`;
+}
+
+type CashReviewProps = {
+  note: string;
+  disabled: boolean;
+  loading: boolean;
+  onChange: (note: string) => void;
+  onReview: (note: string) => void;
+};
+
+function CashReview({ note, disabled, loading, onChange, onReview }: CashReviewProps) {
+  const { c } = useCopy();
+  const trimmed = note.trim();
+  return <Card tone="warn" style={{ marginTop: 12, marginBottom: 4, gap: 8 }}>
+    <Txt variant="title">{c.adminCashPaused}</Txt>
+    <Txt variant="caption">{c.adminCashReview}</Txt>
+    <Field label={c.adminNote} maxLength={500} value={note} onChangeText={onChange} multiline disabled={disabled} />
+    <Button title={c.adminCashLift} disabled={disabled || trimmed.length < 5} loading={loading} onPress={() => onReview(trimmed)} />
+  </Card>;
+}
+
+function ApprovalVehicle({ user, plateLabel }: { user: User; plateLabel: string }) {
+  return <>
+    {!!user.plate && <Txt variant="caption" selectable>{plateLabel} · {ltr(user.plate)}</Txt>}
+    <CaptainFacts user={user} />
+  </>;
+}
+
+type CaptainApprovalActionProps = {
+  user: User;
+  expanded: boolean;
+  busy: number | null;
+  profiles?: boolean;
+  onApprove: (body: object) => void;
+};
+
+function CaptainApprovalAction({ user, expanded, busy, profiles, onApprove }: CaptainApprovalActionProps) {
+  const { c } = useCopy();
+  const approval = user.captainApproval;
+  if (!approval && (profiles || user.role !== 'driver' || user.permanentlyApprovedAt)) return null;
+  const body = approval ? { expectedApplicationId: approval.applicationId, expectedRevision: approval.revision, expectedState: approval.state } : { expectedStatus: user.status };
+  return <>
+    {approval && !expanded && <View style={{ gap: 4 }}><ApprovalVehicle user={user} plateLabel={c.plate} /></View>}
+    <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
+      onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => onApprove(body), c.approve, c.cancel, false)} />
+  </>;
+}
+
 export default function Users() {
   const { palette } = useTheme();
   const columns = useAdminColumns();
   const { c, err, language } = useCopy();
   const { date, time } = useFormat();
   const { me } = useSession();
-  const [role, setRole] = useState<'all' | Role>('all');
+  const [role, setRole] = useState<'all' | Role | 'no_papers'>('all');
   const [q, setQ] = useState('');
   // The search waits for a pause in typing, and the rows already on screen stay until the new ones arrive (no spinner per key).
   const [asked, setAsked] = useState('');
   useEffect(() => { const t = setTimeout(() => setAsked(q.trim()), 300); return () => clearTimeout(t); }, [q]);
-  const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : `&role=${role}`}`;
+  const path = `/admin/users?q=${encodeURIComponent(asked)}${role === 'all' ? '' : role === 'no_papers' ? '&role=driver&papers=missing' : `&role=${role}`}`;
   const fetched = useApi<User[]>(path);
   const { error, reload } = fetched;
+  const [openId, setOpenId] = useState<number | null>(null);
   // Keep the rows already on screen only for the path that fetched them: a new role tab or search must not show (or leave
   // actionable) the previous tab's users while its own answer loads.
   const [kept, setKept] = useState<{ path: string; rows: User[] } | null>(null);
@@ -36,13 +90,18 @@ export default function Users() {
   else if (error && !fetched.data && kept) setKept(null); // revoked access or a failed search shows no rows from before
   const held = kept?.path === path ? kept.rows : null;
   const data = fetched.data ?? (error ? null : held);
+  const openUser = data?.find(user => user.id === openId);
   const [busy, setBusy] = useState<number | null>(null);
   const pending = useRef<number | null>(null);
   const [actionError, setActionError] = useState('');
   // One user open at a time: a closed row is a scannable line (design review 17 Nov: ~300 px and four buttons per user).
-  const [openId, setOpenId] = useState<number | null>(null);
   // A Dashboard paper warning names one captain. The names are used once, so the same link works again after this list was searched.
-  const { captain, name: captainName } = useLocalSearchParams<{ captain?: string; name?: string }>();
+  const { captain, name: captainName, papers } = useLocalSearchParams<{ captain?: string; name?: string; papers?: string }>();
+  useFocusEffect(useCallback(() => {
+    if (papers !== 'missing') return;
+    setRole('no_papers'); setQ(''); setAsked('');
+    router.setParams({ papers: undefined });
+  }, [papers]));
   useFocusEffect(useCallback(() => {
     if (!captain || !captainName) return;
     setRole('driver'); setQ(captainName); setAsked(captainName.trim()); setOpenId(Number(captain));
@@ -61,6 +120,10 @@ export default function Users() {
   const resetByEmail = (user: User) => !!(me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt);
   const resetBlocked = (user: User) => resetByEmail(user) ? !(identity?.id === user.id && identity.proof) : noteFor(user).trim().length < 10 || noteFor(user).trim().length > 300;
   const [editing, setEditing] = useState<{ id: number; name: string; email: string; phone: string; role: 'customer' | 'driver'; vehicle: Vehicle; plate: string } | null>(null);
+  const reviewPath = shopReviewPath(openUser, me?.capabilities?.accountProfiles);
+  const shopReview = useApi<{ paused: boolean; reason: string | null }>(reviewPath, 30_000);
+  const [cashNote, setCashNote] = useState({ id: 0, text: '' });
+  const cashNoteFor = (user: User) => cashNote.id === user.id ? cashNote.text : '';
 
   async function action(user: User, suffix: string, body?: object, method?: 'POST' | 'PATCH' | 'DELETE') {
     if (pending.current !== null) return;
@@ -70,6 +133,7 @@ export default function Users() {
     try {
       await api(`/admin/users/${user.id}${suffix}`, body, method);
       haptic.success(); setEditing(null); setTemp(null); await reload();
+      if (suffix === '/shop-review') { setCashNote({ id: 0, text: '' }); await shopReview.reload(); }
     } catch (e) {
       // A courier mid-job: support confirms what happens to the parcels before the block goes through.
       if (e instanceof ApiError && e.message === 'carrying_parcels' && (!body || !('recovery' in body))) recover = true;
@@ -118,9 +182,9 @@ export default function Users() {
     <Header title={c.users} />
     <Field label={c.search} value={q} onChangeText={setQ} placeholder={c.usersSearch} />
     <View style={{ marginBottom: 12 }}>
-      <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : c[key] }))} value={role} onChange={setRole} />
+      <AdminTabs label={c.users} items={(['all', 'customer', 'driver', 'no_papers', 'admin'] as const).map(key => ({ key, label: key === 'all' ? c.all : key === 'no_papers' ? c.captainsNoPapers : c[key] }))} value={role} onChange={setRole} />
     </View>
-    <ErrorText>{actionError || (error && err(error))}</ErrorText>
+    <ErrorText>{actionError || (data && error ? err(error) : undefined)}</ErrorText>
   </View>;
 
   return <Screen scroll={false}>
@@ -136,7 +200,7 @@ export default function Users() {
           <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
             <View style={{ flex: 1, minWidth: 130 }}>
               <Txt variant="title">{isolate(user.name)}</Txt>
-              <Txt variant="caption" selectable>{user.phone && ltr(user.phone)}</Txt>
+              <Txt variant="caption">{user.phone && ltr(user.phone)}</Txt>
             </View>
             {columns && <Row gap={8} style={{ flex: 1, flexWrap: 'wrap' }}>
               <Txt variant="label">{c[user.role]}</Txt>
@@ -153,12 +217,15 @@ export default function Users() {
           </Row>
         </Press>
           {openId === user.id && <View style={{ gap: 4 }}>
-            <Txt variant="caption">{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
+            <Txt variant="caption" selectable>{user.phone ? `${ltr(user.phone)} · ` : ''}{c.phone} · {user.phoneVerifiedAt ? c.verified : c.unverified}</Txt>
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
-            {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
+            <ApprovalVehicle user={user} plateLabel={c.plate} />
+            {shopReview.data?.paused && <CashReview note={cashNoteFor(user)} disabled={busy !== null} loading={busy === user.id}
+              onChange={text => setCashNote({ id: user.id, text })}
+              onReview={note => { void action(user, '/shop-review', { note }); }} />}
             <Txt variant="micro">{date(user.createdAt)}</Txt>
           </View>}
-          {openId === user.id && user.role === 'driver' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}
+          {openId === user.id && user.role === 'driver' && user.captainApproval?.state !== 'under_review' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}
           {openId === user.id && user.role !== 'admin' && me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt && <View style={{ marginTop: 12 }}>
             <Txt variant="label">{c.identityTitle}</Txt>
             {identity?.id === user.id && identity.confirmedAt
@@ -172,10 +239,8 @@ export default function Users() {
               </>}
           </View>}
           {user.role !== 'admin' && (openId === user.id || !!user.captainApproval || user.role === 'driver' && !user.permanentlyApprovedAt) && <View style={{ gap: 8 }}>
-            {/* only drivers wait on approval (server needActive); on a customer it was the loudest button doing nothing */}
-            {(user.captainApproval || !me?.capabilities?.accountProfiles && user.role === 'driver' && !user.permanentlyApprovedAt) && <Button title={c.permanentlyApprove} size="sm" icon="checkmark-circle-outline" loading={busy === user.id} disabled={busy !== null} reason={c.wait_busy} label={`${c.permanentlyApprove}: ${user.name}`}
-              onPress={() => confirm(fill(c.approvalConfirm, { name: isolate(user.name) }), () => action(user, '/approve', user.captainApproval
-                ? { expectedApplicationId: user.captainApproval.applicationId, expectedRevision: user.captainApproval.revision, expectedState: user.captainApproval.state } : {}), c.approve, c.cancel, false)} />}
+            <CaptainApprovalAction user={user} expanded={openId === user.id} busy={busy} profiles={me?.capabilities?.accountProfiles}
+              onApprove={body => action(user, '/approve', body)} />
             {openId === user.id && <><AdminActions>
               <Button title={c.editUser} label={`${c.editUser}: ${user.name}`} size="sm" variant="outline" disabled={busy !== null} reason={c.wait_busy} onPress={() => setEditing({ id: user.id, name: user.name, email: user.email ?? '', phone: user.phone, role: user.role as 'customer' | 'driver', vehicle: user.vehicle ?? 'car', plate: user.plate ?? '' })} />
               <Button title={user.status === 'blocked' ? c.unblock : c.block} label={`${user.status === 'blocked' ? c.unblock : c.block}: ${user.name}`} size="sm" variant={user.status === 'blocked' ? 'soft' : 'danger'} disabled={busy !== null} reason={c.wait_busy}
@@ -212,7 +277,7 @@ export default function Users() {
           </View>}
       </AdminLine>}
       ListHeaderComponent={header}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="people-outline" title={c.noUsers} />}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="people-outline" title={c.noUsers} />}
       refreshControl={refreshControl}
       style={screenScrollStyle}
       contentContainerStyle={screenContentStyle}

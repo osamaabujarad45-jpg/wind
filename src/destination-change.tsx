@@ -1,25 +1,46 @@
-import { useState } from 'react';
 import { View } from 'react-native';
+import type { Dispatch, SetStateAction } from 'react';
 import { api } from './api';
 import { deadlineSeconds } from './api-clock';
 import { city, isServiceCity, servedCity, serviceCities, type CityId, type DestinationChange, type Order, type Point } from './model';
 import PinSheet from './pin-sheet';
 import { canPin } from './route-map';
-import { Button, Card, ErrorText, Field, FilterChips, fill, Row, Txt, useCopy } from './ui';
+import { PlateRow } from './order-plates';
+import { space } from './theme';
+import { Button, ErrorText, Field, FilterChips, fill, ListRow, Row, Txt, useCopy } from './ui';
 
-type Props = { order: Order; customer: boolean; driver: boolean; now: number; onChange: (order: Order) => void };
+export type DestinationChangeDraft = {
+  orderId: number | null;
+  editing: boolean;
+  selected: CityId;
+  note: string;
+  point: Point | null;
+  preview: { quote: DestinationChange; updatedAt: number } | null;
+  pin: boolean;
+  busy: string;
+  error: string;
+};
+
+type Props = {
+  order: Order;
+  customer: boolean;
+  driver: boolean;
+  now: number;
+  onChange: (order: Order) => void;
+  draft: DestinationChangeDraft;
+  onDraftChange: Dispatch<SetStateAction<DestinationChangeDraft>>;
+};
 
 /** A proposal is never an order update until its assigned driver accepts it. */
-export function DestinationChangeCard({ order, customer, driver, now, onChange }: Props) {
+export function DestinationChangeCard({ order, customer, driver, now, onChange, draft, onDraftChange }: Props) {
   const { c, language, money, err } = useCopy();
-  const [editing, setEditing] = useState(false);
-  const [selected, setSelected] = useState<CityId>(order.dropoffCity);
-  const [note, setNote] = useState('');
-  const [point, setPoint] = useState<Point | null>(null);
-  const [pin, setPin] = useState(false);
-  const [preview, setPreview] = useState<{ quote: DestinationChange; updatedAt: number } | null>(null);
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
+  const selected = isServiceCity(draft.selected) ? draft.selected : (isServiceCity(order.dropoffCity) ? order.dropoffCity : serviceCities[0]!.id);
+  const { pin, busy, error } = draft;
+  const editing = draft.editing;
+  const note = draft.note;
+  const point = draft.point;
+  const preview = draft.preview;
+  const updateDraft = (patch: Partial<DestinationChangeDraft>) => onDraftChange(previous => ({ ...previous, ...patch }));
   const pending = order.destinationChange;
   const change = pending ?? preview?.quote;
   const expired = !!change && deadlineSeconds(change.expiresAt, undefined, now) === 0;
@@ -27,41 +48,39 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
   const selectedAvailable = isServiceCity(selected);
   const endpoint = `/orders/${order.id}/destination`;
 
-  // A stale pick (a city that left the served list after a refresh, or an inactive drop-off restored from the order) would leave
-  // no chip selected and every action refused; reset it during render to a served city so the chooser always shows a real selection.
-  if (!selectedAvailable) {
-    const next = isServiceCity(order.dropoffCity) ? order.dropoffCity : serviceCities[0]?.id;
-    if (next && next !== selected) setSelected(next);
-  }
-
   async function requestQuote() {
     if (busy || !note.trim() || !selectedAvailable) return;
-    setBusy('quote'); setError('');
+    updateDraft({ busy: 'quote', error: '' });
     try {
       const quote = await api<DestinationChange>(`${endpoint}/quote`, { city: selected, note, point });
-      setPreview({ quote, updatedAt: order.updatedAt });
-    } catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+      updateDraft({ preview: { quote, updatedAt: order.updatedAt } });
+    } catch (e) { updateDraft({ error: err(e) }); }
+    finally { updateDraft({ busy: '' }); }
   }
   async function command(action: 'propose' | 'decision' | 'withdraw', id: string, decision?: 'accept' | 'decline') {
     if (busy) return;
-    setBusy(action); setError('');
+    updateDraft({ busy: action, error: '' });
     try {
       const updated = await api<Order>(`${endpoint}/${action}`, { id, ...(decision && { decision }) });
-      onChange(updated); setPreview(null); setEditing(false);
-    } catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+      onChange(updated); updateDraft({ preview: null, editing: false });
+    } catch (e) { updateDraft({ error: err(e) }); }
+    finally { updateDraft({ busy: '' }); }
   }
 
   if ((!customer && !driver) || !['assigned', 'at_pickup', 'in_transit'].includes(order.status)) return null;
   if (!pending && !customer) return null;
-  if (customer && !order.canChangeDestination && !pending) return <Card><Txt variant="title">{c.changeDestination}</Txt>
-    <Txt variant="caption">{c.changeDestinationUnavailable}</Txt></Card>;
+  if (customer && !order.canChangeDestination && !pending) return <PlateRow pad><Txt variant="label">{c.changeDestination}</Txt>
+    <Txt variant="caption">{c.changeDestinationUnavailable}</Txt></PlateRow>;
 
-  const edit = () => { setPreview(null); setError(''); };
-  return <Card>
-    <Txt variant="title">{c.changeDestination}</Txt>
-    <Txt variant="caption" style={{ marginTop: 4 }}>{pending ? customer ? c.destinationWaiting : c.destinationDriverRequest : c.changeDestinationIntro}</Txt>
+  const edit = () => { updateDraft({ preview: null, error: '' }); };
+  const outsideArea = c.pinOutsideArea;
+  // At rest it is one row among the order's others; a proposal waiting on someone stays open.
+  if (!pending && !editing) return <PlateRow><ListRow label={c.changeDestination} icon="location-outline" expanded={false} onPress={() => updateDraft({ editing: true })} /></PlateRow>;
+  return <PlateRow>
+    {!pending && <ListRow label={c.changeDestination} icon="location-outline" expanded disabled={!!busy} onPress={() => { updateDraft({ editing: false }); edit(); }} />}
+    <View style={{ paddingHorizontal: space[4], paddingTop: pending ? space[3] : 0, paddingBottom: space[4] }}>
+    {pending && <Txt variant="title">{c.changeDestination}</Txt>}
+    <Txt variant="caption">{pending ? customer ? c.destinationWaiting : c.destinationDriverRequest : c.changeDestinationIntro}</Txt>
     {change && <View style={{ gap: 4, marginTop: 10 }} accessibilityLiveRegion="polite">
       <Txt>{city(change.city)[language]} · {change.note}</Txt>
       <Txt variant="title">{fill(c.destinationReview, { old: money(change.oldPrice - change.oldDiscount), next: money(change.price - change.discount) })}</Txt>
@@ -72,18 +91,17 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       {(change.road.slow.length > 0 || change.road.closed.length > 0) && <Txt variant="caption">{fill(c.destinationRoads, { names: [...change.road.slow, ...change.road.closed].join(' · ') })}</Txt>}
       {(expired || stale) && <Txt variant="caption">{stale ? c.err_order_changed : c.destinationExpired}</Txt>}
     </View>}
-    {!pending && customer && !editing && <View style={{ marginTop: 10 }}><Button title={c.changeDestination} variant="outline" onPress={() => setEditing(true)} /></View>}
     {!pending && customer && editing && <View style={{ marginTop: 10, gap: 8 }}>
-      <FilterChips items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
-        disabled={!!busy} onChange={value => { setSelected(value); setPoint(null); edit(); }} />
-      <Field label={c.destinationLandmark} value={note} onChangeText={value => { setNote(value); edit(); }} maxLength={200} disabled={!!busy} />
-      {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy || !selectedAvailable} reason={busy ? c.wait_busy : c.err_invalid_city} onPress={() => setPin(true)} />}
+      <FilterChips label={c.changeDestination} items={serviceCities.map(item => ({ key: item.id, label: item[language] }))} value={selected}
+        disabled={!!busy} onChange={value => { updateDraft({ selected: value, point: null }); edit(); }} />
+      <Field label={c.destinationLandmark} value={note} onChangeText={value => { updateDraft({ note: value }); edit(); }} maxLength={200} disabled={!!busy} />
+      {canPin && <Button title={point ? c.destinationPinSet : c.destinationPin} variant="outline" disabled={!!busy || !selectedAvailable} reason={busy ? c.wait_busy : c.err_invalid_city} onPress={() => updateDraft({ pin: true })} />}
       {/* A new landmark is a new place: an unpinned one prices as city to city, so say how to keep the local fare. */}
       {canPin && order.service === 'parcel' && !!order.pickupPoint && selected === order.pickupCity && !point && <Txt variant="caption">{c.standardParcelHint}</Txt>}
       <Button title={c.destinationQuote} variant="outline" loading={busy === 'quote'} disabled={!!busy || !note.trim() || !selectedAvailable} reason={busy ? c.wait_busy : !selectedAvailable ? c.err_invalid_city : c.fieldRequired} onPress={requestQuote} />
       {preview && <Button title={c.destinationRequest} loading={busy === 'propose'} disabled={!!busy || expired || stale} reason={busy ? c.wait_busy : stale ? c.err_order_changed : c.destinationExpired}
         onPress={() => command('propose', preview.quote.id)} />}
-      <Button title={c.cancel} variant="ghost" disabled={!!busy} reason={c.wait_busy} onPress={() => { setEditing(false); edit(); }} />
+      <Button title={c.cancel} variant="ghost" disabled={!!busy} reason={c.wait_busy} onPress={() => { updateDraft({ editing: false }); edit(); }} />
     </View>}
     {pending && customer && <View style={{ marginTop: 10 }}><Button title={c.destinationWithdraw} variant="outline" loading={busy === 'withdraw'} disabled={!!busy || expired}
       reason={busy ? c.wait_busy : c.destinationExpired} onPress={() => command('withdraw', pending.id)} /></View>}
@@ -100,11 +118,12 @@ export function DestinationChangeCard({ order, customer, driver, now, onChange }
       </View>
     </Row>}
     <ErrorText>{error}</ErrorText>
-    {pin && <PinSheet title={c.destinationPin} start={point ?? city(selected)} onClose={() => setPin(false)} onConfirm={next => {
+    {pin && <PinSheet title={c.destinationPin} start={point ?? city(selected)} onClose={() => updateDraft({ pin: false })} pointIssue={next => servedCity(next) ? undefined : outsideArea} onConfirm={next => {
       const near = servedCity(next);
-      if (!near) setError(c.pinOutsideArea);
-      else { setSelected(near); setPoint(next); edit(); }
-      setPin(false);
+      if (!near) updateDraft({ error: outsideArea });
+      else { updateDraft({ selected: near, point: next }); edit(); }
+      updateDraft({ pin: false });
     }} />}
-  </Card>;
+    </View>
+  </PlateRow>;
 }

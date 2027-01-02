@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+import { callReviewedMerchant, callReviewedMerchantForAccount } from './support/admin-merchants.mjs';
 import { initializeSqliteModeSwitching } from '../server/db/account-profiles.ts';
 import { Persistence } from '../server/db/persistence.ts';
 import { setCaptainOffline } from '../server/domain/session-mode.ts';
@@ -106,13 +107,13 @@ test('P0-4 SQLite Persistence defaults acquire timeout to 5s while honoring expl
   }
 });
 
-test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart, and clears on sign-out', async () => {
+async function createShopCartHarness() {
   const store = new Map();
   const modules = {
     react: 'export const useSyncExternalStore = (_sub, get) => get();',
     './storage': `export const storage = {
       get: async key => globalThis.__pilotCartStore.get(key) ?? null,
-      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else globalThis.__pilotCartStore.set(key, value); },
+      set: async (key, value) => { if (value === null) globalThis.__pilotCartStore.delete(key); else await globalThis.__pilotCartStore.set(key, value); },
     };`,
   };
   globalThis.__pilotCartStore = store;
@@ -128,108 +129,197 @@ test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart,
       return url.startsWith('pilot-cart:') ? { format: 'module', source: modules[url.slice('pilot-cart:'.length)], shortCircuit: true } : next(url, context);
     },
   });
-  try {
-    const cartMod = await import(`../src/shop-cart.ts?pilot=${Date.now()}`);
-    const shopA = { merchantId: 1, merchantName: 'Alpha Bakery', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
-    const shopB = { merchantId: 2, merchantName: 'Beta Market', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
-    const item1 = { id: 11, section: 'Main', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1500, byWeight: false, available: true };
-    const item2 = { id: 22, section: 'Main', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 2500, byWeight: false, available: true };
-
-    // The device-wide v1 basket of older builds names no account: the first account to open Shop (maybe not the one that
-    // filled it, after a forced or older-build sign-out) never receives it, and it is deleted.
-    const legacyCart = { ...shopA, lines: [{ itemId: 11, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 1500, byWeight: false, qtyMilli: 1000, policy: 'ask_first' }] };
-    store.set('wind.shopCart.v1', JSON.stringify(legacyCart));
-    assert.equal(cartMod.useCart(), null, 'before any account is known, the v1 basket is not shown');
-    cartMod.setShopCartUser(101);
-    assert.equal(await cartMod.currentCart(), null, 'the first signed-in account does not receive the unowned v1 basket');
-    await cartMod.storedCart();
-    assert.equal(store.has('wind.shopCart.v1'), false, 'the v1 key is deleted');
-    assert.equal(store.has(cartMod.shopCartKey(101)), false, 'nothing is copied under user 101');
-    assert.equal(cartMod.shopCartKey(0), null, 'no account, no cart key');
-    // The screenshot fixture seeds the customer's own cart under the same key, or the checkout screen opens empty.
-    assert.equal(cartMod.shopCartKey(7), 'wind.shopCart.v2.7');
-    const screensScript = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');
-    assert.equal(screensScript.split("cartKey: `wind.shopCart.v2.${layla.user.id}`").length - 1, 2, 'both screens.mjs cart seeds use the per-account key');
-    assert.ok(!screensScript.includes('wind.shopCart.v1'), 'screens.mjs never seeds the unread device-wide key');
-    cartMod.setQuantity(shopA, item1, 1000);
-    await cartMod.storedCart();
-    assert.ok(store.has(cartMod.shopCartKey(101)), 'user 101 keeps a basket of their own');
-
-    // Switching to user 202 never leaks user 101's cart.
-    cartMod.setShopCartUser(202);
-    assert.equal(cartMod.useCart(202), null, 'switching users clears in-memory cart synchronously');
-    assert.equal(await cartMod.currentCart(), null, 'user 202 starts with empty cart');
-    cartMod.setQuantity(shopB, item2, 2000);
-    await cartMod.storedCart();
-    assert.equal((await cartMod.currentCart())?.merchantId, 2);
-    assert.equal(JSON.parse(store.get(cartMod.shopCartKey(101))).merchantId, 1, 'user 101 cart stays isolated');
-    assert.equal(JSON.parse(store.get(cartMod.shopCartKey(202))).merchantId, 2, 'user 202 cart stays isolated');
-
-    // Switching back to user 101 restores user 101's cart.
-    assert.equal((await cartMod.currentCart(101))?.merchantId, 1);
-
-    // Explicit sign-out clears both memory and storage for the signed-out user even if they never opened Shop in this run.
-    await cartMod.clearShopCartForSignOut(101);
-    assert.equal(cartMod.useCart(), null);
-    assert.equal(store.has(cartMod.shopCartKey(101)), false, 'sign-out removes user 101 stored cart');
-    assert.equal(store.has(cartMod.shopCartKey(202)), true, 'sign-out leaves other user storage untouched');
-    // Calling sign-out clear with an explicit userId also clears that user while the active scope is signed_out.
-    await cartMod.clearShopCartForSignOut(202);
-    assert.equal(store.has(cartMod.shopCartKey(202)), false, 'explicit userId clears user 202 cart even without opening shop');
-    // Explicit userId sign-out must NOT delete another active user's cart if that user already signed in.
-    cartMod.setShopCartUser(303);
-    cartMod.setQuantity(shopB, item2, 1000);
-    await cartMod.storedCart();
-    store.set(cartMod.shopCartKey(404), JSON.stringify(legacyCart));
-    await cartMod.clearShopCartForSignOut(404);
-    assert.equal(store.has(cartMod.shopCartKey(404)), false, 'explicit user 404 cart cleared');
-    assert.equal(store.has(cartMod.shopCartKey(303)), true, 'active user 303 cart untouched by async user 404 sign-out');
-    assert.equal(cartMod.useCart(303)?.merchantId, 2, 'active user 303 scope preserved');
-    await cartMod.clearShopCartForSignOut(303);
-    // While signed out, writes do not persist.
-    cartMod.setQuantity(shopA, item1, 1000);
-    assert.equal(await cartMod.currentCart(), null);
-
-    // Concurrent save() during an async load() must never be clobbered by the stale read.
-    let releaseGet;
-    const origGet = store.get.bind(store);
-    const slowStore = new Map(store);
-    slowStore.set(cartMod.shopCartKey(505), JSON.stringify(legacyCart));
-    let firstRead = true; // only the load's read waits; later reads (storedCart) answer at once
-    globalThis.__pilotCartStore = {
-      get: key => key === cartMod.shopCartKey(505) && firstRead
-        ? (firstRead = false, new Promise(r => { releaseGet = () => r(slowStore.get(key) ?? null); })) : slowStore.get(key) ?? null,
-      set: (key, value) => { if (value === null) slowStore.delete(key); else slowStore.set(key, value); },
-      delete: key => slowStore.delete(key),
-      has: key => slowStore.has(key),
-    };
-    cartMod.setShopCartUser(505);
-    const loading = cartMod.currentCart();
-    await new Promise(r => setImmediate(r));
-    cartMod.setQuantity(shopB, item2, 3000);
-    releaseGet?.();
-    await loading;
-    assert.ok(releaseGet, 'the load really waited on the saved basket');
-    assert.equal(cartMod.useCart(505)?.merchantId, 2, 'concurrent save wins over the stale read in memory');
-    await cartMod.storedCart();
-    assert.equal(JSON.parse(slowStore.get(cartMod.shopCartKey(505))).merchantId, 2, 'concurrent save wins on disk');
-
-    // storedCart() must not return a previous user's cart if scope switches mid-read.
-    let releaseRead;
-    globalThis.__pilotCartStore = {
-      get: key => key === cartMod.shopCartKey(505) ? new Promise(r => { releaseRead = () => r(slowStore.get(key) ?? null); }) : origGet(key) ?? null,
-      set: (key, value) => { if (value === null) slowStore.delete(key); else slowStore.set(key, value); },
-      delete: key => slowStore.delete(key),
-      has: key => slowStore.has(key),
-    };
-    const pendingStored = cartMod.storedCart(false, 505);
-    await new Promise(r => setImmediate(r));
-    cartMod.setShopCartUser(null);
-    releaseRead?.();
-    assert.equal(await pendingStored, null, 'storedCart returns current scope (null) after mid-read sign-out');
-  } finally {
+  const cleanup = () => {
     hooks.deregister();
     delete globalThis.__pilotCartStore;
+  };
+  let cartMod;
+  try {
+    cartMod = await import(`../src/shop-cart.ts?pilot=${Date.now()}`);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  const shopA = { merchantId: 1, merchantName: 'Alpha Bakery', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
+  const shopB = { merchantId: 2, merchantName: 'Beta Market', city: 'tulkarm', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0 };
+  const item1 = { id: 11, section: 'Main', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1500, byWeight: false, available: true };
+  const item2 = { id: 22, section: 'Main', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 2500, byWeight: false, available: true };
+  const legacyCart = { ...shopA, lines: [{ itemId: 11, nameAr: 'خبز', nameEn: 'Bread', unitAgorot: 1500, byWeight: false, qtyMilli: 1000, policy: 'ask_first' }] };
+  return { cartMod, store, shopA, shopB, item1, item2, legacyCart, cleanup };
+}
+
+async function verifyLegacyCartRejection({ cartMod, store, shopA, item1, legacyCart }) {
+  // The device-wide v1 basket of older builds names no account: the first account to open Shop (maybe not the one that
+  // filled it, after a forced or older-build sign-out) never receives it, and it is deleted.
+  store.set('wind.shopCart.v1', JSON.stringify(legacyCart));
+  assert.equal(cartMod.useCart(), null, 'before any account is known, the v1 basket is not shown');
+  cartMod.setShopCartUser(101);
+  assert.equal(await cartMod.currentCart(), null, 'the first signed-in account does not receive the unowned v1 basket');
+  await cartMod.storedCart();
+  assert.equal(store.has('wind.shopCart.v1'), false, 'the v1 key is deleted');
+  assert.equal(store.has(cartMod.shopCartKey(101)), false, 'nothing is copied under user 101');
+  assert.equal(cartMod.shopCartKey(0), null, 'no account, no cart key');
+  // The screenshot fixture seeds the customer's own cart under the same key, or the checkout screen opens empty.
+  assert.equal(cartMod.shopCartKey(7), 'wind.shopCart.v2.7');
+  const screensScript = readFileSync(new URL('../scripts/screens.mjs', import.meta.url), 'utf8');
+  assert.equal(screensScript.split("cartKey: `wind.shopCart.v2.${layla.user.id}`").length - 1, 2, 'both screens.mjs cart seeds use the per-account key');
+  assert.ok(!screensScript.includes('wind.shopCart.v1'), 'screens.mjs never seeds the unread device-wide key');
+  cartMod.setQuantity(shopA, item1, 1000);
+  await cartMod.storedCart();
+  assert.ok(store.has(cartMod.shopCartKey(101)), 'user 101 keeps a basket of their own');
+}
+
+async function verifyMultiUserCartIsolation({ cartMod, store, shopA, shopB, item1, item2, legacyCart }) {
+  // Switching to user 202 never leaks user 101's cart.
+  cartMod.setShopCartUser(202);
+  assert.equal(cartMod.useCart(202), null, 'switching users clears in-memory cart synchronously');
+  assert.equal(await cartMod.currentCart(), null, 'user 202 starts with empty cart');
+  cartMod.setQuantity(shopB, item2, 2000);
+  await cartMod.storedCart();
+  assert.equal((await cartMod.currentCart())?.merchantId, 2);
+  assert.equal(JSON.parse(store.get(cartMod.shopCartKey(101))).merchantId, 1, 'user 101 cart stays isolated');
+  assert.equal(JSON.parse(store.get(cartMod.shopCartKey(202))).merchantId, 2, 'user 202 cart stays isolated');
+
+  // Switching back to user 101 restores user 101's cart.
+  assert.equal((await cartMod.currentCart(101))?.merchantId, 1);
+
+  // Explicit sign-out clears both memory and storage for the signed-out user even if they never opened Shop in this run.
+  await cartMod.clearShopCartForSignOut(101);
+  assert.equal(cartMod.useCart(), null);
+  assert.equal(store.has(cartMod.shopCartKey(101)), false, 'sign-out removes user 101 stored cart');
+  assert.equal(store.has(cartMod.shopCartKey(202)), true, 'sign-out leaves other user storage untouched');
+  // Calling sign-out clear with an explicit userId also clears that user while the active scope is signed_out.
+  await cartMod.clearShopCartForSignOut(202);
+  assert.equal(store.has(cartMod.shopCartKey(202)), false, 'explicit userId clears user 202 cart even without opening shop');
+  // Explicit userId sign-out must NOT delete another active user's cart if that user already signed in.
+  cartMod.setShopCartUser(303);
+  cartMod.setQuantity(shopB, item2, 1000);
+  await cartMod.storedCart();
+  store.set(cartMod.shopCartKey(404), JSON.stringify(legacyCart));
+  await cartMod.clearShopCartForSignOut(404);
+  assert.equal(store.has(cartMod.shopCartKey(404)), false, 'explicit user 404 cart cleared');
+  assert.equal(store.has(cartMod.shopCartKey(303)), true, 'active user 303 cart untouched by async user 404 sign-out');
+  assert.equal(cartMod.useCart(303)?.merchantId, 2, 'active user 303 scope preserved');
+  await cartMod.clearShopCartForSignOut(303);
+  // While signed out, writes do not persist.
+  cartMod.setQuantity(shopA, item1, 1000);
+  assert.equal(await cartMod.currentCart(), null);
+}
+
+function createMapStoreAdapter(map, getOverride) {
+  return {
+    get: key => getOverride(key, map),
+    set: (key, value) => { if (value === null) map.delete(key); else map.set(key, value); },
+    delete: key => map.delete(key),
+    has: key => map.has(key),
+  };
+}
+
+async function verifyConcurrentCartLoadAndSwitch({ cartMod, store, shopB, item2, legacyCart }) {
+  // Concurrent save() during an async load() must never be clobbered by the stale read.
+  let releaseGet;
+  const origGet = store.get.bind(store);
+  const slowStore = new Map(store);
+  slowStore.set(cartMod.shopCartKey(505), JSON.stringify(legacyCart));
+  let firstRead = true; // only the load's read waits; later reads (storedCart) answer at once
+  globalThis.__pilotCartStore = createMapStoreAdapter(slowStore, (key, map) => {
+    if (key === cartMod.shopCartKey(505) && firstRead) {
+      firstRead = false;
+      return new Promise(r => { releaseGet = () => r(map.get(key) ?? null); });
+    }
+    return map.get(key) ?? null;
+  });
+  cartMod.setShopCartUser(505);
+  const loading = cartMod.currentCart();
+  await new Promise(r => setImmediate(r));
+  cartMod.setQuantity(shopB, item2, 3000);
+  releaseGet?.();
+  await loading;
+  assert.ok(releaseGet, 'the load really waited on the saved basket');
+  assert.equal(cartMod.useCart(505)?.merchantId, 2, 'concurrent save wins over the stale read in memory');
+  await cartMod.storedCart();
+  assert.equal(JSON.parse(slowStore.get(cartMod.shopCartKey(505))).merchantId, 2, 'concurrent save wins on disk');
+
+  // storedCart() must not return a previous user's cart if scope switches mid-read.
+  let releaseRead;
+  globalThis.__pilotCartStore = createMapStoreAdapter(slowStore, (key, map) => (
+    key === cartMod.shopCartKey(505) ? new Promise(r => { releaseRead = () => r(map.get(key) ?? null); }) : origGet(key) ?? null
+  ));
+  const pendingStored = cartMod.storedCart(false, 505);
+  await new Promise(r => setImmediate(r));
+  cartMod.setShopCartUser(null);
+  releaseRead?.();
+  assert.equal(await pendingStored, null, 'storedCart returns current scope (null) after mid-read sign-out');
+}
+
+async function verifyStoredCartStaleRead({ cartMod, shopA, item1, legacyCart }) {
+  // CL-06: storedCart() must not revert a concurrent setQuantity/setPolicy edit made during await storage.get(...).
+  let releaseStaleStored;
+  const staleCartJson = JSON.stringify(legacyCart);
+  const liveStore = new Map([[cartMod.shopCartKey(606), staleCartJson]]);
+  let delayNextGet = false;
+  globalThis.__pilotCartStore = createMapStoreAdapter(liveStore, (key, map) => {
+    if (key === cartMod.shopCartKey(606) && delayNextGet) {
+      delayNextGet = false;
+      return new Promise(r => { releaseStaleStored = () => r(staleCartJson); });
+    }
+    return map.get(key) ?? null;
+  });
+  cartMod.setShopCartUser(606);
+  await cartMod.currentCart(606);
+  delayNextGet = true;
+  const readingStored = cartMod.storedCart(false, 606);
+  await new Promise(r => setImmediate(r));
+  cartMod.setPolicy(11, 'remove');
+  cartMod.setQuantity(shopA, item1, 3000);
+  releaseStaleStored?.();
+  const afterStored = await readingStored;
+  assert.ok(releaseStaleStored, 'storedCart waited on storage.get');
+  assert.equal(afterStored?.lines[0].qtyMilli, 3000, 'storedCart returns live mutated quantity');
+  assert.equal(afterStored?.lines[0].policy, 'remove', 'storedCart returns live mutated policy');
+  assert.equal(cartMod.useCart(606)?.lines[0].qtyMilli, 3000, 'in-memory cart quantity is not reverted');
+  assert.equal(cartMod.useCart(606)?.lines[0].policy, 'remove', 'in-memory cart policy is not reverted');
+}
+
+async function verifyStoredCartWriteDrain({ cartMod, shopA, item1 }) {
+  // CL-06: an edit queued while storedCart() waits for an earlier write is not replaced by that earlier basket.
+  const drainStore = new Map();
+  let releaseWrite, slowWrite = true;
+  globalThis.__pilotCartStore = {
+    get: key => drainStore.get(key) ?? null,
+    set: (key, value) => {
+      const put = () => { if (value === null) drainStore.delete(key); else drainStore.set(key, value); };
+      if (!slowWrite) return put();
+      slowWrite = false;
+      return new Promise(r => { releaseWrite = () => { put(); r(); }; });
+    },
+    delete: key => drainStore.delete(key),
+    has: key => drainStore.has(key),
+  };
+  cartMod.setShopCartUser(707);
+  await cartMod.currentCart(707);
+  cartMod.setQuantity(shopA, item1, 1000);
+  await new Promise(r => setImmediate(r));
+  assert.ok(releaseWrite, 'the first write is still in flight');
+  const draining = cartMod.storedCart(false, 707);
+  await new Promise(r => setImmediate(r));
+  cartMod.setQuantity(shopA, item1, 4000);
+  releaseWrite();
+  assert.equal((await draining)?.lines[0].qtyMilli, 4000, 'storedCart waits for the edit queued behind the first write');
+  assert.equal(cartMod.useCart(707)?.lines[0].qtyMilli, 4000, 'the newer edit stays in memory');
+  assert.equal(JSON.parse(drainStore.get(cartMod.shopCartKey(707))).lines[0].qtyMilli, 4000, 'and on disk');
+}
+
+test('P0-6 shop-cart isolates carts by userId, never adopts the unowned v1 cart, and clears on sign-out', async () => {
+  const harness = await createShopCartHarness();
+  try {
+    await verifyLegacyCartRejection(harness);
+    await verifyMultiUserCartIsolation(harness);
+    await verifyConcurrentCartLoadAndSwitch(harness);
+    await verifyStoredCartStaleRead(harness);
+    await verifyStoredCartWriteDrain(harness);
+  } finally {
+    harness.cleanup();
   }
 });
 
@@ -259,7 +349,7 @@ test('assignable-drivers checks orderPaused once and avoids double modeRefusal p
       one: async sql => sql.includes('FROM orders') ? { id: 42, service: 'shop', price: 20, status: 'searching', driver_id: null, scheduled_for: null, shared: 0, option: null } : null,
       all: async () => drivers,
       run: async () => ({ changes: 1 }),
-      db: { backend: 'sqlite', exec: async () => {} },
+      db: { backend: 'sqlite', exec: async () => {}, one: async () => ({ role: 'admin', status: 'active', staff_role: null }) },
       fail: (s, m) => { throw Object.assign(new Error(m), { status: s }); },
       need: () => {},
       text: v => String(v ?? ''),
@@ -322,7 +412,7 @@ test('P0-1 sendExpoPush preserves urgency for cross-profile rewritten kinds', as
   }
 });
 
-test('End-to-end profile mode (accountModes=true): P0-1, P0-2, P0-3, P0-4, P0-5, P1-1, P1-2, P1-3', async () => {
+async function createPilot50Harness() {
   const dir = mkdtempSync(join(tmpdir(), 'wind-pilot50-e2e-'));
   const savedEnv = { ...process.env };
   Object.assign(process.env, {
@@ -362,7 +452,7 @@ test('End-to-end profile mode (accountModes=true): P0-1, P0-2, P0-3, P0-4, P0-5,
   };
   const settlePushes = async () => { while (pendingPushes.size) await Promise.allSettled([...pendingPushes]); };
 
-  async function req(path, token, body, revision) {
+  const call = async (path, token, body, { revision, expected = 200, code } = {}) => {
     const res = await realFetch(`${proxy.origin}/api${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
@@ -373,276 +463,18 @@ test('End-to-end profile mode (accountModes=true): P0-1, P0-2, P0-3, P0-4, P0-5,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: res.status, body: await res.json() };
-  }
-  async function call(path, token, body, revision, expected = 200, code) {
-    const res = await req(path, token, body, revision);
-    assert.equal(res.status, expected, `${path} -> ${res.status} ${JSON.stringify(res.body)}`);
-    if (code) assert.equal(res.body.error, code);
-    return res.body;
-  }
-
+    const parsed = await res.json();
+    assert.equal(res.status, expected, `${path} -> ${res.status} ${JSON.stringify(parsed)}`);
+    if (code) assert.equal(parsed.error, code);
+    return parsed;
+  };
   const password = 'Pilot50-Password-123';
   const reg = (suffix, extra) => call('/auth/register', null, {
     phone: `05997710${suffix}`, name: `Pilot User ${suffix}`, password, consent: true, ...extra,
   });
   const login = suffix => call('/auth/login', null, { phone: `05997710${suffix}`, password });
   const switchTo = async (token, mode, rev) => (await call('/session/mode', token, { mode, expectedRevision: rev })).accountProfile;
-
-  try {
-    // 1. Setup admin, merchant+captain user (dual-profile), independent captain, and buyer.
-    const adminReg = await reg('01');
-    await persistence.run('UPDATE users SET phone_verified_at = ? WHERE id = ?', Date.now(), adminReg.user.id);
-    await promote('0599771001');
-    process.env.WIND_CONTROL_OWNER_ID = String(adminReg.user.id);
-    const admin = (await login('01')).token;
-    await seedCheckpoints();
-
-    const dualReg = await reg('02', { role: 'driver', vehicle: 'car', plate: 'P50-2' });
-    const captainReg = await reg('03', { role: 'driver', vehicle: 'car', plate: 'P50-3' });
-    const buyerReg = await reg('04');
-    const buyer = buyerReg.token;
-
-    const approveCaptain = async id => {
-      const review = (await call('/admin/users?role=driver', admin)).find(u => u.id === id).captainApproval;
-      await call(`/admin/users/${id}/approve`, admin, {
-        expectedApplicationId: review.applicationId, expectedRevision: review.revision, expectedState: review.state,
-      });
-    };
-    await approveCaptain(dualReg.user.id);
-    await approveCaptain(captainReg.user.id);
-
-    const dualPersonal = await login('02'); // second login lands in personal if first takes captain
-    const dualCaptain = await login('02');
-    // Ensure we know which token is captain vs personal.
-    let dualCapTok = dualPersonal.accountProfile.mode === 'captain' ? dualPersonal.token : dualCaptain.token;
-    let dualCapRev = dualPersonal.accountProfile.mode === 'captain' ? dualPersonal.accountProfile.revision : dualCaptain.accountProfile.revision;
-    let dualPerTok = dualPersonal.accountProfile.mode === 'personal' ? dualPersonal.token : dualCaptain.token;
-    let dualPerRev = dualPersonal.accountProfile.mode === 'personal' ? dualPersonal.accountProfile.revision : dualCaptain.accountProfile.revision;
-
-    const capLogin = await login('03');
-    const capTok = capLogin.token;
-    const capRev = capLogin.accountProfile.revision;
-    await call('/session/captain/availability', capTok, { online: true, expectedRevision: capRev });
-
-    // Dual user opens a shop in Tulkarm.
-    const shopPoint = { latitude: 32.312, longitude: 35.029 };
-    const { merchant } = await call('/merchant/apply', dualPerTok, {
-      name: 'Pilot Market', category: 'grocery', city: 'tulkarm', point: shopPoint,
-      phone: '0599771002', licenceNo: 'PM-50', licenceExpiresAt: Date.now() + 30 * 86_400_000,
-    }, dualPerRev);
-    const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
-    await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active', minOrderAgorot: 500 });
-    const dualShop = await login('02');
-    const shopProf = await switchTo(dualShop.token, 'shop', dualShop.accountProfile.revision);
-    const shopTok = dualShop.token;
-    const shopRev = shopProf.revision;
-
-    // Create weighed item (tomatoes) + counted item (cheese) + counted item (bread).
-    const tomatoes = await call('/merchant/items', shopTok, {
-      section: 'Produce', nameAr: 'بندورة', nameEn: 'Tomatoes', priceAgorot: 800, byWeight: true, requestId: randomUUID(),
-    }, shopRev);
-    const cheese = await call('/merchant/items', shopTok, {
-      section: 'Dairy', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 1500, byWeight: false, requestId: randomUUID(),
-    }, shopRev);
-    const bread = await call('/merchant/items', shopTok, {
-      section: 'Bakery', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1000, byWeight: false, requestId: randomUUID(),
-    }, shopRev);
-    await call('/merchant/settings', shopTok, { paused: false, hours }, shopRev);
-
-    // Register native push tokens on cross-profile sessions to verify P0-1 & P0-5.
-    const ownerPersonalPush = 'ExponentPushToken[pilot50-owner-personal]';
-    const buyerPush = 'ExponentPushToken[pilot50-buyer-personal]';
-    const capPush = 'ExponentPushToken[pilot50-captain-mode]';
-    await call('/push/native/register', dualPerTok, { expoPushToken: ownerPersonalPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
-    await call('/push/native/register', buyer, { expoPushToken: buyerPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
-    await call('/push/native/register', capTok, { expoPushToken: capPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
-
-    // --- P0-1: merchant_order rewritten to shop_profile_update preserves priority: 'high' ---
-    expoSent.length = 0;
-    const dropoff = { latitude: 32.315, longitude: 35.025 };
-    let order = await call('/orders', buyer, {
-      service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
-      dropoffNote: 'Door', contact: '0599771004', requestId: randomUUID(),
-      lines: [
-        { itemId: tomatoes.id, qtyMilli: 1500, policy: 'ask_first' }, // 1.5kg = 1200 agorot
-        { itemId: bread.id, qtyMilli: 1000, policy: 'ask_first' }, // 1 unit = 1000 agorot
-      ],
-    }, 0);
-    await settlePushes();
-    const merchantOrderPush = expoSent.find(m => m.to === ownerPersonalPush);
-    assert.ok(merchantOrderPush, 'shop owner in Personal mode receives merchant_order push');
-    assert.equal(merchantOrderPush.data.kind, 'shop_profile_update');
-    assert.equal(merchantOrderPush.priority, 'high', 'P0-1: rewritten merchant_order keeps high FCM priority');
-
-    // Accept and start preparing (non-urgent shop_update -> normal priority).
-    expoSent.length = 0;
-    await call(`/merchant/orders/${order.id}/accept`, shopTok, { prepMinutes: 1 }, shopRev);
-    await call(`/merchant/orders/${order.id}/preparing`, shopTok, {}, shopRev);
-    await settlePushes();
-    const updatePush = expoSent.find(m => m.to === buyerPush && m.data.kind === 'shop_update');
-    assert.ok(updatePush);
-    assert.equal(updatePush.priority, 'normal', 'non-urgent shop_update stays normal priority');
-
-    // --- P1-3: Actual weight updates BOTH finalAgorot AND qtyMilli (in-cap AND consent-approved) ---
-    order = await call(`/orders/${order.id}`, shopTok);
-    const tomatoLine = order.shop.lines.find(l => l.itemId === tomatoes.id);
-    order = await call(`/merchant/orders/${order.id}/lines/${tomatoLine.id}`, shopTok, { weightGrams: 1625 }, shopRev);
-    const weighedDirect = order.shop.lines.find(l => l.id === tomatoLine.id);
-    assert.equal(weighedDirect.finalAgorot, 1300);
-    assert.equal(weighedDirect.qtyMilli, 1625, 'P1-3: in-cap weight updates qtyMilli alongside finalAgorot');
-
-    // Over-cap weight triggers awaiting_approval; release order to searching first so we also test P0-3!
-    await persistence.run('UPDATE shop_orders SET dispatch_at = ? WHERE order_id = ?', Date.now() - 1000, order.id);
-    await shopSweep();
-    assert.ok((await call('/jobs', capTok)).some(j => j.id === order.id), 'released shop order is visible before awaiting_approval');
-
-    order = await call(`/merchant/orders/${order.id}/lines/${tomatoLine.id}`, shopTok, { weightGrams: 3000 }, shopRev);
-    assert.equal(order.shop.state, 'awaiting_approval');
-
-    // --- P0-3 (accountModes=true): awaiting_approval shop order hidden from /api/jobs & refused on accept ---
-    assert.equal((await call('/jobs', capTok)).some(j => j.id === order.id), false, 'P0-3: awaiting_approval order hidden from /api/jobs');
-    await call(`/jobs/${order.id}/accept`, capTok, {}, capRev, 404, 'not_found');
-
-    // Customer approves over-cap weight -> qtyMilli updates to 3000 & order reappears for captain.
-    const weightChange = (await call(`/orders/${order.id}`, buyer)).shop.change;
-    await call(`/orders/${order.id}/shop/consent`, buyer, { changeId: weightChange.id, decision: 'approve' }, 0);
-    order = await call(`/orders/${order.id}`, shopTok);
-    const weighedConsented = order.shop.lines.find(l => l.id === tomatoLine.id);
-    assert.equal(weighedConsented.finalAgorot, 2400);
-    assert.equal(weighedConsented.qtyMilli, 3000, 'P1-3: consent-approved weight updates qtyMilli alongside finalAgorot');
-    assert.ok((await call('/jobs', capTok)).some(j => j.id === order.id), 'order reappears on /api/jobs after consent approval');
-
-    // --- P1-1: Substituting weighed (qtyMilli=750) -> counted succeeds without 400 invalid_input ---
-    let subOrder = await call('/orders', buyer, {
-      service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
-      dropoffNote: 'Door', contact: '0599771004', requestId: randomUUID(),
-      lines: [
-        { itemId: tomatoes.id, qtyMilli: 750, policy: 'similar' }, // 0.75 kg weighed
-        { itemId: bread.id, qtyMilli: 1000, policy: 'similar' },
-      ],
-    }, 0);
-    await call(`/merchant/orders/${subOrder.id}/accept`, shopTok, { prepMinutes: 10 }, shopRev);
-    await call(`/merchant/orders/${subOrder.id}/preparing`, shopTok, {}, shopRev);
-    subOrder = await call(`/orders/${subOrder.id}`, shopTok);
-    const weighedSubLine = subOrder.shop.lines.find(l => l.itemId === tomatoes.id);
-    // Explicit invalid qtyMilli still 400s.
-    await call(`/merchant/orders/${subOrder.id}/lines/${weighedSubLine.id}`, shopTok, { substituteItemId: cheese.id, qtyMilli: 750 }, shopRev, 400, 'invalid_input');
-    // Omitted qtyMilli defaults cleanly to 1000 (1 unit) for counted substitute!
-    subOrder = await call(`/merchant/orders/${subOrder.id}/lines/${weighedSubLine.id}`, shopTok, { substituteItemId: cheese.id }, shopRev);
-    if (subOrder.shop.state === 'awaiting_approval') {
-      const ch = (await call(`/orders/${subOrder.id}`, buyer)).shop.change;
-      await call(`/orders/${subOrder.id}/shop/consent`, buyer, { changeId: ch.id, decision: 'approve' }, 0);
-      subOrder = await call(`/orders/${subOrder.id}`, shopTok);
-    }
-    const substituted = subOrder.shop.lines.find(l => l.itemId === cheese.id && !l.removed);
-    assert.ok(substituted, 'P1-1: weighed -> counted substitution succeeded');
-    assert.equal(substituted.qtyMilli, 1000);
-
-    // --- P1-2: Removing a line and submitting pruned open bag succeeds; stale removed lineId 400s ---
-    const breadLine = subOrder.shop.lines.find(l => l.itemId === bread.id && !l.removed);
-    await call(`/merchant/orders/${subOrder.id}/lines/${breadLine.id}`, shopTok, { remove: true }, shopRev);
-    await call(`/merchant/orders/${subOrder.id}/ready`, shopTok, {
-      packages: [{ sealed: false, lineIds: [substituted.id, breadLine.id] }],
-    }, shopRev, 400, 'invalid_input');
-    const readyOrder = await call(`/merchant/orders/${subOrder.id}/ready`, shopTok, {
-      packages: [{ sealed: false, lineIds: [substituted.id] }],
-    }, shopRev);
-    assert.equal(readyOrder.shop.state, 'ready', 'P1-2: pruned packing bags mark order ready cleanly');
-
-    // --- P0-2 (HTTP flow): Captain->Shop switch & Captain going offline both delete order_offers ---
-    const rideOrder = await call('/orders', buyer, {
-      service: 'ride', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: '1', shared: false,
-      pickupNote: 'A', dropoffNote: 'B', contact: '0599771004', pricing: 'smart', requestId: randomUUID(),
-    }, 0);
-    await call('/session/captain/availability', dualCapTok, { online: true, expectedRevision: dualCapRev });
-    await call(`/jobs/${rideOrder.id}/offer`, dualCapTok, { price: rideOrder.recommendedPrice }, dualCapRev);
-    assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 1);
-    // Going offline withdraws offers.
-    await call('/session/captain/availability', dualCapTok, { online: false, expectedRevision: dualCapRev });
-    assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 0,
-      'P0-2: manual captain offline withdraws open offers');
-    // Go back online, make another offer, then switch Captain -> Shop directly!
-    await call('/session/captain/availability', dualCapTok, { online: true, expectedRevision: dualCapRev });
-    await call(`/jobs/${rideOrder.id}/offer`, dualCapTok, { price: rideOrder.recommendedPrice }, dualCapRev);
-    assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 1);
-    const switchedToShop = await switchTo(dualCapTok, 'shop', dualCapRev);
-    dualCapRev = switchedToShop.revision;
-    assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 0,
-      'P0-2: Captain -> Shop mode switch withdraws open offers');
-
-    // --- P0-1: offer & shop_consent cross-profile urgency ---
-    // Register push on buyer's second session in a different context or dual user in shop mode.
-    const dualShopPush = 'ExponentPushToken[pilot50-dual-shop-mode]';
-    await call('/push/native/register', shopTok, { expoPushToken: dualShopPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
-    const ownShopOrder = await call('/orders', dualPerTok, {
-      service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
-      dropoffNote: 'Door', contact: '0599771002', requestId: randomUUID(),
-      lines: [{ itemId: bread.id, qtyMilli: 1000, policy: 'ask_first' }],
-    }, dualPerRev);
-    await call(`/merchant/orders/${ownShopOrder.id}/accept`, shopTok, { prepMinutes: 10 }, shopRev);
-    await call(`/merchant/orders/${ownShopOrder.id}/preparing`, shopTok, {}, shopRev);
-    const ownLine = (await call(`/orders/${ownShopOrder.id}`, shopTok)).shop.lines.find(l => !l.removed);
-    expoSent.length = 0;
-    await call(`/merchant/orders/${ownShopOrder.id}/lines/${ownLine.id}`, shopTok, { substituteItemId: cheese.id }, shopRev);
-    await settlePushes();
-    const consentCrossPush = expoSent.find(m => m.to === dualShopPush && m.data.kind === 'profile_update');
-    assert.ok(consentCrossPush, 'shop_consent rewritten to profile_update for device currently in Shop mode');
-    assert.equal(consentCrossPush.priority, 'high', 'P0-1: rewritten shop_consent keeps high FCM priority');
-
-    // --- P0-5: Support reply pushes delivered cleanly for shop-linked tickets & deep-link to /support ---
-    const shopTicket = await call('/support/messages', shopTok, { body: 'Need help with shop order', orderId: order.id, requestId: randomUUID() });
-    const buyerTicket = await call('/support/messages', buyer, { body: 'Need help with my order', orderId: order.id, requestId: randomUUID() });
-    expoSent.length = 0;
-    await call(`/admin/support/${shopTicket.thread.id}/reply`, admin, { body: 'We checked your shop order.', requestId: randomUUID() });
-    await call(`/admin/support/${buyerTicket.thread.id}/reply`, admin, { body: 'We checked your order.', requestId: randomUUID() });
-    await settlePushes();
-    const ownerSupportPushes = expoSent.filter(m => m.to === dualShopPush || m.to === ownerPersonalPush);
-    assert.ok(ownerSupportPushes.length >= 2, 'P0-5: shop owner receives support_reply on both Shop and Personal sessions (never dropped)');
-    for (const p of ownerSupportPushes) {
-      assert.equal(p.data.kind, 'support_reply');
-      assert.equal(p.data.url, '/support', 'P0-5: shop owner support_reply deep-links to /support');
-    }
-    const buyerSupportPush = expoSent.find(m => m.to === buyerPush);
-    assert.ok(buyerSupportPush, 'P0-5: customer receives support_reply');
-    assert.equal(buyerSupportPush.data.kind, 'support_reply');
-    assert.equal(buyerSupportPush.data.url, '/support', 'P0-5: customer support_reply deep-links to /support (not /order/:id)');
-
-    // --- P0-4: Query count verification for /api/roads, /api/merchant/orders, /api/me ---
-    let sqlQueries = 0;
-    const origAll = persistence.all.bind(persistence);
-    const origOne = persistence.one.bind(persistence);
-    persistence.all = async (...args) => { sqlQueries++; return origAll(...args); };
-    persistence.one = async (...args) => { sqlQueries++; return origOne(...args); };
-    try {
-      sqlQueries = 0;
-      const roadsList = await call('/roads', buyer);
-      assert.ok(roadsList.length >= 11, 'pilot checkpoints seeded');
-      assert.ok(sqlQueries <= 4, `P0-4: /api/roads batched (ran ${sqlQueries} queries for ${roadsList.length} checkpoints, not 1+2N)`);
-
-      sqlQueries = 0;
-      const merchantOrdersBefore = await call('/merchant/orders', shopTok);
-      const qBefore = sqlQueries;
-      assert.ok(merchantOrdersBefore.orders.length >= 3);
-      // Place 3 more shop orders from a fresh buyer and confirm /api/merchant/orders query count stays O(1) batched (not O(N)).
-      const buyer2 = (await reg('05')).token;
-      for (let i = 0; i < 3; i++) {
-        await call('/orders', buyer2, {
-          service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
-          dropoffNote: `Door ${i}`, contact: '0599771005', requestId: randomUUID(),
-          lines: [{ itemId: bread.id, qtyMilli: 1000, policy: 'remove' }],
-        }, 0);
-      }
-      sqlQueries = 0;
-      const merchantOrdersAfter = await call('/merchant/orders', shopTok);
-      const qAfter = sqlQueries;
-      assert.equal(merchantOrdersAfter.orders.length, merchantOrdersBefore.orders.length + 3);
-      assert.ok(qAfter - qBefore <= 3, `P0-4: /api/merchant/orders stays batched as order count grows (${qBefore} -> ${qAfter} queries for +3 orders)`);
-    } finally {
-      persistence.all = origAll;
-      persistence.one = origOne;
-    }
-  } finally {
+  const cleanup = async () => {
     await settlePushes();
     globalThis.fetch = realFetch;
     proxy.close();
@@ -650,6 +482,283 @@ test('End-to-end profile mode (accountModes=true): P0-1, P0-2, P0-3, P0-4, P0-5,
     for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
     Object.assign(process.env, savedEnv);
     rmSync(dir, { recursive: true, force: true });
+  };
+  return { persistence, promote, shopSweep, seedCheckpoints, expoSent, settlePushes, call, reg, login, switchTo, cleanup };
+}
+
+function splitDualSessions(loginA, loginB) {
+  const isACaptain = loginA.accountProfile.mode === 'captain';
+  const cap = isACaptain ? loginA : loginB;
+  const personal = isACaptain ? loginB : loginA;
+  return {
+    dualCapTok: cap.token,
+    dualCapRev: cap.accountProfile.revision,
+    dualPerTok: personal.token,
+    dualPerRev: personal.accountProfile.revision,
+  };
+}
+
+async function seedPilot50Actors(ctx) {
+  const { call, reg, login, switchTo, persistence, promote, seedCheckpoints } = ctx;
+  const adminReg = await reg('01');
+  await persistence.run('UPDATE users SET phone_verified_at = ? WHERE id = ?', Date.now(), adminReg.user.id);
+  await promote('0599771001');
+  process.env.WIND_CONTROL_OWNER_ID = String(adminReg.user.id);
+  const admin = (await login('01')).token;
+  await seedCheckpoints();
+
+  const dualReg = await reg('02', { role: 'driver', vehicle: 'car', plate: 'P50-2' });
+  const captainReg = await reg('03', { role: 'driver', vehicle: 'car', plate: 'P50-3' });
+  const buyer = (await reg('04')).token;
+  const approveCaptain = async id => {
+    const review = (await call('/admin/users?role=driver', admin)).find(u => u.id === id).captainApproval;
+    await call(`/admin/users/${id}/approve`, admin, {
+      expectedApplicationId: review.applicationId, expectedRevision: review.revision, expectedState: review.state,
+    });
+  };
+  await approveCaptain(dualReg.user.id);
+  await approveCaptain(captainReg.user.id);
+
+  const dual = splitDualSessions(await login('02'), await login('02'));
+  const capLogin = await login('03');
+  const capTok = capLogin.token, capRev = capLogin.accountProfile.revision;
+  await call('/session/captain/availability', capTok, { online: true, expectedRevision: capRev });
+
+  const { merchant } = await call('/merchant/apply', dual.dualPerTok, {
+    name: 'Pilot Market', category: 'grocery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
+    phone: '0599771002', licenceNo: 'PM-50', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 30 * 86_400_000,
+  }, { revision: dual.dualPerRev });
+  const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
+  await callReviewedMerchantForAccount(call, `/admin/merchants/${merchant.id}`, admin, { status: 'active', minOrderAgorot: 500 });
+  const dualShop = await login('02');
+  const shopRev = (await switchTo(dualShop.token, 'shop', dualShop.accountProfile.revision)).revision;
+  const shopTok = dualShop.token;
+
+  const tomatoes = await call('/merchant/items', shopTok, { section: 'Produce', nameAr: 'بندورة', nameEn: 'Tomatoes', priceAgorot: 800, byWeight: true, requestId: randomUUID() }, { revision: shopRev });
+  const cheese = await call('/merchant/items', shopTok, { section: 'Dairy', nameAr: 'جبنة', nameEn: 'Cheese', priceAgorot: 1500, byWeight: false, requestId: randomUUID() }, { revision: shopRev });
+  const bread = await call('/merchant/items', shopTok, { section: 'Bakery', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1000, byWeight: false, requestId: randomUUID() }, { revision: shopRev });
+  await call('/merchant/settings', shopTok, { paused: false, hours }, { revision: shopRev });
+
+  const ownerPersonalPush = 'ExponentPushToken[pilot50-owner-personal]';
+  const buyerPush = 'ExponentPushToken[pilot50-buyer-personal]';
+  const capPush = 'ExponentPushToken[pilot50-captain-mode]';
+  await call('/push/native/register', dual.dualPerTok, { expoPushToken: ownerPersonalPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
+  await call('/push/native/register', buyer, { expoPushToken: buyerPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
+  await call('/push/native/register', capTok, { expoPushToken: capPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
+
+  return {
+    admin, dualReg, ...dual, buyer, capTok, capRev, merchant, shopTok, shopRev,
+    tomatoes, cheese, bread, ownerPersonalPush, buyerPush, dropoff: { latitude: 32.315, longitude: 35.025 },
+  };
+}
+
+async function verifyWeightAndApprovalFlow({ ctx, actors }) {
+  const { call, expoSent, settlePushes, persistence, shopSweep } = ctx;
+  const { merchant, buyer, shopTok, shopRev, capTok, capRev, tomatoes, bread, ownerPersonalPush, buyerPush, dropoff } = actors;
+  // --- P0-1: merchant_order rewritten to shop_profile_update preserves priority: 'high' ---
+  expoSent.length = 0;
+  let order = await call('/orders', buyer, {
+    service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
+    dropoffNote: 'Door', contact: '0599771004', requestId: randomUUID(),
+    lines: [
+      { itemId: tomatoes.id, qtyMilli: 1500, policy: 'ask_first' }, // 1.5kg = 1200 agorot
+      { itemId: bread.id, qtyMilli: 1000, policy: 'ask_first' }, // 1 unit = 1000 agorot
+    ],
+  }, { revision: 0 });
+  await settlePushes();
+  const merchantOrderPush = expoSent.find(m => m.to === ownerPersonalPush);
+  assert.ok(merchantOrderPush, 'shop owner in Personal mode receives merchant_order push');
+  assert.equal(merchantOrderPush.data.kind, 'shop_profile_update');
+  assert.equal(merchantOrderPush.priority, 'high', 'P0-1: rewritten merchant_order keeps high FCM priority');
+
+  // Accept and start preparing (non-urgent shop_update -> normal priority).
+  expoSent.length = 0;
+  await call(`/merchant/orders/${order.id}/accept`, shopTok, { prepMinutes: 1 }, { revision: shopRev });
+  await call(`/merchant/orders/${order.id}/preparing`, shopTok, {}, { revision: shopRev });
+  await settlePushes();
+  const updatePush = expoSent.find(m => m.to === buyerPush && m.data.kind === 'shop_update');
+  assert.ok(updatePush);
+  assert.equal(updatePush.priority, 'normal', 'non-urgent shop_update stays normal priority');
+
+  // --- P1-3: Actual weight updates BOTH finalAgorot AND qtyMilli (in-cap AND consent-approved) ---
+  order = await call(`/orders/${order.id}`, shopTok);
+  const tomatoLine = order.shop.lines.find(l => l.itemId === tomatoes.id);
+  order = await call(`/merchant/orders/${order.id}/lines/${tomatoLine.id}`, shopTok, { weightGrams: 1625 }, { revision: shopRev });
+  const weighedDirect = order.shop.lines.find(l => l.id === tomatoLine.id);
+  assert.equal(weighedDirect.finalAgorot, 1300);
+  assert.equal(weighedDirect.qtyMilli, 1625, 'P1-3: in-cap weight updates qtyMilli alongside finalAgorot');
+
+  // Over-cap weight triggers awaiting_approval; release order to searching first so we also test P0-3!
+  await persistence.run('UPDATE shop_orders SET dispatch_at = ? WHERE order_id = ?', Date.now() - 1000, order.id);
+  await shopSweep();
+  assert.ok((await call('/jobs', capTok)).some(j => j.id === order.id), 'released shop order is visible before awaiting_approval');
+  order = await call(`/merchant/orders/${order.id}/lines/${tomatoLine.id}`, shopTok, { weightGrams: 3000 }, { revision: shopRev });
+  assert.equal(order.shop.state, 'awaiting_approval');
+
+  // --- P0-3 (accountModes=true): awaiting_approval shop order hidden from /api/jobs & refused on accept ---
+  assert.equal((await call('/jobs', capTok)).some(j => j.id === order.id), false, 'P0-3: awaiting_approval order hidden from /api/jobs');
+  await call(`/jobs/${order.id}/accept`, capTok, {}, { revision: capRev, expected: 404, code: 'not_found' });
+
+  // Customer approves over-cap weight -> qtyMilli updates to 3000 & order reappears for captain.
+  const weightChange = (await call(`/orders/${order.id}`, buyer)).shop.change;
+  await call(`/orders/${order.id}/shop/consent`, buyer, { changeId: weightChange.id, decision: 'approve' }, { revision: 0 });
+  order = await call(`/orders/${order.id}`, shopTok);
+  const weighedConsented = order.shop.lines.find(l => l.id === tomatoLine.id);
+  assert.equal(weighedConsented.finalAgorot, 2400);
+  assert.equal(weighedConsented.qtyMilli, 3000, 'P1-3: consent-approved weight updates qtyMilli alongside finalAgorot');
+  assert.ok((await call('/jobs', capTok)).some(j => j.id === order.id), 'order reappears on /api/jobs after consent approval');
+  return order;
+}
+
+async function verifySubstitutionAndPackingFlow({ ctx, actors }) {
+  const { call } = ctx;
+  const { merchant, buyer, shopTok, shopRev, tomatoes, cheese, bread, dropoff } = actors;
+  // --- P1-1: Substituting weighed (qtyMilli=750) -> counted succeeds without 400 invalid_input ---
+  let subOrder = await call('/orders', buyer, {
+    service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
+    dropoffNote: 'Door', contact: '0599771004', requestId: randomUUID(),
+    lines: [
+      { itemId: tomatoes.id, qtyMilli: 750, policy: 'similar' }, // 0.75 kg weighed
+      { itemId: bread.id, qtyMilli: 1000, policy: 'similar' },
+    ],
+  }, { revision: 0 });
+  await call(`/merchant/orders/${subOrder.id}/accept`, shopTok, { prepMinutes: 10 }, { revision: shopRev });
+  await call(`/merchant/orders/${subOrder.id}/preparing`, shopTok, {}, { revision: shopRev });
+  subOrder = await call(`/orders/${subOrder.id}`, shopTok);
+  const weighedSubLine = subOrder.shop.lines.find(l => l.itemId === tomatoes.id);
+  // Explicit invalid qtyMilli still 400s.
+  await call(`/merchant/orders/${subOrder.id}/lines/${weighedSubLine.id}`, shopTok, { substituteItemId: cheese.id, qtyMilli: 750 }, { revision: shopRev, expected: 400, code: 'invalid_input' });
+  // Omitted qtyMilli defaults cleanly to 1000 (1 unit) for counted substitute!
+  subOrder = await call(`/merchant/orders/${subOrder.id}/lines/${weighedSubLine.id}`, shopTok, { substituteItemId: cheese.id }, { revision: shopRev });
+  if (subOrder.shop.state === 'awaiting_approval') {
+    const ch = (await call(`/orders/${subOrder.id}`, buyer)).shop.change;
+    await call(`/orders/${subOrder.id}/shop/consent`, buyer, { changeId: ch.id, decision: 'approve' }, { revision: 0 });
+    subOrder = await call(`/orders/${subOrder.id}`, shopTok);
+  }
+  const substituted = subOrder.shop.lines.find(l => l.itemId === cheese.id && !l.removed);
+  assert.ok(substituted, 'P1-1: weighed -> counted substitution succeeded');
+  assert.equal(substituted.qtyMilli, 1000);
+
+  // --- P1-2: Removing a line and submitting pruned open bag succeeds; stale removed lineId 400s ---
+  const breadLine = subOrder.shop.lines.find(l => l.itemId === bread.id && !l.removed);
+  await call(`/merchant/orders/${subOrder.id}/lines/${breadLine.id}`, shopTok, { remove: true }, { revision: shopRev });
+  await call(`/merchant/orders/${subOrder.id}/ready`, shopTok, {
+    packages: [{ sealed: false, lineIds: [substituted.id, breadLine.id] }],
+  }, { revision: shopRev, expected: 400, code: 'invalid_input' });
+  const readyOrder = await call(`/merchant/orders/${subOrder.id}/ready`, shopTok, {
+    packages: [{ sealed: false, lineIds: [substituted.id] }],
+  }, { revision: shopRev });
+  assert.equal(readyOrder.shop.state, 'ready', 'P1-2: pruned packing bags mark order ready cleanly');
+}
+
+async function verifyCaptainDemotionAndConsentPush({ ctx, actors }) {
+  const { call, switchTo, persistence, expoSent, settlePushes } = ctx;
+  const { buyer, dualReg, dualCapTok, dualCapRev, dualPerTok, dualPerRev, merchant, shopTok, shopRev, bread, cheese, dropoff } = actors;
+  // --- P0-2 (HTTP flow): Captain->Shop switch & Captain going offline both delete order_offers ---
+  const rideOrder = await call('/orders', buyer, {
+    service: 'ride', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: '1', shared: false,
+    pickupNote: 'A', dropoffNote: 'B', contact: '0599771004', pricing: 'smart', requestId: randomUUID(),
+  }, { revision: 0 });
+  await call('/session/captain/availability', dualCapTok, { online: true, expectedRevision: dualCapRev });
+  await call(`/jobs/${rideOrder.id}/offer`, dualCapTok, { price: rideOrder.recommendedPrice }, { revision: dualCapRev });
+  assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 1);
+  await call('/session/captain/availability', dualCapTok, { online: false, expectedRevision: dualCapRev });
+  assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 0,
+    'P0-2: manual captain offline withdraws open offers');
+  await call('/session/captain/availability', dualCapTok, { online: true, expectedRevision: dualCapRev });
+  await call(`/jobs/${rideOrder.id}/offer`, dualCapTok, { price: rideOrder.recommendedPrice }, { revision: dualCapRev });
+  assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 1);
+  await switchTo(dualCapTok, 'shop', dualCapRev);
+  assert.equal((await persistence.one('SELECT COUNT(*) AS n FROM order_offers WHERE driver_id = ?', dualReg.user.id)).n, 0,
+    'P0-2: Captain -> Shop mode switch withdraws open offers');
+
+  // --- P0-1: offer & shop_consent cross-profile urgency ---
+  const dualShopPush = 'ExponentPushToken[pilot50-dual-shop-mode]';
+  await call('/push/native/register', shopTok, { expoPushToken: dualShopPush, deviceId: randomUUID(), platform: 'android', lang: 'en' });
+  const ownShopOrder = await call('/orders', dualPerTok, {
+    service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
+    dropoffNote: 'Door', contact: '0599771002', requestId: randomUUID(),
+    lines: [{ itemId: bread.id, qtyMilli: 1000, policy: 'ask_first' }],
+  }, { revision: dualPerRev });
+  await call(`/merchant/orders/${ownShopOrder.id}/accept`, shopTok, { prepMinutes: 10 }, { revision: shopRev });
+  await call(`/merchant/orders/${ownShopOrder.id}/preparing`, shopTok, {}, { revision: shopRev });
+  const ownLine = (await call(`/orders/${ownShopOrder.id}`, shopTok)).shop.lines.find(l => !l.removed);
+  expoSent.length = 0;
+  await call(`/merchant/orders/${ownShopOrder.id}/lines/${ownLine.id}`, shopTok, { substituteItemId: cheese.id }, { revision: shopRev });
+  await settlePushes();
+  const consentCrossPush = expoSent.find(m => m.to === dualShopPush && m.data.kind === 'profile_update');
+  assert.ok(consentCrossPush, 'shop_consent rewritten to profile_update for device currently in Shop mode');
+  assert.equal(consentCrossPush.priority, 'high', 'P0-1: rewritten shop_consent keeps high FCM priority');
+  return dualShopPush;
+}
+
+async function verifySupportReplyAndQueryBatching({ ctx, actors, order, dualShopPush }) {
+  const { call, reg, persistence, expoSent, settlePushes } = ctx;
+  const { admin, buyer, shopTok, merchant, bread, ownerPersonalPush, buyerPush, dropoff } = actors;
+  // --- P0-5: Support reply pushes delivered cleanly for shop-linked tickets & deep-link to /support ---
+  const shopTicket = await call('/support/messages', shopTok, { body: 'Need help with shop order', orderId: order.id, requestId: randomUUID() });
+  const buyerTicket = await call('/support/messages', buyer, { body: 'Need help with my order', orderId: order.id, requestId: randomUUID() });
+  expoSent.length = 0;
+  await call(`/admin/support/${shopTicket.thread.id}/reply`, admin, { body: 'We checked your shop order.', requestId: randomUUID() });
+  await call(`/admin/support/${buyerTicket.thread.id}/reply`, admin, { body: 'We checked your order.', requestId: randomUUID() });
+  await settlePushes();
+  const ownerSupportPushes = expoSent.filter(m => m.to === dualShopPush || m.to === ownerPersonalPush);
+  assert.ok(ownerSupportPushes.length >= 2, 'P0-5: shop owner receives support_reply on both Shop and Personal sessions (never dropped)');
+  for (const p of ownerSupportPushes) {
+    assert.equal(p.data.kind, 'support_reply');
+    assert.equal(p.data.url, '/support', 'P0-5: shop owner support_reply deep-links to /support');
+  }
+  const buyerSupportPush = expoSent.find(m => m.to === buyerPush);
+  assert.ok(buyerSupportPush, 'P0-5: customer receives support_reply');
+  assert.equal(buyerSupportPush.data.kind, 'support_reply');
+  assert.equal(buyerSupportPush.data.url, '/support', 'P0-5: customer support_reply deep-links to /support (not /order/:id)');
+
+  // --- P0-4: Query count verification for /api/roads, /api/merchant/orders, /api/me ---
+  let sqlQueries = 0;
+  const origAll = persistence.all.bind(persistence);
+  const origOne = persistence.one.bind(persistence);
+  persistence.all = async (...args) => { sqlQueries++; return origAll(...args); };
+  persistence.one = async (...args) => { sqlQueries++; return origOne(...args); };
+  try {
+    sqlQueries = 0;
+    const roadsList = await call('/roads', buyer);
+    assert.ok(roadsList.length >= 11, 'pilot checkpoints seeded');
+    assert.ok(sqlQueries <= 4, `P0-4: /api/roads batched (ran ${sqlQueries} queries for ${roadsList.length} checkpoints, not 1+2N)`);
+
+    sqlQueries = 0;
+    const merchantOrdersBefore = await call('/merchant/orders', shopTok);
+    const qBefore = sqlQueries;
+    assert.ok(merchantOrdersBefore.orders.length >= 3);
+    // Place 3 more shop orders from a fresh buyer and confirm /api/merchant/orders query count stays O(1) batched (not O(N)).
+    const buyer2 = (await reg('05')).token;
+    for (let i = 0; i < 3; i++) {
+      await call('/orders', buyer2, {
+        service: 'shop', merchantId: merchant.id, dropoffCity: 'tulkarm', dropoffPoint: dropoff,
+        dropoffNote: `Door ${i}`, contact: '0599771005', requestId: randomUUID(),
+        lines: [{ itemId: bread.id, qtyMilli: 1000, policy: 'remove' }],
+      }, { revision: 0 });
+    }
+    sqlQueries = 0;
+    const merchantOrdersAfter = await call('/merchant/orders', shopTok);
+    const qAfter = sqlQueries;
+    assert.equal(merchantOrdersAfter.orders.length, merchantOrdersBefore.orders.length + 3);
+    assert.ok(qAfter - qBefore <= 3, `P0-4: /api/merchant/orders stays batched as order count grows (${qBefore} -> ${qAfter} queries for +3 orders)`);
+  } finally {
+    persistence.all = origAll;
+    persistence.one = origOne;
+  }
+}
+
+test('End-to-end profile mode (accountModes=true): P0-1, P0-2, P0-3, P0-4, P0-5, P1-1, P1-2, P1-3', async () => {
+  const ctx = await createPilot50Harness();
+  try {
+    const actors = await seedPilot50Actors(ctx);
+    const order = await verifyWeightAndApprovalFlow({ ctx, actors });
+    await verifySubstitutionAndPackingFlow({ ctx, actors });
+    const dualShopPush = await verifyCaptainDemotionAndConsentPush({ ctx, actors });
+    await verifySupportReplyAndQueryBatching({ ctx, actors, order, dualShopPush });
+  } finally {
+    await ctx.cleanup();
   }
 });
 
@@ -675,9 +784,9 @@ test('P0-3 (accountModes=false / PG-parity mode): awaiting_approval shop orders 
 
       const { merchant } = await call('/merchant/apply', { token: owner.token, body: {
         name: 'Legacy Shop', category: 'grocery', city: 'tulkarm', point: { latitude: 32.312, longitude: 35.029 },
-        phone: '0599772002', licenceNo: 'L-P03', licenceExpiresAt: Date.now() + 86400000,
+        phone: '0599772002', licenceNo: 'L-P03', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86400000,
       } });
-      await call('/admin/merchants/' + merchant.id, { token: admin.token, body: { status: 'active', minOrderAgorot: 500 } });
+      await callReviewedMerchant(call, '/admin/merchants/' + merchant.id, { token: admin.token, body: { status: 'active', minOrderAgorot: 500 } });
       const item1 = await call('/merchant/items', { token: owner.token, body: { section: 'A', nameAr: 'بندورة', nameEn: 'Tomatoes', priceAgorot: 800, byWeight: true } });
       const item2 = await call('/merchant/items', { token: owner.token, body: { section: 'A', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 1000, byWeight: false } });
       const order = await call('/orders', { token: buyer.token, body: {

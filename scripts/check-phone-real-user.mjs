@@ -1,12 +1,13 @@
+import { callReviewedMerchant } from '../tests/support/admin-merchants.mjs';
 // Real-user simulation on the connected physical Android device (never an emulator).
 // Mode A (default): connects to Android Chrome via adb reverse + adb forward CDP (never clears Chrome profile or
 // touches production data), dispatches real touchscreen pans/pinches and drives real user journeys (Home, Book Pin,
 // Searching w/ Offers, Cancel -> Keep -> Cancel -> Confirm -> Order Again, Driver ProblemSheet) in AR & EN with
 // zero-overlap, zero-obstruction, and visible-map-height assertions.
 // Mode B (--native-audit): inspects the foreground Android native window via `adb shell uiautomator dump` + `screencap`,
-// checking clickable View bounds for overlaps, undersized touch targets (<44dp), and off-screen clipping.
+// checking clickable View bounds for overlaps, undersized touch targets (<48dp), and off-screen clipping.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
@@ -14,100 +15,54 @@ import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { adb as runAdb, auditTouchTargets, foregroundTestRole, phone, snapshot, verifyCandidate } from './check-phone-tests.mjs';
 import { copy } from '../src/copy.ts';
 import { apiCaller } from '../tests/support/api.mjs';
 import { auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
+import { candidateRevision, recordWebExport, verifyWebExport, verifyFixtureStart, collectFixtureProof, finishPhoneReceipt, writePhoneReceipt } from './phone-test-server.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const outDir = join(root, '.expo/phone-real-user');
 mkdirSync(join(outDir, 'shots'), { recursive: true });
 
-function resolveAdb() {
-  if (process.env.ADB_PATH && existsSync(process.env.ADB_PATH)) return process.env.ADB_PATH;
-  const winDefault = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe') : '';
-  if (winDefault && existsSync(winDefault)) return winDefault;
-  return 'adb';
-}
-const adbBin = resolveAdb();
-let serial;
-const adb = (args, opts = {}) => execFileSync(adbBin, ['-s', serial, ...args], { encoding: 'utf8', ...opts });
-
-function ensureDeviceConnected() {
-  const devices = execFileSync(adbBin, ['devices'], { encoding: 'utf8' }).split(/\r?\n/)
-    .filter(line => line.endsWith('\tdevice') && !line.startsWith('emulator-'))
-    .map(line => line.split('\t')[0]);
-  serial = process.env.ANDROID_SERIAL || (devices.length === 1 ? devices[0] : undefined);
-  assert.ok(serial && devices.includes(serial), 'Connect and authorize one physical Android device or select it with ANDROID_SERIAL.');
-  assert.notEqual(adb(['shell', 'getprop', 'ro.kernel.qemu']).trim(), '1', 'Physical devices only');
-  return adb(['shell', 'getprop', 'ro.product.model']).trim();
-}
+const adb = args => runAdb(...args).toString();
 
 // ---------- Mode B: Native Android UIAutomator Bounds-Overlap & Touch-Target Auditor ----------
-function runNativeAudit() {
-  const model = ensureDeviceConnected();
-  const densityText = adb(['shell', 'wm', 'density']).trim();
-  const sizeText = adb(['shell', 'wm', 'size']).trim();
-  const density = Number(/(\d+)/.exec(densityText)?.[1] ?? 450);
-  const [, sw, sh] = /(\d+)x(\d+)/.exec(sizeText) ?? [null, '1080', '2400'];
-  const screenW = Number(sw), screenH = Number(sh);
-  const minTouchPx = Math.round(44 * (density / 160));
-  const focus = adb(['shell', 'dumpsys', 'window']).split('\n').find(l => l.includes('mCurrentFocus'))?.trim() ?? '';
-
-  adb(['shell', 'uiautomator', 'dump', '/sdcard/wind-qa-ui.xml']);
-  const xml = adb(['shell', 'cat', '/sdcard/wind-qa-ui.xml']);
-  adb(['shell', 'rm', '-f', '/sdcard/wind-qa-ui.xml']);
-  const png = execFileSync(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p']);
-  const shotPath = join(outDir, 'shots', `native-${Date.now()}.png`);
-  writeFileSync(shotPath, png);
-
-  const nodes = [];
-  const nodeRe = /<node\b([^>]+)\/?>/g;
-  let m;
-  while ((m = nodeRe.exec(xml))) {
-    const attrs = Object.fromEntries([...m[1].matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]));
-    const b = /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(attrs.bounds || '');
-    if (!b) continue;
-    const rect = { left: +b[1], top: +b[2], right: +b[3], bottom: +b[4] };
-    rect.width = rect.right - rect.left;
-    rect.height = rect.bottom - rect.top;
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    const clickable = attrs.clickable === 'true';
-    const enabled = attrs.enabled !== 'false';
-    const label = (attrs['content-desc'] || attrs.text || attrs['resource-id'] || '').trim();
-    if (clickable) nodes.push({ label, class: attrs.class || '', enabled, rect });
-  }
-
-  const overlaps = [];
-  const undersized = [];
-  const clipped = [];
-  const disabled = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const a = nodes[i];
-    if (!a.enabled) disabled.push(a);
-    if (a.rect.width < minTouchPx - 4 || a.rect.height < minTouchPx - 4) undersized.push(a);
-    if (a.rect.left < 0 || a.rect.right > screenW || a.rect.top < 0 || a.rect.bottom > screenH) clipped.push(a);
-    for (let j = i + 1; j < nodes.length; j++) {
-      const b = nodes[j];
-      const aContainsB = a.rect.left <= b.rect.left && a.rect.top <= b.rect.top && a.rect.right >= b.rect.right && a.rect.bottom >= b.rect.bottom;
-      const bContainsA = b.rect.left <= a.rect.left && b.rect.top <= a.rect.top && b.rect.right >= a.rect.right && b.rect.bottom >= a.rect.bottom;
-      if (aContainsB || bContainsA) continue;
-      const ox = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
-      const oy = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
-      if (ox > 12 && oy > 12) overlaps.push({ a, b, ox, oy });
+async function runNativeAudit() {
+  const latest = join(outDir, 'native-report.json');
+  writeFileSync(latest, JSON.stringify({ status: 'incomplete' }));
+  const { model } = phone();
+  const role = foregroundTestRole(runAdb);
+  const artifact = verifyCandidate([role])[role];
+  const densityText = adb(['shell', 'wm', 'density']);
+  const density = Number((/Override density: (\d+)/.exec(densityText) ?? /Physical density: (\d+)/.exec(densityText))?.[1]);
+  const directory = join(outDir, 'shots');
+  const name = `native-${role}-${Date.now()}`;
+  let width, height;
+  const ui = await snapshot(name, role, { directory, run: (...args) => {
+    const bytes = runAdb(...args);
+    // The captured frame has the actual orientation and display override.
+    if (args[0] === 'exec-out' && args[1] === 'screencap') {
+      assert.ok(bytes.length > 32 && bytes.toString('hex', 0, 8) === '89504e470d0a1a0a' &&
+        bytes.toString('ascii', 12, 16) === 'IHDR' && bytes.toString('ascii', bytes.length - 8, bytes.length - 4) === 'IEND',
+      'Incomplete native screenshot');
+      width = bytes.readUInt32BE(16);
+      height = bytes.readUInt32BE(20);
     }
-  }
-
-  const report = { model, serial, focus, screen: { width: screenW, height: screenH, density, minTouchPx }, shotPath, clickableCount: nodes.length, overlaps, undersized, clipped, disabled };
-  writeFileSync(join(outDir, 'native-report.json'), JSON.stringify(report, null, 2));
-  console.log('NATIVE_ANDROID_AUDIT:', JSON.stringify({ model, focus, clickableCount: nodes.length, overlaps: overlaps.length, undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath }));
-  if (overlaps.length) {
-    for (const o of overlaps) console.error('NATIVE_OVERLAP:', JSON.stringify(o));
-    process.exit(1);
-  }
+    return bytes;
+  } });
+  const report = { model, role, artifact, shotPath: join(directory, name + '.png'), ...auditTouchTargets(ui, role, { width, height, density }) };
+  const { clickableCount, overlaps, undersized, clipped, disabled } = report;
+  report.status = overlaps.length + undersized.length + clipped.length === 0 ? 'passed' : 'failed';
+  writeFileSync(join(directory, name + '.json'), JSON.stringify(report, null, 2));
+  writeFileSync(latest, JSON.stringify(report, null, 2));
+  console.log('NATIVE_ANDROID_AUDIT:', JSON.stringify({ model, role, clickableCount, overlaps: overlaps.length,
+    undersized: undersized.length, clipped: clipped.length, disabled: disabled.length, shotPath: report.shotPath }));
+  assert.equal(overlaps.length + undersized.length + clipped.length, 0, 'Native target geometry failed');
 }
 
 if (process.argv.includes('--native-audit')) {
-  runNativeAudit();
+  await runNativeAudit();
   process.exit(0);
 }
 
@@ -118,6 +73,8 @@ const base = `http://localhost:${apiPort}`;
 const webDir = resolve(process.env.PHONE_QA_WEB_DIR || join(root, '.expo/real-user-qa-web'));
 
 async function serveFixtures() {
+const revision = candidateRevision(root, process.env.PHONE_QA_EXPECTED_REVISION);
+const fixtureRunId = randomUUID();
 if (!process.env.PHONE_QA_REUSE || !existsSync(join(webDir, 'index.html'))) {
   console.log('Building web export for physical Android real-user QA...');
   const build = spawnSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', webDir], {
@@ -127,7 +84,10 @@ if (!process.env.PHONE_QA_REUSE || !existsSync(join(webDir, 'index.html'))) {
   });
   writeFileSync(join(outDir, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}`);
   assert.equal(build.status, 0, `Expo web export failed. See ${outDir}/build.log`);
+  candidateRevision(root, revision);
+  recordWebExport(webDir, revision, base);
 }
+verifyWebExport(webDir, revision, base);
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-phone-qa-')), 'phone-qa.sqlite');
 process.env.WEB_ROOT = webDir;
@@ -239,9 +199,9 @@ await modeCall('/location', { who: driver1, body: { latitude: 31.9150, longitude
 const baker = await reg('0599300010', 'مخبز الهاتف');
 const bakery = (await modeCall('/merchant/apply', { who: baker, body: {
   name: 'مخبز الهاتف', category: 'bakery', city: 'tulkarm', point: { latitude: 32.3120, longitude: 35.0290 },
-  phone: baker.user.phone, licenceNo: 'A53-9001', licenceExpiresAt: Date.now() + 365 * 86_400_000,
+  phone: baker.user.phone, licenceNo: 'A53-9001', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000,
 } })).merchant;
-await call(`/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
+await callReviewedMerchant(call, `/admin/merchants/${bakery.id}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200, commissionBps: 1000 } });
 const shopMode = await call('/session/mode', { token: baker.token, body: { mode: 'shop', expectedRevision: 0 } });
 const shopRev = shopMode.accountProfile.revision;
 const bread = await modeCall('/merchant/items', { token: baker.token, revision: shopRev, body: { section: 'مخبوزات', nameAr: 'خبز طابون', nameEn: 'Taboon bread', priceAgorot: 1200, requestId: randomUUID() } });
@@ -259,14 +219,25 @@ for (const lang of ['ar', 'en']) {
   rides[lang] = { id: ride.id, token: rider.token };
 }
 // Only the private SSH pipe carries fixture credentials. Keep CDP on the USB host.
+candidateRevision(root, revision);
 console.log('WIND_FIXTURES ' + JSON.stringify({
+  fixtureRunId, webEvidence: verifyWebExport(webDir, revision, base),
   rides, driver: driver1.token, parcel: activeParcel.id,
   baker: baker.token, admin: admin.token, bakeryId: bakery.id, shopOrderId: orderShop.id,
 }));
 process.stdin.resume();
 await new Promise(resolve => process.stdin.once('end', resolve));
-await new Promise(r => proxy.close(r));
+await new Promise((resolve, reject) => {
+  proxy.close(error => error ? reject(error) : resolve());
+  proxy.closeAllConnections(); // a held live poll must not keep the fixture server open
+});
 await shutdown();
+candidateRevision(root, revision);
+const finalWebProof = { fixtureRunId, webEvidence: verifyWebExport(webDir, revision, base) };
+// --serve-fixtures exits immediately after this function; flush the final
+// proof to its existing private pipe before allowing the successful exit.
+await new Promise((resolve, reject) => process.stdout.write('WIND_FIXTURES_DONE ' + JSON.stringify(finalWebProof) + '\n',
+  error => error ? reject(error) : resolve()));
 }
 
 if (process.argv.includes('--serve-fixtures')) {
@@ -274,27 +245,52 @@ if (process.argv.includes('--serve-fixtures')) {
   process.exit(0);
 }
 
-const model = ensureDeviceConnected();
+const latest = join(outDir, 'phone-report.json');
+const runId = randomUUID();
+writePhoneReceipt(latest, { status: 'incomplete', passed: false, runId });
+// A caller must match this invocation and its successful exit to the final receipt.
+console.log('PHONE_REAL_USER_QA_START:', JSON.stringify({ runId }));
+const revision = candidateRevision(root);
 const host = process.env.PHONE_QA_SSH;
 const workspace = process.env.PHONE_QA_WORKSPACE;
 assert.ok(host && /^[\w@.-]+$/.test(host) && !host.startsWith('-') && /^wind-[\w-]+$/.test(workspace), 'Set PHONE_QA_SSH and PHONE_QA_WORKSPACE to a synced cloud checkout');
 assert.ok(Number.isInteger(apiPort) && apiPort > 1024 && apiPort < 65536);
 const tunnel = spawn('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes',
   '-L', `127.0.0.1:${apiPort}:127.0.0.1:${apiPort}`, host,
-  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
+  `cd /home/agent/workspace/${workspace} && PATH=/home/agent/node24/bin:$PATH NODE_OPTIONS=--max-old-space-size=3072 CI=1 EXPO_NO_TELEMETRY=1 PHONE_QA_WEB_DIR=.expo/a53-web PHONE_QA_API_PORT=${apiPort} PHONE_QA_EXPECTED_REVISION=${revision} timeout -k 15s 900s taskset -c 0-1 /home/agent/node24/bin/node --disable-warning=ExperimentalWarning scripts/check-phone-real-user.mjs --serve-fixtures`],
   { stdio: ['pipe', 'pipe', 'inherit'] });
 let reversed = false, forwarded = false;
+const fixtureProof = collectFixtureProof(createInterface({ input: tunnel.stdout }));
+let stdinFailed = false;
+tunnel.stdin.on('error', () => { stdinFailed = true; });
+const fixtureExit = new Promise(resolve => {
+  tunnel.once('error', () => resolve({ code: null, signal: null, failed: true }));
+  tunnel.once('close', (code, signal) => resolve({ code, signal, failed: false }));
+});
+const fixtureCompletion = async () => {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.all([fixtureExit, fixtureProof.finished]).then(([exit, proof]) => ({ exit: { ...exit, failed: exit.failed || stdinFailed }, proof })),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out closing the owned fixture process')), 30_000); }),
+    ]);
+  } catch (error) {
+    try { tunnel.kill(); } catch { /* only our owned child */ }
+    throw error;
+  } finally { clearTimeout(timer); }
+};
 
-let browser, page;
+let browser, page, initial, summary, primaryFailure;
 const reports = [];
 const runtimeErrors = [];
 const behavioralFailures = [];
 try {
-  let seed;
-  for await (const line of createInterface({ input: tunnel.stdout })) {
-    if (line.startsWith('WIND_FIXTURES ')) { seed = JSON.parse(line.slice(14)); break; }
-  }
+  const seed = await fixtureProof.ready;
   assert.ok(seed, 'Cloud fixture server failed to start');
+  initial = verifyFixtureStart(seed, revision, base);
+  candidateRevision(root, revision);
+  writePhoneReceipt(latest, { status: 'incomplete', passed: false, runId, ...initial });
+  const { model } = phone();
   adb(['reverse', '--no-rebind', `tcp:${apiPort}`, `tcp:${apiPort}`]);
   reversed = true;
   adb(['forward', '--no-rebind', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
@@ -318,15 +314,16 @@ try {
     page = await ctx.newPage();
   } catch {
     // Older Android Chrome (e.g. Chrome 101 on Android 9 Tab S4) rejects Playwright's Target.createTarget;
-    // reuse an isolated about:blank tab or open one via CDP /json/new without touching user tabs.
-    page = ctx.pages().find(p => p.url() === 'about:blank');
-    if (!page) {
-      await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' }).catch(() => fetch(`${cdp}/json/new?about:blank`));
-      await browser.close();
-      browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
-      page = browser.contexts()[0].pages().find(p => p.url() === 'about:blank');
-    }
-    assert.ok(page, 'Could not open or attach to an isolated about:blank tab in Android Chrome');
+    // Give our own new tab a unique marker. Even a blank pre-existing tab belongs to the user.
+    const marker = `about:blank#wind-${randomUUID()}`;
+    const endpoint = `${cdp}/json/new?${encodeURIComponent(marker)}`;
+    let opened = await fetch(endpoint, { method: 'PUT' });
+    if (opened.status === 405) opened = await fetch(endpoint);
+    assert.ok(opened.ok, 'Could not create an isolated Chrome tab');
+    await browser.close();
+    browser = await chromium.connectOverCDP(cdp, { timeout: 30_000 });
+    page = browser.contexts()[0].pages().find(p => p.url() === marker);
+    assert.ok(page, 'Could not attach to the new isolated Chrome tab');
   }
   page.setDefaultTimeout(20_000);
   await page.bringToFront();
@@ -434,18 +431,36 @@ try {
     reports.push(await auditPage(page, 'pin-open-credits', lang, { outDir, alwaysShot: true }));
     await credits.click();
 
-    // 3. Searching Ride (WITH driver offer) -> Cancel -> Keep -> Cancel -> Confirm -> Cancelled -> Order Again!
+    // 3. Searching Ride (WITH driver offer) -> Auto-open decision -> Cancel -> Keep (stays open) -> Collapse peek -> Cancel -> Keep (collapses!) -> Cancel -> Confirm -> Cancelled -> Order Again!
     await page.goto(`${base}/order/${seed.rides[lang].id}`, { waitUntil: 'domcontentloaded' });
     await page.getByText(c.findingTitle, { exact: true }).waitFor();
     await waitForMap();
-    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 800 }));
+    await page.getByRole('button', { name: c.sheetCollapse, exact: true }).waitFor();
     const cancelBtn = page.getByRole('button', { name: c.offerCancelFree, exact: true }).or(page.getByRole('button', { name: c.cancelOrder, exact: true }));
+    const firstAccept = page.getByRole('button', { name: new RegExp(c.offerAcceptCash.split('{p}').join('.+')) }).first();
+    await firstAccept.waitFor();
+    const acceptBox = await firstAccept.boundingBox(), cancelBox = await cancelBtn.first().boundingBox();
+    if (!acceptBox || !cancelBox || acceptBox.y + acceptBox.height > cancelBox.y) {
+      behavioralFailures.push(`[${lang}] ${model}: First offer Accept is not fully visible above Cancel on auto-opened sheet`);
+    }
+    reports.push(await auditPage(page, 'a53-03a-order-searching-offers-open', lang, { outDir, expectMapOpen: true, alwaysShot: true, settleMs: 800 }));
     await cancelBtn.first().click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.offerCancelFree, exact: true }).count() > 0) {
       behavioralFailures.push(`[${lang}] ${model}: Duplicate footer Cancel visible while CancelOrderCard is open`);
     }
     reports.push(await auditPage(page, 'a53-03b-order-cancel-open', lang, { outDir, expectMapOpen: true, alwaysShot: true, settleMs: 450 }));
+    await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
+    await page.waitForTimeout(450);
+    if (await page.getByRole('button', { name: c.sheetCollapse, exact: true }).count() === 0) {
+      behavioralFailures.push(`[${lang}] ${model}: Keep did not return to open offers sheet`);
+    }
+    await page.getByRole('button', { name: c.sheetCollapse, exact: true }).click();
+    await page.waitForTimeout(450);
+    await page.getByRole('button', { name: c.sheetExpand, exact: true }).waitFor();
+    reports.push(await auditPage(page, 'a53-03a-order-searching-offers', lang, { outDir, minMapPct: 35, alwaysShot: true, settleMs: 600 }));
+    await cancelBtn.first().click();
+    await page.waitForTimeout(450);
     await page.getByRole('button', { name: c.keepMyRide, exact: true }).click();
     await page.waitForTimeout(450);
     if (await page.getByRole('button', { name: c.sheetExpand, exact: true }).count() === 0) {
@@ -511,10 +526,39 @@ try {
   await page.close().catch(() => {});
 
   const totalFindings = reports.reduce((s, r) => s + r.findings.length, 0);
-  const summary = { model, serial, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
-  writeFileSync(join(outDir, 'phone-report.json'), JSON.stringify(summary, null, 2));
+  const passed = totalFindings === 0 && behavioralFailures.length === 0 && runtimeErrors.length === 0;
+  summary = { status: passed ? 'passed' : 'failed', passed, model, totalStages: reports.length, totalFindings, behavioralFailures, runtimeErrors, reports };
+} catch (error) {
+  primaryFailure = error;
+  throw error;
+} finally {
+  if (page && !page.isClosed()) {
+    console.error(runtimeErrors.slice(-4));
+    await page.screenshot({ path: join(outDir, 'failure.png') }).catch(() => {});
+    await page.close().catch(() => {});
+  }
+  if (browser) await browser.close().catch(() => {});
+  try {
+    summary = await finishPhoneReceipt(latest, {
+      runId, summary, initial,
+      cleanup: [
+        () => tunnel.stdin.end(),
+        () => { if (reversed) adb(['reverse', '--remove', `tcp:${apiPort}`]); },
+        () => { if (forwarded) adb(['forward', '--remove', `tcp:${cdpPort}`]); },
+      ],
+      completion: fixtureCompletion,
+      checkRevision: () => candidateRevision(root, revision),
+    });
+  } catch (error) {
+    if (!primaryFailure) throw error;
+    console.error('Owned fixture cleanup or final proof did not complete');
+  }
+}
+if (summary) {
+  const { model, totalFindings } = summary;
   console.log('PHONE_REAL_USER_QA:', JSON.stringify({
-    model, serial,
+    runId: summary.runId, fixtureRunId: summary.fixtureRunId, revision: summary.revision, sha256: summary.sha256,
+    model,
     totalStages: summary.totalStages,
     totalFindings,
     behavioralFailuresCount: behavioralFailures.length,
@@ -528,14 +572,4 @@ try {
   assert.equal(behavioralFailures.length, 0, `${model} QA found ${behavioralFailures.length} behavioral defects`);
   assert.equal(runtimeErrors.length, 0, `${model} QA found ${runtimeErrors.length} runtime errors`);
   console.log(`PASS real-user QA: ${reports.length} stages verified on physical device ${model}`);
-} finally {
-  if (page && !page.isClosed()) {
-    console.error(runtimeErrors.slice(-4));
-    await page.screenshot({ path: join(outDir, 'failure.png') }).catch(() => {});
-    await page.close().catch(() => {});
-  }
-  if (browser) await browser.close().catch(() => {});
-  tunnel.stdin.end();
-  if (reversed) adb(['reverse', '--remove', `tcp:${apiPort}`]);
-  if (forwarded) adb(['forward', '--remove', `tcp:${cdpPort}`]);
 }

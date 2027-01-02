@@ -4,6 +4,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { bookingQuoteHoldCases } from './support/booking-quote-hold-cases.mjs';
 import { newBooking, orderRequest, pendingKey, readBooking } from '../src/booking.ts';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../src/booking-submit.ts';
+import { deadlineMilliseconds } from '../src/api-clock.ts';
 import { aloud, isValidPhone } from '../src/model.ts';
 
 // Reproduction for the booking submit/promo guards (pilot 22526cc, src/app/book.tsx).
@@ -23,7 +25,7 @@ assert.ok(guards.includes('submitBlocked') && guards.includes('promoBlocked'), '
 
 const applyPromoSrc = source.slice(source.indexOf('  async function applyPromo(code: string) {'), source.indexOf('  function switchService'));
 const submitSrc = source.slice(source.indexOf('  async function submit() {'), source.indexOf('  /** Drop a command'));
-assert.ok(applyPromoSrc.includes('/promos/check') && submitSrc.includes("'/orders'") && submitSrc.includes('storage.set') && submitSrc.includes('newBooking'),
+assert.ok(applyPromoSrc.includes('/promos/check') && submitSrc.includes("'/orders'") && submitSrc.includes('storage.set') && submitSrc.includes('buildBookingCommand'),
   'the real applyPromo and submit callbacks must be extracted from book.tsx');
 const extracted = ts.transpileModule(guards + '\n' + applyPromoSrc + '\n' + submitSrc + '\nglobalThis.applyPromo = applyPromo;\nglobalThis.submit = submit;',
   { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -57,7 +59,7 @@ function harness(overrides = {}) {
   state.sameDayAllowed ??= state.sameDayOpen && state.scheduledFor == null;
   const calls = { writes: [], posts: [], setChecking: [], setPromo: [], navigations: [] };
   const context = {
-    sending: { current: false }, settled: { current: false }, latest: { current: null }, scrollRef: { current: null }, fixMarked: { current: false },
+    sending: { current: false }, settled: { current: false }, latest: { current: state.pending }, scrollRef: { current: null }, fixMarked: { current: false },
     alive: { current: true }, apiSessionRevision: () => 0,
     savedKey: pendingKey(101),
     storage: { set: async (key, value, secure) => { calls.writes.push({ key, value, secure }); } },
@@ -68,7 +70,7 @@ function harness(overrides = {}) {
       throw new Error('unexpected api call ' + path); },
     ApiError: class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } },
     errorCode: e => (e && typeof e === 'object' && 'code' in e) ? e.code : undefined,
-    isValidPhone, newBooking, orderRequest,
+    isValidPhone, newBooking, orderRequest, bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired, deadlineMilliseconds,
     router: { replace: url => { calls.navigations.push(url); } },
     refresh: async () => {}, requote: () => {},
     haptic: { error() {}, success() {}, tap() {} },
@@ -255,11 +257,11 @@ for (const [label, overrides] of [
     assert.equal(h.calls.setChecking.includes(true), false, 'checking must not be set');
   });
 }
-await check('applyPromo checks the typed code against the current price', async () => {
+await check('applyPromo checks the typed code against the current price and service', async () => {
   const h = harness();
   await h.applyPromo('SAVE5');
-  assert.deepEqual(h.calls.posts, [{ path: '/promos/check', body: { code: 'SAVE5', price: 48 } }]);
-  assert.deepEqual(h.calls.setPromo, [{ code: 'SAVE5', discount: 5, price: 48 }]);
+  assert.deepEqual(h.calls.posts, [{ path: '/promos/check', body: { code: 'SAVE5', price: 48, service: 'parcel' } }]);
+  assert.deepEqual(h.calls.setPromo, [{ code: 'SAVE5', discount: 5, price: 48, service: 'parcel' }]);
   assert.deepEqual(h.calls.setChecking, [true, false]);
 });
 

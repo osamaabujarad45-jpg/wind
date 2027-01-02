@@ -3,6 +3,7 @@
 // from Help › App tour. Arabic first: a swipe to the right turns the page forward in Arabic, to the left in English.
 import { useEffect, useRef, useState } from 'react';
 import { PanResponder, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useTextScale } from './use-text-scale';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ArtName, HeroName } from './art';
 import { ArtScene } from './art-scene';
@@ -52,7 +53,7 @@ export function WelcomeCarousel({ mode, onDone }: { mode: 'onboarding' | 'replay
   const styles = useStyles();
   const { me, publicEnabledServices, language, setLanguage } = useSession();
   const { c, rtl } = useCopy();
-  const { width, fontScale, height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions(), fontScale = useTextScale();
   const tight = (width <= 360 && fontScale > 1.3) || (width < 390 && fontScale > 1.5); // the name would be cut beside the two pills: the logo carries it alone
   const slides = tourSlides(me?.capabilities?.enabledServices ?? publicEnabledServices);
   const [at, setAt] = useState(0);

@@ -63,10 +63,13 @@ export async function setCaptainOffline(db: Persistence, userId: number, reason:
   });
 }
 
+/** Every read of the board or the trips passes here, for each captain every few seconds, and each write waits for the disk. Half a
+ * minute is fine enough for a limit of thirty. */
+const ACTIVITY_WRITE_MS = 30_000;
 export async function captainActivity(db: Persistence, userId: number, sessionHash: string, now = Date.now()) {
   await db.run(`UPDATE sessions SET last_activity_at = ? WHERE token_hash = ? AND user_id = ? AND active_mode = 'captain'
     AND captain_online_at IS NOT NULL AND last_activity_at > ? AND last_activity_at <= ? AND ${liveSession}`,
-  now, sessionHash, userId, now - captainIdleMs, now - 5_000, ...expiry(now));
+  now, sessionHash, userId, now - captainIdleMs, now - ACTIVITY_WRITE_MS, ...expiry(now));
 }
 
 export async function captainOfflineReason(db: Persistence, userId: number, sessionHash: string, now = Date.now(), onLaunch = false): Promise<OfflineReason | null> {
@@ -103,23 +106,37 @@ export async function modeAuthority(db: Persistence, sessionHash: string, actorI
   return { account, session };
 }
 
+type ModeCheck = { db: Persistence; account: Row; actorId: number; mode: AccountMode; shopEnabled: boolean; fail: Fail };
+
+async function assertModeAllowed({ db, account, actorId, mode, shopEnabled, fail }: ModeCheck) {
+  if (mode === 'captain') {
+    if (!captainGrant(account)) fail(403, 'profile_not_active');
+    return;
+  }
+  if (mode !== 'shop') return;
+  if (!shopEnabled) fail(403, 'profile_not_active');
+  if (!await db.one('SELECT 1 FROM merchants WHERE owner_user_id = ?', actorId)) fail(403, 'profile_not_active');
+}
+
 export async function switchSessionMode(db: Persistence, sessionHash: string, actorId: number,
   mode: AccountMode, revision: number, shopEnabled: boolean, fail: Fail) {
   const now = Date.now();
   const { account, session } = await modeAuthority(db, sessionHash, actorId, now, fail);
   if (session.mode_revision !== revision) fail(409, 'mode_changed');
-  if (session.active_mode === mode) return;
+  const check: ModeCheck = { db, account, actorId, mode, shopEnabled, fail };
+  if (session.active_mode === mode) {
+    await assertModeAllowed(check);
+    return;
+  }
   if (session.active_mode === 'captain') {
     if (await captainHasWork(db, actorId)) fail(409, 'work_in_hand');
     await setCaptainOffline(db, actorId);
   }
+  await assertModeAllowed(check);
   if (mode === 'captain') {
-    if (!captainGrant(account)) fail(403, 'profile_not_active');
     await clearExpiredCaptain(db, actorId, now);
     if (await db.one("SELECT 1 FROM sessions WHERE user_id = ? AND active_mode = 'captain'", actorId)) fail(409, 'captain_elsewhere');
   }
-  if (mode === 'shop' && (!shopEnabled || !await db.one('SELECT 1 FROM merchants WHERE owner_user_id = ?', actorId)))
-    fail(403, 'profile_not_active');
   await db.run(`UPDATE sessions SET active_mode = ?, mode_revision = mode_revision + 1, captain_online_at = NULL, captain_offline_reason = NULL,
     last_activity_at = ? WHERE token_hash = ?`, mode, now, sessionHash);
   await db.run("INSERT INTO security_events(actor_id,action,detail,created_at) VALUES (?,'PROFILE_MODE_CHANGED',?,?)",

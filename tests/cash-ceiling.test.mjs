@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // ADM-12 / owner decision D-1: no order may collect more cash at the door than the per-order ceiling (default ₪500).
 // Every path that sets the customer's price checks it: the price screen, booking, a driver's own offer, accepting that
 // offer, the partner quote, and a destination change.
@@ -32,7 +33,7 @@ try {
   const customer = await call('/auth/register', { body: { phone: '0599410002', name: 'Maha', password: 'secret1' } });
   const driver = await call('/auth/register', { body: { phone: '0599410003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
-  const ceiling = value => call('/admin/settings', { token: admin.token, body: { orderCashCeiling: value } });
+  const ceiling = value => saveAdminSettings(call, admin.token, { orderCashCeiling: value });
 
   // ---- the setting: shown to the app, stored, bounded like every other setting ----
   assert.equal((await call('/me', { token: customer.token })).settings.orderCashCeiling, 500);

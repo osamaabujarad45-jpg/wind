@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { deliverDriverFix } from '../src/location-delivery.ts';
+import { clockProblem, deliverDriverFix, fixAge } from '../src/location-delivery.ts';
+import { noteServerDate } from '../src/api-clock.ts';
 const now = Date.now();
 const fix = { timestamp: now, coords: { latitude: 32, longitude: 35, heading: -1, accuracy: 8000 } };
 const original = { id: 'delivery', token: 'driver-token', actor: 2, orderId: 1 };
@@ -103,5 +104,40 @@ for (const status of [401, 403, 409]) {
   const h = harness(); let reads = 0;
   h.io.context = async () => ++reads === 1 ? original : null;
   await deliverDriverFix(fix, h.io, now); assert.equal(h.posts.length, 0, 'logout during secure-storage reads prevents upload');
+}
+// F9: a phone whose clock is wrong still shares, whichever clock its fixes carry; F8 and F10: a refused fix says why.
+{
+  const minutes = 60_000;
+  for (const wrong of [-600, -60, -20, 20, 60, 600].map(s => s * 1_000)) {
+    const phone = now + wrong, offset = -wrong;
+    assert.equal(fixAge(now, phone, offset), 0, `satellite time, phone clock ${wrong / 1_000} s out`);
+    assert.equal(fixAge(phone, phone, offset), 0, `phone time, phone clock ${wrong / 1_000} s out`);
+  }
+  assert.equal(fixAge(now - 20_000, now, 0), 20_000); assert.equal(fixAge(now - 30_001, now, 0), null); assert.equal(fixAge(now + 6_000, now, 0), null);
+  assert.equal(fixAge(now - 3 * minutes, now + 10 * minutes, -10 * minutes), null, 'an old fix is old on both clocks');
+  assert.equal(fixAge(NaN, now, 0), null);
+  assert.equal(clockProblem(0), undefined); assert.equal(clockProblem(20_000), undefined); assert.equal(clockProblem(-10 * minutes), 'clock');
+}
+{
+  const h = harness(), phone = now + 600_000; // the phone runs 10 minutes fast, and the server has said so
+  noteServerDate(new Date(now).toUTCString(), phone);
+  await deliverDriverFix(fix, h.io, phone); assert.equal(h.posts.length, 1); assert.ok(h.posts[0].body.age <= 1_000, 'satellite time is judged by the server clock');
+  await deliverDriverFix({ ...fix, timestamp: now - 300_000 }, h.io, phone + 20_000);
+  assert.equal(h.posts.length, 1); assert.equal(h.receipt().problem, 'clock');
+  await deliverDriverFix({ ...fix, timestamp: now + 40_000 }, h.io, phone + 40_000);
+  assert.equal(h.posts.length, 2); assert.equal(h.receipt().problem, undefined, 'the next accepted fix clears it');
+  noteServerDate(new Date(now).toUTCString(), now);
+}
+{
+  const h = harness(); let writes = 0; const save = h.io.acknowledge; h.io.acknowledge = async value => { writes++; await save(value); };
+  for (let i = 0; i < 5; i++) await deliverDriverFix({ ...fix, mocked: true, timestamp: now + i * 3_000 }, h.io, now + i * 3_000);
+  assert.equal(h.posts.length, 0); assert.equal(h.receipt().problem, 'mock'); assert.equal(writes, 1, 'written once, not for every refused fix');
+  await deliverDriverFix({ ...fix, timestamp: now - 60_000 }, h.io, now); assert.equal(h.receipt().problem, 'mock', 'an old fix explains nothing new');
+  h.io.post = async () => ({ status: 200, accepted: false, reason: 'outside_area' });
+  await deliverDriverFix({ ...fix, timestamp: now + 20_000 }, h.io, now + 20_000); assert.equal(h.receipt().problem, 'gps');
+  h.io.post = async () => ({ status: 200, accepted: false });
+  await deliverDriverFix({ ...fix, timestamp: now + 40_000 }, h.io, now + 40_000); assert.equal(h.receipt().problem, 'gps', 'still nothing accepted');
+  h.io.post = async () => { throw new Error('offline'); };
+  await deliverDriverFix({ ...fix, timestamp: now + 60_000 }, h.io, now + 60_000); assert.equal(h.receipt().problem, undefined, 'the network is now the reason');
 }
 console.log('PASS background location authority, freshness, stationary updates, expiry, retry and late callbacks');

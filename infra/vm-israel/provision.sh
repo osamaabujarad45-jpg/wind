@@ -71,9 +71,24 @@ if [ -e /etc/caddy/Caddyfile ] || [ -L /etc/caddy/Caddyfile ]; then
     { echo "Cannot reprovision while Caddy is in maintenance or its configuration is unreadable" >&2; exit 1; }
 fi
 export DEBIAN_FRONTEND=noninteractive
+KEY="" CADDY_NEW="" STATE_NEW="" OSRM_NEW=""
+cleanup() {
+  local rc=$?
+  set +e
+  local tmp
+  for tmp in "$KEY" "$CADDY_NEW" "$STATE_NEW" "$OSRM_NEW"; do
+    [ -n "$tmp" ] && rm -f -- "$tmp"
+  done
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 apt-get update -q
-apt-get install -y -q curl ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg unattended-upgrades xz-utils
+apt-get install -y -q curl ca-certificates debian-keyring debian-archive-keyring apt-transport-https gnupg unattended-upgrades xz-utils aapt
+command -v aapt >/dev/null 2>&1 || { echo "aapt is required for signed APK publish and rollback" >&2; exit 1; }
 
 install_node
 
@@ -81,7 +96,7 @@ install_node
 if ! command -v caddy >/dev/null; then
   # Staged, then installed in one rename, so an interrupted run can simply be repeated (Sol ops review 21 Nov).
   KEY=$(mktemp); curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o "$KEY"
-  install -m 644 "$KEY" /usr/share/keyrings/caddy-stable-archive-keyring.gpg; rm -f "$KEY"
+  install -m 644 "$KEY" /usr/share/keyrings/caddy-stable-archive-keyring.gpg; rm -f "$KEY"; KEY=""
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -q && apt-get install -y -q caddy
 fi
@@ -96,7 +111,7 @@ chown -R wind:wind /data && chmod 750 /data
 if [ ! -f /etc/wind-api.env ]; then
   ( umask 077   # only this file is root-only; the Caddyfile below must stay readable by caddy
   cat > /etc/wind-api.env <<EOF
-SUPPORT_CONTACT=+972597127547
+SUPPORT_CONTACT=${WIND_SUPPORT_CONTACT:-}
 WIND_PUSH_SUBJECT=https://$HOST
 WIND_TRUST_PROXY=1
 WIND_IDENTITY_MODE=operator-verified
@@ -105,6 +120,9 @@ WIND_DRIVER_PRESENCE=off
 WEB_ROOT=/opt/windapi/web
 EOF
   )
+fi
+if [ -z "${WIND_SUPPORT_CONTACT:-}" ]; then
+  echo "warning: set SUPPORT_CONTACT in /etc/wind-api.env before starting wind-api" >&2
 fi
 # The off-host backup target (no secret: the VM's managed identity authenticates).
 if [ -n "$BACKUP_ACCOUNT" ]; then printf 'WIND_BACKUP_ACCOUNT=%s\nWIND_BACKUP_CONTAINER=wind-backups\n' "$BACKUP_ACCOUNT" > /etc/wind-backup.env; chmod 644 /etc/wind-backup.env; fi
@@ -206,10 +224,12 @@ if [ -n "$TLS_ALIAS" ]; then
   STATE_NEW=$(mktemp "${TLS_ALIAS_FILE}.new.XXXXXX")
   printf '%s\n' "$TLS_ALIAS" > "$STATE_NEW"
   mv -f -- "$STATE_NEW" "$TLS_ALIAS_FILE"
+  STATE_NEW=""
 else
   rm -f -- "$TLS_ALIAS_FILE"
 fi
 mv -f "$CADDY_NEW" /etc/caddy/Caddyfile
+CADDY_NEW=""
 
 # The ingress hold (install-release.sh, restore.sh): while /etc/wind-ingress-hold exists Caddy does not start, at boot too.
 mkdir -p /etc/systemd/system/caddy.service.d
@@ -257,7 +277,7 @@ WantedBy=multi-user.target
 EOF
 OSRM_CHANGED=0
 cmp -s "$OSRM_NEW" /etc/systemd/system/wind-osrm.service || { install -m 644 "$OSRM_NEW" /etc/systemd/system/wind-osrm.service; OSRM_CHANGED=1; }
-rm -f "$OSRM_NEW"
+rm -f "$OSRM_NEW"; OSRM_NEW=""
 systemctl daemon-reload
 # A graph counts once its build finished: BUILD-MANIFEST is written only after the route corpus passed (recheck L-7). Its checksum
 # names the build, so a rebuild into the same directory is still picked up (L-6).

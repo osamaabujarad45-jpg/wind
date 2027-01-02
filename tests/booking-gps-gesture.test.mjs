@@ -45,7 +45,7 @@ const gesture = source.match(/onGesture=\{(\(\) => \{[^\n]*\})\}/)?.[1];
 assert.ok(locate.includes('pickupLocation') && confirm.includes('applyPlace') && gesture, 'booking callbacks must be present');
 let resolveFix, signal, cameraWrites = 0, confirmed = 0, locating = false;
 const context = {
-  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
+  AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, step: 'pin', pinFor: 'pickup',
   pickupLocation: next => { signal = next; return new Promise(resolve => { resolveFix = resolve; }); },
   get locating() { return locating; }, mapReady: true, pinMoving: false, pinPoint: { latitude: 31.9, longitude: 35.2 }, pinServed: 'ramallah', pinNote: 'Manual',
   setLocating: value => { locating = value; }, setLocationError() {}, setPinMoved() {}, setPinMoving() {}, setPinLabel() {},
@@ -81,7 +81,7 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
   let reply, requestSignal, loading = false, adopted = 0;
   const steps = [], previousPickup = { latitude: 31.9, longitude: 35.2 }, previousDropoff = { latitude: 32.22, longitude: 35.26 };
   const pin = {
-    useEffectEvent: callback => callback, describeSeq: { current: 0 },
+    useEffectEvent: callback => callback, describeSeq: { current: 0 }, pinPointRef: { current: null },
     AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'search', pinFor: 'pickup',
     accountId: 1, localityPin: false, previewPoint: null,
     pickupErrorKey(error) { throw error; }, // this setup must not swallow a failed success path
@@ -177,11 +177,11 @@ for (const enter of ['openPin', 'town', 'localityPickup', 'localityDropoff']) {
 // Dismiss has to run before the step changes: once the search field is unmounted there is nothing left to blur.
 const search = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const pick = search.match(/const pick = (\(place[^\n]*\});/)?.[1]?.replace(": TripPlace", "");
-const mapRow = search.match(/<Button title=\{c\.setOnMap\} icon="pin-outline" onPress=\{(\(\) => \{[^\n]*\})\} \/>/)?.[1];
+const mapRow = search.match(/choice\(c\.setOnMap, <Ionicons [^>]*\/>, (\(\) => \{[^\n]*?\}), field/)?.[1];
 assert.ok(pick && mapRow, 'the two ways out of the search step must be present');
 const order = [];
 const leaving = {
-  suggestSeq: { current: 0 }, setAnswer() {},
+  suggestSeqRef: { current: 0 }, setAnswer() {},
   Keyboard: { dismiss() { order.push('dismiss'); } }, haptic: { tap() {} }, field: 'pickup', setQuery() {},
   onPick() { order.push('leave'); }, onMap() { order.push('leave'); },
 };
@@ -295,7 +295,7 @@ assert.ok(search.includes('autoFocus={which === field}'), 'the active search fie
     assert.equal(spoken({ mapReady: false }), c.pin_wait);
     assert.equal(spoken({ locating: true }), c.locating);
     assert.equal(spoken({ pinServed: null }), c.pinOutsideArea);
-    assert.equal(spoken({ mapFailed: true }), title);
+    assert.equal(spoken({ mapFailed: true }), `${title}. ${c.pinUnavailable}`, 'the panel names the step and says why there is no map');
     if (mode === 'gesture') {
       state.onGesture();
       assert.equal(spoken(), c.pin_wait);

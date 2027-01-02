@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 // Exercise the actual registration queue with a Secure Store read that outlives its API session.
 const readStarted = Promise.withResolvers();
 const releaseRead = Promise.withResolvers();
-const fake = { revision: 1, prompts: 0, writes: [], calls: [], readStarted, releaseRead, delivering: false };
+const fake = { revision: 1, prompts: 0, writes: [], calls: [], readStarted, releaseRead, delivering: false, clearedResponses: 0 };
 globalThis.__nativePushSessionTest = fake;
 const modules = {
   'expo-notifications': `const fake = globalThis.__nativePushSessionTest;
@@ -13,6 +13,8 @@ const modules = {
     export const setNotificationHandler = () => {};
     export const addNotificationResponseReceivedListener = () => {};
     export const getLastNotificationResponseAsync = async () => null;
+    export const getLastNotificationResponse = () => null;
+    export const clearLastNotificationResponse = () => { fake.clearedResponses++; };
     export const setNotificationChannelAsync = async () => {};
     export const getPermissionsAsync = async () => ({ status: fake.granted ? 'granted' : 'undetermined', canAskAgain: true });
     export const requestPermissionsAsync = async () => { fake.prompts++; return { status: 'granted' }; };
@@ -55,7 +57,7 @@ const hooks = registerHooks({
   },
 });
 try {
-  const { registerNativePush } = await import(sourceUrl.href);
+  const { registerNativePush, unregisterNativePush } = await import(sourceUrl.href);
   const old = registerNativePush('en', 'once');
   await readStarted.promise;
   fake.revision++;
@@ -105,6 +107,12 @@ try {
   assert.equal(await registerNativePush('en'), false);
   assert.equal(nativePushRegistered(fake.revision), false, 'a refused registration unmutes the local alerts');
   fake.failWith = null;
+  // Sign-out unregistration clears both the local push mute and any cached OS notification response.
+  await mute();
+  const clearedBefore = fake.clearedResponses;
+  await unregisterNativePush();
+  assert.equal(nativePushRegistered(fake.revision), false, 'unregisterNativePush clears the session push mute');
+  assert.equal(fake.clearedResponses, clearedBefore + 1, 'unregisterNativePush clears cached OS launch response');
 } finally {
   hooks.deregister();
   delete globalThis.__nativePushSessionTest;

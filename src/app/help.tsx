@@ -1,7 +1,8 @@
 // Help & support: FAQ, contact, privacy. Open to everyone, signed in or not (store requirement).
 // /help?topic=password opens that answer directly (linked from "Forgot password?" on sign-in).
+import { Plate, PlateRow } from '../order-plates';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { Linking, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { api, privacyUrl, SUPPORT_URL } from '../api';
@@ -41,7 +42,7 @@ export default function Help() {
   const pickedOrderRef = pickedOrder && canReadOrders && pickedOrder.sessionRev === sessionRev && pickedOrder.userId === me.user.id && pickedOrder.role === me.user.role ? pickedOrder.code : undefined;
   const orderRef = paramOrderRef ?? pickedOrderRef;
   // The email answer is only true where the server can send a reset; until it says so, give the support path, which always works.
-  const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean }>({});
+  const [resetOptions, setResetOptions] = useState<{ emailReset?: boolean; emailResetLinkProof?: boolean; supportUrl?: string }>({});
   useEffect(() => {
     let active = true;
     void api<typeof resetOptions>('/auth/options').then(options => { if (active) setResetOptions(options); }).catch(() => {});
@@ -75,43 +76,43 @@ export default function Help() {
   // A link that will not open (no mail or WhatsApp app, a blocked browser) says so instead of a dead tap.
   const [linkFailed, setLinkFailed] = useState(false);
   const openLink = (url: string) => { setLinkFailed(false); void Linking.openURL(url).catch(() => setLinkFailed(true)); };
-  const supportUrl = SUPPORT_URL;
+  const supportUrl = SUPPORT_URL ?? resetOptions.supportUrl ?? null; // a build without its own contact uses the server's
   const contact = supportUrl && (() => openLink(orderRef && supportUrl.startsWith('https://wa.me/')
     ? `${supportUrl}?text=${encodeURIComponent(`${c.brand} · ${orderRef}`)}` : supportUrl));
-  const contactIcon = SUPPORT_URL?.startsWith('mailto:') ? 'mail-outline' : 'chatbubble-outline';
+  const contactIcon = supportUrl?.startsWith('mailto:') ? 'mail-outline' : supportUrl?.startsWith('tel:') ? 'call-outline' : 'chatbubble-outline';
   const footer = canUseSession ? <Button title={c.supportMessage} icon="chatbubbles-outline"
     onPress={() => router.push({ pathname: '/support', params: orderRef ? { order: String(Number(orderRef.slice(2))) } : {} })} />
     : contact ? <><ErrorText>{linkFailed ? c.err_link_open_failed : undefined}</ErrorText><Button title={c.support} icon={contactIcon} onPress={contact} /></> : undefined;
   return <Screen footer={footer}>
     <Header title={c.help} back />
     {orderRef && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.receiptNo}: {ltr(orderRef)}</Txt>}
-    {!orderRef && currentLatest && <ListGroup bare>
+    {!orderRef && currentLatest && <ListGroup>
       <ListRow icon="receipt-outline" label={c.helpLastOrder} below
         value={`${c[currentLatest.service]} · ${ltr(orderCode(currentLatest.id))} · ${date(currentLatest.createdAt)}`}
         onPress={() => { if (canReadOrders && (me.user.role === 'customer' || me.user.role === 'driver')) setPickedOrder({ sessionRev, userId: me.user.id, role: me.user.role, code: orderCode(currentLatest.id) }); }} />
     </ListGroup>}
 
     <Txt variant="label" header style={{ marginVertical: 12 }}>{c.faq}</Txt>
-    <View style={{ borderTopColor: palette.line, borderTopWidth: StyleSheet.hairlineWidth, marginBottom: 20 }}>
-      {shown.map((key, i) => {
+    <Plate style={{ marginBottom: 20 }}>
+      {shown.map(key => {
         const expanded = open === key;
-        return <View key={key} style={i < shown.length - 1 && { borderBottomColor: palette.line, borderBottomWidth: StyleSheet.hairlineWidth }}>
+        return <PlateRow key={key} style={{ paddingHorizontal: 16 }}>
           <Press accessibilityState={{ expanded }} accessibilityLabel={c[`q_${key}`]}
             onPress={() => setOpen(expanded ? null : key)}>
             <Row gap={12} style={{ minHeight: 52, paddingVertical: 8 }}>
               <Txt variant="title" style={{ flex: 1 }}>{c[`q_${key}`]}</Txt>
-              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={palette.olive} />
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={palette.forest} />
             </Row>
           </Press>
           {expanded && <View style={{ paddingBottom: 14 }}>
             <Txt>{key === 'password' ? passwordAnswer : c[`a_${key}`]}</Txt>
           </View>}
-        </View>;
+        </PlateRow>;
       })}
-    </View>
+    </Plate>
 
     {!contact && <Txt variant="caption" style={{ marginBottom: 8 }}>{c.noSupportLine}</Txt>}
-    <ListGroup bare>
+    <ListGroup>
       {canUseSession && contact && <ListRow label={c.support} multiline icon={contactIcon} onPress={contact} />}
       {SUPPORT_URL?.startsWith('https://wa.me/') && <ListRow label={c.sendFeedback} multiline icon="create-outline"
         onPress={() => openLink(`${SUPPORT_URL}?text=${encodeURIComponent(c.feedbackMessage)}`)} />}

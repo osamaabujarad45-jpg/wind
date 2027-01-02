@@ -16,7 +16,7 @@ process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = 'parcel';
 process.env.WIND_DRIVER_PRESENCE = 'off'; // Pilot direct acceptance. Offline is covered by check-scenarios.
 if (!process.argv.includes('--no-build')) {
-  const build = spawnSync(process.execPath, [resolve('node_modules/expo/bin/cli'), 'export', '-p', 'web', '--clear', '--output-dir', process.env.WEB_ROOT], {
+  const build = spawnSync(process.execPath, [resolve('node_modules/expo/bin/cli'), 'export', '-p', 'web', '--max-workers', '1', '--clear', '--output-dir', process.env.WEB_ROOT], {
     cwd: resolve('.'), encoding: 'utf8', env: { ...process.env, EXPO_PUBLIC_API_URL: base,
       EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH: '1', EXPO_UNSTABLE_TREE_SHAKING: '1' },
   });
@@ -48,7 +48,11 @@ try {
   for (let i = 1; i <= 105; i++) insert.run(customer.user.id, `Test parcel ${String(i).padStart(3, '0')}`, i <= 20 ? 20 : i <= 40 ? 40 : 60, at, at);
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await context.addInitScript(token => { localStorage.setItem('token', token); localStorage.setItem('language', 'en'); localStorage.setItem('onboarded', '1'); }, signedDriver.token);
+  await context.addInitScript(token => {
+    localStorage.setItem('token', token);
+    localStorage.setItem('language', localStorage.getItem('language') || 'en');
+    localStorage.setItem('onboarded', '1');
+  }, signedDriver.token);
   page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${base}/driver`, { waitUntil: 'domcontentloaded' });
@@ -100,6 +104,29 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByText(copy.en.jobsPagingUnavailable, { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await page.getByRole('button', { name: 'Show next jobs', exact: true }).count(), 0, 'old API must not offer a silent repeated page');
+  await page.unroute(isJobs);
+  // 360 × 756 is the OPPO viewport above the system buttons. Check both ends of Accept
+  // before a trial click can scroll a partially covered button out from behind the tabs.
+  await page.setViewportSize({ width: 360, height: 756 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const language of ['ar', 'en']) {
+    await page.evaluate(lang => {
+      localStorage.setItem('language', lang);
+      localStorage.setItem('theme', 'night');
+    }, language);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid^="captain-job-choice-"]').first().getByRole('button').click();
+    const decision = page.locator('[data-testid^="captain-job-decision-"]');
+    const accept = decision.getByRole('button', { name: copy[language].accept });
+    await accept.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `.expo/jobs-${language}.png` });
+    const hit = await accept.evaluate(button => {
+      const { x, width, top, bottom, height } = button.getBoundingClientRect();
+      return { top, bottom, height, clear: [top + 1, bottom - 1].every(y => button.contains(document.elementFromPoint(x + width / 2, y))) };
+    });
+    assert.ok(hit.height >= 48 && hit.clear, `${language} Accept must be fully tappable without scrolling: ${JSON.stringify(hit)}`);
+  }
   assert.deepEqual(errors, [], 'no unhandled browser errors');
   console.log('Driver UI navigates three pages and reports an old API without repeating a page');
 } catch (error) {

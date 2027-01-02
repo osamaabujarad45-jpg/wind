@@ -206,7 +206,8 @@ try {
   assert.equal(notices(released.id, 'job').length, 1, 'a resend repeats nothing');
 
   const talk = await call(`/jobs/${released.id}/accept`, { token: second.token, body: {} });
-  const message = { path: `/orders/${talk.id}/messages`, token: customer.token, body: { body: 'At the gate', requestId: randomUUID() } };
+  const message = { path: `/orders/${talk.id}/messages`, token: customer.token,
+    body: { body: 'At the gate', requestId: randomUUID(), expectedAssignment: `${talk.driverId}:${talk.assignedAt}` } };
   await failThenRetry(message, () => assert.equal(db.prepare('SELECT COUNT(*) n FROM order_messages WHERE order_id = ?').get(talk.id).n, 0));
   assert.deepEqual(notices(talk.id, 'message'), [second.user.id]);
   await call(message.path, message);
@@ -240,7 +241,7 @@ try {
 
   // And a background job: an order is never cancelled for waiting too long without its sender hearing it.
   const stale = await book();
-  db.prepare('UPDATE orders SET created_at = 1 WHERE id = ?').run(stale.id);
+  db.prepare('UPDATE orders SET created_at = 1, job_alerted_at = 1, updated_at = 1 WHERE id = ?').run(stale.id);
   db.exec("CREATE TRIGGER notice_fails BEFORE INSERT ON push_outbox BEGIN SELECT RAISE(ABORT, 'notice write failed'); END");
   try { await assert.rejects(expireStaleDemand()); } finally { db.exec('DROP TRIGGER notice_fails'); }
   assert.equal(state(stale.id).status, 'searching');

@@ -92,7 +92,8 @@ try {
   await call('/admin/routing', { expect: 401 });
   await call('/admin/routing', { token: customer.token, expect: 403 });
   const unmeasured = await call('/admin/routing', { token: admin.token });
-  assert.deepEqual(unmeasured, { provider: 'osrm', configured: true, healthy: null, checkedAt: null, reason: 'not_checked', timeoutMs: 3000 });
+  assert.deepEqual(unmeasured, { provider: 'osrm', configured: true, healthy: null, checkedAt: null, reason: 'not_checked', timeoutMs: 3000,
+    counters: { routeRequests: 0, osrmOk: 0, osrmErrors: 0, outsideGraph: 0, noRoute: 0, fallbacks: 0, cacheHits: 0, detourAttempts: 0, detourSucceeded: 0 } });
   const driver = await call('/auth/register', { body: { phone: '0599800003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   await call(`/admin/users/${driver.user.id}/approve`, { token: admin.token, body: {} });
 
@@ -339,6 +340,27 @@ try {
   assert.equal(geoCalls, 15, 'the partial answer was not cached: both lookups ran again');
   await call(`/places/search?q=${encodeURIComponent('ساحة ال')}`, { token: customer.token });
   assert.equal(geoCalls, 16);
+
+  // A cached route can pass its 30 s check and expire before the answer is written. Published apps read minutes without
+  // an ETA as current, so every answer must carry a live one. Each clock read moves 1 ms, and the offsets sweep the edge.
+  {
+    mode = 'ok';
+    const edge = '/route?from=31.8811,35.2011&to=32.2211,35.2611&journeyProtocol=1', readClock = Date.now;
+    let expiresAt = (await call(edge, { token: customer.token })).eta.validity.expiresAt, reused = 0;
+    try {
+      for (let before = 1; before <= 40; before++) {
+        let clock = expiresAt - before;
+        Date.now = () => clock++;
+        const earlier = calls, answer = await call(edge, { token: customer.token });
+        assert.ok(answer.eta, `minutes without an ETA, asked ${before} ms before the cached route expires`);
+        assert.ok(answer.eta.validity.expiresAt > answer.eta.serverTime);
+        assert.ok(answer.eta.serverTime >= expiresAt - before && answer.eta.serverTime <= clock, 'the ETA carries the time of the answer');
+        if (calls === earlier) reused++;
+        expiresAt = answer.eta.validity.expiresAt;
+      }
+    } finally { Date.now = readClock; }
+    assert.ok(reused > 0 && reused < 40, 'the sweep covers both sides of the expiry');
+  }
 
   console.log('route: ok');
 } finally {

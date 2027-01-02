@@ -6,19 +6,20 @@ import { join } from 'node:path';
 import { buildIntakeSubmit, openIntakeDraft } from '../src/admin-intake.ts';
 import { IntakeController, registerIntakeRoutes } from '../server/domain/intake.ts';
 import { copy } from '../src/copy.ts';
-import { buildCorridorBoard } from '../src/corridor-reliability.ts';
+import { buildCorridorBoard, isCorridorUnknown } from '../src/corridor-reliability.ts';
 import { selectVisibleCorridors } from '../src/roads-utils.ts';
 
 // 1. Corridor selection ranks closed > delayed > slow > open and honors city filters + expansion.
 const board = buildCorridorBoard([
   { id: 1, name: 'Qalandiya', cities: ['ramallah', 'jerusalem'], status: 'closed', reportedAt: 1000, agreeing: 3 },
-  { id: 2, name: 'Huwwara', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
-  { id: 3, name: 'Zaatra', cities: ['nablus'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 2, name: 'Huwwara', cities: ['nablus', 'ramallah'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 3, name: 'Zaatra', cities: ['nablus', 'ramallah'], status: 'slow', reportedAt: 1000, agreeing: 2 },
+  { id: 4, name: 'Anabta', cities: ['nablus', 'tulkarm'], status: 'slow', reportedAt: 1000, agreeing: 2 },
 ]);
 
 const allCompact = selectVisibleCorridors(board, 'all', false);
 assert.ok(allCompact.visible.length >= 4, 'shows disrupted corridors in compact view');
-assert.equal(allCompact.visible[0].state, 'closed', 'closed corridors sort first');
+assert.deepEqual(allCompact.visible.slice(0, 4).map(c => c.state), ['closed', 'delayed', 'slow', 'open'], 'closed, then delayed, then slow, then the rest');
 assert.ok(allCompact.visible.every((item, idx) => idx === 0 || item.state !== 'closed' || allCompact.visible[idx - 1].state === 'closed'));
 
 const nablusOnly = selectVisibleCorridors(board, 'nablus', false);
@@ -29,6 +30,22 @@ const allOpen = selectVisibleCorridors(buildCorridorBoard([]), 'all', false);
 assert.equal(allOpen.visible.length, 4, 'compact clear board shows top 4 corridors');
 assert.equal(allOpen.hasMore, true, 'clear board offers Show more');
 assert.equal(selectVisibleCorridors(buildCorridorBoard([]), 'all', true).visible.length, board.length);
+const knownOpen = buildCorridorBoard([
+  { id: 9, name: 'Open gate', cities: ['ramallah', 'nablus'], status: 'open', reportedAt: 1000, agreeing: 1 },
+], [['ramallah', 'nablus']])[0];
+const unknownOpen = buildCorridorBoard([], [['bethlehem', 'hebron']])[0];
+assert.equal(isCorridorUnknown(knownOpen), false);
+assert.equal(isCorridorUnknown(unknownOpen), true);
+assert.deepEqual(selectVisibleCorridors([unknownOpen, knownOpen], 'all', true).visible.map(c => c.key), ['ramallah:nablus', 'bethlehem:hebron'],
+  'a known open corridor sorts before an unknown corridor');
+
+const row = (key, state, confidence) => ({ ...knownOpen, key, state, confidence });
+const mixedRows = [...['a', 'b', 'c'].map(key => row(key, 'open', 'baseline')), row('d', 'open', 'high'),
+  ...['e', 'f', 'g', 'h', 'i'].map(key => row(key, 'slow', 'baseline'))];
+assert.deepEqual(selectVisibleCorridors(mixedRows, 'all', false).visible.map(c => c.key), ['e', 'f', 'g', 'h', 'i'],
+  'the short list keeps every disrupted road, whatever its confidence');
+assert.deepEqual(selectVisibleCorridors(mixedRows.slice(0, 5), 'all', false).visible.map(c => c.key), ['e', 'd', 'a', 'b'],
+  'then known open roads, then roads without a report');
 
 // 2. Intake draft snapshot prevents a background poll flip from silently turning Pause into Resume.
 const pauseDraft = openIntakeDraft(false);

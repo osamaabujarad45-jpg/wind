@@ -5,8 +5,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { copy, fill } from '../src/copy.ts';
-import { city } from '../src/model.ts';
+import { adminShopCancels, city, merchantRejects } from '../src/model.ts';
 import { bucketCounts, filterOrders, merchantBucket, merchantFilters, merchantSnapshot, readMerchantSnapshot, MERCHANT_SNAPSHOT_ROWS } from '../src/merchant-orders.ts';
+import { counterProblem, merchantOrderOver, merchantStep } from '../src/merchant-order-state.ts';
 import { receiptActions } from '../src/receipt-actions.ts';
 import { sendToRecipient, shareMessage, shareableCode, whatsappLink } from '../src/share-message.ts';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftQty, shopEditBody } from '../src/shop-edit.ts';
@@ -178,11 +179,35 @@ const shopOrder = (id, status, state, extra = {}) => ({ id, status, service: 'sh
 const inbox = [shopOrder(1, 'requested', null), shopOrder(2, 'requested', 'accepted'), shopOrder(3, 'requested', 'preparing'), shopOrder(4, 'requested', 'awaiting_approval'),
   shopOrder(5, 'searching', 'ready'), shopOrder(6, 'assigned', 'ready'), shopOrder(7, 'in_transit', 'handed_over'), shopOrder(8, 'completed', 'handed_over'), shopOrder(9, 'cancelled', null)];
 assert.deepEqual(inbox.map(merchantBucket), ['new', 'preparing', 'preparing', 'preparing', 'ready', 'ready', 'done', 'done', 'done']);
-assert.deepEqual(merchantFilters, ['all', 'new', 'preparing', 'ready', 'done']);
-assert.deepEqual(bucketCounts(inbox), { all: 9, new: 1, preparing: 3, ready: 2, done: 3 });
+// An order that ended keeps its last shop step ("ready", "preparing"): the shop reads the ending, in its own words, and is offered no step.
+// The captain at the counter reported a missing item: the row read just "Preparing", in the middle of the list, and the page still offered a code
+// the server refuses until the shop has packed it again.
+const reported = { status: 'at_pickup', shop: { state: 'preparing', handoverException: 'missing_item' } };
+for (const words of [copy.en, copy.ar]) assert.equal(merchantStep(words, reported), words.adminAttn_handover);
+assert.equal(merchantStep(copy.en, { status: 'at_pickup', shop: { state: 'preparing', handoverException: null } }), copy.en.merchantState_preparing);
+assert.deepEqual([reported, { ...reported, status: 'cancelled' }, { ...reported, shop: { ...reported.shop, state: 'awaiting_approval' } }].map(counterProblem), [true, false, false]);
+assert.match(source('src/app/merchant/order/[id].tsx'), /const code4 = !over && s\.pickupCode && !s\.handoverException &&/);
+assert.match(source('src/app/merchant/index.tsx'), /\[\.\.\.fresh, \.\.\.waiting\.filter\(counterProblem\), /);
+assert.match(source('src/merchant-settings.tsx'), /c\.adminShopPayable, \{ r:/, 'why nothing is payable yet stands beside the amount');
+const endedStep = (status, state, cancelReason, words = copy.en) => merchantStep(words, { status, shop: { state, cancelReason } });
+assert.equal(endedStep('completed', 'handed_over'), copy.en.completed, 'a delivered order does not stay "With the captain"');
+assert.equal(endedStep('at_pickup', 'ready'), copy.en.merchantState_ready);
+assert.equal(endedStep('cancelled', null, 'customer_before_accept'), 'Customer cancelled');
+assert.equal(endedStep('cancelled', null, 'out_of_stock', copy.ar), `${copy.ar.cancelled} · ${copy.ar.merchantReject_out_of_stock}`);
+for (const reason of ['customer_before_accept', 'accept_expired', 'below_minimum', ...adminShopCancels, ...merchantRejects]) for (const words of [copy.ar, copy.en]) {
+  const said = endedStep('cancelled', 'preparing', reason, words);
+  assert.ok(said && !said.includes('undefined') && said !== words.cancelled, reason);
+  assert.notEqual(said, words[`shopCancel_${reason}`], `${reason}: the customer's sentence is not the shop's`);
+}
+assert.ok(merchantOrderOver({ status: 'cancelled' }) && !merchantOrderOver({ status: 'returning' }));
+const shopOrderScreen = source('src/app/merchant/order/[id].tsx');
+assert.match(shopOrderScreen, /preparing = s\.state === 'preparing' && !over/);
+assert.match(shopOrderScreen, /const canStart = !over && s\.state === 'accepted';[\s\S]*?\{canStart && <>[\s\S]*?c\.merchantStartPreparing/, 'no "Start preparing" on an order that ended');
+assert.match(shopOrderScreen, /const code4 = !over && s\.pickupCode/, 'no pickup code to hand out for an order that ended');
+assert.deepEqual(merchantFilters, ['new', 'preparing', 'ready', 'done']);
+assert.deepEqual(bucketCounts(inbox), { new: 1, preparing: 3, ready: 2, done: 3 });
 assert.deepEqual(filterOrders(inbox, 'ready').map(o => o.id), [5, 6]);
-assert.equal(filterOrders(inbox, 'all').length, 9);
-assert.deepEqual(bucketCounts([]), { all: 0, new: 0, preparing: 0, ready: 0, done: 0 });
+assert.deepEqual(bucketCounts([]), { new: 0, preparing: 0, ready: 0, done: 0 });
 for (const key of merchantFilters) assert.ok(en[`merchantFilter_${key}`] && ar[`merchantFilter_${key}`]);
 const now = 1_800_000_000_000, maxAge = 60 * 60_000;
 const snapshot = merchantSnapshot(5, 12, inbox, now);
@@ -215,10 +240,11 @@ assert.ok(JSON.stringify(many).length < 1000, 'small enough for the encrypted st
 const merchant = source('src/app/merchant/index.tsx');
 assert.match(merchant, /cacheMerchantOrders\(actorId, merchantId, orders\)/);
 assert.match(merchant, /savedMerchantOrders\(actorId, merchantId\)/);
-assert.match(merchant, /saved\.actorId === actorId && saved\.merchantId === merchantId/, 'offline snapshot never renders across an actor or merchant identity switch');
+assert.match(merchant, /saved\?\.sessionRev === sessionRev &&\s+ownsSnapshot\(saved\.snapshot, actorId, merchantId\) \? saved : null/, 'the render path gates cached orders by session and identity');
+assert.match(merchant, /function ownsSnapshot\([^{]+\{\s+return snapshot\.actorId === actorId && snapshot\.merchantId === merchantId;/, 'both the actor and the merchant must match');
 assert.match(merchant, /me\?\.user\?\.id/, 'optional user chain handles partial session state');
-assert.match(merchant, /<FilterChips[\s\S]*?merchantFilters\.map/);
-assert.match(merchant, /filterOrders\(ordered, filter\)/);
+assert.match(merchant, /<Choices[\s\S]*?merchantFilters\.map/);
+assert.match(merchant, /filterOrders\(ordered, activeFilter\)/);
 assert.match(source('src/protected-recovery.ts'), /'merchant-orders'/);
 assert.match(source('src/protected-recovery.ts'), /slot === 'shop-checkout' \|\| slot === 'merchant-orders'/, 'the shop copy only expires; it schedules no wake');
 

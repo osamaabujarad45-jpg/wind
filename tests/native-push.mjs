@@ -167,8 +167,8 @@ try {
   const seen = [];
   await drain(new DurableWorker(conn, { expoTransport: async (token, message, ttl) => { seen.push({ to: token.expo_push_token, message: JSON.parse(message), ttl }); } }));
   assert.equal(seen.length, 1); assert.equal(seen[0].to, rawDelivered);
-  assert.deepEqual(Object.keys(seen[0].message).sort(), ['eventId', 'kind', 'lang', 'order', 'url']);
-  assert.equal(seen[0].message.kind, 'message'); assert.equal(seen[0].message.order, dOrder);
+  assert.deepEqual(Object.keys(seen[0].message).sort(), ['eventId', 'kind', 'lang', 'order', 'recipient', 'url']);
+  assert.equal(seen[0].message.kind, 'message'); assert.equal(seen[0].message.order, dOrder); assert.equal(seen[0].message.recipient, dUser);
   assert.equal((await outboxRow(deliveredRow.event_id, deliveredRow.destination)).status, 'delivered');
   assert.equal((await conn.one('SELECT count(*) n FROM consumer_inbox WHERE event_id=?::uuid AND destination=?', deliveredRow.event_id, deliveredRow.destination)).n, 1);
 

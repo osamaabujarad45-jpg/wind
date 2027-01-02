@@ -22,6 +22,12 @@
     },
     {
       "type": "index",
+      "name": "checkpoint_confirmations_user",
+      "tableName": "checkpoint_confirmations",
+      "sql": "CREATE INDEX checkpoint_confirmations_user ON checkpoint_confirmations(user_id)"
+    },
+    {
+      "type": "index",
       "name": "checkpoint_reports_recent",
       "tableName": "checkpoint_reports",
       "sql": "CREATE INDEX checkpoint_reports_recent ON checkpoint_reports(checkpoint_id, created_at)"
@@ -136,6 +142,12 @@
     },
     {
       "type": "index",
+      "name": "native_push_tokens_session",
+      "tableName": "native_push_tokens",
+      "sql": "CREATE INDEX native_push_tokens_session ON native_push_tokens(auth_session_hash)"
+    },
+    {
+      "type": "index",
       "name": "native_push_tokens_user",
       "tableName": "native_push_tokens",
       "sql": "CREATE INDEX native_push_tokens_user ON native_push_tokens(user_id, created_at)"
@@ -172,9 +184,21 @@
     },
     {
       "type": "index",
+      "name": "orders_driver_money",
+      "tableName": "orders",
+      "sql": "CREATE INDEX orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents)"
+    },
+    {
+      "type": "index",
       "name": "orders_driver_stats",
       "tableName": "orders",
       "sql": "CREATE INDEX orders_driver_stats ON orders(driver_id, status, rating, price_rating)"
+    },
+    {
+      "type": "index",
+      "name": "orders_settled",
+      "tableName": "orders",
+      "sql": "CREATE INDEX orders_settled ON orders(status, COALESCE(completed_at, updated_at))"
     },
     {
       "type": "index",
@@ -187,6 +211,12 @@
       "name": "orders_status",
       "tableName": "orders",
       "sql": "CREATE INDEX orders_status ON orders(status)"
+    },
+    {
+      "type": "index",
+      "name": "orders_status_money",
+      "tableName": "orders",
+      "sql": "CREATE INDEX orders_status_money ON orders(status, service, price, commission, discount)"
     },
     {
       "type": "index",
@@ -241,6 +271,12 @@
       "name": "promo_redemptions_promo",
       "tableName": "promo_redemptions",
       "sql": "CREATE INDEX promo_redemptions_promo ON promo_redemptions(promo_id, customer_id)"
+    },
+    {
+      "type": "index",
+      "name": "push_subscriptions_session",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE INDEX push_subscriptions_session ON push_subscriptions(auth_session_hash)"
     },
     {
       "type": "index",
@@ -334,6 +370,12 @@
     },
     {
       "type": "index",
+      "name": "shop_ledger_order",
+      "tableName": "shop_ledger",
+      "sql": "CREATE INDEX shop_ledger_order ON shop_ledger(order_id)"
+    },
+    {
+      "type": "index",
       "name": "shop_lines_order",
       "tableName": "shop_lines",
       "sql": "CREATE INDEX shop_lines_order ON shop_lines(order_id)"
@@ -346,6 +388,12 @@
     },
     {
       "type": "index",
+      "name": "shop_payout_request",
+      "tableName": "shop_ledger",
+      "sql": "CREATE UNIQUE INDEX shop_payout_request ON shop_ledger(LOWER(business_ref)) WHERE kind = 'payout'"
+    },
+    {
+      "type": "index",
       "name": "shop_snapshots_order",
       "tableName": "shop_snapshots",
       "sql": "CREATE INDEX shop_snapshots_order ON shop_snapshots(order_id, id)"
@@ -355,6 +403,12 @@
       "name": "subscriptions_pending",
       "tableName": "subscriptions",
       "sql": "CREATE UNIQUE INDEX subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'"
+    },
+    {
+      "type": "index",
+      "name": "subscriptions_user_request",
+      "tableName": "subscriptions",
+      "sql": "CREATE UNIQUE INDEX subscriptions_user_request ON subscriptions(user_id, request_id) WHERE request_id IS NOT NULL"
     },
     {
       "type": "index",
@@ -424,9 +478,15 @@
     },
     {
       "type": "table",
+      "name": "checkpoint_confirmations",
+      "tableName": "checkpoint_confirmations",
+      "sql": "CREATE TABLE checkpoint_confirmations (\n  report_id INTEGER NOT NULL REFERENCES checkpoint_reports(id) ON DELETE CASCADE,\n  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  still INTEGER NOT NULL CHECK (still IN (0,1)),\n  created_at INTEGER NOT NULL,\n  PRIMARY KEY (report_id, user_id)\n)"
+    },
+    {
+      "type": "table",
       "name": "checkpoint_reports",
       "tableName": "checkpoint_reports",
-      "sql": "CREATE TABLE checkpoint_reports (\n  id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),\n  status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE checkpoint_reports (\n  id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),\n  status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, level TEXT NOT NULL DEFAULT '' CHECK (level IN ('','light','heavy')), direction TEXT NOT NULL DEFAULT 'both' CHECK (direction IN ('both','inbound','outbound')), source TEXT NOT NULL DEFAULT 'app' CHECK (source IN ('app','admin')), reporter_role TEXT NOT NULL DEFAULT 'driver' CHECK (reporter_role IN ('customer','driver','admin')), weight_bp INTEGER NOT NULL DEFAULT 10000 CHECK (weight_bp BETWEEN 1000 AND 50000))"
     },
     {
       "type": "table",
@@ -438,7 +498,7 @@
       "type": "table",
       "name": "courier_block_reviews",
       "tableName": "courier_block_reviews",
-      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
+      "sql": "CREATE TABLE courier_block_reviews (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id),\n  driver_id INTEGER NOT NULL REFERENCES users(id),\n  blocked_by INTEGER NOT NULL REFERENCES users(id),\n  service TEXT NOT NULL CHECK (service IN ('ride','parcel','freight','shop')),\n  from_status TEXT NOT NULL,\n  trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),\n  blocked_at INTEGER NOT NULL,\n  due_at INTEGER NOT NULL,\n  decided_at INTEGER,\n  decided_by INTEGER REFERENCES users(id),\n  cleared INTEGER CHECK (cleared IN (0,1)),\n  paid_cents INTEGER CHECK (paid_cents >= 0),\n  note TEXT NOT NULL DEFAULT '',\n  CHECK ((decided_at IS NULL) = (decided_by IS NULL) AND (decided_at IS NULL) = (cleared IS NULL)),\n  CHECK (decided_by IS NULL OR decided_by <> blocked_by)\n)"
     },
     {
       "type": "table",
@@ -516,7 +576,7 @@
       "type": "table",
       "name": "merchant_items",
       "tableName": "merchant_items",
-      "sql": "CREATE TABLE merchant_items (\n  id INTEGER PRIMARY KEY, merchant_id INTEGER NOT NULL REFERENCES merchants(id), section TEXT NOT NULL, name_ar TEXT NOT NULL, name_en TEXT NOT NULL,\n  price_agorot INTEGER NOT NULL CHECK (price_agorot >= 1), by_weight INTEGER NOT NULL DEFAULT 0 CHECK (by_weight IN (0,1)),\n  available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0,1)), sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, variant_groups TEXT, photo TEXT)"
+      "sql": "CREATE TABLE merchant_items (\n  id INTEGER PRIMARY KEY, merchant_id INTEGER NOT NULL REFERENCES merchants(id), section TEXT NOT NULL, name_ar TEXT NOT NULL, name_en TEXT NOT NULL,\n  price_agorot INTEGER NOT NULL CHECK (price_agorot >= 1), by_weight INTEGER NOT NULL DEFAULT 0 CHECK (by_weight IN (0,1)),\n  available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0,1)), sort INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, variant_groups TEXT, photo TEXT, description_ar TEXT, description_en TEXT, deleted_at INTEGER, unavailable_until INTEGER)"
     },
     {
       "type": "table",
@@ -534,7 +594,7 @@
       "type": "table",
       "name": "merchants",
       "tableName": "merchants",
-      "sql": "CREATE TABLE merchants (\n  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), name TEXT NOT NULL,\n  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods','restaurant')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0 CHECK (paused_new IN (0,1)),\n  min_order_agorot INTEGER NOT NULL CHECK (min_order_agorot >= 0), delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0),\n  service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0), commission_bps INTEGER NOT NULL CHECK (commission_bps BETWEEN 0 AND 5000),\n  prep_minutes INTEGER NOT NULL CHECK (prep_minutes BETWEEN 1 AND 180), licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, kind TEXT, cover TEXT)"
+      "sql": "CREATE TABLE merchants (\n  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), name TEXT NOT NULL,\n  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods','restaurant')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0 CHECK (paused_new IN (0,1)),\n  min_order_agorot INTEGER NOT NULL CHECK (min_order_agorot >= 0), delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0),\n  service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0), commission_bps INTEGER NOT NULL CHECK (commission_bps BETWEEN 0 AND 5000),\n  prep_minutes INTEGER NOT NULL CHECK (prep_minutes BETWEEN 1 AND 180), licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, kind TEXT, cover TEXT, rejected_at INTEGER, reject_reason TEXT, auto_publish INTEGER NOT NULL DEFAULT 1, payout_channel TEXT CHECK (payout_channel IS NULL OR payout_channel IN ('bank_transfer','office_cash')), payout_frequency TEXT CHECK (payout_frequency IS NULL OR payout_frequency IN ('weekly','biweekly','monthly')), payout_min_agorot INTEGER CHECK (payout_min_agorot IS NULL OR payout_min_agorot >= 100), payout_account_ref TEXT, payout_terms_verified_at INTEGER, payout_terms_version INTEGER NOT NULL DEFAULT 0)"
     },
     {
       "type": "table",
@@ -636,7 +696,7 @@
       "type": "table",
       "name": "promo_codes",
       "tableName": "promo_codes",
-      "sql": "CREATE TABLE promo_codes (\n  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 100),\n  max_uses INTEGER NOT NULL, expires_at INTEGER NOT NULL, first_order_only INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,\n  created_by INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE promo_codes (\n  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 100),\n  max_uses INTEGER NOT NULL, expires_at INTEGER NOT NULL, first_order_only INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,\n  created_by INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, service_lines TEXT)"
     },
     {
       "type": "table",
@@ -774,7 +834,7 @@
       "type": "table",
       "name": "shop_ledger",
       "tableName": "shop_ledger",
-      "sql": "CREATE TABLE shop_ledger (\n  id INTEGER PRIMARY KEY, book TEXT NOT NULL CHECK (book IN ('merchant','captain','wind')),\n  merchant_id INTEGER REFERENCES merchants(id), driver_id INTEGER REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  kind TEXT NOT NULL, amount_agorot INTEGER NOT NULL CHECK (amount_agorot <> 0), note TEXT NOT NULL, reference TEXT,\n  actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE shop_ledger (\n  id INTEGER PRIMARY KEY, book TEXT NOT NULL CHECK (book IN ('merchant','captain','wind')),\n  merchant_id INTEGER REFERENCES merchants(id), driver_id INTEGER REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  kind TEXT NOT NULL, amount_agorot INTEGER NOT NULL CHECK (amount_agorot <> 0), note TEXT NOT NULL, reference TEXT,\n  actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, payout_channel TEXT, settlement_method TEXT CHECK (settlement_method IS NULL OR settlement_method IN ('cash','account_credit')))"
     },
     {
       "type": "table",
@@ -784,9 +844,15 @@
     },
     {
       "type": "table",
+      "name": "shop_money_refusals",
+      "tableName": "shop_money_refusals",
+      "sql": "CREATE TABLE shop_money_refusals (\n  actor_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('payout','refund')),\n  target_id INTEGER NOT NULL, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, error TEXT NOT NULL, created_at INTEGER NOT NULL,\n  PRIMARY KEY (actor_id, kind, target_id, request_id))"
+    },
+    {
+      "type": "table",
       "name": "shop_orders",
       "tableName": "shop_orders",
-      "sql": "CREATE TABLE shop_orders (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id), merchant_id INTEGER NOT NULL REFERENCES merchants(id),\n  merchant_state TEXT CHECK (merchant_state IN ('accepted','preparing','awaiting_approval','ready','handed_over')),\n  accept_deadline INTEGER NOT NULL, accept_extended INTEGER NOT NULL DEFAULT 0, accepted_at INTEGER, preparing_at INTEGER, ready_at INTEGER,\n  handed_over_at INTEGER, prep_minutes INTEGER, dispatch_at INTEGER, paused_at INTEGER, paused_ms INTEGER NOT NULL DEFAULT 0, no_captain_alerted_at INTEGER,\n  goods_estimate_agorot INTEGER NOT NULL CHECK (goods_estimate_agorot >= 0), goods_cap_agorot INTEGER NOT NULL CHECK (goods_cap_agorot >= 0),\n  goods_agorot INTEGER, delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0), service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0),\n  agree_limit REAL NOT NULL, pickup_code TEXT NOT NULL, pickup_failures INTEGER NOT NULL DEFAULT 0, packing TEXT,\n  handover_exception TEXT CHECK (handover_exception IN ('missing_item','wrong_item','damaged','package_count')), cancel_reason TEXT,\n  merchant_rating INTEGER CHECK (merchant_rating BETWEEN 1 AND 5), customer_rating_by_merchant INTEGER CHECK (customer_rating_by_merchant BETWEEN 1 AND 5))"
+      "sql": "CREATE TABLE shop_orders (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id), merchant_id INTEGER NOT NULL REFERENCES merchants(id),\n  merchant_state TEXT CHECK (merchant_state IN ('accepted','preparing','awaiting_approval','ready','handed_over')),\n  accept_deadline INTEGER NOT NULL, accept_extended INTEGER NOT NULL DEFAULT 0, accepted_at INTEGER, preparing_at INTEGER, ready_at INTEGER,\n  handed_over_at INTEGER, prep_minutes INTEGER, dispatch_at INTEGER, paused_at INTEGER, paused_ms INTEGER NOT NULL DEFAULT 0, no_captain_alerted_at INTEGER,\n  goods_estimate_agorot INTEGER NOT NULL CHECK (goods_estimate_agorot >= 0), goods_cap_agorot INTEGER NOT NULL CHECK (goods_cap_agorot >= 0),\n  goods_agorot INTEGER, delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0), service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0),\n  agree_limit REAL NOT NULL, pickup_code TEXT NOT NULL, pickup_failures INTEGER NOT NULL DEFAULT 0, packing TEXT,\n  handover_exception TEXT CHECK (handover_exception IN ('missing_item','wrong_item','damaged','package_count')), cancel_reason TEXT,\n  merchant_rating INTEGER CHECK (merchant_rating BETWEEN 1 AND 5), customer_rating_by_merchant INTEGER CHECK (customer_rating_by_merchant BETWEEN 1 AND 5), commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000), min_order_agorot INTEGER CHECK (min_order_agorot >= 0), cancel_requested_at INTEGER, cancel_request_reason TEXT)"
     },
     {
       "type": "table",
@@ -802,9 +868,15 @@
     },
     {
       "type": "table",
+      "name": "shop_towns",
+      "tableName": "shop_towns",
+      "sql": "CREATE TABLE shop_towns (\n    city TEXT PRIMARY KEY,\n    enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),\n    updated_by INTEGER REFERENCES users(id),\n    updated_at INTEGER NOT NULL\n  )"
+    },
+    {
+      "type": "table",
       "name": "subscriptions",
       "tableName": "subscriptions",
-      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL, request_id TEXT)"
     },
     {
       "type": "table",
@@ -880,6 +952,18 @@
     },
     {
       "type": "trigger",
+      "name": "push_subscriptions_session_owner_insert",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_insert BEFORE INSERT ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "push_subscriptions_session_owner_update",
+      "tableName": "push_subscriptions",
+      "sql": "CREATE TRIGGER push_subscriptions_session_owner_update BEFORE UPDATE OF auth_session_hash, user_id ON push_subscriptions\n      WHEN NEW.auth_session_hash IS NOT NULL\n        AND NOT EXISTS (SELECT 1 FROM sessions WHERE token_hash = NEW.auth_session_hash AND user_id = NEW.user_id)\n      BEGIN SELECT RAISE(ABORT, 'push_subscription_session_owner_mismatch'); END"
+    },
+    {
+      "type": "trigger",
       "name": "quotes_consumed_once",
       "tableName": "quotes",
       "sql": "CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN\n  OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)\nBEGIN SELECT RAISE(ABORT, 'quote already consumed'); END"
@@ -931,6 +1015,12 @@
       "name": "shop_ledger_append_only_u",
       "tableName": "shop_ledger",
       "sql": "CREATE TRIGGER shop_ledger_append_only_u BEFORE UPDATE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "shop_ledger_refused",
+      "tableName": "shop_ledger",
+      "sql": "CREATE TRIGGER shop_ledger_refused BEFORE INSERT ON shop_ledger\nWHEN NEW.kind IN ('payout','refund') AND EXISTS (\n  SELECT 1 FROM shop_money_refusals r\n  WHERE r.actor_id = NEW.actor_id AND r.kind = NEW.kind\n    AND r.target_id = CASE NEW.kind WHEN 'payout' THEN NEW.merchant_id ELSE NEW.order_id END\n    AND r.request_id = LOWER(substr(NEW.business_ref, -36))\n    AND LOWER(NEW.business_ref) = CASE NEW.kind\n      WHEN 'payout' THEN 'shop-payout-' || r.request_id\n      ELSE 'shop-refund-' || NEW.order_id || '-' || r.request_id END)\nBEGIN SELECT RAISE(ABORT, 'refused shop money command'); END"
     },
     {
       "type": "trigger",
@@ -1189,6 +1279,65 @@
       ]
     },
     {
+      "name": "checkpoint_confirmations",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "report_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "user_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "still",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "user_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "checkpoint_reports",
+          "from": "report_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "checkpoint_reports",
       "columns": [
         {
@@ -1237,6 +1386,46 @@
           "type": "INTEGER",
           "notnull": 1,
           "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "level",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "''",
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "direction",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'both'",
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "source",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'app'",
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "reporter_role",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'driver'",
+          "pk": 0
+        },
+        {
+          "cid": 10,
+          "name": "weight_bp",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "10000",
           "pk": 0
         }
       ],
@@ -2603,6 +2792,38 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "description_ar",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "description_en",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 14,
+          "name": "deleted_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 15,
+          "name": "unavailable_until",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -2901,6 +3122,78 @@
           "type": "TEXT",
           "notnull": 0,
           "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 21,
+          "name": "rejected_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 22,
+          "name": "reject_reason",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 23,
+          "name": "auto_publish",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 24,
+          "name": "payout_channel",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 25,
+          "name": "payout_frequency",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 26,
+          "name": "payout_min_agorot",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 27,
+          "name": "payout_account_ref",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 28,
+          "name": "payout_terms_verified_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 29,
+          "name": "payout_terms_version",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
           "pk": 0
         }
       ],
@@ -4965,6 +5258,14 @@
           "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "service_lines",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }
@@ -7067,6 +7368,22 @@
           "notnull": 1,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 12,
+          "name": "payout_channel",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "settlement_method",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -7236,6 +7553,79 @@
           "seq": 0,
           "table": "orders",
           "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
+      "name": "shop_money_refusals",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "actor_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "target_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 4
+        },
+        {
+          "cid": 4,
+          "name": "payload_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "error",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "actor_id",
           "to": "id",
           "on_update": "NO ACTION",
           "on_delete": "NO ACTION",
@@ -7461,6 +7851,38 @@
           "notnull": 0,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 27,
+          "name": "commission_bps",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 28,
+          "name": "min_order_agorot",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 29,
+          "name": "cancel_requested_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 30,
+          "name": "cancel_request_reason",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -7635,6 +8057,55 @@
       ]
     },
     {
+      "name": "shop_towns",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "city",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "enabled",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "updated_by",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "updated_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "updated_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "subscriptions",
       "columns": [
         {
@@ -7698,6 +8169,14 @@
           "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }

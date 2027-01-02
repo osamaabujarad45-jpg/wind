@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -57,7 +58,7 @@ try {
   const audit=await f.db.all("SELECT detail FROM security_events WHERE order_id=? AND action='BOARDING_RESET'",order.id);
   assert.ok(!JSON.stringify(audit).includes(rotated.pin));
   // Existing destination consent owns fare changes on PostgreSQL too.
-  await f.call('/admin/settings',{token:f.admin.token,body:{rideBase:50}});
+  await saveAdminSettings(f.call, f.admin.token, {rideBase:50});
   const proposal=await f.call(`/orders/${order.id}/destination/quote`,{token:f.customer.token,body:{city:'hebron',note:'Synthetic accepted destination'}});
   await f.call(`/orders/${order.id}/destination/propose`,{token:f.customer.token,body:{id:proposal.id}});
   const decision={id:proposal.id,decision:'accept'};

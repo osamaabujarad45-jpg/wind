@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { preloadLink, readWebChunks, webChunksIn } from '../server/domain/web-preload.ts';
 
 const hash = '0123456789abcdef0123456789abcdef', file = name => `/_expo/static/js/web/${name}-${hash}.js`;
@@ -22,6 +24,29 @@ assert.deepEqual(files('/order/17'), [...layouts, file('copy-ar')], 'a detail pa
 for (const text of ['', 'nonsense', entry.replaceAll('"paths"', '"path"')]) assert.equal(preloadLink(readWebChunks(text), '/'), undefined);
 assert.equal(readWebChunks(entry.replaceAll('/_expo/static/js/web/', 'https://other.example/')).layouts.length, 0);
 assert.equal(preloadLink(webChunksIn('no-such-folder'), '/'), undefined);
+const fixtureDir = mkdtempSync(join(tmpdir(), 'wind-web-preload-'));
+try {
+  const scriptDir = join(fixtureDir, '_expo', 'static', 'js', 'web');
+  mkdirSync(scriptDir, { recursive: true });
+  writeFileSync(join(scriptDir, `index-${hash}.js`), entry);
+  writeFileSync(join(scriptDir, `other-${hash}.js`), '');
+  writeFileSync(join(scriptDir, `copy-ar-${hash}.js`), '');
+  writeFileSync(join(scriptDir, `copy-en-${hash}.js`), '');
+  for (const tag of [
+    `<script defer src="/_expo/static/js/web/index-${hash}.js"></script>`,
+    `<script type='module' src='/_expo/static/js/web/index-${hash}.js'></script>`,
+  ]) {
+    writeFileSync(join(fixtureDir, 'index.html'), `${tag}<script defer src="/_expo/static/js/web/other-${hash}.js"></script>`);
+    const loaded = webChunksIn(fixtureDir);
+    assert.deepEqual(loaded.layouts, layouts, `reads layouts for ${tag}`);
+    assert.equal(loaded.routes.get('/'), file('home'));
+    assert.equal(loaded.routes.get('/welcome'), file('welcome'));
+    assert.equal(loaded.words.ar, file('copy-ar'));
+    assert.equal(loaded.words.en, file('copy-en'));
+  }
+} finally {
+  rmSync(fixtureDir, { recursive: true, force: true });
+}
 if (existsSync('dist/index.html')) { // the real build: a bundler change must not switch the hints off unnoticed
   const real = webChunksIn('dist');
   assert(real.layouts.length === 5 && real.routes.get('/') && real.routes.get('/welcome') && real.words.ar && real.words.en, 'the web build no longer lists its routes as server/domain/web-preload.ts reads them');

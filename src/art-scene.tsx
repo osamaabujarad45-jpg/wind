@@ -1,17 +1,16 @@
-// A 3D object given a place to stand: the tour's pages, first run, and the moment an order is done. Pictures only: the words beside
+// A Wind object given a place to stand: the tour's pages, first run, and the moment an order is done. Pictures only: the words beside
 // them say everything, so the whole scene is hidden from screen readers. With reduced motion it is a still picture.
 import { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { Art, type ArtName, type HeroName } from './art';
+import { Image, StyleSheet, View } from 'react-native';
+import { Art, hillsSources, type ArtName, type HeroName } from './art';
 import Moving, { cubicBezier, useReducedMotion } from './motion';
 import { useTheme } from './theme-context';
-import { brand, lines } from './theme';
+import { colors, lines } from './theme';
 
-const hover = { from: { transform: [{ translateY: 0 }] }, '50%': { transform: [{ translateY: -5 }] }, to: { transform: [{ translateY: 0 }] } };
 const land = { from: { opacity: 0, transform: [{ translateY: -34 }, { scale: 0.8 }] }, '55%': { opacity: 1, transform: [{ translateY: 5 }, { scale: 1.04 }] }, to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] } };
-const breathing = cubicBezier(0.45, 0, 0.55, 1), landing = cubicBezier(0.22, 1, 0.36, 1);
+const landing = cubicBezier(0.22, 1, 0.36, 1);
 
-/** One object on a round ground, with an optional small companion at the reading end. It lands once, then breathes. */
+/** One entrance, with a still companion at the reading end. */
 export function ArtScene({ main, side, size, rtl }: { main: HeroName; side?: ArtName; size: number; rtl: boolean }) {
   const { palette } = useTheme();
   const reduced = useReducedMotion();
@@ -21,17 +20,26 @@ export function ArtScene({ main, side, size, rtl }: { main: HeroName; side?: Art
     <Moving.View key={main} style={reduced ? undefined : { animationName: land, animationDuration: '620ms', animationTimingFunction: landing }}>
       <Art hero name={main} size={big} rtl={rtl} />
     </Moving.View>
-    {side && <Moving.View key={side} style={[{ position: 'absolute', bottom: 0 }, rtl ? { left: 0 } : { right: 0 },
-      !reduced && { animationName: hover, animationDuration: '3600ms', animationIterationCount: 'infinite', animationTimingFunction: breathing }]}>
+    {side && <View style={[{ position: 'absolute', bottom: 0 }, rtl ? { left: 0 } : { right: 0 }]}>
       <Art name={side} size={small} rtl={rtl} />
-    </Moving.View>}
+    </View>}
+  </View>;
+}
+
+/** Still, decorative empty-state scene shared by lists and the driver idle sheet. */
+export function EmptyScene({ art }: { art: HeroName }) {
+  const { name, palette } = useTheme();
+  return <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+    style={{ height: 128, width: '100%', borderRadius: 20, overflow: 'hidden', backgroundColor: palette.muted, alignItems: 'center', justifyContent: 'flex-end' }}>
+    <Image source={hillsSources[name]} resizeMode="cover" accessible={false} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' }} />
+    <Art hero name={art} size={72} rtl={false} />
   </View>;
 }
 
 // Twelve chips of the brand's colours thrown from behind the object, once. Angles are even; reach and turn vary so it does not look like a clock.
 const CHIPS = Array.from({ length: 12 }, (_, i) => {
   const angle = (i / 12) * Math.PI * 2 + 0.2, reach = 0.62 + (i % 3) * 0.12, x = Math.cos(angle) * reach, y = Math.sin(angle) * reach;
-  return { x, y, turn: (i % 2 ? 1 : -1) * (90 + i * 14), color: [brand.clay, brand.lime, lines.day.send.color, lines.day.ride.color][i % 4], wait: (i % 4) * 25 };
+  return { x, y, turn: (i % 2 ? 1 : -1) * (90 + i * 14), color: [lines.day.ride.color, lines.day.send.color, lines.day.shop.color, colors.day.lineStrong][i % 4], wait: (i % 4) * 25 };
 });
 
 /** The object an order was about, at the moment it is done. `fresh` plays the arrival; reopening an old order shows it still. */
@@ -45,7 +53,9 @@ export function DoneArt({ name, size, rtl, fresh }: { name: ArtName; size: numbe
     {play && CHIPS.map((chip, i) => <Moving.View key={i} style={[styles.chip, { left: size / 2 - 4, top: size / 2 - 3, backgroundColor: chip.color, opacity: 0,
       animationName: paths[i],
       animationDuration: '900ms', animationDelay: `${240 + chip.wait}ms`, animationTimingFunction: landing }]} />)}
-    <Moving.View style={play ? { animationName: land, animationDuration: '560ms', animationTimingFunction: landing } : undefined}><Art name={name} size={size} rtl={rtl} /></Moving.View>
+    <Moving.View style={play ? { animationName: land, animationDuration: '560ms', animationTimingFunction: landing } : undefined}>
+      <Art hero={name === 'car' || name === 'parcel' || name === 'bag' || name === 'store'} name={name as HeroName} size={size} rtl={rtl} />
+    </Moving.View>
   </View>;
 }
 

@@ -53,10 +53,17 @@ const routeModule={exports:{}};vm.runInNewContext(routeExpr,{module:routeModule}
 async function fixture({lang='en',version=8}={}){
  const cp=copy[lang],ownerHooks=hooks(),editorHooks=hooks(),requests=[],timers=new Map();let t=0,epoch=1,success=0,path=detail;
  const api=(path,body)=>{const d=deferred();requests.push({path,body,...d});return d.p};
- const fetcher=compiled('src/api.ts','useApi')({...ownerHooks.api,api,ApiError,errorCode:e=>e.message,terminal:()=>false,nextPollDelayMs:x=>x,
+ const apiSessionRevision=()=>epoch;
+ const isSessionStale=compiled('src/api.ts','isSessionStale')({apiSessionRevision});
+ const shouldKeepApiResult=compiled('src/api.ts','shouldKeepApiResult')({});
+ const retainedOrder=compiled('src/api.ts','retainedOrder')({lastKnownOrder(){}});
+ const fetcher=compiled('src/api.ts','useApi')({...ownerHooks.api,api,ApiError,apiSessionRevision,bindSessionReset:()=>()=>{},
+   isSessionStale,shouldKeepApiResult,retainedOrder,offlineOrder:x=>x,watchOrderWithdrawal:()=>()=>{},
+   errorCode:e=>e.message,terminal:()=>false,nextPollDelayMs:x=>x,
+   subscribeReached:()=>()=>{},forgetOrder(){},keepOrders(){},orderPath:/^$/,MAX_OFFLINE_BACKOFF_MS:20_000,
    AppState:{addEventListener:()=>({remove(){}})},serializedPayload:JSON.stringify,setTimeout:f=>{timers.set(++t,f);return t},clearTimeout:n=>timers.delete(n)});
  const owner=()=>ownerHooks.render(()=>fetcher(path,4000));
- const draw=compiled('src/shop-ui.tsx','ShopEditor')({...editorHooks.api,React,...edit,api,ApiError,apiSessionRevision:()=>epoch,
+ const draw=compiled('src/shop-ui.tsx','ShopEditor')({...editorHooks.api,React,...edit,api,ApiError,apiSessionRevision,
    View:'View',Field:'Field',QtyControl:'QtyControl',Row:'Row',Button:'Button',Txt:'Txt',ErrorText:'ErrorText',
    useCopy:()=>({c:cp,language:lang,err:e=>e.message}),haptic:{success(){success++}},isolate:s=>s,lineName:l=>l.nameEn});
  const ui=()=>{const current=owner();return editorHooks.render(()=>draw({order:current.data,onReload:current.reload}))};
@@ -188,7 +195,7 @@ for(const mode of ['unmount','session']){
 test('both native/accessibility stepper controls lock; unrelated catalogue counters stay active by default',()=>{
  const cp=copy.en;let presses=0;
  const draw=(locked)=>{const h=hooks(),f=compiled('src/shop-ui.tsx','QtyControl')({...h.api,React,useTheme:()=>({palette:{}}),
-  useCopy:()=>({c:cp,row:'row'}),qtyLabel:()=> '1',WEIGHT_STEP:50,View:'View',Pressable:'Pressable',Text:'Text',Ionicons:'Ionicons',
+  useCopy:()=>({c:cp,row:'row'}),qtyLabel:()=> '1',WEIGHT_STEP:50,View:'View',Pressable:'Pressable',Text:'Text',Txt:'Txt',Ionicons:'Ionicons',
   AccessibilityInfo:{announceForAccessibility(){}},Platform:{OS:'web'},aloud:s=>s,haptic:{tap(){}},maxScale:2,face:{medium:'system'}});
   return h.render(()=>f({item:{byWeight:false},qtyMilli:1000,name:'Tea',locked,onChange:()=>presses++}))};
  const locked=draw(true),active=draw(undefined);for(const i of [0,2]){const n=locked.children[i];assert.equal(n.props.disabled,true);assert.equal(n.props.accessibilityState.disabled,true);n.props.onPress();assert.equal(presses,0)}

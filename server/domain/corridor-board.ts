@@ -3,7 +3,7 @@
 // Protected by singleflight 15s TTL snapshot caching (invalidated on road writes) + per-IP rate limit.
 import type { IncomingMessage } from 'node:http';
 import { isServiceCity, type CityId } from '../../src/model.ts';
-import { buildCorridorBoard, type CorridorReliability, type CorridorRoadCheckpoint } from '../../src/corridor-reliability.ts';
+import { buildCorridorBoard, WEST_BANK_CORRIDORS, type CorridorReliability, type CorridorRoadCheckpoint, type CorridorRoadGeometry } from '../../src/corridor-reliability.ts';
 
 type Fail = (status: number, code: string) => never;
 type Context = { query: URLSearchParams; req: IncomingMessage };
@@ -15,6 +15,10 @@ const PUBLIC_RATE_WINDOW_MS = 60_000;
 
 export type CorridorBoardDeps = {
   readRoads: () => Promise<CorridorRoadCheckpoint[]>;
+  /** The road people normally take between two towns. Absent without a router. */
+  usualRoad?: (from: CityId, to: CityId) => Promise<readonly [number, number][]>;
+  /** Metres within which a checkpoint is on a road, the same as for routing. */
+  radius?: () => number;
   fail: Fail;
   clientIp: (req: IncomingMessage) => string;
   limit: (key: string, max: number, windowMs: number) => Promise<unknown>;
@@ -24,7 +28,39 @@ export type CorridorBoardDeps = {
 
 export type CorridorBoardHandle = {
   invalidate: () => void;
+  loadRoads: () => Promise<void>;
 };
+
+const ROADS_KEEP_MS = 6 * 60 * 60_000;
+const ROADS_RETRY_MS = 60_000;
+/** Keeps each corridor's usual road. One router call at a time, so riders' own routes are never crowded out. A failed
+ * refresh keeps the old line, and a router that is down is asked again once a minute with one call. */
+export function usualRoads(find: NonNullable<CorridorBoardDeps['usualRoad']>, changed: () => void, now = Date.now) {
+  const lines = new Map<string, readonly [number, number][]>(), loadedAt = new Map<string, number>();
+  let nextAt = 0, running: Promise<void> | null = null;
+  const sweep = async () => {
+    let missing = false, loaded = false;
+    for (const [from, to] of WEST_BANK_CORRIDORS) {
+      const key = `${from}:${to}`;
+      if (now() - (loadedAt.get(key) ?? -Infinity) < ROADS_KEEP_MS) continue;
+      try {
+        lines.set(key, await find(from, to));
+        loadedAt.set(key, now());
+        loaded = true;
+      } catch (error) {
+        missing = true;
+        if ((error as { status?: number } | null)?.status !== 404) break; // the router, not this road
+      }
+    }
+    nextAt = missing ? now() + ROADS_RETRY_MS : Math.min(...loadedAt.values()) + ROADS_KEEP_MS; // the oldest line is due first
+    if (loaded) changed();
+  };
+  const refresh = () => {
+    if (!running && now() >= nextAt) running = sweep().finally(() => { running = null; });
+    return running ?? Promise.resolve();
+  };
+  return { lines: lines as CorridorRoadGeometry, refresh };
+}
 
 export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoardDeps): CorridorBoardHandle {
   const { readRoads, fail, clientIp, limit, freshWindowMinutes = 120, cacheMs = DEFAULT_CACHE_MS } = deps;
@@ -35,19 +71,24 @@ export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoard
   const invalidate = () => {
     generation++;
     cached = null;
+    inFlight = null;
   };
 
+  const usual = deps.usualRoad && usualRoads(deps.usualRoad, invalidate);
+
   const readBoard = async () => {
+    void usual?.refresh(); // in the background: a reader never waits for the router
     const now = Date.now();
     if (cached && now - cached.generatedAt < cacheMs) return cached;
     if (!inFlight) {
       const startGen = generation;
-      inFlight = (async () => {
+      const current = (async () => {
         const checkpoints = await readRoads();
-        const snapshot = { generatedAt: Date.now(), corridors: buildCorridorBoard(checkpoints) };
+        const snapshot = { generatedAt: Date.now(), corridors: buildCorridorBoard(checkpoints, undefined, usual?.lines, deps.radius?.()) };
         if (generation === startGen) cached = snapshot;
         return snapshot;
-      })().finally(() => { inFlight = null; });
+      })().finally(() => { if (inFlight === current) inFlight = null; });
+      inFlight = current;
     }
     return inFlight;
   };
@@ -80,5 +121,5 @@ export function registerCorridorBoardRoutes(route: Register, deps: CorridorBoard
     };
   }, true);
 
-  return { invalidate };
+  return { invalidate, loadRoads: async () => { await usual?.refresh(); } };
 }

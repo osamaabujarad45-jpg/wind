@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, platform, release, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
@@ -74,7 +74,8 @@ if (process.argv.includes('--serve')) {
 } else {
   const output = join(root, '.expo/load');
   mkdirSync(output, { recursive: true });
-  const dbPath = join(mkdtempSync(join(tmpdir(), 'wind-local-load-')), 'load.db');
+  const tmpDir = mkdtempSync(join(tmpdir(), 'wind-local-load-'));
+  const dbPath = join(tmpDir, 'load.db');
   const env = { ...process.env, NODE_ENV: 'test', DB_PATH: dbPath, WIND_LOCAL_TEST: '1', WIND_IDENTITY_MODE: 'self-service', WIND_ENABLED_SERVICES: 'parcel' };
   for (const key of ['WIND_TEST_ROLE', 'WIND_TEST_IDENTIFIER', 'WIND_TEST_PASSWORD', 'EAS_BUILD', 'WIND_RELEASE', 'OSRM_URL',
     'WIND_EMAIL_FROM', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_EMAIL_TOKEN', 'SOUQ_PARTNER_KEY', 'WEB_ROOT',
@@ -316,7 +317,8 @@ if (process.argv.includes('--serve')) {
     try { lock?.exec('ROLLBACK'); } catch { /* no held transaction */ }
     lock?.close();
     if (child.connected) child.send('stop');
-    if (child.exitCode === null) await once(child, 'exit');
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
+    rmSync(tmpDir, { recursive: true, force: true });
     writeFileSync(join(output, 'server.log'), serverOutput);
     writeFileSync(join(output, 'results.json'), JSON.stringify({ startedAt, finishedAt: new Date().toISOString(),
       environment: { node: process.version, os: `${platform()} ${release()}`, cpu: cpus()[0]?.model, logicalCpus: cpus().length, memoryGiB: Math.round(totalmem() / 1024 ** 3),

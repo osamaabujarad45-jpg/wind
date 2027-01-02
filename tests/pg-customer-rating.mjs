@@ -1,4 +1,4 @@
-// WP03: original legacy assertions; async PG setup/fixture hooks only.
+// WP03 and Ticket #47: PostgreSQL runs the same cross-service, privacy and shop-race checks as SQLite.
 import {freshPostgres,selectRuntime} from './pg-support.mjs';
 const pg=await freshPostgres('customer_rating');await pg.database.close();selectRuntime(pg.schema);
 // SPEC-customer-rating.md: the assigned driver rates the customer once; drivers see the customer's record, customers never do.
@@ -8,10 +8,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
+import { verifyPerServiceRatings } from './support/rating-scenarios.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-customer-rating-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride,shop';
+process.env.WIND_PROFILE_SWITCHING = '0';
+delete process.env.WIND_SHOP_TOWN;
 delete process.env.OSRM_URL;
 const { shutdown, server, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
@@ -51,6 +54,7 @@ try {
 
   // ---- a new customer: drivers see "new", the customer sees nothing ----
   let order = await book();
+  const firstRideId = order.id;
   assert.deepEqual(await jobStats(order.id), { rating: null, trips: 0 });
   assert.equal(order.customerStats, undefined);
   assert.equal(order.customerRating, null);
@@ -87,7 +91,11 @@ try {
   order = await book();
   assert.deepEqual(await jobStats(order.id), { rating: 3.7, trips: 3 });
   assert.equal((await call(`/orders/${order.id}`, { token: customer.token })).customerStats, undefined);
-  console.log('Customer rating checks passed: drivers rate once, see the record from 3 ratings, customers never see it.');
+  await call(`/orders/${order.id}/cancel`, { token: customer.token, body: {} });
+
+  await verifyPerServiceRatings({ call, advance, admin, customer, sami, rami, rideId: firstRideId, expectedRideTrips: 3 });
+
+  console.log('Customer rating checks passed: drivers rate once, per-service ratings stay isolated, and shopper ratings stay private.');
 } finally {
   await shutdown();
 

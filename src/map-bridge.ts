@@ -2,6 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Point } from './model';
 import { mapReadyMs } from './runtime-config';
+import { clientDiagnostics } from './client-diagnostics.ts';
+
+// Native camera callbacks can round the requested point by a few metres.
+export const PIN_CENTER_TOLERANCE = 0.00005;
 
 /** A mapped place the user tapped in browse mode (P-Place); the map does not move. */
 export type MapPlaceTap = Point & { name: string; class: string };
@@ -27,6 +31,8 @@ export function changedFields(next: Record<string, unknown>, crossed: Record<str
   return { changed, seen };
 }
 
+const payloadEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : { encode: String };
+
 /** Sends `update` across the bridge when it changes and reads what the page says. A user's own map movement is never
  * echoed back as a camera command, and the page's old viewport is ignored while a fresh centre is crossing the bridge. */
 export function useMapBridge(update: object | undefined, inject: (json: string) => void, events: MapEvents) {
@@ -42,15 +48,35 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
   const [boot, setBoot] = useState(0); // a page that draws again after a reload is a new page: it gets the full snapshot
   const failed = useRef(events.onFail);
   const terminal = useRef(false);
+  const bootStartedAt = useRef(0);
+  const diagnosticOutcome = useRef<'ready' | 'failed' | null>(null);
   useEffect(() => { failed.current = events.onFail; });
-  useEffect(() => { terminal.current = false; return () => { terminal.current = true; }; }, []);
-  const fail = () => { if (!terminal.current) { terminal.current = true; failed.current(); } };
+  useEffect(() => { terminal.current = false; if (!bootStartedAt.current) bootStartedAt.current = Date.now(); return () => { terminal.current = true; }; }, []);
+  const diagnosticDuration = () => bootStartedAt.current ? Math.max(0, Math.min(120_000, Date.now() - bootStartedAt.current)) : 0;
+  const recordDiagnostic = (category: 'map_ready' | 'map_failed', outcome: 'ok' | 'error') => {
+    if (diagnosticOutcome.current) return;
+    diagnosticOutcome.current = category === 'map_ready' ? 'ready' : 'failed';
+    try { clientDiagnostics.record(category, { durationMs: diagnosticDuration(), provider: 'maplibre', outcome }); } catch { /* diagnostics never affect map rendering */ }
+  };
+  const fail = () => { if (!terminal.current) { terminal.current = true; recordDiagnostic('map_failed', 'error'); failed.current(); } };
   const send = useRef(inject);
   useEffect(() => { send.current = inject; });
   useEffect(() => {
     // Parsing the style alone does not prove that map tiles can be drawn.
     if (state === 'ready') return;
-    const timer = setTimeout(() => { if (!terminal.current) { terminal.current = true; failed.current(); } }, mapReadyMs() + 5_000); // after the page's own deadline
+    const timer = setTimeout(() => {
+      if (!terminal.current) {
+        terminal.current = true;
+        if (!diagnosticOutcome.current) {
+          diagnosticOutcome.current = 'failed';
+          try {
+            const durationMs = bootStartedAt.current ? Math.max(0, Math.min(120_000, Date.now() - bootStartedAt.current)) : 0;
+            clientDiagnostics.record('map_failed', { durationMs, provider: 'maplibre', outcome: 'error' });
+          } catch { /* diagnostics never affect map rendering */ }
+        }
+        failed.current();
+      }
+    }, mapReadyMs() + 5_000); // after the page's own deadline
     return () => clearTimeout(timer);
   }, [state]);
   const fieldCache = useRef<Record<string, { value: unknown; json: string }>>({});
@@ -109,7 +135,7 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
     // A camera command carries its zoom, so the page centres and zooms in one move.
     const message = echo ? changed : { ...changed, center, ...(Number.isFinite(parsed.zoom) && { zoom: parsed.zoom }) };
     if (!Object.keys(message).length) return;
-    send.current(JSON.stringify(message));
+    const payload = JSON.stringify(message); try { clientDiagnostics.incrementCounter('map_bridge_bytes_total', payloadEncoder.encode(payload).length); clientDiagnostics.incrementCounter('map_bridge_messages_total'); } catch {} send.current(payload);
   }, [state, update, boot]);
   const receive = (data: unknown) => {
     if (terminal.current || typeof data !== 'string') return;
@@ -119,10 +145,16 @@ export function useMapBridge(update: object | undefined, inject: (json: string) 
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
       m = parsed as MapMessage;
     } catch { return; }
-    if (m.type === 'ready') { setState('ready'); events.onReady?.(); }
+    if (m.type === 'ready') { recordDiagnostic('map_ready', 'ok'); setState('ready'); events.onReady?.(); }
     else if (m.type === 'failed') fail();
     // The style is parsed and the map is drawing: the tiles may still be coming, but the map works.
     else if (m.type === 'drawing') {
+      if (crossed.current || diagnosticOutcome.current) {
+        bootStartedAt.current = Date.now();
+        diagnosticOutcome.current = null;
+      } else if (!bootStartedAt.current) {
+        bootStartedAt.current = Date.now();
+      }
       // A reloaded page re-arms the centre guard too: its old viewport must not be reported over the centre it is sent.
       if (crossed.current) { crossed.current = null; sent.current = ''; armed.current = ''; modeSent.current = undefined; sceneSent.current = undefined; cameraSent.current = null; setBoot(n => n + 1); }
       setState('drawing');

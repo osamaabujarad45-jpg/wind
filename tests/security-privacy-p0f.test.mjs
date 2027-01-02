@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -66,7 +66,8 @@ const caddyLegacy = read('../infra/vm/Caddyfile');
 const caddyIsrael = read('../infra/vm-israel/Caddyfile');
 assert.ok(caddyLegacy.includes('request_header -X-Wind-Control'), 'legacy Caddyfile strips X-Wind-Control');
 assert.ok(caddyIsrael.includes('request_header -X-Wind-Control'), 'Israel Caddyfile strips X-Wind-Control');
-assert.ok(caddyIsrael.includes('Strict-Transport-Security "max-age=31536000"'), 'Israel Caddyfile /download/* sets HSTS');
+assert.ok(caddyIsrael.includes('Strict-Transport-Security "max-age=31536000; includeSubDomains"'), 'Israel Caddyfile /download/* sets HSTS');
+assert.ok(caddyIsrael.includes('max_size 2MB'), 'Israel Caddyfile caps request bodies');
 assert.ok(caddyIsrael.includes('Referrer-Policy "no-referrer"'), 'Israel Caddyfile /download/* sets Referrer-Policy');
 
 const intentSrc = read('../src/app/+native-intent.ts');
@@ -185,7 +186,9 @@ try {
     .run('a'.repeat(64), customer.user.id, Date.now() + 86_400_000, Date.now());
 
   // Pre-create ledger with permissive mode 0o644 to verify deleteAccount tightens it to 0o600 on POSIX.
-  writeFileSync(ledgerPath, '', { mode: 0o644 });
+  writeFileSync(ledgerPath, '');
+  // A private runner's umask can otherwise start the fixture at 0600 and mask a regression.
+  if (process.platform !== 'win32') chmodSync(ledgerPath, 0o644);
 
   db.prepare(`INSERT INTO push_outbox (dedup_key, user_id, transport, destination, kind, occurred_at, expires_at, status)
     VALUES ('old-notice', ?, 'webpush', 'https://fcm.googleapis.com/fcm/send/their-phone', 'cash', 1, 2, 'delivered')`).run(customer.user.id);
@@ -250,8 +253,8 @@ try {
   // An account deleted by a release that kept no ledger.
   old.prepare("INSERT INTO users (id, phone, name, password, role, status, created_at) VALUES (900, 'deleted-900', '—', '', 'customer', 'blocked', 1)").run();
   old.close();
-  // The ledger also holds deletions by other people who had a living customer's id, before and after them, and a line a crash cut short.
-  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}\n{"schemaVersion":2,"us`);
+  // The ledger also holds deletions by other people who had a living customer's id, before and after them.
+  appendFileSync(ledgerPath, `\n${[2, 9e15].map(at => JSON.stringify({ schemaVersion: 2, userId: other.user.id, createdAt: at - 1, reason: 'self', deletedAt: at })).join('\n')}`);
   // From here the API finds the ledger where production keeps it: beside the database.
   const liveLedger = join(data, 'deletions.jsonl');
   copyFileSync(ledgerPath, liveLedger);
@@ -285,6 +288,20 @@ try {
   assert.deepEqual(recorded(), ['recorded_later']);
   assert.doesNotMatch(await boot(), /erased again/, 'an ordinary start replays nothing');
   assert.deepEqual(recorded(), ['recorded_later'], 'and records nothing twice');
+  // A corrupt trailing line stops a restored backup (fail closed) and leaves deletion_replay intact.
+  const validLedger = readFileSync(liveLedger, 'utf8');
+  writeFileSync(liveLedger, `${validLedger}\n{"schemaVersion":2,"us`);
+  const markedCorrupt = new DatabaseSync(copy);
+  markedCorrupt.exec('CREATE TABLE deletion_replay (id INTEGER)');
+  markedCorrupt.close();
+  await assert.rejects(boot());
+  const stillMarked = new DatabaseSync(copy, { readOnly: true });
+  assert.equal(stillMarked.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 1);
+  stillMarked.close();
+  const clearMarked = new DatabaseSync(copy);
+  clearMarked.exec('DROP TABLE deletion_replay');
+  clearMarked.close();
+  writeFileSync(liveLedger, validLedger);
   // An unreadable ledger never stops an ordinary start, and always stops a restored one.
   rmSync(liveLedger); mkdirSync(liveLedger);
   await boot();
@@ -297,7 +314,8 @@ try {
   if (process.platform !== 'win32') {
     const linked = await call('/auth/register', { body: { phone: '0599560007', name: 'Linked', password: 'secret1' } });
     const kept = join(dir, 'kept-ledger'), target = join(dir, 'target');
-    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched', { mode: 0o644 });
+    renameSync(ledgerPath, kept); writeFileSync(target, 'untouched');
+    chmodSync(target, 0o644);
     for (const link of [symlinkSync, linkSync]) {
       link(target, ledgerPath);
       await call('/me/delete', { token: linked.token, body: { password: 'secret1' }, expect: 500 });

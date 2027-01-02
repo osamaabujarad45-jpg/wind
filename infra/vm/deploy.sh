@@ -19,6 +19,10 @@ if [ -f /srv/wind-api.env ]; then
   [ -r /srv/wind-api.env ] || die "cannot read the new container environment"
   if grep -Eq '^[[:blank:]]*WIND_DATABASE_URL(=.+)?$' /srv/wind-api.env; then postgres_rollback_refused; fi
 fi
+tiles_dir=${WIND_TILES_HOST_DIR:-/srv/wind-tiles}
+case "$tiles_dir" in /*) ;; *) die "WIND_TILES_HOST_DIR must be an absolute path" ;; esac
+case "$tiles_dir" in *:*) die "WIND_TILES_HOST_DIR must not contain ':'" ;; esac
+[ -d "$tiles_dir" ] || die "tiles directory missing: $tiles_dir"
 registry=windpsacr.azurecr.io
 image=$registry/wind-api@$digest
 old=wind-api-pre-$tag
@@ -46,7 +50,8 @@ docker stop wind-api
 docker rename wind-api "$old" || { docker start wind-api; exit 1; }
 start() {
   docker run -d --name wind-api --restart unless-stopped --network windnet -p 127.0.0.1:4000:4000 \
-    --env-file /srv/wind-api.env -v /srv/wind-data:/data --log-opt max-size=20m --log-opt max-file=5 \
+    --env-file /srv/wind-api.env -v /srv/wind-data:/data -v "$tiles_dir:/app/web/tiles:ro" \
+    --log-opt max-size=20m --log-opt max-file=5 \
     --health-cmd "node -e \"fetch('http://127.0.0.1:4000/api/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))\"" \
     --health-interval 30s --health-timeout 5s --health-start-period 15s "$1" >/dev/null
 }

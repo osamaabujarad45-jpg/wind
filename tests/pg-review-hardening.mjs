@@ -67,6 +67,7 @@ try {
 
   await check('Payment reservation locks the order, and cancellation can complete during provider I/O', async () => {
     const order = await book();
+    await database.run("UPDATE orders SET payment_method='card' WHERE id=?", order.id);
     const { price_minor: amountMinor } = await database.one('SELECT price_minor FROM orders WHERE id=?', order.id);
     const path = `/orders/${order.id}/payments`;
     const cancel = () => post(`/orders/${order.id}/cancel`, customer.token, {});
@@ -229,7 +230,7 @@ try {
     const path = `/admin/orders/${order.id}/proof-reset`;
     const body = { commandId: randomUUID(), expectedVersion: version, payload: { reason: 'Synthetic recovery proof' } };
     assert.deepEqual(await post(path, support.token, body), { status: 200, body: { ok: true } });
-    const staff = pauseQuery('one', (sql, params) => sql.startsWith('SELECT role,status,staff_role FROM users WHERE id=? FOR ') && params[0] === support.id);
+    const staff = pauseQuery('one', (sql, params) => sql.includes('FROM users WHERE id=? FOR SHARE') && params[0] === support.id);
     const replay = post(path, support.token, body);
     try {
       await atBarrier(staff, replay);

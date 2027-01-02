@@ -31,10 +31,20 @@ export async function orderPairBlocked(db: Persistence, orderId: number, driverI
     ON (pb.blocker_id = o.customer_id AND pb.blocked_id = ?) OR (pb.blocked_id = o.customer_id AND pb.blocker_id = ?) WHERE o.id = ?`, driverId, driverId, orderId);
 }
 
-/** Whether this person asked for it. The other party's choice is never revealed. */
-export async function askedToBlock(db: Persistence, blockerId: number, blockedId: number): Promise<boolean> {
-  return await pairBlocksTableReady(db)
-    && !!await db.one('SELECT 1 FROM user_pair_blocks WHERE blocker_id = ? AND blocked_id = ?', blockerId, blockedId);
+/** Presence means either direction is blocked. Only the viewer's own choice may be sent to the app. */
+export async function orderPairBlocks(db: Persistence, rows: Row[], viewerId: number) {
+  const blocks = new Map<number, boolean>();
+  const pairs = rows.filter(r => r.driver_id != null && (viewerId === r.driver_id || viewerId === r.customer_id));
+  if (!pairs.length || !await pairBlocksTableReady(db)) return blocks;
+  // Match the assignment in the response snapshot, even if orders changed since they were read.
+  const matches = await db.all('SELECT blocker_id, blocked_id FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', viewerId, viewerId);
+  const outgoing = new Set(matches.filter(row => row.blocker_id === viewerId).map(row => row.blocked_id));
+  const incoming = new Set(matches.filter(row => row.blocked_id === viewerId).map(row => row.blocker_id));
+  for (const order of pairs) {
+    const other = order.customer_id === viewerId ? order.driver_id : order.customer_id;
+    if (outgoing.has(other) || incoming.has(other)) blocks.set(order.id, outgoing.has(other));
+  }
+  return blocks;
 }
 
 export function registerPairBlockRoutes<U extends User>(route: Register<U>, deps: {

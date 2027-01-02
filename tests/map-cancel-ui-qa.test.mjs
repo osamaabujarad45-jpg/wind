@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { sheet } from '../src/theme.ts';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import { recordPayout } from '../server/domain/shop-money.ts';
 import * as mapSheetGeometry from '../src/map-sheet-geometry.ts';
 
 const require = createRequire(import.meta.url);
@@ -13,10 +14,23 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 
 // 1. MapSheet PEEK_MAX, Math.min headerLimit, and topClearance expanded cap
 {
+  const GRIP = 48; // COMPONENTS.md §4: the physical grip owns 48dp, not the old 28dp rail.
+  assert.equal(sheet.grip.area, GRIP);
+  assert.equal(sheet.grip.touch, GRIP);
   assert.equal(sheet.peekMax, 0.45, 'sheet.peekMax token matches MAP.md §1 (45%)');
 
   const hooks = [];
   let cursor = 0;
+  const layoutEffects = [], passiveEffects = [];
+  function schedule(queue, fn, deps) {
+    const slot = cursor++;
+    const previous = hooks[slot];
+    if (!previous || !deps || !previous.deps || deps.length !== previous.deps.length ||
+        deps.some((value, index) => !Object.is(value, previous.deps[index]))) {
+      queue.push(() => { previous?.cleanup?.(); hooks[slot] = { deps, cleanup: fn() }; });
+    }
+  }
+  const flush = queue => { while (queue.length) queue.shift()(); };
   const dims = { width: 390, height: 844 };
   const copy = { sheetCollapse: 'Collapse', sheetExpand: 'Expand' };
   const element = (type, props, key) => ({ type, key, props: { ...props, children: props?.children } });
@@ -25,7 +39,12 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
     react: {
       useState(init) { const i = cursor++; hooks[i] ??= { v: typeof init === 'function' ? init() : init }; return [hooks[i].v, n => { hooks[i].v = typeof n === 'function' ? n(hooks[i].v) : n; }]; },
       useRef(init) { const i = cursor++; hooks[i] ??= { current: init }; return hooks[i]; },
-      useEffect(fn, deps) { const i = cursor++; const prev = hooks[i]; if (!prev || !deps || deps.some((d, k) => !Object.is(d, prev.deps[k]))) { prev?.cleanup?.(); hooks[i] = { deps, cleanup: fn() }; } },
+      useEffect(fn, deps) { schedule(passiveEffects, fn, deps); },
+      useLayoutEffect(fn, deps) { schedule(layoutEffects, fn, deps); },
+      useSyncExternalStore(subscribe, getSnapshot) {
+        schedule(layoutEffects, () => subscribe(() => {}), [subscribe]);
+        return getSnapshot();
+      },
       useMemo: fn => fn(),
     },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
@@ -51,7 +70,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const { MapSheet } = mod.exports;
   const childrenOf = n => (Array.isArray(n?.props?.children) ? n.props.children : [n?.props?.children]).flat(Infinity).filter(x => x && typeof x === 'object');
   const find = (n, pred) => pred(n) ? n : childrenOf(n).reduce((acc, ch) => acc ?? find(ch, pred), null);
-  const render = props => { cursor = 0; return MapSheet(props); };
+  const render = props => { cursor = 0; const tree = MapSheet(props); flush(layoutEffects); flush(passiveEffects); return tree; };
 
   // Closed sheet with tall footer (180px) on 844px screen: headerLimit must stay <= 45% budget (379 - 48 - 180 = 151px)
   const props = { header: 'hdr', footer: 'ftr', children: 'body', open: false, scrollHeader: true, topClearance: 76, onOpenChange() {}, onPeek() {} };
@@ -66,12 +85,12 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   tree = render(props);
   const headerScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const closedMaxH = flatten(headerScroll.props.style).maxHeight;
-  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - 48 - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
-  assert.ok(48 + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
-  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - 48, 'footer container caps at the peek budget minus the grip');
+  assert.ok(closedMaxH <= Math.floor(844 * 0.45) - GRIP - 180, `closed headerLimit (${closedMaxH}) must respect 45% PEEK_MAX`);
+  assert.ok(GRIP + closedMaxH + 180 <= Math.floor(844 * 0.45), 'closed sheet total footprint stays within 45% PEEK_MAX');
+  assert.equal(flatten(footerWrap.props.style).maxHeight, Math.floor(844 * 0.45) - GRIP - 48, 'footer container caps at the peek budget minus the grip and one header row');
 
-  // Extreme: 320x568 at 200% text with a tall footer (200px). The closed header must yield below any floor rather than
-  // push the closed sheet past the 45% budget and crush the map strip (15 Dec review: strip fell to 16-27%).
+  // Extreme: 320x568 at 200% text with a tall footer (200px). The header keeps one 48dp row, the footer scrolls in the rest, and
+  // the closed sheet stays inside the 45% budget so the map strip survives (15 Dec review: strip fell to 16-27%).
   dims.width = 320; dims.height = 568;
   room.props.onLayout({ nativeEvent: { layout: { height: 568 } } });
   footerWrap.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
@@ -80,7 +99,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const extremeScroll = find(childrenOf(find(tree, n => n.type === 'Animated.View'))[0], n => n.type === 'ScrollView');
   const extremeMax = flatten(extremeScroll.props.style).maxHeight;
   assert.ok(extremeMax < 64, 'closed header yields below the old 64dp floor when the footer exceeds the budget');
-  assert.ok(48 + extremeMax + 200 <= Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
+  const extremeFooter = flatten(childrenOf(find(tree, n => n.type === 'View' && flatten(n.props.style).justifyContent === 'flex-end'))[1].props.style).maxHeight;
+  assert.equal(extremeMax, 48, 'the header row stays');
+  assert.equal(GRIP + extremeMax + Math.min(200, extremeFooter), Math.floor(568 * 0.45), 'closed sheet never exceeds 45% even with a tall footer');
   dims.width = 390; dims.height = 844;
   room.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   headerWrap.props.onLayout({ nativeEvent: { layout: { height: 151 } } });
@@ -127,10 +148,10 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   emptyFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
   emptyTree = render({ ...props, header: null, open: false });
   const yAfterFooter = flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value;
-  assert.equal(yAfterFooter, (844 - 76) - (48 + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
+  assert.equal(yAfterFooter, (844 - 76) - (GRIP + 0 + 140), 'footer-only sheet snaps y to closed detent even when headerHeight is 0');
   // Now async active orders arrive in header (148px): onLayout snaps y immediately before the next commit/paint.
   emptyHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
-  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
+  assert.equal(flatten(find(emptyTree, n => n.type === 'Animated.View').props.style).transform[0].translateY.value, (844 - 76) - (GRIP + 148 + 140), 'async header growth snaps closed sheet y synchronously in onLayout');
 
   // Same-pass sibling onLayouts (room -> header -> footer without an intermediate render) must keep both fresh heights.
   hooks.length = 0;
@@ -143,7 +164,7 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   passRoom.props.onLayout({ nativeEvent: { layout: { height: 844 } } });
   passHeaderWrap.props.onLayout({ nativeEvent: { layout: { height: 148 } } });
   passFooterWrap.props.onLayout({ nativeEvent: { layout: { height: 140 } } });
-  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (48 + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
+  assert.equal(flatten(passSheet.props.style).transform[0].translateY.value, (844 - 76) - (GRIP + 148 + 140), 'same-pass header+footer onLayouts preserve both heights without overwriting y');
 
   // Peek-only sheet (expandable=false, e.g. PlaceSheet): shrinking header and footer must keep y === 0 both synchronously and after re-render.
   hooks.length = 0;
@@ -181,7 +202,9 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 // 2. Order cancel / problem / safety focused panel mode + CancelOrderCard spinner
 {
   const orderSrc = read('src/app/order/[id].tsx');
-  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const focusedPanel = cancelOpen \|\| problemOpen \|\| safetyOpen \|\| chatPanel;/, 'order screen isolates focused decision panels');
+  assert.match(orderSrc, /const openChat = canChat \? \(\) => openPanel\('chat'/, 'the chat takes the sheet through the same panel path');
+  assert.match(orderSrc, /const showEta = [^\n]*!atPickup && !arrived;/, 'no minutes to a stop the captain already reached');
   assert.match(orderSrc, /problemSheet\.mode === 'no_show' && rideNoShow/, 'NoShow focusedPanel gates on live rideNoShow eligibility so wait extension releases focusedPanel');
   assert.match(orderSrc, /if \(problemSheet\?\.id === id && !problemOpen\) setProblemSheet\(null\);/, 'ineligible panel clears stale problemSheet so later grace expiry cannot re-enter focusedPanel while closed');
   assert.match(orderSrc, /footer=\{focusedPanel \? undefined :/, 'focused cancel/problem/safety panels suppress competing footer buttons');
@@ -204,17 +227,17 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
 {
   const bookSrc = read('src/app/book.tsx');
   assert.match(bookSrc, /topClearance=\{topBar\}/, 'Book MapSheet clears floating top Route card');
-  assert.match(bookSrc, /\{!!pending && <>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
+  assert.match(bookSrc, /\{!!pending && <View style=\{styles\.pendingTrip\}>\s*<RouteLine/, 'Book closed peek footer omits duplicate RouteLine already shown in top card');
   assert.match(bookSrc, /setPriority\(f\.priority === 'same_day' && canSameDay \? 'same_day' : 'standard'\)/, 'Order again normalizes same_day after cutoff');
   assert.match(bookSrc, /if \(p\.service !== 'ride'\) setGoodsOk\(true\)/, 'Pending parcel/freight recovery restores goodsOk');
   assert.match(bookSrc, /const chosen = slot !== null \? slot : slots\[0\] \?\? null;/, 'Aged-out manual schedule slot is not silently remapped');
-  assert.match(bookSrc, /styles\.pinAskWind/, 'Parcel pin support ghost action has a legible pill surface');
+  assert.match(bookSrc, /<IconButton icon="help-circle-outline" label=\{c\.pinNeededAskWind\}\s*\n\s*onPress=\{\(\) => openPinSupport\(/, 'a parcel pin keeps its way to ask Wind, beside the address');
 
   const parcelSrc = read('src/parcel-pricing-views.tsx');
   assert.doesNotMatch(parcelSrc, /boundaryRing|pinChips|ParcelPinOverlay/, 'the pin has no simulated town boundary or duplicate base prices');
   assert.doesNotMatch(bookSrc, /ParcelPinOverlay|parcelPinBottom/, 'Book keeps the parcel quote on Confirm without a second floating price');
   assert.match(parcelSrc, /parcelTierSummary[\s\S]*?pinNeededBody/, 'area comparisons remain in booking review');
-  assert.match(bookSrc, /styles\.pinHelp[\s\S]*?!creditsOpen && !locationError && !side && !shortPin[\s\S]*?<PinDragCoach/, 'a first-use tip never competes with map credits, errors, or the side panel');
+  assert.match(bookSrc, /!locating && !creditsOpen && !locationError && !shortLandscape && pinScale <= 1\.3 && <PinDragCoach/, 'a first-use tip never competes with map credits, errors, a sideways phone or large text');
   console.log('PASS Book compact closed footer, Pin overlay clearance, and booking state regressions');
 }
 
@@ -236,7 +259,8 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(supportSrc, /BackHandler/, 'Admin support intercepts hardware Back on phone');
   const welcomeSrc = read('src/app/welcome.tsx');
   assert.match(welcomeSrc, /0\.52/, 'Welcome hero caps height by viewport on landscape/short screens');
-  assert.match(welcomeSrc, /<StatusBar\s+style="light"\s*\/>/, 'Welcome dusk hero keeps light status bar icons in Day theme');
+  assert.match(welcomeSrc, /<StatusBar\s+style="dark"\s*\/>/, 'Welcome has a pale sky in both themes: dark status bar icons');
+  assert.equal((welcomeSrc.match(/color: INK/g) ?? []).length, 2, 'the brand and the language switch are ink on that sky, not white');
   const roadsSrc = read('src/app/roads.tsx');
   assert.match(roadsSrc, /road_need_cities/, 'Roads admin Add button distinguishes missing cities from missing name');
   assert.match(roadsSrc, /disabled=\{!!busy \|\| \(!on && draft\.cities\.length >= 3\)\}/, 'Roads city chips lock while Add is in flight');
@@ -267,9 +291,6 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const merchOrderSrc = read('src/app/merchant/order/[id].tsx');
   assert.match(merchOrderSrc, /if \(idRef\.current !== sentId\) return;/, 'MerchantOrder ignores stale in-flight response after switching orders');
 
-  const signupSrc = read('src/captain-signup-views.tsx');
-  assert.match(signupSrc, /img\.onerror = \(\) => \{[\s\S]*if \(captureGen\.current !== gen\) return;/, 'Doc camera img.onerror drops stale decode failures');
-
   const profilesSrc = read('src/app/profiles.tsx');
   assert.match(profilesSrc, /label=\{c\.profileEndSessions\}[^\n]*disabled=\{busy\}/, 'Profiles End Sessions row locks while busy');
   assert.match(profilesSrc, /disabled=\{busy \|\| workInHand\}/, 'Profiles Open Update button disables while work is in hand');
@@ -285,8 +306,25 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(serverSrc, /route\('POST', '\/api\/admin\/promos',[\s\S]{0,160}needStaff\(/, 'Promo creation requires finance/platform staff authority');
 
   const shopSrc = read('server/domain/shop.ts');
-  assert.match(shopSrc, /done\.reference !== reference/, 'Shop payout replay verifies payout reference against idempotency conflicts');
-  assert.match(shopSrc, /SELECT id FROM users WHERE id = \? FOR UPDATE[\s\S]{0,120}merchantOf\(user\.id\)/, 'Merchant apply rechecks under user lock inside tx to return 409 instead of 500');
+  // Exercise the replay decision itself, including the stored reference's
+  // normalized equivalent. Neither replay is allowed to check funds or write.
+  const requestId = '00112233-4455-4677-8899-aabbccddeeff';
+  const payout = { actorId: 7, merchantId: 24, amount: 500, reference: 'PAY-43' };
+  const context = {
+    db: { async one(_sql, key) {
+      assert.equal(key, 'shop-payout-' + requestId);
+      return { actor_id: 7, merchant_id: 24, amount_agorot: -500, reference: 'pay-42' };
+    } },
+    fail(status, message) { throw Object.assign(new Error(message), { status }); },
+  };
+  const replay = reference => recordPayout(context, { requestId }, { ...payout, reference }, assert.fail);
+  await assert.rejects(replay(payout.reference), { status: 409, message: 'idempotency_conflict' });
+  assert.equal(await replay('PAY\u200b-42'), false);
+  const apply = shopSrc.split("route('POST', '/api/merchant/apply'")[1].split("route('GET', '/api/merchant'")[0];
+  assert.match(apply, /return inTx\(async \(\) => \{\s+if \(db\.backend === 'postgres'\) await db\.one\('SELECT id FROM users WHERE id = \? FOR UPDATE', user\.id\);\s+const prior = await applicationTarget\(user, body, true\);/, 'recheck the application after acquiring the user lock');
+  const target = shopSrc.split('const applicationTarget =')[1].split("route('POST', '/api/merchant/apply'")[0];
+  assert.match(target, /WHERE owner_user_id = \?\$\{lock \? forUpdate : ''\}/, 'lock the existing shop when rechecking');
+  assert.match(target, /if \(current\.status !== 'pending' \|\| current\.rejected_at == null\) fail\(409, 'merchant_exists'\)/, 'concurrent registration returns 409 instead of a duplicate insert');
 
   const paySrc = read('server/domain/payments.ts');
   assert.match(paySrc, /SELECT collected_cents FROM orders WHERE id=\?/, 'Card settlementGate checks door cash recorded in orders.collected_cents');

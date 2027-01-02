@@ -1,35 +1,39 @@
 // Live map and order details for the customer, assigned captain and support.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from '../../motion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { api, API_URL, ApiError, apiSessionRevision, useApi, useLiveFix } from '../../api';
+import { router, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { api, API_URL, ApiError, apiSessionCredential, apiSessionRevision, useApi, useLiveFix } from '../../api';
 import { canOrderAgain, canSendAnother, newRequestId, scheduleSlots } from '../../booking';
-import { delivered, outboxKey, outboxStore, sendText, without, type Unsent } from '../../chat-outbox';
+import { accountOutboxStore, delivered, outboxKey, sendText, without, type Unsent } from '../../chat-outbox';
+import { lastTheirs, newFromThem, readUpTo } from '../../chat-unread';
 import { localAlert, useChange, useNewIds } from '../../local-alert';
 import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, aloud } from '../../model';
+import { UnpaidFareCard } from '../../unpaid-fare-card';
+import { activeStatuses, isOpen, bookedAhead, pickupPayCents, canTake, city, captainShareOf, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
 import { cachedPostcode, PostcodeLine } from '../../postcode-line';
 import { SealToggles, sealsBody, sealsReady, ShopAdminPanel, ShopCustomerPanel, ShopHandover } from '../../shop-ui';
 import { CustomerOffersPanel, ReassignedHigherOfferCard, sortOffersByCash } from '../../offer-pricing-views';
+import { OrderEnded } from '../../order-ended';
 import { CaptainCollectCard, CaptainDigitalPaymentCard, CaptainTripCodePanel, SenderPickupCodeCard } from '../../cash-code-views';
 import { doorCashStep, doorMoment, isCashOrder, railStatusLine } from '../../receipt-payment';
 import { CancelOrderCard, formatMmSs, NoShowDecisionCard, ProblemSheetCard, TripCallModal } from '../../flow-views';
-import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, useFormat } from '../../parts';
+import { EtaLine, etaShort, RouteLine, SlotPicker, statusText, tripTitle, comma, useFormat } from '../../parts';
 import { codeInput } from '../../phone/flow';
 import { locationState, newerFix } from '../../location-state';
 import PinSheet from '../../pin-sheet';
-import { DestinationChangeCard } from '../../destination-change';
+import { DestinationChangeCard, type DestinationChangeDraft } from '../../destination-change';
+import { CaptainCard, DrivingTools, FactRow, Plate, PlateRow } from '../../order-plates';
 import { FreightDetails } from '../../freight-details';
-import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, secondsUntil } from '../../ride-flow';
+import { arrivalDistanceKm, capacityCommand, dispatchAcceptance, parcelPickupFarKm, RIDE_ARRIVAL_RADIUS_METERS, rideStep, searchUnanswered, secondsUntil } from '../../ride-flow';
 import { arrivingNow, kmLabel } from '../../map-math';
 import { advanceRequest, type AdvanceRequest } from '../../driver-command';
 import { recoverDriverAction } from '../../driver-recovery';
@@ -38,6 +42,7 @@ import { useDriverRecovery } from '../../use-driver-recovery';
 import { useSecondTick } from '../../use-second-tick';
 import { effectiveRuntime } from '../../runtime-config';
 import { MapSheet, SIDE_SHEET, useSideSheet } from '../../map-sheet';
+import { offerFitsPeek, openForDecision } from '../../map-sheet-geometry';
 import { maneuverDistance, maneuverIcon, maneuverText, nextManeuver } from '../../nav-steps';
 import RouteMap from '../../route-map';
 import { mapHostActive } from '../../map-host-state';
@@ -49,12 +54,15 @@ import { useSession, type Me } from '../../session';
 import { announce, useAnnouncement } from '../../announcements';
 import { orderDetailPath, sendSafetyReport, useOrderAnnouncements } from '../../order-announcements';
 import {
-  Appear, Badge, BoundedFooter, Button, Card, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Row, Screen, Txt, useCopy,
+  Appear, Avatar, Badge, BoundedFooter, Button, Card, Check, CodeField, confirm, ErrorText, Field, FilterChips, fill, haptic, Header, headingFont, IconButton, iconSize, ListRow, Loading, maxScale, Press, Radar, Rail, Row, Screen, Txt, useCopy, useViewportHeight,
 } from '../../ui';
 import { DoneArt } from '../../art-scene';
-import { layers, motion, radius, sheet, space } from '../../theme';
+import { face, layers, motion, radius, sheet, sizes, space } from '../../theme';
+import { wrapAbove } from '../../text-scale';
+import { useOnce } from '../../use-once';
+import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, CodeCells, JourneyRail, Note, PersonRow, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, CodeCells, ControlStrip, JourneyRail, Note, PersonRow, SignPanel, SkeletonCard, SkeletonList, StopMark } from '../../wind-kit';
 
 const DONE = ZoomIn.duration(motion.appear.ms);
 
@@ -63,8 +71,9 @@ function openMaps(point: Point | null, place: string, landmark: string, region: 
   const attempt = (url: string) => Linking.openURL(url).then(() => true, () => false);
   if (point) {
     const at = `${point.latitude},${point.longitude}`;
-    if (Platform.OS === 'android') return attempt(`google.navigation:q=${at}`).then(ok => ok || attempt(`geo:${at}?q=${at}`));
-    return attempt(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: `https://www.google.com/maps/dir/?api=1&destination=${at}` }));
+    const directions = `https://www.google.com/maps/dir/?api=1&destination=${at}&travelmode=driving&dir_action=navigate`;
+    if (Platform.OS === 'android') return attempt(`google.navigation:q=${at}`).then(ok => ok || attempt(`geo:${at}?q=${at}`)).then(ok => ok || attempt(directions));
+    return attempt(Platform.select({ ios: `maps:?daddr=${at}&dirflg=d`, default: directions }));
   }
   const q = encodeURIComponent(`${landmark}, ${place}, ${region}`);
   return attempt(Platform.select({ ios: `maps:0,0?q=${q}`, android: `geo:0,0?q=${q}`, default: `https://www.google.com/maps/search/?api=1&query=${q}` }));
@@ -75,49 +84,116 @@ const tapTime = () => Date.now();
 /** The A11 reasons that fit this amount, in the owner's order. */
 const allowedReasons = (collected: number, due: number) => varianceReasons.filter(reason => varianceAllowed(collected, due, reason));
 
+const emptyDestinationDraft = (order: Pick<Order, 'id' | 'dropoffCity'> | null | undefined): DestinationChangeDraft => ({
+  orderId: order?.id ?? null,
+  editing: false,
+  selected: (order && isServiceCity(order.dropoffCity) ? order.dropoffCity : serviceCities[0]!.id) as CityId,
+  note: '', point: null, preview: null, pin: false, busy: '', error: '',
+});
+
 export default function OrderScreen() {
   const { me } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();
   return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}:${id ?? ''}`} me={me} />;
 }
 
+function liveOrderPath(id: string, order?: Order) {
+  if (!order || !isLiveWatchableStatus(order.status)) return null;
+  const path = `/orders/${id}/live?privacy=1`;
+  if (!order.driverId || !tracksAssignment(order)) return path;
+  const epoch = order.assignmentEpoch == null ? '' : `&assignment=${order.assignmentEpoch}`;
+  return `${path}&driver=${order.driverId}${epoch}`;
+}
+
+function tracksAssignment(order: Order) {
+  return !order.driverTrackingEnded && activeStatuses.includes(order.status);
+}
+
+function trackingKey(order?: Order) {
+  if (!order || !tracksAssignment(order)) return null;
+  return `${order.id}:${order.driverId}:${order.assignmentEpoch ?? order.assignedAt ?? ''}`;
+}
+
+// A stale fix is useful only for this assignment. Even an A→B→A reassignment starts with an empty map.
+function useAssignmentFix(order: Order | undefined, pushed: Order['driverLocation'] | undefined) {
+  const assignment = trackingKey(order);
+  const fresh = pushed === undefined ? order?.driverLocation : newerFix(pushed, order?.driverLocation);
+  const [kept, setKept] = useState<{ assignment: string | null; fix: Order['driverLocation'] }>({ assignment: null, fix: null });
+  const fix = fresh ?? (kept.assignment === assignment ? kept.fix : null);
+  const visible = assignment ? fix : null;
+  if (kept.assignment !== assignment || kept.fix !== visible) setKept({ assignment, fix: visible });
+  return visible;
+}
+
+function useMatchedOrder(id: string, captain: boolean) {
+  const { data: polled, error, reload, setData, invalidateOrder } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
+  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(liveOrderPath(id, polled), polled ? orderLiveStateTag(polled) : undefined);
+  const revoked = pushed.matchEnded || (pushed.driverChanged && captain);
+  const shown = useAssignmentFix(revoked || pushed.driverChanged ? undefined : polled, pushed.value);
+  const order = useMemo(() => {
+    if (revoked || !polled) return undefined;
+    if (pushed.driverChanged) return { ...polled, driverName: undefined, driverPhone: undefined, driverLocation: null };
+    return { ...polled, driverLocation: shown };
+  }, [polled, shown, pushed.driverChanged, revoked]);
+  const needsRefresh = revoked || pushed.driverChanged || pushed.orderChangeSeq > 0;
+  useEffect(() => {
+    if (revoked) invalidateOrder();
+    if (needsRefresh) void reload();
+  }, [pushed.orderChangeSeq, needsRefresh, revoked, invalidateOrder, reload]);
+  return { order, pushed, error, reload, setData };
+}
+
+function useOrderContactDrafts(order: Order | null | undefined) {
+  const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const closedOrder = order && isOpen(order) ? null : order ?? undefined;
+  const [previousClosedOrder, setPreviousClosedOrder] = useState(closedOrder);
+  if (previousClosedOrder !== closedOrder) {
+    setPreviousClosedOrder(closedOrder);
+    setCallTarget(null);
+    setRecipientOpen(false);
+    setRecipientName('');
+    setRecipientPhone('');
+  }
+  return { callTarget, setCallTarget, recipientOpen, setRecipientOpen, recipientName, setRecipientName, recipientPhone, setRecipientPhone };
+}
+
 function OrderDetail({ me }: { me: Me | null }) {
-  const { palette, shadow } = useTheme();
+  const { palette, colors, stateLook } = useTheme();
+  const textScale = useTextScale(), largeText = textScale > wrapAbove;
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const work = useDriverWork();
-  const { c, language, money, err, row, rtl, openLink } = useCopy();
+  const { c, language, money, err, rtl, openLink } = useCopy();
   // A reason this build has no words for (a newer build's, or support's own holds) shows the title alone, never "undefined".
   const reasonLine = (title: string, key: string) => {
     const label = (c as Record<string, string | undefined>)[key];
     return label ? `${title}: ${label}` : title;
   };
   const { time } = useFormat();
-  const { data: polled, error, reload, setData } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
-  // The driver's position comes over the live push as soon as it is stored; the 4 s poll carries everything else.
-  const livePath = polled && isLiveWatchableStatus(polled.status)
-    ? polled.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status)
-      ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}`
-      : `/orders/${id}/live`
-    : null;
-  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(livePath, polled ? orderLiveStateTag(polled) : undefined); // A→B→A restarts the watch (Sol R3-M3)
-  // The server stops sending a fix after 120 s; keep the last one seen for this order and assignment so the map shows
-  // it faded as "last known" instead of dropping the car (a reload, another order or another driver starts without it).
-  const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
-  const assignment = polled && `${polled.id}:${polled.driverId}:${polled.assignmentEpoch ?? polled.assignedAt ?? ''}`; // A→B→A is a new assignment (Sol M5)
-  const [kept, setKept] = useState<{ assignment: string; fix?: NonNullable<Order['driverLocation']> }>();
-  if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
-    setKept({ assignment, fix: fresh ?? undefined });
-  }
-  const shown = polled?.driverTrackingEnded ? null : fresh ?? (polled && kept?.assignment === assignment && activeStatuses.includes(polled.status) ? kept?.fix : null) ?? null;
-  // A reassignment invalidates the snapshot's driver: hide the old car and name
-  // even while the refresh that brings the new driver is failing.
-  const order = useMemo(() => polled && { ...polled, ...(pushed.driverChanged
-    ? { driverName: undefined, driverPhone: undefined, driverLocation: null }
-    : { driverLocation: shown }) }, [polled, shown, pushed.driverChanged]);
+  const { order, pushed, error, reload, setData } = useMatchedOrder(id, me?.user.role === 'driver');
+  // Destination editing appears in the order details and above the chat composer. Keep the draft in this stable
+  // order screen so moving the card between those parents cannot discard a landmark, pin or quoted preview.
+  const [destinationDraft, setDestinationDraft] = useState<DestinationChangeDraft>(() => emptyDestinationDraft(order));
+  const destinationOrderId = order?.id;
+  const destinationDropoffCity = order?.dropoffCity;
+  const destinationSeed = useMemo(
+    () => (destinationOrderId === undefined ? null : { id: destinationOrderId, dropoffCity: destinationDropoffCity! }),
+    [destinationOrderId, destinationDropoffCity],
+  );
+  const visibleDestinationDraft = destinationDraft.orderId === (destinationOrderId ?? null) ? destinationDraft : emptyDestinationDraft(destinationSeed);
+  const updateDestinationDraft = useCallback<Dispatch<SetStateAction<DestinationChangeDraft>>>(update => {
+    setDestinationDraft(previous => {
+      const base = destinationSeed && previous.orderId !== destinationSeed.id ? emptyDestinationDraft(destinationSeed) : previous;
+      const next = typeof update === 'function' ? update(base) : update;
+      return destinationSeed ? { ...next, orderId: destinationSeed.id } : next;
+    });
+  }, [destinationSeed]);
   // The server's attempt ceiling wins over the reason's suggestion (SHIP-08, Sol R2-M6): one recommendation, one primary action.
   const suggested = order?.reattemptAllowed === false ? 'return' : suggestedNextAction(order ? order.exceptionReason : null);
-  useOrderAnnouncements(polled, me?.user, c);
+  useOrderAnnouncements(order, me?.user, c);
   const [busy, setBusy] = useState<string | null>(null);
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
@@ -126,7 +202,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [actionFailure, setActionError] = useState<string | {
     cancelId: number; customerId: number; service: Order['service']; updatedAt: number; session: number; error: ApiError;
   }>('');
-  const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
+  const proofContext = `${id}:${me?.user.id}:${order?.driverId}:${order?.assignedAt}:${order?.recovery?.assignmentEpoch}:${order?.journey?.boarding?.pinRevision}:${order?.ride?.boardingLocked}:${order?.status}:${order?.safetyHold}:${order?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
   if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
   const code = proofInput.context === proofContext ? proofInput.value : '';
@@ -138,7 +214,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [advanceLocked, setAdvanceLocked] = useState<string | null>(null);
   const advanceAttempt = useRef<{ orderId: number; body: AdvanceRequest } | null>(null);
   const [proofReset, setProofReset] = useState({ id, reason: '', done: false });
-  const problemContext = `${id}:${polled?.status}`;
+  const problemContext = `${id}:${order?.status}`;
   const [problemState, setProblemState] = useState<{ context: string; reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }>({ context: problemContext, reason: 'absent', note: '' });
   const problem = problemState.context === problemContext ? problemState : { context: problemContext, reason: 'absent' as const, note: '' };
   const setProblem = (next: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string } | ((prev: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }) => { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string })) =>
@@ -150,7 +226,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const seals = sealProof.context === proofContext ? sealProof.checks : {};
   const setSeals = (checks: Record<number, boolean>) => setSealProof({ context: proofContext, checks });
   const problemAttempt = useRef<{ orderId: number; status: string; proofVersion?: number; requestId: string } | null>(null);
-  const driverRecovery = useDriverRecovery(polled, me?.user.id, !error && me?.user.role === 'driver' && !busy,
+  const driverRecovery = useDriverRecovery(order, me?.user.id, !error && me?.user.role === 'driver' && !busy,
     reload, next => { setData(next); work.update(next); }, () => { setAdvanceLocked(null); setActionError(''); advanceAttempt.current = null; problemAttempt.current = null; });
   const [decision, setDecision] = useState({ id, reason: '' });
   const [dispute, setDispute] = useState({ id, reason: '' });
@@ -160,19 +236,21 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [safety, setSafety] = useState<{ id: string; open: boolean }>();
   const [problemSheet, setProblemSheet] = useState<{ id: string; mode: 'problem' | 'no_show' } | null>(null);
   const [cancelSheet, setCancelSheet] = useState<{ id: string; open: boolean }>({ id, open: false });
-  const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const { callTarget, setCallTarget, recipientOpen, setRecipientOpen, recipientName, setRecipientName, recipientPhone, setRecipientPhone } = useOrderContactDrafts(order);
   const [callAttempts, setCallAttempts] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
+  const [unread, setUnread] = useState<{ chat: string; count: number } | null>(null); // the other side's messages this person has not opened
+  const handleUnread = useCallback((next: { chat: string; count: number }) =>
+    setUnread(prev => prev?.chat === next.chat && prev.count === next.count ? prev : next), []);
   const [extraWait, setExtraWait] = useState<{ id: string; until: number } | null>(null);
   const [messagesOnly, setMessagesOnly] = useState<{ id: string; on: boolean }>({ id, on: false });
   const messagesTouched = useRef<string | null>(null); // a toggle wins over a slower stored read
   const accountId = me?.user.id ?? null;
-  const [chatOpen, setChatOpen] = useState<{ id: string; open: boolean }>({ id, open: false });
+  const [openChatKey, setOpenChatKey] = useState<string | null>(null);
+  const chatOutbox = useChatOutbox(me?.user.id);
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [pickupEditor, setPickupEditor] = useState<number | null>(null);
-  const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
-  const [recipientName, setRecipientName] = useState('');
-  const [recipientPhone, setRecipientPhone] = useState('');
+  const [doorSeen, setDoorSeen] = useState(''); // the drop-off this captain has reached: GPS jitter must not close the door steps again
   const [slowNow, setSlowNow] = useState(Date.now);
   const customerView = me?.user.role === 'customer' && order && order.customerId === me.user.id;
   const baseLiveCountdown = (
@@ -186,16 +264,16 @@ function OrderDetail({ me }: { me: Me | null }) {
   const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
-  const sheetBeforePanel = useRef<boolean | null>(null);
-  const openPanels = useRef<Set<'safety' | 'problem' | 'cancel'>>(new Set()); // focused panels on screen; only the last close restores the sheet
+  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | 'on_hold' | 'returning' | null>(null); // the last decision that could open the sheet by itself
+  const [sheetBeforePanel, setSheetBeforePanel] = useState<{ open: boolean | null } | null>(null);
+  const focused = useIsFocused();
   const sheetScroll = useRef<ScrollView>(null);
   const side = useSideSheet();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width } = useWindowDimensions(), viewportHeight = useViewportHeight();
   const [peek, setPeek] = useState(0);
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
-  const { road, approach, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
-  useEffect(() => { if (pushed.driverChanged || pushed.orderChangeSeq > 0) void reload(); }, [pushed.driverChanged, pushed.orderChangeSeq, reload]);
+  const { road, approach, onRoute, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
@@ -255,45 +333,60 @@ function OrderDetail({ me }: { me: Me | null }) {
   const cancelOpen = me?.user.role === 'customer' && !!order && ['searching', 'assigned', 'at_pickup'].includes(order.status) && order.service !== 'shop' && cancelSheet.id === id && cancelSheet.open;
   const problemOpen = !!order && me?.user.role === 'driver' && order.driverId === me.user.id && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && (problemSheet.mode === 'problem' || (problemSheet.mode === 'no_show' && rideNoShow));
   const safetyOpen = !!order && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id)) && activeStatuses.includes(order.status) && safety?.id === id && safety.open;
-  const focusedPanel = cancelOpen || problemOpen || safetyOpen;
+  // P-Chat: on an active trip an open chat has the sheet to itself, so the newest message, the field and Send stay above the keyboard.
+  // Safety, Problem or Cancel opened from it comes first; the chat is back when that one closes.
+  const canChat = !pushed.driverChanged && !!order && !!order.driverId && activeStatuses.includes(order.status)
+    && (me?.user.role === 'customer' || (me?.user.role === 'driver' && order.driverId === me.user.id));
+  const chatAssignment = `${order?.driverId}:${order?.assignedAt ?? ''}`;
+  const chatKey = canChat ? chatAssignment : 'history';
+  const chatActive = canChat && openChatKey === chatKey;
+  const readKey = `${accountId}:${apiSessionRevision()}:${id}:${chatAssignment}`; // two accounts or sessions can share this phone
+  const newMessages = canChat && !chatActive && unread?.chat === readKey ? unread.count : 0;
+  const chatPanel = chatActive && !cancelOpen && !problemOpen && !safetyOpen;
+  // It opens at the newest message and stays there, until the reader scrolls up to older ones.
+  const chatFollow = useRef({ on: true, since: 0 });
+  const chatEnd = () => { if (chatPanel && chatFollow.current.on) sheetScroll.current?.scrollToEnd({ animated: false }); };
+  const chatScrolled = (left: number) => { if (chatPanel && Date.now() - chatFollow.current.since > 500) chatFollow.current.on = left < space[12]; };
+  const focusedPanel = cancelOpen || problemOpen || safetyOpen || chatPanel;
   // Clear stale panel state during render once an order-state or grace-window change makes it ineligible,
   // so a later expiry (e.g. extended ride grace ending) cannot silently re-enter focusedPanel while closed.
+  // Restore the saved sheet detent in the same render pass so reassignment never flashes an open sheet or races a tap.
+  const restoringSheet = !!order && !!me && !focusedPanel && sheetBeforePanel !== null;
   if (order && me) {
     if (problemSheet?.id === id && !problemOpen) setProblemSheet(null);
     if (cancelSheet.id === id && cancelSheet.open && !cancelOpen) setCancelSheet({ id, open: false });
     if (safety?.id === id && safety.open && !safetyOpen) setSafety({ id, open: false });
+    if (openChatKey !== null && openChatKey !== chatKey) setOpenChatKey(null);
+    if (restoringSheet) {
+      setSheetOpen(sheetBeforePanel.open);
+      setSheetBeforePanel(null);
+    }
   }
-  // A focused panel closed by an order-state change (not through its exit handler) still releases the saved sheet state.
-  useEffect(() => {
-    if (focusedPanel || openPanels.current.size === 0) return;
-    openPanels.current.clear();
-    const prior = sheetBeforePanel.current;
-    sheetBeforePanel.current = null;
-    if (prior !== null) setSheetOpen(prior);
-  }, [focusedPanel]);
 
   // Android hardware Back closes focused panels before leaving the order screen.
   useEffect(() => {
-    if (!focusedPanel) return;
+    if (!focusedPanel || !focused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (safetyOpen) { setSafety({ id, open: false }); openPanels.current.delete('safety'); }
-      else if (problemOpen) { setProblemSheet(null); openPanels.current.delete('problem'); }
-      else if (cancelOpen) { setCancelSheet({ id, open: false }); openPanels.current.delete('cancel'); }
+      let othersOpen = false;
+      if (safetyOpen) { setSafety({ id, open: false }); othersOpen = problemOpen || cancelOpen || chatActive; }
+      else if (problemOpen) { setProblemSheet(null); othersOpen = cancelOpen || chatActive; }
+      else if (cancelOpen) { setCancelSheet({ id, open: false }); othersOpen = chatActive; }
+      else if (chatPanel) { setOpenChatKey(null); }
       else return false;
-      if (openPanels.current.size === 0 && sheetBeforePanel.current !== null) {
-        const prior = sheetBeforePanel.current;
-        sheetBeforePanel.current = null;
-        setSheetOpen(prior);
+      if (!othersOpen && sheetBeforePanel !== null) {
+        setSheetOpen(sheetBeforePanel.open);
+        setSheetBeforePanel(null);
       }
+      sheetScroll.current?.scrollTo({ y: 0, animated: false });
       return true;
     });
     return () => sub.remove();
-  }, [focusedPanel, safetyOpen, problemOpen, cancelOpen, id]);
+  }, [focused, focusedPanel, safetyOpen, problemOpen, cancelOpen, chatActive, chatPanel, sheetBeforePanel, id]);
 
   // This screen's ground is transparent for the shared map: a page without one stays opaque, even beside a wide screen's column.
   if (!order || !me) {
     const terminal = error === 'not_found' || error === 'forbidden';
-    return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{error && err(error)}</ErrorText>{terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} /> : error ? <Loading failed onRetry={reload} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
+    return <View style={{ flex: 1, backgroundColor: palette.paper }}><Screen><Header title={/^\d+$/.test(id) ? orderCode(Number(id)) : c.orders} back /><ErrorText>{terminal && error ? err(error) : undefined}</ErrorText>{terminal ? <Button title={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} /> : error ? <Loading failed onRetry={reload} error={error} /> : <View style={{ gap: space[4] }}><SkeletonCard /><SkeletonList rows={2} decorative /></View>}</Screen></View>;
   }
 
   const role = me.user.role;
@@ -328,7 +421,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
   const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
   const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission; // as the job board and the server's accept
-  const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
+  const captainShare = captainShareOf(order, rate);
   const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')); // as the server's proof-reset allows
   const resetFor = `${id}:${order.recovery?.assignmentEpoch ?? ''}`; // a typed reason belongs to the captain it was written about
   const resetReason = proofReset.id === resetFor ? proofReset.reason : '';
@@ -393,7 +486,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
   const atPickup = order.status === 'at_pickup';
   const canDispute = isCustomer && windows?.disputable;
-  const contactVisible = activeStatuses.includes(order.status) || windows?.recent;
+  const contactVisible = !order.pairBlocked && (activeStatuses.includes(order.status) || (finishedStatuses.includes(order.status) && windows?.recent));
 
   async function act(key: string, path: string, body: object = {}, after?: () => void) {
     if (!order || busy || acting.current || key === 'accept' && (!work.known || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null))) return;
@@ -470,7 +563,10 @@ function OrderDetail({ me }: { me: Me | null }) {
         void reload(); // One read-only refresh. Never replay Cancel or overwrite newer feedback on completion.
         return;
       }
-      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status)) {
+      if (key === 'accept' && e instanceof ApiError && (e.offerFailure?.recovery === 'reconcile' || !e.status || e.status >= 500)) {
+        const fresh = await api<Order>(orderDetailPath(order.id)).catch(() => null);
+        if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
+        if (fresh?.driverId === accountId) { setData(fresh); work.update(fresh); haptic.success(); return; } // only the answer was lost
         await Promise.all([reload(), work.reload()]);
         if (apiSessionRevision() !== session || focusRevision.current !== focus) return;
       }
@@ -500,53 +596,82 @@ function OrderDetail({ me }: { me: Me | null }) {
   const shortUpright = !side && windowHeight < 640; // split screen and small windows: the map keeps what room there is
   const proposal = order.pendingPickup && !order.safetyHold && order.status === 'assigned' && !arrived
     && secondsUntil(order.pendingPickup.expiresAt, now, order.journey) > 0 ? order.pendingPickup : null;
+  // On the way to the drop-off the road matters, not the door: the sheet rests closed until the captain's fix is inside the arrival
+  // radius of the pinned stop. Before that, or without a pin, the main button opens the same door steps (code, cash, seals).
+  const driving = !!mine && order.status === 'in_transit' && !order.safetyHold;
+  const doorKey = `${id}:${order.recovery?.assignmentEpoch ?? order.assignedAt ?? ''}`;
+  const atDoor = driving && (doorSeen === doorKey || !!order.dropoffPoint && !!order.driverLocation && !location?.stale
+    && crowKm(order.dropoffPoint, order.driverLocation) * 1000 <= RIDE_ARRIVAL_RADIUS_METERS);
+  if (atDoor && doorSeen !== doorKey) setDoorSeen(doorKey);
+  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
+  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
+    ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
+    : null;
+  // Something the customer must act on opens the sheet by itself when the closed one would cut it: an offer whose Accept would sit
+  // under Cancel (or a reassigned higher-offer card), or the code and the captain at the parcel's door. A sheet closed before it
+  // arrived opens once; closed after, it stays. Support opens a held or returning order to decide it, so theirs opens too.
+  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup'
+    : isAdmin && (order.status === 'on_hold' || order.status === 'returning') ? order.status : null;
+  const decided = openForDecision(decisionSeen, customerDecision, sheetOpen, focusedPanel || restoringSheet);
+  if (decided) {
+    setDecisionSeen(customerDecision);
+    if (decided.open) setSheetOpen(null);
+  }
   // The sheet's effective shown state, including the defaults that pin it open before the viewer ever moves it: a
-  // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step. Panel open/close
-  // saves and restores this value, so Keep returns to the sheet exactly as it stood (15 Dec review).
+  // searching captain's accept card on a short window, a pickup proposal, a shop pickup, a door step once the captain is there,
+  // or a customer decision that peek would cut. Panel open/close saves and restores sheetOpen so Keep returns to the sheet
+  // as it stood without pinning it open after the decision ends.
   const sheetShown = sheetOpen ?? (isDriver && order.status === 'searching' && shortUpright
-    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || doorStep || digitalDoor || showRideTripCode);
+    || mine && !!proposal || mine && atPickup && !!order.shop && !order.safetyHold || (doorStep || digitalDoor || showRideTripCode) && (!driving || atDoor)
+    || !!customerDecision);
+  const doorLater = driving && !atDoor && !sheetShown && code === '' && advanceShown; // the road first: one button, which opens the door steps
   // Help with this order, one tap from the top on every state (it opened only from the foot of a long page): the help page
   // prefills the support message with the order number (product audit, 21 Nov).
-  const openPanel = (key: 'safety' | 'problem' | 'cancel', openFn: () => void) => {
-    // A repeated tap on the same panel is a no-op, so the saved sheet state and the open set stay exact.
-    if (openPanels.current.has(key)) return;
-    // Save the sheet state as it is actually shown, including the docked defaults a short window falls back to when the
-    // viewer never moved the sheet: Keep on a fresh short-window order must return to that open sheet, not the map peek.
-    if (openPanels.current.size === 0) sheetBeforePanel.current = sheetShown;
-    openPanels.current.add(key);
+  const panelActive = (key: 'safety' | 'problem' | 'cancel' | 'chat') =>
+    key === 'safety' ? safetyOpen : key === 'problem' ? problemOpen : key === 'cancel' ? cancelOpen : chatActive;
+  const openPanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', openFn: () => void) => {
+    // A repeated tap on the same panel is a no-op, so the saved sheet state stays exact.
+    if (panelActive(key)) return;
+    // Save sheetOpen itself (including null when following a default like an auto-opened decision or short-window job):
+    // Keep restores the same detent, and accepting an offer afterwards lets null collapse back to the live map.
+    if (!focusedPanel && sheetBeforePanel === null) setSheetBeforePanel({ open: sheetOpen });
     openFn();
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
-  const closePanel = (key: 'safety' | 'problem' | 'cancel', closeFn: () => void) => {
+  const closePanel = (key: 'safety' | 'problem' | 'cancel' | 'chat', closeFn: () => void) => {
     closeFn();
     // An inner panel closing must not consume the state the outer panel still needs; only the last close restores it.
-    openPanels.current.delete(key);
-    if (openPanels.current.size > 0) return;
-    const prior = sheetBeforePanel.current;
-    sheetBeforePanel.current = null;
-    if (prior !== null) setSheetOpen(prior);
+    const othersOpen = (key !== 'safety' && safetyOpen) || (key !== 'problem' && problemOpen)
+      || (key !== 'cancel' && cancelOpen) || (key !== 'chat' && chatActive);
+    if (othersOpen) return;
+    if (sheetBeforePanel !== null) {
+      setSheetOpen(sheetBeforePanel.open);
+      setSheetBeforePanel(null);
+    }
     // Reset while the restored body is mounted so the next panel opens at its top, not at a stale scroll offset.
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
   };
   const handleSheetOpenChange = (next: boolean) => {
     setSheetOpen(next);
     if (!next) {
-      sheetBeforePanel.current = null;
-      openPanels.current.clear();
+      setDecisionSeen(customerDecision);
+      setSheetBeforePanel(null);
       setCancelSheet({ id, open: false });
       setProblemSheet(null);
       setSafety({ id, open: false });
+      setOpenChatKey(null);
     }
   };
   const showSafety = (isCustomer || mine) && activeStatuses.includes(order.status);
   const openSafety = () => openPanel('safety', () => setSafety({ id, open: true }));
-  const canChat = !!(order.driverId && (isCustomer || mine) && activeStatuses.includes(order.status));
-  const openChat = canChat ? () => {
-    setChatOpen({ id, open: true });
+  const openChat = canChat ? () => openPanel('chat', () => { chatFollow.current = { on: true, since: Date.now() }; setOpenChatKey(chatKey); }) : undefined;
+  const closeChat = () => closePanel('chat', () => setOpenChatKey(null));
+  const openDoor = () => {
     setSheetOpen(true);
     sheetScroll.current?.scrollTo({ y: 0, animated: false });
-  } : undefined;
+  };
   const hearingMode = messagesOnly.id === id && messagesOnly.on;
   const openCall = (name: string, phone: string) => {
     setCallTarget({ id, name, phone });
@@ -562,21 +687,61 @@ function OrderDetail({ me }: { me: Me | null }) {
   const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor ? order.scheduledFor : 0;
 
   const nextStop = ['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff';
+  const journey = (mine || isCustomer) && onRoute && !!location && !location.stale && !location.reconnecting
+    && !order.safetyHold && !order.sharedRun && !goodsTaken && !order.driverTrackingEnded
+    && ['assigned', 'in_transit', 'returning'].includes(order.status);
   const maneuver = navigating && !goodsWithSupport && navSteps && navLine && order.driverLocation && !location?.stale ? nextManeuver(navSteps, order.driverLocation, navLine, order.driverLocation.heading) : null;
   const codeAtDoor = live && ['in_transit', 'on_hold', 'returning'].includes(order.status);
   const showBoarding = isCustomer && !!boardingPin && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status);
   const hideParcelDeliveryCode = order.service === 'parcel' && (order.status === 'at_pickup' || (!!order.pickupCode && ['searching', 'assigned'].includes(order.status)));
+  const hasDeliveryCode = isCustomer && !!order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold';
+  const hasReturnCode = isCustomer && !!order.returnCode && !goodsTaken && !order.safetyHold;
+  const hasLiveCode = hasDeliveryCode || hasReturnCode;
   const codes = <>
     {/* P-Searching (G2): no code before a captain is assigned; parcel delivery code stays hidden until pickup completes (SHIP-04 / O-PickupCode). */}
-    {isCustomer && order.handoverCode && !hideParcelDeliveryCode && !order.safetyHold && activeStatuses.includes(order.status) && order.status !== 'returning' && order.status !== 'on_hold' &&
-      <OrderCode digits={order.handoverCode} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
+    {hasDeliveryCode &&
+      <OrderCode digits={order.handoverCode!} label={order.service === 'ride' ? c.tripCode : c.handoverCode}
         hint={order.service === 'ride' ? cashOrder ? fill(c.tripCodePay, { p: money(dueCents / 100) }) : railStatusLine(c, order, language, fill) : codeFromRecipient ? c.handoverHintRecipient : c.handoverHint} />}
-    {isCustomer && order.returnCode && !goodsTaken && !order.safetyHold &&
-      <OrderCode digits={order.returnCode} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
+    {hasReturnCode &&
+      <OrderCode digits={order.returnCode!} label={c.returnCode} hint={order.returnCash?.from === 'captain' ? fill(c.returnCashHint, { p: money(order.returnCash.cents / 100) }) : c.returnHint} />}
   </>;
-  const showEta = !!eta && !!location && !location.stale;
+  const showEta = !!eta && !!location && !location.stale && !atPickup && !arrived; // the captain said they arrived: no minutes left to that stop
   // P-OnTheWay (G5): the minutes lead the peek and the code follows as one row, so the map keeps its share of the screen.
   const etaLeads = showEta && !mine && !order.safetyHold && !['on_hold', 'returning'].includes(order.status);
+  // The code is asked for at the door: it joins the closed sheet when the arrival is near (or cannot be estimated), and leads the open one before that.
+  const codeSoon = codeAtDoor && (!etaLeads || !eta || eta[1] <= 10);
+  const hasFocusCard = showParcelPickupCard || showBoarding || (codeSoon && hasLiveCode) || order.status === 'on_hold';
+  const dirMark = rtl ? '\u200f' : '\u200e';
+  const pickupHeadline = showParcelPickupCard
+    ? `${dirMark}${fill(order.pickupCode ? c.pickupCodeGiveTitle : c.pickupAtDoorTitle, { captain: isolate(order.driverName ?? c.driver) })}`
+    : '';
+  const hasMessageTool = live && canChat && activeStatuses.includes(order.status) && (mine || (isCustomer && !!order.driverName));
+  const parcelManageable = isCustomer && (order.service === 'parcel' || order.service === 'freight') && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
+  // Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
+  // admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open.
+  const goodsDecision = isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
+    <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
+    {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
+    {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
+    <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+      onChangeText={reason => setDecision({ id, reason })} />
+    {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
+      {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
+    <View style={{ gap: 8 }}>
+      {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
+        const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
+        return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
+          icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
+          loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
+          reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
+            { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
+      })}
+    </View>
+  </Card>;
+  const showCancelRow = ((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding);
+  // The vehicle as the customer looks for it at the kerb: its kind, then the car itself when the captain gave it.
+  const vehicleLine = [order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar)].filter(Boolean).join(' · ') || undefined;
   const isWaiting = (isCustomer || mine) && waitingEndsAt != null && ['assigned', 'at_pickup'].includes(order.status);
   const waitingLeft = waitingEndsAt == null ? 0 : secondsUntil(waitingEndsAt, now, order.journey);
   const canExtend = isWaiting && isCustomer && order.ride?.graceExtended === false && order.recovery?.assignmentEpoch != null && waitingLeft > 0;
@@ -628,13 +793,16 @@ function OrderDetail({ me }: { me: Me | null }) {
     onPress={() => act('accept', `/jobs/${order.id}/accept`)} />
   </View> : null;
   const dockAccept = !shortUpright;
-  // P-Searching (G2): offers sit at peek, sorted by customer cash due, and only the first Accept is filled (O-Offers, 7 Dec 2026).
-  const offersAtPeek = isCustomer && finding && !order.dispatch && !!order.offers?.length;
+  const advanceTitle = rideAction === 'arrive' ? c.rideArrive
+    : showRideTripCode ? cashOrder ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) }) : c.advance_in_transit_ride
+    : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
+    : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
+      : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned'];
   const compactSearch = isCustomer && finding && !offersAtPeek && !focusedPanel && !sheetShown && shortUpright;
-  const waitLabel = isCustomer && searchMinutes >= 1 && order.dispatch?.state !== 'exhausted' && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
-  const reassignedHigherOffer = isCustomer && order.status === 'searching' && !order.dispatch && order.reassignedFrom && order.offers?.length
-    ? sortOffersByCash(order.offers, order.promoAmount ?? order.discount).find(offer => offer.price > order.reassignedFrom!.agreedPrice) ?? null
-    : null;
+  const tightSearch = compactSearch && viewportHeight < 440;
+  // RIDE-05: a request nobody takes is never left searching in silence, with or without a dispatch round.
+  const unanswered = finding && (order.dispatch ? order.dispatch.state === 'exhausted' : searchUnanswered(order, now));
+  const waitLabel = isCustomer && searchMinutes >= 1 && !unanswered && <Txt variant="label">{fill(c.minutesShort, { m: searchMinutes })}</Txt>;
   const acceptCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
     act(`offer${offer.driverId}`, `/orders/${order.id}/offers/${offer.driverId}/accept`, { expectedPrice: offer.price, expectedRevision: offer.revision });
   const declineCustomerOffer = (offer: NonNullable<Order['offers']>[number]) =>
@@ -666,19 +834,75 @@ function OrderDetail({ me }: { me: Me | null }) {
     && ['requested', 'searching', 'assigned'].includes(order.status);
   const decidePickup = (decision: 'accept' | 'decline') => proposal && act(`pickup-${decision}`,
     `/orders/${order.id}/pickup/decision`, { id: proposal.id, decision });
+  // An active order is live, or it waits on someone: that state keeps its own amber plate, readable on the sign too.
+  const statusBadge = railLive ? <Badge label={statusText(c, order, mine, now)} status={order.status} />
+    : <Badge label={statusText(c, order, mine, now)} tone={stateLook.attention} icon="alert-circle-outline" />;
+  const holdLines = order.status === 'on_hold' && <>
+    {next && <Txt variant="caption">{next}</Txt>}
+    {order.exceptionReason && <Txt variant="caption" style={{ color: palette.warn }}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
+  </>;
+  const waitingClock = isWaiting && <View style={styles.waiting}>
+    <GraceClock endsAt={waitingEndsAt} now={now} journey={order.journey} extended={!!order.ride?.graceExtended} onEnd={setSlowNow} />
+    {mine && extraWaitLeft > 0 && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.noShowExtraWaiting, { t: ltr(formatMmSs(extraWaitLeft)) })}</Txt>}
+    {isCustomer && order.ride?.graceExtended && waitingLeft > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
+    {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
+      disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
+  </View>;
+  const pickupProposalContent = mine && proposal && pickupPin && <View style={{ gap: space[2] }}>
+    <Txt variant="title">{c.routeChangePickup}</Txt>
+    <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
+    {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
+    <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
+      onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
+    <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
+    <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
+  </View>;
+  const pickupProposalCard = pickupProposalContent && <Card>{pickupProposalContent}</Card>;
+  const pickupProposalInline = pickupProposalContent && <View style={{ gap: space[2], borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] }}>{pickupProposalContent}</View>;
+  const destinationCard = <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now}
+    draft={visibleDestinationDraft} onDraftChange={updateDestinationDraft} onChange={next => {
+      setData(next); if (isDriver) work.update(next);
+    }} />;
+  const destinationContext = order.destinationChange ? destinationCard : null;
+  // Chat occupies the sheet, but timed actions remain immediately above the composer so a proposal or grace expiry cannot
+  // pass unnoticed while the user is messaging.
+  const chatContext = chatPanel && (pickupProposalInline || destinationContext || waitingClock) ? <View style={{ gap: space[2], marginBottom: space[2] }}>
+    {pickupProposalInline}
+    {destinationContext}
+    {waitingClock}
+  </View> : null;
+  // A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov).
+  // Not on hold: the item is kept safe while support decides, so there is no stop to head for yet.
+  const stopAhead = !!mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold;
+  const stopLabel = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) // returning goes back to the sender
+    : order.status === 'in_transit' ? (order.service === 'ride' ? c.dropoff_ride : c.dropoff) : (order.service === 'ride' ? c.pickup_ride : c.pickup);
+  // What is true of the trip right now, most urgent first, on one plate: only facts that add something (C4).
+  const tripFacts = [
+    next && !nearby && !hasFocusCard && order.status !== 'on_hold' && <FactRow key="next" icon="arrow-forward-circle-outline" strong>{next}</FactRow>,
+    parcelManageable && !!order.returnRequestedAt && <FactRow key="return-requested" icon="checkmark-circle-outline">{c.returnRequested}</FactRow>,
+    parcelManageable && order.status === 'on_hold' && (order.resendHold?.allowed === false
+      ? <FactRow key="reattempt-limit" icon="alert-circle-outline" tone="attention">{c.err_reattempt_limit}</FactRow>
+      : !!order.resendRequestedAt && <FactRow key="resend-requested" icon="checkmark-circle-outline">{c.resendRequested}</FactRow>),
+    order.exceptionReason && order.status === 'returning' &&
+      <FactRow key="reason" icon="alert-circle-outline" tone="attention">{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</FactRow>,
+    nearby && <FactRow key="nearby" icon="walk-outline" strong>{fill(c.driverNearby, { m: 500 })}</FactRow>,
+    live && eta && location && !location.stale && alerts.length > 0 && <Press key="roads" accessibilityRole="link" accessibilityLabel={`${c.roadAlert}: ${c.roads}`} onPress={() => router.push('/roads')}>
+      <FactRow icon="warning-outline" tone="attention">{(rtl ? '\u200f' : '\u200e') + alerts.map(r => `${isolate(r.name)}: ${c[`road_${r.status!}`]}`).join(' · ')}</FactRow>
+    </Press>,
+    live && (avoids.length > 0 || through.length > 0) && <PlateRow key="checkpoints"><RouteCheckpoints avoids={avoids} through={through} /></PlateRow>,
+    order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup' || order.status === 'searching' && !booked)
+      && <FactRow key="booked" icon="calendar-outline" strong>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</FactRow>,
+    // Tells the people following the courier why there is no ETA; the courier's own screen does not need it.
+    live && order.sharedRun && !mine && location && !location.stale && <FactRow key="run" icon="layers-outline">{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</FactRow>,
+    // The icon follows the fix, not the poll: hidden at at_pickup when no fix exists yet; stale and weak-signal stay shown.
+    live && order.driverId && !order.driverTrackingEnded && (!!location || !atPickup) && <FactRow key="signal" icon={!location || location.stale || location.reconnecting ? 'time-outline' : 'locate-outline'}
+      tone={location?.stale || location?.reconnecting ? 'attention' : undefined}>{location
+        ? fill(location.stale ? c.lastDriver : location.reconnecting ? c.driverSignalWeak : mine ? c.liveYou : c.liveDriver, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })
+        : mine ? c.noYourLocation : c.noDriverLocation}</FactRow>,
+  ].filter(Boolean);
   const body = <>
     {!dockAccept && !focusedPanel && accept}
-    {mine && !focusedPanel && proposal && pickupPin && <Card>
-      <View style={{ gap: space[2] }}>
-        <Txt variant="title">{c.routeChangePickup}</Txt>
-        <Txt>{fill(c.mAway, { m: ltr(String(Math.round(crowKm(pickupPin, proposal.point) * 1000))) })}</Txt>
-        {!!proposal.note && proposal.note !== order.pickupNote && <Txt>{isolate(proposal.note)}</Txt>}
-        <Button title={c.openLocation} variant="ghost" icon="location-outline" size="sm"
-          onPress={() => openLink(`https://www.google.com/maps/search/?api=1&query=${proposal.point.latitude},${proposal.point.longitude}`)} />
-        <Button title={c.destinationAccept} variant="secondary" loading={busy === 'pickup-accept'} disabled={!!busy} onPress={() => decidePickup('accept')} />
-        <Button title={c.destinationDecline} variant="outline" loading={busy === 'pickup-decline'} disabled={!!busy} onPress={() => decidePickup('decline')} />
-      </View>
-    </Card>}
+    {!focusedPanel && pickupProposalCard}
     {canFixPickup && !focusedPanel && pickupPin && <View style={{ gap: space[2], marginBottom: space[2] }}>
       {!!proposal && <Txt variant="caption">{c.entry_pending}</Txt>}
       <Button title={c.fixPickup} icon="location-outline" variant="outline" size="sm" disabled={!!busy} loading={busy === 'pickup'}
@@ -694,21 +918,23 @@ function OrderDetail({ me }: { me: Me | null }) {
     </View>}
     {showSafety && <Safety key={`safety-${order.id}`} order={order} viewerId={me.user.id} driver={mine} onChange={setData}
       open={safetyOpen} onClose={() => closePanel('safety', () => setSafety({ id, open: false }))} />}
-    {mine && !order.safetyHold && ['assigned', 'at_pickup'].includes(order.status) && problemSheet?.id === id && problemSheet.mode === 'problem' &&
+    {!safetyOpen && problemOpen && problemSheet?.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
-        canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
+        canNoShow={!!rideNoShow} busy={!!busy}
         onCantFind={() => {
           // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
+          // The chat opens first, so the sheet state saved before Problem is still the one it returns to.
+          openChat?.();
           closePanel('problem', () => setProblemSheet(null));
-          if (openChat) openChat();
-          else if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
+          if (openChat) return;
+          if (!hearingMode && order.contact) openCall(order.customerName ?? c.customer, order.contact);
         }}
         onNoShow={() => setProblemSheet({ id, mode: 'no_show' })}
         onRoadClosed={() => { closePanel('problem', () => setProblemSheet(null)); router.push('/roads'); }}
-        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.back()); }, c.release, c.no)}
+        onRelease={reason => confirm(c.releaseConfirm, () => { closePanel('problem', () => setProblemSheet(null)); void act('release', `/orders/${order.id}/release`, { reason }, () => router.canGoBack() ? router.back() : router.replace('/')); }, c.release, c.no)}
         onBack={() => closePanel('problem', () => setProblemSheet(null))} />}
-    {rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
+    {!safetyOpen && rideNoShow && problemSheet?.id === id && problemSheet.mode === 'no_show' &&
       <NoShowDecisionCard riderName={order.customerName}
         waitedSeconds={order.ride?.graceUntil && order.ride.arrivedAt ? (order.ride.graceUntil - order.ride.arrivedAt) / 1000 : 5 * 60}
         callsTried={callAttempts.id === id ? callAttempts.count : 0}
@@ -716,11 +942,11 @@ function OrderDetail({ me }: { me: Me | null }) {
         busy={busy === 'no-show'}
         onLeave={() => { void act('no-show', `/orders/${order.id}/ride/no-show`, { reason: 'absent', expectedAssignmentEpoch: order.recovery?.assignmentEpoch }, () => { closePanel('problem', () => setProblemSheet(null)); setExtraWait(null); void work.reload(); }); }}
         onWaitMore={() => { setExtraWait({ id, until: Date.now() + 5 * 60_000 }); closePanel('problem', () => setProblemSheet(null)); }} />}
-    {cancelOpen &&
+    {cancelOpen && !safetyOpen &&
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
-        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { sheetBeforePanel.current = null; openPanels.current.clear(); setCancelSheet({ id, open: false }); }); }} />}
-    {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+        onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { setSheetBeforePanel(null); setCancelSheet({ id, open: false }); }); }} />}
+    {callTarget?.id === id && (isAdmin || contactVisible) && (callTarget.phone === order.contact || callTarget.phone === order.driverPhone) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
         setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
@@ -730,26 +956,30 @@ function OrderDetail({ me }: { me: Me | null }) {
       onMessage={canChat ? () => { setCallTarget(null); openChat?.(); } : undefined}
       onClose={() => setCallTarget(null)} />}
     {!focusedPanel && <>
-    {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE} style={styles.section}>
-      <Row gap={12}><View style={{ flex: 1, minWidth: 0 }}>
-      <Row gap={8}>
-        <Ionicons name="checkmark-circle" size={20} color={palette.olive} />
-        <Txt variant="title" style={{ flex: 1 }}>{statusText(c, order, mine)}</Txt>
-      </Row>
-      {!order.shop && <Txt variant="display">{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
-      <Txt variant="caption">{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
-      </View>
-      <DoneArt name={order.shop ? 'bag' : order.service === 'ride' ? 'car' : order.service === 'freight' ? 'truck' : 'parcel'} size={92} rtl={rtl} fresh={now - (order.completedAt ?? order.updatedAt) < 10 * 60_000} />
-      </Row>
+    {order.status === 'completed' && <Animated.View entering={reduced ? undefined : DONE}>
+      <SignPanel style={styles.done}><Row gap={12}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Row gap={6}>
+            <Ionicons name="checkmark-circle" size={iconSize.md} color={colors.onSign} />
+            <Txt variant="title" style={{ flex: 1, color: colors.onSign }}>{statusText(c, order, mine)}</Txt>
+          </Row>
+          {!order.shop && <Txt variant="display" style={{ color: colors.onSign }}>{money(mine ? captainShare : isCustomer ? dueCents / 100 : order.price)}</Txt>}
+          <Txt variant="caption" style={{ color: colors.onSignSoft }}>{[!order.shop && (!cashOrder && isCustomer && order.service !== 'parcel' ? c.total : mine ? c.youEarn : isCustomer && order.service !== 'parcel' ? c.cash : c.fare), time(order.status === 'completed' ? (order.completedAt ?? order.updatedAt) : order.updatedAt)].filter(Boolean).join(' · ')}</Txt>
+        </View>
+        <DoneArt name={order.shop ? 'bag' : order.service === 'ride' ? 'car' : order.service === 'freight' ? 'truck' : 'parcel'} size={92} rtl={rtl} fresh={now - (order.completedAt ?? order.updatedAt) < 10 * 60_000} />
+      </Row></SignPanel>
     </Animated.View>}
+    {order.status === 'completed' && isCustomer && <RateDriver order={order} busy={!!busy} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
+    {order.status === 'completed' && isDriver && mine && <RateCustomer order={order} busy={!!busy} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
 
-    {!!later && <View style={styles.section}>
+    {codeAtDoor && !codeSoon && <Plate><PlateRow pad>{codes}</PlateRow></Plate>}
+    {!!later && <Plate><PlateRow pad>
       {!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}
       <Txt variant="caption">{c.scheduledHint}</Txt>
       {isCustomer && order.service === 'parcel' && (moving === null
-        ? <View style={{ marginTop: 10 }}><Button title={c.changeTime} variant="outline" size="sm" icon="time-outline"
+        ? <View style={{ marginTop: space[3] }}><Button title={c.changeTime} variant="outline" size="sm" icon="time-outline"
           onPress={() => { const slots = scheduleSlots(); setMoving(slots.includes(later) ? later : slots[0] ?? null); }} /></View>
-        : <View style={{ marginTop: 10, gap: 8 }}>
+        : <View style={{ marginTop: space[3], gap: space[2] }}>
           <SlotPicker slots={scheduleSlots()} value={moving} onChange={setMoving} />
           <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>{/* a disabled Save carries its reason underneath, and large text moves Keep to its own line */}
             <Button title={c.saveTime} size="sm" loading={busy === 'schedule'} disabled={!!busy || moving === later} reason={busy ? c.wait_busy : c.time_unchanged}
@@ -757,31 +987,10 @@ function OrderDetail({ me }: { me: Me | null }) {
             <Button title={c.keepTime} variant="ghost" size="sm" disabled={!!busy} reason={c.wait_busy} onPress={() => setMoving(null)} />
           </Row>
         </View>)}
-    </View>}
-    {isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning' && <View style={styles.section}>
-      {!!order.returnRequestedAt && <Txt variant="caption">{c.returnRequested}</Txt>}
-      {order.status === 'on_hold' && (order.resendHold?.allowed === false
-        ? <Txt variant="caption">{c.err_reattempt_limit}</Txt>
-        : !!order.resendRequestedAt && <Txt variant="caption">{c.resendRequested}</Txt>)}
-      {recipientOpen ? <View style={{ gap: 8, marginTop: order.returnRequestedAt ? 8 : 0 }}>
-        <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
-        <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
-        <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <Button title={c.save} size="sm" loading={busy === 'recipient'} disabled={!!busy}
-            onPress={() => act('recipient', `/orders/${order.id}/recipient`, { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }, () => setRecipientOpen(false))} />
-          <Button title={c.cancel} variant="ghost" size="sm" disabled={!!busy} onPress={() => setRecipientOpen(false)} />
-        </Row>
-      </View> : <Row gap={8} style={{ flexWrap: 'wrap', marginTop: order.returnRequestedAt ? 8 : 0 }}>
-        <Button title={c.editRecipient} variant="outline" size="sm" icon="person-outline"
-          onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} />
-        {!order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <Button title={c.returnRequest} variant="outline" size="sm" icon="arrow-back-outline"
-          loading={busy === 'return'} disabled={!!busy}
-          onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />}
-        {!order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' && <Button title={c.reattempt} variant="outline" size="sm" icon="refresh-outline"
-          loading={busy === 'resend'} disabled={!!busy}
-          onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} />}
-      </Row>}
-    </View>}
+    </PlateRow></Plate>}
+    {parcelManageable && !order.resendRequestedAt && order.resendHold?.allowed !== false && order.status === 'on_hold' && !!order.exceptionReason && (exceptionReasons as string[]).includes(order.exceptionReason) && exceptionNextAction[order.exceptionReason as ExceptionReason] === 'reattempt' &&
+      <View style={{ marginBottom: space[3] }}><Button title={c.reattempt} icon="refresh-outline" loading={busy === 'resend'} disabled={!!busy}
+        onPress={() => act('resend', `/orders/${order.id}/resend-request`, { attempt: order.resendHold?.attempt })} /></View>}
     {order.shop && isCustomer && <ShopCustomerPanel key={`shop-${order.id}`} order={order} onReload={reload} />}
     {order.shop && mine && atPickup && !order.safetyHold &&
       <ShopHandover key={`${order.id}:${order.shop.readySnapshotId ?? ''}:${order.proofVersion ?? ''}`} order={order} onChange={setData} onReload={reload} />}
@@ -796,107 +1005,101 @@ function OrderDetail({ me }: { me: Me | null }) {
       onSupport={() => router.push({ pathname: '/support', params: { order: String(order.id) } })} />}
     {/* Driver offers (SPEC-driver-offers.md): cheapest first, with what the customer needs to choose a driver. */}
     <FreightDetails order={order} />
-    {!focusedPanel && isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && <View style={styles.section}>
-      <Txt variant="title" header>{c.driverOffers}</Txt>
-      {order.offers.length === 0 && <Txt variant="caption" style={{ marginTop: 4 }}>{fill(c.noOffers, { p: money(order.price) })}</Txt>}
-      {offerList}
-    </View>}
+    {!focusedPanel && isCustomer && order.status === 'searching' && !order.dispatch && order.offers && !offersAtPeek && (order.offers.length === 0
+      ? <Plate><PlateRow pad>
+        <Txt variant="title" header>{c.driverOffers}</Txt>
+        <Txt variant="caption">{fill(c.noOffers, { p: money(order.price) })}</Txt>
+      </PlateRow></Plate>
+      : <View style={{ marginBottom: space[3] }}><Txt variant="title" header>{c.driverOffers}</Txt>{offerList}</View>)}
 
     {!live && <Appear index={1}><View style={styles.map}>
         <RouteMap pickup={pickup} dropoff={dropoff} focus={['assigned', 'at_pickup', 'returning'].includes(order.status) ? 'pickup' : 'dropoff'} pickupTitle={from[language]} dropoffTitle={to[language]}
           driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed}
           stale={!!location?.stale} height={220} />
       </View></Appear>}
-    {live && <>
-        {live && order.driverId && !order.driverTrackingEnded && <Row gap={8} style={styles.infoRow}>
-          {/* The icon follows the fix, not the poll: a dropped request must not make a live car look stale. */}
-          <Ionicons name={!location || location.stale || location.reconnecting ? 'time-outline' : 'locate-outline'} size={16} color={location?.stale || location?.reconnecting ? palette.warn : palette.blue} />
-          <Txt variant="caption" style={{ flex: 1 }}>{location
-            ? fill(location.stale ? c.lastDriver : location.reconnecting ? c.driverSignalWeak : mine ? c.liveYou : c.liveDriver, { s: age < 60 ? fill(c.agoSeconds, { n: age }) : fill(c.agoMinutes, { n: Math.floor(age / 60) }) })
-            : mine ? c.noYourLocation : c.noDriverLocation}</Txt>
-        </Row>}
-        {showEta && eta && !etaLeads &&
-          <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} />}
-        {/* Tells the people following the courier why there is no ETA; the courier's own screen does not need it. */}
-        {live && order.sharedRun && !mine && location && !location.stale && <Row gap={8} style={styles.infoRow}>
-          <Ionicons name="layers-outline" size={16} color={palette.olive} />
-          <Txt variant="caption" style={{ flex: 1 }}>{order.service === 'ride' ? c.sharedRideRun : c.courierRun}</Txt>
-        </Row>}
-        {nearby && <Row gap={8} style={styles.infoRow}>
-          <Ionicons name="walk-outline" size={16} color={palette.olive} />
-          <Txt variant="caption" style={{ flex: 1, color: palette.olive }}>{fill(c.driverNearby, { m: 500 })}</Txt>
-        </Row>}
-        {live && eta && location && !location.stale && alerts.length > 0 && <Press accessibilityRole="link" accessibilityLabel={`${c.roadAlert}: ${c.roads}`}
-          onPress={() => router.push('/roads')} style={styles.infoRow}>
-          <Row gap={8}>
-            <Ionicons name="warning-outline" size={16} color={palette.warn} />
-            <Txt variant="caption" style={{ flex: 1, color: palette.warn }}>{(rtl ? '\u200f' : '\u200e') + alerts.map(r => `${isolate(r.name)}: ${c[`road_${r.status!}`]}`).join(' · ')}</Txt>
-          </Row>
-        </Press>}
-        {live && <RouteCheckpoints avoids={avoids} through={through} />}
-    </>}
-
-    {order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup') && <Row gap={8} style={styles.infoRow}>
-      <Ionicons name="calendar-outline" size={18} color={palette.olive} /><Txt variant="label" style={{ flex: 1 }}>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>
-    </Row>}
-    {order.status === 'searching' && order.scheduledFor && !booked && <Txt variant="caption" center>{fill(c.pickupAt, { t: time(order.scheduledFor) })}</Txt>}
-    {order.status === 'cancelled' && order.exceptionReason && <Card tone="warn" style={{ paddingVertical: 12 }}>
-      {/* only a failed pickup cancels with a reason; the status card is gone once cancelled */}
-      <Row gap={8}><Ionicons name="alert-circle-outline" size={18} color={palette.warn} />
-        <Txt variant="title" style={{ flex: 1, color: palette.warn }}>{reasonLine(c.pickupFailed, `pickup_${order.exceptionReason}`)}</Txt></Row>
-      {order.exceptionDetail && <Txt style={{ marginTop: 4 }}>{c[`refusal_${order.exceptionDetail}`]}</Txt>}
-    </Card>}
-    {next && !nearby && order.status !== 'on_hold' && <Txt variant="caption" style={styles.infoRow}>{next}</Txt>}
-    {order.exceptionReason && order.status === 'returning' &&
-      <Txt variant="caption" style={[styles.infoRow, { color: palette.warn }]}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
+    {cancelled && <OrderEnded order={order} mine={!!isCustomer} />}
+    {live && showEta && eta && !etaLeads && !stopAhead && <View style={{ marginBottom: space[3] }}><EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} /></View>}
+    {tripFacts.length > 0 && <Plate>{tripFacts}</Plate>}
 
     {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
-      <View style={styles.section}>
-        <Person title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} phone={order.driverPhone}
-          sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
-          plate={order.driverPlate ?? undefined} approved={isCustomer} />
-      </View>
+      <Plate><PlateRow pad>
+        <CaptainCard title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} rating={order.driverRating}
+          vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved={isCustomer}
+          onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />
+      </PlateRow></Plate>
     </Appear> : null}
 
     {/* Over the live map the sheet header already names the customer: only the extra contacts stay here (A53, 8 Nov). */}
     {(isAdmin || (mine && contactVisible)) && order.contact
       && (isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact) || !!order.recipientPhone) ? <Appear index={3}>
-      <View style={styles.section}>
-        {(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}
-        {order.pickupContact && order.pickupContact !== order.contact && <View style={(isAdmin || !live) && styles.divider}>
+      <Plate>
+        {(isAdmin || !live) && <PlateRow pad><Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} /></PlateRow>}
+        {order.pickupContact && order.pickupContact !== order.contact && <PlateRow pad>
           <Person title={c.pickupContact} name={order.pickupContact} phone={order.pickupContact} />
-        </View>}
-        {!!order.recipientPhone && <View style={(isAdmin || !live || (order.pickupContact && order.pickupContact !== order.contact)) && styles.divider}>
+        </PlateRow>}
+        {!!order.recipientPhone && <PlateRow pad>
           <Person title={c.recipient} name={order.recipientName || order.recipientPhone} phone={order.recipientPhone} />
-        </View>}
-      </View>
+        </PlateRow>}
+      </Plate>
     </Appear> : null}
 
     {!codeAtDoor && codes}
+    </>}
 
-    {/* Codes sit above the chat: they are what the customer needs at the door. */}
-    {(isAdmin || ((isCustomer || mine) && contactVisible)) && order.driverId &&
-      <Chat key={`${me.user.id}:${order.id}`} orderId={order.id} canWrite={(isCustomer || mine) && activeStatuses.includes(order.status)} live={activeStatuses.includes(order.status)}
-        open={chatOpen.id === id && chatOpen.open} onOpenChange={open => setChatOpen({ id, open })}
+    {/* Codes sit above the chat: they are what the customer needs at the door. One mounted chat keeps its draft and announces while a panel is open. */}
+    <Plate style={[focusedPanel && !chatPanel && styles.away, chatPanel && styles.chatPlate]}>
+    {(isAdmin || ((isCustomer || mine) && contactVisible && !pushed.driverChanged)) && order.driverId &&
+      <Chat key={`${me.user.id}:${order.id}:${chatAssignment}`} orderId={order.id} assignment={chatAssignment} queueState={chatOutbox} canWrite={canChat} live={activeStatuses.includes(order.status)}
+        open={openChatKey === chatKey} hideClosedRow={hasMessageTool} peerName={mine ? (order.customerName ?? c.customer) : (order.driverName ?? c.driver)}
+        minThreadHeight={Math.max(200, Math.round(viewportHeight * 0.42))}
+        onHeight={chatEnd} newMessages={newMessages} readKey={readKey} onUnread={handleUnread}
+        onOpenChange={open => { if (!canChat) setOpenChatKey(open ? chatKey : null); else if (open) openChat?.(); else closeChat(); }}
         messagesOnly={hearingMode} onToggleMessagesOnly={() => {
           const on = !hearingMode;
           messagesTouched.current = id;
           setMessagesOnly({ id, on });
           if (accountId !== null) void saveMessagesOnly(accountId, on).catch(() => undefined);
         }}
-        onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })} />}
+        onMyMessageCount={count => setCaptainMessages(prev => prev.id === id && prev.count === count ? prev : { id, count })}
+        context={chatContext} />}
 
-    <DestinationChangeCard key={`destination-${order.id}`} order={order} customer={isCustomer} driver={!!mine} now={now} onChange={next => {
-      setData(next); if (isDriver) work.update(next);
-    }} />
+    {!focusedPanel && <>
+    {destinationCard}
+    {/* What only support can settle comes right after the people to call, before the order's record. */}
+    {order.status === 'on_hold' && goodsDecision}
+    {isAdmin && order.status === 'returning' && <Card tone="warn">
+      <Txt variant="title">{c.confirmReturnTitle}</Txt>
+      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
+        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
+      </Txt>}
+      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+        onChangeText={reason => setDecision({ id, reason })} />
+      <View style={{ gap: 8 }}>
+        {([
+          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
+          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
+          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
+          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
+          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
+          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
+          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
+        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
+          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
+          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
+            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
+            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
+            () => setDecision({ id, reason: '' })), title, c.no)} />)}
+      </View>
+    </Card>}
 
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
       {!!order.dropoffPoint && <PostcodeLine point={order.dropoffPoint} address={[to[language], order.dropoffNote].filter(Boolean).join(' · ')} tone="subtle" />}
       {activeStatuses.includes(order.status) && (!live || order.assignedAt || order.pickedUpAt) && <View style={styles.divider}>
-        {!live && <JourneyRail step={railStep} label={c.tripProgress} />}
-        {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={!live && { marginTop: 8 }}>
+        {(mine || !live) && <JourneyRail step={railStep} label={c.tripProgress} live={railLive} />}
+        {(order.assignedAt || order.pickedUpAt) && <Txt variant="caption" style={(mine || !live) && { marginTop: 8 }}>
           {[`${c.requested} ${time(order.createdAt)}`, order.assignedAt && `${c.driverAssigned} ${time(order.assignedAt)}`,
             order.pickedUpAt && `${c.in_transit} ${time(order.pickedUpAt)}`].filter(Boolean).join(' · ')}
         </Txt>}
@@ -924,6 +1127,46 @@ function OrderDetail({ me }: { me: Me | null }) {
           {order.collected?.reason && (isAdmin || isDriver) && <Detail label={c.doorReasonShort} value={c[`variance_${order.collected.reason}`]} />}
       </View>
     </OrderSection>
+    {parcelManageable && (recipientOpen ? <PlateRow pad style={{ gap: space[2] }}>
+      <Field label={c.recipientName} icon="person-outline" value={recipientName} onChangeText={setRecipientName} maxLength={60} />
+      <Field label={c.recipientPhone} icon="call-outline" value={recipientPhone} onChangeText={setRecipientPhone} keyboardType="phone-pad" placeholder={c.recipientPhoneHint} />
+      <Row gap={8} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <Button title={c.save} size="sm" loading={busy === 'recipient'} disabled={!!busy}
+          onPress={() => act('recipient', `/orders/${order.id}/recipient`, { recipientName: recipientName.trim(), recipientPhone: recipientPhone.trim() }, () => setRecipientOpen(false))} />
+        <Button title={c.cancel} variant="ghost" size="sm" disabled={!!busy} onPress={() => setRecipientOpen(false)} />
+      </Row>
+    </PlateRow> : <PlateRow><ListRow label={c.editRecipient} icon="person-outline" expanded={false}
+      onPress={() => { setRecipientName(order.recipientName ?? ''); setRecipientPhone(order.recipientPhone ?? ''); setRecipientOpen(true); }} /></PlateRow>)}
+    {isCustomer && (live || order.sharing) && <OrderSection key={`sharing-${order.id}`} label={c.trackingLink} icon="link-outline">
+      <View style={{ gap: 8 }}>
+      <Txt variant="caption">{c.shareHint}</Txt>
+      {sharedUrl?.id === id && <Txt variant="caption" selectable>{sharedUrl.url}</Txt>}
+      {live && <Button title={c.shareTracking} icon="share-social-outline" variant="outline" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
+        onPress={() => shareOrder('share', false, null)} />}
+      {live && !!order.recipientPhone && <Button title={codeToShare ? c.shareWithCode : c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
+        onPress={() => shareOrder('share-wa', true, order.recipientPhone ?? null)} />}{/* the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md) */}
+      {live && !order.recipientPhone && !!codeToShare && <Button title={c.shareWithCode} icon="share-social-outline" variant="ghost" loading={busy === 'share-code'} disabled={!!busy}
+        onPress={() => shareOrder('share-code', true, null)} />}
+      {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
+        onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); })} />}
+      </View>
+    </OrderSection>}
+    {(isCustomer || isAdmin) && (order.service === 'parcel' || order.service === 'freight') && <CustodyChain orderId={order.id} />}
+    {parcelManageable && !order.returnRequestedAt && ['at_pickup', 'in_transit', 'on_hold'].includes(order.status) && <PlateRow>
+      <ListRow label={c.returnRequest} icon="arrow-back-outline" action loading={busy === 'return'} disabled={!!busy}
+        onPress={() => act('return', `/orders/${order.id}/return-request`, {})} />
+    </PlateRow>}
+    {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
+      <PlateRow><ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} /></PlateRow>}
+    {canSendAnother(order, role) && <PlateRow><ListRow label={c.sendAnother} icon="add-circle-outline"
+      onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} /></PlateRow>}
+    {maneuver && <PlateRow><ListRow label={c.helpWithOrder} icon="help-circle-outline"
+      onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} /></PlateRow>}
+    {showCancelRow && <PlateRow><ListRow label={c.cancelOrder} danger icon="close-circle-outline" disabled={!!busy}
+      onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} /></PlateRow>}
+    </>}
+    </Plate>
+    {!focusedPanel && <>
 
     {fareChange && (isCustomer || mine) && <Card>
       <Txt variant="title">{c.destinationAcceptedFare}</Txt>
@@ -950,54 +1193,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {isAdmin && ['searching', 'assigned', 'at_pickup'].includes(order.status) && <AdminAssign order={order} busy={!!busy} act={act} />}
 
-    {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
-        admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
-    {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
-      <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
-      {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
-      {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
-        {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
-      <View style={{ gap: 8 }}>
-        {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
-          const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
-          return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
-            icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
-            loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
-            reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
-            onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
-              { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
-        })}
-      </View>
-    </Card>}
-
-    {isAdmin && order.status === 'returning' && <Card tone="warn">
-      <Txt variant="title">{c.confirmReturnTitle}</Txt>
-      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
-        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
-      </Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      <View style={{ gap: 8 }}>
-        {([
-          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
-          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
-          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
-          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
-          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
-          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
-          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
-        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
-          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
-          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
-          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
-            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
-            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
-            () => setDecision({ id, reason: '' })), title, c.no)} />)}
-      </View>
-    </Card>}
+    {order.status !== 'on_hold' && goodsDecision}
 
     {/* Rides and parcel pickup/delivery codes lock after five wrong tries; "the rider has no code" respects the lock (SHIP-04/05, D-7). */}
     {canReopenProof && <Card>
@@ -1015,6 +1211,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Card>}
 
     {order.shop && isAdmin && <ShopAdminPanel order={order} onChange={setData} />}
+    {isAdmin && order.fareUnpaid && <UnpaidFareCard key={`fare-${order.id}`} order={order} commissionCents={order.fareUnpaid.commissionCents} onDone={reload} />}
     {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={`pickup-pay-${order.id}`} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
     {isAdmin && order.status === 'returned' && order.service !== 'ride' && <OfficePanel orderId={order.id} shop={order.service === 'shop'} />}
@@ -1033,12 +1230,12 @@ function OrderDetail({ me }: { me: Me | null }) {
         </>}
         {rideNoShow && !focusedPanel && <Button title={c.rideNoShow} variant="outline" disabled={!!busy} loading={busy === 'no-show'}
           onPress={() => openProblemSheet('no_show')} />}
-        {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
+        {!order.safetyHold && ((order.status === 'at_pickup' && order.service !== 'shop') || order.status === 'in_transit') && order.service !== 'ride' && <Plate style={styles.lone}><OrderSection key={`problem-${order.id}-${order.status}`} label={atPickup ? c.pickupProblem : c.reportProblem} icon="alert-circle-outline">
           {/* SHIP-17: at the pickup check a damaged parcel is a refusal with its own sub-reason, so `damaged` is not offered there */}
-          <FilterChips items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
+          <FilterChips label={atPickup ? c.pickupProblem : c.reportProblem} items={(order.service === 'shop' ? [...shopExceptionReasons] : atPickup ? [...exceptionReasons.filter(k => k !== 'damaged'), pickupRefusal] : exceptionReasons)
             .map(key => ({ key, label: atPickup ? c[`pickup_${key}` as keyof typeof c] : c[`reason_${key}` as keyof typeof c] }))} value={problem.reason}
             onChange={reason => setProblem(p => ({ ...p, reason: reason as typeof p.reason, detail: undefined }))} />
-          {problem.reason === pickupRefusal && <FilterChips items={pickupRefusalDetails.map(key => ({ key, label: c[`refusal_${key}`] }))} value={problem.detail as PickupRefusalDetail}
+          {problem.reason === pickupRefusal && <FilterChips label={c.refusalPick} items={pickupRefusalDetails.map(key => ({ key, label: c[`refusal_${key}`] }))} value={problem.detail as PickupRefusalDetail}
             onChange={detail => setProblem(p => ({ ...p, detail: detail as PickupRefusalDetail }))} />}
           <Field label={c.problemNote} value={problem.note} maxLength={200} disabled={!!busy} onChangeText={note => setProblem(p => ({ ...p, note }))} />
           <Button title={atPickup ? c.pickupProblem : c.reportProblem} variant="outline" icon="alert-circle-outline" loading={busy === 'problem'}
@@ -1046,97 +1243,76 @@ function OrderDetail({ me }: { me: Me | null }) {
             reason={busy ? c.wait_busy : problem.reason === pickupRefusal && !problem.detail ? c.refusalPick : c.shopSealsNeeded}
             onPress={() => confirm(atPickup ? c.pickupConfirm : c.reportConfirm, () => act('problem', `/orders/${order.id}/exception`,
               { reason: problem.reason, ...(problem.reason === pickupRefusal && { detail: problem.detail }), note: problem.note.trim(), ...shopProof }, () => setProblem({ reason: 'absent', note: '' })), atPickup ? c.pickupProblem : c.reportProblem, c.no)} />
-        </OrderSection>}
-        {!order.safetyHold && (order.status === 'assigned' || atPickup) && !focusedPanel && <Button title={c.problemButton} variant="ghost" size="sm" icon="alert-circle-outline" loading={busy === 'release'}
+        </OrderSection></Plate>}
+        {!order.safetyHold && (order.status === 'assigned' || atPickup) && !focusedPanel && <Button title={c.problemButton} variant="outline" icon="alert-circle-outline" loading={busy === 'release'}
           onPress={() => openProblemSheet('problem')} />}
       </>}
 
-      {isCustomer && order.status === 'completed' && <RateDriver order={order} busy={!!busy} onRate={body => act('rate', `/orders/${order.id}/rate`, body)} />}
-      {isDriver && mine && order.status === 'completed' && <RateCustomer order={order} busy={!!busy} onRate={n => act('rate', `/orders/${order.id}/rate`, { customerRating: n })} />}
       {order.pairBlocked !== undefined && (isCustomer || mine) && <PairBlock blocked={order.pairBlocked} captain={isCustomer} busy={busy === 'pair'} disabled={!!busy}
         onChange={blocked => act('pair', `/orders/${order.id}/pair-block`, { blocked })} />}
 
-      {order.status === 'completed' && (isCustomer || mine || isAdmin) &&
-        <ListRow label={c.viewReceipt} icon="receipt-outline" onPress={() => router.push(`/receipt/${order.id}`)} />}
-
-      {canSendAnother(order, role) && <ListRow label={c.sendAnother} icon="add-circle-outline"
-        onPress={() => router.push({ pathname: '/book', params: { again: String(order.id), keep: 'pickup', service: order.service } })} />}
-
-      {(isCustomer || isAdmin) && (order.service === 'parcel' || order.service === 'freight') && <CustodyChain orderId={order.id} />}
-
-      {isCustomer && (live || order.sharing) && <OrderSection key={`sharing-${order.id}`} label={c.trackingLink} icon="link-outline">
-        <View style={{ gap: 8 }}>
-        <Txt variant="caption">{c.shareHint}</Txt>
-        {sharedUrl?.id === id && <Txt variant="caption" selectable>{sharedUrl.url}</Txt>}
-        {live && <Button title={c.shareTracking} icon="share-social-outline" variant="outline" loading={busy === 'share'} disabled={!!busy} reason={c.wait_busy}
-          onPress={() => shareOrder('share', false, null)} />}
-        {live && !!order.recipientPhone && <Button title={codeToShare ? c.shareWithCode : c.shareRecipient} icon="logo-whatsapp" variant="ghost" loading={busy === 'share-wa'} disabled={!!busy} reason={c.wait_busy}
-          onPress={() => shareOrder('share-wa', true, order.recipientPhone ?? null)} />}{/* the recipient gets the live link on WhatsApp, no SMS provider (SPEC-parcel-recipient.md) */}
-        {live && !order.recipientPhone && !!codeToShare && <Button title={c.shareWithCode} icon="share-social-outline" variant="ghost" loading={busy === 'share-code'} disabled={!!busy}
-          onPress={() => shareOrder('share-code', true, null)} />}
-        {order.sharing && <Button title={c.stopSharing} variant="ghost" size="sm" loading={busy === 'unshare'}
-          onPress={() => act('unshare', `/orders/${order.id}/share/revoke`, {}, () => { setSharedUrl(null); })} />}
-        </View>
-      </OrderSection>}
-
-      {isCustomer && order.dispute && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
+      {isCustomer && order.dispute && !(order.shop?.review === 'open' && order.dispute.status === 'open' && !order.dispute.credit) && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
         <Txt variant="title">{order.dispute.status === 'open' ? c.disputeOpen : c.disputeResolved}</Txt>
+        {!!order.dispute.resolution && <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.reason}</Txt>}
         <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.resolution ?? order.dispute.reason}</Txt>
         {order.dispute.credit && <Txt variant="label" selectable style={{ marginTop: 6 }}>{fill(c.disputeCredit, { r: money(order.dispute.credit.amount), code: order.dispute.credit.code })}</Txt>}
       </Card>}
-      {canDispute && !order.dispute && <View style={styles.section}>
-        {!reportOpen && !disputeReason && <ListRow label={c.disputeTitle} icon="flag-outline" expanded={false} onPress={() => setReport({ id, open: true })} />}
-        <Txt variant="caption" style={{ marginBottom: 8 }}>{c.disputeHint}</Txt>
-        {(reportOpen || !!disputeReason) && <>
-          <Field label={c.disputeReason} value={disputeReason} multiline maxLength={1000} disabled={!!busy}
-            onChangeText={reason => setDispute({ id, reason })} />
-          <Button title={c.disputeSend} variant="outline" icon="flag-outline" loading={busy === 'dispute'} disabled={!!busy || disputeReason.trim().length < 10} reason={busy ? c.wait_busy : c.reason_min10}
-            onPress={() => act('dispute', `/orders/${order.id}/dispute`, { reason: disputeReason.trim() }, () => setDispute({ id, reason: '' }))} />
-        </>}
-      </View>}
+      {canDispute && !order.dispute && <Plate style={styles.lone}>
+        {!reportOpen && !disputeReason && <PlateRow><ListRow label={c.disputeTitle} icon="flag-outline" expanded={false} onPress={() => setReport({ id, open: true })} /></PlateRow>}
+        <PlateRow pad>
+          <Txt variant="caption">{c.disputeHint}</Txt>
+          {(reportOpen || !!disputeReason) && <View style={{ marginTop: space[2] }}>
+            <Field label={c.disputeReason} value={disputeReason} multiline maxLength={1000} disabled={!!busy}
+              onChangeText={reason => setDispute({ id, reason })} />
+            <Button title={c.disputeSend} variant="outline" icon="flag-outline" loading={busy === 'dispute'} disabled={!!busy || disputeReason.trim().length < 10} reason={busy ? c.wait_busy : c.reason_min10}
+              onPress={() => act('dispute', `/orders/${order.id}/dispute`, { reason: disputeReason.trim() }, () => setDispute({ id, reason: '' }))} />
+          </View>}
+        </PlateRow>
+      </Plate>}
 
-      {((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding) && !focusedPanel && // the searching card and an open focused panel already carry it
-        <Button title={c.cancelOrder} variant="danger" size="sm" icon="close-circle-outline" loading={busy === 'cancel'}
-          onPress={() => isCustomer ? openCancelSheet() : confirm(c.cancelConfirm, () => act('cancel', `/orders/${order.id}/cancel`), c.cancelOrder, c.no)} />}
-      {maneuver && <ListRow label={c.helpWithOrder} icon="help-circle-outline"
-        onPress={() => router.push({ pathname: '/help', params: { order: orderCode(order.id) } })} />}
     </View>
     </>}
+  </>;
+  // The metres to the turn are never cut: where the buttons leave too little beside them, they go under the buttons.
+  const turnBelow = largeText || width - 208 < 110 * textScale;
+  // clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map
+  const turn = maneuver && <>
+    <Txt variant="h2" clamp={1} style={{ color: colors.onBanner }}>{maneuverDistance(maneuver.metres, c)}</Txt>
+    <Txt variant="label" clamp={turnBelow ? 2 : 3} style={{ color: colors.onBanner }}>{maneuverText(maneuver.step, c)}</Txt>
   </>;
   // Open work happens on the map: it fills the screen and the rest of the order sits on the sheet over it.
   if (live) return <View pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
     <RouteMap fill shared tilt tiltHidden={sheetShown && !side} pickup={pickup} dropoff={dropoff} focus={nextStop} pickupTitle={from[language]} dropoffTitle={to[language]}
+      journey={journey}
       driver={order.driverLocation} driverVehicle={order.driverVehicle} driverTitle={order.driverName} road={road} approach={approach} closed={closed} stale={!!location?.stale}
       // Keep route labels above the sheet rim on wide tablets. The measured peek clears the controls themselves,
       // while one label line needs a little extra camera padding to avoid landing under the sheet header.
       insets={{ top: topBar, bottom: peek + space[6], ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
-      fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={eta && location && !location.stale ? etaChip(eta) : null}
+      fallbackInsets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }} padding={44} follow={mine} eta={showEta && eta ? etaChip(eta) : null}
       stopLabels={{ pickup: order.pickupNote || from[language], dropoff: order.dropoffNote || to[language] }} />
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.topBar, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
-      {maneuver ? <View accessibilityLiveRegion="polite" style={[styles.nav, { flexDirection: row }]}>
+      {maneuver ? <View accessibilityLiveRegion="polite" style={styles.nav}>
+        <Row gap={space[3]}>
+          <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
+          <Ionicons name={maneuverIcon(maneuver.step)} size={36} color={palette.clay} />
+          <View style={{ flex: 1 }}>{!turnBelow && turn}</View>
+          {safetyButton}
+        </Row>
+        {/* Large text or a narrow phone: the distance and the road take the width under the buttons instead of a tall narrow column between them. */}
+        {turnBelow && turn}
+      </View> : <ControlStrip across>
         <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        <Ionicons name={maneuverIcon(maneuver.step)} size={34} color={palette.lime} />
-        <View style={{ flex: 1 }}>
-          <Txt variant="h2" style={{ color: palette.onFill }}>{maneuverDistance(maneuver.metres, c)}</Txt>
-          {/* clamp, not numberOfLines: a plain line cap is dropped past 1.35x, and the driving banner must not grow over the map */}
-          <Txt variant="caption" clamp={4} style={{ color: palette.onFill }}>{maneuverText(maneuver.step, c)}</Txt>
-        </View>
-        {safetyButton}
-      </View> : <View pointerEvents="box-none" style={[styles.topRow, { flexDirection: row }]}>
-        <IconButton icon={rtl ? 'arrow-forward' : 'arrow-back'} label={c.back} onPress={() => router.canGoBack() ? router.back() : router.replace('/')} />
-        <View style={[styles.topPill, shadow]}>
+        <View style={styles.topPill}>
           <Txt variant="label" numberOfLines={1}>{orderCode(order.id)}</Txt>
           {!accept && <Txt variant="micro" numberOfLines={1}>{`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`}</Txt>}
         </View>
-        <View pointerEvents="box-none" style={[styles.topActions, { flexDirection: row }]}>
-          {topSafetyButton}
-          {topHelpButton}
-        </View>
-      </View>}
+        {topSafetyButton}
+        {topHelpButton}
+      </ControlStrip>}
     </SafeAreaView>
-    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll}
-      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch}
-      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek ? 4 : 10 }}>
+    <MapSheet open={sheetShown} onOpenChange={handleSheetOpenChange} onPeek={setPeek} topClearance={topBar} expandedRatio={cancelOpen || problemOpen ? 0.66 : sheet.full} onRefresh={reload} scrollRef={sheetScroll} onBodyHeight={chatEnd} onBodyScroll={chatScrolled}
+      scrollHeader={!focusedPanel && (active || finding)} compactFooter={compactSearch} openHeaderScrolls
+      notices={<>
     {/* In the header, not the body: a closed sheet hides its body, and a refused action must still say why. */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : (rideStep(order) === 'locked' || order.safetyHold) && actionError === c.err_wrong_boarding_code ? c.rideBoardingPinWrong : actionError}</ErrorText>
     {error && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
@@ -1147,73 +1323,75 @@ function OrderDetail({ me }: { me: Me | null }) {
     {recoveryBanner?.kind === 'other_order' && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}><Banner icon="alert-circle-outline" text={c.err_driver_command_other_order} tone="attention" action={orderCode(recoveryBanner.orderId)} onAction={() => router.push(`/order/${recoveryBanner.orderId}`)} /></View>}
     {showSafety && order.safetyReport?.status === 'open' && !safetyOpen && <Txt variant="label">{c.safetyReported}</Txt>}
     {order.safetyHold && <View style={{ marginBottom: space[2] }}><Note icon="shield-outline" tone="attention">{c.safetyPaused}</Note></View>}
+      </>}
+      header={<View style={{ paddingBottom: focusedPanel || offersAtPeek || tightSearch ? 4 : 10 }}>
     {/* Booked ahead is neither finding nor active: without this the closed sheet is a bare grip. */}
     {!focusedPanel && !!booked && <Row gap={8} style={{ marginBottom: 4 }}>
-      <Ionicons name="calendar-outline" size={18} color={palette.olive} />
+      <Ionicons name="calendar-outline" size={18} color={palette.forest} />
       <Txt variant="h2" numberOfLines={2} style={{ flex: 1 }}>{fill(c.scheduledFor, { t: time(booked) })}</Txt>
     </Row>}
     {/* P-Searching (G2): the state line, then the offers at peek; Help is the top bar's, Cancel the footer's. */}
-    {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek ? 4 : 8, paddingBottom: offersAtPeek ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
+    {!focusedPanel && finding && !accept && <View style={{ gap: offersAtPeek || tightSearch ? 4 : 8, paddingBottom: offersAtPeek || tightSearch ? 0 : 8 }}>{/* the wait is the sender's: a captain's sheet is the money and Accept */}
       <Row gap={10}>
-        {isCustomer && <Radar color={palette.forest} size={offersAtPeek || compactSearch ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
-        <Txt variant={compactSearch ? 'label' : 'h2'} header style={{ flex: 1 }}>{c.findingTitle}</Txt>
+        {tightSearch ? <Ionicons name="hourglass-outline" size={iconSize.sm} color={palette.forest} /> : isCustomer && <Radar color={palette.forest} size={offersAtPeek || compactSearch ? 32 : 40}><Ionicons name="hourglass-outline" size={offersAtPeek ? 16 : 18} color={palette.forest} /></Radar>}
+        <Txt variant={tightSearch ? 'caption' : compactSearch ? 'label' : 'h2'} header style={tightSearch ? { flex: 1, color: palette.ink, fontFamily: face.semibold } : { flex: 1 }}>{c.findingTitle}</Txt>
         {!compactSearch && waitLabel}
       </Row>
       {/* Keep a growing minute count from wrapping the title below the closed sheet's edge. */}
       {compactSearch && waitLabel}
       {/* Addressed to the sender; a driver or admin viewing the same order reads the title only. */}
-      {isCustomer && (order.dispatch?.state === 'exhausted' || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{order.dispatch?.state === 'exhausted' ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
-      {isCustomer && order.dispatch?.state === 'exhausted' && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
-        onPress={() => act('dispatch-retry', `/orders/${order.id}/dispatch/retry`)} />}
+      {isCustomer && (unanswered || !!order.scheduledFor && now > order.scheduledFor) && <Txt variant="caption">{unanswered ? c.dispatchExhausted : c.scheduledMissed}</Txt>}
+      {isCustomer && unanswered && <Button title={c.dispatchRetry} disabled={!!busy} loading={busy === 'dispatch-retry'}
+        onPress={() => act('dispatch-retry', `/orders/${order.id}/${order.dispatch ? 'dispatch/retry' : 'search-again'}`)} />}
       {offerRows}
     </View>}
-        {!focusedPanel && activeStatuses.includes(order.status) && <>
-          <View style={styles.liveHead}>
-            <Row gap={8} style={{ flexWrap: 'wrap' }}>
-              <Badge label={statusText(c, order, mine, now)} status={order.status} />
-            </Row>
-            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} />
-          </View>
-          {etaLeads && eta &&
-            <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero />}
-          {codeAtDoor && <View>{codes}</View>}
-          {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
-          {order.status === 'on_hold' && <>
-            {next && <Txt variant="caption">{next}</Txt>}
-            {order.exceptionReason && <Txt variant="caption" style={{ color: palette.warn }}>{reasonLine(c.exceptionTitle, `reason_${order.exceptionReason}`)}</Txt>}
-          </>}
-          {isWaiting && <View style={{ gap: 4 }}>
-            <GraceClock endsAt={waitingEndsAt} now={now} journey={order.journey} extended={!!order.ride?.graceExtended} onEnd={setSlowNow} />
-            {mine && extraWaitLeft > 0 && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.noShowExtraWaiting, { t: ltr(formatMmSs(extraWaitLeft)) })}</Txt>}
-            {isCustomer && order.ride?.graceExtended && waitingLeft > 0 && <Txt variant="caption">{c.rideGraceExtended}</Txt>}
-            {canExtend && <Button title={c.rideGraceExtend} icon="time-outline" variant="outline"
-              disabled={!!busy} loading={busy === 'grace'} onPress={() => act('grace', `/orders/${order.id}/ride/grace-extension`, { expectedAssignmentEpoch: order.recovery!.assignmentEpoch })} />}
-          </View>}
+        {!focusedPanel && activeStatuses.includes(order.status) && (mine ? <View style={styles.drive}>
+          <Row gap={8} style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+            {statusBadge}
+            {/* Directions replace the plate that names the order; a captain with several parcels still sees which one this is. */}
+            {!!maneuver && <Txt variant="micro">{orderCode(order.id)}</Txt>}
+          </Row>
+          {holdLines}
+          {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
+            person={order.service === 'shop' && order.status !== 'in_transit' ? undefined : order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+          {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
+          {waitingClock}
+          <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
+            onMessage={openChat} newMessages={newMessages} onCall={!hearingMode && order.contact ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} callName={order.customerName ?? ''} />
+          {!goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
+        </View> : <>
+          <SignPanel style={styles.liveHead}>
+            {etaLeads && eta ? <>
+              <Row gap={8} style={{ flexWrap: 'wrap' }}>
+                {statusBadge}
+              </Row>
+              <EtaLine eta={eta} km={km} now={now} slow={alerts.length > 0} toPickup={toPickup} hero sign />
+            </> : showParcelPickupCard ? (
+              <Txt variant="h1" header style={{ color: colors.onSign }}>{pickupHeadline}</Txt>
+            ) : order.status === 'on_hold' ? (
+              <Row gap={space[2]} style={{ alignItems: 'center' }}>
+                <Ionicons name="alert-circle-outline" size={22} color={stateLook.attention.mark} />
+                <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{statusText(c, order, mine, now)}</Txt>
+              </Row>
+            ) : (
+              <Txt variant="h1" header style={{ color: colors.onSign }}>{statusText(c, order, mine, now)}</Txt>
+            )}
+            <JourneyRail step={railStep} label={c.tripProgress} live={railLive} sign />
+          </SignPanel>
+          {holdLines}
           {showParcelPickupCard && <SenderPickupCodeCard order={order} dueCents={dueCents}
-            waitingLeft={isWaiting ? waitingLeft : null} onMessage={openChat}
-            onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName || c.driver, order.driverPhone!) : undefined} />}
-          {isCustomer && order.driverName && !showParcelPickupCard && <Person name={order.driverName} phone={hearingMode ? undefined : order.driverPhone}
-          sub={[order.driverVehicle && c[order.driverVehicle], order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' · ') || undefined}
-          plate={order.driverPlate ?? undefined} approved onChat={openChat}
-          onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
-          {/* A driver's next stop leads the closed sheet, as in ride-hail driver apps: Open in Maps goes there, so the sheet names it (UI compare, 22 Nov). */}
-          {/* Not on hold: the item is kept safe while support decides, so there is no stop to head for yet. */}
-          {mine && order.status !== 'on_hold' && !goodsWithSupport && !order.safetyHold && (() => {
-            const toDropoff = order.status === 'in_transit'; // returning goes back to the sender
-            const ride = order.service === 'ride';
-            const label = order.status === 'returning' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : toDropoff ? (ride ? c.dropoff_ride : c.dropoff) : (ride ? c.pickup_ride : c.pickup);
-            return <NextStop label={label} place={(toDropoff ? to : from)[language]} note={toDropoff ? order.dropoffNote : order.pickupNote}
-              point={toDropoff ? order.dropoffPoint : order.pickupPoint} dropoff={toDropoff} onNavigate={navigate} />;
-          })()}
-          {mine && !goodsWithSupport && (order.status === 'on_hold' || order.safetyHold) && <ListRow label={c.navigate} icon="navigate-outline" onPress={navigate} />}
-          {mine && !goodsWithSupport && !mapPoint && <Txt variant="caption">{c.navigateLandmark}</Txt>}
-          {mine && !!order.contact && <Person title={c.customer} name={order.customerName ?? ''} phone={hearingMode ? undefined : order.contact} onChat={openChat}
-            onCall={!hearingMode ? () => openCall(order.customerName || c.customer, order.contact!) : undefined} />}
-        </>}
+            waitingLeft={isWaiting ? waitingLeft : null} />}
+          {showBoarding && boardingPin && <OrderCode digits={boardingPin} label={c.rideBoardingCode} hint={c.rideBoardingHint} selectable />}
+          {!showParcelPickupCard && waitingClock}
+          {codeSoon && <View>{codes}</View>}
+          {isCustomer && order.driverName && <CaptainCard name={order.driverName} rating={order.driverRating}
+            vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
+            onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
+        </>)}
       </View>}
-      footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: 8 }}>
-        {/* Directions replace the pill that names the order; a captain with several parcels still sees which one this is. */}
-        {!!maneuver && <Txt variant="caption">{orderCode(order.id)}</Txt>}
+      footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter> : doorLater ? <BoundedFooter>
+        <Button title={advanceTitle} size="lg" icon="arrow-forward-circle-outline" variant="outline" loading={!!busy} disabled={!!busy} onPress={openDoor} />
+      </BoundedFooter> : mine && active && (advanceShown || goodsWithSupport) ? <BoundedFooter><View style={{ gap: space[2] }}>
         {order.shop && order.status === 'in_transit' && !order.safetyHold && <SealToggles order={order} value={seals} onChange={setSeals} />}
         {doorStep && doorEditOpen && <>
           <Field label={fill(c.doorCollected, { p: money(dueCents / 100) })} icon="cash-outline" value={doorText} keyboardType="decimal-pad" maxLength={10}
@@ -1238,18 +1416,14 @@ function OrderDetail({ me }: { me: Me | null }) {
         {rideAction === 'arrive' && !order.safetyHold && <Txt variant="caption">{c.rideArrivalHint}</Txt>}
         {parcelFarKm !== null && !order.safetyHold && <Txt variant="caption">{farFill(c.parcelPickupFar, c.parcelPickupFarCity)}</Txt>}
         {rideAction === 'locked' && <ErrorText>{c.rideBoardingLocked}</ErrorText>}{/* announced when it appears; the locked button repeats nothing */}
-        {advanceShown && <Button title={rideAction === 'arrive' ? c.rideArrive
-          : showRideTripCode ? cashOrder ? fill(c.tripCodeEndCollect, { p: money(dueCents / 100) }) : c.advance_in_transit_ride
-          : doorStep && !doorDiffers ? fill(c.collectGotCash, { p: money(dueCents / 100) })
-          : c[order.service === 'ride' && order.status === 'at_pickup' ? 'advance_at_pickup_ride'
-            : order.service === 'ride' && order.status === 'in_transit' ? 'advance_in_transit_ride' : order.service === 'shop' && order.status === 'returning' ? 'advance_returning_shop' : `advance_${order.status}` as 'advance_assigned']}
+        {advanceShown && <Button title={advanceTitle} size="lg"
           icon="arrow-forward-circle-outline" variant={arrivalFar || parcelFarKm !== null ? 'outline' : 'primary'} loading={advanceLoading} disabled={advanceDisabled}
           reason={advanceReason}
           onPress={() => rideAction === 'arrive' ? act('arrive', `/orders/${order.id}/arrive`, { expectedAssignmentEpoch: order.recovery?.assignmentEpoch ?? undefined })
             : parcelFarKm !== null ? confirm(farFill(c.parcelPickupFarConfirm, c.parcelPickupFarCityConfirm), () => act('advance', `/orders/${order.id}/advance`, { code }), c.continue, c.no)
             : act('advance', `/orders/${order.id}/advance`, { code })} />}
       </View></BoundedFooter> : isCustomer && finding && order.service !== 'shop' && !reassignedHigherOffer ? <BoundedFooter>
-        <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
+        <Button title={offersAtPeek ? c.offerCancelFree : c.cancelOrder} size={tightSearch ? 'sm' : 'md'} variant={offersAtPeek ? 'ghost' : 'outline'} icon="close-circle-outline" loading={busy === 'cancel'}
           onPress={openCancelSheet} />
       </BoundedFooter> : undefined}>
       {body}
@@ -1259,7 +1433,15 @@ function OrderDetail({ me }: { me: Me | null }) {
     <Header title={orderCode(order.id)} subtitle={`${c[order.service]}${order.shared ? ` · ${c.shared}` : ''}`} back right={helpButton} />
     {/* on its own line: beside the title, a long status left the order number no room on narrow screens and at large text */}
     {order.status === 'completed' || finding || activeStatuses.includes(order.status) ? null
-      : <Row style={{ marginTop: -6, marginBottom: 10 }}><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>}
+      : <View style={{ marginTop: -6, marginBottom: 10 }}>{(() => {
+        const yourTurn = isCustomer && order.shop?.state === 'awaiting_approval';
+        return yourTurn
+          ? <>
+            <Row style={{ marginBottom: space[2] }}><Badge label={c.shopYourTurn} status={order.status} tone={stateLook.attention} icon="alert-circle-outline" /></Row>
+            <JourneyRail step={railStep} label={c.tripProgress} live={false} />
+          </>
+          : <Row><Badge label={statusText(c, order, mine, now)} status={order.status} /></Row>;
+      })()}</View>}
     {/* A failed cancel must still say so once the order left the map layout; the map header does this at peek (15 Dec review). */}
     <ErrorText>{recoveryBanner?.suppressActionError ? '' : actionError}</ErrorText>
     {/* completed: the banner below already says it, with the time; a second badge one line above only echoes */}
@@ -1321,7 +1503,7 @@ function Safety({ order, viewerId, driver, onChange, open, onClose }: {
     </View> : <>
       {report && <Txt variant="caption" style={{ marginBottom: 10 }}>{`${c.safetyResolved}: ${report.resolution ?? ''}`}</Txt>}
       <Txt variant="title" style={{ marginBottom: 8 }}>{c.safetyReport}</Txt>
-      <FilterChips items={kinds.map(key => ({ key, label: c[`safety_${key}`] }))} value={kind} onChange={setKind} />
+      <FilterChips label={c.safetyReport} items={kinds.map(key => ({ key, label: c[`safety_${key}`] }))} value={kind} onChange={setKind} />
       <Field label={c.problemNote} value={note} maxLength={300} multiline disabled={busy} onChangeText={setNote} />
       <Button title={c.safetySend} icon="alert-circle-outline" variant="outline" loading={busy} disabled={busy} reason={c.wait_busy}
         onPress={() => {
@@ -1336,15 +1518,63 @@ function Safety({ order, viewerId, driver, onChange, open, onClose }: {
 type Message = { id: number; mine: boolean; role: 'customer' | 'driver'; body: string; createdAt: number };
 const quickReplies = ['qrHere', 'qrTwoMin', 'qrLandmark', 'qrCorner'] as const;
 
-// In-trip chat: cheaper than calls on local plans and kept for support. Polls while the order screen is open.
-function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onToggleMessagesOnly, onMyMessageCount }: {
-  orderId: number; canWrite: boolean; live: boolean; open?: boolean; onOpenChange?: (open: boolean) => void;
-  messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void;
+// OrderDetail is keyed by account and order. Keep the queue alive when a driver change resets the
+// composer so a late response removes only its own entry, even after the new chat has queued a text.
+function useChatOutbox(userId?: number) {
+  const sessionRevision = apiSessionRevision();
+  const [store] = useState(() => {
+    if (userId == null) return null;
+    const credential = apiSessionCredential();
+    return accountOutboxStore(userId, {
+      read: () => storage.get(outboxKey(userId), true),
+      write: value => storage.set(outboxKey(userId), value, true),
+      exclusive: (run, lock) => storage.exclusive(run, lock),
+      canWrite: async () => credential !== null && credential === apiSessionCredential()
+        && sessionRevision === apiSessionRevision() && (await storage.get('token', true)) === credential
+        && credential === apiSessionCredential() && sessionRevision === apiSessionRevision(),
+    }, Date.now, sessionRevision);
+  });
+  const [unsent, setUnsent] = useState<Unsent[]>(() => store?.list ?? []);
+  const [loaded, setLoaded] = useState(!store);
+  const keep = (list: Unsent[]) => store?.save(list) ?? Promise.resolve(false);
+  useEffect(() => {
+    let mounted = true;
+    if (!store) return () => { mounted = false; };
+    const unsubscribe = store.subscribe(() => { if (mounted) setUnsent(store.list); });
+    let refreshTimer: ReturnType<typeof setInterval> | null = null;
+    const syncTimer = () => {
+      if (!mounted) return;
+      const shouldPoll = Platform.OS === 'web' || store.readFailed;
+      if (shouldPoll && refreshTimer === null) refreshTimer = setInterval(load, 5_000);
+      if (!shouldPoll && refreshTimer !== null) { clearInterval(refreshTimer); refreshTimer = null; }
+    };
+    const load = () => {
+      void store.load().then(() => {
+        if (!mounted) return;
+        setUnsent(store.list); setLoaded(true);
+      }).then(syncTimer);
+    };
+    load();
+    return () => { mounted = false; unsubscribe(); if (refreshTimer !== null) clearInterval(refreshTimer); };
+  }, [store]);
+  return { store, unsent, keep, loaded };
+}
+
+// In-trip chat: Uber/Careem/WhatsApp-style conversation when active, collapsible history section for admin/finished trips.
+function Chat({ orderId, assignment, queueState, canWrite, live, open, hideClosedRow, peerName, minThreadHeight, onOpenChange, onHeight, messagesOnly, onToggleMessagesOnly, onMyMessageCount, context, newMessages = 0, readKey, onUnread }: {
+  newMessages?: number; readKey: string; onUnread?: (unread: { chat: string; count: number }) => void;
+  queueState: ReturnType<typeof useChatOutbox>;
+  assignment: string;
+  orderId: number; canWrite: boolean; live: boolean; open?: boolean; hideClosedRow?: boolean; peerName?: string; minThreadHeight?: number;
+  onOpenChange?: (open: boolean) => void; onHeight?: () => void;
+  messagesOnly?: boolean; onToggleMessagesOnly?: () => void; onMyMessageCount?: (count: number) => void; context?: ReactNode;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { c, err, row, rtl } = useCopy();
+  const { c, err, language, rtl } = useCopy();
   const { stamp } = useFormat();
+  const { width } = useWindowDimensions();
+  const textScale = useTextScale();
   const { data, error, reload, setData } = useApi<Message[]>(`/orders/${orderId}/messages`, live ? 5000 : undefined);
   // Announce only new messages from the other side; a live region around the list would re-read it every poll.
   const seen = useRef<number | null>(null);
@@ -1361,37 +1591,33 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
     if (fresh.length) announce(fresh.map(m => `${c[m.role]}: ${m.body}`).join('. '), { revision });
     seen.current = last.id;
   }, [data, c, revision]);
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState('');
-  // Unsent texts keep the id they were first sent with, saved in the account's own slot before the request leaves: a
-  // resend after a lost reply or an app restart is replayed by the server, never posted twice. The parent keys this
-  // component by account, so another account's texts never show here.
-  const userId = useSession().me?.user.id;
-  const [store] = useState(() => userId ? outboxStore({ read: () => storage.get(outboxKey(userId)), write: value => storage.set(outboxKey(userId), value) }, Date.now) : null);
-  const [unsent, setUnsent] = useState<Unsent[]>([]);
-  const outbox = useRef<Unsent[]>([]); // the current list for sends started from an older render
-  const keep = (list: Unsent[]) => { outbox.current = list; setUnsent(list); return store?.save(list) ?? Promise.resolve(false); };
+  // Told in words and a number on the row and the message button: until now only a screen reader heard a new message while the chat was closed.
   useEffect(() => {
-    let mounted = true;
-    void store?.load().then(list => { if (mounted) { outbox.current = list; setUnsent(list); } });
-    return () => { mounted = false; };
-  }, [store]);
+    if (!data || !onUnread) return;
+    if (open) readUpTo(readKey, lastTheirs(data));
+    onUnread({ chat: readKey, count: open ? 0 : newFromThem(readKey, data) });
+  }, [readKey, data, open, onUnread]);
+  const [draft, setDraft] = useState('');
+  const [sending, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const { store, unsent, keep, loaded } = queueState;
+  const busy = sending || !loaded;
   // A text the server lists as mine, newer than what was on screen when it was queued, landed although its reply was lost.
-  const landed = data ? delivered(unsent, orderId, data).map(u => u.requestId).join() : '';
+  const landedList = data ? delivered(unsent, orderId, data, assignment) : [];
+  const landedIds = new Set(landedList.map(u => u.requestId));
+  const landed = landedList.map(u => u.requestId).join();
   useEffect(() => {
     if (!landed) return;
     const ids = landed.split(',');
-    void keep(outbox.current.filter(u => !ids.includes(u.requestId)));
+    void keep(store?.list.filter(u => !ids.includes(u.requestId)) ?? []);
   }, [landed]); // eslint-disable-line react-hooks/exhaustive-deps -- keep only writes the outbox; `landed` is the whole input
   async function send(body: string) {
     const text = body.trim();
     if (!text || busy) return;
     setBusy(true); setFailure('');
     const newest = data?.at(-1)?.id ?? (data ? 0 : null); // null: the history is not loaded, so delivery cannot be inferred
-    const outcome = await sendText({ list: outbox.current, orderId, body: text, afterId: newest,
-      save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId }) });
-    outbox.current = outcome.list; setUnsent(outcome.list);
+    const outcome = await sendText({ list: store?.list ?? [], orderId, assignment, body: text, now: tapTime() + serverOffset(), afterId: newest,
+      latest: () => store?.list ?? [], save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId, expectedAssignment: entry.assignment }) });
     if (outcome.state === 'sent') {
       setData(outcome.reply);
       if (body === draft) setDraft('');
@@ -1404,38 +1630,44 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
     }
     setBusy(false);
   }
-  const mineUnsent = unsent.filter(u => u.orderId === orderId);
-  const recent = (data ?? []).slice(-20);
+  const mineUnsent = unsent.filter(u => u.orderId === orderId && !landedIds.has(u.requestId));
+  const recent = [...new Map((data ?? []).map(m => [m.id, m])).values()].slice(-20);
+  // Keep Chat mounted when hidden behind the CaptainCard/DrivingTools button so draft, outbox and unread polling stay live.
+  if (hideClosedRow && !open) return null;
   // a closed chat with nothing in it is a card that says "nothing here"; a closed one with history still shows
   if (!canWrite && !recent.length && !error && !mineUnsent.length) return null;
-  return <OrderSection label={c.messages} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange}>
-    <Txt variant="micro" center style={{ marginBottom: 6 }}>{c.chatPrivacyNote}</Txt>
-    {canWrite && onToggleMessagesOnly && <Row gap={8} style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-      <Txt variant="caption" style={{ flex: 1 }}>{messagesOnly ? c.chatMessagesOnlySub : c.chatMessagesOnly}</Txt>
-      <Press accessibilityRole="checkbox" accessibilityLabel={aloud(c.chatMessagesOnly)} accessibilityState={{ checked: !!messagesOnly }}
-        onPress={onToggleMessagesOnly} style={[styles.quick, messagesOnly && { backgroundColor: palette.ink }]}>
-        <Txt variant="label" style={{ color: messagesOnly ? palette.card : palette.olive }}>{c.chatMessagesOnly}</Txt>
-      </Press>
-    </Row>}
-    {error && !data ? <ErrorText>{err(error)}</ErrorText> : recent.length === 0
-      ? <Txt variant="caption" style={{ marginBottom: 8 }}>{c.chatEmpty}</Txt>
-      : <View style={{ gap: 6, marginBottom: 8 }}>
-        {recent.map(m => <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.olivePale : palette.muted }]}
-          accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}, ${stamp(m.createdAt)}`)}>
-          {!m.mine && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
-          <Txt>{isolate(m.body)}</Txt>
-          <Txt variant="micro" style={styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
-        </View>)}
+  const compactHeader = width < 400 || textScale > wrapAbove;
+  const canSend = !busy && !!draft.trim();
+  const messagesOnlyControl = canWrite && onToggleMessagesOnly && (
+    <Check checked={!!messagesOnly} pill onChange={() => onToggleMessagesOnly()} label={c.chatMessagesOnlyShort} accessibilityLabel={c.chatMessagesOnlySub} />
+  );
+  const thread = <>
+    {error && !data ? <Loading failed onRetry={reload} error={error} /> : recent.length === 0
+      ? <Txt variant="caption" style={{ marginBottom: space[2] }}>{c.chatEmpty}</Txt>
+      : <View style={styles.chatList}>
+        {recent.map((m, i) => {
+          const showRole = !m.mine && (i === 0 || recent[i - 1].mine || recent[i - 1].role !== m.role);
+          return <View key={m.id} style={[styles.bubble, { alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? palette.forest : palette.muted }]}
+            accessible accessibilityLabel={aloud(`${m.mine ? c.you : c[m.role]}: ${m.body}${comma(language)}${stamp(m.createdAt)}`)}>
+            {showRole && <Txt variant="micro" style={styles.bubbleMeta}>{c[m.role]}</Txt>}
+            <Txt style={{ color: m.mine ? palette.onFill : palette.ink }}>{isolate(m.body)}</Txt>
+            <Txt variant="micro" style={m.mine ? styles.bubbleMetaMine : styles.bubbleMeta}>{stamp(m.createdAt)}</Txt>
+          </View>;
+        })}
       </View>}
-    {mineUnsent.map(u => <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
-      <Txt accessibilityLabel={`${c.you}: ${u.body}, ${c.chatNotSent}`}>{isolate(u.body)}</Txt>
+    {/* Unknown legacy recipients and previous assignments are discard-only. Never display their text in a new chat. */}
+    {mineUnsent.map(u => u.assignment !== assignment
+      ? <Button key={u.requestId} variant="ghost" size="sm" title={c.chatDiscardPrevious} disabled={busy}
+          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(store?.list ?? [], u.requestId)); }, c.chatDiscard, c.cancel)} />
+      : <View key={u.requestId} style={[styles.bubble, styles.unsent, { alignSelf: rtl ? 'flex-start' : 'flex-end' }]}>
+      <Txt accessibilityLabel={`${c.you}: ${u.body}${comma(language)}${c.chatNotSent}`}>{isolate(u.body)}</Txt>
       <Row gap={12} style={{ marginTop: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <Txt variant="micro" style={{ color: palette.warn }}>{c.chatNotSent}</Txt>
         {canWrite && <Press accessibilityLabel={`${c.chatResend}: ${u.body}`} disabled={busy} onPress={() => send(u.body)} style={styles.unsentAction}>
-          <Txt variant="label" style={{ color: palette.olive }}>{c.chatResend}</Txt>
+          <Txt variant="label" style={{ color: palette.forest }}>{c.chatResend}</Txt>
         </Press>}
         <Press accessibilityLabel={`${c.chatDiscard}: ${u.body}`} disabled={busy} style={styles.unsentAction}
-          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(outbox.current, u.requestId)); }, c.chatDiscard, c.cancel)}>
+          onPress={() => confirm(c.chatDiscardConfirm, () => { void keep(without(store?.list ?? [], u.requestId)); }, c.chatDiscard, c.cancel)}>
           <Txt variant="label" style={{ color: palette.secondary }}>{c.chatDiscard}</Txt>
         </Press>
       </Row>
@@ -1444,29 +1676,56 @@ function Chat({ orderId, canWrite, live, open, onOpenChange, messagesOnly, onTog
       <ErrorText>{c.chatPaused}</ErrorText>
       <Button title={c.retry} icon="refresh" variant="ghost" size="sm" onPress={reload} />
     </>}
+    {context}
     {canWrite && <>
-      <Txt variant="micro" style={{ marginBottom: 4 }}>{c.chatQuickReplies}</Txt>
-      <View style={{ flexDirection: row, flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
-          <Txt variant="label" style={{ color: palette.olive }}>{c[key]}</Txt>
-        </Press>)}
+      <View style={styles.chatComposerArea}>
+        <View style={styles.quickRail}>
+          <Rail label={c.chatQuickReplies} gap={space[2]} contentStyle={{ paddingVertical: 2 }}>
+            {quickReplies.map(key => <Press key={key} accessibilityLabel={`${c.send}: ${c[key]}`} disabled={busy} onPress={() => send(c[key])} style={styles.quick}>
+              <Txt variant="label" numberOfLines={1} style={{ color: palette.ink }}>{c[key]}</Txt>
+            </Press>)}
+          </Rail>
+        </View>
+        {/* Send sits beside the pill field, as in messaging apps: below it, the keyboard would cover it while typing. */}
+        <Row gap={space[2]} style={{ alignItems: 'flex-end' }}>
+          <View style={{ flex: 1 }}><Field bare label={c.chatMessage} placeholder={c.chatMessage} value={draft} onChangeText={setDraft} maxLength={500} multiline disabled={busy} /></View>
+          <Press accessibilityLabel={c.send} accessibilityState={{ busy }} disabled={!canSend} dim={false} onPress={() => send(draft)}
+            style={[styles.send, !canSend && { backgroundColor: palette.muted }]}>
+            {busy ? <ActivityIndicator size="small" color={palette.secondary} />
+              : <Ionicons name="send" size={iconSize.lg} color={canSend ? palette.onFill : palette.secondary} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
+          </Press>
+        </Row>
       </View>
-      {/* Send sits beside the field, as in messaging apps: below it, the keyboard would cover it while typing. */}
-      <Row gap={8} style={{ alignItems: 'flex-end' }}>
-        <View style={{ flex: 1 }}><Field label={c.chatMessage} value={draft} onChangeText={setDraft} maxLength={500} multiline disabled={busy} /></View>
-        <Press accessibilityLabel={c.send} accessibilityState={{ busy }} disabled={busy || !draft.trim()} onPress={() => send(draft)} style={styles.send}>
-          {busy ? <ActivityIndicator size="small" color={palette.lime} />
-            : <Ionicons name="send" size={iconSize.lg} color={palette.lime} style={rtl ? { transform: [{ scaleX: -1 }] } : undefined} />}
-        </Press>
-      </Row>
     </>}
     <ErrorText>{failure}</ErrorText>
+  </>;
+  if (canWrite && open) {
+    return <PlateRow onLayout={onHeight} style={styles.chatFocused}>
+      <View style={styles.chatHeaderWrap}>
+        <Row gap={space[2]} style={styles.chatHeaderRow}>
+          <Avatar name={peerName || c.messages} size={32} />
+          <Txt variant="title" numberOfLines={1} style={{ flex: 1 }}>{isolate(peerName || c.messages)}</Txt>
+          {!compactHeader && messagesOnlyControl}
+          <IconButton icon="close" label={c.close} tone="muted" onPress={() => onOpenChange?.(false)} />
+        </Row>
+        {compactHeader && messagesOnlyControl && <View style={{ alignSelf: rtl ? 'flex-end' : 'flex-start' }}>{messagesOnlyControl}</View>}
+        <Txt variant="caption" style={styles.chatPrivacy}>{c.chatPrivacyNote}</Txt>
+      </View>
+      <View style={[styles.chatThreadWrap, !!minThreadHeight && { minHeight: minThreadHeight }]}>
+        {thread}
+      </View>
+    </PlateRow>;
+  }
+  return <OrderSection label={c.messages} value={newMessages ? fill(c.chatNew, { n: newMessages }) : undefined} icon="chatbubbles-outline" open={open} onOpenChange={onOpenChange} onHeight={onHeight}>
+    <Txt variant="caption" style={[styles.chatPrivacy, { marginBottom: space[2] }]}>{c.chatPrivacyNote}</Txt>
+    {messagesOnlyControl && <View style={{ marginBottom: space[2], alignSelf: rtl ? 'flex-end' : 'flex-start' }}>{messagesOnlyControl}</View>}
+    {thread}
   </OrderSection>;
 }
 
-function OrderSection({ label, icon, children, open, onOpenChange }: {
-  label: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
-  open?: boolean; onOpenChange?: (open: boolean) => void;
+function OrderSection({ label, value, icon, children, open, onOpenChange, onHeight }: {
+  label: string; value?: string; icon: React.ComponentProps<typeof ListRow>['icon']; children: React.ReactNode;
+  open?: boolean; onOpenChange?: (open: boolean) => void; onHeight?: () => void;
 }) {
   const styles = useStyles();
   const [localOpen, setLocalOpen] = useState(false);
@@ -1476,29 +1735,31 @@ function OrderSection({ label, icon, children, open, onOpenChange }: {
     if (onOpenChange) onOpenChange(next);
     else setLocalOpen(next);
   };
-  return <View style={styles.section}>
-    <ListRow label={label} icon={icon} expanded={expanded} onPress={toggle} />
-    {expanded && <View style={{ paddingBottom: 12 }}>{children}</View>}
-  </View>;
+  return <PlateRow onLayout={onHeight}>
+    <ListRow label={label} value={value} icon={icon} expanded={expanded} onPress={toggle} />
+    {expanded && <View style={styles.sectionBody}>{children}</View>}
+  </PlateRow>;
 }
 
-/** Where the driver goes next, marked like the route line (olive dot = pickup, clay square = drop-off). */
-function NextStop({ label, place, note, point, dropoff, onNavigate }: { label: string; place: string; note?: string; point?: Point | null; dropoff: boolean; onNavigate: () => void }) {
+/** Where the driver goes next, marked as on the map and the route line, with who is there and how long it takes. */
+function NextStop({ label, place, note, person, dropoff, eta, km }: { label: string; place: string; note?: string; person?: string; dropoff: boolean; eta?: string; km?: string }) {
   const { palette } = useTheme();
-  const { c } = useCopy();
-  const styles = useStyles();
-  return <View>
-    <Row gap={10} style={styles.infoRow}>
-      <View style={{ width: 10, height: 10, borderRadius: dropoff ? 2 : 5, backgroundColor: dropoff ? palette.clay : palette.olive }} />
-      <View accessible accessibilityLabel={aloud([label, place, note].filter(Boolean).join(', '))} style={{ flex: 1 }}>
-        <Txt variant="caption">{label}</Txt>
-        <Txt variant="h2">{place}</Txt>
-        {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
-      </View>
-      <IconButton icon="navigate-outline" label={c.navigate} onPress={onNavigate} />
-    </Row>
-    {!!point && <PostcodeLine point={point} address={[place, note].filter(Boolean).join(' · ')} tone="subtle" />}
-  </View>;
+  const { rtl, language } = useCopy();
+  const large = useTextScale() > wrapAbove; // the town keeps the whole line; the minutes go under it
+  const who = person ? `${label} · ${isolate(person)}` : label;
+  return <Row gap={12} style={{ alignItems: 'flex-start' }}>
+    <View style={{ paddingTop: 3 }}><StopMark end={dropoff} size={20} hole={palette.paper} /></View>
+    <View accessible accessibilityLabel={aloud([who, place, note].filter(Boolean).join(comma(language)))} style={{ flex: 1, minWidth: 0 }}>
+      <Txt variant="caption">{who}</Txt>
+      <Txt variant="h1">{place}</Txt>
+      {!!note && <Txt variant="label" numberOfLines={2} style={{ color: palette.secondary }}>{isolate(note)}</Txt>}
+      {!!eta && large && <Txt variant="h2" style={{ fontVariant: ['tabular-nums'] }}>{km ? `${eta} · ${km}` : eta}</Txt>}
+    </View>
+    {!!eta && !large && <View style={{ alignItems: rtl ? 'flex-start' : 'flex-end', paddingTop: 24 }}>
+      <Txt variant="h2" style={{ fontVariant: ['tabular-nums'] }}>{eta}</Txt>
+      {!!km && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{km}</Txt>}
+    </View>}
+  </Row>;
 }
 
 function Person({ title, name, sub, plate, phone, approved, onChat, onCall }: { title?: string; name: string; sub?: string; plate?: string; phone?: string | null; approved?: boolean; onChat?: () => void; onCall?: () => void }) {
@@ -1513,38 +1774,38 @@ function Detail({ label, value, strong }: { label: string; value: string; strong
   const { palette } = useTheme();
   const styles = useStyles();
   const { rtl } = useCopy();
-  return <Row style={styles.detail} gap={12}>
-    <Txt variant="caption">{label}</Txt>
-    <Txt variant={strong ? 'title' : 'body'} numberOfLines={3} style={{ flex: 1, color: palette.ink, textAlign: rtl ? 'left' : 'right' }}>{value}</Txt>
+  const stack = useTextScale() > wrapAbove; // at large text the value takes its own line under the label
+  return <Row style={[styles.detail, stack && { flexDirection: 'column', alignItems: 'stretch' }]} gap={stack ? 2 : 12}>
+    <Txt variant="caption" style={{ flexShrink: 1 }}>{label}</Txt>
+    <Txt variant={strong ? 'title' : 'body'} numberOfLines={stack ? undefined : 3} style={stack ? { color: palette.ink } : { flex: 1, color: palette.ink, textAlign: rtl ? 'left' : 'right' }}>{value}</Txt>
   </Row>;
 }
 
 // The driver and the price are rated separately (SPEC-driver-offers.md), each once.
 function RateDriver({ order, busy, onRate }: { order: Order; busy: boolean; onRate: (body: { rating: number } | { priceRating: number }) => void }) {
   const { c } = useCopy();
-  const styles = useStyles();
-  return <View style={styles.section}>
-    <Txt variant="label">{order.rating ? c.thanksDriver : c.rateDriver}</Txt>
-    <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateDriver} on={n <= (order.rating ?? 0)} disabled={!!order.rating || busy} onPress={() => onRate({ rating: n })} />)}
-    </Row>
-    <Txt variant="label" style={{ marginTop: 8 }}>{order.priceRating ? c.thanksPrice : c.ratePrice}</Txt>
-    <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.ratePrice} on={n <= (order.priceRating ?? 0)} disabled={!!order.priceRating || busy} onPress={() => onRate({ priceRating: n })} />)}
-    </Row>
-  </View>;
+  return <Plate>
+    {order.driverId != null && <Rating title={order.rating ? c.thanksDriver : c.rateDriver} label={c.rateDriver} value={order.rating} busy={busy} onRate={n => onRate({ rating: n })} />}
+    <Rating title={order.priceRating ? c.thanksPrice : c.ratePrice} label={c.ratePrice} value={order.priceRating} busy={busy} onRate={n => onRate({ priceRating: n })} />
+  </Plate>;
 }
 
 // Drivers rate the customer once (SPEC-customer-rating.md); customers never see it.
 function RateCustomer({ order, busy, onRate }: { order: Order; busy: boolean; onRate: (n: number) => void }) {
   const { c } = useCopy();
-  const styles = useStyles();
-  return <View style={styles.section}>
-    <Txt variant="label">{order.customerRating ? c.thanks : c.rateCustomer}</Txt>
-    <Row gap={4} style={{ justifyContent: 'center', marginTop: 8 }}>
-      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={c.rateCustomer} on={n <= (order.customerRating ?? 0)} disabled={!!order.customerRating || busy} onPress={() => onRate(n)} />)}
+  return <Plate>
+    <Rating title={order.customerRating ? c.thanks : c.rateCustomer} label={c.rateCustomer} value={order.customerRating} busy={busy} onRate={onRate} />
+  </Plate>;
+}
+
+/** One question and five stars across the whole row, each a full touch target. */
+function Rating({ title, label, value, busy, onRate }: { title: string; label: string; value?: number | null; busy: boolean; onRate: (n: number) => void }) {
+  return <PlateRow pad style={{ paddingBottom: space[1] }}>
+    <Txt variant="label">{title}</Txt>
+    <Row gap={0} style={{ justifyContent: 'space-between' }}>
+      {[1, 2, 3, 4, 5].map(n => <IconStar key={n} n={n} label={label} on={n <= (value ?? 0)} disabled={!!value || busy} onPress={() => onRate(n)} />)}
     </Row>
-  </View>;
+  </PlateRow>;
 }
 
 /** Keep these two apart from now on. The other person is never told, and it can be undone here. */
@@ -1557,18 +1818,20 @@ function PairBlock({ blocked, captain, busy, disabled, onChange }: { blocked: bo
   </View>;
 }
 
+const starTarget = { flex: 1, minWidth: 48, height: 56, alignItems: 'center', justifyContent: 'center' } as const;
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
   const { palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
-  return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-    <Ionicons name={on ? 'star' : 'star-outline'} size={28} color={palette.forest} /> {/* a rating, not an attention state */}
+  return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={starTarget}>
+    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? palette.warn : palette.field} />{/* amber rating stars keep the same attention tone in both themes */}
   </Pressable>;
 }
 
 function OrderCode({ digits, label, hint, selectable }: { digits: string; label: string; hint: string; selectable?: boolean }) {
   const { rtl } = useCopy();
   const styles = useStyles();
+  const large = useTextScale() > wrapAbove;
   const spoken = `${label} ${digits.split('').join(' ')}`;
   // P-OnTheWay (G5): one row. The digits come first in reading order (a screen reader says the code before the
   // instruction) but sit at the row's end, after the label and its one-line hint; at large text they wrap above the words.
@@ -1576,55 +1839,69 @@ function OrderCode({ digits, label, hint, selectable }: { digits: string; label:
     {selectable ? <Text selectable maxFontSizeMultiplier={maxScale} accessibilityLabel={aloud(spoken)}
       style={[styles.digitText, { letterSpacing: 5, writingDirection: 'ltr' }]}>{digits}</Text>
       : <CodeCells code={digits} label={label} />}
-    <View style={styles.codeText}>
+    <View style={[styles.codeText, large && { minWidth: 140 }]}>
       <Txt variant="label">{label}</Txt>
       <Txt variant="caption">{hint}</Txt>
     </View>
   </View>;
 }
 
-const useStyles = themedStyles(palette => StyleSheet.create({
+const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingVertical: space[2], zIndex: layers.topBar },
-  topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
-  topPill: { flexShrink: 1, backgroundColor: palette.card, borderRadius: radius.pill, paddingHorizontal: space[4], paddingVertical: space[2] },
-  topActions: { alignItems: 'center', gap: space[2] },
-  nav: { alignItems: 'center', gap: space[3], backgroundColor: palette.forest, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
-  liveHead: { gap: 8, marginBottom: 8 },
+  topPill: { flex: 1, minWidth: 0, minHeight: 56, justifyContent: 'center', paddingHorizontal: space[1], paddingVertical: space[1] },
+  nav: { gap: space[1], backgroundColor: colors.banner, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
+  liveHead: { gap: space[2], marginBottom: space[2] },
+  drive: { gap: space[3] },
+  away: { display: 'none' },
+  waiting: { gap: space[1], marginBottom: space[2] },
+  done: { marginBottom: space[3] },
+  lone: { marginBottom: 0 },
   map: { borderRadius: 16, overflow: 'hidden', backgroundColor: palette.card, marginBottom: 12 },
   divider: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: palette.hair },
-  section: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
-  infoRow: { paddingVertical: 8 },
+  sectionBody: { paddingHorizontal: space[4], paddingBottom: space[4] },
   code: { alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
-  codeText: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },
+  codeText: { flex: 1, minWidth: 96, gap: 2 }, // beside four cells on a 360 dp phone
   digitText: { fontSize: 24, lineHeight: 42, fontFamily: headingFont.bold, fontVariant: ['tabular-nums'], color: palette.ink, textAlign: 'center' },
   detail: { paddingVertical: 6, alignItems: 'flex-start', justifyContent: 'space-between' },
   bubble: { maxWidth: '85%', borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], gap: 2 },
-  unsent: { backgroundColor: palette.olivePale, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
+  unsent: { backgroundColor: colors.actionSoft, marginBottom: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.warn },
   unsentAction: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 6 }, // 48 dp targets, as for Send
   bubbleMeta: { color: palette.secondary }, // faint is under 4.5:1 on the tinted bubbles
-  send: { width: 48, height: 48, borderRadius: 24, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }, // Field's bottom margin: aligns with the box
-  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 24, backgroundColor: palette.olivePale },
+  bubbleMetaMine: { color: palette.onFill },
+  chatPlate: { marginBottom: 0 },
+  chatFocused: { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[3] },
+  chatHeaderWrap: { gap: space[2], paddingBottom: space[2], borderBottomWidth: 1, borderBottomColor: palette.hair },
+  chatHeaderRow: { minHeight: sizes.control, alignItems: 'center' },
+  chatPrivacy: { color: palette.secondary },
+  chatThreadWrap: { justifyContent: 'flex-end', gap: space[2] },
+  chatList: { gap: space[2], marginBottom: space[1] },
+  chatComposerArea: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], gap: space[2] },
+  quickRail: { marginHorizontal: -space[1] },
+  send: { width: 48, height: 48, borderRadius: radius.pill, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  quick: { minHeight: 48, justifyContent: 'center', paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: colors.line, backgroundColor: palette.card },
 }));
 
 function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: number; fareCents: number; review: NonNullable<Order['pickupPayReview']>; onDone: () => unknown }) {
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
   const [km, setKm] = useState(review.drivenKm?.toFixed(2) ?? '');
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'' | 'grant' | 'deny'>('');
   const inFlight = useRef(false);
   const [failure, setFailure] = useState('');
   const distance = km.trim() ? typedNumber(km) : NaN;
   const canGrant = Number.isFinite(distance) && distance >= 0 && distance <= 200;
+  const grantPay = canGrant ? money(pickupPayCents(fareCents, distance, review.rate) / 100) : '';
+  const reasonShort = reason.trim().length < 5, target = `${ltr(orderCode(orderId))}${rtl ? '\u061F' : '?'}`;
   async function decide(granted: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setBusy(true); setFailure('');
+    setBusy(granted ? 'grant' : 'deny'); setFailure('');
     try {
       await api(`/admin/orders/${orderId}/pickup-pay-review`, { granted, km: granted ? distance : 0, reason: reason.trim() });
       await onDone();
     } catch (error) { setFailure(err(error)); }
-    finally { inFlight.current = false; setBusy(false); }
+    finally { inFlight.current = false; setBusy(''); }
   }
   const { decision, originKm, currentKm, originFixAt, currentFixAt, suggestedCents, drivenKm } = review;
   const distanceText = (km: number | null | undefined) => km == null ? c.pickupPayEvidenceUnavailable : fill(c.pickupPayDistance, { km: km.toFixed(2) });
@@ -1641,13 +1918,15 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
       <Txt variant="caption">{decision.reason}</Txt>
     </> : <>
       {drivenKm != null && <Txt variant="caption">{c.pickupPayDistanceBasis}</Txt>}
-      <Field label={c.pickupPayKm} value={km} onChangeText={setKm} keyboardType="decimal-pad" disabled={busy} />
-      {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: money(pickupPayCents(fareCents, distance, review.rate) / 100) })}</Txt>}
-      <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={busy} />
+      <Field label={c.pickupPayKm} value={km} onChangeText={setKm} keyboardType="decimal-pad" disabled={!!busy} />
+      {canGrant && <Txt variant="caption">{fill(c.pickupPayGrantAmount, { pay: grantPay })}</Txt>}
+      <Field label={c.cashReason} value={reason} onChangeText={setReason} maxLength={500} disabled={!!busy} />
       <ErrorText>{failure}</ErrorText>
-      <Row gap={8} style={{ flexWrap: 'wrap' }}>
-        <Button title={c.pickupPayGrant} size="sm" disabled={busy || !canGrant || reason.trim().length < 5} onPress={() => void decide(true)} />
-        <Button title={c.pickupPayDeny} size="sm" variant="outline" disabled={busy || reason.trim().length < 5} onPress={() => void decide(false)} />
+      <Row gap={8} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <Button title={c.pickupPayGrant} size="sm" loading={busy === 'grant'} disabled={!!busy || !canGrant || reasonShort} reason={busy ? undefined : canGrant ? c.cashReason : c.pickupPayKm} hint={busy ? c.wait_busy : undefined}
+          onPress={() => confirm(`${c.pickupPayGrant}: ${grantPay} · ${target}`, () => void decide(true), c.pickupPayGrant, c.cancel, false)} />
+        <Button title={c.pickupPayDeny} size="sm" variant="outline" loading={busy === 'deny'} disabled={!!busy || reasonShort} hint={busy ? c.wait_busy : c.cashReason}
+          onPress={() => confirm(`${c.pickupPayDeny}: ${target}`, () => void decide(false), c.pickupPayDeny, c.cancel)} />
       </Row>
     </>}
   </Card>;
@@ -1655,31 +1934,37 @@ function PickupPayReviewCard({ orderId, fareCents, review, onDone }: { orderId: 
 
 // DRV-17: a second admin decides whether the captain is cleared and the trip pay can be posted.
 function BlockReviewCard({ order, review, me, now, onDone }: { order: Order; review: NonNullable<Order['blockReview']>; me: number; now: number; onDone: () => unknown }) {
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { time } = useFormat();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState<'' | 'yes' | 'no'>('');
   const [error, setError] = useState('');
+  const once = useOnce();
   const pay = money(review.tripPayCents / 100);
   async function decide(cleared: boolean) {
-    if (busy) return;
-    setBusy(cleared ? 'yes' : 'no'); setError('');
-    try { await api(`/admin/orders/${order.id}/block-review`, { cleared, note: note.trim() }); await onDone(); }
-    catch (e) { setError(err(e)); }
-    finally { setBusy(''); }
+    await once(async () => {
+      setBusy(cleared ? 'yes' : 'no'); setError('');
+      try { await api(`/admin/orders/${order.id}/block-review`, { cleared, note: note.trim() }); await onDone(); }
+      catch (e) { setError(err(e)); }
+      finally { setBusy(''); }
+    });
   }
   if (review.decidedAt != null) return <Card>
     <Txt variant="title">{c.blockReview}</Txt>
     <Txt variant="caption">{review.cleared ? fill(c.blockReviewCleared, { pay, paid: money((review.paidCents ?? 0) / 100) }) : c.blockReviewNotCleared}</Txt>
   </Card>;
   const self = review.blockedBy === me, noteOk = note.trim().length >= 5;
+  const noteNeeded = noteOk ? undefined : c.adminNoteNeeded; // shown once, under the note both answers wait for
+  const target = `${ltr(orderCode(order.id))}${rtl ? '\u061F' : '?'}`;
   return <Card tone={review.dueAt < now ? 'warn' : undefined}>
     <Txt variant="title">{c.blockReview}</Txt>
     <Txt variant="caption">{fill(c.blockReviewDue, { pay, due: time(review.dueAt) })}</Txt>
     {self ? <Txt variant="caption">{c.blockReviewSecondAdmin}</Txt> : <>
-      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
-      <Button title={c.blockReviewClear} size="sm" disabled={!noteOk || !!busy} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'yes'} onPress={() => decide(true)} />
-      <Button title={c.blockReviewKeep} size="sm" variant="outline" disabled={!noteOk || !!busy} reason={noteOk ? undefined : c.adminNoteNeeded} loading={busy === 'no'} onPress={() => decide(false)} />
+      <Field label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} disabled={!!busy} hint={noteNeeded} />
+      <Button title={c.blockReviewClear} size="sm" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'yes'}
+        onPress={() => confirm(`${c.blockReviewClear}: ${pay} · ${target}`, () => void decide(true), c.blockReviewClear, c.cancel, false)} />
+      <Button title={c.blockReviewKeep} size="sm" variant="outline" disabled={!noteOk || !!busy} hint={busy ? c.wait_busy : noteNeeded} loading={busy === 'no'}
+        onPress={() => confirm(`${c.blockReviewKeep}: ${target}`, () => void decide(false), c.blockReviewKeep, c.cancel)} />
     </>}
     <ErrorText>{error}</ErrorText>
   </Card>;

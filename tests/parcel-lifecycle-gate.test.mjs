@@ -76,6 +76,7 @@ const quote = f => f.hit('POST', '/api/price?journeyProtocol=1', {});
 async function committed(f, payload = wire(), { reopen = payload.requestId } = {}) {
   f.trace.begin('committed-submit');
   assert.equal((await book(f, payload)).abort, 'connectionreset');
+  assert.equal((await book(f, payload)).abort, 'connectionreset');
   assert.equal((await receipt(f, payload.requestId)).status, 503);
   f.trace.begin('committed-reopen');
   await receipt(f, reopen);
@@ -83,6 +84,7 @@ async function committed(f, payload = wire(), { reopen = payload.requestId } = {
 }
 async function uncommitted(f, { initial = wire(), retry = initial, auto = false } = {}) {
   f.trace.begin('uncommitted-submit');
+  assert.equal((await book(f, initial)).abort, 'connectionreset');
   assert.equal((await book(f, initial)).abort, 'connectionreset');
   assert.deepEqual((await receipt(f, initial.requestId)).json, { orderId: null });
   assert.equal(f.orders.size, 0);
@@ -106,18 +108,31 @@ async function reorder(f, { draftWrites = false, quoteDraft = true, lockQuote = 
   return { original, id: newOrder.json.id };
 }
 
-test('lost committed reply recovers the same receipt without another browser POST', async t => {
+test('two lost replies resolve to one order and reopening only reads its receipt', async t => {
   const f = await fixture(t);
   const payload = await committed(f);
   assert.equal(f.orders.size, 1);
   assert.equal(f.trace.verifyCommitted(1, payload), payload.requestId);
-  assert.equal(f.requests.filter(([method, path]) => method === 'POST' && path === '/api/orders').length, 1);
+  assert.equal(f.requests.filter(([method, path]) => method === 'POST' && path === '/api/orders').length, 2);
   const json = JSON.stringify(f.trace.report());
   assert.doesNotMatch(json, /pickupNote|cashPayer|not for reports/);
   assert.match(json, /reply-lost/);
 });
 
-test('an idempotent second POST leaves the old row assertion green but now fails the gate', async t => {
+for (const fault of ['changed payload', 'after receipt', 'third attempt']) {
+  test(`transport retry blocked before forwarding: ${fault}`, async t => {
+    const f = await fixture(t);
+    f.trace.begin('committed-submit');
+    await book(f, wire());
+    if (fault === 'third attempt') await book(f, wire());
+    if (fault === 'after receipt') await receipt(f, cmd(1));
+    const attempt = await book(f, fault === 'changed payload' ? wire(1, { pieceCount: 3 }) : wire());
+    assert.equal(attempt.abort, 'blockedbyclient');
+    assert.throws(() => f.trace.verifyCommitted(1, wire()), /disposition|POST count/);
+  });
+}
+
+test('an idempotent POST on reopen leaves the old row assertion green but fails the gate', async t => {
   const f = await fixture(t);
   const before = f.orders.size;
   const payload = await committed(f);
@@ -199,4 +214,35 @@ test('an export pointed at another API fails closed without forwarding any crede
   assert.throws(() => f.trace.verifyCommitted(1, wire()), /non-loopback API/);
   assert.doesNotMatch(JSON.stringify(f.trace.report()), /qa-not-in-report/);
   assert.throws(() => parcelLifecycleTrace('https://example.test'), /loopback HTTP origin/);
+});
+
+// A benign mock route for an unintended cancellation while a worker reopens a parcel.
+// No HTTP server or device is required by this regression fixture.
+for (const phase of ['committed-reopen', 'uncommitted-reopen', 'order-again-draft']) {
+  test(`reopening cannot cancel a parcel (${phase})`, async () => {
+    const trace = parcelLifecycleTrace('http://127.0.0.1:4194');
+    trace.begin(phase);
+    let forwarded = 0, blocked = false;
+    await trace.handle({
+      request: () => ({ method: () => 'POST', url: () => 'http://127.0.0.1:4194/api/orders/1/cancel' }),
+      fetch: async () => { forwarded++; return { status: () => 200 }; },
+      fulfill: async () => {}, abort: async () => { blocked = true; },
+    });
+    assert.equal(forwarded, 0, 'an ordinary reopen must not forward a cancellation');
+    assert.equal(blocked, true);
+    assert.throws(() => trace.verifyCommitted(1, wire()), /unexpected cancellation/);
+  });
+}
+
+test('reopening cancellation guard preserves the explicitly selected cancellation stage', async () => {
+  const trace = parcelLifecycleTrace('http://127.0.0.1:4194');
+  trace.begin('cancel');
+  let forwarded = 0, fulfilled = false;
+  await trace.handle({
+    request: () => ({ method: () => 'POST', url: () => 'http://127.0.0.1:4194/api/orders/1/cancel' }),
+    fetch: async () => { forwarded++; return { status: () => 200 }; },
+    fulfill: async () => { fulfilled = true; }, abort: async () => assert.fail('explicit cancellation should not be blocked'),
+  });
+  assert.equal(forwarded, 1); assert.equal(fulfilled, true);
+  assert.equal(trace.report().traffic[0].disposition, 'forwarded');
 });

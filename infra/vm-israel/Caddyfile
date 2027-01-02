@@ -1,16 +1,41 @@
 __WIND_PUBLIC_SITES__ {
-	encode zstd gzip
+	@notPmtiles not path /tiles/*.pmtiles
+	encode @notPmtiles zstd gzip
+	request_body {
+		max_size 2MB
+	}
 	request_header -X-Wind-Control
+	# Manifest selection follows the live release on both switch and rollback.
+	handle /tiles/manifest.json {
+		reverse_proxy 127.0.0.1:4000
+	}
+	handle_path /tiles/* {
+		root * /srv/wind-tiles
+		header Accept-Ranges "bytes"
+		header X-Content-Type-Options "nosniff"
+		@pbf path /fonts/*.pbf
+		header @pbf Content-Type application/x-protobuf
+		@fixture path /*-ci.*
+		respond @fixture 404
+		@hashed path /*.pmtiles /style-*.json /fonts/* /sprites/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
 	handle /download/* {
 		root * /srv/wind-public
-		header Strict-Transport-Security "max-age=31536000"
+		header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		header Referrer-Policy "no-referrer"
-		header Cache-Control "no-cache"
+		header /download/latest.json Cache-Control "no-store"
 		header X-Content-Type-Options nosniff
-		@apk path *.apk
+		@apk path_regexp artifact ^/download/(wind(-[0-9]+[.][0-9]+[.][0-9]+-vc[1-9][0-9]*)?[.]apk)$
+		header @apk Cache-Control "no-cache"
 		header @apk >Content-Type application/vnd.android.package-archive
-		header @apk Content-Disposition "attachment; filename=wind.apk"
-		file_server
+		header @apk Content-Disposition "attachment; filename={re.artifact.1}"
+		route {
+			file_server @apk
+			file_server /download/latest.json
+			respond 404
+		}
 	}
 	handle {
 		reverse_proxy 127.0.0.1:4000

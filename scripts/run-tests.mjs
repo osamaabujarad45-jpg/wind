@@ -7,6 +7,8 @@ import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 const suites = [
   "shop-options-w7.test.mjs",
   "shop-editor-ordering.test.mjs",
+  "shop-admin-pending-reachability.test.mjs",
+  "shop-money-command.test.mjs",
   "shop-consent-batch-w7.test.mjs",
   "restriction-geometry.test.mjs",
   "journey-contracts.test.mjs",
@@ -18,11 +20,19 @@ const suites = [
   "web-speed-budget.test.mjs",
   "web-preload.test.mjs",
   "confirmation-layout.test.mjs",
+  "remake-geometry.test.mjs",
+  "run-report.test.mjs",
   "parcel-acceptance.test.mjs",
   "type-face.test.mjs",
   "design-theme.test.mjs",
   "design-rtl-motion.test.mjs",
   "map-ground-parity.test.mjs",
+  "map-assets.test.mjs",
+  "map-protocol.test.mjs",
+  "map-release.test.mjs",
+  "wave3a-map-platform.test.mjs",
+  "deferred-map-components.test.mjs",
+  "scenario-wire-budget.test.mjs",
   "design-tokens.test.mjs",
   "brand-mark.test.mjs",
   "theme-context.test.mjs",
@@ -35,10 +45,12 @@ const suites = [
   "deadline-recovery.test.mjs",
   "driver-location-diagnostics.test.mjs",
   "captain-earnings-layout.test.mjs",
+  "captain-declined-ui.test.mjs",
   "captain-night-slice3.test.mjs",
   "driver-multi-recipient.test.mjs",
   "recovery-storage.test.mjs",
   "offline-snapshot.test.mjs",
+  "offline-profile-cold-restore.test.mjs",
   "offline-view.test.mjs",
   "wire-contracts.test.mjs",
   "map-policy.test.mjs",
@@ -64,8 +76,9 @@ const suites = [
   "api-client.test.mjs",
   "api-focus.test.mjs",
   "live-order-sync.test.mjs",
+  "location-judge.test.mjs",
+  "location-silence.test.mjs",
   "road-approach.test.mjs",
-  "opencode.test.mjs",
   "google-maps-loader.test.mjs",
   "api.test.mjs",
   "server-hardening-w2.test.mjs",
@@ -74,6 +87,8 @@ const suites = [
   "ui-hardening-w2.test.mjs",
   "ui-scale-ux-w4.test.mjs",
   "privacy-location.test.mjs",
+  "policy-version.test.mjs",
+  "service-availability.test.mjs",
   "admin-settings.test.mjs",
   "admin-review.test.mjs",
   "admin-audit.test.mjs",
@@ -87,6 +102,7 @@ const suites = [
   "entra.test.mjs",
   "entra-result.test.mjs",
   "account-delete-ui.test.mjs",
+  "account-erasure-sqlite.test.mjs",
   "session-idle.test.mjs",
   "session-recovery.test.mjs",
   "phone-acs.test.mjs",
@@ -96,6 +112,7 @@ const suites = [
   "exceptions.test.mjs",
   "pickup.test.mjs",
   "custody.test.mjs",
+  "partner-reconciliation.test.mjs",
   "parcel-pickup-far.test.mjs",
   "parcel-lifecycle-gate.test.mjs",
   "courier-block.test.mjs",
@@ -109,14 +126,19 @@ const suites = [
   "share.test.mjs",
   "map.test.mjs",
   "shutdown-keepalive.test.mjs",
+  "sign-in-limits.test.mjs",
   "map-cache.test.mjs",
   "map-security.test.mjs",
   "route.test.mjs",
   "routing-policy.test.mjs",
   "route-quality.test.mjs",
+  "pilot-metrics.test.mjs",
   "route-corpus-calibration.test.mjs",
   "safety.test.mjs",
   "owner-alerts.test.mjs",
+  "weak-network.test.mjs",
+  "open-search.test.mjs",
+  "owner-corrections.test.mjs",
   "order-announcements.test.mjs",
   "places.test.mjs",
   "saved-places-edit.test.mjs",
@@ -124,6 +146,7 @@ const suites = [
   "cancel-race.test.mjs",
   "roads.test.mjs",
   "roads-utils.test.mjs",
+  "road-consensus.test.mjs",
   "home-places-cache.test.mjs",
   "messages-only.test.mjs",
   "chat.test.mjs",
@@ -146,6 +169,8 @@ const suites = [
   "booking-auth.test.mjs",
   "booking-gps-gesture.test.mjs",
   "booking-submit-guards.test.mjs",
+  "booking-submit.test.mjs",
+  "booking-confirm-reentry.test.mjs",
   "booking-session-actions.test.mjs",
   "booking-retry-receipt.test.mjs",
   "parcel-priority.test.mjs",
@@ -158,7 +183,10 @@ const suites = [
   "booking-freight-fields.test.mjs",
   "booking-controls.test.mjs",
   "booking-map-sheet.test.mjs",
+  "map-sheet-closed-web.test.mjs",
+  "remake-route-compact.test.mjs",
   "home-tracking-slice2.test.mjs",
+  "wave2-visual-craft.test.mjs",
   "booking-map-feedback.test.mjs",
   "driver-scope.test.mjs",
   "sqlite-review.test.mjs",
@@ -167,13 +195,20 @@ const suites = [
   "jobs-pagination.test.mjs",
   "subscription-migration.test.mjs",
   "schema-parity.test.mjs",
+  "staff-authority-race.test.mjs",
   "change-destination.test.mjs",
   "pickup-change.test.mjs",
   "order-payment-method.test.mjs",
   "cash-ceiling.test.mjs",
   "shop-accept-deadline.test.mjs",
+  "shop-endings.test.mjs",
   "shop-flow.test.mjs",
+  "shop-w1a.test.mjs",
+  "merchant-w1b.test.mjs",
+  "merchant-w1b2.test.mjs",
+  "merchant-application.test.mjs",
   "shop-media.test.mjs",
+  "shop-recovery.test.mjs",
   "shop-rules.test.mjs",
   "shop-gate.test.mjs",
   "pilot50-3in1-flows.test.mjs",
@@ -238,6 +273,7 @@ const suites = [
   "native-push-session.test.mjs",
   "native-push-navigation.test.mjs",
   "install-locale.test.mjs",
+  "release-watch.test.mjs",
   "perf-and-ios-pwa.test.mjs",
   "onboarding-guides.test.mjs",
   "android-map-touch.test.mjs",
@@ -247,10 +283,12 @@ const suites = [
   "shop-catalogue-reconciliation.test.mjs",
   "backup.test.mjs",
   "deploy-script.test.mjs",
+  "installed-clients.test.mjs",
   "israel-scripts.test.mjs",
   "dispatch-ranking.test.mjs",
   "dispatch-sqlite.mjs",
   "ride-lifecycle-sqlite.mjs",
+  "backend-parity-be11-be12.test.mjs",
   "resource-scope-sqlite.mjs",
   "sqlite-quotes.test.mjs",
   "ledger-sqlite.mjs",
@@ -261,10 +299,13 @@ const suites = [
   "ops-sqlite.mjs",
   "pilot50-logic-fixes.test.mjs",
   "merchant-universal-ux.test.mjs",
+  "merchant-offline-freshness.test.mjs",
   "ride-pricing.test.mjs",
+  "checkpoint-route-quote.test.mjs",
   "shop-pricing.test.mjs",
   "pricing-areas.test.mjs",
   "flow-views.test.mjs",
+  "captain-review.test.mjs",
   "captain-signup.test.mjs",
   "order-recovery-banner.test.mjs",
   "customer-cancel-recovery.test.mjs",
@@ -286,7 +327,9 @@ const suites = [
   "captain-papers.test.mjs",
   "sqlite-push-outbox.test.mjs",
   "security-privacy-p0f.test.mjs",
+  "wave0-p0-hardening.test.mjs",
   "ops-intake-reconcile-p0e.test.mjs",
+  "shift-reconcile-day.test.mjs",
   "ux-hardening-p1dh.test.mjs",
   "map-place-hygiene-p1.test.mjs",
   "zero-pii-telemetry.test.mjs",
@@ -297,6 +340,7 @@ const suites = [
   "treasury-cm1-w3.test.mjs",
   "merchant-day.test.mjs",
   "pair-blocks.test.mjs",
+  "order-privacy.test.mjs",
   "corridor-reliability-w4.test.mjs",
   "shop-variants-batch-w5.test.mjs",
   "geo-sheet-w5.test.mjs",
@@ -305,7 +349,13 @@ const suites = [
   "place-search-merge.test.mjs",
   "postcode-line.test.mjs",
   "aerial.test.mjs",
-  "run-tests-observability.test.mjs"
+  "driver-presence-stop-race.test.mjs",
+  "run-tests-observability.test.mjs",
+  "shop-reorder-choice.test.mjs",
+  "profile-receipt-interaction.test.mjs",
+  "drill-owner.test.mjs",
+  "destination-change-draft.test.mjs",
+  "captain-active-poll.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.
@@ -335,6 +385,18 @@ const filter = option('filter');
 const [shard, shards] = (option('shard') ?? '1/1').split('/').map(Number);
 if (!(shard >= 1 && shard <= shards)) throw new Error('--shard is <part>/<parts>');
 const keepGoing = process.argv.includes('--keep-going');
+const rawTimeout = option('timeout-ms') ?? process.env.WIND_SUITE_TIMEOUT_MS;
+let timeoutMs = 120_000;
+if (rawTimeout !== undefined) {
+  const trimmed = rawTimeout.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error('--timeout-ms (or WIND_SUITE_TIMEOUT_MS) must be a finite integer >= 0 (0 disables timeout)');
+  }
+  timeoutMs = Number(trimmed);
+  if (!Number.isSafeInteger(timeoutMs)) {
+    throw new Error('--timeout-ms (or WIND_SUITE_TIMEOUT_MS) must be a finite integer >= 0 (0 disables timeout)');
+  }
+}
 const selected = suites.filter(name => !filter || name.includes(filter)).filter((_, index) => index % shards === shard - 1);
 if (!selected.length) throw new Error('No tests match the requested filter');
 if (process.argv.includes('--list')) {
@@ -366,9 +428,20 @@ for (const name of selected) {
   const suiteStartedAt = Date.now();
   const result = spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning',
     fileURLToPath(new URL('../tests/' + name, import.meta.url))], { stdio: 'inherit', windowsHide: true,
+      ...(timeoutMs > 0 && { timeout: timeoutMs }),
       env: { ...process.env, WIND_FIREBASE_API_KEY: '', WIND_FIREBASE_SERVICE_ACCOUNT: '' } });
-  if (result.error) throw result.error;
   const durationMs = Date.now() - suiteStartedAt;
+  if (result.error?.code === 'ETIMEDOUT') {
+    timings.push({ name, status: 'failed', durationMs, error: 'ETIMEDOUT' });
+    failed.push(name);
+    console.error(`SUITE TIMED OUT: ${name} (${durationMs} ms, limit ${timeoutMs} ms, ETIMEDOUT)`);
+    if (!keepGoing) {
+      writeTimings();
+      process.exit(1);
+    }
+    continue;
+  }
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     timings.push({ name, status: 'failed', durationMs });
     failed.push(name);

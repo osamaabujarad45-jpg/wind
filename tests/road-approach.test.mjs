@@ -24,16 +24,21 @@ function harness(mode) {
         pending.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); },
   };
   // Like the real hook, the same answer keeps its identity between renders.
-  const held = new Map();
+  const held = new Map(), reloaders = new Map();
   const stable = (path, answer) => {
     const key = JSON.stringify(answer ?? null), old = held.get(path);
     if (old?.key === key) return old.answer;
     held.set(path, { key, answer });
     return answer;
   };
+  const reloader = path => {
+    let fn = reloaders.get(path);
+    if (!fn) { fn = async () => { world.reloads.push(path); }; reloaders.set(path, fn); }
+    return fn;
+  };
   const useApi = (path, pollMs, options) => {
     if (path) world.seen.push({ path, pollMs, options });
-    return { ...(path ? stable(path, world.answer(path)) : {}), reload: async () => { world.reloads.push(path); } };
+    return { ...(path ? stable(path, world.answer(path)) : {}), reload: reloader(path) };
   };
   const modules = {
     react,
@@ -85,6 +90,39 @@ const shows = (result, end) => result.approach?.at(-1)?.[0] === end[0] && result
 const minutes = seconds => [Math.ceil(seconds / 60), Math.ceil(seconds / 60)];
 
 try {
+  {
+    const { world, render, advance } = harness('google');
+    const issued = world.now;
+    world.answer = path => path.includes('/route/google') ? paid(180, issued) : free(600, issued);
+    assert.ok(shows(render(order(world), 'ar'), paidEnd));
+    advance(5_000);
+    const arrived = render(order(world, start, { status: 'at_pickup' }), 'ar');
+    assert.ok(shows(arrived, paidEnd), 'arriving at the same stop preserves the unexpired paid line');
+    assert.equal(paidPaths(world).length, 1);
+  }
+  {
+    const { world, render } = harness('google');
+    const issued = world.now;
+    world.answer = path => path.includes('heading=') ? free(600, issued) : undefined;
+    assert.equal(render(order(world)).onRoute, true, 'the driver is on the current road');
+    const away = render(order(world, { ...start, latitude: start.latitude + 0.002 }));
+    assert.ok(away.approach, 'the earlier line still exists during rerouting');
+    assert.equal(away.onRoute, false, 'a wrong turn exits focus');
+    assert.equal(render(order(world, start, { sharedRun: true })).onRoute, false);
+  }
+  {
+    const { world, render } = harness('baseline');
+    const position = { latitude: 31.9038, longitude: 35.2034 };
+    const line = [[35.20342, 31.90379], [35.20329, 31.90352], [35.2544, 32.2211]];
+    world.answer = path => path.includes('heading=') ? free(600, world.now, { line }) : undefined;
+    assert.equal(render(order(world, position), null).onRoute, true);
+    assert.ok(world.seen.some(({ path }) => path.includes('from=31.90380,35.20340') && path.includes('heading=') && !path.includes('steps=')),
+      'the rider requests the same precise road origin as the captain');
+    assert.equal(render(order(world, position), 'ar').onRoute, true);
+    const away = render(order(world, { ...position, longitude: 35.2044 }), null);
+    assert.equal(away.onRoute, false, 'no focus away from the returned road');
+    assert.notDeepEqual(away.approach[0], [35.2044, 31.9038], 'do not draw a connector to a raw GPS fix');
+  }
   // Google map: the paid line is an overlay on the free baseline.
   {
     const { world, render, advance, setApp } = harness('google');
@@ -183,6 +221,17 @@ try {
     assert.equal(road.eta, null, 'an expired free ETA is not shown');
     assert.ok(world.reloads.length >= 1, 'it refreshes itself');
     assert.ok(world.reloads.every(path => !path.includes('/route/google')), 'only the free route reloads');
+    // If the server returned the same cached snapshot right at expiry, retry boundedly until a fresh route arrives.
+    const beforeRetries = world.reloads.length;
+    for (let i = 0; i < 6; i++) { advance(1_500); render(order(world)); }
+    assert.equal(world.reloads.length, beforeRetries + 3, 'bounded retry caps at 3 extra reloads while expired');
+    const fresh = world.now;
+    world.answer = path => path.includes('/route/google') ? paid(180, issued) : path.includes('heading=') ? free(600, fresh) : undefined;
+    const recovered = render(order(world));
+    assert.deepEqual(recovered.eta, minutes(600), 'fresh route restores ETA after bounded retry');
+    const afterRecovery = world.reloads.length;
+    advance(1_500); render(order(world));
+    assert.equal(world.reloads.length, afterRecovery, 'retry timer clears once the route recovers');
   }
   // Old fixes hide everything, paid or free.
   {

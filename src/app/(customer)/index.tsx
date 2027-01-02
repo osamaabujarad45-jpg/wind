@@ -1,7 +1,9 @@
 // Personal home keeps the current trip and the next booking over the map.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useDeferredComponent } from '../../use-deferred-component';
+import { useTextScale } from '../../use-text-scale';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { useApi } from '../../api';
@@ -15,18 +17,19 @@ import { pickupLocation, rememberedHere, rememberHere } from '../../pickup-locat
 import { SceneMap } from '../../scene-map';
 import { mapHostActive } from '../../map-host-state';
 import type { MapPlaceTap } from '../../map-bridge';
-import { PlaceSheet } from '../../place-sheet';
 import { needsVerifyEmailNudge, statusText, tripTitle, useFormat, VerifyEmailNudge } from '../../parts';
 import { placeDetail, placePhone, placeWebsite, spoken, websiteHost, type EnrichedMapHit } from '../../place-detail';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
 import { wrapAbove } from '../../text-scale';
 import { BoundedFooter, ErrorText, fill, IconButton, iconSize, Loading, Logo, Press, Row, Section, Txt, useCopy } from '../../ui';
-import { Banner, LiveStrip, MapChip, ProfileChip, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
+import { Banner, LiveStrip, MapChip, MapControls, ProfileChip, QuickChips, SearchPill, ServiceTiles, SkeletonList } from '../../wind-kit';
 import { layers, radius, sizes, space, type as typography } from '../../theme';
+import { liveStripForm } from '../../map-sheet-geometry';
 import { themedStyles, useTheme } from '../../theme-context';
 
 const CHOICE_KEY = 'wind.homeService';
+type PlaceSheetProps = { place: MapPlaceTap; here?: Point | null; service?: Service; topClearance?: number; onClose: () => void; onPeek?: (height: number) => void };
 // Attention before live before waiting (P-HomeActive); among equals a live ride leads.
 const urgency = (order: Order) => order.shop?.state === 'awaiting_approval' ? 3 : currentRank(order);
 const liveRide = (order: Order) => order.service === 'ride' && activeStatuses.includes(order.status) ? 1 : 0;
@@ -40,12 +43,15 @@ const bookNearby = (service: Service, hit: EnrichedMapHit) => {
 
 const placeKey = (city: string, note: string) => `${city.length}:${city}:${note}`;
 
+const MORE_LINK = 48;
+
 export default function Home() {
   const { palette, shadow } = useTheme();
   const styles = useStyles();
   const { me } = useSession();
   const { c, row, rtl, language, err, openLink } = useCopy();
-  const { height, fontScale } = useWindowDimensions();
+  const { height } = useWindowDimensions(), fontScale = useTextScale();
+  const insets = useSafeAreaInsets();
   const { data, error, reload } = useApi<Order[]>('/orders', 10_000);
   const orders = data ?? [];
   const active = orders.filter(isOpen).sort((a, b) => urgency(b) - urgency(a) || liveRide(b) - liveRide(a));
@@ -144,7 +150,6 @@ export default function Home() {
     })),
     ...recentPlaces,
   ];
-  const peekPlaces = primary || fontScale > wrapAbove || height < 740 ? 0 : 1;
   const renderPlaces = (start: number, end?: number) => {
     const visible = quickPlaces.slice(start, end);
     if (!visible.length || !service || service === 'shop') return null;
@@ -154,7 +159,7 @@ export default function Home() {
         if (me) rememberHomeDestination(me.user.id, place.key, { city: place.city, note: place.note, point: place.point });
         book(service, place.params);
       }} style={[styles.place, { flexDirection: row }]}>
-      <Ionicons name={place.icon} size={iconSize.md} color={palette.olive} />
+      <Ionicons name={place.icon} size={iconSize.md} color={palette.forest} />
       <View style={{ flex: 1 }}>
         <Txt variant="label" numberOfLines={2}>{isolate(place.title)}</Txt>
         {place.title !== place.note && <Txt variant="caption" numberOfLines={2}>{isolate(place.note)}</Txt>}
@@ -232,6 +237,8 @@ export default function Home() {
   const pairHeight = 2 * stripHeight + space[2] + (active.length > 2 ? sizes.touchMin : 0);
   const stripCount = compact && ((peekSpace ?? 0) < pairHeight || fontScale > wrapAbove) ? 1 : 2;
   const strips = active.slice(0, stripCount);
+  // A short phone can leave less than a card beside the services: the first order then takes a shorter form, never a cut card.
+  const form = liveStripForm(peekSpace, fontScale, space[compact ? 1 : 3]);
   const primaryDriver = strips[0] && !strips[0].driverTrackingEnded && strips[0].driverLocation ? strips[0].driverLocation : null;
   const more = active.length - strips.length;
   const moreLabel = fill(c.personalMoreActive, { n: more });
@@ -239,10 +246,27 @@ export default function Home() {
   // whole tap target cannot fit. The grip also reveals the remaining orders.
   const [stripContent, setStripContent] = useState(0);
   const remaining = (peekSpace ?? 0) - stripContent;
-  const linkGap = compact && remaining > 0 && remaining < sizes.touchMin ? remaining : 0;
+  const linkGap = compact && remaining > 0 && remaining < MORE_LINK ? remaining : 0;
   // P-Home: ServiceTiles (enabled lines only) and the SearchPill whose words follow the service (design system 3, COMPONENTS.md).
+  // Tile geometry follows the measured closed room. Tall needs 670 dp, medium needs 605 dp, and larger text adds 65 dp per scale step.
+  const sheetRoom = (sceneHeight || height - sizes.tabbar - insets.bottom) - insets.top;
+  const scaleRoom = 65 * Math.max(0, fontScale - 1);
+  const tileSize = active.length > 0 || fontScale > wrapAbove ? 'flat'
+    : sheetRoom >= 670 + scaleRoom ? 'tall' : sheetRoom >= 605 + scaleRoom ? 'medium' : 'flat';
+  const quickSaved = new Map(saved.filter(place => place.label === 'home' || place.label === 'work').map(place => [place.label, place]));
+  const quickChips = service && service !== 'shop' && !primary && fontScale <= wrapAbove ? <QuickChips items={[
+    { key: 'home', label: c.place_home, icon: quickSaved.has('home') ? 'home-outline' : 'add', saved: quickSaved.has('home'), accessibilityLabel: quickSaved.has('home') ? c.place_home : `${c.savePlace}: ${c.place_home}` },
+    { key: 'work', label: c.place_work, icon: quickSaved.has('work') ? 'briefcase-outline' : 'add', saved: quickSaved.has('work'), accessibilityLabel: quickSaved.has('work') ? c.place_work : `${c.savePlace}: ${c.place_work}` },
+    { key: 'other', label: '+', icon: 'add', saved: false, accessibilityLabel: `${c.savePlace}: ${c.place_other}` },
+  ]} onPress={item => {
+      const place = quickSaved.get(item.key as 'home' | 'work');
+    if (place && me && service) {
+      rememberHomeDestination(me.user.id, `saved:${place.id}`, { city: place.city, note: place.note, point: place.point ?? null });
+      book(service, { saved: String(place.id) });
+    } else router.push({ pathname: '/places', params: { add: item.key } });
+  }} /> : null;
   const services = choice && <View style={styles.services}>
-    <ServiceTiles compact={active.length > 0 || height < 700} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
+    <ServiceTiles size={tileSize} label={c.personalServices} value={choice} onChange={line => select(line as PersonalService)} items={lines.map(line => ({ line, label: label[line] }))} />
   </View>;
   const entry = choice && service ?
     <SearchPill label={destination} accessibilityLabel={spokenDestination} clamp={shopAddress ? 2 : undefined} onPress={() => {
@@ -257,7 +281,7 @@ export default function Home() {
   const liveOrders = <>
     {strips.length > 0 && <View style={[styles.strips, compact && { marginBottom: linkGap }]}
       onLayout={compact ? e => { const h = Math.ceil(e.nativeEvent.layout.height); setStripContent(prev => prev === h ? prev : h); } : undefined}>
-      {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} />)}
+      {strips.map(order => <LiveOrderStrip key={order.id} order={order} compact={compact} form={open || form === 'none' ? 'card' : form} />)}
     </View>}
     {more > 0 && <Press accessibilityRole="link" accessibilityLabel={moreLabel} onPress={() => router.push('/orders')} style={styles.more}>
       <Txt variant="label" style={{ textDecorationLine: 'underline' }}>{moreLabel}</Txt>
@@ -267,9 +291,9 @@ export default function Home() {
     || (!!service && service !== 'shop' && (quickPlaces.length > 0 || !!here));
   const sheetOpen = hasHomeBody && open;
   if (!hasHomeBody && open) setOpen(false);
-  return <View onLayout={mapHostActive() ? e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height) : undefined}
+  return <View onLayout={e => setSceneHeight(prev => prev === e.nativeEvent.layout.height ? prev : e.nativeEvent.layout.height)}
     pointerEvents={mapHostActive() ? 'box-none' : 'auto'} style={{ flex: 1, backgroundColor: mapHostActive() ? 'transparent' : palette.paper }}>
-    {focused && <SceneMap fill shared sceneHeight={sceneHeight} tilt tiltHidden={sheetOpen && !side} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
+    {focused && <SceneMap fill shared sceneHeight={sceneHeight} onPoi={setPlace} mode="browse" center={camera} zoom={here ? 15 : lastCity ? 12 : 8.6} user={here} driver={primaryDriver} driverVehicle={strips[0]?.driverVehicle} cars={cars} insets={{ top: topBar, bottom: peek, ...(side && (rtl ? { left: SIDE_SHEET } : { right: SIDE_SHEET })) }}
       label={cars ? `${c.home}. ${nearbyLabel}` : c.home} />}
     <SafeAreaView edges={['top']} pointerEvents="box-none" style={[styles.top, side && (rtl ? { left: SIDE_SHEET, right: 0 } : { right: SIDE_SHEET })]} onLayout={e => { const h = Math.ceil(e.nativeEvent.layout.height); setTopBar(prev => prev === h ? prev : h); }}>
       <View style={[styles.topRow, { flexDirection: row }]} pointerEvents="box-none">
@@ -280,28 +304,28 @@ export default function Home() {
         <MapChip icon="trail-sign-outline" label={c.personalRoads} onPress={() => router.push('/roads')} />
       </View>
     </SafeAreaView>
-    {!(sheetOpen && !side) && <View pointerEvents="box-none" style={[styles.locate, rtl ? { left: 12 + (side ? SIDE_SHEET : 0) } : { right: 12 + (side ? SIDE_SHEET : 0) }, { bottom: (side ? 0 : peek) + (rtl ? 12 : 52) }]}>
+    {!(sheetOpen && !side) && <MapControls bottom={side ? 0 : peek} sideInset={side ? SIDE_SHEET : 0}>
       <IconButton icon={locating ? 'hourglass-outline' : 'locate'} label={locating ? c.locating : c.useLocation} disabled={locating} onPress={() => { void locate(); }} />
-    </View>}
-    {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + (rtl ? 68 : 108) }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
+    </MapControls>}
+    {!!locationNote && !place && !(sheetOpen && !side) && <View style={[styles.note, shadow, { bottom: (side ? 0 : peek) + 72 }, side && (rtl ? { left: SIDE_SHEET + 12 } : { right: SIDE_SHEET + 12 })]} accessibilityLiveRegion="polite">
       <Txt variant="caption">{locationNote}</Txt>
     </View>}
-    {place ? <PlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
+    {place ? <HomePlaceSheet place={place} here={here} topClearance={topBar} service={service && service !== 'shop' ? service : enabled.includes('ride') ? 'ride' : enabled.includes('parcel') ? 'parcel' : undefined}
       onClose={() => setPlace(null)} onPeek={setPeek} />
-    : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
-      footer={<BoundedFooter>{services}{entry}</BoundedFooter>}
-      header={!sheetOpen && <View style={{ paddingBottom: compact ? 0 : space[1] }}>
-        {/* An enlarged service footer may leave less than one card. The grip opens the full list. */}
-        {(peekSpace === null || peekSpace >= sizes.rowTall) && liveOrders}
+      : <MapSheet open={sheetOpen} expandable={hasHomeBody} onOpenChange={setOpen} onPeek={setPeek} onPeekSpace={setPeekSpace} topClearance={Math.max(topBar, 64)} scrollHeader safeBottom={false} onRefresh={() => Promise.all([reload(), reloadPlaces(), nearbyPlaces.reload()])}
+      footer={<BoundedFooter>{footerUrgentStrip(sheetOpen, form, strips)}{services}{entry}</BoundedFooter>}
+      header={!sheetOpen && <View style={{ paddingBottom: 4 }}>
+        {/* An enlarged service footer may leave less than one line. The grip opens the full list. */}
+        {form !== 'none' && liveOrders}
         {!!error && <View accessibilityLiveRegion="polite" style={styles.banner}><Banner icon="refresh-outline" text={c.updatesPaused} tone="attention" action={c.retry} onAction={() => { void reload(); }} /></View>}
-        {renderPlaces(0, peekPlaces)}
+        {quickChips}
       </View>}>
       {sheetOpen && liveOrders}
       <VerifyEmailNudge />
       <ErrorText>{error && c.updatesPaused}</ErrorText>
       {!data && (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={2} />)}
       {cars && <Row gap={space[2]} style={{ marginBottom: space[2] }}>
-        <Ionicons name="car-outline" size={iconSize.sm} color={palette.olive} />
+        <Ionicons name="car-outline" size={iconSize.sm} color={palette.forest} />
         <Txt variant="caption" style={{ flex: 1 }}>{nearbyLabel}</Txt>
       </Row>}
       {sheetOpen && service && service !== 'shop' && quickPlaces.length > 0 && <>
@@ -316,7 +340,7 @@ export default function Home() {
         {bookable?.map(hit => <View key={`${hit.name}:${hit.latitude},${hit.longitude}`} style={[styles.place, { flexDirection: row }]}>
           <Press containerStyle={{ flex: 1 }} accessibilityLabel={`${hit.name}, ${spoken(placeDetail(hit, language))}`}
             onPress={() => bookNearby(service, hit)} style={{ flexDirection: row, alignItems: 'center', gap: space[3] }}>
-            <Ionicons name="location-outline" size={iconSize.md} color={palette.olive} />
+            <Ionicons name="location-outline" size={iconSize.md} color={palette.forest} />
             <View style={{ flex: 1 }}>
               <Txt variant="label" numberOfLines={1}>{isolate(hit.name)}</Txt>
               <Txt variant="caption" numberOfLines={2}>{placeDetail(hit, language)}</Txt>
@@ -332,8 +356,31 @@ export default function Home() {
   </View>;
 }
 
+const loadPlace = () => import('../../place-sheet').then(module => module.PlaceSheet);
+
+function HomePlaceSheet(props: PlaceSheetProps) {
+  const { Component: PlaceSheet, status } = useDeferredComponent(loadPlace);
+  const { c } = useCopy();
+  if (PlaceSheet) return <PlaceSheet {...props} />;
+  return <MapSheet open={false} onOpenChange={() => undefined} expandable={false} scrollHeader
+    topClearance={props.topClearance} onPeek={props.onPeek} safeBottom={false}
+    header={<View>
+      <Row gap={space[2]}>
+        <Txt variant="h1" header clamp={2} style={{ flex: 1 }}>{isolate(props.place.name)}</Txt>
+        <IconButton icon="close" label={c.close} tone="muted" onPress={props.onClose} />
+      </Row>
+      <Loading {...status} />
+    </View>} />;
+}
+
+/** At large text the services leave no line above them: the most urgent order leads them instead of disappearing. */
+function footerUrgentStrip(sheetOpen: boolean, form: 'card' | 'short' | 'line' | 'none', strips: Order[]) {
+  if (sheetOpen || form !== 'none' || !strips[0]) return null;
+  return <View style={{ marginBottom: space[2] }}><LiveOrderStrip order={strips[0]} compact form="line" /></View>;
+}
+
 /** One live order as a strip: the state word, then who · plate · where (or the route before a captain is assigned). */
-function LiveOrderStrip({ order, compact }: { order: Order; compact: boolean }) {
+function LiveOrderStrip({ order, compact, form }: { order: Order; compact: boolean; form: 'card' | 'short' | 'line' }) {
   const { c, language, rtl } = useCopy();
   const { time } = useFormat();
   const route = tripTitle(order, language, rtl);
@@ -342,7 +389,7 @@ function LiveOrderStrip({ order, compact }: { order: Order; compact: boolean }) 
   const subtitle = who.filter(Boolean).join(' · ');
   const title = statusText(c, order);
   // The shop asked about a change: the order waits on the customer, so the strip asks for attention, not patience.
-  return <LiveStrip compact={compact} status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
+  return <LiveStrip compact={compact} form={form} status={order.status} attention={order.shop?.state === 'awaiting_approval'} title={title} subtitle={subtitle}
     accessibilityLabel={[orderCode(order.id), c[order.service], title, subtitle].join(', ')} onPress={() => router.push(`/order/${order.id}`)} />;
 }
 
@@ -350,11 +397,10 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: space[3], paddingTop: space[2], zIndex: layers.topBar },
   topRow: { alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
   identity: { flexShrink: 1 },
-  locate: { position: 'absolute', maxWidth: '85%' },
   note: { position: 'absolute', left: space[3], right: space[3], backgroundColor: palette.card, borderRadius: radius.md, padding: space[3] },
   services: { marginBottom: space[2] },
   place: { minHeight: 48, alignItems: 'center', gap: space[3], paddingVertical: space[2], borderTopWidth: 1, borderTopColor: palette.hair },
   strips: { gap: space[2], marginBottom: space[1] },
   banner: { marginBottom: space[2] },
-  more: { minHeight: 44, justifyContent: 'center' },
+  more: { minHeight: MORE_LINK, justifyContent: 'center' },
 }));

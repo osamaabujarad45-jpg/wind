@@ -1,4 +1,4 @@
-// Wind's 3D objects: one clay-toy set rendered offline by scripts/art/render.mjs (same light, same angle, transparent ground).
+// Use the flat geometric object family in lists and the 480 px hero exports for large service choices.
 // They mark a service line, a kind of shop, an item without its own photo, or a finished moment; they never carry a fact alone,
 // so they are hidden from screen readers and the words beside them stay visible.
 import { Image, type ImageStyle, type StyleProp } from 'react-native';
@@ -72,13 +72,25 @@ export const heroSources = {
   basket: require('../assets/art/hero/basket.webp'),
 } as const;
 export type HeroName = keyof typeof heroSources;
+const isHero = (name: string): name is HeroName => Object.hasOwn(heroSources, name);
+export const hillsSources = {
+  day: require('../assets/art/hills-day.webp'),
+  night: require('../assets/art/hills-night.webp'),
+} as const;
 
-// Vehicles were rendered facing right; in Arabic the road runs the other way.
+// Vehicles are drawn facing right; in Arabic the road runs the other way.
 const facing = new Set<string>(['car', 'van', 'truck', 'scooter']);
 
-/** A square 3D object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones and pass
- *  `hero` above that. `rtl` turns a vehicle to face the way the page reads. */
-export function Art({ name, size, style, rtl, hero }: { size: number; style?: StyleProp<ImageStyle>; rtl?: boolean } & ({ name: ArtName; hero?: false } | { name: HeroName; hero: true })) {
-  return <Image source={hero ? heroSources[name] : artSources[name]} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"
+/** A square object. `size` is the drawn box in dp. Pass `hero` for the 480 px exports used above 52 dp. `rtl` turns a vehicle
+ *  to face the way the page reads. */
+type ArtProps = { size: number; style?: StyleProp<ImageStyle>; rtl?: boolean } & (
+  | { name: ArtName; hero?: false }
+  | { name: HeroName; hero: true }
+);
+
+export function Art({ name, size, style, rtl, hero }: ArtProps) {
+  const useHero = hero === true || (size > 52 && isHero(name));
+  const source = useHero ? heroSources[name as HeroName] : artSources[name];
+  return <Image source={source} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"
     fadeDuration={0} style={[{ width: size, height: size }, rtl && facing.has(name) && { transform: [{ scaleX: -1 }] }, style]} />;
 }

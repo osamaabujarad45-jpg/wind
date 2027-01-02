@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Wind 4 Cash Pricing Group 5 (Shop): P-CartPrice, D-ShopFee, and P-DriverLowered.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -22,7 +23,7 @@ assert.deepEqual(at8, { goods: 40, delivery: 8, serviceFee: 0, collect: 48, fee:
 const at7 = shopDeliveryBreakdown(4000, 7, 0, defaultSettings.commission);
 assert.deepEqual(at7, { goods: 40, delivery: 7, serviceFee: 0, collect: 47, fee: 1.05, earn: 5.95, pct: 15 });
 
-for (const key of ['shopCartLowerNote', 'shopFeeTitle', 'shopFeeSubtitle', 'shopFeeGoodsLabel', 'shopFeeCollectFrom',
+for (const key of ['shopFeeTitle', 'shopFeeSubtitle', 'shopFeeGoodsLabel', 'shopFeeCollectFrom',
   'shopFeeCommission', 'shopFeeGoodsWarn', 'shopFeeAcceptAt', 'shopLoweredTag', 'shopLoweredTitle', 'shopLoweredBody',
   'shopLoweredFootnote', 'shopLoweredOk']) {
   assert.ok(copy.en[key] && copy.ar[key], `both EN and AR define ${key}`);
@@ -50,9 +51,9 @@ try {
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
   const { merchant } = await call('/merchant/apply', {
     token: owner.token,
-    body: { name: 'Al-Rayhan Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599580002', licenceNo: 'TL-55', licenceExpiresAt: Date.now() + 365 * 86_400_000 },
+    body: { name: 'Al-Rayhan Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint, phone: '0599580002', licenceNo: 'TL-55', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 },
   });
-  await call(`/admin/merchants/${merchant.id}`, {
+  await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, {
     token: admin.token,
     body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 },
   });

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { createECDH } from 'node:crypto';
+import { createECDH,createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { freshPostgres,connect } from './pg-support.mjs';
 import { DurableWorker } from '../server/worker.ts';
-import { enqueuePush } from '../server/domain/events.ts';
+import { enqueuePush,expoDestination,subscriptionKey } from '../server/domain/events.ts';
 import { PUSH_KINDS } from '../server/domain/native-push.ts';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid'; // T37: the worker refuses an unconfigured VAPID subject
 
@@ -175,6 +175,66 @@ if (process.argv[2]==='child') {
       await drained(new DurableWorker(db,{transport:async subscription=>{ received.push(subscription.user_id); }}));
       assert.deepEqual(received.sort(),[customer,driver].sort());
     } finally { delete process.env.WIND_CONTROL_OWNER_ID; }
+    // A captain who also owns a shop hears about the shop's orders; a captain who owns nothing here does not.
+    {
+      const at=Date.now();
+      const shopOrder=Number((await db.atomic({id:customer},()=>db.run(booking.replace("'parcel'","'shop'"),customer,at,at))).lastInsertRowid);
+      const merchant=Number((await db.run(`INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,status,min_order_agorot,delivery_fee_agorot,service_fee_agorot,
+        commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at) VALUES(?,'Synthetic shop','grocery','tulkarm',32.3,35,'active',0,1000,200,1000,20,'QA-1',?,?,?)`,
+        driver,at+86_400_000,at,at)).lastInsertRowid);
+      await db.run(`INSERT INTO shop_orders(order_id,merchant_id,accept_deadline,goods_estimate_agorot,goods_cap_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+        VALUES(?,?,?,1500,1650,1000,200,0.1,'4821')`,shopOrder,merchant,at+600_000);
+      const stranger=Number((await db.run("INSERT INTO users(phone,name,password,role,status,vehicle,created_at) VALUES('0599800004','Synthetic','','driver','active','car',?)",at)).lastInsertRowid);
+      await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','synthetic-session-'+stranger,stranger,at,at);
+      await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',endpoint+stranger,stranger,'synthetic-key','synthetic-auth',at);
+      const outcome=async(user,kind,about,path,before=async()=>{})=>{
+        await db.atomic({id:customer},()=>enqueuePush(db,[user],kind,about,path));
+        const row=await db.one("SELECT event_id,destination FROM outbox WHERE destination LIKE ? AND status='pending'",`webpush:${user}:%`);
+        await before();await drained(worker);
+        return (await db.one('SELECT status FROM outbox WHERE event_id=?::uuid AND destination=?',row.event_id,row.destination)).status;
+      };
+      const page=`/merchant/order/${shopOrder}`;
+      for(const kind of ['merchant_order','shop_update','shop_consent','message']) assert.equal(await outcome(driver,kind,shopOrder,page),'delivered',`the owner hears ${kind}`);
+      assert.equal(await outcome(stranger,'merchant_order',shopOrder,page),'obsolete','a captain who does not own the shop is no party to it');
+      const cancel=()=>db.atomic({id:customer},()=>db.run("UPDATE orders SET status='cancelled' WHERE id=?",shopOrder));
+      assert.equal(await outcome(driver,'merchant_order',shopOrder,page,cancel),'obsolete','an alert queued before the cancellation is stale after it');
+      for(const kind of ['merchant_order','shop_consent','message']) assert.equal(await outcome(driver,kind,shopOrder,page),'obsolete',`${kind} is stale once cancelled`);
+      for(const kind of ['cancelled','shop_update']) assert.equal(await outcome(driver,kind,shopOrder,page),'delivered',`${kind} still tells the owner of the cancellation`);
+      // The same freshness rule as SQLite: a phone that reported again was not silent.
+      assert.equal(await outcome(driver,'location_silent',order),'delivered');
+      assert.equal(await outcome(driver,'location_silent',order,undefined,()=>db.run('INSERT INTO driver_locations(driver_id,lat,lng,updated_at) VALUES(?,32.3,35,?)',driver,Date.now()+1000)),'obsolete');
+    }
+    // A job alert to many captains costs the booking transaction the same few statements as one alert, and queues the same rows.
+    {
+      const at=Date.now(), captains=[], expected=[], sha=value=>createHash('sha256').update(value).digest('hex');
+      for(let i=0;i<60;i++) {
+        const id=Number((await db.run("INSERT INTO users(phone,name,password,role,status,vehicle,created_at) VALUES(?,'Synthetic','','driver','active','car',?)",`05998100${String(i).padStart(2,'0')}`,at)).lastInsertRowid);
+        captains.push(id);
+        await db.run('INSERT INTO sessions(token_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)','fan-out-'+id,id,at,at);
+        for(let n=0;n<i%3;n++) {
+          const url=`https://fcm.googleapis.com/fan-out-${id}-${n}`;
+          await db.run('INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at) VALUES(?,?,?,?,?)',url,id,'synthetic-key','synthetic-auth',at);
+          expected.push(`webpush:${id}:${subscriptionKey(url)}`);
+        }
+        if(i%2) {
+          const tokenHash=sha('fan-out-token-'+id), disabled=i%5===0;
+          await db.run(`INSERT INTO native_push_tokens(token_hash,user_id,auth_session_hash,device_hash,platform,expo_push_token,created_at,updated_at,disabled_at)
+            VALUES(?,?,?,?,'android',?,?,?,?)`,tokenHash,id,'fan-out-'+id,sha('fan-out-device-'+id),`ExpoPushToken[fan-out-${id}]`,at,at,disabled?at:null);
+          if(!disabled) expected.push(expoDestination(id,tokenHash));
+        }
+      }
+      const fanOrder=Number((await db.atomic({id:customer},()=>db.run(booking,customer,at,at))).lastInsertRowid);
+      let queries=0;
+      const counted=new Proxy(db,{get(target,key){
+        const value=Reflect.get(target,key,target);
+        return typeof value!=='function' ? value : (...args)=>{if(['one','all','run'].includes(key))queries++;return value.apply(target,args);};
+      }});
+      await db.atomic({id:customer},()=>enqueuePush(counted,[...captains,captains[1]],'job',fanOrder)); // one captain named twice
+      assert.ok(queries<=6,`60 captains took ${queries} statements`);
+      const queued=await db.all(`SELECT o.destination FROM outbox o JOIN domain_events e ON e.id=o.event_id
+        WHERE e.order_id=? AND e.type='notification.requested' AND o.destination<>'timeline'`,fanOrder);
+      assert.deepEqual(queued.map(row=>row.destination).sort(),expected.sort());
+    }
     console.log('WP04 outbox: killed mutator after commit, publish-before-ack kill, two worker processes, expiry, dedupe/reorder, poison/review, backlog/restart, stale authority, graceful drain and private-admin cutover passed');
   }finally{for(const c of children){if(c.child.exitCode===null&&c.child.signalCode===null)c.child.kill('SIGKILL');await c.exit;}await db.close();}
 }

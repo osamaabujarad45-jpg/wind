@@ -43,7 +43,7 @@ export function validFareChange(value: unknown): value is FareChange {
     && [c.before, c.after].every(a => !!a && safe(a.grossMinor) && safe(a.discountMinor) && safe(a.dueMinor)
       && a.discountMinor <= a.grossMinor && a.dueMinor === a.grossMinor - a.discountMinor);
 }
-export async function journeyOrder(db: Persistence, lifecycle: RideLifecycle, order: Order, viewer: { id: number; role: string }) {
+export async function journeyOrder(db: Persistence, lifecycle: RideLifecycle, order: Order, viewer: { id: number; role: string; accountMode?: string | null }) {
   const now = Date.now(), journey: Journey = { schemaVersion: 1, serverTime: now };
   const offer = order.dispatch?.myOffer;
   if (offer) journey.offer = { offerId: offer.offerId, issuedAt: offer.issuedAt, expiresAt: offer.expiresAt,

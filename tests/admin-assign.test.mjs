@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // WP-02: an administrator assigns a searching order to a chosen driver and moves an assigned one, through the same
 // guards as a driver accept, with an audit row and a single winner when requests race.
 import assert from 'node:assert/strict';
@@ -31,7 +32,7 @@ try {
   const truck = await driver('0599400006', 'Truck', 'truck'), pending = await driver('0599400007', 'Pending', 'car'), blocked = await driver('0599400008', 'Blocked', 'car');
   for (const d of [d1, d2, d3, truck, blocked]) await call(`/admin/users/${d.user.id}/approve`, { token: admin.token, body: {} });
   await call(`/admin/users/${blocked.user.id}`, { token: admin.token, body: { status: 'blocked' } });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
 
   const input = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'A', dropoffNote: 'B', contact: '0599400002', detail: 'Box' };
@@ -63,9 +64,9 @@ try {
   assert.equal((await assign(a, truck.user.id, {}, 409)).error, 'wrong_vehicle');
   assert.equal((await assign(a, pending.user.id, {}, 409)).error, 'pending_approval');
   assert.equal((await assign(a, blocked.user.id, {}, 409)).error, 'blocked');
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 1 });
   assert.equal((await assign(a, d2.user.id, {}, 409)).error, 'cash_cap_exceeded');
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 150 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 150 });
   assert.equal((await call(`/orders/${a.id}`, { token: customer.token })).status, 'searching', 'a refusal leaves the order searching');
   assert.equal(rows(a.id).length, 0);
 

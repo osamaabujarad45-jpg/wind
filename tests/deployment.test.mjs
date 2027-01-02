@@ -15,13 +15,16 @@ import { privateControlProxy } from './support/control-proxy.mjs';
 {
   const root = new URL('../', import.meta.url), read = rel => readFileSync(new URL(rel, root), 'utf8');
   const pkg = JSON.parse(read('package.json')), docker = read('Dockerfile');
+  const node = JSON.parse(read('eas.json')).build.production.node;
+  const stages = [...docker.matchAll(/^FROM (\S+)/gm)].map(match => match[1]);
+  assert.deepEqual(stages, Array(2).fill(`node:${node}-slim`), 'EAS and both image stages use one Node patch');
   const build = docker.split(/^FROM /m)[1];
   assert.match(build, /^ARG EXPO_PUBLIC_API_URL$/m, 'Release origin must be supplied by the deployment');
   assert.match(build, /ENV EXPO_PUBLIC_API_URL=\$\{EXPO_PUBLIC_API_URL\}/);
   assert.doesNotMatch(build, /EXPO_PUBLIC_API_URL=https?:/, 'Docker cannot silently select an old deployment');
   assert.doesNotMatch(build, /^COPY .*\bexpo-env\.d\.ts\b/m, 'Docker must build from a clean checkout without generated Expo types');
-  for (const file of [pkg.main, 'scripts/runtime-sources.mjs', 'scripts/runtime-dependencies.mjs', ...Object.values(pkg.dependencies).filter(value => value.startsWith('file:')).map(value => value.slice(5).replace(/^\.\//, ''))]) {
-    const isDirectory = !/\.(?:js|mjs)$/.test(file);
+  for (const file of [pkg.main, 'scripts/retired-api-hosts.json', 'scripts/runtime-sources.mjs', 'scripts/runtime-dependencies.mjs', ...Object.values(pkg.dependencies).filter(value => value.startsWith('file:')).map(value => value.slice(5).replace(/^\.\//, ''))]) {
+    const isDirectory = !/\.(?:js|mjs|json)$/.test(file);
     for (const ignore of ['.dockerignore', '.railwayignore']) {
       const rules = read(ignore).split(/\r?\n/);
       assert.ok(rules.lastIndexOf('**/node_modules') > rules.lastIndexOf('!vendor/**'), `${ignore} excludes generated dependencies after including vendored packages`);
@@ -124,7 +127,8 @@ try {
   assert.equal(webHome.status, 200); assert.match(webHome.headers.get('content-type'), /text\/html/);
   assert.equal(webHome.headers.get('x-frame-options'), 'DENY');
   const csp = webHome.headers.get('content-security-policy') ?? '';
-  for (const rule of ["script-src 'self'", "object-src 'none'", "frame-ancestors 'none'", 'https://tiles.openfreemap.org']) assert.ok(csp.includes(rule), `CSP has ${rule}`);
+  for (const rule of ["script-src 'self'", "object-src 'none'", "frame-ancestors 'none'"]) assert.ok(csp.includes(rule), `CSP has ${rule}`);
+  assert.equal(csp.includes('tiles.openfreemap.org'), false, 'CSP has no third-party tile host');
   // A made-up tracking token is a 404 and leaves no throttle row behind (unauthenticated storage growth).
   for (let i = 0; i < 5; i++) await call(`/track/${randomBytes(32).toString('hex')}/eta`, undefined, undefined, 404);
   inspect = new DatabaseSync(path);
@@ -150,7 +154,7 @@ try {
   let exited = once(service.child, 'exit'); service.child.kill('SIGKILL'); await exited;
   service = await start();
   await call('/auth/login', null, { phone: '0599999985', password: 'wrong' }, 429); // budget survives actual process replacement
-  await call('/auth/login', null, { phone: '0599010090', password }, 403);
+  await call('/auth/login', null, { phone: '0599010090', password }, 401);
   control = await privateControlProxy(Number(new URL(service.base).port));
   const signedIn = await call('/auth/login', null, { phone: '0599010090', password }, 200, control.origin + '/api');
   await call('/me', signedIn.token, undefined, 401);

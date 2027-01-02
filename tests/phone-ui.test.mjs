@@ -83,9 +83,11 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   for (const axis of ['width', 'height']) assert.ok(dimension(style('stepperKey'), axis) >= 48, `Stepper ${axis} reaches 48dp`);
   assert.doesNotMatch(stepper, /hitSlop/, 'Stepper targets do not overlap');
   const sheet = readFileSync(new URL('../src/map-sheet.tsx', import.meta.url), 'utf8');
-  const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\barea:\s*(\d+)/)?.[1]);
+  const gripArea = Number(readFileSync(new URL('../src/theme.ts', import.meta.url), 'utf8').match(/export const sheet = \{[^}]*grip:\s*\{[^}]*\btouch:\s*(\d+)/)?.[1]);
   assert.ok((sheet.includes('const GRIP = sheet.grip.area') ? gripArea : Number(sheet.match(/const GRIP = (\d+)/)?.[1])) >= 48, 'the grip has a real 48dp target');
-  assert.match(sheet, /gripArea: \{ height: GRIP/);
+  assert.match(sheet, /onStartShouldSetResponder=\{\(\) => expandable && !open\}/, 'and what the header covers of it opens the sheet as well');
+  assert.match(sheet, /gripArea: \{ height: GRIP, minHeight: sheet\.grip\.touch/);
+  assert.doesNotMatch(sheet, /gripArea: \{[^}]*marginBottom/);
   assert.match(sheet, /accessibilityState=\{\{ expanded: open \}\} aria-expanded=\{open\} style=\{styles\.gripArea\}/);
   const admin = readFileSync(new URL('../src/app/admin/index.tsx', import.meta.url), 'utf8');
   assert.match(admin, /\$\{c\.commissionRevenue\} \$\{money\(d\.commission\)\}, \$\{c\.subscriptionRevenue\} \$\{money\(d\.subscriptions\)\}/);
@@ -95,9 +97,12 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
   assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
   assert.match(readFileSync(new URL('../src/merchant-item-form.tsx', import.meta.url), 'utf8'), /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
-  const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
-  assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
-  assert.doesNotMatch(apply, /<Screen footer=/);
+  const apply = readFileSync(new URL('../src/merchant-application.tsx', import.meta.url), 'utf8');
+  const expiry = apply.indexOf('label={c.merchantExpiry}');
+  assert.ok(expiry >= 0 && apply.indexOf('title={admin ? c.adminShopNew : c.merchantApply}') > expiry, 'submit follows the visible licence fields for both roles');
+  const owner = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
+  assert.match(owner, /<ShopApplication /);
+  assert.doesNotMatch(owner, /<Screen[^>]*footer=/);
   // Siblings that share a key are not an error to React: it keeps a stale copy on every update (a shop approval card piled up,
   // 28 Nov). Each part of an order screen keys its reset on the order with its own name in front.
   for (const file of ['../src/app/order/[id].tsx', '../src/app/merchant/order/[id].tsx', '../src/shop-ui.tsx', '../src/app/track/[token].tsx'])
@@ -105,11 +110,13 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   assert.match(map, /document\.documentElement\.lang = config\.language === 'ar' \? 'ar' : 'en'/);
   const scene = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
-  const config = scene.slice(scene.indexOf('const config = {'), scene.indexOf('const update ='));
-  assert.match(config, /(?:\{|,)\s*language\s*,/, 'the map page receives the selected language');
+  const configBuilder = scene.slice(scene.indexOf('function buildMapConfig('), scene.indexOf('function buildRouteStops('));
+  const updateBuilder = scene.slice(scene.indexOf('function buildMapUpdate('), scene.indexOf('function renderLoadingOverlay('));
+  assert.match(configBuilder, /\blanguage:\s*meta\.language\s*,/, 'the map page receives the selected language');
+  assert.match(scene, /buildMapConfig\(props,\s*\{[^}]*\blanguage\b[^}]*\}\)/, 'SceneMapView passes the selected language into buildMapConfig');
   assert.match(scene, /const run = `\$\{language\}:\$\{attempt\}`/); // a language change or Retry boots the page again
   assert.doesNotMatch(scene.slice(scene.indexOf('const run ='), scene.indexOf('\n', scene.indexOf('const run ='))), /night/, 'a theme change restyles the running page, never reboots it');
-  assert.match(scene, /theme: night \? 'night' as const : 'day' as const/, 'the theme travels in the live update');
+  assert.match(updateBuilder, /theme:\s*meta\.night \? 'night' as const : 'day' as const/, 'the theme travels in the live update');
 }
 for (const [input, expected] of [
   ['٠١٢٣٤٥', '012345'], ['٦٧٨٩', '6789'], ['۰۱۲۳۴۵', '012345'], ['۶۷۸۹', '6789'],
@@ -161,8 +168,8 @@ for (const [input, expected] of [
       return {};
     } },
     '../model': model, '../parts': { HelpLinks: 'HelpLinks', useFormat: () => ({ date: () => '' }), useEntraReauth: () => ({}) },
-    '../install-link': { InstallLink: 'InstallLink' }, '../phone-recovery': { PhoneRecovery: 'PhoneRecovery' }, '../phone-card': { PhoneCard: 'PhoneCard' },
-    '../announcements': { announce() {} },
+    '../auth-sign': { AuthSign: 'AuthSign' }, '../install-link': { InstallLink: 'InstallLink' }, '../phone-recovery': { PhoneRecovery: 'PhoneRecovery' }, '../phone-card': { PhoneCard: 'PhoneCard' },
+    '../announcements': { announce() {} }, '../use-text-scale': { useTextScale: () => 1 },
     '../session': { useSession: () => ({ me: { user, capabilities: { emailVerification: !profileLinkMode, emailVerificationLink: profileLinkMode } },
       refresh: async () => { if (inboxConfirmed) user.emailVerifiedAt = 1; }, signIn: async () => {}, language }) },
     '../use-once': { useOnce: () => { let busy = false; return async work => { if (busy) return; busy = true; try { return await work(); } finally { busy = false; } }; } },
@@ -355,9 +362,9 @@ for (const [input, expected] of [
       '../../announcements': { useAnnouncement: announce },
       '../../api': { ApiError, useApi: path => ({ data: path === '/merchant' ? { merchant: { category: 'grocery' } } : { items: items() }, reload: async () => {} }),
         api: async (path, body) => { edits.push({ path, body: JSON.parse(JSON.stringify(body)) }); } },
-      '../../command-id': { newRequestId: newId }, '../../model': model, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
+      '../../command-id': { newRequestId: newId }, '../../model': model, '../../shop-sections': { knownShopSections: [{ ar: 'بقالة', en: 'Groceries' }], sectionLabel: (value, language) => value === 'بقالة' && language === 'en' ? 'Groceries' : value }, '../../merchant-catalogue': merchantCatalogue, '../../merchant-input': merchantInput, '../../merchant-options': { OptionGroupsEditor: 'OptionGroupsEditor' }, '../../session': modules['../session'],
       '../../use-once': { useOnce: () => makeOnce(react.useRef(false)) },
-      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
+      '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' }, '../../order-plates': { Plate: 'Plate', PlateRow: 'PlateRow' }, '../../art': { Art: 'Art' }, '../../photo-field': { PhotoField: 'PhotoField', photoName: photo => photo ?? null },
       '../../shop-art': { itemArt: () => 'basket', kindOf: () => ({ key: 'grocery', category: 'grocery' }) }, '../../shop-pictures': { ItemPicture: 'ItemPicture' },
       '../../shop-ui': { itemPrice: i => String(i.priceAgorot) }, '../../merchant-starters': { missingStarters: () => [], StarterRail: 'StarterRail', StarterShelf: 'StarterShelf' },
       '../../ui': { ...modules['../ui'], Section: 'Section', useCopy: () => ({ c, language, money: String, err: String }) },
@@ -389,7 +396,7 @@ for (const [input, expected] of [
     items = [{ ...item, nameEn: 'Refreshed name', available: false }];
     await button(renderItemForm(), c.save).onPress();
     assert.deepEqual(edits, [{ path: '/merchant/items/1', body: {
-      section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', priceAgorot: item.priceAgorot, byWeight: false, available: false,
+      section: item.section, nameAr: item.nameAr, nameEn: 'Typed name', descriptionAr: null, descriptionEn: null, priceAgorot: item.priceAgorot, byWeight: false, available: false,
     } }]);
   });
 
@@ -401,7 +408,7 @@ for (const [input, expected] of [
       let spoken, focused = true;
       const render = catalogueHarness({ items: () => items, announce: text => { spoken = text; }, focused: () => focused });
       const search = tree => find(tree, node => node.type === 'Field' && node.props.label === c.merchantSearchItems);
-      const filters = tree => find(tree, node => node.type === 'FilterChips' && node.props.label === c.merchantCatalogue);
+      const filters = tree => find(tree, node => node.type === 'LightFilter' && node.props.label === c.merchantCatalogue);
       const empty = tree => find(tree, node => node.type === 'Empty')?.props.title;
       const shelf = tree => find(tree, node => node.type === 'StarterShelf');
       search(render()).props.onChangeText('unmatched');
@@ -746,7 +753,7 @@ console.log('Phone UI rules passed');
   const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
   const map = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
   const apple = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
-  assert.match(order, /accessibilityLabel=\{aloud\(`\$\{label\} \$\{n\}\/5`\)\}.*minWidth: 48, minHeight: 48/, 'rating stars');
+  assert.match(order, /const starTarget = \{ flex: 1, minWidth: 48, height: 56/, 'rating stars');
   assert.match(order, /send: \{ width: 48, height: 48/, 'chat Send');
   assert.match(order, /quick: \{ minHeight: 48/, 'quick replies');
   assert.match(map, /#recenter \{[^}]*width: 48px; height: 48px/, 'web/Android Recenter');
@@ -761,5 +768,5 @@ console.log('Phone UI rules passed');
 }
 { // A live trip named the customer twice for the driver: sheet header and body card (A53, 8 Nov).
   const order = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
-  assert.ok(order.includes("{(isAdmin || !live) && <Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} />}"), 'body card skips the customer over the live map');
+  assert.ok(order.includes("{(isAdmin || !live) && <PlateRow pad><Person title={c.customer} name={order.customerName ?? ''} phone={order.contact} /></PlateRow>}"), 'body card skips the customer over the live map');
 }

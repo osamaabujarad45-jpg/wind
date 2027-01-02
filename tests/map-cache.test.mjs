@@ -9,7 +9,7 @@ process.env.WEB_ROOT = root;
 const page = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
 const path = join(root, 'map.html');
 writeFileSync(path, page);
-const fonts = 'vendor/readex-pro-v1';
+const fonts = 'vendor/wind-sans-v1';
 cpSync(new URL(`../public/${fonts}`, import.meta.url), join(root, fonts), { recursive: true });
 const { server, shutdown } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -32,6 +32,11 @@ try {
   assert.equal(legacy.headers.get('cache-control'), 'no-cache');
   const compressed = await get(undefined, { 'Accept-Encoding': 'br' });
   assert.equal(compressed.headers.get('content-encoding'), 'br'); assert.equal(await compressed.text(), page);
+  const refused = await get(undefined, { 'Accept-Encoding': 'br;q=0, *;q=1' });
+  assert.equal(refused.headers.get('content-encoding'), null, 'the explicit refusal wins over the wildcard');
+  assert.equal(await refused.text(), page);
+  const preferred = await get(undefined, { 'Accept-Encoding': 'gzip, BR;Q=0.9' });
+  assert.equal(preferred.headers.get('content-encoding'), 'br'); assert.equal(await preferred.text(), page);
   const hero = readFileSync(new URL('../assets/welcome-hills.jpg', import.meta.url));
   for (const extension of ['jpg', 'jpeg']) {
     const asset = `welcome-hills.${extension}`;
@@ -41,7 +46,7 @@ try {
     assert.equal(image.headers.get('content-type'), 'image/jpeg');
     assert.deepEqual(Buffer.from(await image.arrayBuffer()), hero);
   }
-  for (const file of ['ReadexPro-SemiBold.woff2']) {
+  for (const file of ['WindSans-SemiBold.woff2']) {
     const font = await get(`/${fonts}/${file}`, { 'Accept-Encoding': 'br' });
     assert.equal(font.status, 200);
     assert.equal(font.headers.get('content-type'), 'font/woff2');

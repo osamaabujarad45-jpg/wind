@@ -7,6 +7,13 @@ import type { Journey } from './journey-contracts.ts';
 /** Deadlines are server timestamps; a phone clock change must not expire a valid offer. */
 export const secondsUntil = (deadline: number, now: number, journey?: Journey) => deadlineSeconds(deadline, journey, now);
 
+/** An open-board request nobody has taken for five minutes, counted from its last search (server/domain/open-search.ts). */
+export const SEARCH_QUIET_MS = 5 * 60_000;
+export function searchUnanswered(order: Pick<Order, 'service' | 'status' | 'offers' | 'scheduledFor' | 'updatedAt'>, now: number) {
+  return order.status === 'searching' && order.service !== 'shop' && !order.offers?.length
+    && now + serverOffset() - Math.max(order.updatedAt, order.scheduledFor ?? 0) >= SEARCH_QUIET_MS;
+}
+
 /** Match the server's measured-over-declared precedence and bind the reviewed revision. */
 export function capacityCommand(order: Pick<Order, 'measuredScope' | 'declaredScope'>) {
   const revision = order.measuredScope?.requirementsRevision ?? order.declaredScope?.revision;

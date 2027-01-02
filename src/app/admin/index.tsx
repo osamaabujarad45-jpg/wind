@@ -12,17 +12,18 @@ import { NativePushRow } from '../../native-push-row';
 import { pushSupported } from '../../push';
 import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '../../model';
 import { useOnce } from '../../use-once';
-import { Badge, Button, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
+import { Badge, Button, confirm, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
 import { face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
-import { Banner, SkeletonCard, SkeletonList } from '../../wind-kit';
+import { Banner, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
 type Stats = {
   gmv: number; commission: number; subscriptions: number; discounts: number; profit: number; completed: number; activeSubscriptions: number;
   arrivals?: { onTime: number; total: number }; // the last 30 days; absent from an older server
   statuses: Partial<Record<OrderStatus, number>>; users: Record<string, number>;
-  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; openSupport?: number | null; openIncidents: number; backupStale: boolean; blockReviewsOverdue?: number;
+  pendingDrivers: number; pendingSubscriptions: number; pendingShops?: number; pendingPlaceSuggestions?: number; shopAttention?: number; openSupport?: number | null; openIncidents: number; openDisputes?: number; backupStale: boolean; alertProblem?: string | null; blockReviewsOverdue?: number;
+  captainsWithoutPapers?: number; // the papers rule would stop them, whether or not it is on
   papersEndingCount?: number; papersEnding?: { driverId: number; name: string; endsAt: number }[]; // absent from an older server
   pickupPayReviewsOpen: number;
   proofLocked?: number[]; ridesWithoutCode?: { orderId: number; at: number }[]; proofLockedCount?: number; ridesWithoutCodeCount?: number; // what an admin push would say; production sends none
@@ -54,16 +55,17 @@ type OutboxReviewItem = {
   lastError: string | null;
 };
 
-// Validated with the dataviz palette checker (CVD-safe on the paper surface);
-// both series hold ≥3:1 against the white Day card and the Night card (#121F1A), so they stay fixed in both themes.
-const SERIES = { commission: '#2F6DB5', subscriptions: '#C77420' };
+// WCAG 2.x ratios on the card and between series. Day (#FFFFFF): commission #111318 18.58:1,
+// subscriptions #C77420 3.53:1, between series 5.26:1. Night (#16191F): commission #F4F6FA 16.27:1,
+// subscriptions #C77420 4.99:1, between series 3.26:1.
+const SUBSCRIPTION_SERIES = '#C77420';
 
 export default function Dashboard() {
   const shopOn = !!useSession().me?.capabilities?.enabledServices?.includes('shop'); // the shop shortcut only with the shop service
   const columns = useAdminColumns();
-  const { c, money, err } = useCopy();
+  const { c, money, err, rtl } = useCopy();
   const { date } = useFormat();
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { data, error, reload } = useApi<Stats>('/admin/stats', 30_000);
   const intake = useApi<IntakeState>('/admin/intake', 30_000);
   const outbox = useApi<{ items: OutboxReviewItem[] }>('/admin/outbox/review', 30_000);
@@ -137,30 +139,31 @@ export default function Dashboard() {
 
   return <Screen onRefresh={reloadAll}>
     <Header title={c.dashboard} />
-    <ErrorText>{error && err(error)}</ErrorText>
+    <ErrorText>{data && error && err(error)}</ErrorText>
     {(intake.data || intakeLoadError) && <View style={{ marginBottom: space[2] }}>
       {intake.data?.paused && <Banner icon="pause-circle-outline" tone="problem" role="alert"
         text={intake.data.reason ? `${c.intakePausedBanner} · ${isolate(intake.data.reason)}` : c.intakePausedBanner} />}
-      <AdminLine>
-        {intakeLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
+      {intakeLoadError && <AdminLine>
+        <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: intake.data ? space[2] : 0 }}>
+          <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(intakeLoadError)}</ErrorText></View>
           <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadIntake(); }} />
-        </Row>}
-        {intake.data && <>
-          <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap' }}>
-            <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-              {!intake.data.paused && <Txt variant="label">{c.intakeOpenLabel}</Txt>}
-              <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
-            </View>
-            {canToggleIntake && <Button
-              title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
-              variant={intake.data.paused ? 'primary' : 'outline'}
-              size="sm"
-              disabled={intakeBusy}
-              onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
-            />}
-          </Row>
-          {intakeDraft && (intakeDraft.action === 'pause' || intake.data.canResume === true) && <View style={{ marginTop: space[3], gap: space[2] }}>
+        </Row>
+      </AdminLine>}
+      {/* The first thing an operator checks: are new orders open, and how many are moving now. */}
+      {intake.data && <SignPanel style={{ gap: space[1], marginBottom: space[2] }}>
+        {!intake.data.paused && <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.intakeOpenLabel}</Txt>}
+        <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
+          <Txt variant="h1" style={{ flexGrow: 1, flexShrink: 0, color: colors.onSign, fontVariant: ['tabular-nums'] }}>{fill(c.intakeCustodyCount, { n: intake.data.activeCustody })}</Txt>
+          {canToggleIntake && <Button
+            title={intake.data.paused ? c.intakeResumeAction : c.intakePauseAction}
+            variant="soft"
+            size="sm"
+            disabled={intakeBusy}
+            onPress={() => { setIntakeDraft(cur => cur ? null : openIntakeDraft(intake.data!.paused)); setIntakeError(''); }}
+          />}
+        </Row>
+      </SignPanel>}
+      {intake.data && intakeDraft && (intakeDraft.action === 'pause' || intake.data.canResume === true) && <AdminLine>
             <Field label={c.intakeReason} value={intakeReason} onChangeText={value => { setIntakeReason(value); setIntakeError(''); }}
               error={intakeStale ? c.err_intake_changed : intakeError} maxLength={300} disabled={intakeBusy} />
             <Row gap={space[2]} style={{ flexWrap: 'wrap' }}>
@@ -174,31 +177,30 @@ export default function Dashboard() {
               />
               <Button title={c.cancel} variant="ghost" size="sm" disabled={intakeBusy} onPress={() => { setIntakeDraft(null); setIntakeReason(''); setIntakeError(''); }} />
             </Row>
-          </View>}
-        </>}
-      </AdminLine>
+          </AdminLine>}
     </View>}
     {(!!outbox.data?.items.length || !!outboxLoadError) && <AdminLine>
       {outboxLoadError && <Row style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', marginBottom: outbox.data?.items.length ? space[2] : 0 }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}><ErrorText>{err(outboxLoadError)}</ErrorText></View>
+        <View style={{ flex: 1, minWidth: 140 }}><ErrorText>{err(outboxLoadError)}</ErrorText></View>
         <Button title={c.retry} variant="ghost" size="sm" onPress={() => { void reloadOutbox(); }} />
       </Row>}
       {!!outbox.data?.items.length && <>
         <Banner icon="notifications-off-outline" tone="attention" text={fill(c.outboxReviewCount, { n: outbox.data.items.length })} />
         <ErrorText>{outboxError}</ErrorText>
         {outbox.data.items.map(item => <Row key={item.id} style={{ justifyContent: 'space-between', alignItems: 'center', gap: space[2], flexWrap: 'wrap', paddingVertical: space[1] }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          <View style={{ flex: 1, minWidth: 140 }}>
             {item.orderId > 0
               ? <ReviewLink href={`/order/${item.orderId}`} label={`${orderCode(item.orderId)} · ${item.kind}`}>{ltr(orderCode(item.orderId))}{` · ${ltr(item.kind)}`}</ReviewLink>
               : <Txt variant="label">{ltr(item.kind)}</Txt>}
             {!!item.lastError && <Txt variant="caption">{`${ltr(item.transport)} · ${ltr(item.lastError)}`}</Txt>}
           </View>
           <Button title={c.outboxDismiss} variant="ghost" size="sm" loading={dismissingId === item.id} disabled={dismissingId !== null}
-            onPress={() => { void dismissOutbox(item.id); }} />
+            onPress={() => confirm(`${c.outboxDismiss}: ${item.orderId > 0 ? `${ltr(orderCode(item.orderId))} · ` : ''}${ltr(item.kind)}${rtl ? '\u061F' : '?'}`,
+              () => { void dismissOutbox(item.id); }, c.outboxDismiss, c.cancel)} />
         </Row>)}
       </>}
     </AdminLine>}
-    {!data ? (error ? <Loading failed onRetry={reload} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
+    {!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>) : <>
       {data.backupStale && <View accessibilityLiveRegion="polite" style={{ marginBottom: space[2] }}>
         <Banner icon="cloud-offline-outline" tone="problem" text={`${c.backupStaleTitle} · ${c.backupStaleBody}`} />
       </View>}
@@ -235,9 +237,16 @@ export default function Dashboard() {
           </ReviewLink>;
         })}
       </AdminLine></View>}
-      {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
+      {!!data.alertProblem && <View style={{ marginBottom: space[2] }}>
+        <Banner icon="notifications-off-outline" tone="attention" text={c.alertPhoneMissing} action={c.alertPhoneSet} onAction={() => router.navigate('/admin/settings')} />
+      </View>}
+      {data.openIncidents > 0 && <Shortcut tone="attention" label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}
+      {/* A failed delivery waits for a decision, and so does a report: production sends no admin push about either. */}
+      {!!data.statuses.on_hold && <Shortcut tone="attention" label={c.on_hold} count={data.statuses.on_hold} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'on_hold' } })} />}
+      {!!data.openDisputes && <Shortcut tone="attention" label={c.disputes} count={data.openDisputes} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'disputes' } })} />}
+      {!!data.shopAttention && shopOn && <Shortcut tone="attention" label={c.adminShopAttention} count={data.shopAttention} onPress={() => router.navigate('/admin/merchants')} />}
       {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.pendingPlaceSuggestions || !!data.openSupport) && <>
         {!!data.openSupport && <Shortcut label={c.supportOpenCount} count={data.openSupport} onPress={() => router.navigate('/admin/support')} />}
         {/* every approval opens the one Approvals queue */}
@@ -246,9 +255,10 @@ export default function Dashboard() {
         {!!data.pendingShops && shopOn && <Shortcut label={c.approvalsShops} count={data.pendingShops} onPress={() => router.navigate('/admin/approvals')} />}
         {!!data.pendingPlaceSuggestions && <Shortcut label={c.pendingPlaces} count={data.pendingPlaceSuggestions} onPress={() => router.navigate('/admin/places')} />}
       </>}
+      {!!data.captainsWithoutPapers && <Shortcut label={c.captainsNoPapersCount} count={data.captainsWithoutPapers} onPress={() => router.navigate({ pathname: '/admin/users', params: { papers: 'missing' } })} />}
       <OfficeShelf />
 
-      <View style={{ marginTop: space[6], gap: space[2] }}>
+      <AdminLine style={{ marginTop: space[5] }}>
         <Txt variant="label">{c.profit}</Txt>
         <Txt variant="display">{money(data.profit)}</Txt>
         <Row gap={space[4]} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -265,7 +275,7 @@ export default function Dashboard() {
             {!!detail && <Txt variant="caption">{detail}</Txt>}
           </View>)}
         </Row>
-      </View>
+      </AdminLine>
 
       <ProfitChart daily={data.daily} />
 
@@ -311,15 +321,19 @@ function ReviewLink({ href, label, children }: { href: Href; label: string; chil
   </Press>;
 }
 
-function Shortcut({ label, count, onPress }: { label: string; count: number; onPress: () => void }) {
+function Shortcut({ label, count, onPress, tone = 'neutral' }: { label: string; count: number; onPress: () => void; tone?: 'attention' | 'neutral' }) {
   const { palette } = useTheme();
   const { rtl } = useCopy();
+  const fillTone = tone === 'attention' ? { backgroundColor: palette.warnPale } : { backgroundColor: palette.muted };
+  const ink = tone === 'attention' ? palette.warn : palette.ink;
   return <Press accessibilityLabel={`${label}: ${count}`} onPress={onPress}>
     <AdminLine style={{ paddingVertical: 0 }}>
       <Row style={{ minHeight: sizes.control }}>
-        <Txt variant="title" style={{ color: palette.warn, minWidth: space[6], fontVariant: ['tabular-nums'] }}>{count}</Txt>
+        <View style={{ minWidth: 32, minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', ...fillTone }}>
+          <Txt variant="title" style={{ color: ink, fontVariant: ['tabular-nums'] }}>{count}</Txt>
+        </View>
         <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
-        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.warn} />
+        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.secondary} />
       </Row>
     </AdminLine>
   </Press>;
@@ -352,15 +366,16 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
   if (!daily.length) return <AdminLine><Txt variant="title">{c.last14}</Txt><Empty icon="stats-chart-outline" title={c.noOrders} /></AdminLine>;
   const stepDay = (delta: -1 | 1) => setSelected(cur => Math.min(Math.max((cur ?? daily.length - 1) + delta, 0), daily.length - 1));
   const max = Math.max(1, ...daily.map(d => d.commission + d.subscriptions));
+  const series = { commission: palette.ink, subscriptions: SUBSCRIPTION_SERIES };
   const day = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(language === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'short' });
   const pick = daily[safeSelected];
 
-  return <AdminLine style={{ marginTop: space[4] }}>
+  return <AdminLine>
     <Txt variant="title" header>{c.last14}</Txt>
     <Row gap={space[3]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
       <Row gap={space[3]} style={{ flexWrap: 'wrap' }}>
         {([['commission', c.commissionRevenue], ['subscriptions', c.subscriptionRevenue]] as const).map(([key, label]) =>
-          <Row key={key} gap={space[1]}><View style={[styles.swatch, { backgroundColor: SERIES[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
+          <Row key={key} gap={space[1]}><View style={[styles.swatch, { backgroundColor: series[key] }]} /><Txt variant="caption">{label}</Txt></Row>)}
       </Row>
       <Txt variant="caption">{money(Math.round(max))} ↑</Txt>
     </Row>
@@ -387,9 +402,9 @@ function ProfitChart({ daily }: { daily: Stats['daily'] }) {
             return <Pressable key={d.date} style={[styles.hit, i === safeSelected && styles.hitSelected]} onPress={() => setSelected(i)}
               onLayout={e => { barRects.current[i] = { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width }; if (i === safeSelected) reveal(i, false); }}
               accessibilityRole="button" accessibilityLabel={aloud(`${day(d.date)}: ${c.commissionRevenue} ${money(d.commission)}, ${c.subscriptionRevenue} ${money(d.subscriptions)}`)} accessibilityState={{ selected: i === safeSelected }}>
-              <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%`, opacity: i === safeSelected ? 1 : 0.75 }]}>
-                {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: SERIES.subscriptions }]} />}
-                {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: SERIES.commission }]} />}
+              <View style={[styles.column, { height: `${Math.max(total / max * 100, total ? 3 : 0)}%` }]}>
+                {d.subscriptions > 0 && <View style={[styles.segment, styles.top, { flex: d.subscriptions, backgroundColor: series.subscriptions }]} />}
+                {d.commission > 0 && <View style={[styles.segment, !d.subscriptions && styles.top, { flex: d.commission, backgroundColor: series.commission }]} />}
               </View>
             </Pressable>;
           })}

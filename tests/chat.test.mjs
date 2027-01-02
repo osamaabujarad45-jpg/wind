@@ -40,7 +40,13 @@ try {
   await say(admin.token, 'hi', 403);
   for (const body of ['', '   ', 'x'.repeat(501)]) await say(customer.token, body, 400);
 
-  await say(customer.token, ' I am at the blue gate ');
+  const assignment = `${order.driverId}:${order.assignedAt}`;
+  for (const previous of [`${driver2.user.id}:${order.assignedAt}`, `${order.driverId}:${order.assignedAt - 1}`]) {
+    const rejected = await call(`/orders/${order.id}/messages`, { token: customer.token, body: { body: 'Old directions', expectedAssignment: previous }, expect: 409 });
+    assert.equal(rejected.error, 'chat_closed');
+  }
+  assert.deepEqual(await call(`/orders/${order.id}/messages`, { token: driver.token }), []);
+  await call(`/orders/${order.id}/messages`, { token: customer.token, body: { body: ' I am at the blue gate ', expectedAssignment: assignment } });
   let thread = await say(driver.token, 'On my way, 5 minutes');
   assert.deepEqual(thread.map(m => [m.role, m.body, m.mine]), [['customer', 'I am at the blue gate', false], ['driver', 'On my way, 5 minutes', true]]);
   assert.deepEqual((await call(`/orders/${order.id}/messages`, { token: customer.token })).map(m => m.mine), [true, false]);
@@ -65,8 +71,84 @@ try {
   await call(`/orders/${other.id}/messages`, { token: driver2.token, expect: 404 });
   assert.deepEqual(await call(`/orders/${other.id}/messages`, { token: customer.token }), []); // unassigned: nothing shown
   assert.equal((await call(`/orders/${other.id}/messages`, { token: admin.token })).length, 1); // support still sees it
-  void second;
+  const third = await call('/auth/register', { body: { phone: '0599110006', name: 'Third', password: 'secret1', role: 'driver', vehicle: 'car' } });
+  await call(`/admin/users/${third.user.id}/approve`, { token: admin.token, body: {} });
+  const replacement = await call(`/jobs/${other.id}/accept`, { token: third.token, body: {} });
+  const stale = { body: 'Old directions', requestId: randomUUID() };
+  const messages = `/orders/${other.id}/messages`;
+  for (const body of [stale, { ...stale, expectedAssignment: `${second.driverId}:${second.assignedAt}` }]) {
+    const refused = await call(messages, { token: customer.token, body, expect: 409 });
+    assert.equal(refused.error, 'chat_closed');
+  }
+  assert.deepEqual(await call(messages, { token: third.token }), []);
+  await call(messages, { token: customer.token, body: { body: 'New directions', expectedAssignment: `${replacement.driverId}:${replacement.assignedAt}` } });
+  assert.deepEqual((await call(messages, { token: third.token })).map(m => m.body), ['New directions']);
+  await call(`/orders/${other.id}/release`, { token: third.token, body: {} });
   await call(`/orders/${other.id}/cancel`, { token: customer.token, body: {} });
+
+  // Admin reassign A -> B -> A isolates each assignment epoch's thread even when the same captain returns.
+  let roundTrip = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+  roundTrip = await call(`/jobs/${roundTrip.id}/accept`, { token: driver.token, body: {} });
+  const rtMessages = `/orders/${roundTrip.id}/messages`;
+  const rtEpoch1Req = { body: 'Epoch 1 customer note', requestId: randomUUID(), expectedAssignment: `${roundTrip.driverId}:${roundTrip.assignedAt}` };
+  await call(rtMessages, { token: customer.token, body: rtEpoch1Req });
+  await call(rtMessages, { token: driver.token, body: { body: 'Epoch 1 note', expectedAssignment: `${roundTrip.driverId}:${roundTrip.assignedAt}` } });
+  roundTrip = await call(`/admin/orders/${roundTrip.id}/assign`, { token: admin.token, body: {
+    driverId: driver2.user.id, expectedStatus: roundTrip.status, expectedDriverId: driver.user.id, reason: 'Hand over to B', requestId: randomUUID(),
+  } });
+  assert.deepEqual(await call(rtMessages, { token: driver2.token }), []);
+  await call(rtMessages, { token: driver2.token, body: { body: 'Epoch 2 note', expectedAssignment: `${roundTrip.driverId}:${roundTrip.assignedAt}` } });
+  roundTrip = await call(`/admin/orders/${roundTrip.id}/assign`, { token: admin.token, body: {
+    driverId: driver.user.id, expectedStatus: roundTrip.status, expectedDriverId: driver2.user.id, reason: 'Return to A', requestId: randomUUID(),
+  } });
+  assert.deepEqual(await call(rtMessages, { token: driver.token }), [], 'returning captain starts a fresh thread');
+  assert.deepEqual(await call(rtMessages, { token: customer.token }), [], 'customer sees only the new assignment epoch');
+  // Replaying epoch 1's requestId during epoch 3 never duplicates or leaks epoch 1's message.
+  assert.deepEqual(await call(rtMessages, { token: customer.token, body: rtEpoch1Req }), []);
+  await call(rtMessages, { token: driver.token, body: { body: 'Epoch 3 note', expectedAssignment: `${roundTrip.driverId}:${roundTrip.assignedAt}` } });
+  assert.deepEqual((await call(rtMessages, { token: customer.token })).map(m => m.body), ['Epoch 3 note']);
+  assert.deepEqual((await call(rtMessages, { token: admin.token })).map(m => m.body), ['Epoch 1 customer note', 'Epoch 1 note', 'Epoch 2 note', 'Epoch 3 note']);
+  await call(`/orders/${roundTrip.id}/cancel`, { token: admin.token, body: {} });
+
+  // Clock rollback (1500 -> 1100 -> 1200) must never leak an epoch-1 message with a future timestamp into epoch 3.
+  const realDateNow = Date.now;
+  try {
+    let clock = 1000;
+    Date.now = () => clock;
+    let skewed = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+    skewed = await call(`/jobs/${skewed.id}/accept`, { token: driver.token, body: {} });
+    const skMessages = `/orders/${skewed.id}/messages`;
+    clock = 1500;
+    await call(skMessages, { token: driver.token, body: { body: 'Future-stamped epoch 1', expectedAssignment: `${skewed.driverId}:${skewed.assignedAt}` } });
+    clock = 1100;
+    skewed = await call(`/admin/orders/${skewed.id}/assign`, { token: admin.token, body: {
+      driverId: driver2.user.id, expectedStatus: skewed.status, expectedDriverId: driver.user.id, reason: 'Hand over during rollback', requestId: randomUUID(),
+    } });
+    assert.ok(skewed.assignedAt > 1500, 'reassignment advances assigned_at past every prior message timestamp');
+    assert.deepEqual(await call(skMessages, { token: driver2.token }), []);
+    clock = 1200;
+    skewed = await call(`/admin/orders/${skewed.id}/assign`, { token: admin.token, body: {
+      driverId: driver.user.id, expectedStatus: skewed.status, expectedDriverId: driver2.user.id, reason: 'Return during rollback', requestId: randomUUID(),
+    } });
+    assert.ok(skewed.assignedAt > 1501, 'returning assignment remains strictly monotonic');
+    assert.deepEqual(await call(skMessages, { token: driver.token }), [], 'epoch 1 future-stamped message stays hidden');
+    assert.deepEqual(await call(skMessages, { token: customer.token }), [], 'customer sees empty epoch 3 thread');
+    await call(skMessages, { token: driver.token, body: { body: 'Epoch 3 after rollback', expectedAssignment: `${skewed.driverId}:${skewed.assignedAt}` } });
+    assert.deepEqual((await call(skMessages, { token: customer.token })).map(m => m.body), ['Epoch 3 after rollback']);
+    assert.deepEqual((await call(skMessages, { token: admin.token })).map(m => m.body), ['Future-stamped epoch 1', 'Epoch 3 after rollback']);
+    await call(`/orders/${skewed.id}/cancel`, { token: admin.token, body: {} });
+  } finally {
+    Date.now = realDateNow;
+  }
+
+  // Admin acting as customer sees only the active assignment's thread, not a previous captain's thread.
+  let adminOrder = await call('/orders', { token: admin.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+  adminOrder = await call(`/jobs/${adminOrder.id}/accept`, { token: driver.token, body: {} });
+  await call(`/orders/${adminOrder.id}/messages`, { token: driver.token, body: { body: 'First driver msg' } });
+  await call(`/orders/${adminOrder.id}/release`, { token: driver.token, body: {} });
+  await call(`/jobs/${adminOrder.id}/accept`, { token: driver2.token, body: {} });
+  assert.deepEqual(await call(`/orders/${adminOrder.id}/messages`, { token: admin.token }), [], 'admin-as-customer sees no prior driver thread');
+  await call(`/orders/${adminOrder.id}/cancel`, { token: admin.token, body: {} });
 
   // Not on the public tracking view.
   const share = await call(`/orders/${order.id}/share`, { token: customer.token, body: {} });

@@ -3,17 +3,22 @@ import { useOnce } from '../../use-once';
 import { FlatList, Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
+import { IncidentResponsibilityMeta, IncidentTakeoverPanel, sortIncidents, type IncidentRow } from '../../admin-incident-meta';
+import { useSession } from '../../session';
 import { api, useApi } from '../../api';
 import { fill, statusText } from '../../copy';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../theme-context';
-import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
-import { MoreOrders, ServiceIcon, tripTitle, useFormat, useOrders } from '../../parts';
-import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh } from '../../ui';
+import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus } from '../../model';
+import { MoreOrders, serviceMeta, tripTitle, useFormat, useOrders } from '../../parts';
+import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh, iconSize } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
+import { PendingShopRefunds } from '../../shop-money-recovery';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
 const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 'assigned', 'at_pickup', 'in_transit', 'returning', 'completed', 'returned', 'cancelled'];
-type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' | 'resolved'; resolution: string | null; customerName: string };
+type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' | 'resolved'; resolution: string | null;
+  resolvedBy?: number | null; resolvedByName?: string | null; resolvedAt?: number | null; customerName: string };
 
 export default function AdminOrders() {
   const { c, err, language } = useCopy();
@@ -24,7 +29,7 @@ export default function AdminOrders() {
   const { data, error, reload, more } = useOrders(status === 'disputes' || status === 'safety' ? null : status === 'all' ? '/orders' : `/orders?status=${status}`, 15_000);
   const [query, setQuery] = useState('');
   const trimmedQuery = latinDigits(query).trim();
-  const directOrderMatch = /^(?:wnd[- ]?|#)?0*([1-9]\d{0,8})$/i.exec(trimmedQuery);
+  const directOrderMatch = /^(?:w(?:nd)?[- ]?|#)?0*([1-9]\d{0,8})$/i.exec(trimmedQuery);
   const directOrderId = directOrderMatch ? Number(directOrderMatch[1]) : null;
   const filtered = trimmedQuery && data ? data.filter(order => {
     const q = trimmedQuery.toLowerCase();
@@ -41,6 +46,7 @@ export default function AdminOrders() {
   const refreshControl = usePullRefresh(reload);
   const header = <View>
     <Header title={c.allOrders} />
+    <PendingShopRefunds />
     <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
     {status !== 'safety' && status !== 'disputes' && <Row gap={8} style={{ marginTop: 8, alignItems: 'flex-end' }}>
       <View style={{ flex: 1 }}>
@@ -56,8 +62,8 @@ export default function AdminOrders() {
       extraData={{ columns, language }}
       keyExtractor={order => String(order.id)}
       renderItem={({ item: order }) => <DispatchRow order={order} columns={columns} />}
-      ListHeaderComponent={<View>{header}<ErrorText>{error && err(error)}</ErrorText></View>}
-      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="receipt-outline" title={c.noOrdersFilter} />}
+      ListHeaderComponent={<View>{header}<ErrorText>{data && error && err(error)}</ErrorText></View>}
+      ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="receipt-outline" title={c.noOrdersFilter} />}
       ListFooterComponent={data?.length ? <MoreOrders more={more} /> : null}
       refreshControl={refreshControl}
       style={screenScrollStyle}
@@ -87,35 +93,31 @@ function DispatchRow({ order, columns }: { order: Order; columns: boolean }) {
       style={{ paddingVertical: 10, minHeight: 48 }}>
       <Row gap={12} style={{ flexWrap: 'wrap', alignItems: columns ? 'center' : 'flex-start' }}>
         <Row gap={8} style={{ flex: columns ? 2.4 : 1, minWidth: 140, alignItems: 'flex-start' }}>
-          <ServiceIcon service={order.service} size={28} />
+          <View style={{ height: 26, justifyContent: 'center' }}><Ionicons name={serviceMeta[order.service].icon} size={iconSize.md} color={palette.secondary} /></View>
           <View style={{ flex: 1 }}>
             <Txt variant="label" numberOfLines={2}>{route}</Txt>
             <Txt variant="caption">{service}</Txt>
           </View>
         </Row>
         {!columns && <Txt variant="label" style={order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }}>{total}</Txt>}
-        <Row gap={12} style={{ ...(columns ? { flex: 3 } : { width: '100%', paddingLeft: rtl ? 0 : 36, paddingRight: rtl ? 36 : 0 }), flexWrap: 'wrap' }}>
-          <View style={columns ? { flex: 1.35, minWidth: 120 } : { maxWidth: '100%' }}>
+        <Row gap={12} style={{ ...(columns ? { flex: 3 } : { width: '100%', paddingLeft: rtl ? 0 : 28, paddingRight: rtl ? 28 : 0 }), flexWrap: 'wrap' }}>
+          <View style={columns ? { flex: 1.35, minWidth: 120 } : { flexGrow: 1, maxWidth: '100%', alignItems: rtl ? 'flex-end' : 'flex-start' }}>
             <Badge label={state} status={order.status} {...order.shop?.state === 'awaiting_approval' && { tone: statusTone.on_hold, icon: 'alert-circle-outline' as const }} />
           </View>
           <View style={columns ? { flex: 1, minWidth: 92 } : undefined}>
             <Txt variant="micro">{ltr(code)}</Txt>
             <Txt variant="caption">{stamp}</Txt>
           </View>
-          {columns && <Txt variant="label" style={[{ flex: 0.65, fontVariant: ['tabular-nums'] }, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{total}</Txt>}
+          {columns && <Txt variant="label" style={[{ flex: 0.8, minWidth: 72, fontVariant: ['tabular-nums'] }, order.status === 'cancelled' && { color: palette.secondary, textDecorationLine: 'line-through' }]}>{total}</Txt>}
         </Row>
       </Row>
     </Press>
   </AdminLine>;
 }
 
-type IncidentRow = { id: number; orderId: number; kind: SafetyKind; note: string; status: 'open' | 'resolved'; resolution: string | null;
-  reporterRole: 'customer' | 'driver';
-  reporterName: string; reporterPhone: string; customerName: string; customerPhone: string; orderContact: string; driverName: string | null; driverPhone: string | null;
-  latitude: number | null; longitude: number | null; createdAt: number };
-
 function Incidents({ header }: { header: ReactElement }) {
   const { c, err, language, rtl } = useCopy();
+  const { me } = useSession();
   const { time } = useFormat();
   const { data, error, reload } = useApi<IncidentRow[]>('/admin/incidents', 10_000);
   const refreshControl = usePullRefresh(reload);
@@ -126,7 +128,7 @@ function Incidents({ header }: { header: ReactElement }) {
   const [failure, setFailure] = useState('');
   const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   // Open first, then what was already closed: a resolved report stays readable, it does not vanish.
-  const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
+  const rows = sortIncidents(data);
   const once = useOnce();
   const resolve = (id: number) => once(async () => {
     setBusy(id); setFailure('');
@@ -146,6 +148,7 @@ function Incidents({ header }: { header: ReactElement }) {
       </Row>
       {(d.status === 'open' || historyId === d.id) && <>
         <Txt variant="caption">{`${c.reporter}: ${c[d.reporterRole]} · ${isolate(d.reporterName)}`}</Txt>
+        <IncidentResponsibilityMeta incident={d} time={time} />
         {!!d.note && <Txt variant="body">{isolate(d.note)}</Txt>}
       </>}
       {d.status === 'resolved'
@@ -165,13 +168,14 @@ function Incidents({ header }: { header: ReactElement }) {
           </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
+          <IncidentTakeoverPanel incident={d} currentUserId={me?.user.id} busyId={busy} run={once} onBusy={setBusy} onDone={reload} onError={fail} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
         </>}
     </AdminLine>}
-    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
-    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="shield-checkmark-outline" title={c.noIncidents} />}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (data && error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="shield-checkmark-outline" title={c.noIncidents} />}
     refreshControl={refreshControl}
     style={screenScrollStyle}
     contentContainerStyle={screenContentStyle}
@@ -193,6 +197,7 @@ function creditOf(text = '') {
 
 function Disputes({ header }: { header: ReactElement }) {
   const { c, err, language, money, rtl } = useCopy();
+  const { time } = useFormat();
   const { data, error, reload } = useApi<DisputeRow[]>('/admin/disputes', 15_000);
   const refreshControl = usePullRefresh(reload);
   const list = useRef<FlatList<DisputeRow>>(null);
@@ -228,7 +233,7 @@ function Disputes({ header }: { header: ReactElement }) {
         ? <>
           <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${orderCode(d.orderId)}`} open={historyId === d.id}
             onPress={() => setHistoryId(historyId === d.id ? null : d.id)} />
-          {historyId === d.id && <><Txt>{isolate(d.reason)}</Txt><Txt>{d.resolution && isolate(d.resolution)}</Txt></>}
+          {historyId === d.id && <DisputeResolvedMeta dispute={d} time={time} />}
         </>
         : <>
           <Txt variant="body">{isolate(d.reason)}</Txt>
@@ -244,8 +249,8 @@ function Disputes({ header }: { header: ReactElement }) {
           </View>
         </>}
     </AdminLine>}
-    ListHeaderComponent={<View>{header}<ErrorText>{failure || (error && err(error))}</ErrorText></View>}
-    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="flag-outline" title={c.noDisputes} />}
+    ListHeaderComponent={<View>{header}<ErrorText>{failure || (data && error && err(error))}</ErrorText></View>}
+    ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />) : <Empty icon="flag-outline" title={c.noDisputes} />}
     refreshControl={refreshControl}
     style={screenScrollStyle}
     contentContainerStyle={screenContentStyle}
@@ -255,4 +260,13 @@ function Disputes({ header }: { header: ReactElement }) {
     keyboardShouldPersistTaps="handled"
     showsVerticalScrollIndicator={false}
   />;
+}
+
+function DisputeResolvedMeta({ dispute: d, time }: { dispute: DisputeRow; time: (at: number) => string }) {
+  const actorLine = [d.resolvedByName && isolate(d.resolvedByName), d.resolvedAt != null && time(d.resolvedAt)].filter(Boolean).join(' · ');
+  return <>
+    <Txt>{isolate(d.reason)}</Txt>
+    <Txt>{d.resolution && isolate(d.resolution)}</Txt>
+    {!!actorLine && <Txt variant="caption">{actorLine}</Txt>}
+  </>;
 }

@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Goodwill credit on a resolved dispute (SPEC-dispute-credit.md).
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +26,7 @@ try {
   const admin = await register('0599140001', 'Admin');
   await promote('0599140001');
   admin.token = (await call('/auth/login', { body: { phone: '0599140001', password: 'secret1' } })).token;
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
   const customer = await register('0599140002', 'Rana');
   const other = await register('0599140005', 'Huda');
   const driver = await register('0599140004', 'Driver', { role: 'driver', vehicle: 'car' });
@@ -95,9 +96,15 @@ try {
   assert.equal((await call('/admin/disputes', { token: admin.token })).filter(d => d.orderId === tapped.id).length, 1);
 
   // Release review, 18 Nov: deleting the account blanks the customer's dispute words and safety reports (note and position).
+  // Ticket #46: open disputes and safety incidents block deletion with review_pending until resolved.
   db.prepare("INSERT INTO safety_incidents (order_id, reporter_id, reporter_role, kind, note, lat, lng, created_at) VALUES (?, ?, 'customer', 'other', 'Near my home gate', 31.9, 35.2, ?)")
     .run(tapped.id, customer.user.id, Date.now());
   await call(`/orders/${booked.id}/cancel`, { token: customer.token, body: {} }); // open orders block deletion
+  assert.equal((await call('/me/delete', { token: customer.token, body: { password: 'secret1' }, expect: 409 })).error, 'review_pending');
+  const openDispute = (await call('/admin/disputes', { token: admin.token })).find(d => d.orderId === tapped.id && d.status === 'open');
+  await call(`/admin/disputes/${openDispute.id}/resolve`, { token: admin.token, body: { resolution: 'Checked' } });
+  assert.equal((await call('/me/delete', { token: customer.token, body: { password: 'secret1' }, expect: 409 })).error, 'review_pending');
+  db.prepare("UPDATE safety_incidents SET status = 'resolved', resolved_at = ? WHERE order_id = ?").run(Date.now(), tapped.id);
   await call('/me/delete', { token: customer.token, body: { password: 'secret1' } });
   assert.deepEqual(db.prepare('SELECT DISTINCT reason FROM order_disputes WHERE customer_id = ?').all(customer.user.id).map(r => r.reason), ['—']);
   assert.deepEqual({ ...db.prepare('SELECT note, lat, lng FROM safety_incidents WHERE reporter_id = ?').get(customer.user.id) }, { note: '', lat: null, lng: null });

@@ -14,7 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), 'wind-phone-server-'));
 async function start(root, switching) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(WIND_|DATABASE_URL|DB_PATH|WEB_ROOT|PORT|HOST)/.test(key))); // a developer's settings must not decide this test
   const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', 'scripts/phone-test-server.mjs'], {
-    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, NODE_ENV: 'test', OSRM_URL: 'http://127.0.0.1:1', WIND_PROFILE_SWITCHING: switching ? '1' : '0' },
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, NODE_ENV: 'test', OSRM_URL: 'http://127.0.0.1:1', WIND_PHONE_SERVER_PORT: '0', WIND_PROFILE_SWITCHING: switching ? '1' : '0' },
   });
   let out = '';
   const exited = new Promise(resolve => child.once('exit', resolve));
@@ -22,13 +22,17 @@ async function start(root, switching) {
   const timer = setTimeout(() => child.kill('SIGKILL'), 40_000);
   try {
     assert.ok(await Promise.race([ready, exited.then(() => false)]), `the server did not start: ${out.slice(-1500)}`);
-    const { roles } = JSON.parse(readFileSync(join(root, '.expo', 'phone-qa', 'provision.json'), 'utf8'));
+    const { roles, apiUrl } = JSON.parse(readFileSync(join(root, '.expo', 'phone-qa', 'provision.json'), 'utf8'));
+    assert.match(apiUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const port = Number(new URL(apiUrl).port);
+    assert.ok(port > 0 && port !== 4191, 'The restart test must bind an ephemeral port');
     const get = async (path, role) => {
-      const response = await fetch(`http://127.0.0.1:4191/api${path}`, { headers: { Authorization: `Bearer ${roles[role].token}` } });
+      const response = await fetch(`${apiUrl}/api${path}`, { headers: { Authorization: `Bearer ${roles[role].token}` } });
       assert.equal(response.status, 200, path);
       return response.json();
     };
     const signedIn = {};
+    assert.deepEqual((await get('/me', 'customer')).capabilities.enabledServices.sort(), ['parcel', 'ride', 'shop']);
     for (const role of Object.keys(roles)) signedIn[role] = (await get('/me', role)).user;
     return { ids: Object.values(signedIn).map(user => user.id), roles: Object.entries(signedIn).map(([role, user]) => [role, user.role]),
       mode: (await get('/me', 'driver')).accountProfile?.mode ?? null, orders: (await get('/orders', 'customer')).map(order => order.id).sort() };

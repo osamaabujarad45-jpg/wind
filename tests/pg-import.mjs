@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { initializeSqlite } from '../server/db/sqlite-schema.ts';
+import { initializeSqliteModeSwitching } from '../server/db/account-profiles.ts';
 import { snapshotSqlite, importSnapshot, reconcile, NON_LEGACY_TABLES } from '../server/migrate.ts';
 import { Persistence } from '../server/db/persistence.ts';
 import { Ledger } from '../server/domain/ledger.ts';
@@ -64,6 +65,8 @@ sqlite.prepare("INSERT INTO driver_locations(driver_id,lat,lng,updated_at) VALUE
 sqlite.prepare("INSERT INTO checkpoints(name,cities,created_by,created_at,lat,lng) VALUES('حاجز تجريبي','[\"ramallah\"]',?,?,31.9,35.2)").run(admin,now);
 const checkpoint=sqlite.prepare('SELECT max(id) id FROM checkpoints').get().id;
 sqlite.prepare("INSERT INTO checkpoint_reports(checkpoint_id,reporter_id,status,note,created_at) VALUES(?,?,'slow','تجربة',?)").run(checkpoint,driver,now);
+const checkpointReport = sqlite.prepare('SELECT max(id) id FROM checkpoint_reports').get().id;
+sqlite.prepare('INSERT INTO checkpoint_confirmations(report_id,user_id,still,created_at) VALUES(?,?,1,?)').run(checkpointReport, user, now);
 sqlite.prepare("INSERT INTO saved_places(user_id,label,city,note,lat,lng,created_at) VALUES(?,'other','ramallah','العنوان التجريبي',31.9,35.2,?)").run(user,now);
 sqlite.prepare('INSERT INTO hidden_recipients(user_id,phone,hidden_at) VALUES(?,?,?)').run(user,'0599720101',now);
 sqlite.prepare("INSERT INTO promo_codes(code,amount,max_uses,expires_at,created_by,created_at) VALUES('WP03X',1,10,?,?,?)").run(now+86400000,admin,now);
@@ -92,25 +95,31 @@ sqlite.prepare("INSERT INTO place_withdrawal_audit(withdrawal_id,actor_id,action
 // Shop delivery (migration 33): one row in every shop table, so a cutover is shown to carry shops, baskets and their money.
 sqlite.prepare("INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at) VALUES(?,'مخبز تجريبي','bakery','tulkarm',32.312,35.029,'0599000003','active',0,2000,1000,200,1000,20,'TK-1',?,?,?)").run(user,now+86400000,now,now);
 const merchant=sqlite.prepare('SELECT max(id) id FROM merchants').get().id;
+// W1B-1 additive state must survive a cutover, including a soft-deleted item
+// and a shop that was explicitly paused before the migration.
+sqlite.prepare("UPDATE merchants SET rejected_at=?, reject_reason='legacy review', auto_publish=0 WHERE id=?").run(now, merchant);
+sqlite.prepare("INSERT INTO shop_towns(city,enabled,updated_by,updated_at) VALUES('tulkarm',1,?,?)").run(admin, now);
 sqlite.prepare('INSERT INTO merchant_hours(merchant_id,weekday,open_min,close_min) VALUES(?,1,420,1320)').run(merchant);
 const sampleVariantsJson = JSON.stringify([{ id: 'size', nameAr: 'الحجم', nameEn: 'Size', required: true, minSelect: 1, maxSelect: 1, options: [{ id: 'regular', nameAr: 'عادي', nameEn: 'Regular', deltaAgorot: 0, available: true }] }]);
 sqlite.prepare("INSERT INTO merchant_items(merchant_id,section,name_ar,name_en,price_agorot,by_weight,available,sort,updated_at,variant_groups) VALUES(?,'مخبوزات','خبز','Bread',500,0,1,0,?,?)").run(merchant,now,sampleVariantsJson);
 const item=sqlite.prepare('SELECT max(id) id FROM merchant_items').get().id;
+sqlite.prepare('UPDATE merchant_items SET deleted_at=?, unavailable_until=? WHERE id=?').run(now - 1000, now + 3600000, item);
 const photoHash = 'a'.repeat(64), photo = photoHash + '.jpg';
 sqlite.prepare("UPDATE merchants SET kind='bakery',cover=? WHERE id=?").run(photo, merchant);
-sqlite.prepare('UPDATE merchant_items SET photo=? WHERE id=?').run(photo, item);
+sqlite.prepare("UPDATE merchant_items SET photo=?, description_ar='خبز طازج يومياً', description_en='Fresh daily bread' WHERE id=?").run(photo, item);
 sqlite.prepare("INSERT INTO merchant_media VALUES(?,?,'jpg',1234,?)").run(merchant, photoHash, now);
 const batchReply = JSON.stringify({ digest: 'synthetic', response: { items: [{ id: item, photo: '/media/' + photo }] } });
 sqlite.prepare("INSERT INTO merchant_item_batches VALUES(?,'batch-1',?,?)").run(merchant, batchReply, now);
 async function assertMediaImported(database) {
   assert.deepEqual(await database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: 'bakery', cover: photo });
-  assert.equal((await database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, photo);
+  assert.deepEqual(await database.one('SELECT photo, description_ar, description_en FROM merchant_items WHERE id=?', item), { photo, description_ar: 'خبز طازج يومياً', description_en: 'Fresh daily bread' });
   assert.deepEqual(await database.one('SELECT * FROM merchant_media WHERE merchant_id=?', merchant),
     { merchant_id: merchant, sha256: photoHash, extension: 'jpg', byte_length: 1234, created_at: now });
   assert.deepEqual(await database.one('SELECT * FROM merchant_item_batches WHERE merchant_id=?', merchant),
     { merchant_id: merchant, request_id: 'batch-1', result: batchReply, created_at: now });
 }
 sqlite.prepare("INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,accept_extended,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code,pickup_failures,paused_ms,packing) VALUES(?,?,'ready',?,0,1500,1650,1500,1000,200,0.1,'4821',0,0,'[{\"no\":1,\"sealed\":true,\"lineIds\":[]}]')").run(order,merchant,now);
+sqlite.prepare("UPDATE shop_orders SET cancel_requested_at=?, cancel_request_reason='legacy cancellation review' WHERE order_id=?").run(now, order);
 sqlite.prepare("INSERT INTO shop_lines(order_id,item_id,name_ar,name_en,policy,by_weight,qty_milli,unit_agorot,estimate_agorot,removed) VALUES(?,?,'خبز','Bread','ask_first',0,3000,500,1500,0)").run(order,item);
 const line=sqlite.prepare('SELECT max(id) id FROM shop_lines').get().id;
 sqlite.prepare("INSERT INTO shop_snapshots(order_id,reason,goods_agorot,body,created_at) VALUES(?,'placement',1500,'{\"lines\":[]}',?)").run(order,now);
@@ -139,6 +148,7 @@ sqlite.prepare('UPDATE orders SET commission=NULL,discount=1 WHERE id=?').run(nu
 const priorityOrder = sqlite.prepare("SELECT id FROM orders WHERE service='parcel' ORDER BY id LIMIT 1").get().id;
 sqlite.prepare("UPDATE orders SET priority='same_day' WHERE id=?").run(priorityOrder);
 sqlite.prepare("INSERT INTO order_command_rejections(user_id,request_id,payload_hash,error,created_at) VALUES(?,'00000000-0000-4000-8000-000000000001','synthetic-rejection','priority_cutoff',?)").run(user, now);
+sqlite.prepare("INSERT INTO shop_money_refusals VALUES(?,'payout',?,'00000000-0000-4000-8000-000000000002','synthetic-digest','insufficient_balance',?)").run(user, merchant, now);
 sqlite.close();
 const snapshot = await snapshotSqlite(source,join(dir,'snapshot.sqlite'),true);
 const {schema,database}=await freshPostgres('import');
@@ -146,22 +156,33 @@ let restored, sqliteApi, pgApi, restoredApi;
 try {
   // A pre-A12 SQLite v3 snapshot has no priority column and no rejection table: it imports, and every order reads as standard.
   const legacySnapshot=structuredClone(snapshot);
-  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches'].includes(table.name));
+  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches','checkpoint_confirmations','shop_towns','shop_money_refusals'].includes(table.name));
+  delete legacySnapshot.rows.shop_money_refusals;
   delete legacySnapshot.rows.order_command_rejections;
   delete legacySnapshot.rows.place_code_shares;
   delete legacySnapshot.rows.merchant_kds_state;
   delete legacySnapshot.rows.user_pair_blocks;
   delete legacySnapshot.rows.merchant_media;
   delete legacySnapshot.rows.merchant_item_batches;
+  delete legacySnapshot.rows.checkpoint_confirmations;
+  delete legacySnapshot.rows.shop_towns;
   const legacyShops = legacySnapshot.tables.find(table => table.name === 'merchants');
-  legacyShops.columns = legacyShops.columns.filter(column => !['kind', 'cover'].includes(column.name));
-  for (const row of legacySnapshot.rows.merchants) { delete row.cover; delete row.kind; }
+  legacyShops.columns = legacyShops.columns.filter(column => !['kind', 'cover', 'rejected_at', 'reject_reason', 'auto_publish'].includes(column.name));
+  for (const row of legacySnapshot.rows.merchants) { delete row.cover; delete row.kind; delete row.rejected_at; delete row.reject_reason; delete row.auto_publish; }
   const legacyItems=legacySnapshot.tables.find(table=>table.name==='merchant_items');
-  legacyItems.columns=legacyItems.columns.filter(column=>!['variant_groups', 'photo'].includes(column.name));
-  for(const row of legacySnapshot.rows.merchant_items) { delete row.variant_groups; delete row.photo; }
+  legacyItems.columns=legacyItems.columns.filter(column=>!['variant_groups', 'photo', 'description_ar', 'description_en', 'deleted_at', 'unavailable_until'].includes(column.name));
+  for(const row of legacySnapshot.rows.merchant_items) { delete row.variant_groups; delete row.photo; delete row.description_ar; delete row.description_en; delete row.deleted_at; delete row.unavailable_until; }
   const legacyOrders=legacySnapshot.tables.find(table=>table.name==='orders');
   legacyOrders.columns=legacyOrders.columns.filter(column=>column.name!=='priority');
   for(const row of legacySnapshot.rows.orders) delete row.priority;
+  const legacyShopOrders = legacySnapshot.tables.find(table=>table.name==='shop_orders');
+  legacyShopOrders.columns=legacyShopOrders.columns.filter(column=>!['cancel_requested_at', 'cancel_request_reason'].includes(column.name));
+  for(const row of legacySnapshot.rows.shop_orders) { delete row.cancel_requested_at; delete row.cancel_request_reason; }
+  const legacyReports=legacySnapshot.tables.find(table=>table.name==='checkpoint_reports');
+  legacyReports.columns=legacyReports.columns.filter(column=>!['level','direction','source','reporter_role','weight_bp'].includes(column.name));
+  for(const row of legacySnapshot.rows.checkpoint_reports) {
+    delete row.level; delete row.direction; delete row.source; delete row.reporter_role; delete row.weight_bp;
+  }
   // A snapshot from before 08a: its native_push_tokens table has no channel_set column at all.
   const legacyPush=legacySnapshot.tables.find(table=>table.name==='native_push_tokens');
   legacyPush.columns=legacyPush.columns.filter(column=>column.name!=='channel_set');
@@ -174,9 +195,15 @@ try {
     assert.equal((await legacy.database.one('SELECT channel_set FROM native_push_tokens WHERE token_hash=?',pushHash)).channel_set,null,'a token from before 08a imports as an older build');
     assert.equal(legacyReport.reconciliation.mismatches.length,0,'a snapshot without channel_set reconciles');
     assert.deepEqual(await legacy.database.one('SELECT kind, cover FROM merchants WHERE id=?', merchant), { kind: null, cover: null });
-    assert.equal((await legacy.database.one('SELECT photo FROM merchant_items WHERE id=?', item)).photo, null);
+    assert.deepEqual(await legacy.database.one('SELECT photo, description_ar, description_en FROM merchant_items WHERE id=?', item), { photo: null, description_ar: null, description_en: null });
+    assert.deepEqual(await legacy.database.one('SELECT deleted_at, unavailable_until FROM merchant_items WHERE id=?', item), { deleted_at: null, unavailable_until: null });
+    assert.deepEqual(await legacy.database.one('SELECT rejected_at, reject_reason, auto_publish FROM merchants WHERE id=?', merchant), { rejected_at: null, reject_reason: null, auto_publish: 0 });
+    assert.deepEqual(await legacy.database.one('SELECT cancel_requested_at, cancel_request_reason FROM shop_orders WHERE order_id=?', order), { cancel_requested_at: null, cancel_request_reason: null });
+    assert.equal(await legacy.database.one('SELECT 1 FROM shop_towns'), undefined);
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_media'), undefined);
     assert.equal(await legacy.database.one('SELECT 1 FROM merchant_item_batches'), undefined);
+    assert.deepEqual(await legacy.database.one('SELECT level, direction, source, reporter_role, weight_bp FROM checkpoint_reports WHERE id=?', checkpointReport), { level: '', direction: 'both', source: 'app', reporter_role: 'driver', weight_bp: 10000 });
+    assert.equal(await legacy.database.one('SELECT 1 FROM checkpoint_confirmations'), undefined);
   } finally { await legacy.database.close(); }
   const report=await importSnapshot(snapshot,database,schema,join(dir,'report.json'));
   assert.equal(report.ok,true,JSON.stringify(report.errors));
@@ -215,7 +242,12 @@ try {
   assert.equal(await database.one('SELECT id FROM ledger_journals WHERE business_ref=?', `order:${trip.order_id}:discount`), undefined);
   assert.equal((await database.one('SELECT priority FROM orders WHERE id=?',priorityOrder)).priority,'same_day','current snapshot retains parcel priority');
   assert.equal((await database.one("SELECT error FROM order_command_rejections WHERE request_id='00000000-0000-4000-8000-000000000001'")).error,'priority_cutoff','terminal refusal survives import');
+  assert.equal((await database.one("SELECT error FROM shop_money_refusals WHERE request_id='00000000-0000-4000-8000-000000000002'")).error,'insufficient_balance','shop refusal survives import');
   await assertMediaImported(database);
+  assert.deepEqual(await database.one('SELECT deleted_at, unavailable_until FROM merchant_items WHERE id=?', item), { deleted_at: now - 1000, unavailable_until: now + 3600000 });
+  assert.deepEqual(await database.one('SELECT rejected_at, reject_reason, auto_publish FROM merchants WHERE id=?', merchant), { rejected_at: now, reject_reason: 'legacy review', auto_publish: 0 });
+  assert.deepEqual(await database.one('SELECT cancel_requested_at, cancel_request_reason FROM shop_orders WHERE order_id=?', order), { cancel_requested_at: now, cancel_request_reason: 'legacy cancellation review' });
+  assert.deepEqual(await database.one('SELECT city, enabled, updated_by, updated_at FROM shop_towns WHERE city=?', 'tulkarm'), { city: 'tulkarm', enabled: 1, updated_by: admin, updated_at: now });
   assert.ok(report.reconciliation.tables.every(t=>t.sourceRows>0),'every legacy table has nonempty import evidence');
   assert.deepEqual(await database.one('SELECT state,approved_at FROM captain_profiles WHERE user_id=?', driver),
     { state: 'approved', approved_at: now });
@@ -232,6 +264,7 @@ try {
   assert.deepEqual(await database.all('SELECT phone,hidden_at FROM hidden_recipients WHERE user_id=?',user), [{ phone: '0599720101', hidden_at: now }],
     "a sender's removed recipient stays removed after the import (SHIP-02)");
   assert.equal((await database.one('SELECT place_code, entrance_role FROM place_code_shares WHERE owner_user_id=?', user)).place_code, 'WD-RAM-507S-39WK');
+  assert.deepEqual(await database.one('SELECT report_id, user_id, still, created_at FROM checkpoint_confirmations WHERE report_id=?', checkpointReport), { report_id: checkpointReport, user_id: user, still: 1, created_at: now });
   assert.equal((await database.one('SELECT busy_extra_minutes FROM merchant_kds_state WHERE merchant_id=?', merchant)).busy_extra_minutes, 15);
   assert.equal((await database.one('SELECT order_id FROM user_pair_blocks WHERE blocker_id=? AND blocked_id=?', user, driver)).order_id, order);
   assert.equal((await database.one('SELECT variant_groups FROM merchant_items WHERE id=?', item)).variant_groups, sampleVariantsJson);
@@ -240,7 +273,8 @@ try {
   assert.equal(redemptions.sourceRows,2);assert.equal(redemptions.targetRows,2);
   assert.ok(report.reconciliation.openCustodyCount>0,'open custody is rehearsed');
   const pushRow=await database.one('SELECT * FROM native_push_tokens WHERE token_hash=?',pushHash);
-  assert.equal((await database.one("SELECT user_id FROM push_subscriptions WHERE endpoint='https://push.invalid/wp03'")).user_id, driver);
+  assert.deepEqual(await database.one("SELECT user_id,auth_session_hash FROM push_subscriptions WHERE endpoint='https://push.invalid/wp03'"),
+    { user_id: driver, auth_session_hash: sessionHash }, 'a browser stays bound to its sign-in');
   assert.deepEqual([pushRow.user_id,pushRow.auth_session_hash,pushRow.lang,pushRow.prefs_json,pushRow.disabled_at],[driver,sessionHash,'en',{alpha:false,zeta:true,quietHours:{startMinute:1320,endMinute:360,utcOffsetMinutes:120}},now],'the token, its session and its preferences move exactly');
   assert.equal(pushRow.channel_set,1,'the channel set moves with the token (08a)');
   const pushReport=report.reconciliation.tables.find(t=>t.table==='native_push_tokens');
@@ -249,6 +283,34 @@ try {
   await database.run("UPDATE native_push_tokens SET prefs_json='{\"zeta\":false}'::jsonb WHERE token_hash=?",pushHash);
   assert.ok((await reconcile(snapshot,database)).mismatches.some(m=>m.table==='native_push_tokens'),'a changed preference fails reconciliation');
   await database.run("UPDATE native_push_tokens SET prefs_json='{\"zeta\":true,\"alpha\":false,\"quietHours\":{\"startMinute\":1320,\"endMinute\":360,\"utcOffsetMinutes\":120}}'::jsonb WHERE token_hash=?",pushHash);
+  // The live database runs with profile switching: its extra columns import, and a browser's alerts still end with its session.
+  {
+    const modePath=join(dir,'modes.sqlite'),modes=new DatabaseSync(modePath);
+    initializeSqlite(modes);
+    modes.prepare("INSERT INTO users(id,phone,name,password,role,status,vehicle,plate,created_at,approved_at) VALUES(1,'0599000011','Captain','synthetic','driver','active','car','QA-1',1,1)").run();
+    modes.prepare("INSERT INTO users(id,phone,name,password,role,status,created_at) VALUES(2,'0599000012','Customer','synthetic','customer','active',1)").run();
+    for(const [hash,id] of [['mode-captain',1],['mode-idle',2]]) modes.prepare('INSERT INTO sessions(token_hash,user_id,created_at) VALUES(?,?,?)').run(hash,id,now);
+    initializeSqliteModeSwitching(modes,true);
+    modes.prepare("UPDATE sessions SET captain_online_at=?,last_activity_at=? WHERE token_hash='mode-captain'").run(now,now+1);
+    modes.prepare("UPDATE sessions SET captain_offline_reason='launch' WHERE token_hash='mode-idle'").run();
+    modes.prepare("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,created_at,auth_session_hash) VALUES('https://push.invalid/modes',1,'synthetic','synthetic',?,'mode-captain')").run(now);
+    const applicationId=modes.prepare('SELECT application_id FROM captain_profiles WHERE user_id=1').get().application_id;
+    assert.ok(applicationId);
+    modes.close();
+    const target=await freshPostgres('modes');
+    try {
+      const modeReport=await importSnapshot(await snapshotSqlite(modePath,join(dir,'modes-snapshot.sqlite')),target.database,target.schema);
+      assert.equal(modeReport.ok,true,JSON.stringify([modeReport.errors,modeReport.reconciliation?.mismatches]));
+      assert.deepEqual(await target.database.all('SELECT token_hash,active_mode,captain_online_at,last_activity_at,captain_offline_reason FROM sessions ORDER BY token_hash'),[
+        {token_hash:'mode-captain',active_mode:'captain',captain_online_at:now,last_activity_at:now+1,captain_offline_reason:null},
+        {token_hash:'mode-idle',active_mode:'personal',captain_online_at:null,last_activity_at:null,captain_offline_reason:'launch'}]);
+      assert.equal((await target.database.one('SELECT application_id FROM captain_profiles WHERE user_id=1')).application_id,applicationId);
+      await assert.rejects(target.database.run("UPDATE sessions SET captain_offline_reason='invented'"),e=>e.code==='23514');
+      assert.equal((await target.database.one('SELECT auth_session_hash FROM push_subscriptions')).auth_session_hash,'mode-captain');
+      await target.database.run("DELETE FROM sessions WHERE token_hash='mode-captain'");
+      assert.equal(await target.database.one('SELECT 1 FROM push_subscriptions'),undefined,'the binding ends with its session');
+    } finally { await target.database.close(); }
+  }
   // A snapshot from before closed-app alerts existed still imports, with nothing to carry.
   const older=await freshPostgres('import_old');
   try {

@@ -90,28 +90,6 @@
       ]
     },
     {
-      "packet": "opencode-admin",
-      "source": "server/domain/opencode.ts",
-      "registrar": "registerOpencodeRoutes",
-      "endpoints": [
-        {
-          "method": "POST",
-          "path": "/api/opencode/run",
-          "anonymousStatus": 401
-        },
-        {
-          "method": "GET",
-          "path": "/api/opencode/([^/]+)",
-          "anonymousStatus": 401
-        },
-        {
-          "method": "GET",
-          "path": "/api/opencode",
-          "anonymousStatus": 401
-        }
-      ]
-    },
-    {
       "packet": "maps-real-data",
       "source": "server/domain/place-search.ts",
       "registrar": "registerPlaceSearchRoutes",
@@ -160,6 +138,16 @@
         {
           "method": "POST",
           "path": "/api/admin/cash/:id/resolve",
+          "anonymousStatus": 401
+        },
+        {
+          "method": "GET",
+          "path": "/api/admin/cash/:id/adjustments",
+          "anonymousStatus": 401
+        },
+        {
+          "method": "POST",
+          "path": "/api/admin/cash/:id/reverse",
           "anonymousStatus": 401
         }
       ]
@@ -703,6 +691,7 @@
         { "method": "GET", "path": "/api/merchant/catalogue", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/photos", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/items", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/merchant/items/:id/delete", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/items/:id", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/items/batch", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/settings", "anonymousStatus": 401 },
@@ -714,8 +703,10 @@
         { "method": "POST", "path": "/api/orders/:id/shop/again", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/orders/:id/shop/rate", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/merchant/orders", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/merchant/orders/history", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/accept", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/extend", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/merchant/orders/:id/cancel-request", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/reject", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/preparing", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/lines/:line", "anonymousStatus": 401 },
@@ -723,17 +714,27 @@
         { "method": "POST", "path": "/api/admin/orders/:id/shop/lines/:line/remove", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/merchant/orders/:id/ready", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/merchant/statement", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/merchant/summary", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/orders/:id/shop/handover", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/merchants", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/merchants/:id/statement", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants/:id/reject", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/merchants/:id/identity", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/shop/towns", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/shop/towns", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/photos/remove", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/merchants/:id/payout/([^/]+)", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/payout", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/cancel", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/fault", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/unsellable", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/orders/:id/shop/refund/([^/]+)", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/refund", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/reset-pickup", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/users/:id/shop-review", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/users/:id/shop-review", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/admin/shop/attention", "anonymousStatus": 401 }
       ]
     },
@@ -899,6 +900,33 @@
       ]
     },
     {
+      "packet": "ride-05-open-search",
+      "source": "server/domain/open-search.ts",
+      "registrar": "registerOpenSearchRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/orders/:id/search-again", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "safety-alert-account",
+      "source": "server/domain/alert-account.ts",
+      "registrar": "registerAlertAccountRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/alert-account", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/alert-account", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/alert-account/test", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "captain-review",
+      "source": "server/domain/captain-review.ts",
+      "registrar": "registerCaptainReviewRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/captain/application", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/users/:id/decline", "anonymousStatus": 401 }
+      ]
+    },
+    {
       "packet": "p31-treasury-cm1",
       "source": "server/domain/treasury.ts",
       "registrar": "registerTreasuryRoutes",
@@ -932,6 +960,42 @@
       "endpoints": [
         { "method": "GET", "path": "/api/places/postcode", "anonymousStatus": 401 },
         { "method": "GET", "path": "/api/places/by-postcode", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "pilot-metrics-d11-d16",
+      "source": "server/domain/pilot-metrics.ts",
+      "registrar": "registerPilotMetricsRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/pilot-metrics", "anonymousStatus": 401 }
+      ]
+    }
+    ,{
+      "packet": "t2-road-confirm",
+      "source": "server/domain/road-confirm.ts",
+      "registrar": "registerRoadConfirmRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/roads/:id/confirm", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "ticket-49-safety-escalation",
+      "source": "server/domain/safety.ts",
+      "registrar": "registerSafetyRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/incidents/:id/timeline", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/acknowledge", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/takeover", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/escalate", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/reopen", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "d4-unpaid-fare",
+      "source": "server/domain/unpaid-fare.ts",
+      "registrar": "registerUnpaidFareRoutes",
+      "endpoints": [
+        { "method": "POST", "path": "/api/admin/orders/:id/fare-paid", "anonymousStatus": 401 }
       ]
     }
   ]

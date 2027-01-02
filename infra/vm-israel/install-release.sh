@@ -214,6 +214,109 @@ mv -T "$WORK/windapi" "$REL"
 chown -R root:root "$REL" && chmod 755 "$REL" "$REL/backup.sh"
 sudo -u wind test -x "$REL/backup.sh" 8<&- || { say "backup.sh is not executable by wind"; exit 1; }
 
+# Publish immutable map objects before any new HTML can be reached. The active
+# API serves its own verified manifest and changes with the release symlink.
+# A failed dry run can leave verified objects, never a new live manifest.
+as_wind /opt/node/bin/node "$REL/server/map-release.ts" "$REL/web/tiles" > "$WORK/map-files"
+[ -s "$WORK/map-files" ] || { say "empty production map inventory"; exit 1; }
+check_map_caddy() {
+  /opt/node/bin/node - /etc/caddy/Caddyfile /srv/wind-tiles <<'NODE'
+const fs = require('node:fs');
+const [caddyPath, tilesRoot] = process.argv.slice(2);
+const scanCaddy = raw => {
+  let text = '', bare = '', quote = null, depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      text += ch;
+      bare += ' ';
+      if (quote === '"' && ch === '\\') {
+        if (i + 1 >= raw.length) return null;
+        const next = raw[++i];
+        text += next;
+        bare += ' ';
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
+      while (i < raw.length && raw[i] !== '\n') i++;
+      if (i < raw.length) { text += '\n'; bare += '\n'; }
+      continue;
+    }
+    if (ch === '"' || ch === '`' || ch === "'") {
+      quote = ch;
+      text += ch;
+      bare += ' ';
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth < 0) return null;
+    text += ch;
+    bare += ch;
+  }
+  return quote || depth !== 0 ? null : { text, bare };
+};
+const blocks = (parsed, headerRe) => {
+  const found = [];
+  for (const m of parsed.bare.matchAll(headerRe)) {
+    const start = m.index + m[0].length;
+    let depth = 1, i = start;
+    while (i < parsed.bare.length && depth > 0) {
+      if (parsed.bare[i] === '{') depth++;
+      else if (parsed.bare[i] === '}') depth--;
+      i++;
+    }
+    if (depth === 0) found.push([parsed.text.slice(start, i - 1), parsed.bare.slice(start, i - 1)]);
+  }
+  return found;
+};
+const directLines = bare => {
+  const out = [];
+  let depth = 0;
+  for (const raw of bare.split('\n')) {
+    const line = raw.trim();
+    if (depth === 0 && line) out.push(line);
+    for (const ch of raw) {
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+    }
+  }
+  return out;
+};
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const parsed = scanCaddy(fs.readFileSync(caddyPath, 'utf8'));
+if (!parsed) process.exit(1);
+const manifestOk = blocks(parsed, /^[ \t]*handle[ \t]+\/tiles\/manifest\.json[ \t]*\{/gm)
+  .some(([, bare]) => directLines(bare).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
+const rootRe = new RegExp(`^root[ \\t]+\\*[ \\t]+${esc(tilesRoot)}(?:[ \\t]|$)`);
+const tilesOk = blocks(parsed, /^[ \t]*handle_path[ \t]+\/tiles\/\*[ \t]*\{/gm)
+  .some(([, bare]) => {
+    const lines = directLines(bare);
+    return lines.some(line => rootRe.test(line))
+      && lines.some(line => /^@fixture[ \t]+path[ \t]+\/\*-ci\.\*(?:[ \t]|$)/.test(line))
+      && lines.some(line => /^respond[ \t]+@fixture[ \t]+404(?:[ \t]|$)/.test(line))
+      && lines.some(line => /^file_server(?:[ \t]|$)/.test(line));
+  });
+process.exit(manifestOk && tilesOk ? 0 : 1);
+NODE
+}
+check_map_caddy || { say "install the map Caddy configuration first"; exit 1; }
+install -d -m 755 /srv/wind-tiles
+while IFS= read -r -d '' name; do
+  case "$name" in /*|*..*|*\\*) say "unsafe map asset path"; exit 1;; esac
+  src="$REL/web/tiles/$name"
+  dst="/srv/wind-tiles/$name"
+  if [ -e "$dst" ]; then
+    cmp -s -- "$src" "$dst" || { say "immutable map conflict: $name"; exit 1; }
+  else
+    install -D -m 644 -- "$src" "$dst.new-$STAMP"
+    mv -T -- "$dst.new-$STAMP" "$dst"
+  fi
+  sudo -u caddy test -r "$dst" 8<&- || { say "Caddy cannot read $name"; exit 1; }
+done < "$WORK/map-files"
+
 # Dry run on a copy of the live data, while the live release keeps serving.
 DRY=$(mktemp -d); chown wind:wind "$DRY"
 if [ -s "$DB" ]; then

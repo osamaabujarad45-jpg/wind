@@ -1,7 +1,7 @@
 // Wider UI regression after test:scenarios. Reuses its web export and an isolated API/database.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -15,6 +15,7 @@ const output = join(root, '.expo/readiness');
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-readiness-')), 'readiness.db');
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
+if (!existsSync(process.env.WEB_ROOT)) throw new Error(`Missing web export at ${process.env.WEB_ROOT}; run check-scenarios or expo export first`);
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 const readinessServices = (process.env.WIND_READINESS_SERVICES ?? process.env.WIND_ENABLED_SERVICES ?? 'parcel,ride,freight')
@@ -91,6 +92,27 @@ try {
   const driver = await call('/auth/login', { body: { identifier: '0599000813', password } });
   const adminPage = await pageFor(admin.token), customerPage = await pageFor(customer.token), driverPage = await pageFor(driver.token);
 
+  stage = 'enabled services';
+  const { user, capabilities } = await call('/me', { token: customer.token });
+  assert.deepEqual([...capabilities.enabledServices].sort(), [...new Set(readinessServices)].sort());
+  await customerPage.goto(base + '/');
+  // Home offers Send during startup. Its identity chip and enabled lines use the
+  // same session, so do not check exclusions until this customer's name is visible.
+  await customerPage.getByText(visibleText(user.name.trim().split(/\s+/)[0])).waitFor();
+  const lines = customerPage.getByRole('radiogroup', { name: c.personalServices });
+  for (const [service, label] of [['parcel', c.personalSend], ['ride', c.personalRide], ['shop', c.personalShop]]) {
+    const tile = lines.getByRole('radio', { name: label, exact: true });
+    if (readinessServices.includes(service)) await tile.waitFor();
+    else assert.equal(await tile.count(), 0, `${label} should be unavailable`);
+  }
+  if (readinessServices.includes('shop')) {
+    await lines.getByRole('radio', { name: c.personalShop, exact: true }).click();
+    await button(customerPage, c.personalShopNoAddress).click();
+    await customerPage.waitForURL(base + '/shop');
+    await customerPage.getByText(c.shopNone, { exact: true }).waitFor();
+  }
+  pass(`home service selection and visibility for ${process.env.WIND_ENABLED_SERVICES}`);
+
   stage = 'profile';
   await customerPage.goto(base + '/profile');
   await field(customerPage, c.name).fill('Readiness Edited');
@@ -140,18 +162,22 @@ try {
   await adminPage.goto(base + '/roads');
   await field(adminPage, c.roadName).fill('Readiness checkpoint');
   await adminPage.getByRole('checkbox', { name: 'Ramallah', exact: true }).click();
+  await adminPage.getByRole('checkbox', { name: 'Nablus', exact: true }).click();
   await button(adminPage, c.roadAdd).click();
   await adminPage.getByText(visibleText('Readiness checkpoint')).waitFor();
   await driverPage.goto(base + '/roads');
-  await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_slow)).click();
+  await button(driverPage, c.roadReportLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_light)).click();
   await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.status === 'slow'), 'Driver report missing');
   await customerPage.goto(base + '/roads');
   await customerPage.getByText(c.roadCorridors, { exact: true }).waitFor();
   await customerPage.getByLabel(new RegExp(`Ramallah.*${c.road_slow}`)).first().waitFor();
   const checkpointRow = customerPage.getByText(visibleText('Readiness checkpoint')).locator('xpath=../..');
-  await checkpointRow.getByText(c.road_slow, { exact: true }).waitFor();
-  assert.equal(await button(customerPage, new RegExp(c.roadReportAs.split('{s}')[0])).count(), 0);
-  pass('admin adds checkpoint, driver reports slow traffic, customer reads corridors and checkpoint without report permission');
+  await checkpointRow.getByText(c.road_light, { exact: true }).waitFor();
+  const stillButton = button(customerPage, c.roadStillLabel.replace('{name}', 'Readiness checkpoint').replace('{s}', c.road_light));
+  await stillButton.click();
+  await until(() => call('/roads', { token: customer.token }), roads => roads.some(r => r.name === 'Readiness checkpoint' && r.youConfirmed === true && r.agreeing === 2), 'Customer Still confirmation missing');
+  await stillButton.waitFor({ state: 'hidden' });
+  pass('admin adds checkpoint, driver reports light traffic, customer reads slow corridor and confirms Still');
 
   if (readinessServices.includes('freight')) {
     stage = 'freight offer and destination filter';

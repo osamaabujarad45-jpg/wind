@@ -9,13 +9,35 @@ function preferredLanguage() {
   return String(navigator.language || '').startsWith('ar') ? 'ar' : 'en';
 }
 let language = preferredLanguage();
-let apk = null; // /download/latest.json, once read: { version, versionCode, bytes, sha256 }
-const megabytes = bytes => Math.max(1, Math.round(bytes / 1048576));
+const APK_SIGNER = '5947bab05b2173ee99fc29a817e94070e71e15f93ae2c6681fcdce5e08403a2c';
+let apk = null;
+function positiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+function matches(value, pattern) {
+  return typeof value === 'string' && pattern.test(value);
+}
+function validRelease(info) {
+  return matches(info?.version, /^[0-9]+\.[0-9]+\.[0-9]+$/)
+    && positiveInteger(info.versionCode) && info.versionCode <= 2100000000
+    && info.file === `wind-${info.version}-vc${info.versionCode}.apk`;
+}
+function validArtifact(info) {
+  return validRelease(info) && info.signerSha256 === APK_SIGNER
+    && positiveInteger(info.bytes) && matches(info.sha256, /^[0-9a-f]{64}$/);
+}
 function describeApk() {
+  const target = document.getElementById('apk');
   const meta = document.getElementById('apk-meta'), sha = document.getElementById('apk-sha');
-  if (!meta || !apk) return;
-  meta.textContent = language === 'ar' ? `الإصدار ${apk.version} · ${megabytes(apk.bytes)} م.ب · أندرويد 7 أو أحدث` : `Version ${apk.version} · ${megabytes(apk.bytes)} MB · Android 7 or newer`;
-  if (sha && apk.sha256) sha.textContent = `SHA-256 ${apk.sha256}`;
+  target.download = apk?.file ?? 'wind.apk';
+  target.href = '/download/' + target.download;
+  sha.textContent = apk ? `SHA-256 ${apk.sha256}` : '';
+  meta.textContent = '';
+  if (!apk) return;
+  const size = Math.max(1, Math.round(apk.bytes / 1048576));
+  meta.textContent = language === 'ar'
+    ? `الإصدار \u2066${apk.version} (${apk.versionCode})\u2069 · ${size} م.ب · أندرويد 7 أو أحدث`
+    : `Version ${apk.version} (${apk.versionCode}) · ${size} MB · Android 7 or newer`;
 }
 function translate() {
   document.documentElement.lang = language;
@@ -56,9 +78,15 @@ if (android && iphone) iphone.classList?.add('other');
 const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
 document.getElementById('installed').hidden = !standalone;
 document.getElementById('steps').hidden = standalone;
-// The APK's version, size and fingerprint, written beside it at release (infra/vm-israel/publish-apk.sh).
-if (typeof fetch === 'function') fetch('/download/latest.json', { cache: 'no-cache' })
-  .then(response => response.ok ? response.json() : null)
-  .then(info => { if (info && typeof info.version === 'string' && Number.isFinite(info.bytes)) { apk = info; describeApk(); } })
-  .catch(() => undefined);
 translate();
+async function loadApk() {
+  try {
+    const response = await fetch('/download/latest.json', { cache: 'no-store' });
+    const info = response.ok ? await response.json() : null;
+    apk = validArtifact(info) ? info : null;
+  } catch {
+    apk = null;
+  }
+  describeApk();
+}
+if (typeof fetch === 'function') loadApk();

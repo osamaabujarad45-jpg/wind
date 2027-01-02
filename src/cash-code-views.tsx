@@ -2,12 +2,13 @@
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
 import { StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { collectCashSummary, isolate, ltr, type Order, type OrderPaymentSettlement } from './model';
+import { collectCashSummary, isolate, type Order, type OrderPaymentSettlement } from './model';
 import type { PaymentRailId } from './payment-rails';
 import { digitalSettlement, isCashOrder, railStatusLine } from './receipt-payment';
 import { themedStyles, useTheme } from './theme-context';
-import { Avatar, Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
-import { CodeCells, MoneyLine, SafetyRow } from './wind-kit';
+import { Button, Card, fill, iconSize, Press, Row, Txt, useCopy } from './ui';
+import { FactRow, Plate, PlateRow } from './order-plates';
+import { CodeCells, MoneyLine, SafetyRow, SignPanel } from './wind-kit';
 
 function formatTimer(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -18,16 +19,17 @@ function formatTimer(seconds: number): string {
 export function CaptainCollectCard({ order, commissionRate, payerName, differentAmountOpen, onToggleDifferentAmount }: {
   order: Order; commissionRate: number; payerName: string; differentAmountOpen: boolean; onToggleDifferentAmount: () => void;
 }) {
+  const { colors } = useTheme();
   const styles = useStyles();
   const { c, money } = useCopy();
   const s = collectCashSummary(order, commissionRate);
   const name = isolate(payerName);
   return <View style={styles.stack} testID="captain-collect-card">
-    <View style={styles.hero}>
-      <Txt variant="caption" center>{fill(c.collectFrom, { name })}</Txt>
-      <Txt variant="display" center style={styles.heroAmount}>{money(s.collect)}</Txt>
-      <Txt variant="caption" center>{c.cash}</Txt>
-    </View>
+    <SignPanel style={styles.hero}>
+      <Txt variant="label" style={{ color: colors.onSignSoft }}>{fill(c.collectFrom, { name })}</Txt>
+      <Txt variant="display" style={[styles.heroAmount, { color: colors.onSign }]}>{money(s.collect)}</Txt>
+      <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.cash}</Txt>
+    </SignPanel>
     <Card style={styles.card}>
       {order.shop ? <>
         <MoneyLine label={fill(c.collectShopGoodsFor, { shop: isolate(order.shop.merchantName) })} value={money(s.goods)} />
@@ -59,85 +61,69 @@ export function CaptainTripCodePanel({ riderName, dueCents, maxAttempts = 5, onS
   const name = isolate(riderName);
   const paying = { paymentMethod, paymentSettlement };
   return <View style={styles.stack} testID="captain-trip-code-panel">
-    <Txt variant="label" style={{ color: palette.secondary }}>{isCashOrder(paying)
+    <Txt variant="title">{isCashOrder(paying)
       ? fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })
       : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`}</Txt>
     <View style={styles.heading}>
       <Txt variant="h1" header>{fill(c.tripCodeAskTitle, { name })}</Txt>
+      <Txt variant="caption">{fill(c.tripCodeOfflineNote, { n: maxAttempts, name })}</Txt>
     </View>
-    <Txt variant="caption">{fill(c.tripCodeOfflineNote, { n: maxAttempts, name })}</Txt>
-    <Press onPress={onSupport} accessibilityLabel={fill(c.tripCodeCantFind, { name })} style={styles.supportRow}>
-      <Row gap={12}>
-        <View style={[styles.supportIcon, { backgroundColor: palette.bluePale }]}>
-          <Ionicons name="call-outline" size={iconSize.md} color={palette.blue} />
-        </View>
-        <View style={styles.grow}>
-          <Txt variant="title">{fill(c.tripCodeCantFind, { name })}</Txt>
-          <Txt variant="caption">{c.tripCodeSupportConfirms}</Txt>
-        </View>
-        <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
-      </Row>
-    </Press>
+    <Plate style={styles.lone}><PlateRow>
+      <Press onPress={onSupport} accessibilityLabel={fill(c.tripCodeCantFind, { name })} style={styles.supportRow}>
+        <Row gap={12}>
+          <Ionicons name="help-buoy-outline" size={iconSize.lg} color={palette.secondary} />
+          <View style={styles.grow}>
+            <Txt variant="label">{fill(c.tripCodeCantFind, { name })}</Txt>
+            <Txt variant="caption">{c.tripCodeSupportConfirms}</Txt>
+          </View>
+          <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.sm} color={palette.secondary} />
+        </Row>
+      </Press>
+    </PlateRow></Plate>
   </View>;
 }
 
-/** O-PickupCode: sender parcel pickup handoff card with warm clay pickup code (when present), Safety Sky custody note, waiting timer, and Message / Call. */
-export function SenderPickupCodeCard({ order, dueCents, waitingLeft, onMessage, onCall }: {
-  order: Order; dueCents: number; waitingLeft: number | null; onMessage?: () => void; onCall?: () => void;
+/** O-PickupCode: focus card for parcel pickup handoff. One white Plate with only the handoff job; the status header carries the headline and CaptainCard carries contact. */
+export function SenderPickupCodeCard({ order, dueCents, waitingLeft }: {
+  order: Order; dueCents: number; waitingLeft: number | null;
 }) {
   const styles = useStyles();
-  const { c, money, language } = useCopy();
-  const captainName = order.driverName ?? c.driver;
-  const captain = isolate(captainName);
+  const { c, money, language, rtl } = useCopy();
+  const dir = rtl ? '\u200f' : '\u200e';
   const hasPickupCode = !!order.pickupCode;
   const senderPays = order.cashPayer === 'sender';
   // A digital rail pays no cash at the door: its settlement line replaces every cash-to-captain phrase (Pillar 5).
   const digital = !isCashOrder(order) ? railStatusLine(c, order, language, fill) : null;
-  const captainMeta = [
-    order.driverVehicle && c[order.driverVehicle],
-    order.driverPlate && ltr(order.driverPlate),
-    !digital && senderPays && fill(c.pickupCashToCaptainNow, { p: money(dueCents / 100) }),
-  ].filter(Boolean).join(' · ');
-  const captainTitle = [captain, order.driverRating != null && `★ ${order.driverRating}`].filter(Boolean).join(' ');
-  return <View style={styles.stack} testID="sender-pickup-code-card">
-    {hasPickupCode ? <>
-      <View style={styles.heading}>
-        <Txt variant="h1" header>{fill(c.pickupCodeGiveTitle, { captain })}</Txt>
-        <Txt variant="body">{c.pickupCodeGiveDesc}</Txt>
-      </View>
-      <CodeCells code={order.pickupCode!} label={c.pickupCodeLabel} size="lg" tone="clay" />
-      {digital && <Txt variant="label">{digital}</Txt>}
-      <SafetyRow icon="shield-checkmark-outline">
-        {order.recipientName
-          ? fill(c.pickupCodeNotRecipientNamed, { recipient: isolate(order.recipientName) })
-          : c.pickupCodeNotRecipient}
-      </SafetyRow>
-    </> : <>
-      <View style={styles.heading}>
-        <Txt variant="h1" header>{fill(c.pickupAtDoorTitle, { captain })}</Txt>
-        <Txt variant="body">{digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}</Txt>
-      </View>
-      <SafetyRow icon="shield-checkmark-outline">
-        {order.recipientName
-          ? fill(c.pickupDeliveryCodeNamed, { recipient: isolate(order.recipientName) })
-          : c.pickupDeliveryCodeOnly}
-      </SafetyRow>
-    </>}
-    {waitingLeft != null && waitingLeft > 0 && <Row style={styles.waitRow}>
-      <Txt variant="label">{c.pickupFreeWaitingLeft}</Txt>
-      <Txt variant="title" style={styles.tabular}>{formatTimer(waitingLeft)}</Txt>
-    </Row>}
-    {order.driverName && <Row gap={12}>
-      <Avatar name={order.driverName} size={44} />
-      <View style={styles.grow}>
-        <Txt variant="title" numberOfLines={1}>{captainTitle}</Txt>
-        {!!captainMeta && <Txt variant="caption">{captainMeta}</Txt>}
-      </View>
-    </Row>}
-    {(onMessage || onCall) && <Row gap={8} style={styles.actions}>
-      {onMessage && <View style={styles.actionBtn}><Button title={c.pickupMessage} variant="outline" onPress={onMessage} /></View>}
-      {onCall && <View style={styles.actionBtn}><Button title={c.call} variant="outline" onPress={onCall} /></View>}
-    </Row>}
+  const cashLine = digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) });
+  return <View testID="sender-pickup-code-card">
+    <Plate style={styles.focusPlate}>
+      {hasPickupCode ? <>
+        <PlateRow pad style={styles.codeBlock}>
+          <Txt variant="body">{c.pickupCodeGiveDesc}</Txt>
+          <View style={styles.codeRow}><CodeCells code={order.pickupCode!} label={c.pickupCodeLabel} size="lg" tone="muted" /></View>
+        </PlateRow>
+        <FactRow icon="alert-circle-outline" tone="attention">
+          {order.recipientName
+            ? `${dir}${fill(c.pickupCodeNotRecipientNamed, { recipient: isolate(order.recipientName) })}`
+            : c.pickupCodeNotRecipient}
+        </FactRow>
+        <FactRow icon={digital ? 'card-outline' : 'cash-outline'}>{cashLine}</FactRow>
+      </> : <>
+        <FactRow icon="shield-checkmark-outline" strong>{c.next_at_pickup}</FactRow>
+        <FactRow icon={digital ? 'card-outline' : 'cash-outline'}>{cashLine}</FactRow>
+        <FactRow icon="key-outline">
+          {order.recipientName
+            ? `${dir}${fill(c.pickupDeliveryCodeNamed, { recipient: isolate(order.recipientName) })}`
+            : c.pickupDeliveryCodeOnly}
+        </FactRow>
+      </>}
+      {waitingLeft != null && waitingLeft > 0 && <PlateRow pad>
+        <Row style={styles.waitRow}>
+          <Txt variant="label">{c.pickupFreeWaitingLeft}</Txt>
+          <Txt variant="title" style={styles.tabular}>{formatTimer(waitingLeft)}</Txt>
+        </Row>
+      </PlateRow>}
+    </Plate>
   </View>;
 }
 
@@ -154,15 +140,16 @@ export function CaptainDigitalPaymentCard({ order }: { order: Pick<Order, 'payme
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   stack: { gap: 12, paddingVertical: 6 },
-  hero: { alignItems: 'center', gap: 2, paddingVertical: 6 },
+  hero: { gap: 0 },
   heroAmount: { fontSize: 40, lineHeight: 68 },
   card: { gap: 2, borderWidth: 1, borderColor: palette.hair },
   heading: { gap: 4 },
-  supportRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingVertical: 10 },
-  supportIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  waitRow: { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: 10, justifyContent: 'space-between' },
+  supportRow: { paddingHorizontal: 16, paddingVertical: 12 },
+  lone: { marginBottom: 0 },
+  focusPlate: { marginBottom: 8 },
+  codeBlock: { gap: 10 },
+  codeRow: { alignItems: 'center' },
+  waitRow: { justifyContent: 'space-between' },
   grow: { flex: 1, minWidth: 0 },
   tabular: { fontVariant: ['tabular-nums'] },
-  actions: { flexWrap: 'wrap', paddingTop: 2 },
-  actionBtn: { flex: 1, minWidth: 132 },
 }));

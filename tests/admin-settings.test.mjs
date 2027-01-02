@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Admin pricing must refuse the two values that only surface on a customer's next quote:
 // a blank field (0) and a mistyped one (2000). REVIEW-2026-10-29 P1 #2.
 import assert from 'node:assert/strict';
@@ -82,15 +83,15 @@ try {
   await call('/admin/settings', { token, body: { pickupPayPerKm: 2 }, expect: 400 });
   await call(payroll, { token, body: { pickupPayPerKm: -0.01 }, expect: 400 });
   for (const pickupPayPerKm of [0, 10]) {
-    const response = await call(payroll, { token, body: { pickupPayPerKm } });
+    const response = await saveAdminSettings(call, token, { pickupPayPerKm });
     assert.deepEqual(response, { settings: { ...legacy, shopHandoverMinutes: 10 }, pickupPayPerKm });
     assert.equal(await pickupRate(), pickupPayPerKm);
   }
 
   // Valid values still save, including at the ceiling.
-  await call('/admin/settings', { token, body: { parcelPrice: 25, commission: 0.2 } });
+  await saveAdminSettings(call, token, { parcelPrice: 25, commission: 0.2 });
   assert.deepEqual([(await saved()).parcelPrice, (await saved()).commission], [25, 0.2]);
-  await call('/admin/settings', { token, body: { parcelPrice: 500 } });
+  await saveAdminSettings(call, token, { parcelPrice: 500 });
   assert.equal((await saved()).parcelPrice, 500);
 
   // Compare-and-set: a save built on a value another admin already changed is refused and writes nothing.
@@ -105,9 +106,9 @@ try {
   // ...and every key it writes must have been reviewed: an extra key rides on no `expected` value.
   assert.equal((await call('/admin/settings', { token, body: { parcelPrice: 30, commission: 0.5, expected: { parcelPrice: 25 } }, expect: 400 })).error, 'invalid_setting');
   assert.equal((await saved()).parcelPrice, 25);
-  // A client that sends no `expected` keeps the old behaviour.
-  await call('/admin/settings', { token, body: { parcelPrice: 26 } });
-  assert.equal((await saved()).parcelPrice, 26);
+  // Legacy clients can round-trip their unchanged snapshot but cannot overwrite with a blind write.
+  assert.equal((await call('/admin/settings', { token, body: { parcelPrice: 26 }, expect: 409 })).error, 'settings_changed');
+  assert.equal((await saved()).parcelPrice, 25);
 
   console.log('admin settings: refuses 0 and over-ceiling values by name, valid values save, stale reviews are refused');
 } finally {

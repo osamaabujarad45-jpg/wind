@@ -2,7 +2,9 @@ import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from '
 import type { IncomingMessage } from 'node:http';
 import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 import { clientAddress } from './client-address.ts';
+import { forgetLogin } from './login-limits.ts';
 import { retireFirebaseEmail } from './firebase-email.ts';
+import { needAdmin, staffActor } from './ops.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { parsePhoneNumber, type PhoneNumber } from './phone-number.ts';
 import { AcsCommunication, OoredooCommunication, phoneConfig, type PhoneConfig } from './phone-provider.ts';
@@ -255,16 +257,20 @@ export class PhoneIdentity {
     this.jobs.add(job);void job.finally(()=>this.jobs.delete(job));
   }
   async drain() {await Promise.allSettled([...this.jobs]);}
+  private async reconcileStaleLocked() {
+    const stale=await this.db.all("SELECT * FROM phone_challenges WHERE delivery_state IN('prepared','requested') AND send_lease_until<? ORDER BY created_at LIMIT 100 FOR UPDATE",Date.now());
+    for(const c of stale) {
+      await this.db.run("UPDATE phone_challenges SET delivery_state='unknown',completed_at=?,send_lease_until=NULL WHERE id=?::uuid",Date.now(),c.id);
+      await this.audit('send_unknown',c,c.user_id,null,'Expired send lease; outcome unknown, budget retained, no automatic resend');
+    }
+  }
   /** Restart/lease recovery is accounting only: a plaintext code is never stored or re-sent. */
-  async reconcileStale() {
+  async reconcileStale(actor?:Actor) {
     if(!await phoneSchemaAvailable(this.db))return;
-    await this.db.atomic({purpose:'phone_stale_reconciliation',correlationId:randomUUID()},async()=>{
+    await this.db.atomic({id:actor?.id,purpose:'phone_stale_reconciliation',correlationId:randomUUID()},async()=>{
       await this.lock('identity_commands');
-      const stale=await this.db.all("SELECT * FROM phone_challenges WHERE delivery_state IN('prepared','requested') AND send_lease_until<? ORDER BY created_at LIMIT 100 FOR UPDATE",Date.now());
-      for(const c of stale) {
-        await this.db.run("UPDATE phone_challenges SET delivery_state='unknown',completed_at=?,send_lease_until=NULL WHERE id=?::uuid",Date.now(),c.id);
-        await this.audit('send_unknown',c,c.user_id,null,'Expired send lease; outcome unknown, budget retained, no automatic resend');
-      }
+      if(actor)needAdmin(await staffActor(this.db,actor,this.db.backend==='postgres'),this.fail);
+      await this.reconcileStaleLocked();
     });
   }
   private async dispatch(id:string,code:string) {
@@ -351,7 +357,7 @@ export class PhoneIdentity {
           await this.db.run('DELETE FROM sessions WHERE user_id=?',user.id);
           await this.db.run('DELETE FROM push_subscriptions WHERE user_id=?',user.id);
           for(const identifier of [user.phone,user.email?.toLowerCase(),c.target_e164,...(parsePhoneNumber(c.target_e164,'PS')?.aliases??[])].filter(Boolean))
-            await this.db.run('DELETE FROM request_limits WHERE key=?',`login:${digest(identifier)}`);
+            await forgetLogin((sql, ...args) => this.db.run(sql, ...args), String(identifier));
         } else {
           const number=parsePhoneNumber(c.display_phone,c.country_context)!;
           if(c.purpose==='change') {
@@ -384,13 +390,21 @@ export class PhoneIdentity {
     });
   }
   async review(ctx:Context) {
-    if(ctx.user?.role!=='admin')this.fail(403,'forbidden');await this.available(false);
-    await this.reconcileStale();
-    return {collisions:await this.db.all(`SELECT phone_identity_group(phone) canonical_group,array_agg(id ORDER BY id) user_ids FROM users
-      WHERE phone_identity_group(phone) IS NOT NULL GROUP BY phone_identity_group(phone) HAVING count(*)>1 LIMIT 100`),
-      mappings:await this.db.all('SELECT * FROM phone_mappings ORDER BY reviewed_at DESC LIMIT 100'),
-      providerReview:await this.db.all("SELECT id,purpose,delivery_state,send_lease_until,provider_status,budget_day,budget_released FROM phone_challenges WHERE delivery_state IN('failed','unknown','prepared','requested') ORDER BY created_at DESC LIMIT 100"),
-      budgets:await this.db.all('SELECT * FROM phone_provider_budget ORDER BY day DESC LIMIT 7')};
+    if(!ctx.user)this.fail(403,'forbidden');
+    needAdmin(await staffActor(this.db,ctx.user),this.fail);
+    await this.available(false);
+    return this.db.atomic({id:ctx.user.id,purpose:'phone_review',correlationId:randomUUID()},async()=>{
+      await this.lock('identity_commands');
+      needAdmin(await staffActor(this.db,ctx.user!,this.db.backend==='postgres'),this.fail);
+      await this.reconcileStaleLocked();
+      return {
+        collisions:await this.db.all(`SELECT phone_identity_group(phone) canonical_group,array_agg(id ORDER BY id) user_ids FROM users
+          WHERE phone_identity_group(phone) IS NOT NULL GROUP BY phone_identity_group(phone) HAVING count(*)>1 LIMIT 100`),
+        mappings:await this.db.all('SELECT * FROM phone_mappings ORDER BY reviewed_at DESC LIMIT 100'),
+        providerReview:await this.db.all("SELECT id,purpose,delivery_state,send_lease_until,provider_status,budget_day,budget_released FROM phone_challenges WHERE delivery_state IN('failed','unknown','prepared','requested') ORDER BY created_at DESC LIMIT 100"),
+        budgets:await this.db.all('SELECT * FROM phone_provider_budget ORDER BY day DESC LIMIT 7'),
+      };
+    });
   }
   async map(ctx:Context) {
     if(ctx.user?.role!=='admin')this.fail(403,'forbidden');

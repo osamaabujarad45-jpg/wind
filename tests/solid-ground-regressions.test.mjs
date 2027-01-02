@@ -44,7 +44,8 @@ assert.doesNotMatch(orderSrc, /setData\(\{\s*\.\.\.order,\s*sharing:/, 'share/un
 
 // 3. Trips & Earnings: unknown-status fallbacks and zero-earnings hero label.
 const tripsSrc = read('src/app/driver/trips.tsx');
-assert.ok(tripsSrc.includes('(statusTone[order.status] ?? statusTone.completed).fg'), 'trips dot guards unknown future statuses');
+assert.ok(tripsSrc.includes('<OrderRow order={order} grounded />'), 'the captain’s trips are the same rows as everyone’s orders');
+assert.ok(read('src/ui.tsx').includes('?? statusTone.completed') || read('src/ui.tsx').includes('?? stateLook.done'), 'their status badge guards unknown future statuses');
 const earningsSrc = read('src/app/driver/earnings.tsx');
 assert.ok(earningsSrc.includes('bucket.gross > 0 && bucket.commission > 0'), 'earnings hero omits percentage when gross is zero');
 assert.ok(earningsSrc.includes('(tones[entryTone[entry.status]] ?? tones.warn).fg'), 'earnings entries guard unknown future statuses');
@@ -66,7 +67,9 @@ assert.ok(authSrc.includes('const once = useOnce();') && (authSrc.match(/await o
 assert.ok(partsSrc.includes('const once = useOnce();'), 'PasswordCard.save guarded by useOnce');
 const driverIndexSrc = read('src/app/driver/index.tsx');
 assert.ok(driverIndexSrc.includes('availabilityOnce(async () => {'), 'driver toggleAvailability guarded by useOnce');
-const merchantIndexSrc = read('src/app/merchant/index.tsx');
+const merchantIndexSrc = read('src/merchant-application.tsx');
+assert.match(read('src/app/merchant/index.tsx'), /<ShopApplication /);
+assert.match(read('src/app/admin/merchants.tsx'), /<ShopApplication /);
 assert.ok(merchantIndexSrc.includes('const once = useOnce();') && merchantIndexSrc.includes('await once(async () => {'), 'merchant Apply.apply guarded by useOnce');
 
 // 7. Admin console: merchant optimistic concurrency, bicycle plate clearing, and approvals partial-load resilience.

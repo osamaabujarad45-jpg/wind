@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { freshPostgres, selectRuntime } from './pg-support.mjs';
 import { apiCaller } from './support/api.mjs';
+import { FakePaymentsProvider, Payments } from '../server/domain/payments.ts';
 import { cashOwed } from '../server/domain/money.ts';
 const pg=await freshPostgres('dialect');await pg.database.close();selectRuntime(pg.schema);
 process.env.WIND_ENABLED_SERVICES='parcel,ride,freight';
@@ -63,6 +64,35 @@ try{
   const row=await persistence.one('SELECT version,assignment_epoch,currency,price_minor,commission_minor,discount_minor FROM orders WHERE id=?',order.id);
   assert.ok(row.version>=5);assert.equal(row.assignment_epoch,1);assert.equal(row.currency,'ILS');
   assert.deepEqual([row.price_minor,row.commission_minor,row.discount_minor],[2000,300,1000]);
+  const walletBefore = await call('/me/wallet', { token: customer.token });
+  assert.deepEqual(walletBefore.credits.map(item => [item.code, item.amountMinor]), [[credit.credits[0].code, 1000]]);
+  await persistence.run("UPDATE orders SET payment_method = 'card' WHERE id = ?", order.id);
+  const payment = new Payments(persistence, (status, message) => { throw Object.assign(new Error(message), { status }); },
+    new FakePaymentsProvider('captured', 'captured'));
+  const captured = await payment.createIntent(friend.user, order.id, { amountMinor: 2000 - 1000 });
+  await assert.rejects(payment.refund(admin.user, captured.id, 1001, 'Synthetic excessive refund'),
+    error => error.message === 'refund_exceeds_capture');
+  await payment.refund(admin.user, captured.id, 400, 'Synthetic partial refund');
+  assert.equal((await call('/me/wallet', { token: customer.token })).availableMinor, 1000);
+  const refundId = randomUUID();
+  const refund = await payment.refund(admin.user, captured.id, 600, 'Synthetic remainder refund', refundId);
+  assert.equal((await payment.refund(admin.user, captured.id, 600, 'Synthetic remainder refund', refundId)).id, refund.id);
+  assert.equal((await call('/me/wallet', { token: customer.token })).availableMinor, 0);
+  const refunded = await persistence.one("SELECT SUM(amount_minor) AS total FROM refunds WHERE intent_id = ?::uuid AND status = 'completed'", captured.id);
+  assert.equal(refunded.total, 1000);
+
+  await call('/admin/promos', { token: admin.token, body: { code: 'PGLAST', amount: 2, maxUses: 1, days: 1, services: ['parcel'] } });
+  const compete = actor => fetch(`http://127.0.0.1:${server.address().port}/api/orders`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${actor.token}` },
+    body: JSON.stringify({ ...input, contact: actor.user.phone, promoCode: 'PGLAST', expectedDiscount: 2, requestId: randomUUID() }),
+  });
+  const contenders = await Promise.all([compete(customer), compete(friend)]);
+  assert.deepEqual(contenders.map(response => response.status).sort(), [200, 409]);
+  const rejected = await contenders.find(response => response.status === 409).json();
+  assert.equal(rejected.error, 'promo_used');
+  const redeemed = await persistence.one("SELECT COUNT(*) n FROM promo_redemptions r JOIN promo_codes p ON p.id = r.promo_id WHERE p.code = 'PGLAST'");
+  assert.equal(redeemed.n, 1);
+
   const stats=await call('/admin/stats',{token:admin.token});assert.equal(typeof stats.gmv,'number');
   assert.equal(stats.daily.length,14);
   const gone=await register(9);const countedBefore=(await call('/admin/stats',{token:admin.token})).users.customer;

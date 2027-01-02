@@ -1,6 +1,6 @@
 // A shop opens with something on its shelves: the usual items of its kind, already named in both languages, waiting only for a price.
 import { useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from './api';
 import { Art } from './art';
@@ -12,6 +12,8 @@ import { radius, space } from './theme';
 import { useTheme } from './theme-context';
 import { Button, ErrorText, Field, fill, haptic, Press, Rail, Row, Section, Txt, useCopy } from './ui';
 import { useOnce } from './use-once';
+import { wrapAbove } from './text-scale';
+import { useTextScale } from './use-text-scale';
 
 const priceOf = (text: string) => { const agorot = minorFromText(text); return Number.isSafeInteger(agorot) && agorot >= 1 ? agorot : null; };
 
@@ -23,7 +25,7 @@ export function missingStarters(kind: ShopKind, items: readonly Pick<MerchantIte
 
 /** An empty shelf: tap what you sell, write each price, add them all at once. */
 export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () => Promise<unknown> }) {
-  const { palette, colors, lines } = useTheme();
+  const { palette, colors, shadow } = useTheme();
   const { c, language, err, rtl } = useCopy();
   // By place in the kind's own list, in the order they were tapped, so each price stays with its item.
   const [picked, setPicked] = useState<{ index: number; price: string }[]>([]);
@@ -31,6 +33,7 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
   const [error, setError] = useState('');
   const requestId = useRef<string | null>(null);
   const once = useOnce();
+  const large = useTextScale() > wrapAbove, wide = useWindowDimensions().width < 360 || large; // two a row, so a name is never cut
   const nameOf = (item: StarterItem) => language === 'ar' ? item.nameAr : item.nameEn;
   const edit = (next: typeof picked) => { requestId.current = null; setError(''); setPicked(next); }; // another list is another request
   const ready = picked.length > 0 && picked.every(entry => priceOf(entry.price) !== null);
@@ -53,9 +56,9 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
     <View style={[styles.grid, { flexDirection: rtl ? 'row-reverse' : 'row' }]}>
       {kind.starterItems.map((item, index) => {
         const on = picked.some(entry => entry.index === index);
-        return <Press key={item.nameEn} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={nameOf(item)} disabled={busy} containerStyle={styles.cell}
+        return <Press key={item.nameEn} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={nameOf(item)} disabled={busy} containerStyle={[styles.cell, wide && { width: '50%' }]}
           onPress={() => { haptic.tap(); edit(on ? picked.filter(entry => entry.index !== index) : [...picked, { index, price: '' }]); }}
-          style={[styles.tile, { backgroundColor: on ? palette.card : lines.shop.tint, borderColor: on ? colors.action : 'transparent' }]}>
+          style={[styles.tile, { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? colors.action : 'transparent' }, !on && shadow]}>
           <Art name={item.art} size={62} rtl={rtl} />
           <Txt variant={on ? 'label' : 'caption'} center numberOfLines={2} style={{ color: palette.ink }}>{isolate(nameOf(item))}</Txt>
           {on && <View style={[styles.tick, rtl ? { left: space[2] } : { right: space[2] }]}><Ionicons name="checkmark-circle" size={22} color={colors.action} /></View>}
@@ -77,14 +80,14 @@ export function StarterShelf({ kind, onAdded }: { kind: ShopKind; onAdded: () =>
 
 /** A shop that already lists items: the usual ones it is missing, one tap from the form. */
 export function StarterRail({ items, onPick }: { items: StarterItem[]; onPick: (item: StarterItem) => void }) {
-  const { lines, palette } = useTheme();
+  const { palette, shadow } = useTheme();
   const { c, language, rtl } = useCopy();
   if (!items.length) return null;
   return <View style={{ marginBottom: space[4] }}>
     <Section title={c.merchantStarterMore} />
     <Rail contentStyle={{ paddingVertical: space[1] }}>{items.map(item => {
       const name = language === 'ar' ? item.nameAr : item.nameEn;
-      return <Press key={item.nameEn} onPress={() => onPick(item)} accessibilityLabel={`${c.merchantAddItem}: ${name}`} style={[styles.chip, { backgroundColor: lines.shop.tint }]}>
+      return <Press key={item.nameEn} onPress={() => onPick(item)} accessibilityLabel={`${c.merchantAddItem}: ${name}`} style={[styles.chip, { backgroundColor: palette.card }, shadow]}>
         <Art name={item.art} size={46} rtl={rtl} />
         <Txt variant="caption" center numberOfLines={2} style={{ color: palette.ink }}>{isolate(name)}</Txt>
       </Press>;

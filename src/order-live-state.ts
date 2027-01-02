@@ -23,6 +23,7 @@ type LiveOrderState = {
   myOffer?: { price?: number | null } | null;
   safetyHold?: boolean;
   shop?: unknown;
+  ride?: { arrivedAt?: number | null; graceUntil?: number | null; graceExtended?: boolean } | null;
   destinationChange?: unknown;
   pendingPickup?: unknown;
   dispute?: { status: string } | null;
@@ -38,7 +39,8 @@ const offerDigest = (offers: LiveOffer[] | null | undefined) => Array.isArray(of
   ? offers.map(o => `${o?.driverId ?? ''}:${o?.price ?? ''}`).join(',')
   : '';
 
-export function orderLiveStateTag(o: LiveOrderState): string {
+/** `rideState` false: the tag of apps from before stateV=2. Both sides build this string, so it changes only behind that version. */
+export function orderLiveStateTag(o: LiveOrderState, rideState = true): string {
   return JSON.stringify([
     o.status,
     o.updatedAt,
@@ -53,6 +55,7 @@ export function orderLiveStateTag(o: LiveOrderState): string {
     stringField(o.destinationChange, 'id'),
     ...(o.pendingPickup ? [stringField(o.pendingPickup, 'id')] : []),
     ...(o.dispute ? [`dispute:${o.dispute.status}`] : []),
+    ...(rideState && o.ride ? [`ride:${o.ride.arrivedAt ?? ''}:${o.ride.graceUntil ?? ''}:${o.ride.graceExtended ? 1 : 0}`] : []),
   ]);
 }
 

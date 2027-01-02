@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -183,7 +184,7 @@ try {
 
   const ceilingQuote = await call('/price', { token: customer.token, body: input });
   const priorCeiling = await persistence.one("SELECT value FROM settings WHERE key = 'orderCashCeiling'");
-  await call('/admin/settings', { token: admin.token, body: { orderCashCeiling: ceilingQuote.price - 1 } });
+  await saveAdminSettings(call, admin.token, { orderCashCeiling: ceilingQuote.price - 1 });
   assert.equal((await call('/orders', { token: customer.token, body: { ...input, quoteId: ceilingQuote.quoteId, requestId: randomUUID() }, expect: 409 })).error, 'over_cash_ceiling');
   if (priorCeiling) await persistence.run("UPDATE settings SET value = ? WHERE key = 'orderCashCeiling'", priorCeiling.value);
   else await persistence.run("DELETE FROM settings WHERE key = 'orderCashCeiling'");

@@ -169,6 +169,31 @@ export function buildArchivePayload({ places, streets, points, built, sourceFile
   };
 }
 
+/** Maximum degree step (~55 m) between street reverse-geocode samples, well inside pinLabel's 120 m street match radius. */
+export const STREET_SAMPLE_STEP = 0.0005;
+
+/** Emits street polyline samples spaced at most `step` degrees apart, interpolating long straight OSM segments. */
+export function sampleStreetLine(line, step = STREET_SAMPLE_STEP) {
+  const samples = [];
+  if (!Array.isArray(line) || !line.length) return samples;
+  const push = (lat, lng) => { samples.push(+lat.toFixed(5), +lng.toFixed(5)); };
+  let last = line[0];
+  push(last[0], last[1]);
+  for (let i = 1; i < line.length; i++) {
+    const next = line[i];
+    const span = Math.abs(next[0] - last[0]) + Math.abs(next[1] - last[1]);
+    if (span < step) continue;
+    const chunks = Math.max(1, Math.ceil(span / step));
+    for (let k = 1; k <= chunks; k++) {
+      push(last[0] + (next[0] - last[0]) * (k / chunks), last[1] + (next[1] - last[1]) * (k / chunks));
+    }
+    last = next;
+  }
+  const end = line[line.length - 1];
+  if (Math.abs(end[0] - last[0]) + Math.abs(end[1] - last[1]) > 1e-6) push(end[0], end[1]);
+  return samples;
+}
+
 const self = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === self) {
   const require = createRequire(import.meta.url);
@@ -193,7 +218,6 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
       pois.push(tuple);
     }
   };
-  const STEP = 0.0012; // about 130 m between a road's reverse-geocoding samples
   await new Promise((resolveDone, reject) => {
     createReadStream(file).pipe(parser()).pipe(new Writable({ objectMode: true, write(items, _, next) {
       for (const item of items) {
@@ -212,10 +236,7 @@ if (process.argv[1] && resolve(process.argv[1]) === self) {
             if (item.tags.military || EXCLUDED_BARRIERS.has(item.tags.barrier)) continue;
             const n = names(item.tags);
             if (!n) continue;
-            const samples = [];
-            let last = null;
-            for (const [a, b] of line) if (!last || Math.abs(a - last[0]) + Math.abs(b - last[1]) >= STEP) { samples.push(+a.toFixed(5), +b.toFixed(5)); last = [a, b]; }
-            roads.push({ ar: n.ar, en: n.en, samples });
+            roads.push({ ar: n.ar, en: n.en, samples: sampleStreetLine(line) });
           } else add(item.tags, lat, lng, `w${item.id}`);
         }
       }

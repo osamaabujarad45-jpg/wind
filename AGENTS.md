@@ -6,6 +6,18 @@ Run all tests, builds and Docker workloads on an existing remote Docker sandbox 
 
 Verify the remote engine and available resources before starting. Use a separate remote workspace for each checkout. Run one job at a time, set a timeout, and cap workers, CPU and memory for the job and its sidecars. Clean up only that job's transient resources. Do not globally prune, restart Docker or WSL, change machine settings or provision resources without the owner's approval. This rule supersedes older local-runner instructions.
 
+## Anti-churn & workspace hygiene — owner-approved, 29 December 2026
+
+Follow these operating limits to keep work fast, clean and reviewable:
+
+1. **One narrow scope per commit and PR.** Never mix unrelated persistence, UI, release-script, and coordination edits into one large uncommitted working tree. Commit and push `tasks/DUET-JOBS.md` promptly so parallel sessions are never blocked.
+2. **Keep threads short and single-milestone.** Retire or settle a thread after one milestone (~15–20 runs) and start a fresh thread from the single canonical status doc rather than letting one thread accumulate dozens of compactions.
+3. **Use `test.ps1` for remote sandbox gates.** Always run cloud checks via `pwsh -File test.ps1` (pinned Node `v24.12.0`, automatic temp-dir cleanup). Never create ad-hoc `/home/agent/workspace/wind-*` or `/tmp/wind-*` copies that leak disk space, and keep each sandbox's lockfile-matching prepared dependency tree intact.
+4. **Keep `.scratch/` empty of disposable archives.** Delete temporary `.tar`, `.tar.gz`, and superseded `.apk` files immediately after a run; store durable private evidence (screenshots, authoritative QA APKs, logs) outside OneDrive under `C:\w\wind-private-evidence\`.
+5. **Single live status pointer.** Record live `codex/wind5-quality-1226` status only in `docs/operations/WIND5-NEXT-LEAD-HANDOFF-2026-12-28.md` and executed gate records in `tasks/evidence.md`. Do not duplicate live candidate SHAs in `tasks/plan.md` or `docs/operations/WIND5-DOT-MEMORY.md`.
+6. **Stop repeating failing infrastructure loops.** After two identical disk/OOM/sandbox build failures, stop retrying the same command and either clean verified Wind bloat (with owner approval) or use EAS Build (`eas build`) for signed Android APKs.
+7. **Prune finished worktrees and merged branches.** Remove a worktree once its branch merges (and keep GitHub auto-delete-branch-on-merge enabled) so stale checkouts do not accumulate on disk or inside OneDrive.
+
 ## Standing delivery approval — owner instruction, 26 November 2026
 
 The owner authorizes automatic commits, normal pushes, pull requests, merges and deployments for completed work in the requested Fastship scope, after the review and verification gates below pass. Proceed without another permission question for these covered actions. This replaces older repository/handoff requirements to ask separately for each routine commit, push or deployment; newer task-specific instructions still take precedence.
@@ -18,7 +30,36 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 6. **Stay within the approval.** Credentials/account access, new spending commitments or resources, a new production target, destructive data operations, a database-platform cutover and unrequested provider/feature activation still need the missing owner input or explicit authorization. Existing safety, compatibility, regional and feature gates remain binding. Continue independent work while a genuine input is missing; report the exact blocker instead of asking the owner to fix code, tests or tooling.
 7. **Report the result.** Record reviewer verdicts and scope, commit SHA/branch, checks and device/build identity, PR link when applicable, actual deployed revision or the reason deployment was not applicable/blocked, and the next concrete task from current project knowledge.
 
+## Subagent routing and speed — owner instruction, 2 January 2027
+
+This standing override supersedes conflicting routing, model, effort, and speed instructions in older sections.
+
+- **UI and design work (specs, implementation, UI/design review)**: Use **only** `gpt-6.3-astra` (`codex_hub`, `serviceTier: "default"`, task-matched `low`/`medium`/`high`) and `gemini-helium` (Antigravity Pro seats `antigravity`, `antigravity_2`, `antigravity_3`, `antigravity_4`, task-matched `low`/`medium`/`high`). Do not route UI or design work to other models.
+- **Codex Hub** (`codex_hub`): Use `gpt-6.2-sol` or `gpt-6.3-astra` at standard speed (`serviceTier: "default"`). Never pass `serviceTier: "priority"`. Match `reasoningEffort` to the task with `low`, `medium`, or `high`. Use `xhigh` only when explicitly requested. Keep briefs to four concise parts: Goal, Context, Constraints, and Definition of Done.
+- **Low-risk bounded tasks and read-only audits or rechecks** *(standing rule, adjustable as needed)*: Use **Mistral 5 Nano (Preview)** (`acpRegistry_mistral_vibe`, `mistral-5-0-nano`, `thinking: "max"`), with **Grok Auto** (`cursor` / Grok Build, `model: "default"`) as fallback when Mistral is unavailable. Route only bounded, low-risk tasks and focused read-only rechecks suited to these models so code quality stays protected; keep complex server, auth, money, persistence, and architecture work on `codex_hub` (`gpt-6.2-sol`/`gpt-6.3-astra`) and Antigravity Pro (`gemini-4-neon`/`gemini-helium`). Do **not** use SubQ for low-risk tasks, and **never** use Kimi at all.
+- **Manual owner overrides**: Never cancel, override, or alter a subagent when the owner manually changes its model or effort.
+- **Antigravity Pro**: Use `gemini-helium` or `gemini-4-neon` at task-matched `low`, `medium`, or `high` effort. Use only `antigravity`, `antigravity_2`, `antigravity_3`, and `antigravity_4`. Never use the Free seats `antigravity_5` and `antigravity_6`.
+- Keep strict non-writer independence, two independent approvals from different routes for authentication, money, persistence, and deployment, and the remote SSH Docker sandbox rules.
+
+## Active 4-role workflow — owner instruction, 29 December 2026
+
+This is the active team roster and operating workflow. It supersedes the 23 December and 13 December route tables below while preserving their working discipline (availability-aware `orchestrator_capabilities`, task-matched effort, pre-packed briefs, deadlines, and checking every finding in code).
+
+| Role | `delegate_task` target | Owns |
+| --- | --- | --- |
+| **Overall Lead** | **Gemini 4 Neon** (Antigravity Pro, e.g. `antigravity_2`/`antigravity_4`, `gemini-4-neon`, `thought_level: "xhigh"`) | Orchestration, pre-packed briefs, single-writer control, serial SSH Docker sandbox jobs (`pwsh -File test.ps1`), exact-tree provenance (temp `GIT_INDEX_FILE` + `git add -A` + `git write-tree`), verifying every finding in code, commits/pushes/PRs, and owner deliverables. |
+| **Primary Design Leader** | **Claude Opus 5.6** (`claudeAgent`, `claude-opus-5-6`, `effort: "medium"` for specs/full reviews, `"low"` for narrow rechecks; backup instance `D`) | Wind 6 Monochrome design system, pre-code 1-page visual/copy/capture specs, post-code PNG + diff design sign-off, and owner critique triage. |
+| **Implementation Engineer** | **GPT 6.3 Astra** (`codex_hub`, `gpt-6.3-astra`, `serviceTier: "priority"`, task-matched `reasoningEffort`: `"low"` \| `"medium"` \| `"high"` \| `"xhigh"`) | Executing code/UI/server/test slices guided by a frozen Lead + Opus spec (single writer per file). **NEVER** personal `codex` (`~/.codex`) and **NEVER** `opencode` `azure-astra`. |
+| **Independent Reviewers** | Cross-family non-writer routes: **Antigravity Pro seats only** (`antigravity_3`/`antigravity_4` — **NEVER** `antigravity_5` or `antigravity_6` Free), **Kimi K3.1 Pro** (`opencode`, `nvidia-kimi/kimi-k3.1-pro`, `variant: "high"` or `"max"`), **Ember 1.1** (`opencode`, `openrouter/meta/muse-ember-1.1:free`, `variant: "max"`) | Independent read-only code, logic, auth/money/persistence, and evidence verification. |
+
+- **Strict non-writer independence:** No route may review its own diff. Opus design sign-off is not an independent code approval; pair it with a separate non-writer code reviewer. If the Overall Lead (Gemini Neon) edits a file directly, no Gemini/Antigravity model may review that change (use GPT 6.3 Astra, plus Opus 5.6 or Ember 1.1 where two reviews or design sign-off apply). Authentication, money, persistence, and deployment changes still require two independent non-writer approvals from two different routes.
+- **Immutable review packets, never steering:** Supply base SHA, candidate tree SHA, exact changed paths, UTF-8 patch + SHA-256, spec/requirements, affected callers, gate logs, known evidence limits, and numbered risk questions. Reviewers work strictly read-only, never see each other's verdicts beforehand, cite `file:line` or PNG evidence and the riskiest path tested, and return an explicit `APPROVED` or `CHANGES_REQUIRED`.
+- **Pre-Code & Post-Code Handshakes:** Before Astra codes a UI/feature slice, Opus signs a 1-page spec (files, state hierarchy, tokens/kit, exact AR/EN copy + all viewers, pinned tests, exact capture matrix), Astra replies once with any code/test conflicts, and Opus freezes the spec. Post-code review is capped at **1 full review + 1 delta recheck**; if a 3rd round would be needed, stop and fix the spec.
+- **No restricted child modes:** Children run with full access; never use SubQ, personal `codex`, `opencode` `azure-astra`, or Free Antigravity seats (`antigravity_5`/`antigravity_6`).
+
 ## Subagent routes — owner instruction, 23 December 2026
+
+> **Superseded for lead and routes by the 29 December 4-role workflow above.**
 
 This is the current roster. It replaces the routes, models and failover order in the two sections below; their working discipline (task-matched effort, packed briefs, deadlines, checking each finding in code) still applies. The lead is Claude Opus 5.6.
 
@@ -174,9 +215,15 @@ Docs: https://docs.expo.dev/eas/index.md
 
 > Failover moves only between the routes in "Subagent routes — owner instruction, 23 December 2026".
 
-- Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Subagent models and effort" before dispatch; a one-shot deadline timer is not a poll loop.
+- Monitor delegated work through the harness's Monitor tool where supported, or completion/failure/timeout notifications. Honor its `next` instruction; use supported waits and retry scheduling, not sleep/status-poll loops. Set the time limit and deadline timer described in "Active 4-role workflow — owner instruction, 29 December 2026" before dispatch; a one-shot deadline timer is not a poll loop.
 - On a stall, an error, a rate limit or a missed deadline, preserve the task ID, exact error and useful checkpoint, then cancel and move the brief to the next model on the list at once. Skip a model or pool whose quota is exhausted until its reported reset window (`resets_at` / `Retry-After`) — never let a worker sleep silently inside a long `Retry-After` loop; fail fast and advance down the ladder. A wait returning early does not by itself prove the child is stuck.
 - The owner authorizes automatic provider/model failover for this repo. Follow the list in "Subagent models and effort" above; skip a model whose pool is exhausted or in cooldown. Discover exact IDs. Use the effort that section names for the task. Record and report the old/new model, provider, effort and reason. Task-specific owner restrictions still win.
 - Cancel a still-running task before replacing it; preserve its files and pass a concise checkpoint plus remaining acceptance checks to the replacement. Reviews and rechecks use a new delegated task. Keep one writer per file.
 - Apply the same move-on policy to replacements. Track attempted provider/model pairs to avoid cycling through exhausted pools. Continue until the work passes its original checks or all viable alternatives are exhausted; then report exact failures and the owner action needed while continuing independent work.
 - Failover never relaxes review/test gates, changes task scope, or grants permission for paid infrastructure, production migrations, service activation or data deletion.
+
+## CodeScene
+
+Owner's rule, 1 January 2027: every new code file scores at least 9.5, aiming for 9.9 or more, and no existing file scores lower than before. When two options are open, take the one with the better result for users, not the quicker one. CodeScene's pull request gate for new code has no score setting, so it stays on at its strictest and the 9.5 minimum is checked here before each commit.
+
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.

@@ -12,7 +12,7 @@ The API is `server/main.ts`: Node 24 with `node:http` and `node:sqlite`. Its onl
 
 ## Current live deployment — 24 December 2026 (web `1.1.20`, APK `1.1.20`)
 
-The workspace targets **1.1.20** (Expo SDK 57). Production web/API runs on the Israel Central Azure VM at **`https://windapp-ps.israelcentral.cloudapp.azure.com`**. The published Android app is `1.1.20` `vc79`. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
+The source candidate is **1.1.22** (Expo SDK 57). The 24 December release record is separate. Production web/API runs on the Israel Central Azure VM at **`https://windapp-ps.israelcentral.cloudapp.azure.com`**. The published Android app is `1.1.20` `vc79`. Release paths, hashes, fallbacks and rollback steps are kept in one place: [`docs/INDEX.md`](docs/INDEX.md), [`docs/CURRENT-WORK.md`](docs/CURRENT-WORK.md) and [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
 - **Scope:** Wind is designed as one app for three lines (ride, send, shop), and all three are on in production (`WIND_ENABLED_SERVICES=parcel,ride,shop`, owner instruction of 23 December 2026, which replaces the parcel-only decision C73). See [`tasks/pilot-gap-register.md`](tasks/pilot-gap-register.md) for reconciled capabilities and open invitation blockers.
 - **Retired/historical hosts:** earlier Railway (`wind-production-72aa.up.railway.app`) and earlier Azure (`4.223.118.16.sslip.io`, `20.217.202.98.sslip.io`) endpoints are retired.
@@ -67,15 +67,17 @@ npm run test:load                    # bounded local load test: throughput, thro
 npx expo-doctor
 ```
 
-Browser checks require Playwright Chromium (`npx playwright install chromium`).
+Run `./test.ps1` in PowerShell 7.4+ on the control PC. It sends a Git archive over SSH and runs both typechecks, lint, unit tests, persistence and the web export in order. Unit and persistence each get fresh PostgreSQL 18 / PostGIS 3.6 and matching client tools. `./test.ps1 -Suite parity` runs the 12 PostgreSQL 16 / PostGIS 3.4 compatibility suites in their own database. See the [test and platform matrix](SPEC-test-release-operations.md) for working-tree checks, browser and device requirements.
+
+`./test.ps1 -Suite browser` checks the install guide in Chromium, Firefox and WebKit. The wider role journeys below require Playwright Chromium.
 They use throwaway databases and localhost:4188; run them sequentially. Map tiles
 load from OpenFreeMap. The role suite controls GPS and OSRM responses for repeatable
 failure/retry checks. Results and screenshots are under `.expo/scenarios/`.
 
-For an attached, unlocked Android phone with Chrome and USB debugging enabled,
+For the attached, unlocked OPPO CPH2127 with Chrome and USB debugging enabled,
 after running `test:scenarios` on the remote Docker sandbox (which binds remote `127.0.0.1:4188` inside the runner):
 
-On this PC (ADB + bidirectional SSH tunnel to the sandbox):
+On this PC, select the verified physical transport with `ANDROID_SERIAL` if USB and Wi-Fi both appear. Use ADB and a bidirectional SSH tunnel to the sandbox.
 
 ```bash
 adb reverse tcp:4188 tcp:4188

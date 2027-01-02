@@ -2,7 +2,7 @@
 // Night or Automatic choice is saved on this device (Account, every role; Automatic is Night only for captains).
 // The swap is instant, with no animated transition, so reduced motion has nothing to stop and the new theme reads at once.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { Appearance, AppState, Platform, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { curvedScale, lineHeightFor } from './text-scale';
 import { storage } from './storage';
 import { useSession } from './session';
@@ -24,6 +24,7 @@ export interface ThemeKit {
   /** Badge pairs that are not journey states (roles, promos, shop open). */
   tones: ReturnType<typeof tonesFor>;
   shadow: ViewStyle;
+  heroShadow: ViewStyle;
   sheetShadow: ViewStyle;
   /** What floats over the map or a scene: map controls, coach pills (design system 3, `shadow-float`). */
   floatShadow: ViewStyle;
@@ -47,7 +48,7 @@ const kit = (name: ThemeName): ThemeKit => ({
   statusTone: Object.fromEntries((Object.entries(journeyState) as [OrderStatus, JourneyState][])
     .map(([status, state]) => [status, stateLook[name][state]])) as Record<OrderStatus, StateLook>,
   tones: tonesFor(palettes[name]),
-  shadow: { boxShadow: shadows[name].card }, sheetShadow: { boxShadow: shadows[name].sheet }, floatShadow: { boxShadow: shadows[name].float },
+  shadow: { boxShadow: shadows[name].card }, heroShadow: { boxShadow: shadows[name].hero }, sheetShadow: { boxShadow: shadows[name].sheet }, floatShadow: { boxShadow: shadows[name].float },
 });
 export const themeKits: Record<ThemeName, ThemeKit> = { day: kit('day'), night: kit('night') };
 
@@ -83,6 +84,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     void storage.set(THEME_KEY, next).catch(() => {});
   }, []);
   const name = resolveTheme(choice, captain, dark);
+  // Keep Android's native controls in the same appearance as the resolved Wind theme.
+  useEffect(() => {
+    if (Platform.OS === 'android' && ready) {
+      const night = name === 'night';
+      Appearance.setColorScheme(night ? 'dark' : 'light');
+      // The native activity plugin is authoritative for the navigation bar. Expo
+      // navigation-bar's style names describe content color, so calling it here
+      // would reverse Wind's Night/Day mapping after the native sync.
+    }
+  }, [name, ready]);
   const value = useMemo<Theme>(() => ({ ...themeKits[name], choice, setChoice, ready }), [name, choice, setChoice, ready]);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;

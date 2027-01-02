@@ -43,7 +43,7 @@ export function AdminAssign({ order, busy, act }: { order: Order; busy: boolean;
           const label = [d.name, vehicle, d.plate].filter(Boolean).join(' · '); // spoken: no bidi marks (the visible line isolates)
           const subtitle = [vehicle, d.plate && ltr(d.plate)].filter(Boolean).join(' · ') || undefined;
           const blocked = !d.eligible
-            ? `${c.assignBlockedPrefix} ${(d.reason && words[`assign_no_${d.reason}`]) || d.reason || ''}`
+            ? `${c.assignBlockedPrefix} ${(d.reason && (words[`assign_no_${d.reason}`] || words[`err_${d.reason}`])) || d.reason || ''}`
             : busy ? c.wait_busy : undefined;
           return <View key={d.id}>
             <OptionRow

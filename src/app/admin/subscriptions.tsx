@@ -41,9 +41,9 @@ export default function Subscriptions() {
 
   return <Screen onRefresh={reload} scrollRef={list}>
     <Header title={c.subscriptions} />
-    <ErrorText>{actionError || (error && err(error))}</ErrorText>
+    <ErrorText>{actionError || (data && error && err(error))}</ErrorText>
     {data?.some(sub => sub.status === 'pending') && <Txt variant="h2" header>{c.pendingSubs}</Txt>}
-    {!data ? <Loading failed={!!error} onRetry={reload} /> : data.length === 0 ? <Empty icon="sparkles-outline" title={c.noSubscriptions} />
+    {!data ? <Loading failed={!!error} onRetry={reload} error={error} /> : data.length === 0 ? <Empty icon="sparkles-outline" title={c.noSubscriptions} />
       : [...data].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending')).map(sub => <AdminLine key={sub.id}>
         <Row gap={12} style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
           <View style={{ flex: 1, minWidth: 130 }}>

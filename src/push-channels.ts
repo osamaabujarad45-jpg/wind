@@ -8,7 +8,7 @@ export type PushChannel = { id: string; importance: PushChannelImportance; name:
 /** Every channel, its importance, localized OS channel name, and the delivered kinds it carries. A kind belongs to exactly one channel. */
 export const PUSH_CHANNELS: readonly PushChannel[] = [
   { id: 'jobs.v1', importance: 'high', name: { ar: 'الطلبات والعروض', en: 'Jobs and offers' }, kinds: ['job', 'offer', 'offer_accepted', 'decided', 'approved', 'admin_assigned',
-    'admin_unassigned', 'destination_request', 'pickup_request', 'captain_offline', 'captain_idle'] },
+    'admin_unassigned', 'destination_request', 'pickup_request', 'captain_offline', 'captain_idle', 'location_silent'] },
   { id: 'status.v1', importance: 'default', name: { ar: 'حالة الطلب', en: 'Order updates' }, kinds: ['assigned', 'at_pickup', 'in_transit', 'completed', 'released',
     'cancelled', 'on_hold', 'returning', 'returned', 'destination_accepted', 'destination_declined', 'pickup_accepted', 'pickup_declined', 'dispatch_assigned',
     'office', 'shop_consent', 'shop_update', 'unaccepted', 'account_update', 'profile_update', 'captain_profile_update',

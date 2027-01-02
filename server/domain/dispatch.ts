@@ -2,7 +2,7 @@ import { orderPairBlocked, pairOpenSql } from './pair-blocks.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { optionsFor, poolable, rideSeatDemand, rideVehiclesFor, seatsFor, type Point, type Service } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults } from './eligibility.ts';
+import { Eligibility, approachMaxAgeMs, dispatchEnabled, eligibilityDefaults, orderTownPaused } from './eligibility.ts';
 import { enqueuePush } from './events.ts';
 
 type Fail = (status: number, message: string) => never;
@@ -151,8 +151,9 @@ export class Dispatch {
     if (!this.enabled() || !(await this.available())) return null;
     const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId);
     await this.db.one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `dispatch:${orderId}`);
-    if (!order || order.service !== 'ride' || order.status !== 'searching') return null;
-    return this.startRoundLocked(order, now);
+    if (!order || order.service !== 'ride' || order.status !== 'searching' || await orderTownPaused(this.db, order)) return null;
+    const started = await this.startRoundLocked(order, now);
+    return started?.offer ? started : null;
   }
 
   private async verifyVehiclePooling(vehicle: Row, driverId: number, order: Row, req: Row | undefined) {
@@ -328,8 +329,8 @@ export class Dispatch {
           order.version, order.assignment_epoch, session.id, v.id, d.revision, v.revision, policy.revision, req.revision, run.revision,
           candidate.pickupEtaSeconds, candidate.idleSeconds, candidate.idleCreditSeconds, candidate.rankScore, candidate.etaEstimated ? 1 : 0);
         await this.db.run('UPDATE dispatch_rounds SET offers_issued=offers_issued+1 WHERE id=?::uuid', roundId);
-        await enqueuePush(this.db, [candidate.driverId], 'offer', Number(order.id));
-        return { ...offer!, leaseNonce: nonce };
+        const queued = await enqueuePush(this.db, [candidate.driverId], 'offer', Number(order.id), { offerId });
+        return { ...offer!, leaseNonce: nonce, notified: queued > 0 };
       } catch (error) { if (this.isConflict(error)) continue; throw error; }
     }
     return exhaust(blockedByDeadline || Date.now() >= deadline ? 'deadline' : 'no_driver');
@@ -362,33 +363,52 @@ export class Dispatch {
     await this.startRoundLocked(order!, Date.now());
     return { ok: true, orderId, dispatch: await this.summary(orderId) };
   }
+  private async isReusableOpenOffer(order: Row, offer: Row) {
+    if (!sameOrderSnapshot(order, offer) || offer.selected_vehicle_id !== offer.vehicle_id) return false;
+    if (!rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)) return false;
+    return this.offerVehicleCompatible(
+      { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
+      Number(offer.driver_id),
+      order,
+      { seats: offer.assessed_seats },
+    );
+  }
+  private async offerNotified(offer: Row): Promise<boolean> {
+    const driverId = Number(offer.driver_id);
+    return Boolean(await this.db.one(
+      `SELECT 1 FROM outbox o JOIN domain_events e ON e.id=o.event_id
+        WHERE e.order_id=? AND e.type='notification.requested' AND e.payload->>'kind'='offer'
+          AND e.payload->>'offerId'=? AND (o.destination LIKE ? OR o.destination LIKE ?) LIMIT 1`,
+      Number(offer.order_id), String(offer.id), `webpush:${driverId}:%`, `expon:${driverId}:%`,
+    ));
+  }
+  private async resolveOpenRound(order: Row, open: Row, now: number) {
+    const offer = await this.db.one(`SELECT o.*, u.vehicle AS driver_vehicle, v.class AS vehicle_class, v.seats AS approved_seats,
+      d.vehicle_id AS selected_vehicle_id, q.seats AS assessed_seats FROM dispatch_offers o
+      JOIN users u ON u.id=o.driver_id JOIN vehicles v ON v.id=o.vehicle_id
+      LEFT JOIN driver_eligibility d ON d.driver_id=o.driver_id LEFT JOIN order_requirements q ON q.order_id=o.order_id
+      WHERE o.round_id=?::uuid AND o.state='open' LIMIT 1`, open.id);
+    if (!offer) {
+      const issued = await this.issueNext(open.id, now) ?? null;
+      return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', open.id),
+        offer: issued, notified: Boolean(issued?.notified) };
+    }
+    if (await this.isReusableOpenOffer(order, offer) || !await this.retireOffer(offer.id, now)) {
+      return { round: open, offer, notified: await this.offerNotified(offer) };
+    }
+    const next = await this.db.one("SELECT * FROM dispatch_offers WHERE round_id=?::uuid AND state='open' LIMIT 1", open.id) ?? null;
+    return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', open.id),
+      offer: next, notified: next ? await this.offerNotified(next) : false };
+  }
   private async startRoundLocked(order: Row, now: number) {
     const open = await this.db.one("SELECT * FROM dispatch_rounds WHERE order_id=? AND state='open' ORDER BY round_number DESC LIMIT 1", order.id);
-    if (open) {
-      const offer = await this.db.one(`SELECT o.*, u.vehicle AS driver_vehicle, v.class AS vehicle_class, v.seats AS approved_seats,
-        d.vehicle_id AS selected_vehicle_id, q.seats AS assessed_seats FROM dispatch_offers o
-        JOIN users u ON u.id=o.driver_id JOIN vehicles v ON v.id=o.vehicle_id
-        LEFT JOIN driver_eligibility d ON d.driver_id=o.driver_id LEFT JOIN order_requirements q ON q.order_id=o.order_id
-        WHERE o.round_id=?::uuid AND o.state='open' LIMIT 1`, open.id);
-      if (offer && sameOrderSnapshot(order, offer) && offer.selected_vehicle_id === offer.vehicle_id
-        && rideFits(offer.driver_vehicle, offer.vehicle_class, offer.approved_seats, order.option, offer.assessed_seats)
-        && await this.offerVehicleCompatible(
-          { id: offer.vehicle_id, class: offer.vehicle_class, seats: offer.approved_seats },
-          Number(offer.driver_id),
-          order,
-          { seats: offer.assessed_seats },
-        )) return { round: open, offer };
-      if (!offer) await this.issueNext(open.id, now);
-      else if (!await this.retireOffer(offer.id, now)) return { round: open, offer };
-      return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', open.id),
-        offer: await this.db.one("SELECT * FROM dispatch_offers WHERE round_id=?::uuid AND state='open' LIMIT 1", open.id) ?? null };
-    }
+    if (open) return this.resolveOpenRound(order, open, now);
     const last = await this.db.one('SELECT COALESCE(MAX(round_number),0) AS n FROM dispatch_rounds WHERE order_id=?', order.id);
     const roundId = randomUUID();
     await this.db.run("INSERT INTO dispatch_rounds(id,order_id,round_number,state,started_at,deadline_at,offers_issued) VALUES(?::uuid,?,?, 'open',?,?,0)",
       roundId, order.id, Number(last!.n) + 1, now, now + eligibilityDefaults.dispatchSearchSeconds * 1000);
     const offer = await this.issueNext(roundId, now) ?? null;
-    return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', roundId), offer };
+    return { round: await this.db.one('SELECT * FROM dispatch_rounds WHERE id=?::uuid', roundId), offer, notified: Boolean(offer?.notified) };
   }
 
   async hasOpenOffer(orderId: number): Promise<boolean> {

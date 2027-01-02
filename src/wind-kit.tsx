@@ -1,27 +1,64 @@
-// Wind design system 3: the components the redesigned screens are built from (docs/design/system-2026-12/COMPONENTS.md).
-// Each one matches a part of the "Components" board on the design canvas. Older primitives (Txt, Button, IconButton, Press,
+// Wind 5, "the sign": the shared pieces the screens are built from (docs/design/SYSTEM.md). Older primitives (Txt, Button, IconButton, Press,
 // ListRow, Badge, Pulse, Radar, Empty, CodeField, Choices, FilterChips, Stepper, TabBar) stay in ./ui and are used as they are.
-import { useEffect, useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { useTextScale } from './use-text-scale';
+import { Children, Fragment, useEffect, useState } from 'react';
+import { Animated, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { OrderStatus, Service } from './model';
-import { brand, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
+import { brandInk, journeyState, layers, lineOf, motion, radius, sizes, space, type Line } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Art, type ArtName } from './art';
+import { Art, type ArtName, type HeroName } from './art';
 import Moving, { css, cubicBezier, useReducedMotion } from './motion';
 import { wrapAbove } from './text-scale';
-import { Avatar, focusRing, iconSize, isKeyboardFocus, Press, Pulse, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
+import { Avatar, fill, focusRing, iconSize, isKeyboardFocus, Press, Pulse, RailContext, stateIcon, Txt, useCopy, webNoOutline, type IconName } from './ui';
 import { aloud, isolate, ltr } from './model';
 
 export const lineIcon: Record<Line, IconName> = { ride: 'car-outline', send: 'cube-outline', shop: 'bag-handle-outline' };
 
-/** Floating controls over the map, stacked in the end corner, clear of the sheet's resting peek. */
+/** Every floating button of a map screen, joined in one upright strip in the end corner, clear of the sheet's resting edge.
+ *  One strip means nothing can drift into its neighbour: a screen adds a button here, never beside it. */
 export function MapControls({ bottom, sideInset = 0, children }: { bottom: number; sideInset?: number; children: React.ReactNode }) {
   const { rtl } = useCopy();
-  return <View pointerEvents="box-none" style={[{ position: 'absolute', zIndex: layers.controls, gap: space[2], bottom: bottom + space[4] }, rtl ? { left: space[4] + sideInset } : { right: space[4] + sideInset }]}>{children}</View>;
+  return <View pointerEvents="box-none" style={[{ position: 'absolute', zIndex: layers.controls, bottom: bottom + space[3] }, rtl ? { left: space[3] + sideInset } : { right: space[3] + sideInset }]}>
+    <ControlStrip>{children}</ControlStrip>
+  </View>;
 }
 
-/** A labelled pill floating on the map (identity, Roads, a step title). 44 tall, the float shadow, never a status. */
+/** Buttons that share one plate, split by hairlines: upright beside the map, or `across` in a top bar. */
+export function ControlStrip({ children, across = false, style }: { children: React.ReactNode; across?: boolean; style?: StyleProp<ViewStyle> }) {
+  const { palette, floatShadow } = useTheme();
+  const { row } = useCopy();
+  const items = Children.toArray(children).filter(Boolean);
+  if (!items.length) return null;
+  return <RailContext.Provider value>
+    <View style={[{ borderRadius: radius.lg, backgroundColor: palette.card, flexDirection: across ? row : 'column', alignItems: 'center' }, floatShadow, style]}>
+      {items.map((item, i) => <Fragment key={i}>
+        {i > 0 && !across && <View style={{ height: 1, alignSelf: 'stretch', marginHorizontal: space[2], backgroundColor: palette.hair }} />}
+        {item}
+      </Fragment>)}
+    </View>
+  </RailContext.Provider>;
+}
+
+/** The white hero card of a journey: holds a single fact (the arrival, the price, the day's earnings) with clean type hierarchy
+ *  and subtle shadow (hairline at Night). No filled hero blocks. */
+export function SignPanel({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const { colors, heroShadow } = useTheme();
+  return <View style={[{ borderRadius: radius.lg, backgroundColor: colors.sign, paddingHorizontal: space[4], paddingVertical: space[4], gap: space[3] }, heroShadow, style]}>{children}</View>;
+}
+
+/** Where a trip starts (an open ring) and where it ends (a solid pin): the same two marks on the map, in lists and in forms. */
+export function StopMark({ end = false, size = 16, color, hole }: { end?: boolean; size?: number; color?: string; hole?: string }) {
+  const { palette } = useTheme();
+  const ink = color ?? palette.forest, gap = hole ?? palette.card;
+  if (!end) return <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: size * 0.27, borderColor: ink, backgroundColor: gap }} />;
+  return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: size * 0.9, height: size * 0.9, borderRadius: size * 0.45, borderBottomRightRadius: 1, backgroundColor: ink, transform: [{ rotate: '45deg' }] }} />
+    <View style={{ position: 'absolute', width: size * 0.32, height: size * 0.32, borderRadius: size * 0.16, backgroundColor: gap }} />
+  </View>;
+}
+
+/** A labelled plate floating on the map (identity, Roads, a step title). 48 tall, the float shadow, never a status. */
 export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
   icon?: IconName; label: string; onPress?: () => void; leading?: React.ReactNode; accessibilityLabel?: string;
 }) {
@@ -35,8 +72,22 @@ export function MapChip({ icon, label, onPress, leading, accessibilityLabel }: {
     : <View accessible={!!accessibilityLabel} style={[styles.chip, floatShadow, { flexDirection: row, flexShrink: 1 }]} accessibilityLabel={aloud(accessibilityLabel)}>{body}</View>;
 }
 
-/** What each line looks like in 3D, everywhere it is offered: Home, Welcome and the booking's own options. */
-export const lineArt: Record<Line, ArtName> = { ride: 'car', send: 'parcel', shop: 'bag' };
+/** Home's compact place rail. Saved places book immediately, while empty slots open the add flow. */
+export function QuickChips({ items, onPress }: { items: { key: string; label: string; icon: IconName; saved: boolean; accessibilityLabel?: string }[]; onPress: (item: { key: string; saved: boolean }) => void }) {
+  const { palette } = useTheme();
+  const { row } = useCopy();
+  return <View style={{ flexDirection: row, gap: space[2], minHeight: sizes.control }} accessibilityRole="toolbar">
+    {items.map(item => <Press key={item.key} onPress={() => onPress(item)} accessibilityLabel={item.accessibilityLabel ?? item.label}
+      containerStyle={item.key === 'other' ? { width: sizes.control } : { flex: 1 }}
+      style={{ minHeight: sizes.control, width: item.key === 'other' ? sizes.control : undefined, flex: item.key === 'other' ? undefined : 1, borderRadius: radius.md, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, paddingHorizontal: space[2], flexDirection: row, alignItems: 'center', justifyContent: 'center', gap: space[1] }}>
+      <Ionicons name={item.icon} size={20} color={palette.ink} />
+      {item.key !== 'other' && <Txt variant="label" numberOfLines={1}>{item.label}</Txt>}
+    </Press>)}
+  </View>;
+}
+
+/** What each line looks like, everywhere it is offered: Home, Welcome and the booking's own options. */
+export const lineArt = { ride: 'car', send: 'parcel', shop: 'bag' } as const satisfies Record<Line, HeroName>;
 // The chosen object arrives in its own way: the car drives in, the parcel drops, the bag swings on its handles.
 const drive = (from: number) => ({ from: { transform: [{ translateX: from }] }, '70%': { transform: [{ translateX: -from / 9 }] }, to: { transform: [{ translateX: 0 }] } });
 const arrival = {
@@ -46,46 +97,87 @@ const arrival = {
 } as const;
 const { lift } = css.create({ lift: { transitionProperty: 'transform', transitionDuration: '260ms', transitionTimingFunction: cubicBezier(0.34, 1.45, 0.64, 1) } });
 
-/** The three lines on Home as a radio group of 3D tiles (only enabled lines). The chosen one wears an ink edge and its object
- *  stands taller, so the choice never depends on colour. `compact` keeps one short row beside live orders and on short windows. */
-export function ServiceTiles({ value, onChange, items, label: groupLabel, compact = false }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; compact?: boolean }) {
-  const { palette, colors, lines } = useTheme();
+type ServiceTileSize = 'tall' | 'medium' | 'flat';
+function serviceTileSizeStyle(styles: ReturnType<typeof useStyles>, size: ServiceTileSize, flat: boolean, row: 'row' | 'row-reverse') {
+  if (flat) return [styles.serviceFlat, { flexDirection: row }];
+  return size === 'medium' ? styles.serviceMedium : styles.serviceTall;
+}
+function serviceTileArtSize(size: ServiceTileSize, flat: boolean) {
+  if (flat) return 36;
+  return size === 'medium' ? 44 : 76;
+}
+function serviceTileBorderStyle(on: boolean, flat: boolean, colors: ReturnType<typeof useTheme>['colors'], palette: ReturnType<typeof useTheme>['palette']) {
+  const frame = { backgroundColor: on ? colors.actionSoft : palette.card, borderColor: on ? palette.forest : palette.line, borderWidth: on ? 2 : 1 };
+  if (on) return frame;
+  return [frame, flat ? { paddingHorizontal: space[1] + 1, paddingVertical: space[1] + 1 } : { paddingHorizontal: space[1] + 1, paddingBottom: space[1] + 1 }];
+}
+function serviceArrivalStyle(line: Line, on: boolean, rtl: boolean, reduced: boolean) {
+  if (!on || reduced) return undefined;
+  const key = line === 'ride' && rtl ? 'rideRtl' : line;
+  return { animationName: arrival[key], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) };
+}
+function serviceArtLiftStyle(opts: { styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; on: boolean; reduced: boolean }) {
+  const artSlot = opts.size === 'medium' ? opts.styles.serviceArtMedium : opts.styles.serviceArt;
+  return [!opts.reduced && lift, !opts.flat && artSlot, !opts.flat && { transform: [{ translateY: opts.on ? -5 : 0 }, { scale: opts.on ? 1.1 : 0.94 }] }];
+}
+
+function serviceTilePressStyle(opts: { styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; large: boolean; on: boolean; focused: boolean; pressed: boolean; reduced: boolean; row: 'row' | 'row-reverse'; colors: ReturnType<typeof useTheme>['colors']; palette: ReturnType<typeof useTheme>['palette'] }) {
+  const widthStyle = opts.large ? opts.styles.serviceLarge : opts.styles.serviceEqual;
+  return [
+    webNoOutline, opts.styles.service, serviceTileSizeStyle(opts.styles, opts.size, opts.flat, opts.row), widthStyle,
+    serviceTileBorderStyle(opts.on, opts.flat, opts.colors, opts.palette),
+    opts.focused && focusRing(opts.colors.focus),
+    !opts.reduced && opts.pressed && { transform: [{ scale: motion.press.scale }] },
+  ];
+}
+
+/** The three lines on Home as a radio group of tiles (only enabled lines). The chosen one uses actionSoft fill with a 2 px ink
+ *  border and its object stands taller, so the choice never depends on hue. `size` selects the tall, medium, or flat layout for the available room. */
+export function ServiceTiles({ value, onChange, items, label: groupLabel, size = 'tall' }: { value: Line; onChange: (line: Line) => void; items: { line: Line; label: string }[]; label: string; size?: ServiceTileSize }) {
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const [focused, setFocused] = useState<Line | null>(null);
   const reduced = useReducedMotion();
   // Large text: tiles take the width their words need and wrap, instead of squeezing three labels into thirds.
-  const large = useWindowDimensions().fontScale > wrapAbove, flat = compact || large;
+  const large = useTextScale() > wrapAbove, flat = size === 'flat' || large;
+  const wrap = flat || Platform.OS === 'web';
   // Browser text enlargement can leave fontScale at 1. Let flex layout measure each object and word together before
   // deciding how many equal tiles fit on the row.
-  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, (large || Platform.OS === 'web') && { flexWrap: 'wrap' }]}>
-    {items.map(({ line, label }) => {
-      const on = line === value;
-      return <Pressable key={line} accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
-        onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
-        style={({ pressed }) => [webNoOutline, styles.service, flat ? [styles.serviceFlat, { flexDirection: row }] : styles.serviceTall, large ? styles.serviceLarge : styles.serviceEqual,
-          { backgroundColor: on ? lines[line].tint : palette.card, borderColor: on ? palette.ink : palette.line }, focused === line && focusRing(colors.focus),
-          !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
-        <Moving.View style={[!reduced && lift, !flat && styles.serviceArt, { transform: [{ translateY: on && !flat ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
-          <Moving.View key={on ? 'on' : 'off'} style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
-            <Art name={lineArt[line]} size={flat ? 34 : 76} rtl={rtl} />
-          </Moving.View>
-        </Moving.View>
-        <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
-      </Pressable>;
-    })}
+  return <View accessibilityRole="radiogroup" accessibilityLabel={aloud(groupLabel)} style={[styles.tiles, !flat && styles.tilesTall, { flexDirection: row }, wrap && { flexWrap: 'wrap' }]}>
+    {items.map(({ line, label }) => <ServiceTile key={line} line={line} label={label} on={line === value} onChange={onChange}
+      focused={focused === line} setFocused={setFocused} styles={styles} size={size} flat={flat} large={large} reduced={reduced} row={row} rtl={rtl} colors={colors} palette={palette} />)}
   </View>;
 }
 
-/** The question of the home screen ("Where to?"), 52 tall, opening Search. */
+function ServiceTile({ line, label, on, onChange, focused, setFocused, styles, size, flat, large, reduced, row, rtl, colors, palette }: {
+  line: Line; label: string; on: boolean; onChange: (line: Line) => void; focused: boolean; setFocused: React.Dispatch<React.SetStateAction<Line | null>>;
+  styles: ReturnType<typeof useStyles>; size: ServiceTileSize; flat: boolean; large: boolean; reduced: boolean; row: 'row' | 'row-reverse'; rtl: boolean;
+  colors: ReturnType<typeof useTheme>['colors']; palette: ReturnType<typeof useTheme>['palette'];
+}) {
+  const widthStyle = large ? styles.serviceLarge : styles.serviceEqual;
+  return <Pressable accessibilityRole="radio" accessibilityLabel={aloud(label)} accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(line)}
+    onFocus={() => setFocused(isKeyboardFocus() ? line : null)} onBlur={() => setFocused(cur => cur === line ? null : cur)} onPressIn={() => { if (!isKeyboardFocus()) setFocused(null); }}
+    style={({ pressed }) => [...serviceTilePressStyle({ styles, size, flat, large, on, focused, pressed, reduced, row, colors, palette }), widthStyle, focused && focusRing(colors.focus)]}>
+    <Moving.View style={serviceArtLiftStyle({ styles, size, flat, on, reduced })}>
+      <Moving.View style={serviceArrivalStyle(line, on, rtl, reduced)}>
+        <Art name={lineArt[line]} size={serviceTileArtSize(size, flat)} rtl={rtl} />
+      </Moving.View>
+    </Moving.View>
+    <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>
+  </Pressable>;
+}
+
+/** The question of the home screen ("Where to?"), opening Search: the destination mark, the question, and the way on. */
 /** `accessibilityLabel` is the spoken question without bidi marks when `label` isolates user text; `clamp` caps a long address. */
 export function SearchPill({ label, onPress, accessibilityLabel, clamp }: { label: string; onPress: () => void; accessibilityLabel?: string; clamp?: number }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? label} style={[styles.search, { flexDirection: row }]}>
-    <Ionicons name="search" size={iconSize.lg} color={palette.ink} />
+    <StopMark end size={20} />
     <Txt variant="title" clamp={clamp} style={{ flex: 1 }}>{label}</Txt>
+    <View style={styles.searchGo}><Ionicons name={rtl ? 'arrow-back' : 'arrow-forward'} size={iconSize.lg} color={palette.onFill} /></View>
   </Press>;
 }
 
@@ -100,44 +192,77 @@ export function StateMark({ status }: { status: OrderStatus }) {
   return icon ? <Ionicons name={icon} size={iconSize.lg} color={look.mark} /> : null;
 }
 
+function liveStripLead(status: OrderStatus, waitsOnYou: boolean | undefined, attentionColor: string) {
+  return waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={attentionColor} /> : <StateMark status={status} />;
+}
+function liveStripStyle(styles: ReturnType<typeof useStyles>, opts: { compact: boolean; form: 'card' | 'short' | 'line'; row: 'row' | 'row-reverse' }) {
+  const tight = opts.compact || opts.form === 'short';
+  return [styles.strip, tight && { paddingVertical: space[1] }, opts.form === 'line' && { minHeight: sizes.touchMin, paddingVertical: 0 }, { flexDirection: opts.row }];
+}
+
 /** Home: one row per active order (at most two, then "N more"). The single card on Home, because it is live. */
-/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change). */
-export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false }: { compact?: boolean; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
-  const { palette, shadow, stateLook } = useTheme();
+/** `attention` marks an order that waits on this person even when its status does not (a shop asking about a change).
+ *  `tight` is one 48 px line, the state alone, for a peek with no room for both lines; the spoken label keeps the rest. */
+export function LiveStrip({ status, title, subtitle, onPress, accessibilityLabel, attention: waitsOnYou, compact = false, form = 'card' }: { compact?: boolean; form?: 'card' | 'short' | 'line'; status: OrderStatus; title: string; subtitle: string; onPress: () => void; accessibilityLabel?: string; attention?: boolean }) {
+  const { palette, stateLook } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
   const attention = waitsOnYou || journeyState[status] === 'attention';
-  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={[styles.strip, shadow, compact && { paddingVertical: space[1] }, { flexDirection: row }]}>
-    {waitsOnYou ? <Ionicons name="alert-circle-outline" size={iconSize.lg} color={stateLook.attention.mark} /> : <StateMark status={status} />}
+  const titleClamp = form === 'card' ? undefined : 1;
+  return <Press onPress={onPress} accessibilityLabel={accessibilityLabel ?? `${title}. ${subtitle}`} style={liveStripStyle(styles, { compact, form, row })}>
+    {liveStripLead(status, waitsOnYou, stateLook.attention.mark)}
     <View style={{ flex: 1, minWidth: 0 }}>
-      <Txt variant="title" numberOfLines={2} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
-      <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>
+      <Txt variant="title" numberOfLines={2} clamp={titleClamp} style={attention ? { color: stateLook.attention.mark } : undefined}>{title}</Txt>
+      {form !== 'line' && <Txt variant="caption" numberOfLines={1} clamp={form === 'short' ? 1 : undefined}>{subtitle}</Txt>}
     </View>
     <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={iconSize.md} color={palette.secondary} />
   </Press>;
 }
 
-/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px forest edge. */
+function optionNeedsArt(art: ArtName | undefined, line: Line | null, icon: IconName | undefined) {
+  if (art) return true;
+  return line !== null && !icon;
+}
+
+function OptionVisual({ art, line, service, icon, subtitle, rtl }: { art?: ArtName; line: Line | null; service?: Service; icon?: IconName; subtitle?: string; rtl: boolean }) {
+  const { palette, lines } = useTheme();
+  const styles = useStyles();
+  if (optionNeedsArt(art, line, icon)) {
+    const fallback = service === 'freight' ? 'truck' : lineArt[line!];
+    return <Art name={art ?? fallback} size={subtitle ? 52 : 40} rtl={rtl} />;
+  }
+  if (!icon) return null;
+  const tileBg = line ? lines[line].tint : palette.muted;
+  const iconColor = line ? lines[line].color : palette.ink;
+  return <View style={[styles.tile, { backgroundColor: tileBg }]}>
+    <Ionicons name={icon} size={iconSize.lg} color={iconColor} />
+  </View>;
+}
+
+function optionRowStyle(opts: { styles: ReturnType<typeof useStyles>; row: 'row' | 'row-reverse'; subtitle?: string; selected: boolean; palette: ReturnType<typeof useTheme>['palette']; colors: ReturnType<typeof useTheme>['colors'] }) {
+  const edge = opts.selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
+  return [opts.styles.option, { flexDirection: opts.row, minHeight: opts.subtitle ? 72 : sizes.row,
+    backgroundColor: opts.selected ? opts.colors.actionSoft : opts.palette.card, borderColor: opts.selected ? opts.palette.forest : opts.palette.field,
+    borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }];
+}
+
+/** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px action-colour edge on its tint. */
 export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
 }) {
-  const { palette, lines } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  const large = useWindowDimensions().fontScale > wrapAbove;
+  const large = useTextScale() > wrapAbove;
   const line = service ? lineOf[service] : null;
-  const edge = selected ? 2 : 1; // the padding gives back the thicker edge, so choosing a row does not move its content
+  const rowStyle = optionRowStyle({ styles, row, subtitle, selected, palette, colors });
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
   const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
-  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')}
-    style={[styles.option, { flexDirection: row, minHeight: subtitle ? 72 : sizes.row,
-      borderColor: selected ? palette.forest : palette.field, borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }]}>
-    {art || (line && !icon) ? <Art name={art ?? (service === 'freight' ? 'truck' : lineArt[line!])} size={subtitle ? 52 : 40} rtl={rtl} />
-      : !!icon && <View style={[styles.tile, { backgroundColor: line ? lines[line].tint : palette.muted }]}>
-        <Ionicons name={icon} size={iconSize.lg} color={line ? lines[line].color : palette.ink} /></View>}
+  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')} style={rowStyle}>
+    <OptionVisual art={art} line={line} service={service} icon={icon} subtitle={subtitle} rtl={rtl} />
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
-      {!!subtitle && <Txt variant="caption" numberOfLines={1}>{subtitle}</Txt>}
+      {!!subtitle && <Txt variant="caption">{subtitle}</Txt>}
       {large && amount}
     </View>
     {!large && amount}
@@ -186,25 +311,31 @@ export function Awning({ open, stripes, drop }: { open: boolean; stripes: number
 
 const { roadEase } = css.create({ roadEase: { transitionProperty: 'flexGrow', transitionDuration: `${motion.cameraFit}ms`, transitionTimingFunction: 'ease-out' } });
 
-/** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): solid ink behind,
- *  lane dashes ahead, a disc where the order is now, the clay square where it is going. */
-export function JourneyRail({ step, label, live = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean }) {
-  const { palette } = useTheme();
+function journeyRailGlyph({ done, live, ground, attentionMark, rtl }: { done: boolean; live: boolean; ground: string; attentionMark: string; rtl: boolean }) {
+  if (done) return <Ionicons name="checkmark" size={iconSize.sm} color={ground} />;
+  if (live) return <Ionicons name="car-sport" size={iconSize.sm} color={brandInk} style={rtl && { transform: [{ scaleX: -1 }] }} />;
+  return <Ionicons name="eye-outline" size={iconSize.sm} color={attentionMark} />;
+}
+
+/** The trip as a road, shared by Ride, Send and Shop (booked, matched, on the way, arrived, done): the solid line is behind, the
+ *  lane dashes are ahead, the yellow vehicle is now, and the pin is where it is going. `sign` draws it on a SignPanel. */
+export function JourneyRail({ step, label, live = false, sign = false }: { step: 0 | 1 | 2 | 3 | 4; label: string; live?: boolean; sign?: boolean }) {
+  const { palette, colors, stateLook } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { row, rtl } = useCopy();
   const still = useReducedMotion();
   const done = step === 4;
+  const road = palette.forest, ahead = palette.line, ground = sign ? colors.sign : palette.card;
   return <View accessibilityRole="progressbar" accessibilityLabel={aloud(label)} accessibilityValue={{ min: 0, max: 4, now: step }} style={[styles.road, { flexDirection: row }]}>
-    {step > 0 && <View style={styles.roadStart} />}
-    <Moving.View style={[styles.roadDone, !still && roadEase, { flexGrow: step }]} />
-    <View style={[styles.roadHere, done && { backgroundColor: palette.clay }]}>
-      {done ? <Ionicons name="checkmark" size={iconSize.sm} color={brand.forest} />
-        : live ? <Pulse color={palette.clay} size={10} /> : <View style={styles.roadEye} />}
+    {step > 0 && <StopMark size={14} color={road} hole={ground} />}
+    <Moving.View style={[styles.roadDone, { backgroundColor: road }, !still && roadEase, { flexGrow: step }]} />
+    <View style={[styles.roadHere, { backgroundColor: live ? palette.clay : done ? road : stateLook.attention.bg }]}>
+      {journeyRailGlyph({ done, live, ground, attentionMark: stateLook.attention.mark, rtl })}
     </View>
     {!done && <Moving.View style={[styles.roadAhead, { flexDirection: row }, !still && roadEase, { flexGrow: 4 - step }]}>
-      {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={styles.roadDash} />)}
+      {Array.from({ length: (4 - step) * 3 }, (_, i) => <View key={i} style={[styles.roadDash, { backgroundColor: ahead }]} />)}
     </Moving.View>}
-    {!done && <View style={styles.roadEnd} />}
+    {!done && <StopMark end size={18} color={road} hole={ground} />}
   </View>;
 }
 
@@ -227,16 +358,28 @@ export function Countdown({ label, left, total, outcome, tone = 'attention' }: {
   </View>;
 }
 
+function bannerLook(tone: 'attention' | 'neutral' | 'problem', theme: ReturnType<typeof useTheme>) {
+  if (tone === 'attention') return { bg: theme.stateLook.attention.bg, fg: theme.stateLook.attention.fg };
+  if (tone === 'problem') return { bg: theme.stateLook.problem.bg, fg: theme.stateLook.problem.fg };
+  return { bg: theme.palette.muted, fg: theme.palette.ink };
+}
+
 /** The blocker and its fix, in one line ("Location is off · Turn on"). Never a paragraph. */
 export function Banner({ icon, text, action, onAction, tone = 'attention', role }: { icon: IconName; text: string; action?: string; onAction?: () => void; tone?: 'attention' | 'neutral' | 'problem'; role?: 'alert' }) {
-  const { palette, stateLook } = useTheme();
+  const theme = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
-  const look = tone === 'attention' ? { bg: stateLook.attention.bg, fg: stateLook.attention.fg } : tone === 'problem' ? { bg: stateLook.problem.bg, fg: stateLook.problem.fg } : { bg: palette.muted, fg: palette.ink };
-  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: row }]} accessibilityRole={role} accessibilityLiveRegion="polite">
-    <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
-    <Txt variant="label" style={{ flex: 1, color: look.fg }}>{text}</Txt>
-    {action && onAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
+  const { row, rtl } = useCopy();
+  const scale = useTextScale(); // at large text the action stacks on its own row so narrow 320dp screens never overflow
+  const hasAction = !!(action && onAction);
+  const stack = hasAction && scale > 1.2;
+  const look = bannerLook(tone, theme);
+  return <View style={[styles.banner, { backgroundColor: look.bg, flexDirection: stack ? 'column' : row, alignItems: stack ? 'stretch' : 'center' }]} accessibilityRole={role} accessibilityLiveRegion="polite">
+    <View style={{ flexDirection: row, alignItems: 'center', gap: space[3], flex: stack ? undefined : 1, minWidth: 0 }}>
+      <Ionicons name={icon} size={iconSize.lg} color={look.fg} />
+      <Txt variant="label" style={{ flex: 1, minWidth: 0, color: look.fg }}>{text}</Txt>
+    </View>
+    {hasAction && <Press onPress={onAction} accessibilityLabel={action} style={styles.bannerAction}
+      containerStyle={stack && { alignSelf: rtl ? 'flex-start' : 'flex-end' }}><Txt variant="label" style={{ color: look.fg }}>{action}</Txt></Press>}
   </View>;
 }
 
@@ -251,7 +394,7 @@ export function Note({ icon, children, tone }: { icon: IconName; children: strin
   </View>;
 }
 
-/** Wind 4 Safety Sky surface (safety, trust, cash certainty, privacy, custody): sky tint + sky icon + ink copy. */
+/** Safety surface (safety, trust, cash certainty, privacy, custody): calm neutral fill + ink copy; amber only for attention. */
 export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 'safety' }: {
   icon?: IconName; children: string; tone?: 'safety' | 'warn' | 'muted';
 }) {
@@ -260,7 +403,7 @@ export function SafetyRow({ icon = 'shield-checkmark-outline', children, tone = 
   const { row } = useCopy();
   const look = tone === 'warn' ? { bg: palette.warnPale, fg: palette.warn }
     : tone === 'muted' ? { bg: palette.muted, fg: palette.secondary }
-    : { bg: palette.bluePale, fg: palette.blue };
+    : { bg: palette.muted, fg: palette.ink };
   return <View style={[styles.safetyRow, { backgroundColor: look.bg, flexDirection: row }]}>
     <Ionicons name={icon} size={iconSize.md} color={look.fg} style={{ marginTop: 2 }} />
     <Txt variant="caption" style={{ flex: 1, color: palette.ink }}>{children}</Txt>
@@ -273,12 +416,12 @@ export function MoneyLine({ label, value, strikeValue, strong, divider, tone = '
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
-  const { row } = useCopy();
+  const { c, row } = useCopy();
   const color = tone === 'olive' ? palette.olive : tone === 'warn' ? palette.warn : palette.ink;
-  return <View accessible accessibilityLabel={aloud(`${label}: ${value}`)}
+  return <View accessible accessibilityLabel={aloud(`${label}: ${strikeValue ? fill(c.moneyWas, { to: value, from: strikeValue }) : value}`)}
     style={[styles.moneyLine, { flexDirection: row }, divider && { borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[3], marginTop: 2 }]}>
     <Txt variant={strong ? 'label' : 'body'} style={{ flexShrink: 1, color: strong ? palette.ink : palette.secondary }}>{label}</Txt>
-    <View style={{ flexDirection: row, alignItems: 'center', gap: 6, flexShrink: 0 }}>
+    <View style={{ flexDirection: row, flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '100%' }}>
       {!!strikeValue && <Txt variant="body" style={{ color: palette.secondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{strikeValue}</Txt>}
       <Txt variant={strong ? 'title' : 'body'} style={{ color, fontVariant: ['tabular-nums'] }}>{value}</Txt>
     </View>
@@ -356,7 +499,7 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
   const { palette, floatShadow } = useTheme();
   const styles = useStyles();
   const { row, rtl } = useCopy();
-  return <Press onPress={onPress} accessibilityLabel={label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row, paddingHorizontal: 6 }]}>
+  return <Press onPress={onPress} accessibilityLabel={label} containerStyle={{ flexShrink: 1 }} style={[styles.chip, floatShadow, { flexDirection: row, paddingHorizontal: space[2] }]}>
     <View>
       {/* The shared Avatar: its letter does not scale with text size, so it stays inside the 32 px disc at 200%. */}
       <Avatar name={initial} size={32} />
@@ -369,33 +512,33 @@ export function ProfileChip({ initial, name, state, dot, onPress, label }: { ini
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  chip: { minHeight: sizes.touchMin, borderRadius: radius.pill, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
+  chip: { minHeight: sizes.control, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[2], paddingHorizontal: space[3], paddingVertical: space[1] },
   tiles: { gap: space[2] },
   tilesTall: { paddingTop: space[3] }, // the objects stand taller than their tiles
   // Equal thirds, or (large text) each tile as wide as its words. Never both: on native, `flex: 1` overrides flexBasis 'auto'.
   service: { borderWidth: 2, borderRadius: radius.xl, alignItems: 'center' },
   serviceTall: { minHeight: 96, justifyContent: 'flex-end', paddingHorizontal: space[1], paddingBottom: space[1] },
-  serviceFlat: { minHeight: sizes.control, justifyContent: 'center', gap: space[1], paddingHorizontal: space[2], paddingVertical: space[1], borderRadius: radius.lg },
+  serviceMedium: { minHeight: 68, justifyContent: 'flex-end', paddingHorizontal: space[1], paddingTop: space[2], paddingBottom: space[1] },
+  serviceFlat: { minHeight: sizes.control, minWidth: 96, justifyContent: 'center', gap: space[1], paddingHorizontal: space[1], paddingVertical: space[1], borderRadius: radius.lg },
   serviceEqual: { flex: 1, ...(Platform.OS === 'web' && { minWidth: 'max-content' }) } as object,
   serviceLarge: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' },
   serviceArt: { marginTop: -space[4] },
-  search: { minHeight: 52, borderRadius: radius.pill, backgroundColor: palette.muted, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] }, // room for Arabic descenders and hamzas
-  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
+  serviceArtMedium: { marginTop: -12 },
+  search: { minHeight: 60, borderRadius: radius.lg, borderWidth: 1.5, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[3], paddingVertical: 6 },
+  searchGo: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, backgroundColor: palette.forest, alignItems: 'center', justifyContent: 'center' },
+  strip: { minHeight: sizes.rowTall, borderRadius: radius.lg, borderWidth: 1, borderColor: palette.field, backgroundColor: palette.card, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   option: { borderRadius: radius.md, alignItems: 'center', gap: space[3] }, // height, edge and padding are set per row (OptionRow)
   tile: { width: sizes.controlSm, height: sizes.controlSm, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  road: { height: 24, alignItems: 'center' },
-  roadStart: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, borderColor: palette.ink, backgroundColor: palette.card },
-  roadDone: { flexBasis: 0, height: 4, backgroundColor: palette.ink },
-  roadHere: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.ink },
-  roadEye: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.clay },
+  road: { height: 28, alignItems: 'center' },
+  roadDone: { flexBasis: 0, height: 5 },
+  roadHere: { width: 28, height: 28, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   roadAhead: { flexBasis: 0, alignItems: 'center', gap: 6, paddingHorizontal: 6 },
-  roadDash: { flex: 1, height: 4, borderRadius: 2, backgroundColor: palette.field },
-  roadEnd: { width: 12, height: 12, borderRadius: 3, backgroundColor: palette.clay },
+  roadDash: { flex: 1, height: 4, borderRadius: 2 },
   person: { minHeight: sizes.rowTall, alignItems: 'center', gap: space[3] },
   dot: { position: 'absolute', top: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  plate: { minHeight: 28, borderRadius: radius.sm, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },
+  plate: { minHeight: 28, borderRadius: 6, borderWidth: 1.5, borderColor: palette.ink, backgroundColor: palette.card, paddingHorizontal: space[2], justifyContent: 'center' },
   plateText: { writingDirection: 'ltr', letterSpacing: 1.2, fontVariant: ['tabular-nums'], color: palette.ink },
-  round: { width: sizes.touchMin, height: sizes.touchMin, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  round: { width: sizes.control, height: sizes.control, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   banner: { minHeight: sizes.control, borderRadius: radius.md, alignItems: 'center', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },
   bannerAction: { minHeight: sizes.touchMin, justifyContent: 'center', paddingHorizontal: space[1] },
   safetyRow: { borderRadius: radius.md, alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3] },

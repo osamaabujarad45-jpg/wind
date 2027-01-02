@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Driver cash settlement (SPEC-cash-settlement.md): commission owed, confirmed handovers, adjustments.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +10,8 @@ import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { checkCompletedReattempt, checkPickupPay } from './support/shipping-pay.mjs';
+import { reconcileShift } from '../scripts/shift-reconcile.mjs';
+import { checkUnpaidFare } from './support/unpaid-fare.mjs';
 // The ledger maths below were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
 const defaultSettings = { ...standard, parcelPrice: 49 };
 
@@ -34,7 +37,7 @@ try {
   const driver = await call('/auth/register', { body: { phone: '0599300003', name: 'Sami', password: 'secret1', role: 'driver', vehicle: 'car' } });
   const other = await call('/auth/register', { body: { phone: '0599300004', name: 'Omar', password: 'secret1', role: 'driver', vehicle: 'car' } });
   for (const d of [driver, other]) await call(`/admin/users/${d.user.id}/approve`, { token: admin.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 49 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 49 });
 
   const input = { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'nablus', option: 'small', shared: false,
     pickupNote: 'A', dropoffNote: 'B', contact: '0599300002', detail: 'Box' };
@@ -377,7 +380,7 @@ try {
   let otherCash = await call('/driver/cash', { token: other.token });
   assert.equal(otherCash.capCents, Math.round(standard.driverCashCap * 100), 'the default cap is reported');
   const startExposure = otherCash.exposureCents;
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } }); // room for exactly one job
+  await saveAdminSettings(call, admin.token, { driverCashCap: (startExposure + 735 + 100) / 100 }); // room for exactly one job
   await call('/admin/settings', { token: other.token, body: { driverCashCap: 5000 }, expect: 403 });
   await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5001 }, expect: 400 });
   const newOrder = () => call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
@@ -396,13 +399,13 @@ try {
   assert.equal((await call('/driver/cash', { token: other.token })).exposureCents, startExposure + 735);
   await call(`/jobs/${held.id}/accept`, { token: second.token, body: {}, expect: 404 });
   const doubleTap = await newOrder();
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 1000 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 1000 });
   for (const taken of await Promise.all([1, 2].map(() => call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {} }))))
     assert.equal(taken.driverId, second.user.id, 'a double tap on a new job takes it once and both replies say so');
   await call(`/orders/${doubleTap.id}/release`, { token: second.token, body: {} });
   await call(`/jobs/${doubleTap.id}/accept`, { token: second.token, body: {}, expect: 404 });
   await call(`/orders/${doubleTap.id}/cancel`, { token: customer.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: (startExposure + 735 + 100) / 100 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: (startExposure + 735 + 100) / 100 });
   assert.equal((await call(`/orders/${waiting.id}`, { token: customer.token })).status, 'searching', 'a refused accept leaves the job for others');
   held = await advance(other.token, await advance(other.token, held));
   held = await advance(other.token, held, { code: (await call(`/orders/${held.id}`, { token: customer.token })).handoverCode });
@@ -415,7 +418,7 @@ try {
   assert.equal((await call(`/jobs/${waiting.id}/accept`, { token: other.token, body: {} })).status, 'assigned', 'after the handover the driver works again');
 
   // ---- WP-01: door cash and typed variance are evidence only; commission and the owed maths do not move ----
-  await call('/admin/settings', { token: admin.token, body: { driverCashCap: 5000 } });
+  await saveAdminSettings(call, admin.token, { driverCashCap: 5000 });
   const dueCents = 4900; // the ₪49 parcel, no discount
   const toTransit = async () => {
     const o = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });
@@ -461,6 +464,10 @@ try {
   assert.equal((await call(`/orders/${blocked.id}`, { token: other.token })).status, 'in_transit');
   const unpaid = await finish({ collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' });
   assert.deepEqual((await adminView(unpaid.o.id)).collected, { cents: 0, reason: 'CUSTOMER_DID_NOT_PAY' }, 'nothing taken is recorded, not refused');
+  const unpaidLeft = await checkUnpaidFare({ call, admin, captain: other, customer, persistence, finish, paid: exact.o.id, short: short.o.id, fareCents: dueCents, commissionCents: owedExact });
+  const restoredAt = db.prepare("SELECT created_at FROM security_events WHERE action = 'FARE_PAID_LATER'").get().created_at;
+  const paidShift = reconcileShift(process.env.DB_PATH, restoredAt, restoredAt + 1);
+  assert.equal(paidShift.totals.shiftCommCents, owedExact, 'commission belongs to the shift recording payment');
   // The fields mean nothing before delivery.
   const early = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });
   assert.equal((await call(`/orders/${early.id}/advance`, { token: other.token, body: { expectedStatus: 'assigned', requestId: randomUUID(), collectedCents: dueCents }, expect: 400 })).error, 'invalid_input');
@@ -550,6 +557,17 @@ try {
   const senderCompleted = await call(`/orders/${senderParcel.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderParcel.handoverCode } });
   assert.equal(senderCompleted.status, 'completed');
   assert.deepEqual((await adminView(senderParcel.id)).collected, { cents: dueCents, reason: null }, 'pickup door cash survives completion untouched');
+  // A sender who paid nothing at pickup: the parcel is delivered all the same, and Wind drops its commission then.
+  await call('/admin/promos', { token: admin.token, body: { code: 'SEND5', amount: 5, maxUses: 5, days: 7 } });
+  const senderNone = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender', promoCode: 'SEND5', expectedDiscount: 5 } });
+  const promoOwed = await owedNow(), promoEarned = (await call('/driver/earnings', { token: other.token })).all.net;
+  await advance(other.token, await call(`/jobs/${senderNone.id}/accept`, { token: other.token, body: {} }));
+  await call(`/orders/${senderNone.id}/advance`, { token: other.token, body: { expectedStatus: 'at_pickup', requestId: randomUUID(), code: senderNone.pickupCode, collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' } });
+  assert.equal('fareUnpaid' in await adminView(senderNone.id), false, 'nothing is dropped before the delivery');
+  const senderNoneDone = await call(`/orders/${senderNone.id}/advance`, { token: other.token, body: { expectedStatus: 'in_transit', requestId: randomUUID(), code: senderNone.handoverCode } });
+  assert.deepEqual([senderNoneDone.commission, senderNoneDone.fareUnpaid], [0, { commissionCents: owedExact }]);
+  assert.equal(await owedNow() - promoOwed, -500, "Wind's promo is still the captain's");
+  assert.equal(Math.round(((await call('/driver/earnings', { token: other.token })).all.net - promoEarned) * 100), 500, 'and it is all they earned');
 
   // Sender-paid parcel that later returns also preserves its write-once pickup door cash without tripping the trigger.
   const senderRet = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input), cashPayer: 'sender' } });
@@ -627,6 +645,8 @@ try {
     ['door_expected', senderParcel.id, 'UPDATE orders SET door_expected_cents = door_expected_cents + 1 WHERE id = ?'],
     ['door_reason', senderParcel.id, 'UPDATE orders SET collected_cents = collected_cents - 1 WHERE id = ?'],
     ['door_reason', senderParcel.id, "UPDATE orders SET collected_cents = 1000, variance_reason = 'CUSTOMER_DID_NOT_PAY' WHERE id = ?"],
+    ['unpaid_commission', unpaidLeft, 'UPDATE orders SET commission = 7.35 WHERE id = ?'],
+    ['unpaid_commission', unpaidLeft, 'UPDATE orders SET commission = NULL WHERE id = ?'],
     ['return_commission', heldFare, 'UPDATE orders SET commission = 1 WHERE id = ?'],
     ['return_cash', heldFare, "UPDATE security_events SET detail = 'broken' WHERE action = 'RETURN_CASH' AND order_id = ?"],
     ['return_cash_held', heldFare, "UPDATE cash_entries SET amount_cents = amount_cents - 1 WHERE note LIKE 'Sender fare held%' AND order_id = ?"],

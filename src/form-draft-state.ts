@@ -6,7 +6,7 @@ export type DraftStop = { city: CityId; chosen: boolean; point: Point | null; no
 export type BookingDraft = { service: Service; from: DraftStop; to: DraftStop; contact: string; detail: string; option: string;
   recipientName: string; recipientPhone: string; rider: string | null; when: 'now' | 'later'; slot: number | null;
   pieces: number; loadingHelp: boolean; payer: CashPayer };
-export type DeliveryDraft = { address: { point: Point | null; note: string } | null; contact: string | null; limit: (typeof shopCheckoutLimits)[number] };
+export type DeliveryDraft = { address: { point: Point | null; note: string } | null; contact: string | null; limit: number; shopNote?: string };
 
 const words = (value: unknown, max: number) => typeof value === 'string' ? value.slice(0, max) : '';
 const place = (value: unknown): Point | null => {
@@ -35,7 +35,9 @@ export function readDeliveryDraft(raw: unknown): DeliveryDraft | null {
   if (!raw || typeof raw !== 'object') return null;
   const saved = raw as Partial<DeliveryDraft>;
   return { address: saved.address ? { point: place(saved.address.point), note: words(saved.address.note, 200) } : null,
-    contact: typeof saved.contact === 'string' ? words(saved.contact, 20) : null, limit: shopCheckoutLimits.find(limit => limit === saved.limit) ?? 0.1 };
+    contact: typeof saved.contact === 'string' ? words(saved.contact, 20) : null,
+    limit: typeof saved.limit === 'number' && Number.isFinite(saved.limit) && saved.limit >= 0 && saved.limit <= 0.5 ? saved.limit : shopCheckoutLimits[1],
+    ...(typeof saved.shopNote === 'string' && saved.shopNote ? { shopNote: words(saved.shopNote, 300) } : {}) };
 }
 
 /** The page itself started at this address, so an unfinished form here was cut off by a reload, not left by its owner. */

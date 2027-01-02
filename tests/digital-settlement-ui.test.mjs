@@ -35,7 +35,18 @@ test('new copy is short, in both languages, and adds nothing to the design text 
   }
 });
 
-test('cash orders keep the receipt text byte for byte (customer, driver, admin; AR and EN)', () => {
+function checkCashReceipt(language, c, role, order) {
+  const { service, collected, driverName, paymentMethod } = order;
+  // A ride never records door cash: "not recorded yet" beside "Cash paid" would contradict it for ever.
+  const line = service === 'ride' && !collected ? c.paymentUnconfirmed : paymentLine(c, role, collected, money, fill);
+  assert.deepEqual(receiptPaymentSummary(c, role, order, money, fill, language), {
+    line,
+    subtitle: role === 'customer' && driverName ? fill(c.receiptPaidCashTo, { name: isolate(driverName) }) : line,
+    totalLabel: service === 'ride' ? c.receiptCashPaid : c.total,
+  }, `${language} ${service} ${role} ${paymentMethod}`);
+}
+
+test('cash orders keep the receipt text byte for byte, and a finished ride does not wait for a door record (customer, driver, admin; AR and EN)', () => {
   for (const language of languages) {
     const c = copy[language];
     for (const paymentMethod of [undefined, null, 'cash']) {
@@ -44,13 +55,7 @@ test('cash orders keep the receipt text byte for byte (customer, driver, admin; 
         for (const role of ['customer', 'driver', 'admin']) {
           for (const collected of [undefined, { cents: 4500, reason: null }]) {
             for (const driverName of [undefined, 'Sami']) {
-              const order = { service, paymentMethod, driverName, collected, paymentSettlement: settlement('captured') };
-              const line = paymentLine(c, role, collected, money, fill);
-              assert.deepEqual(receiptPaymentSummary(c, role, order, money, fill, language), {
-                line,
-                subtitle: role === 'customer' && driverName ? fill(c.receiptPaidCashTo, { name: isolate(driverName) }) : line,
-                totalLabel: service === 'ride' ? c.receiptCashPaid : c.total,
-              }, `${language} ${service} ${role} ${paymentMethod}`);
+              checkCashReceipt(language, c, role, { service, paymentMethod, driverName, collected, paymentSettlement: settlement('captured') });
             }
           }
         }
@@ -160,8 +165,9 @@ test('the order screen and captain views wire the cash gate; cash wording stays 
   assert.ok(views.includes('export function CaptainDigitalPaymentCard'));
   assert.ok(views.includes("{`${railStatusLine(c, order, language, fill)} · ${c.railNoCash}`}"), 'the captain is told not to take cash');
   assert.ok(views.includes("? fill(c.tripCodeAgreedCash, { p: money(dueCents / 100) })\n      : `${railStatusLine(c, paying, language, fill)} · ${c.railNoCash}`"));
-  assert.ok(views.includes('!digital && senderPays && fill(c.pickupCashToCaptainNow'), 'no cash-to-captain phrase for a digital sender');
-  assert.ok(views.includes('{digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) })}'));
+  assert.ok(!views.includes('pickupCashToCaptainNow'), 'no duplicate cash-to-captain phrase in the focus card');
+  assert.ok(views.includes('const cashLine = digital ?? fill(senderPays ? c.pickupCashNow : c.pickupCashRecipient, { p: money(dueCents / 100) });'), 'digital settlement replaces every cash phrase for a digital sender');
+  assert.ok(views.includes("icon={digital ? 'card-outline' : 'cash-outline'}"), 'digital sender shows a card icon instead of cash');
 
   const receipt = read('app/receipt/[id].tsx');
   assert.ok(receipt.includes('const payment = receiptPaymentSummary(c, role, order, money, fill, language);'));

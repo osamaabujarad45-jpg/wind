@@ -1,8 +1,8 @@
 import { orderPairBlocked } from './pair-blocks.ts';
-import { needStaff, staffActor } from './ops.ts';
+import { needAdmin, needStaff, staffActor, withLockedStaffRead } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
+import { isServiceCity, offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
 import { declaredScopeRow } from './resource-scope.ts';
 import { returnCustody } from './office.ts';
 
@@ -56,6 +56,10 @@ export async function measuredScopes(db: Persistence, orderIds: number[]) {
 }
 
 export type DocumentRefusal = 'driver_document_invalid' | 'vehicle_document_invalid';
+/** The owner's switch: on SQLite every captain then needs recorded papers. A bicycle has no licence, registration or inspection to
+ *  record (the admin card is not shown for one), so the rule never stops a captain on a bicycle. */
+const documentsRequired = () => process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+const PAPERLESS = 'bicycle';
 
 /** P63.3: the first lapsed document of an enrolled captain, or null. Enforced on BOTH PostgreSQL and SQLite:
  *  the latest record of each required kind (driver_license, vehicle_registration, vehicle_inspection) must be approved,
@@ -70,14 +74,14 @@ export async function driverDocumentRefusal(db: Persistence, driverId: number, n
       return rows.length === 3;
     });
     if (!tables) return null;
-    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
+    const required = documentsRequired();
     const cohort = await db.one('SELECT vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id=?', driverId);
     const latestDriver = (kind: string) =>
       db.one('SELECT outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id=? AND kind=? ORDER BY id DESC LIMIT 1', driverId, kind);
     const valid = (c: Row | undefined, vehicleRevision?: unknown) => !!c && c.outcome === 'approved' && Number(c.valid_from) <= now
       && Number(c.expires_at) > now && (vehicleRevision === undefined || Number(c.vehicle_revision) === Number(vehicleRevision));
     if (!cohort) {
-      if (required) return 'driver_document_invalid';
+      if (required) return (await db.one('SELECT vehicle FROM users WHERE id=?', driverId))?.vehicle === PAPERLESS ? null : 'driver_document_invalid';
       const check = await latestDriver('driver_license');
       return check && !valid(check) ? 'driver_document_invalid' : null;
     }
@@ -113,7 +117,7 @@ export async function driverDocumentRefusal(db: Persistence, driverId: number, n
 }
 
 /** O(1) batched P63.3 document-expiry check for offer list filtering (eliminates N+1 queries in offersFor). */
-export async function expiredDriverIds(db: Persistence, driverIds: readonly number[], now = Date.now()): Promise<Set<number>> {
+export async function expiredDriverIds(db: Persistence, driverIds: readonly number[], now = Date.now(), required = documentsRequired()): Promise<Set<number>> {
   const expired = new Set<number>();
   const unique = [...new Set(driverIds.filter(id => Number.isSafeInteger(id) && id > 0))];
   if (!unique.length) return expired;
@@ -126,7 +130,6 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
       return rows.length === 3;
     });
     if (!tables) return expired;
-    const required = process.env.WIND_SQLITE_DRIVER_DOCS === 'required';
     const [cohorts, licenseRows] = await Promise.all([
       db.all(`SELECT driver_id,vehicle_id,enrolled,state,valid_until FROM driver_doc_eligibility WHERE driver_id IN (${placeholders})`, ...unique),
       db.all(`SELECT driver_id,outcome,valid_from,expires_at FROM driver_doc_checks WHERE driver_id IN (${placeholders}) AND kind='driver_license' ORDER BY id DESC`, ...unique),
@@ -138,11 +141,12 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
       const id = Number(row.driver_id);
       if (!latestLicense.has(id)) latestLicense.set(id, row);
     }
+    const paperless = required ? new Set((await db.all(`SELECT id FROM users WHERE id IN (${placeholders}) AND vehicle = ?`, ...unique, PAPERLESS)).map(u => Number(u.id))) : undefined;
     const needVehicle: { driverId: number; vehicleId: number }[] = [];
     for (const driverId of unique) {
       const cohort = cohortByDriver.get(driverId);
       if (!cohort) {
-        if (required) { expired.add(driverId); continue; }
+        if (required) { if (!paperless!.has(driverId)) expired.add(driverId); continue; }
         const check = latestLicense.get(driverId);
         if (check && !valid(check)) expired.add(driverId);
         continue;
@@ -209,16 +213,77 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
   return expired;
 }
 
+export const TOWN_PAUSE_PREFIX = 'townPaused:';
+const townPauseKey = (city: string) => `${TOWN_PAUSE_PREFIX}${city}`;
+
+/** Cities paused for new releases, browsing, offers and acceptance. In-transit custody stays finishable. */
+export async function pausedTowns(db: Persistence): Promise<Set<string>> {
+  const rows = await db.all('SELECT key FROM settings WHERE key LIKE ? AND value = 1', `${TOWN_PAUSE_PREFIX}%`);
+  return new Set(rows.map(row => String(row.key).slice(TOWN_PAUSE_PREFIX.length)).filter(isServiceCity));
+}
+
+export async function orderTownPaused(db: Persistence, order: { pickup_city?: unknown; dropoff_city?: unknown; pickupCity?: unknown; dropoffCity?: unknown }): Promise<boolean> {
+  const pickup = String(order.pickup_city ?? order.pickupCity ?? '');
+  const dropoff = String(order.dropoff_city ?? order.dropoffCity ?? '');
+  const keys = [...new Set([pickup, dropoff].filter(Boolean).map(townPauseKey))];
+  if (!keys.length) return false;
+  return !!(await db.one(`SELECT 1 FROM settings WHERE value = 1 AND key IN (${keys.map(() => '?').join(',')}) LIMIT 1`, ...keys));
+}
+
+export async function openTownSql(db: Persistence, alias: 'o' | 'orders' = 'orders'): Promise<string> {
+  const paused = [...await pausedTowns(db)];
+  if (!paused.length) return '';
+  const list = paused.map(city => `'${city}'`).join(','); // allowlisted by isServiceCity
+  return `AND ${alias}.pickup_city NOT IN (${list}) AND ${alias}.dropoff_city NOT IN (${list})`;
+}
+
+/** Idempotently pauses or reopens one town without affecting neighbouring towns or active custody. */
+export async function setTownPaused(db: Persistence, city: string, paused: boolean, actorId: number, reason: string, now = Date.now()) {
+  if (!isServiceCity(city)) throw new Error('invalid_city');
+  const key = townPauseKey(city);
+  const current = Number((await db.one('SELECT value FROM settings WHERE key = ?', key))?.value ?? 0) === 1;
+  if (current === paused) return { city, paused, changed: false };
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, paused ? 1 : 0);
+  await db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, ?, ?, ?)',
+    actorId, paused ? 'TOWN_PAUSED' : 'TOWN_RESUMED', JSON.stringify({ city, paused, reason }), now);
+  return { city, paused, changed: true };
+}
+
+function isOpenPoolActor(driver: { role: string; status?: string }, order: Row): boolean {
+  if (driver.role !== 'driver') return false;
+  if (driver.status !== 'active') return false;
+  return order.status === 'searching';
+}
+
+function driverFitsOrderService(vehicle: string | null | undefined, order: Row): boolean {
+  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
+  if (!services.includes(order.service)) return false;
+  if (!enabled.includes(order.service)) return false;
+  const carried = vehicleServices[vehicle as Vehicle] ?? [];
+  return carried.includes(order.service);
+}
+
+function driverFitsRideSeats(vehicle: string | null | undefined, order: Row): boolean {
+  if (order.service !== 'ride') return true;
+  if (order.option == null) return true;
+  return rideSeatDemand(String(order.option)) <= seatsFor(vehicle as Vehicle);
+}
+
+function orderReleasedForPool(order: Row, now: number): boolean {
+  if (order.scheduled_for == null) return true;
+  return Number(order.scheduled_for) <= now + eligibilityDefaults.scheduleReleaseMinutes * 60_000;
+}
+
 /** The open pool is browsable only by an active driver whose own vehicle may carry the
  *  service, once a scheduled order is released, and never by a driver who released it
  *  or an enrolled captain whose papers lapsed (P63.3). Parties read their orders without it. */
 export async function openToDriver(db: Persistence, driver: { id: number; role: string; status?: string; vehicle?: string | null },
   order: Row, now = Date.now()): Promise<boolean> {
-  if (driver.role !== 'driver' || driver.status !== 'active' || order.status !== 'searching') return false;
-  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
-  if (!services.includes(order.service) || !enabled.includes(order.service)) return false;
-  if (!(vehicleServices[driver.vehicle as Vehicle] ?? []).includes(order.service)) return false;
-  if (order.scheduled_for != null && Number(order.scheduled_for) > now + eligibilityDefaults.scheduleReleaseMinutes * 60_000) return false;
+  if (!isOpenPoolActor(driver, order)) return false;
+  if (!driverFitsOrderService(driver.vehicle, order)) return false;
+  if (!driverFitsRideSeats(driver.vehicle, order)) return false;
+  if (!orderReleasedForPool(order, now)) return false;
+  if (await orderTownPaused(db, order)) return false;
   if (await driverDocumentRefusal(db, driver.id, now)) return false;
   if (await orderPairBlocked(db, Number(order.id), driver.id)) return false;
   return !(await db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', order.id, driver.id));
@@ -422,6 +487,8 @@ export class Eligibility {
     // so a partially upgraded schema cannot skip it. Customer offer_accept returns privacy-safe offer_expired.
     const lapsed=await this.documentRefusal(driverId);
     if (lapsed) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : lapsed);
+    const targetOrder=await this.db.one('SELECT pickup_city, dropoff_city FROM orders WHERE id=?',orderId);
+    if (targetOrder && await orderTownPaused(this.db,targetOrder)) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : 'route_not_permitted');
     if (!(await measuredCapability(this.db))) {
       if (requested!==undefined) this.fail(409,'measured_protocol_unavailable');
       // A partially upgraded PostgreSQL schema may already contain enrolled drivers or
@@ -582,16 +649,25 @@ export class Eligibility {
   }
 }
 
+function nextCoverageVersion(expected: unknown, prior: Row | undefined, fail: Fail) {
+  const version = Number(prior?.version ?? 0);
+  if (expected !== version) fail(409, 'eligibility_changed');
+  return version + 1;
+}
+
 export function registerEligibilityRoutes(route: Register, e: Eligibility, custodyDecided: (order: { id: number; driver_id: number; customer_id: number }, action: 'hold'|'return'|'confirm_return', actorId: number, officeLeg?: boolean) => Promise<void>) {
   const db=e.db, fail=e.fail;
   const admin=(user: Actor)=>{ if (user.role!=='admin') fail(403,'forbidden'); };
   const driver=(user: Actor)=>{ if (user.role!=='driver') fail(403,'forbidden'); };
   // HTTP's outer envelope commits intentional errors. Each configuration action owns a savepoint
   // so malformed evidence cannot leave a partial approval behind.
-  const mutation=(fn:(ctx:Context)=>Promise<unknown>)=>async(ctx:Context)=>{
+  const mutation=(duties:string[], fn:(ctx:Context)=>Promise<unknown>)=>async(ctx:Context)=>{
     admin(ctx.user);
     await e.available(); await db.exec('BEGIN IMMEDIATE');
-    try { const result=await fn(ctx); await db.exec('COMMIT'); return result; }
+    try {
+      needStaff(await staffActor(db, ctx.user, true), fail, ...duties);
+      const result=await fn(ctx); await db.exec('COMMIT'); return result;
+    }
     catch(error) { await db.exec('ROLLBACK'); throw error; }
   };
   route('GET','/api/driver/eligibility',async({user})=>{
@@ -610,15 +686,15 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (!d!.enrolled) { await db.run('UPDATE driver_eligibility SET enrolled=1,revision=revision+1 WHERE driver_id=?',user.id); await e.audit(user.id,'cohort_activated',user.id,'Driver opted into measured eligibility protocol'); }
     return {activated:true,driver:await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',user.id)};
   });
-  route('GET','/api/admin/eligibility',async({user})=>{
-    admin(user); await e.available();
+  route('GET','/api/admin/eligibility',({user})=>withLockedStaffRead(db, { user, fail, duties: ['driver_reviewer'] }, async () => {
+    await e.available();
     return {policy:await db.one('SELECT * FROM eligibility_policy WHERE id=1'),defaults:eligibilityDefaults,
       areas:await db.all('SELECT id,area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,ST_AsGeoJSON(geometry)::jsonb geometry FROM service_areas ORDER BY id DESC LIMIT 200'),
       routes:await db.all('SELECT id,route_key,version,from_area_id,to_area_id,state,services,vehicle_classes,required_permits,valid_from,valid_until FROM route_permissions ORDER BY id DESC LIMIT 200'),
       vehicles:await db.all('SELECT * FROM vehicles ORDER BY id DESC LIMIT 200'),drivers:await db.all('SELECT * FROM driver_eligibility ORDER BY driver_id DESC LIMIT 200'),
       checks:await db.all('SELECT * FROM verification_checks ORDER BY id DESC LIMIT 200')};
-  });
-  route('POST','/api/admin/eligibility',mutation(async({user,body})=>{
+  }));
+  route('POST','/api/admin/eligibility',mutation([],async({user,body})=>{
     admin(user); e.fields(body,['expectedRevision','activated','reason','evidenceRef']);
     const p=await e.lockPolicy(); if (p.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
     if (typeof body.activated!=='boolean') fail(400,'invalid_input');
@@ -627,39 +703,45 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=?,evidence_ref=?,reviewer_id=?,reason=?,reviewed_at=? WHERE id=1',body.activated?1:0,ref,user.id,reason,Date.now());
     await e.audit(user.id,'policy_reviewed',1,reason,ref); return await db.one('SELECT * FROM eligibility_policy WHERE id=1');
   }));
-  const areaFields=['key','state','services','vehicleClasses','requiredPermits','validFrom','validUntil','geometry','reason','evidenceRef'];
-  route('POST','/api/admin/eligibility/areas',mutation(async({user,body})=>{
+  const areaFields=['key','state','services','vehicleClasses','requiredPermits','validFrom','validUntil','geometry','reason','evidenceRef','expectedVersion'];
+  route('POST','/api/admin/eligibility/areas',mutation([],async({user,body})=>{
     admin(user); e.fields(body,areaFields); await e.lockPolicy();
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     if (!ss.length || !vc.length) fail(400,'invalid_input');
     const {from,until}=e.validity(body),geometry=await e.geometry(body.geometry),reason=e.reason(body),ref=e.ref(body);
-    const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM service_areas WHERE area_key=?',key))!.n;
+    const prior=await db.one('SELECT version,state FROM service_areas WHERE area_key=? ORDER BY version DESC LIMIT 1',key);
+    const version=nextCoverageVersion(body.expectedVersion, prior, fail);
     const r=await db.one(`INSERT INTO service_areas(area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,geometry,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
-    await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1'); await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
+    const reopeningArea=state==='approved' && prior?.state==='suspended';
+    if (!reopeningArea && state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    if (isServiceCity(key)) await setTownPaused(db, key, state === 'suspended', user.id, reason);
+    await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
   }));
-  route('POST','/api/admin/eligibility/routes',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/routes',mutation([],async({user,body})=>{
     admin(user); e.fields(body,[...areaFields.filter(x=>x!=='geometry'),'fromAreaId','toAreaId','corridor']); await e.lockPolicy();
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     const fromId=e.int(body.fromAreaId,1),toId=e.int(body.toAreaId,1);
     if (!ss.length || !vc.length || !await db.one('SELECT a.id FROM service_areas a JOIN service_areas b ON b.id=? WHERE a.id=?',toId,fromId)) fail(400,'invalid_input');
     const {from,until}=e.validity(body),corridor=await e.geometry(body.corridor),reason=e.reason(body),ref=e.ref(body);
-    const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM route_permissions WHERE route_key=?',key))!.n;
+    const prior=await db.one('SELECT version FROM route_permissions WHERE route_key=? ORDER BY version DESC LIMIT 1',key);
+    const version=nextCoverageVersion(body.expectedVersion, prior, fail);
     const r=await db.one(`INSERT INTO route_permissions(route_key,version,from_area_id,to_area_id,state,services,vehicle_classes,required_permits,valid_from,valid_until,corridor,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,fromId,toId,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,corridor,user.id,ref,reason,Date.now());
-    await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1'); await e.audit(user.id,'route_version_created',r!.id,reason,ref); return r;
+    if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    await e.audit(user.id,'route_version_created',r!.id,reason,ref); return r;
   }));
   const vehicleFields=['plate','class','state','seats','usableGrams','usableCm3','lengthMm','widthMm','heightMm','maxPieces','equipment','validUntil','reason','evidenceRef','expectedRevision'];
   const vehicleValues=(body:Row)=>[e.str(body.plate,24),e.choice(body.class,classes),e.choice(body.state,states),e.int(body.seats,0,100),e.int(body.usableGrams),e.int(body.usableCm3),
     e.int(body.lengthMm,0,100000),e.int(body.widthMm,0,100000),e.int(body.heightMm,0,100000),e.int(body.maxPieces,1,200),JSON.stringify(e.list(body.equipment)),e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER)];
-  route('POST','/api/admin/eligibility/vehicles',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/vehicles',mutation(['driver_reviewer'],async({user,body})=>{
     admin(user); e.fields(body,vehicleFields.filter(x=>x!=='expectedRevision')); await e.lockPolicy(); const values=vehicleValues(body),reason=e.reason(body),ref=e.ref(body);
     if (await db.one('SELECT id FROM vehicles WHERE plate=?',values[0])) fail(409,'plate_in_use');
     const r=await db.one(`INSERT INTO vehicles(plate,class,state,seats,usable_grams,usable_cm3,length_mm,width_mm,height_mm,max_pieces,equipment,valid_until,reviewer_id,evidence_ref,reason,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?) RETURNING *`,...values,user.id,ref,reason,Date.now());
     await db.run('INSERT INTO vehicle_runs(vehicle_id) VALUES(?)',r!.id); await e.audit(user.id,'vehicle_created',r!.id,reason,ref); return r;
   }));
-  route('PATCH','/api/admin/eligibility/vehicles/:id',mutation(async({user,body,params})=>{
+  route('PATCH','/api/admin/eligibility/vehicles/:id',mutation(['driver_reviewer'],async({user,body,params})=>{
     admin(user); e.fields(body,vehicleFields); const id=e.int(Number(params[0]),1),old=await db.one('SELECT * FROM vehicles WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     await e.lockResources(id); await e.lockPolicy(); // vehicle and run before the policy row, as an accept takes them
     if (old.revision!==e.int(body.expectedRevision,1)) fail(409,'eligibility_changed');
@@ -670,7 +752,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     // An edit never certifies a retained unknown load or releases existing reservations.
     await db.run('UPDATE vehicle_runs SET revision=revision+1 WHERE vehicle_id=?',id); await e.audit(user.id,'vehicle_revised',id,reason,ref); return await db.one('SELECT * FROM vehicles WHERE id=?',id);
   }));
-  route('POST','/api/admin/eligibility/drivers/:id',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/drivers/:id',mutation(['driver_reviewer'],async({user,body,params})=>{
     admin(user); e.fields(body,['vehicleId','state','validUntil','expectedRevision','reason','evidenceRef']);
     const id=e.int(Number(params[0]),1),vehicleId=e.int(body.vehicleId,1),state=e.choice(body.state,states),until=e.int(body.validUntil,1,Number.MAX_SAFE_INTEGER),reason=e.reason(body),ref=e.ref(body);
     const target=await db.one('SELECT * FROM users WHERE id=? FOR UPDATE',id); if (target?.role!=='driver'||String(target.phone).startsWith('deleted-')) fail(404,'not_found');
@@ -686,7 +768,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (await e.unknown(vehicleId)) await e.markInspection(vehicleId,user.id);
     await e.audit(user.id,'driver_reviewed',id,reason,ref); return await db.one('SELECT * FROM driver_eligibility WHERE driver_id=?',id);
   }));
-  route('POST','/api/admin/eligibility/checks',mutation(async({user,body})=>{
+  route('POST','/api/admin/eligibility/checks',mutation(['driver_reviewer'],async({user,body})=>{
     admin(user); e.fields(body,['driverId','vehicleId','kind','permitKey','outcome','validFrom','validUntil','method','issuer','reason','evidenceRef']);
     const hasDriver=body.driverId!==undefined,hasVehicle=body.vehicleId!==undefined;
     if (hasDriver===hasVehicle) fail(400,'invalid_input');
@@ -711,7 +793,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     }
     await e.audit(user.id,'verification_recorded',r!.id,reason,ref); return r;
   }));
-  route('POST','/api/admin/eligibility/orders/:id',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/orders/:id',mutation(['support','dispatcher'],async({user,body,params})=>{
     if (body.approach!==undefined) {
       e.fields(body,['expectedRevision','approach','reason','evidenceRef']);
       const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
@@ -799,8 +881,12 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     }
     await e.audit(user.id,'order_measured',id,reason,ref); return await db.one('SELECT order_id,revision,grams,cm3,pieces,seats FROM order_requirements WHERE order_id=?',id);
   }));
-  route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(async({user,body,params})=>{
+  route('POST','/api/admin/eligibility/orders/:id/recovery',mutation(['support','dispatcher'],async({user,body,params})=>{
     admin(user); e.fields(body,['action','reason','evidenceRef','expectedVersion','carrier']);
+    // Staff authority first, held to the end, before any order, captain or vehicle row.
+    const staff = await staffActor(db, user, true);
+    needAdmin(staff, fail);
+    if (body.action === 'return' || body.action === 'confirm_return') needStaff(staff, fail, 'support');
     const id=e.int(Number(params[0]),1),order=await db.one('SELECT * FROM orders WHERE id=? FOR UPDATE',id)??fail(404,'not_found');
     // The captain account before the policy row: a hold or return re-takes it in assignment_guard, and an accept holds it first.
     if (order.driver_id!=null) await db.one('SELECT id FROM users WHERE id=? FOR UPDATE',order.driver_id);
@@ -812,7 +898,6 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     if (e.int(body.expectedVersion,1)!==order.version) fail(409,'VERSION_CONFLICT');
     const reason=e.reason(body),ref=e.ref(body),action=e.choice(body.action,['hold','return','confirm_return']);
     if (order.service === 'ride' || !['in_transit','on_hold','returning'].includes(order.status)) fail(409,'custody_required');
-    if (action === 'return' || action === 'confirm_return') needStaff(await staffActor(db, user), fail, 'support');
     // Closing at the office names who brought the goods, as the support resolve does: only a captain carrier earns the office leg.
     // Once support holds the goods (this recovery's 'return', a takeover, or a legacy recovery) only 'support' can have brought
     // them in (Sol second recheck of PR #101, deferred to G-PG).

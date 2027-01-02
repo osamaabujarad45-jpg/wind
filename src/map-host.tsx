@@ -4,14 +4,20 @@
 // the screen's own ground is transparent so the page shows through. Every other screen is opaque and covers the host.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { registerMapHost, type MapHost } from './map-host-state';
+import { registerMapHost, unregisterMapHost, type MapHost } from './map-host-state';
 import { SceneMapView, type SceneMapProps } from './scene-map';
 import { useTheme } from './theme-context';
 
-/** Android keeps one shared page under Home, Book and live Order. Metro replaces react-native-screens' non-sheet wrapper
- * with a plain React Native View so pointerEvents can pass empty map space through. iOS and web keep per-screen maps. */
-const HOST_PLATFORMS: readonly string[] = ['android'];
+/** Android and web keep one shared page under Home, Book and live Order. Metro replaces the navigation layers so pointerEvents
+ * can pass empty map space through. iOS remains per-screen until its touch pass. */
+export const HOST_PLATFORMS: readonly string[] = ['android', 'web'];
 export const mapHostSupported = () => HOST_PLATFORMS.includes(Platform.OS);
+type DiagnosticHost = { __windClientDiagnostics?: { incrementCounter: (name: 'map_host_boot_total' | 'map_host_reuse_total') => void } };
+function recordHostMetric(previous: Claim | null, id: number) {
+  if (previous && previous.id === id) return;
+  const counter = previous ? 'map_host_reuse_total' : 'map_host_boot_total';
+  try { (globalThis as DiagnosticHost).__windClientDiagnostics?.incrementCounter(counter); } catch {}
+}
 /** A screen hands the page over in the same navigation; the page waits this long for the next claim before hiding. */
 export const HANDOVER_MS = 600;
 /** Unclaimed this long (the customer is in Orders, Account, Shop…), the page is freed; the next map screen boots one. */
@@ -42,6 +48,7 @@ function hostStore(setClaim: (claim: Claim | null) => void, setShown: (shown: bo
     claim(id, props) {
       alive.set(id, props); setActive(true);
       if (id !== top()) return;
+      recordHostMetric(store.latest, id);
       store.stop();
       show({ id, props }); setShown(true);
     },
@@ -61,6 +68,82 @@ function hostStore(setClaim: (claim: Claim | null) => void, setShown: (shown: bo
   return store;
 }
 
+type HostStore = ReturnType<typeof hostStore>;
+
+function withLive(store: HostStore, callback: (props: SceneMapProps) => void) {
+  const on = store.live();
+  if (on) callback(on.props);
+}
+
+function withTouched(store: HostStore, callback: (props: SceneMapProps) => void) {
+  const on = store.live();
+  if (!on) return;
+  if (on.props.inert) return;
+  callback(on.props);
+}
+
+function handleHostFail(store: HostStore) {
+  store.status = 'failed';
+  const on = store.live();
+  if (on) on.props.onFail?.();
+  else store.reset();
+}
+
+function createLifecycleCallbacks(store: HostStore) {
+  return {
+    onLoading: () => { store.status = 'loading'; withLive(store, props => props.onLoading?.()); },
+    onReady: () => { store.status = 'ready'; withLive(store, props => props.onReady?.()); },
+    onFail: () => handleHostFail(store),
+    onCredits: (open: boolean) => withLive(store, props => props.onCredits?.(open)),
+    onAerialFallback: () => withLive(store, props => props.onAerialFallback?.()),
+  };
+}
+
+function createTouchCallbacks(store: HostStore) {
+  return {
+    onCenter: (point: Parameters<NonNullable<SceneMapProps['onCenter']>>[0]) => withTouched(store, props => props.onCenter?.(point)),
+    onZoom: (zoom: number) => withTouched(store, props => props.onZoom?.(zoom)),
+    onGesture: () => withTouched(store, props => props.onGesture?.()),
+    onMoving: () => withTouched(store, props => props.onMoving?.()),
+    onPoi: (place: Parameters<NonNullable<SceneMapProps['onPoi']>>[0]) => withTouched(store, props => props.onPoi?.(place)),
+  };
+}
+
+function createHostForwarder(store: HostStore) {
+  return { ...createLifecycleCallbacks(store), ...createTouchCallbacks(store) };
+}
+
+function notifyClaimStatus(store: HostStore, id: number | undefined) {
+  const current = store.live();
+  if (!current || current.id !== id) return;
+  if (store.status === 'ready') current.props.onReady?.();
+  else if (store.status === 'failed') current.props.onFail?.();
+}
+
+function resolveHostInsets(claim: Claim | null, hostHeight: number) {
+  const insets = claim?.props.insets;
+  const sceneHeight = claim?.props.sceneHeight;
+  const tabInset = sceneHeight ? Math.max(0, hostHeight - sceneHeight) : 0;
+  return insets && tabInset ? { ...insets, bottom: (insets.bottom ?? 0) + tabInset } : insets;
+}
+
+function isHostLive(shown: boolean, active: boolean, claim: Claim | null) {
+  return shown && active && !!claim && !claim.props.inert;
+}
+
+function renderHostedLayer({ claim, shown, live, mapInsets, forward }: {
+  claim: Claim;
+  shown: boolean;
+  live: boolean;
+  mapInsets: SceneMapProps['insets'];
+  forward: ReturnType<typeof createHostForwarder>;
+}) {
+  return <View style={[StyleSheet.absoluteFill, !shown && styles.parked]} pointerEvents={live ? 'box-none' : 'none'}
+    accessibilityElementsHidden={!live} importantForAccessibility={live ? 'auto' : 'no-hide-descendants'} aria-hidden={!live}>
+    <SceneMapView {...claim.props} insets={mapInsets} fill scene={claim.id} {...forward} />
+  </View>;
+}
+
 export function MapHostProvider({ children, enabled = mapHostSupported() }: { children: ReactNode; enabled?: boolean }) {
   const { palette } = useTheme();
   const [claim, setClaim] = useState<Claim | null>(null);
@@ -70,53 +153,36 @@ export function MapHostProvider({ children, enabled = mapHostSupported() }: { ch
   const [store] = useState(() => hostStore(setClaim, setShown, setActive));
   // The page's callbacks reach the screen on top now, and only while it holds its claim. What a finger does on the page
   // reaches it only while the map is live for it (not behind a full-screen panel).
-  const [forward] = useState(() => {
-    const live = () => store.live();
-    const touched = () => { const on = store.live(); return on && !on.props.inert ? on : null; };
-    return {
-      onLoading: () => { store.status = 'loading'; live()?.props.onLoading?.(); },
-      onReady: () => { store.status = 'ready'; live()?.props.onReady?.(); },
-      onFail: () => { store.status = 'failed'; const on = live(); if (on) on.props.onFail?.(); else store.reset(); },
-      onCenter: (point: Parameters<NonNullable<SceneMapProps['onCenter']>>[0]) => touched()?.props.onCenter?.(point),
-      onCredits: (open: boolean) => live()?.props.onCredits?.(open),
-      onAerialFallback: () => live()?.props.onAerialFallback?.(),
-      onZoom: (zoom: number) => touched()?.props.onZoom?.(zoom),
-      onGesture: () => touched()?.props.onGesture?.(),
-      onMoving: () => touched()?.props.onMoving?.(),
-      onPoi: (place: Parameters<NonNullable<SceneMapProps['onPoi']>>[0]) => touched()?.props.onPoi?.(place),
-    };
-  });
+  const [forward] = useState(() => createHostForwarder(store));
   // Registered while rendering, before the screens below run their effects (children's effects run first).
-  registerMapHost(enabled ? store.host : null);
-  useEffect(() => () => { registerMapHost(null); store.stop(); }, [store]);
+  if (enabled) registerMapHost(store.host);
+  else unregisterMapHost(store.host);
+  useEffect(() => () => { unregisterMapHost(store.host); store.stop(); }, [store]);
   // A screen that takes a page which is already drawn is told so at once: its pin and buttons wait on onReady.
   const id = claim?.id;
-  useEffect(() => {
-    const current = store.live();
-    if (!current || current.id !== id) return;
-    if (store.status === 'ready') current.props.onReady?.();
-    else if (store.status === 'failed') current.props.onFail?.();
-  }, [id, store]);
+  useEffect(() => { notifyClaimStatus(store, id); }, [id, store]);
   // Seen is not live: during a handover, parked, or behind a full-screen panel (inert) the page takes no touch and no
   // screen reader focus, so nothing bleeds through to a screen that no longer owns it.
-  const live = shown && active && !!claim && !claim.props.inert;
+  const live = isHostLive(shown, active, claim);
   // The ground under transparent map screens: with no map claimed (or a screen narrower than the window) they read as before.
   // Android window dimensions can exclude system bars that the edge-to-edge
   // host fills. Compare layout measurements taken in the same coordinate system.
-  const insets = claim?.props.insets;
-  const sceneHeight = claim?.props.sceneHeight;
-  const tabInset = sceneHeight ? Math.max(0, hostHeight - sceneHeight) : 0;
-  const mapInsets = insets && tabInset ? { ...insets, bottom: (insets.bottom ?? 0) + tabInset } : insets;
-  return <View onLayout={enabled ? e => { const h = e.nativeEvent.layout.height; setHostHeight(prev => prev === h ? prev : h); } : undefined} style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
-    {enabled && claim && <View style={[StyleSheet.absoluteFill, !shown && styles.parked]} pointerEvents={live ? 'box-none' : 'none'}
-      accessibilityElementsHidden={!live} importantForAccessibility={live ? 'auto' : 'no-hide-descendants'} aria-hidden={!live}>
-      <SceneMapView {...claim.props} insets={mapInsets} fill scene={claim.id} {...forward} />
-    </View>}
+  const mapInsets = resolveHostInsets(claim, hostHeight);
+  const handleLayout = enabled ? (e: { nativeEvent: { layout: { height: number } } }) => {
+    const h = e.nativeEvent.layout.height;
+    setHostHeight(prev => prev === h ? prev : h);
+  } : undefined;
+  return <View onLayout={handleLayout} style={[styles.root, enabled && { backgroundColor: palette.paper }]}>
+    {enabled && claim && renderHostedLayer({ claim, shown, live, mapInsets, forward })}
     {children}
   </View>;
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  scene: { backgroundColor: 'transparent', pointerEvents: 'box-none' },
   parked: { opacity: 0 }, // alive (no reboot when the customer comes back), but neither seen nor touched
 });
+
+// RNW compiles box-none into rules for both the scene and its children only via StyleSheet.create.
+export const mapSceneStyle = styles.scene;

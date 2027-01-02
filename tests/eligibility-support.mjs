@@ -9,7 +9,9 @@ import { apiCaller } from './support/api.mjs';
 export const polygon=(x1,y1,x2,y2)=>({type:'Polygon',coordinates:[[[x1,y1],[x2,y1],[x2,y2],[x1,y2],[x1,y1]]]});
 export const pickup=[35.19,31.9],dropoff=[35.26,32.22];
 export const line={type:'LineString',coordinates:[pickup,dropoff]};
-export async function fixture(label='eligibility',extraEnv={}) {
+export async function fixture(label='eligibility',extraEnv={},pickupCity='ramallah') {
+  const tulkarm = pickupCity === 'tulkarm';
+  const origin = tulkarm ? [35.02, 32.31] : pickup;
   const {schema,database:db}=await freshPostgres(label);
   const dir=await mkdtemp(join(tmpdir(),'fastship-wp05-'));
   // The WP05 fixtures book many searching orders through HTTP; the T21 per-customer cap is a product
@@ -28,9 +30,9 @@ export async function fixture(label='eligibility',extraEnv={}) {
   const post=(path,body,expect=200)=>call('/admin/eligibility'+path,{token:admin.token,body:{...body,...evidence},expect});
   const common={state:'approved',services:['parcel','ride','freight'],vehicleClasses:['car'],requiredPermits:[],validFrom:now-1000,validUntil:until};
   const setupCoverage=async(permits=[], vehicleClasses=common.vehicleClasses)=>{
-    const from=await post('/areas',{...common,vehicleClasses,key:'synthetic_from',geometry:polygon(35.19,31.89,35.21,31.91)});
-    const to=await post('/areas',{...common,vehicleClasses,key:'synthetic_to',geometry:polygon(35.25,32.21,35.27,32.23)});
-    const route=await post('/routes',{...common,vehicleClasses,key:'synthetic_forward',fromAreaId:from.id,toAreaId:to.id,corridor:polygon(35.18,31.88,35.28,32.24),requiredPermits:permits});
+    const from=await post('/areas',{...common,vehicleClasses,key:'synthetic_from', expectedVersion: 0,geometry:tulkarm ? polygon(35.01,32.30,35.04,32.33) : polygon(35.19,31.89,35.21,31.91)});
+    const to=await post('/areas',{...common,vehicleClasses,key:'synthetic_to', expectedVersion: 0,geometry:polygon(35.25,32.21,35.27,32.23)});
+    const route=await post('/routes',{...common,vehicleClasses,key:'synthetic_forward', expectedVersion: 0,fromAreaId:from.id,toAreaId:to.id,corridor:tulkarm ? polygon(35.00,32.20,35.28,32.34) : polygon(35.18,31.88,35.28,32.24),requiredPermits:permits});
     await activatePolicy(); return {from,to,route};
   };
   const activatePolicy=async()=>{
@@ -52,7 +54,7 @@ export async function fixture(label='eligibility',extraEnv={}) {
     for(const kind of ['vehicle_registration','vehicle_inspection']) await check(kind,{vehicleId});
     await enroll(driver);
   };
-  const book=async(extra={},actor=customer)=>call('/orders',{token:actor.token,body:{service:'parcel',pickupCity:'ramallah',dropoffCity:'nablus',option:'small',shared:false,contact:actor.user.phone,detail:'Synthetic sealed item',pickupNote:'Synthetic pickup',dropoffNote:'Synthetic dropoff',pickupPoint:{longitude:pickup[0],latitude:pickup[1]},dropoffPoint:{longitude:dropoff[0],latitude:dropoff[1]},...extra}});
+  const book=async(extra={},actor=customer)=>call('/orders',{token:actor.token,body:{service:'parcel',pickupCity,dropoffCity:'nablus',option:'small',shared:false,contact:actor.user.phone,detail:'Synthetic sealed item',pickupNote:'Synthetic pickup',dropoffNote:'Synthetic dropoff',pickupPoint:{longitude:origin[0],latitude:origin[1]},dropoffPoint:{longitude:dropoff[0],latitude:dropoff[1]},...extra}});
   const approach=async(order,extra={},expect=200)=>{
     const req=await db.one('SELECT revision FROM order_requirements WHERE order_id=?',order.id);
     const v=await db.one('SELECT revision FROM vehicles WHERE id=?',extra.vehicleId??vehicle.id);
@@ -61,13 +63,13 @@ export async function fixture(label='eligibility',extraEnv={}) {
       WHERE r.vehicle_id=? AND o.status IN('assigned','at_pickup','in_transit','on_hold','returning') ORDER BY r.planned_end DESC,r.order_id DESC LIMIT 1`,extra.vehicleId??vehicle.id);
     const current=await db.one('SELECT pickup_lng,pickup_lat FROM orders WHERE id=?',order.id);
     return await post(`/orders/${order.id}`,{expectedRevision:req.revision,approach:{vehicleId:vehicle.id,expectedVehicleRevision:v.revision,expectedRunRevision:run.revision,
-      from:{longitude:last?.dropoff_lng??35.18,latitude:last?.dropoff_lat??31.89},to:{longitude:current.pickup_lng,latitude:current.pickup_lat},seconds:30,
+      from:{longitude:last?.dropoff_lng??(tulkarm?35.01:35.18),latitude:last?.dropoff_lat??(tulkarm?32.30:31.89)},to:{longitude:current.pickup_lng,latitude:current.pickup_lat},seconds:30,
       observedAt:Date.now()-1000,validUntil:Date.now()+3600000,method:'operator_attested',...extra}},expect); // 1 s clock-correction margin
   };
   const assess=async(order,extra={})=>{
     const {approach:withApproach=true,...assessment}=extra;
     const prior=await db.one('SELECT revision FROM order_requirements WHERE order_id=?',order.id);
-    const result=await post(`/orders/${order.id}`,{expectedRevision:prior?.revision??0,items:[{count:1,gramsEach:6000,lengthMm:100,widthMm:100,heightMm:100}],seats:0,equipment:['straps'],rotationPolicy:'fixed_axes_no_stacking',route:line,routeSeconds:60,serviceSeconds:10,pickupAfter:now-1000,pickupBefore:until-10000,dropoffBefore:until-1000,...assessment});
+    const result=await post(`/orders/${order.id}`,{expectedRevision:prior?.revision??0,items:[{count:1,gramsEach:6000,lengthMm:100,widthMm:100,heightMm:100}],seats:0,equipment:['straps'],rotationPolicy:'fixed_axes_no_stacking',route:tulkarm ? {type:'LineString',coordinates:[origin,dropoff]} : line,routeSeconds:60,serviceSeconds:10,pickupAfter:now-1000,pickupBefore:until-10000,dropoffBefore:until-1000,...assessment});
     if (withApproach && (await db.one('SELECT status FROM orders WHERE id=?',order.id)).status==='searching') await approach(order);
     return result;
   };

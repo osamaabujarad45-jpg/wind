@@ -2,31 +2,21 @@
 // 44px POI tap box, searchWider AbortController, guarded onLayout setters, and Arabic-first place hygiene.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
 import { fromDriver } from '../src/map-math.ts';
-import { city, foldPlace } from '../src/model.ts';
+import { city, foldPlace, servedCity } from '../src/model.ts';
 import { rerankLocalHits } from '../src/place-search.ts';
-import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
+import { pinLabel, registerPlaceIndexRoutes, suggestPlaces } from '../server/domain/place-index.ts';
 
-// 1. fromDriver() hairpin guard: drops acute fold-back vertex when an off-road fix projects behind the next leg,
-// while preserving standard off-road wrong-turn, before-start, and at-destination behavior.
+// 1. Keep the entire approach on road geometry even while the GPS marker is off route.
 {
-  // Route heads east along 32.0000 from 35.20 -> 35.21 -> 35.22; driver is 80m north of 35.2102 (slightly past vertex 1,
-  // off-road >40m, projecting back onto vertex 1 with acute fold-back if vertex 1 is kept).
   const route = [[35.20, 32.0], [35.205, 32.0], [35.21, 32.0]];
-  // Off-road fix slightly east of middle vertex [35.205, 32.0] and 80m north -> vector to [35.205, 32.0] points SW while next leg goes E.
-  const line = fromDriver([[35.20, 32.0], [35.205, 32.0], [35.21, 32.0]], { latitude: 32.0005, longitude: 35.2055 });
-  assert.ok(line.length >= 2);
-  // Explicit hairpin case: route has a bend where next vertex is behind the off-road fix relative to the following vertex.
+  assert.deepEqual(fromDriver(route, { latitude: 32.0005, longitude: 35.2055 }), [[35.2055, 32], [35.21, 32]]);
   const bend = [[35.20, 32.0], [35.2005, 32.0004], [35.21, 32.0004]];
-  const noHairpin = fromDriver(bend, { latitude: 32.0009, longitude: 35.2012 });
-  // Head is raw fix [35.2012, 32.0009]; going back to [35.2005, 32.0004] then east to [35.21, 32.0004] is an acute fold-back (< -0.5 cos).
-  assert.deepEqual(noHairpin[0], [35.2012, 32.0009]);
-  assert.deepEqual(noHairpin[1], [35.21, 32.0004], 'acute fold-back hairpin vertex is dropped');
-
-  // Preserve before-start (next === 0): nothing dropped.
-  const beforeStart = fromDriver(route, { latitude: 32.0, longitude: 35.199 });
-  assert.deepEqual(beforeStart, [[35.199, 32.0], ...route]);
+  assert.deepEqual(fromDriver(bend, { latitude: 32.0009, longitude: 35.2012 }),
+    [[35.2012, 32.0004], [35.21, 32.0004]], 'trim past the bend without adding a hairpin');
+  assert.deepEqual(fromDriver(route, { latitude: 32.0, longitude: 35.199 }), route);
 }
 
 // 2. Privacy-preserving local proximity rerank (Hebron GPS user gets Hebron Manara #1 even when near=null on wire).
@@ -92,6 +82,32 @@ import { pinLabel, suggestPlaces } from '../server/domain/place-index.ts';
     assert.ok(!seenStreetKeys.has(k), `duplicate street segment returned in same town: ${h.name}`);
     seenStreetKeys.add(k);
   }
+}
+
+// A nearer OSM point without an Arabic name cannot suppress a usable Arabic contribution.
+{
+  const { places } = JSON.parse(gunzipSync(readFileSync(new URL('../server/data/places-ps.json.gz', import.meta.url))));
+  const latin = places.find(([ar, en, latitude, longitude, kind, , , , , , , id]) => {
+    if (!id || !en || /[\u0600-\u06FF]/.test(ar) || kind === 'town' || kind === 'area') return false;
+    const point = { latitude, longitude };
+    return servedCity(point) && servedCity(point) === servedCity({ latitude: latitude + 0.00001, longitude })
+      && pinLabel(point, 'en').placeKey === 'osm:' + id && pinLabel(point, 'ar').placeKey !== 'osm:' + id;
+  });
+  assert.ok(latin, 'fixture has a served Latin-only point of interest');
+  const [, , latitude, longitude] = latin;
+  const approved = { id: 44, name_ar: 'مخبز الحي', name_en: 'Bakery', city: servedCity({ latitude, longitude }),
+    lat: latitude + 0.00001, lng: longitude, phone: '', website: '', hours: '', note: '' };
+  const routes = new Map();
+  registerPlaceIndexRoutes((_, path, handler) => routes.set(path, handler), {
+    limit: async () => {}, limitKey: String, all: async () => [approved],
+    fail: (status, code) => { throw Object.assign(new Error(code), { status, code }); },
+  });
+  const reverse = (at, lang) => routes.get('/api/places/reverse')({ user: { id: 1 }, query: new URLSearchParams({ at, lang }) });
+  for (const at of [',', '31.9,', ' ,35.2', '31.9,35.2,0', '31.9,Infinity'])
+    await assert.rejects(reverse(at, 'ar'), { status: 400, code: 'invalid_location' });
+  const at = latitude + ',' + longitude;
+  assert.equal((await reverse(at, 'ar')).name, approved.name_ar);
+  assert.equal((await reverse(at, 'en')).placeKey, 'osm:' + latin[11], 'the closer English label is still eligible');
 }
 
 // 5. Guarded onLayout setters avoid redundant state updates.

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { initializeSqliteAccountProfiles } from './account-profiles.ts';
-import { merchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
+import { migrateMerchantOps, migrateRefundSettlement, migrateShopItemDescriptions, rebuildMerchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
 type Row = Record<string, any>;
 
 const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejections (
@@ -55,6 +55,38 @@ BEGIN SELECT RAISE(ABORT, 'quotes are immutable'); END;
 CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN
   OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)
 BEGIN SELECT RAISE(ABORT, 'quote already consumed'); END;`;
+
+function migrateSubscriptionsSchema(db: DatabaseSync) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`UPDATE subscriptions SET status = 'rejected'
+      WHERE status = 'pending' AND id NOT IN (SELECT MAX(id) FROM subscriptions WHERE status = 'pending' GROUP BY user_id, plan)`);
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'");
+    if (!(db.prepare('PRAGMA table_info(subscriptions)').all() as Row[]).some(r => r.name === 'request_id'))
+      db.exec('ALTER TABLE subscriptions ADD COLUMN request_id TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_user_request ON subscriptions(user_id, request_id) WHERE request_id IS NOT NULL');
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
+function migrateBookingColumns(db: DatabaseSync) {
+  const columns = db.prepare('PRAGMA table_info(promo_codes)').all();
+  if (!columns.some(column => column.name === 'service_lines')) db.exec('ALTER TABLE promo_codes ADD COLUMN service_lines TEXT');
+
+  // Parcel cash payer & pickup code (7 Dec 2026): additive nullable columns; user_version stays 3 for older builds.
+  const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as Row[]).map(r => r.name);
+  if (!orderCols.includes('cash_payer'))
+    db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
+  if (!orderCols.includes('pickup_code'))
+    db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
+  for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
+    if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
+  // Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
+  // and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
+  if (!orderCols.includes('payment_method'))
+    db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
+  initializeSqliteAccountProfiles(db);
+}
 
 export function initializeSqlite(db: DatabaseSync) {
 // A write that cannot take the lock waits a quarter of a second, then fails with a retryable 503. A long wait would
@@ -179,6 +211,14 @@ CREATE TABLE IF NOT EXISTS checkpoint_reports (
   id INTEGER PRIMARY KEY, checkpoint_id INTEGER NOT NULL REFERENCES checkpoints(id), reporter_id INTEGER NOT NULL REFERENCES users(id),
   status TEXT NOT NULL CHECK (status IN ('open','slow','closed')), note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS checkpoint_reports_recent ON checkpoint_reports(checkpoint_id, created_at);
+CREATE TABLE IF NOT EXISTS checkpoint_confirmations (
+  report_id INTEGER NOT NULL REFERENCES checkpoint_reports(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  still INTEGER NOT NULL CHECK (still IN (0,1)),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (report_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS checkpoint_confirmations_user ON checkpoint_confirmations(user_id);
 CREATE TABLE IF NOT EXISTS saved_places (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), label TEXT NOT NULL CHECK (label IN ('home','work','other')),
   city TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, city, note));
@@ -269,6 +309,17 @@ for (const [column, type] of [['pickup_contact', 'TEXT'], ['return_code', 'TEXT'
     // Scheduled orders already visible to drivers before release alerts existed must not all alert at once on upgrade.
     if (column === 'job_alerted_at') db.prepare('UPDATE orders SET job_alerted_at = ? WHERE scheduled_for IS NOT NULL AND scheduled_for <= ?').run(Date.now(), Date.now() + 30 * 60_000);
   }
+}
+// T2 traffic metadata is additive and idempotent. Older SQLite snapshots keep their v3 user_version.
+for (const [column, definition] of [
+  ['level', "TEXT NOT NULL DEFAULT '' CHECK (level IN ('','light','heavy'))"],
+  ['direction', "TEXT NOT NULL DEFAULT 'both' CHECK (direction IN ('both','inbound','outbound'))"],
+  ['source', "TEXT NOT NULL DEFAULT 'app' CHECK (source IN ('app','admin'))"],
+  ['reporter_role', "TEXT NOT NULL DEFAULT 'driver' CHECK (reporter_role IN ('customer','driver','admin'))"],
+  ['weight_bp', 'INTEGER NOT NULL DEFAULT 10000 CHECK (weight_bp BETWEEN 1000 AND 50000)'],
+] as const) {
+  if (!(db.prepare('PRAGMA table_info(checkpoint_reports)').all() as Row[]).some(r => r.name === column))
+    db.exec(`ALTER TABLE checkpoint_reports ADD COLUMN ${column} ${definition}`);
 }
 // A11 door cash: the five door columns are one immutable fact once collected_cents is set. Created after the ALTERs above,
 // because the columns do not exist in a database older than this build. Same rule as postgres-door-cash.sql.
@@ -368,18 +419,6 @@ for (const table of ['orders', 'quotes'])
     db.exec(`ALTER TABLE ${table} ADD COLUMN priority TEXT NOT NULL DEFAULT 'standard' CHECK (priority IN ('standard','same_day') AND (service = 'parcel' OR priority = 'standard'))`);
 if (!(db.prepare('PRAGMA table_info(quotes)').all() as Row[]).some(r => r.name === 'declared_scope'))
   db.exec('ALTER TABLE quotes ADD COLUMN declared_scope TEXT');
-  // Optional local operator history must not change the installed delivery schema.
-  if (process.env.WIND_OPENCODE_ENABLED === '1' && process.env.NODE_ENV !== 'production') db.exec(`CREATE TABLE IF NOT EXISTS opencode_jobs (
-    id TEXT PRIMARY KEY,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    input TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
-    provider_job_id TEXT,
-    result TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-  );`);
 db.exec('PRAGMA user_version = 2; COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 
@@ -444,13 +483,7 @@ db.exec('BEGIN IMMEDIATE; PRAGMA user_version = 3; COMMIT');
 // T22, additive and idempotent (user_version stays 3 so an older build can still open the database):
 // pending subscriptions that predate the constraint collapse to the newest per user and plan — paid
 // history (active and rejected rows) is untouched — before the unique index is built.
-db.exec('BEGIN IMMEDIATE');
-try {
-  db.exec(`UPDATE subscriptions SET status = 'rejected'
-    WHERE status = 'pending' AND id NOT IN (SELECT MAX(id) FROM subscriptions WHERE status = 'pending' GROUP BY user_id, plan)`);
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'");
-  db.exec('COMMIT');
-} catch (error) { db.exec('ROLLBACK'); throw error; }
+migrateSubscriptionsSchema(db);
 // T25, additive: an administrator who resolves a pending handover leaves an actor and a reason on the row.
 for (const column of ['resolved_by INTEGER', "resolution_note TEXT"])
   if (!(db.prepare('PRAGMA table_info(cash_entries)').all() as Row[]).some(r => r.name === column.split(' ')[0])) db.exec(`ALTER TABLE cash_entries ADD COLUMN ${column}`);
@@ -518,7 +551,7 @@ const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
   order_id INTEGER PRIMARY KEY REFERENCES orders(id),
   driver_id INTEGER NOT NULL REFERENCES users(id),
   blocked_by INTEGER NOT NULL REFERENCES users(id),
-  service TEXT NOT NULL CHECK (service IN ('parcel','freight','shop')),
+  service TEXT NOT NULL CHECK (service IN ('ride','parcel','freight','shop')),
   from_status TEXT NOT NULL,
   trip_pay_cents INTEGER NOT NULL CHECK (trip_pay_cents >= 0),
   blocked_at INTEGER NOT NULL,
@@ -534,7 +567,7 @@ const createBlockReviews = `CREATE TABLE IF NOT EXISTS courier_block_reviews (
 db.exec('BEGIN IMMEDIATE');
 try {
   const existing = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'courier_block_reviews'").get();
-  const widening = existing && !String(existing.sql).includes("'shop'");
+  const widening = existing && (!String(existing.sql).includes("'shop'") || !String(existing.sql).includes("'ride'"));
   if (widening) db.exec('ALTER TABLE courier_block_reviews RENAME TO legacy_courier_block_reviews');
   db.exec(createBlockReviews);
   if (widening) db.exec(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status,
@@ -560,6 +593,10 @@ CREATE INDEX IF NOT EXISTS native_push_tokens_user ON native_push_tokens(user_id
 if (!(db.prepare('PRAGMA table_info(native_push_tokens)').all() as Row[]).some(r => r.name === 'channel_set'))
   db.exec('ALTER TABLE native_push_tokens ADD COLUMN channel_set INTEGER CHECK (channel_set IS NULL OR channel_set BETWEEN 1 AND 1000)');
 db.exec(sqliteShopSchema); // shop delivery, additive (SRS §7)
+if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'commission_bps'))
+  db.exec('ALTER TABLE shop_orders ADD COLUMN commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000)');
+if (!(db.prepare('PRAGMA table_info(shop_orders)').all() as Row[]).some(r => r.name === 'min_order_agorot'))
+  db.exec('ALTER TABLE shop_orders ADD COLUMN min_order_agorot INTEGER CHECK (min_order_agorot >= 0)');
 // Restaurants (owner, 23 Nov 2026): the merchants category check gains 'restaurant'. SQLite cannot alter a CHECK and other shop
 // tables reference merchants, so the rows move to a new table, the old one is dropped and the new one renamed into its place (the
 // order SQLite's ALTER TABLE page gives for a referenced table), with foreign keys off for those statements only. Ids are kept.
@@ -568,30 +605,15 @@ if (!String((db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND 
   try {
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec('DROP TABLE IF EXISTS merchants_next');
-      db.exec(merchantsTable('merchants_next'));
-      db.exec('INSERT INTO merchants_next SELECT * FROM merchants');
-      db.exec('DROP TABLE merchants');
-      db.exec('ALTER TABLE merchants_next RENAME TO merchants');
+      rebuildMerchantsTable(db);
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database foreign-key check failed');
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   } finally { db.exec('PRAGMA foreign_keys = ON'); }
 }
 if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database foreign-key check failed');
-// Parcel cash payer & pickup code (7 Dec 2026): additive nullable columns; user_version stays 3 for older builds.
-const orderCols = (db.prepare('PRAGMA table_info(orders)').all() as Row[]).map(r => r.name);
-if (!orderCols.includes('cash_payer'))
-  db.exec("ALTER TABLE orders ADD COLUMN cash_payer TEXT CHECK (cash_payer IS NULL OR (cash_payer IN ('sender','recipient') AND service = 'parcel'))");
-if (!orderCols.includes('pickup_code'))
-  db.exec("ALTER TABLE orders ADD COLUMN pickup_code TEXT CHECK (pickup_code IS NULL OR service = 'parcel')");
-for (const column of ['booked_pickup_lat', 'booked_pickup_lng'])
-  if (!orderCols.includes(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} REAL`);
-// Horizon 2 Pillar 4: the order's payment rail. Fresh and upgraded databases both gain it here (so their column order
-// and the frozen contract schema match); every existing row reads as cash and user_version stays 3 for rollback.
-if (!orderCols.includes('payment_method'))
-  db.exec("ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash','card','apple_pay','google_pay','mada'))");
-initializeSqliteAccountProfiles(db);
+migrateBookingColumns(db);
+
 // Wave 6 Step 2: additive nullable variant_groups JSON on merchant_items; user_version stays 3 for rollback.
 const merchantItemCols = (db.prepare('PRAGMA table_info(merchant_items)').all() as Row[]).map(r => r.name);
 if (!merchantItemCols.includes('variant_groups'))
@@ -601,6 +623,9 @@ const merchantColumns = (db.prepare('PRAGMA table_info(merchants)').all() as Row
 if (!merchantColumns.includes('kind')) db.exec('ALTER TABLE merchants ADD COLUMN kind TEXT');
 if (!merchantColumns.includes('cover')) db.exec('ALTER TABLE merchants ADD COLUMN cover TEXT');
 if (!merchantItemCols.includes('photo')) db.exec('ALTER TABLE merchant_items ADD COLUMN photo TEXT');
+migrateShopItemDescriptions(db); // W1A migration 72, additive and user_version remains 3
+migrateMerchantOps(db); // W1B-1 migration 73, additive and user_version remains 3
+migrateRefundSettlement(db); // DLV-22 migration 78, additive and user_version remains 3
 db.exec(`CREATE TABLE IF NOT EXISTS merchant_media (
   merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, sha256 TEXT NOT NULL,
   extension TEXT NOT NULL CHECK (extension IN ('jpg','webp')), byte_length INTEGER NOT NULL CHECK (byte_length > 0),
@@ -776,6 +801,23 @@ db.exec('BEGIN IMMEDIATE');
 try {
   db.exec(sqliteQuoteGuard);
   db.exec('CREATE INDEX IF NOT EXISTS quotes_customer_created ON quotes(customer_id, created_at); CREATE INDEX IF NOT EXISTS quotes_expires ON quotes(expires_at);');
+  db.exec('COMMIT');
+} catch (error) { db.exec('ROLLBACK'); throw error; }
+
+// Money and dashboard reads, measured at 60,000 orders (docs/performance-2026-12.md). SQLite answers on the event loop, so a
+// scan here stops every other request: without the first index one look at the dashboard held the API for over three seconds.
+// The next three carry every column their totals add up, so a captain's balance or earnings never read the order rows. The last
+// two are the children of a session: without them each session that ends reads every phone's push address.
+db.exec('BEGIN IMMEDIATE');
+try {
+  db.exec(`CREATE INDEX IF NOT EXISTS shop_ledger_order ON shop_ledger(order_id);
+    CREATE INDEX IF NOT EXISTS push_subscriptions_session ON push_subscriptions(auth_session_hash);
+    CREATE INDEX IF NOT EXISTS native_push_tokens_session ON native_push_tokens(auth_session_hash);`);
+  // As above, a development table older than the rating column keeps the plain indexes: a missing column must not stop the start.
+  if ((db.prepare('PRAGMA table_info(orders)').all() as Row[]).some(r => r.name === 'rating'))
+    db.exec(`CREATE INDEX IF NOT EXISTS orders_driver_money ON orders(driver_id, status, completed_at, price, commission, discount, collected_cents);
+      CREATE INDEX IF NOT EXISTS orders_status_money ON orders(status, service, price, commission, discount);
+      CREATE INDEX IF NOT EXISTS orders_settled ON orders(status, COALESCE(completed_at, updated_at));`);
   db.exec('COMMIT');
 } catch (error) { db.exec('ROLLBACK'); throw error; }
 

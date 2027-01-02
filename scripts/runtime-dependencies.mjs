@@ -1,5 +1,5 @@
 // Copy the server's installed dependency closure from the frozen npm install, without the Expo toolchain.
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { copyRuntimeSources } from './runtime-sources.mjs';
 
@@ -28,7 +28,9 @@ while (queue.length) {
     const found = dependency(key, name, true);
     if (found) queue.push(found);
   }
-  const source = join(root, key), destination = join(output, key);
+  // Prepared installs link each package root. Copy its files, never a link
+  // back to the build machine. Keep nested dependency selection lock-driven.
+  const source = realpathSync(join(root, key)), destination = join(output, key);
   mkdirSync(resolve(destination, '..'), { recursive: true });
   cpSync(source, destination, { recursive: true,
     filter: path => !relative(source, path).split(sep).includes('node_modules') });

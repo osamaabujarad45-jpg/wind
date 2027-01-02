@@ -5,13 +5,15 @@ import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, use
 import { api, apiSessionRevision, useApi } from '../../api';
 import { ambiguousLegacy, cashCommandBody, cashCommandKey, formAfter, legacyCashCommandKey, parseCashSlot, readCashCommand, newCashCommand, recoverCashCommand, sendCashCommand, type CashCommand, type CashEntry, type CashIO, type CashKind, type CashOutcome } from '../../admin-cash-command';
 import { newRequestId } from '../../booking';
+import { CashCorrections } from '../../cash-corrections';
 import { aloud, isolate, ltr, minorFromText } from '../../model';
 import { useFormat } from '../../parts';
 import { useSession } from '../../session';
 import { storage } from '../../storage';
-import { Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
+import { Button, Card, confirm, Empty, ErrorText, Field, fill, FilterChips, haptic, Header, Loading, Press, Reason, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, usePullRefresh } from '../../ui';
 import { lineIcon, SkeletonList } from '../../wind-kit';
 import { useTheme } from '../../theme-context';
+import { sizes } from '../../theme';
 
 type Balance = { driverId: number; name: string; phone: string; owedCents: number; pendingCents: number; lastRemittanceAt: number | null };
 // A-01: the form is saved in the admin's own secure slot before it is sent (it outlives a forced sign-out, like a pending
@@ -39,6 +41,7 @@ type OwnerMoneyData = { currency: 'ILS'; days: 7 | 30 | 90; lines: OwnerMoneyLin
 // one a driver cannot confirm (blocked, gone, dispute deadlock) is resolved here with a recorded reason (T25).
 export default function AdminCash() {
   const columns = useAdminColumns();
+  const { palette } = useTheme();
   const { c, language, money, err, rtl } = useCopy();
   const { date } = useFormat();
   const { me } = useSession();
@@ -55,7 +58,7 @@ export default function AdminCash() {
   const [resolving, setResolving] = useState<{ id: number; decision: 'confirm' | 'dispute'; reason: string; evidenceRef: string; entry: PendingEntry } | null>(null);
   const [busy, setBusy] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(false);
-  const [detailsId, setDetailsId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [message, setMessage] = useState<Notice[]>([]);
   const [failure, setFailure] = useState<Notice[]>([]);
   const list = useRef<FlatList<Balance>>(null);
@@ -321,54 +324,68 @@ export default function AdminCash() {
     <FlatList
       ref={list}
       data={data ?? []}
-      extraData={{ open, busy, recovering, detailsId, columns, storageFailed, language, blocked }}
+      extraData={{ open, busy, recovering, expandedId, columns, storageFailed, language, blocked }}
       keyExtractor={row => String(row.driverId)}
-      renderItem={({ item: row }) => <AdminLine>
-        <Row style={{ alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
-          <View style={{ flex: 1, minWidth: 118 }}>
-            <Txt variant="title">{isolate(row.name)}</Txt>
+      renderItem={({ item: row }) => {
+        const formHere = open?.id === row.driverId && !open.uncertain;
+        const expanded = expandedId === row.driverId || formHere;
+        return <AdminLine>
+          <Press accessibilityLabel={[row.name, ltr(row.phone), money(Math.abs(row.owedCents) / 100),
+            row.owedCents < 0 && c.cashWindOwes,
+            row.pendingCents > 0 && `${c.entry_pending}: ${money(row.pendingCents / 100)}`].filter(Boolean).join(' · ')}
+            accessibilityState={{ expanded }} disabled={formHere} dim={false}
+            onPress={() => setExpandedId(expanded ? null : row.driverId)} style={{ minHeight: sizes.touchMin, justifyContent: 'center' }}>
+            <Row style={{ alignItems: columns ? 'center' : 'flex-start' }}>
+              <Row style={{ flex: 1, minWidth: 0, alignItems: columns ? 'center' : 'flex-start', flexWrap: 'wrap' }}>
+                <View style={{ flex: 1, minWidth: 118 }}>
+                  <Txt variant="title">{isolate(row.name)}</Txt>
+                  {!expanded && <Txt variant="caption">{ltr(row.phone)}</Txt>}
+                </View>
+                <View style={{ flex: columns ? 0.85 : undefined, flexShrink: 1 }}>
+                  <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: row.owedCents === 0 ? palette.secondary : palette.ink }}>{money(Math.abs(row.owedCents) / 100)}</Txt>
+                  {row.owedCents < 0 && <AdminStatus tone="wait">{c.cashWindOwes}</AdminStatus>}
+                  {row.pendingCents > 0 && <AdminStatus tone="wait">{`${c.entry_pending}: ${money(row.pendingCents / 100)}`}</AdminStatus>}
+                </View>
+                {columns && <View style={{ flex: 1 }}>
+                  {row.lastRemittanceAt != null && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
+                </View>}
+              </Row>
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={palette.secondary} />
+            </Row>
+          </Press>
+          {expanded && <View style={{ gap: 8 }}>
             <Txt variant="caption" selectable>{ltr(row.phone)}</Txt>
-          </View>
-          <View style={{ flex: columns ? 0.85 : undefined, flexShrink: 1 }}>
-            <Txt variant="title" style={{ fontVariant: ['tabular-nums'] }}>{money(Math.abs(row.owedCents) / 100)}</Txt>
-            {row.owedCents < 0 && <AdminStatus tone="wait">{c.cashWindOwes}</AdminStatus>}
-            {row.pendingCents > 0 && <Txt variant="caption">{`${c.entry_pending}: ${money(row.pendingCents / 100)}`}</Txt>}
-          </View>
-          {columns && <View style={{ flex: 1 }}>
-            {row.lastRemittanceAt != null && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
+            {!columns && row.lastRemittanceAt != null && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
+            {!formHere && <View style={{ width: '100%' }}>
+              <AdminActions>
+                {row.owedCents - row.pendingCents > 0 && <Button title={c.cashRecord} label={`${c.cashRecord}: ${row.name}`} size="sm" icon="cash-outline" disabled={blocked}
+                  onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'remittance', amount: String((row.owedCents - row.pendingCents) / 100), note: '', requestId: newRequestId() }); }} />}
+                {row.owedCents < 0 && <Button title={c.cashPayDriver} label={`${c.cashPayDriver}: ${row.name}`} size="sm" icon="wallet-outline" disabled={blocked || row.pendingCents > 0} reason={!blocked ? c.err_remittance_pending : undefined}
+                  onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
+                <Button title={c.cashAdjust} label={`${c.cashAdjust}: ${row.name}`} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
+              </AdminActions>
+              {storageFailed && <Reason>{storageRowReason}</Reason>}
+            </View>}
+            {open?.id === row.driverId && !open.uncertain && <Card style={{ marginBottom: 0 }}>
+              <AdminFields pairs>
+                <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"
+                  onChangeText={amount => setOpen({ ...open, amount })} disabled={busy} />
+                <Field label={open.kind === 'remittance' ? c.problemNote : c.cashReason} value={open.note} maxLength={open.kind === 'remittance' ? 200 : 500}
+                  onChangeText={text => setOpen({ ...open, note: text })} disabled={busy} />
+              </AdminFields>
+              <AdminActions>
+                <Button title={open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust} icon="checkmark-done-outline" loading={busy}
+                  disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
+                  reason={storageFailed ? storageReason : busy ? c.wait_busy : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
+                  onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: isolate(row.name) }),
+                    () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel, false)} />
+                <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />
+              </AdminActions>
+            </Card>}
+            <CashCorrections driverId={row.driverId} name={row.name} onChanged={reload} />
           </View>}
-          {!(open?.id === row.driverId && !open.uncertain) && <View style={columns ? { flex: 2.5 } : { width: '100%' }}>
-            <AdminActions>
-              {row.owedCents - row.pendingCents > 0 && <Button title={c.cashRecord} label={`${c.cashRecord}: ${row.name}`} size="sm" icon="cash-outline" disabled={blocked}
-                onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'remittance', amount: String((row.owedCents - row.pendingCents) / 100), note: '', requestId: newRequestId() }); }} />}
-              {row.owedCents < 0 && <Button title={c.cashPayDriver} label={`${c.cashPayDriver}: ${row.name}`} size="sm" icon="wallet-outline" disabled={blocked || row.pendingCents > 0} reason={!blocked ? c.err_remittance_pending : undefined}
-                onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'payout', amount: String(-row.owedCents / 100), note: c.cashPayoutNote, requestId: newRequestId() }); }} />}
-              <Button title={c.cashAdjust} label={`${c.cashAdjust}: ${row.name}`} size="sm" variant="ghost" disabled={blocked} onPress={() => { setMessage(drained); setFailure(drained); setOpen({ id: row.driverId, kind: 'adjustment', amount: '', note: '', requestId: newRequestId() }); }} />
-            </AdminActions>
-            {storageFailed && <Reason>{storageRowReason}</Reason>}
-          </View>}
-        </Row>
-        {!columns && row.lastRemittanceAt != null && <>
-          <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${row.name}`} open={detailsId === row.driverId} onPress={() => setDetailsId(detailsId === row.driverId ? null : row.driverId)} />
-          {detailsId === row.driverId && <Txt variant="caption">{fill(c.cashLast, { d: date(row.lastRemittanceAt) })}</Txt>}
-        </>}
-        {open?.id === row.driverId && !open.uncertain && <Card style={{ marginBottom: 0 }}>
-          <AdminFields pairs>
-            <Field label={open.kind === 'remittance' ? c.cashAmount : c.cashAdjustAmount} value={open.amount} keyboardType="decimal-pad"
-              onChangeText={amount => setOpen({ ...open, amount })} disabled={busy} />
-            <Field label={open.kind === 'remittance' ? c.problemNote : c.cashReason} value={open.note} maxLength={open.kind === 'remittance' ? 200 : 500}
-              onChangeText={text => setOpen({ ...open, note: text })} disabled={busy} />
-          </AdminFields>
-          <AdminActions>
-            <Button title={open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust} icon="checkmark-done-outline" loading={busy}
-              disabled={busy || storageFailed || !!amountProblem(open.kind, open.amount, row) || (open.kind !== 'remittance' && open.note.trim().length < 5)}
-              reason={storageFailed ? storageReason : busy ? c.wait_busy : amountProblem(open.kind, open.amount, row) ?? c.reason_min5}
-              onPress={() => confirm(fill(open.kind === 'payout' ? c.cashReviewPayout : open.kind === 'remittance' ? c.cashReviewRecord : c.cashReviewAdjust, { a: money(cents(open.amount) / 100), n: isolate(row.name) }),
-                () => void submit(), open.kind === 'payout' ? c.cashPayDriver : open.kind === 'remittance' ? c.cashRecord : c.cashAdjust, c.cancel, false)} />
-            <Button title={c.cancel} variant="ghost" size="sm" disabled={busy} onPress={() => setOpen(null)} />
-          </AdminActions>
-        </Card>}
-      </AdminLine>}
+        </AdminLine>;
+      }}
       ListHeaderComponent={header}
       ListEmptyComponent={!data ? (error ? <Loading failed onRetry={reload} /> : <SkeletonList rows={4} />) : <Empty icon="cash-outline" title={c.cashNoDrivers} />}
       refreshControl={refreshControl}
@@ -417,13 +434,10 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
     { key: '30' as const, label: c.ownerMoney30Days },
     { key: '90' as const, label: c.ownerMoney90Days },
   ];
+  const manyLines = data.lines.length > 1;
   return <AdminLine>
-    <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-      <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
-      <Button title={c.ownerMoneyExport} variant="outline" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
-    </Row>
+    <Txt variant="h2" header>{c.ownerMoneyTitle}</Txt>
     {error ? <Row style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}><ErrorText>{err(error)}</ErrorText><Button title={c.retry} variant="outline" size="sm" onPress={() => void reload()} /></Row> : null}
-    <ErrorText>{exportError}</ErrorText>
     <FilterChips<'7' | '30' | '90'> label={c.ownerMoneyPeriod} items={periodItems}
       value={String(days) as '7' | '30' | '90'} onChange={value => onDays(Number(value) as 7 | 30 | 90)} />
     {data.lines.length === 0 ? <Empty icon="stats-chart-outline" title={c.ownerMoneyEmpty} /> : <>
@@ -446,12 +460,12 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
               <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: loss ? palette.error : palette.ink }}>{money(line.incomeMinor / 100)}</Txt>
             </Row>
           </Row>
-          <View accessibilityElementsHidden style={{ height: 8, backgroundColor: trackColor, borderRadius: 4, overflow: 'hidden' }}>
+          {manyLines && <View accessibilityElementsHidden style={{ height: 8, backgroundColor: trackColor, borderRadius: 4, overflow: 'hidden' }}>
             <View style={{ width: `${Math.max(0, Math.min(100, Math.abs(line.incomeMinor) / incomeMax * 100))}%`, height: '100%', backgroundColor: barColor }} />
-          </View>
+          </View>}
         </View>;
       })}
-      <View accessible style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: 10, gap: 4 }}
+      {manyLines && <View accessible style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line, paddingTop: 10, gap: 4 }}
         accessibilityLabel={aloud(`${c.ownerMoneyTotal} · ${c.ownerMoneyValue}: ${money(data.total.valueMovedMinor / 100)} · ${c.ownerMoneyIncome}: ${money(data.total.incomeMinor / 100)}`)}>
         <Txt variant="title">{c.ownerMoneyTotal}</Txt>
         <Row gap={12} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -464,7 +478,11 @@ function OwnerMoneyBlock({ data, error, days, onDays, reload }: {
             <Txt variant="title" style={{ fontVariant: ['tabular-nums'], color: data.total.incomeMinor < 0 ? palette.error : palette.ink }}>{money(data.total.incomeMinor / 100)}</Txt>
           </Row>
         </Row>
-      </View>
+      </View>}
     </>}
+    <ErrorText>{exportError}</ErrorText>
+    <AdminActions>
+      <Button title={c.ownerMoneyExport} variant="ghost" size="sm" icon="download-outline" loading={exporting} onPress={() => void exportCsv()} />
+    </AdminActions>
   </AdminLine>;
 }

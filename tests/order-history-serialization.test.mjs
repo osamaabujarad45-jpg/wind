@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { ordersListQuery } from '../server/domain/orders-query.ts';
 
 // Execute the real history route; a bounded database double rejects an overfilled acquisition queue.
 const source = readFileSync(new URL('../server/main.ts', import.meta.url), 'utf8');
@@ -15,6 +16,7 @@ let handler, active = 0, maximum = 0, failId;
 let rows = Array.from({ length: 251 }, (_, index) => ({ id: 251 - index }));
 const context = {
   route: (_method, _path, callback) => { handler = callback; }, HISTORY_PAGE: 200, activeSql: "'assigned'", orderSelect: 'SELECT orders',
+  ordersListQuery,
   need: (user, ...roles) => assert.ok(roles.includes(user.role)),
   all: async () => rows,
   persistence: { backend: 'postgres', memo: async (_key, fn) => fn() },
@@ -34,11 +36,11 @@ runInNewContext(ts.transpileModule(helper + '\n' + source.slice(start, end), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText, context);
 const user = { id: 3, role: 'driver' };
-for (const query of [new URLSearchParams(), new URLSearchParams('before=252')]) {
+for (const query of [new URLSearchParams(), new URLSearchParams('before=252'), new URLSearchParams('active=1')]) {
   assert.deepEqual(Array.from(await handler({ user, query }), order => order.id), rows.map(row => row.id), 'Every order stays in its original order');
 }
 assert.ok(maximum <= 4 && maximum > 1, "batches of four, still in parallel");
-for (const query of [new URLSearchParams(), new URLSearchParams('before=252')]) {
+for (const query of [new URLSearchParams(), new URLSearchParams('before=252'), new URLSearchParams('active=1')]) {
   rows = [];
   assert.equal((await handler({ user, query })).length, 0);
   rows = [{ id: 1 }]; failId = 1;
@@ -47,6 +49,7 @@ for (const query of [new URLSearchParams(), new URLSearchParams('before=252')]) 
 for (const before of ['abc', '0', '-1', '1.5', '1e3']) {
   await assert.rejects(handler({ user, query: new URLSearchParams({ before }) }), /invalid_input/);
 }
+await assert.rejects(handler({ user, query: new URLSearchParams('active=1&before=252') }), /invalid_input/);
 
 // The job board adds area and distance fields after the same bounded serialization.
 const boardStart = source.indexOf("route('GET', '/api/jobs'");

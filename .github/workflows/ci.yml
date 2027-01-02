@@ -48,8 +48,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - run: npm run test:contracts
       - run: npm run check:audit
-      - name: Export release bundles for Android, iOS and web
+      - name: Export Android, iOS and web bundles (no native compilation)
         run: npx expo export --platform all --output-dir .expo/ci-release
         env:
           EXPO_PUBLIC_API_URL: ${{ vars.WIND_API_URL }}
@@ -57,6 +58,16 @@ jobs:
           WIND_LOCAL_TEST: '0'
           NODE_ENV: production
       - run: node scripts/check-retired-hosts.mjs .expo/ci-release
+      - name: Check the install guide in Chromium, Firefox and WebKit
+        timeout-minutes: 10
+        run: |
+          npx playwright install --with-deps chromium firefox webkit
+          node scripts/check-install-browsers.mjs
+      - name: Generate both native projects and compile the Android debug APK
+        timeout-minutes: 40
+        run: bash scripts/check-native-projects.sh --compile-android
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.WIND_API_URL }}
 
   persistence:
     runs-on: ubuntu-24.04

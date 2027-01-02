@@ -18,9 +18,9 @@ const compile = rel => ts.transpileModule(read(rel), {
 test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-area vars and touch polish', () => {
   const html = read('../public/index.html');
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5EFE5"\s*\/>/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#12100D"\s*\/>/);
-  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark4b"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5F6F8"\s*\/>/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0C0E12"\s*\/>/);
+  assert.match(html, /<link rel="apple-touch-icon" sizes="180x180" href="\/icons\/apple-touch-icon\.png\?v=mark6"\s*\/>/);
   assert.match(html, /--sat:\s*env\(safe-area-inset-top,\s*0px\)/);
   assert.match(html, /--sab:\s*env\(safe-area-inset-bottom,\s*0px\)/);
   assert.match(html, /--sal:\s*env\(safe-area-inset-left,\s*0px\)/);
@@ -34,9 +34,13 @@ test('public/index.html provides iPhone Safari PWA theme colors, 100dvh, safe-ar
 test('public/install.html and install.css provide bilingual AR+EN iPhone Safari and iOS 16.4+ Web Push guidance', () => {
   const html = read('../public/install.html');
   const css = read('../public/install.css');
-  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind4a">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5EFE5">/);
-  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#12100D">/);
+  assert.match(html, /<script src="\/install\.js\?v=wind6b" defer>/);
+  assert.equal((html.match(/id="how-to-use"[\s\S]*?<\/section>/) || [''])[0].match(/<li>/g)?.length, 4);
+  assert.match(html, /id="steps"/);
+  assert.match(html, /id="ios-updates"/);
+  assert.match(html, /<link rel="stylesheet" href="\/install\.css\?v=wind6">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#F5F6F8">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#0C0E12">/);
   const iphoneSection = html.slice(html.indexOf('<section id="iphone"'), html.indexOf('</section>', html.indexOf('<section id="iphone"')));
   assert.match(iphoneSection, /id="ios-push-guide"/);
   assert.match(iphoneSection, /iOS 16\.4/);
@@ -46,23 +50,92 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /min-height:\s*100dvh;/);
   assert.match(css, /overscroll-behavior-y:\s*none;/);
   assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
-  assert.match(css, /--paper:#12100D/);
+  assert.match(css, /--paper:#0C0E12/);
 });
 
-test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
+async function expectCachedAssets(dispatchFetch, fetchCalls, assetResponse) {
+  for (const [path, type] of [
+    ['vendor/maplibre-6.12.0/maplibre-gl.js', 'application/javascript'],
+    ['vendor/pmtiles-4.5.0/pmtiles.mjs', 'text/javascript'],
+    ['_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js', 'application/javascript'],
+    ['tiles/fonts/Noto%20Sans%20Regular/65024-65279.pbf', 'application/x-protobuf'],
+    ['tiles/fonts/Noto%20Sans%20Bold/65024-65279.pbf', 'application/octet-stream'],
+    ['tiles/sprites/ofm_f384@2x.png', 'image/png'],
+    ['tiles/style-night-123456789abc.json', 'application/json; charset=utf-8'],
+  ]) {
+    const url = 'https://wind.example/' + path;
+    const before = fetchCalls.length;
+    assetResponse(url, type);
+    const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(first.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `cold fetch for ${url}`);
+    const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.equal(second.body, `asset:${url}`);
+    assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
+  }
+}
+
+function loadTileMimeCheck() {
+  const swSource = read('../public/sw.js');
+  const start = swSource.indexOf('const TILE_CONTENT_TYPES =');
+  const end = swSource.indexOf('const isStaticContentType =', start);
+  assert.ok(start >= 0 && end > start, 'tile MIME allowlist exists in public/sw.js');
+  return runInNewContext(`${swSource.slice(start, end)}; isTileContentType`, {});
+}
+
+async function expectRejectedTileMimes(dispatchFetch, store, state, makeResponse) {
+  for (const [label, path, type] of [
+    ['jsonp-on-json', 'tiles/style-day-111111111111.json', 'application/jsonp'],
+    ['octet-on-json', 'tiles/style-day-222222222222.json', 'application/octet-stream'],
+    ['html-on-json', 'tiles/style-day-333333333333.json', 'text/html; charset=utf-8'],
+    ['pngfoo-on-png', 'tiles/sprites/ofm_f384.png', 'image/pngfoo'],
+    ['octet-on-png', 'tiles/sprites/ofm_f384@2x.png', 'application/octet-stream'],
+    ['pbf-evil', 'tiles/fonts/Noto%20Sans%20Regular/0-255.pbf', 'application/x-protobuf-evil'],
+    ['html-on-pbf', 'tiles/fonts/Noto%20Sans%20Regular/256-511.pbf', 'text/html'],
+  ]) {
+    const url = 'https://wind.example/' + path;
+    state.nextResponse = makeResponse(`bad:${label}`, type);
+    await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: '' });
+    assert.equal(store.get('wind-static-v4').has(url), false, `${label} must never be cached`);
+  }
+  const isTileContentType = loadTileMimeCheck();
+  for (const [type, path, expected] of [
+    ['image/webp', '/tiles/sprites/sample.webp', true],
+    ['image/png', '/tiles/sprites/sample.webp', false],
+    ['application/octet-stream', '/tiles/sprites/sample.webp', false],
+    ['text/plain; charset=utf-8', '/tiles/NOTICE.txt', true],
+    ['text/html', '/tiles/NOTICE.txt', false],
+    ['application/octet-stream', '/tiles/NOTICE.txt', false],
+    ['application/octet-stream', '/tiles/unknown.bin', false],
+    ['application/octet-stream', '/tiles/noext', false],
+    ['application/json', '/tiles/foo.constructor', false],
+  ]) {
+    assert.equal(isTileContentType(type, path), expected, `MIME check ${type} for ${path}`);
+  }
+}
+
+function createSwTestEnv() {
   const swSource = read('../public/sw.js');
   const listeners = new Map();
   const store = new Map([
     ['wind-static-v0', new Map([['old', 'stale']])],
-    ['wind-static-v3', new Map()],
+    ['wind-shell-v0', new Map([['old-shell', 'stale']])],
+    ['wind-static-v4', new Map()],
+    ['wind-shell-v3', new Map()],
+    ['wind-push-click-v1', new Map([['https://wind.example/__wind_pending_click__', 'kept']])],
   ]);
-  let claimed = false;
-  const fetchCalls = [];
-  const makeResponse = (body, contentType = 'application/javascript', ok = true, type = 'basic', status = ok ? 200 : 500) => ({
-    body, ok, type, status,
-    headers: { get: name => name.toLowerCase() === 'content-type' ? contentType : null },
-    clone() { return makeResponse(body, contentType, ok, type, status); },
+  const state = { claimed: false, fetchCalls: [], nextResponse: null, fetchHandler: null };
+  const makeResponse = (body, contentType = 'application/javascript', ok = true, type = 'basic', status = ok ? 200 : 500, extraHeaders = {}) => ({
+    body, ok, type, status, redirected: false,
+    headers: {
+      has: name => name.toLowerCase() === 'content-type' || Object.prototype.hasOwnProperty.call(extraHeaders, name.toLowerCase()),
+      get: name => (name.toLowerCase() === 'content-type' ? contentType : extraHeaders[name.toLowerCase()] ?? null),
+    },
+    clone() { return makeResponse(body, contentType, ok, type, status, extraHeaders); },
+    async text() { return body; },
   });
+  state.nextResponse = makeResponse('console.log(1)');
+  state.fetchHandler = async req => { state.fetchCalls.push(req.url); return state.nextResponse; };
   const cachesApi = {
     async keys() { return [...store.keys()]; },
     async delete(key) { return store.delete(key); },
@@ -70,40 +143,43 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
       if (!store.has(name)) store.set(name, new Map());
       const bucket = store.get(name);
       return {
+        async keys() { return [...bucket.keys()].map(url => ({ url })); },
         async match(req) { return bucket.get(req.url); },
         async put(req, res) { bucket.set(req.url, res); },
+        async delete(req) { return bucket.delete(typeof req === 'string' ? req : req.url); },
       };
     },
   };
   const self = {
     location: { origin: 'https://wind.example', href: 'https://wind.example/sw.js' },
-    clients: { async claim() { claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
+    clients: { async claim() { state.claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
     registration: { async showNotification() {} },
     addEventListener(name, fn) { listeners.set(name, fn); },
   };
-  let nextResponse = makeResponse('console.log(1)');
   runInNewContext(swSource, {
-    self,
-    URL,
-    caches: cachesApi,
-    fetch: async req => { fetchCalls.push(req.url); return nextResponse; },
+    self, URL, Request: class Request { constructor(url) { this.url = String(url); } },
+    caches: cachesApi, fetch: async req => state.fetchHandler(req),
   });
-
-  // 1. Activate cleans up old caches without taking over a loading document.
-  let activatePromise;
-  listeners.get('activate')({ waitUntil: p => { activatePromise = p; } });
-  await activatePromise;
-  assert.equal(claimed, false);
-  assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
-  assert.equal(store.has('wind-static-v3'), true, 'active static cache is retained');
-
+  const dispatchWait = async (name, event = {}) => {
+    const waits = [];
+    listeners.get(name)({ ...event, waitUntil: p => waits.push(p) });
+    await Promise.all(waits);
+  };
   const dispatchFetch = req => {
     let responded = null;
     listeners.get('fetch')({ request: req, waitUntil() {}, respondWith: p => { responded = p; } });
     return responded;
   };
+  return { store, state, makeResponse, dispatchWait, dispatchFetch };
+}
 
-  // 2. Strictly bypassed paths (network-only; respondWith is never invoked).
+test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  await dispatchWait('activate');
+  assert.equal(state.claimed, false);
+  assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
+  assert.equal(store.has('wind-static-v4'), true, 'active static cache is retained');
+
   for (const req of [
     { method: 'GET', url: 'https://wind.example/track/private', mode: 'navigate', destination: 'document' },
     { method: 'GET', url: 'https://wind.example/index.html', mode: 'cors', destination: 'document' },
@@ -113,42 +189,192 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     { method: 'GET', url: 'https://wind.example/sw.js', mode: 'cors', destination: 'script' },
     { method: 'GET', url: 'https://wind.example/api/orders', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://wind.example/api/me', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/manifest.json', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/west-bank-1234.pmtiles', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/tiles/fonts/Noto%20Sans%20Bold/0-255.pbf', headers: new Headers({ Range: 'bytes=0-1' }) },
     { method: 'POST', url: 'https://wind.example/_expo/static/js/web/app.js', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://other.example/vendor/maplibre-6.12.0/maplibre-gl.js', mode: 'cors', destination: 'script' },
   ]) {
     assert.equal(dispatchFetch(req), null, `must bypass ${req.method} ${req.url}`);
   }
 
-  // 3. Narrow allowlisted immutable static paths are cached and served cache-first.
-  for (const url of [
-    'https://wind.example/vendor/maplibre-6.12.0/maplibre-gl.js',
-    'https://wind.example/_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js',
-  ]) {
-    const before = fetchCalls.length;
-    nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
-    const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(first.body, `asset:${url}`);
-    assert.equal(fetchCalls.length, before + 1, `cold fetch for ${url}`);
-    const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(second.body, `asset:${url}`);
-    assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
-  }
+  await expectCachedAssets(dispatchFetch, state.fetchCalls, (url, type) => {
+    state.nextResponse = makeResponse(`asset:${url}`, type);
+  });
+  await expectRejectedTileMimes(dispatchFetch, store, state, makeResponse);
 
-  // 4. HTML content-type, non-OK, opaque, and 206 partial responses are never cached.
-  nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
+  state.nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
   const htmlFallbackUrl = 'https://wind.example/_expo/static/js/web/missing-1234567890abcdef1234567890abcdef.js';
   await dispatchFetch({ method: 'GET', url: htmlFallbackUrl, mode: 'cors', destination: 'script' });
-  assert.equal(store.get('wind-static-v3').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
+  assert.equal(store.get('wind-static-v4').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
   for (const [label, res] of [
     ['opaque', makeResponse('x', 'application/javascript', true, 'opaque', 200)],
     ['non-ok', makeResponse('err', 'application/javascript', false, 'basic', 500)],
     ['partial-206', makeResponse('part', 'application/javascript', true, 'basic', 206)],
   ]) {
-    nextResponse = res;
-    const url = `https://wind.example/_expo/static/reject-${label}-1234567890abcdef1234567890abcdef.js`;
-    await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
-    assert.equal(store.get('wind-static-v3').has(url), false, `${label} response must never be stored in cache`);
+    state.nextResponse = res;
+    const url = `https://wind.example/_expo/static/js/web/reject-${label}-1234567890abcdef1234567890abcdef.js`;
+    const handled = dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
+    assert.notEqual(handled, null, `${label} URL must enter SW handler`);
+    await handled;
+    assert.equal(store.get('wind-static-v4').has(url), false, `${label} response must never be stored in cache`);
   }
+
+  const deferredEntry = 'https://wind.example/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js';
+  const singleQuotedChunk = 'https://wind.example/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js';
+  const crossOrigin = 'https://evil.example/_expo/static/js/web/index-fedcba9876543210fedcba9876543210.js';
+  const preloadedTileAr = 'https://wind.example/tiles/style-ar-abcdef0123456789.json';
+  const preloadedTileDay = 'https://wind.example/tiles/style-day-abcdef0123456789.json';
+  state.fetchCalls.length = 0;
+  state.fetchHandler = async req => {
+    state.fetchCalls.push(req.url);
+    if (req.url === 'https://wind.example/' || req.url === 'https://wind.example/welcome') {
+      return makeResponse([
+        '<script defer src="/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js"></script>',
+        '<script src=\'/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js\' async></script>',
+        '<script defer src="/_expo/static/js/web/not-hashed.js"></script>',
+        `<script defer src="${crossOrigin}"></script>`,
+      ].join(''), 'text/html; charset=utf-8', true, 'basic', 200, {
+        link: '</tiles/style-ar-abcdef0123456789.json>; rel=preload, </tiles/style-day-abcdef0123456789.json>; rel=preload',
+      });
+    }
+    return makeResponse(`script:${req.url}`, 'application/javascript');
+  };
+  await dispatchWait('install');
+  assert.equal(store.get('wind-static-v4').has(deferredEntry), true, 'deferred index script is pre-cached');
+  assert.equal(store.get('wind-static-v4').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
+  assert.equal(store.get('wind-static-v4').has('https://wind.example/_expo/static/js/web/not-hashed.js'), false, 'non-immutable script is skipped');
+  assert.equal(store.get('wind-static-v4').has(crossOrigin), false, 'cross-origin script is skipped');
+  assert.equal(state.fetchCalls.includes(preloadedTileAr), false, 'preloaded /tiles/style-ar-*.json is never fetched during install');
+  assert.equal(store.get('wind-static-v4').has(preloadedTileAr), false, 'preloaded /tiles/style-ar-*.json is never stored during install');
+  assert.equal(state.fetchCalls.includes(preloadedTileDay), false, 'preloaded /tiles/style-day-*.json is never fetched during install');
+  assert.equal(store.get('wind-static-v4').has(preloadedTileDay), false, 'preloaded /tiles/style-day-*.json is never stored during install');
+});
+
+test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth responses, and isolates shell cache on sign-out', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  await dispatchWait('activate');
+  assert.equal(store.has('wind-shell-v0'), false, 'old shell cache is deleted on activate');
+  assert.equal(store.has('wind-shell-v3'), true, 'active shell cache is retained');
+  assert.equal(store.has('wind-push-click-v1'), true, 'push-click cache is preserved on activate');
+
+  for (const req of [
+    { method: 'GET', url: 'https://wind.example/api/orders/', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/api/orders?x=1', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/api/orders?', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/?', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/?token=secret', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document', headers: { has: k => k.toLowerCase() === 'authorization' } },
+    { method: 'GET', url: 'https://wind.example/order/42', mode: 'navigate', destination: 'document' },
+  ]) {
+    assert.equal(dispatchFetch(req), null, `must bypass ${req.url}`);
+  }
+
+  state.nextResponse = makeResponse('<html>private</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': 'sid=1' });
+  await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
+  assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), false, 'Set-Cookie HTML response must never be cached');
+  state.nextResponse = makeResponse('<html>public</html>', 'TEXT/HTML; charset=utf-8', true, 'basic', 200);
+  const publicDoc = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
+  assert.equal(publicDoc.body, '<html>public</html>');
+  assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), true, 'public HTML shell is cached case-insensitively');
+  state.fetchHandler = async () => makeResponse('<html>503</html>', 'text/html', false, 'basic', 503);
+  const serverErr = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
+  assert.equal(serverErr.status, 503, 'HTTP 503 must never be masked by cached shell');
+  state.fetchHandler = async () => { throw new Error('offline'); };
+  const offlineDoc = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
+  assert.equal(offlineDoc.body, '<html>public</html>', 'offline navigation falls back to cached public shell');
+
+  store.get('wind-shell-v3').set('https://wind.example/order/42', makeResponse('private', 'text/html'));
+  await dispatchWait('message', { source: { id: 'cold-tab' }, data: { type: 'wind:session', userId: null } });
+  assert.equal(store.get('wind-shell-v3').has('https://wind.example/order/42'), false, 'cold-start null sweeps unexpected non-public shell key');
+  assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), true, 'cold-start null keeps public root shell');
+  assert.equal(store.has('wind-push-click-v1'), true, 'cold-start null preserves push-click cache');
+
+  await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: 101 } });
+  await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: null } });
+  assert.equal(store.has('wind-shell-v3'), false, 'sign-out transition clears shell cache');
+  assert.equal(store.has('wind-static-v4'), true, 'sign-out retains immutable public assets cache');
+  assert.equal(store.has('wind-push-click-v1'), true, 'sign-out preserves push-click cache');
+});
+
+test('public/sw.js evicts legacy Set-Cookie shell entries on cold start/offline read and rejects encoded traversal', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  const rootUrl = 'https://wind.example/';
+  const welcomeUrl = 'https://wind.example/welcome';
+  const traversalPath = '/_expo/static/js/%2e%2e/%2e%2e/%2e%2e/private-0123456789abcdef0123456789abcdef.js';
+  state.fetchHandler = async req => {
+    state.fetchCalls.push(req.url);
+    if (req.url === rootUrl || req.url === welcomeUrl) {
+      return makeResponse(`<script defer src="${traversalPath}"></script>`, 'text/html; charset=utf-8');
+    }
+    return makeResponse('should-not-fetch', 'application/javascript');
+  };
+  await dispatchWait('install');
+  assert.equal(state.fetchCalls.some(url => url.includes('private-0123456789abcdef0123456789abcdef')), false, 'encoded %2e%2e traversal is never fetched');
+
+  store.get('wind-shell-v3').set(rootUrl, makeResponse('<html>legacy-cookie</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': 'sid=legacy' }));
+  state.fetchHandler = async () => { throw new Error('offline'); };
+  await assert.rejects(() => dispatchFetch({ method: 'GET', url: rootUrl, mode: 'navigate', destination: 'document' }), /offline/);
+  assert.equal(store.get('wind-shell-v3').has(rootUrl), false, 'offline read deletes legacy Set-Cookie shell instead of serving it');
+
+  store.get('wind-shell-v3').set(rootUrl, makeResponse('<html>empty-cookie</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': '' }));
+  store.get('wind-shell-v3').set(welcomeUrl, makeResponse('<html>private</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'cache-control': 'private' }));
+  await dispatchWait('message', { source: { id: 'cold-tab' }, data: { type: 'wind:session', userId: null } });
+  assert.equal(store.get('wind-shell-v3').has(rootUrl), false, 'cold-start null evicts empty Set-Cookie root shell');
+  assert.equal(store.get('wind-shell-v3').has(welcomeUrl), false, 'cold-start null evicts private welcome shell');
+
+  const poisonedAsset = 'https://wind.example/_expo/static/js/web/poison-1234567890abcdef1234567890abcdef.js';
+  store.get('wind-static-v4').set(poisonedAsset, makeResponse('bad()', 'application/javascript', true, 'basic', 200, { 'set-cookie': '' }));
+  state.fetchHandler = async () => makeResponse('clean()', 'application/javascript');
+  const refreshed = await dispatchFetch({ method: 'GET', url: poisonedAsset, mode: 'cors', destination: 'script' });
+  assert.equal(refreshed.body, 'clean()', 'poisoned static asset is deleted and refetched instead of served');
+});
+
+test('src/release-reload.ts prevents offline and cooldown reload loops and blocks reload on revoked/deep-link routes', () => {
+  const source = read('../src/release-reload.ts');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const sessionStore = new Map();
+  let reloads = 0;
+  const doc = { visibilityState: 'visible', activeElement: null, querySelectorAll: () => [], querySelector: () => null };
+  const win = {
+    location: { pathname: '/', origin: 'https://wind.example', reload() { reloads += 1; } },
+    sessionStorage: { getItem: k => sessionStore.get(k) ?? null, setItem: (k, v) => sessionStore.set(k, v) },
+  };
+  const nav = { onLine: false };
+  const sandbox = {
+    exports: {},
+    module: { exports: {} },
+    document: doc,
+    window: win,
+    navigator: nav,
+    URL,
+    Date,
+    require: name => {
+      assert.equal(name, './web-storage.ts');
+      return { webGet: (get, key) => get().getItem(key) };
+    },
+  };
+  runInNewContext(compiled, sandbox);
+  const { reloadForRelease, releaseReloadSafe } = sandbox.exports;
+  const asyncErr = Object.assign(new Error('chunk missing'), { name: 'AsyncRequireError' });
+  const targetA = '/_expo/static/js/web/index-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.js';
+
+  assert.equal(reloadForRelease(asyncErr), false, 'offline client never loops reload on AsyncRequireError');
+  assert.equal(releaseReloadSafe(targetA, false, 100_000), false, 'offline client never triggers release reload');
+  assert.equal(reloads, 0);
+
+  nav.onLine = true;
+  win.location.pathname = `/track/${'a'.repeat(64)}`;
+  assert.equal(releaseReloadSafe(targetA, false, 100_000), false, 'revoked/public track deep link never auto-reloads');
+  assert.equal(reloads, 0);
+
+  win.location.pathname = '/';
+  assert.equal(releaseReloadSafe(targetA, false, 100_000), true, 'safe online root reloads once for new release');
+  assert.equal(releaseReloadSafe(targetA, false, 100_500), false, 'cooldown blocks immediate repeat reload');
+  assert.equal(releaseReloadSafe(targetA, false, 200_000), false, 'same target never reloads twice');
+  assert.equal(reloads, 1);
 });
 
 test('sqlite-schema.ts adds composite customer/driver order indexes with user_version=3 and EXPLAIN QUERY PLAN uses them', () => {
@@ -235,7 +461,7 @@ test('useApi skips redundant setData on byte-identical polls and applies Retry-A
       export class ApiError extends Error{constructor(m,status,f,r,retryAfterMs){super(m);this.status=status;this.retryAfterMs=retryAfterMs;}}
       export const errorCode=e=>e instanceof ApiError?e.message:'server_error';
       export const request=async ()=>{s.calls++;return s.response();};
-      export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+      export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
     './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
     './offline-recovery': `export const cacheOrderSummaries=()=>Promise.resolve();`,
     './storage': `export const storage={get:async()=>null,set:async()=>{}};`,
@@ -361,9 +587,10 @@ test('SessionProvider memoizes context value, stabilizes callbacks, and skips id
       storage: { exclusive: fn => fn(), get: async key => key === 'token' ? 'tok-1' : null, set: noop },
     },
     './api-client': { apiSessionCredential: () => credential, apiSessionRevision: () => revision, apiSessionSigningOut: () => false, setApiSessionSigningOut() {}, configureApiModeRevision() {}, serverOffset: () => 0 },
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
-    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './chat-outbox': { outboxKey: id => `outbox.${id}`, clearAccountOutboxStore: noop, dropAccountOutboxStore: noop },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './home-places-cache': { clearHomePlacesCache: noop },
     './personal-services': { clearHomeDestination() {} },
@@ -458,13 +685,15 @@ test('DriverWorkProvider does zero background polling for non-captains and memoi
     './model': { activeStatuses: ['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning'] },
     './session': { useSession: () => ({ me: { user: { id: 9, role: 'customer', status: 'active' } }, ready: true, locationCleanupRequired: false }) },
     './background-location': { activeGpsTestEnabled: false, backgroundLocationEnabled: () => true, deliverForegroundDriverFix: async () => {}, backgroundLocationDiagnostics: async () => ({}), backgroundLocationState: async () => 'off', startBackgroundLocation: async () => {}, stopBackgroundLocation: async () => {} },
-    './location-delivery': { MIN_GAP: 1000, locationCadence: () => 5000, movingHeading: () => null },
+    './location-delivery': { MIN_GAP: 1000, clockProblem: () => undefined, fixAge: () => 0, locationCadence: () => 5000, movingHeading: () => null },
+    './api-clock': { serverNow: () => Date.now() },
     './driver-location-diagnostics': { driverLocationDiagnostics: () => ({ mode: 'idle' }), sameDiagnostics: () => true },
     './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },
     './background-permission': { requestBackgroundTracking: async () => 'unavailable' },
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
     './location-permission-timeout': { boundedPermission: fn => fn() },
+    './keep-screen-on': { keepScreenOn: () => () => {} },
   };
   const sandbox = {
     exports: {},

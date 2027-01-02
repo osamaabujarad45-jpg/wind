@@ -6,19 +6,23 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { initializeSqlite } from './db/sqlite-schema.ts';
 import { postgresSchemaVersion } from './db/postgres-schema.ts';
 import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
+import { mapTiles } from './http/map-tiles.ts';
+import { acceptsEncoding, compressed } from './http/content-encoding.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
+import { emptyDriverStats, serviceStatKey, submitOrderRating, toCustomerStats, toDriverStats, visibleShopperRating, type CustomerStats } from './domain/ratings.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
-import { versionedCommand } from './domain/commands.ts';
+import { isShopRefund, versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
-import { Eligibility, measuredCapability, measuredScopes, registerEligibilityRoutes } from './domain/eligibility.ts';
+import { Eligibility, expiredDriverIds, measuredCapability, measuredScopes, openTownSql, orderTownPaused, registerEligibilityRoutes } from './domain/eligibility.ts';
 import { Presence, registerPresenceRoutes } from './domain/presence.ts';
 import { Dispatch, dispatchAvailable, registerDispatchRoutes, straightLineEta } from './domain/dispatch.ts';
 import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
 import { RideLifecycle, registerRideLifecycleRoutes } from './domain/ride-lifecycle.ts';
 import { custodyBlockFrom, registerBlockReviewRoutes } from './domain/block-review.ts';
 import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
+import { FARE_PAID_LATER, FARE_UNPAID, fareUnpaid, registerUnpaidFareRoutes, unpaidEvent, unpaidFareSql } from './domain/unpaid-fare.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
@@ -26,7 +30,7 @@ import { codGoodsMinor, codGoodsMinorBatch, createPayments, orderPaymentSettleme
 import { activeMarket } from '../src/market-pack.ts';
 import { validateOrderPaymentRail, type PaymentRailId } from '../src/payment-rails.ts';
 import { adminRequestAllowed, privateAdminEnabled, suppressAdminPush } from './domain/owner-control.ts';
-import { needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf } from './domain/ops.ts';
+import { lockStaffRow, needAdmin, needStaff, Ops, registerOpsRoutes, staffActor, staffRoleOf, withLockedStaffRead } from './domain/ops.ts';
 import { isUrgentPushKind, NativePush, nativePushAvailable, nativeSuppression, registerNativePushRoutes } from './domain/native-push.ts';
 import { Realtime, registerRealtimeRoutes } from './domain/realtime.ts';
 import { EntraUnavailableError, entraConfig, registerEntraRoutes, verifyEntraIdToken } from './domain/entra.ts';
@@ -36,15 +40,25 @@ import { destinationAvailable, destinationEligible, pendingDestination, register
 import { DELIVERY_ATTEMPT_LIMIT, registerOrderRecipientRoutes } from './domain/order-recipient.ts';
 import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
-import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
+import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
+import { serveMedia } from './domain/shop-media.ts';
+import {
+  cancelPendingDeletion, confirmPendingDeletion, findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote,
+  recordPendingDeletion, replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
+  type AccountErasureDeps, type DeletionEntry,
+} from './domain/account-erasure.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
 import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { previewProfiles } from './domain/account-profiles.ts';
+import { applicationDetails, applicationsOf, carWords, correctApplication, registerCaptainReviewRoutes, saveApplication, type ApplicationDetails } from './domain/captain-review.ts';
 import { captainActivity, captainGrant, captainHasWork, captainOfflineReason, captainOnline, defaultMode, expireCaptainAvailability, hasCaptainProfile, registerModeRoutes, setCaptainAvailability, setCaptainOffline, supportedMode, switchSessionMode } from './domain/session-mode.ts';
 import { initializeSqliteModeSwitching, modeActivationKey } from './db/account-profiles.ts';
-import { clientAddress } from './domain/client-address.ts';
+import { addressBlock, clientAddress } from './domain/client-address.ts';
+import { loginLimits } from './domain/login-limits.ts';
+import { retryAfterHeader, retryAfterSeconds } from './domain/rate-limit-policy.ts';
+import { contactLink, CONSENT_VERSION, datedPolicyPage } from './domain/policy-version.ts';
 import { firebaseReset } from './domain/firebase-reset.ts';
 import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof, recoveryEmailVerified, validMailboxProof, registerRecoveryEmailRoutes, retireFirebaseEmail } from './domain/firebase-email.ts';
 import { registerRoutingStatusRoutes } from './domain/routing-status.ts';
@@ -60,38 +74,53 @@ import { activePlaceWithdrawals, registerPlaceWithdrawalRoutes } from './domain/
 import { registerOfferRoutes } from './domain/offers.ts';
 import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerMarketRoutes } from './domain/markets.ts';
+import { applyReferralReward } from './domain/referral-rewards.ts';
+import { cappedDiscount, promoFor, promoServiceLines, promoUses, recordBenefit, REFERRAL_REWARD } from './domain/benefits.ts';
 import { registerWalletRoutes } from './domain/wallet.ts';
-import { registerSupportRoutes } from './domain/support.ts';
+import { positiveId, registerSupportRoutes } from './domain/support.ts';
+import { escalateOpenIncidents, incidentOwner, loadIncidentStates, registerSafetyRoutes } from './domain/safety.ts';
 import { doorCash } from './domain/door-cash.ts';
-import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
+import { nextAssignedAt, registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
+import { createLocationJudge } from './domain/location-judge.ts';
+import { remindSilentCaptains } from './domain/location-silence.ts';
+import { registerOpenSearchRoutes, remindOpenSearches, RIDE_SEARCH_MS } from './domain/open-search.ts';
+import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } from './domain/alert-account.ts';
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
-import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
+import { orderPairBlocks, orderPairBlocked, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
+import { addressExposure, contactWindowStart, orderViewer, shopStops } from './domain/order-privacy.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
+import { ordersListQuery } from './domain/orders-query.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
 import { readDriverCashStatement } from './domain/cash-statement.ts';
-import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld } from './domain/runtime-readiness.ts';
+import { cashClientFenced, clientUpdateExempt, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld, diagnosticsSummary } from './domain/runtime-readiness.ts';
+import { registerPilotMetricsRoutes } from './domain/pilot-metrics.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
+import { evaluatePartnerMapping, isValidPartnerOrderId, partnerPayloadHashes, resolvePartnerMapping } from './domain/partner.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
 import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } from './domain/route-quality.ts';
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
 import { bookingPriority, checkPriorityCutoff, priorityIdentity } from './domain/priority.ts';
+import {
+  isUniqueConstraintError, normalizeSubscriptionRequestId, planCoversService,
+  resolveSubscriptionPlan, subscriptionAdminEligibility, subscriptionIdempotentAction, subscriptionRowStatus,
+} from './domain/subscriptions.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompress } from 'node:zlib';
+import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   activeStatuses, city, pickupPayCents as pickupPayFor, commissionOn, crowKm, distanceKm, exceptionReasons, finishedStatuses, pickupRefusal, pickupRefusalDetails, defaultSettings, fractionSettings, invalidSetting, isCity, isServiceCity, nextStatus, normalizeEmail, normalizePhone,
-  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, planForRole, quote, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, settingVisible, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
+  alongTheWay, canTake, CLOSED_MINUTES, nearestCity, onTheWay, poolable, HISTORY_PAGE, isLocalParcel, isNight, latinDigits, OFFER_TTL_MS, offerRange, overCashCeiling, optionsFor, orderCode, quote, sharedRideAllowed, rideSeatDemand, rideVehiclesFor, roadAlerts, seatsFor, seatsOf, serviceCities, services, settingVisible, SHOP_DELIVERY_MIN_FARE, SLOW_MINUTES, smartPrice, smartPriceParts, vehicleServices, vehicles, withinCityRange,
   type AccountMode, type CashPayer, type CityId, type DriverStats, type Offer, type Order, type OrderPaymentSettlement, type Plan, type Point, type Role, type Service, type Settings, type Subscription, type User, type Vehicle,
 } from '../src/model.ts';
 import { PAPER_SOON_MS } from '../src/captain-papers.ts';
@@ -100,11 +129,12 @@ import { SHOP_BASKET_TERMS_VERSION } from '../src/shop-order-contract.ts';
 import { classifyParcelForPricing, PRICING_AREAS_V1 } from '../src/pricing-areas.ts';
 import { publicShopState, shopStepOpen } from '../src/track-shop.ts';
 import { isLiveWatchableStatus, orderLiveStateTag, trackLiveStateTag } from '../src/order-live-state.ts';
-import { createOpencode, registerOpencodeRoutes } from './domain/opencode.ts';
 import { backtracks, nearLine } from '../src/map-math.ts';
 import { b64url, encrypt, expoPushDelivering, isDeviceNotRegistered, pushEndpoint, sendExpoPush, vapid, pushSubject, webPushKind } from './push.ts';
 import { performance } from 'node:perf_hooks';
 import { OperationalTelemetry } from './domain/telemetry.ts';
+import { registerRoadConfirmRoutes } from './domain/road-confirm.ts';
+import { ROLE_WEIGHT_BP, REPORT_WINDOW_MS, summarizeRoadReports } from '../src/road-consensus.ts';
 
 const DAY = 86_400_000;
 const RELEASE_BEFORE = 30 * 60_000; // scheduled orders reach drivers this long before pickup
@@ -121,7 +151,6 @@ const registrationOpen = selfService || (!production && process.env.WIND_IDENTIT
 // A partial or mistyped Entra config must never crash-loop the whole API.
 const entra = (() => { try { return entraConfig(); } catch (error) { console.error('Entra disabled:', error instanceof Error ? error.message : error); return null; } })();
 
-// Zro / MoonMath provider config placeholder
 if (production) {
   if (!process.env.DB_PATH || !isAbsolute(process.env.DB_PATH)) throw new Error('Production requires an absolute DB_PATH on a persistent local volume');
   if (!process.env.SUPPORT_CONTACT?.trim()) throw new Error('Production requires a real SUPPORT_CONTACT');
@@ -135,14 +164,17 @@ if (production) {
 }
 const enabledServices = services.filter(service => (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(s => s.trim()).includes(service));
 const subscriptionsEnabled = process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0';
+// An app built without a support contact asks here, or someone signed out has no way to reach Wind.
+const supportLink = contactLink(process.env.SUPPORT_CONTACT);
 const supportContact = (process.env.SUPPORT_CONTACT ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const recoveryPage = readFileSync(new URL('./recovery-email.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 const recoveryPageScript = /<script>([\s\S]*?)<\/script>/.exec(recoveryPage)?.[1] ?? '';
 const recoveryPageScriptHash = createHash('sha256').update(recoveryPageScript).digest('base64');
 const publicPages = new Map(['/privacy', '/terms', '/account-deletion'].map(path => [path,
-  readFileSync(new URL(`${path.slice(1)}.html`, import.meta.url), 'utf8').replaceAll('{{contact}}', supportContact)]));
-// Dev (`npm run server`): serve public/ so the Android app's map page (/map.html + /vendor) loads; without it the WebView 404s
-// and every Android map falls back to the diagram.
+  datedPolicyPage(path, readFileSync(new URL(`${path.slice(1)}.html`, import.meta.url), 'utf8')).replaceAll('{{contact}}', supportContact)]));
+// Dev (`npm run server`): serve public/ (/map.html + /vendor) and serve /tiles/* from WIND_TILES_DIR or public/tiles
+// once generated (scripts/build-wb-tiles.mjs, scripts/build-ci-tiles.mjs, or scripts/build-map-styles.mjs); in a clean
+// checkout without public/tiles/manifest.json, /tiles/manifest.json returns 404 and the map falls back to the diagram.
 const webRoot = process.env.WEB_ROOT ? resolve(process.env.WEB_ROOT) : production ? null : fileURLToPath(new URL('../public', import.meta.url));
 if (production && webRoot && !existsSync(webRoot)) throw new Error('Production WEB_ROOT does not exist');
 const webContentTypes: Record<string, string> = {
@@ -152,6 +184,7 @@ const webContentTypes: Record<string, string> = {
   '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2',
 };
+const serveTiles = await mapTiles({ webRoot, production });
 
 // Both map URLs and encodings must serve the exact bytes used for the validator.
 let mapCache: { revision: string; bytes: Buffer; etag: string } | undefined;
@@ -174,15 +207,22 @@ let webChunks: WebChunks | undefined;
 // The same HTTPS origin hosts the optional iPhone web app. API paths and legal pages stay authoritative here;
 // every other extension-free path falls back to Expo Router's single-page entry point.
 function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http').ServerResponse) {
-  if (!webRoot || pathname.startsWith('/api/')) return false;
+  if (pathname.startsWith('/api/')) return false;
   let requested: string;
   try { requested = decodeURIComponent(pathname === '/' ? '/index.html' : pathname); }
   catch { return false; }
   if (requested.includes('\0')) return false;
+  if (requested.startsWith('/tiles/')) {
+    serveTiles(requested.slice(7), req, res);
+    return true;
+  }
+  if (!webRoot) return false;
   const versionedMap = requested === '/map/v1/map.html';
   const candidate = resolve(webRoot, versionedMap ? './map.html' : `.${requested}`);
   const outside = relative(webRoot, candidate);
   if (outside.startsWith('..') || isAbsolute(outside)) return false;
+  // Encoded separators and normalized paths cannot bypass the map allowlist.
+  if (outside.split(/[\\/]/)[0] === 'tiles') return false;
   const webFile = (file: string) => {
     try {
       if (file === resolve(webRoot, 'map.html')) return mapPage(file);
@@ -195,7 +235,7 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   const { file, stat, map } = selected;
   const extension = extname(file).toLowerCase();
   const contentType = webContentTypes[extension] ?? 'application/octet-stream';
-  const useBrotli = compressible(contentType) && /(?:^|,)\s*br(?:;|,|$)/.test(String(req.headers['accept-encoding'] ?? ''));
+  const useBrotli = compressible(contentType) && acceptsEncoding(req.headers['accept-encoding'], 'br');
   const { mtime: modified, mtimeMs } = stat;
   // Every page, map.html at both paths included, revalidates on each load: an unchanged map costs a 304, and a release
   // reaches every installed app's map on its next load (it cannot work offline anyway: its tiles need the network).
@@ -238,39 +278,25 @@ function serveWeb(pathname: string, req: IncomingMessage, res: import('node:http
   return true;
 }
 
-// Same-origin app; OpenFreeMap serves the map style, tiles, glyphs and sprites. React Native Web injects <style> tags.
+// Same-origin app serves the map style, PMTiles, glyphs and sprites. React Native Web injects <style> tags.
 // The Google web renderer (T12) widens these rules only when a restricted browser key is configured for the
 // deployment — a baseline deployment never opens its CSP to Google at all.
 export const webCspFor = (googleBrowserKey: boolean) => [
   "default-src 'self'",
   googleBrowserKey ? "script-src 'self' https://maps.googleapis.com" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'" + (googleBrowserKey ? ' https://fonts.googleapis.com https://maps.googleapis.com' : ''),
-  "img-src 'self' data: blob: https://tiles.openfreemap.org" + (googleBrowserKey ? ' https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com' : ''),
+  "img-src 'self' data: blob:" + (googleBrowserKey ? ' https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com' : ''),
   "font-src 'self' data:" + (googleBrowserKey ? ' https://fonts.gstatic.com' : ''),
-  "connect-src 'self' https://tiles.openfreemap.org" + (googleBrowserKey ? ' https://maps.googleapis.com' : ''),
+  "connect-src 'self'" + (googleBrowserKey ? ' https://maps.googleapis.com' : ''),
   "worker-src 'self' blob:", "manifest-src 'self'",
   "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 const webCsp = webCspFor(!!process.env.EXPO_PUBLIC_GOOGLE_MAPS_BROWSER_KEY);
 const compressible = (type: string) => /^(text\/|application\/(javascript|json|manifest\+json)|image\/svg\+xml|font\/ttf)/.test(type);
-// The web build never changes while this process runs: compress each file once at maximum quality, off the event loop,
-// instead of per request (quality 11 on the 2.7 MB bundle took ~3.5 s of TTFB). ponytail: ~1 MB of memory for the whole build.
-const brotliCache = new Map<string, Promise<Buffer>>();
-const compressed = (file: string, revision: string | number = statSync(file).mtimeMs, bytes?: Buffer) => {
-  // Keyed by mtime as well: an edited file must not be served from the body cached for the previous one.
-  const key = `${file}:${revision}`;
-  let body = brotliCache.get(key);
-  if (!body) {
-    body = promisify(brotliCompress)(bytes ?? readFileSync(file));
-    body.catch(() => brotliCache.delete(key));
-    brotliCache.set(key, body);
-    if (brotliCache.size > 64) brotliCache.delete(brotliCache.keys().next().value!);
-  }
-  return body;
-};
 if (webRoot && production) setImmediate(() => { // warm so the first visitor after a deploy does not pay either
   try {
     for (const name of readdirSync(webRoot, { recursive: true }) as string[]) {
       const file = resolve(webRoot, name);
+      if (name.split(/[\\/]/)[0] === 'tiles') continue;
       if (file === resolve(webRoot, 'map.html')) continue; // compressed lazily under its content ETag
       if (statSync(file).isFile() && compressible(webContentTypes[extname(file).toLowerCase()] ?? '')) void compressed(file).catch(() => {});
     }
@@ -301,9 +327,14 @@ const run = (sql: string, ...p: SQLInputValue[]) => persistence.run(sql, ...p);
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly retryAfterSeconds?: number;
+  constructor(status: number, message: string, retryAfter?: number) {
+    super(message);
+    this.status = status;
+    this.retryAfterSeconds = retryAfter;
+  }
 }
-const fail = (status: number, message: string): never => { throw new HttpError(status, message); };
+const fail = (status: number, message: string, retryAfter?: number): never => { throw new HttpError(status, message, retryAfter); };
 /** SHIP-01: pieces describe a parcel for the captain and never affect its fare. */
 function parcelPieceCount(service: unknown, value: unknown): number | null {
   if (service !== 'parcel') {
@@ -330,16 +361,28 @@ async function settings(): Promise<Settings> {
 function settingsResponse({ pickupPayPerKm, shopHandoverMinutes, ...settings }: Settings, payroll: boolean) {
   return payroll ? { settings: { ...settings, shopHandoverMinutes }, pickupPayPerKm } : { settings };
 }
+/** ADM-12: goods COD rides on the fare; use the same integer-agora comparison for guards and visible offers. */
+function cashCeilingExceeded(tariff: Pick<Settings, 'orderCashCeiling'>, price: number, goodsMinor: number) {
+  return overCashCeiling(tariff, price + goodsMinor / 100);
+}
 /** ADM-12 (D-1): refuses a price above the per-order cash ceiling. Every path that sets what a customer pays at the door calls it. */
 async function guardCashCeiling(price: number, orderId?: number) {
-  const cod = orderId == null ? 0 : await codGoodsMinor(persistence, orderId) / 100; // a booked order's goods COD rides on the fare
-  if (overCashCeiling((await settings()), price + cod)) fail(409, 'over_cash_ceiling');
+  const cod = orderId == null ? 0 : await codGoodsMinor(persistence, orderId);
+  if (cashCeilingExceeded(await settings(), price, cod)) fail(409, 'over_cash_ceiling');
 }
-/** ADM-12 for a fare going back to the pool (release, courier block): the recommendation, but never so high that fare plus goods COD passes the ceiling.
- * A ceiling lowered below the open goods COD leaves no room: the fare stays as booked (it was within the ceiling at booking), so a release or a courier block is never refused. */
-async function restoredFare(orderId: number, recommended: number, current: number) {
+/** ADM-12 for a fare going back to the pool (release, courier block). A confirmed shop order carries its
+ * accepted delivery fee, including any captain discount, in integer agorot. A later setting change must
+ * not reprice that order, and a replacement captain sees the same fee. Repair a stale orders.price mirror
+ * from the shop snapshot in the existing order transaction, never by changing the accepted goods or fees.
+ * For ride/parcel, lower back to the recommendation within the remaining ceiling, never above the agreed fare.
+ * A ceiling lowered below open goods COD leaves no room: keep the booked fare rather than refuse the release. */
+async function restoredFare(orderId: number, service: Service, recommended: number, current: number) {
+  if (service === 'shop') {
+    const shop = await one('SELECT delivery_fee_agorot FROM shop_orders WHERE order_id = ?', orderId);
+    return shop ? Number(shop.delivery_fee_agorot) / 100 : current;
+  }
   const room = Math.floor((await settings()).orderCashCeiling - await codGoodsMinor(persistence, orderId) / 100);
-  return room < 1 ? current : Math.min(recommended, room);
+  return room < 1 ? current : Math.min(current, recommended, room);
 }
 
 // scrypt is admitted through a bounded worker pool (domain/passwords.ts); saturation is retryable, not a wrong password.
@@ -386,22 +429,25 @@ async function toUser(r: Row): Promise<User> {
 }
 
 async function activePlan(userId: number, role?: Role): Promise<Plan | null> {
+  if (role === 'admin') return null;
+  const scoped = accountModes && role ? resolveSubscriptionPlan(role) : null;
   return ((await one(`SELECT s.plan FROM subscriptions s JOIN users u ON u.id = s.user_id WHERE s.user_id = ?
-    AND s.status = 'active' AND s.ends_at > ? AND s.plan = COALESCE(?, CASE u.role WHEN 'customer' THEN 'plus' WHEN 'driver' THEN 'pro' END)`,
-  userId, Date.now(), (accountModes && role ? planForRole[role] : null) ?? null))?.plan as Plan) ?? null;
+    AND u.status = 'active' AND s.status = 'active' AND s.ends_at > ? AND s.plan = COALESCE(?, CASE u.role WHEN 'customer' THEN 'plus' WHEN 'driver' THEN 'pro' END)`,
+  userId, Date.now(), scoped))?.plan as Plan) ?? null;
 }
 
 async function latestSubscription(userId: number, role?: Role): Promise<Subscription | null> {
+  if (role === 'admin') return null;
+  const scoped = accountModes && role ? resolveSubscriptionPlan(role) : null;
   const r = (await one(`SELECT s.* FROM subscriptions s JOIN users u ON u.id = s.user_id WHERE s.user_id = ?
     AND (s.status = 'pending' OR (s.status = 'active' AND s.ends_at > ?))
     AND s.plan = COALESCE(?, CASE u.role WHEN 'customer' THEN 'plus' WHEN 'driver' THEN 'pro' END) ORDER BY s.id DESC LIMIT 1`,
-  userId, Date.now(), (accountModes && role ? planForRole[role] : null) ?? null));
+  userId, Date.now(), scoped));
   return r ? toSubscription(r) : null;
 }
 
 function toSubscription(r: Row): Subscription {
-  const expired = r.status === 'active' && r.ends_at <= Date.now();
-  return { id: r.id, userId: r.user_id, plan: r.plan, status: expired ? 'expired' : r.status, price: r.price, endsAt: r.ends_at ?? null,
+  return { id: r.id, userId: r.user_id, plan: r.plan, status: subscriptionRowStatus(r.status, r.ends_at, Date.now()) as Subscription['status'], price: r.price, endsAt: r.ends_at ?? null,
     createdAt: r.created_at, userName: r.user_name, userPhone: r.user_phone };
 }
 
@@ -435,7 +481,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   FROM orders o JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
 
-type JobCardData = { customers: Map<number, { rating: number | null; trips: number }>;
+type JobCardData = { customers: Map<string, CustomerStats>;
   offers: Map<number, { price: number; createdAt: number }>; codGoods?: Map<number, number>; shop?: ShopBatch };
 
 const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
@@ -529,6 +575,7 @@ type OrderBatch = {
   reader: typeof persistence; destAvailable: boolean; shopBatch?: ShopBatch; cards?: JobCardData;
   settlements?: Map<number, OrderPaymentSettlement>; offers: Map<number, Offer[]>;
   deliveries: Map<number, Row>; blockedDrivers: Map<number, Row>;
+  pairBlocks: Map<number, boolean>;
   dispatch?: Dispatch; ride?: RideLifecycle; scope?: ResourceScope; shopView?: typeof shop.view;
 };
 async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
@@ -567,8 +614,18 @@ async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
   const shopView = shopBatch ? registerShop(() => {}, { ...shopDeps, db: reader,
     settings: () => persistence.memo('shopViewSettings', settings) }).view : undefined;
   return { reader, cards, shopBatch, shopView, destAvailable, settlements, offers, deliveries, blockedDrivers,
-    ride: new RideLifecycle(reader, fail),
+    pairBlocks: await orderPairBlocks(persistence, rows, viewer.id),
+    ride: new RideLifecycle(reader, fail, orderId => wakeOrderLive(orderId)),
     ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail), scope: new ResourceScope(reader, fail) }) };
+}
+
+async function unpaidFareField(reader: typeof persistence, order: Row, viewer: User, assigned: boolean) {
+  if (!assigned && viewer.role !== 'admin') return {};
+  if (order.status !== 'completed' || !fareUnpaid(order, null)) return {};
+  const event = await unpaidEvent(reader, order.id);
+  if (!event) return {};
+  const canRestore = viewer.role === 'admin' && ['finance', 'platform_admin'].includes(staffRoleOf(await staffActor(reader, viewer)) ?? '');
+  return { fareUnpaid: { commissionCents: Number(auditDetail(event).commissionCents ?? 0), ...(canRestore && { canRestore }) } };
 }
 
 async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => Promise<OrderBatch>): Promise<Order> {
@@ -576,9 +633,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   const reader = batch?.reader ?? persistence;
   const settlements = batch?.settlements;
   cards ??= batch?.cards;
-  const personal = viewer.id === r.customer_id && (!viewer.accountMode || viewer.accountMode === 'personal');
-  const owner = viewer.role === 'admin' || personal;
-  const assigned = viewer.id === r.driver_id && (!viewer.accountMode || viewer.accountMode === 'captain');
+  const identity = orderViewer(r, viewer);
+  const { personal, owner, assigned } = identity;
   const custody = (owner || assigned || r.service === 'shop') && r.status === 'returning' && r.service !== 'ride'
     ? await returnCustody(reader, r) : null;
   const driverTrackingEnded = custody?.supportHasGoods === true;
@@ -589,43 +645,47 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     : null;
   const nowMs = Date.now();
   const live = !driverTrackingEnded && activeStatuses.includes(r.status) && r.loc_lat != null && nowMs - r.loc_at <= 120_000;
+  const shopRecord = r.service === 'shop' ? batch?.shopBatch?.shopOrders.get(Number(r.id)) ?? await reader.one('SELECT merchant_id, merchant_state, accepted_at, handed_over_at FROM shop_orders WHERE order_id = ?', r.id) : null;
+  const shopMerchantRecord = r.service === 'shop' && shopRecord
+    ? batch?.shopBatch?.merchants.get(Number(shopRecord.merchant_id)) ?? await reader.one('SELECT owner_user_id FROM merchants WHERE id = ?', shopRecord.merchant_id) : null;
+  const shopMerchant = !!shopRecord && !!shopMerchantRecord && Number(shopMerchantRecord.owner_user_id) === viewer.id && (!viewer.accountMode || viewer.accountMode === 'shop');
+  const shopAccepted = shopMerchant && shopRecord?.accepted_at != null && shopRecord?.merchant_state != null;
+  const shopCustomerWindow = shopAccepted && shopRecord?.merchant_state !== 'handed_over' && !['in_transit', 'completed', 'cancelled', 'returning', 'returned'].includes(String(r.status));
   // SHIP-08: expose no event history to the sender; they need only this hold's decision.
-  const delivery = (viewer.role === 'admin' || personal && r.service === 'parcel')
+  const delivery = (viewer.role === 'admin' || personal && shippingOrder(r))
     && r.status === 'on_hold' && shippingOrder(r) && exceptionReasons.includes(r.exception_reason)
     ? batch ? deliveryDecision(batch.deliveries.get(r.id)) : await deliveryPolicy(r.id) : undefined;
-  const partyPhones = (owner || assigned) && (activeStatuses.includes(r.status) || r.status === 'searching' || r.status === 'requested' || nowMs - contactWindowStart(r) <= DAY);
+  const blocks = batch?.pairBlocks ?? await orderPairBlocks(persistence, [r], viewer.id);
+  const exposure = addressExposure(r, { ...identity, merchant: shopMerchant, shopCustomerWindow },
+    { pairBlocked: blocks.has(r.id), now: nowMs, driverTrackingEnded });
   const isPg = persistence.backend === 'postgres';
   const dispatchInfo = isPg ? await (batch?.dispatch ?? dispatch).summary(r.id, viewer.role === 'driver' ? viewer.id : undefined) : null;
   const rideInfo = await (batch?.ride ?? rideLifecycle).summary(r.id, viewer, r);
   const scopeInfo = isPg ? await (batch?.scope ?? resourceScope).summary(r.id, viewer, r) : null;
   // T33: destination-change visibility and pending card follow the capability, not the dialect.
   // One capability probe per request, not per order in a list.
-  const canChangeDest = (personal || assigned) && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
-  const pickupChange = (personal || assigned) && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
+  const participant = exposure.precise && (personal || assigned);
+  const canChangeDest = participant && (batch?.destAvailable ?? await persistence.memo('destinationAvailable', () => destinationAvailable(persistence)));
+  const pickupChange = participant && rideInfo?.arrivedAt == null ? await pendingPickup(reader, r) : null;
   const destinationChange = canChangeDest && destinationEligible(r)
     ? await pendingDestination(reader, r) : null;
   return {
     id: r.id, customerId: owner || assigned ? r.customer_id : null, driverId: r.driver_id ?? null, service: r.service, shared: !!r.shared,
     ...(r.service === 'parcel' && { priority: r.priority ?? 'standard' }),
     pickupCity: r.pickup_city, dropoffCity: r.dropoff_city,
-    pickupPoint: (owner || assigned) && r.pickup_lat != null ? { latitude: r.pickup_lat, longitude: r.pickup_lng } : null,
-    dropoffPoint: (owner || assigned) && r.dropoff_lat != null ? { latitude: r.dropoff_lat, longitude: r.dropoff_lng } : null,
-    pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned ? r.dropoff_note : '',
-    detail: owner || assigned ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
-    contact: partyPhones ? r.contact : null, // drivers see phones only after accepting, and only inside the contact window
-    pickupContact: partyPhones ? r.pickup_contact ?? r.contact : null,
-    recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones ? r.recipient_phone ?? null : null,
+    ...exposure.fields, option: r.option, loadingHelp: !!r.loading_help,
+    ...((personal || assigned) && r.driver_id != null && r.status === 'completed' && { pairBlocked: blocks.get(r.id) ?? false }),
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),
     ...(personal && r.booked_pickup_lat != null && { bookedPickupPoint: bookedPickup(r) }),
-    ...(pickupChange && { pendingPickup: pickupChange }),
-    ...(destinationChange && { destinationChange }),
+    pendingPickup: pickupChange ?? undefined,
+    destinationChange: destinationChange ?? undefined,
     handoverCode: owner ? r.handover_code ?? null : null, // the customer gives it to the driver at delivery
     // SHIP-04: parcel pickup code is shown only to the sender; the assigned captain learns only that pickup requires one.
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
     ...(assigned && r.service === 'parcel' && r.pickup_code ? { pickupCodeRequired: true as const } : {}),
     ...(Number(r.proof_failures ?? 0) >= 5 && (owner || assigned || viewer.role === 'admin') && activeStatuses.includes(r.status) ? { proofLocked: true as const } : {}),
-    rating: r.rating ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+    rating: visibleShopperRating(owner, r.rating), createdAt: r.created_at, updatedAt: r.updated_at,
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
@@ -634,8 +694,8 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     resendRequestedAt: (owner || assigned) && (r.status !== 'on_hold' || exceptionReasons.includes(r.exception_reason))
       && (!delivery || r.resend_requested_at >= delivery.since) ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
-    exceptionDetail: owner || assigned ? r.exception_detail ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
+    ...(await unpaidFareField(reader, r, viewer, assigned)),
     ...(r.collected_cents != null && (assigned || viewer.role === 'admin') && { collected: { cents: r.collected_cents as number, reason: r.variance_reason ?? null } }),
     // Both parties learn the order is paused; only the reporter sees their own report.
     safetyHold: (owner || assigned) && r.safety_open > 0,
@@ -643,7 +703,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
       && { proofVersion: Number(r.safety_latest) }),
     // SHIP-08: a parcel or freight delivery failure may be reattempted twice; a support hold is not a delivery attempt.
     ...(viewer.role === 'admin' && delivery && { reattemptAllowed: delivery.allowed }),
-    ...(personal && r.service === 'parcel' && delivery && {
+    ...(personal && shippingOrder(r) && delivery && {
       resendHold: { attempt: delivery.attempt, allowed: delivery.allowed },
     }),
     // Support took the goods from this assignment's captain mid-return (CUSTODY_TAKEN): the captain's return code no longer closes
@@ -664,12 +724,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     dispute: owner && r.dispute_status ? { status: r.dispute_status, reason: r.dispute_reason, resolution: r.dispute_resolution ?? null,
       credit: r.dispute_credit_code ? { code: r.dispute_credit_code as string, amount: r.dispute_credit_amount as number } : null } : null,
     customerName: owner || assigned ? r.customer_name : '', driverName: r.driver_name ?? undefined,
-    driverPhone: partyPhones ? r.driver_phone ?? undefined : undefined, driverVehicle: r.driver_vehicle ?? null,
+    driverVehicle: r.driver_vehicle ?? null,
     // What the customer matches at the kerb (SYSTEM §4): the plate, to the parties on this order only.
     driverPlate: owner || assigned || viewer.role === 'admin' ? r.driver_plate ?? null : null,
-    driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
+    driverLocation: live && exposure.precise && (viewer.role === 'admin' || !blocks.has(r.id)) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
-    recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
+    recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: visibleShopperRating(owner, r.price_rating), routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
     paymentMethod: (r.payment_method ?? 'cash') as PaymentRailId, // Horizon 2 Pillar 4: rows before the column read as cash
     // Pillar 5: a digital rail's provider evidence, read-only, to the parties and admins; cash orders never carry the field.
@@ -687,7 +747,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     // Drivers rate the customer; customers never see per-order or summary ratings (SPEC-customer-rating.md).
     customerRating: assigned || viewer.role === 'admin' ? r.customer_rating ?? null : null,
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
-      ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
+      ? cards.customers.get(serviceStatKey(Number(r.customer_id), String(r.service))) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id, r.service) }),
     ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && {
       offers: batch ? batch.offers.get(r.id) ?? [] : (await offersFor([r])).get(r.id) ?? [],
     }),
@@ -714,9 +774,12 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: shopStops(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop) ?? undefined, exposure.precise) }),
   };
 }
+
+const canSeeJourneyDriverRating = (viewer: User, customerId: unknown) =>
+  viewer.role === 'admin' || ((!viewer.accountMode || viewer.accountMode === 'personal') && customerId === viewer.id);
 
 async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Order[]> {
   const orders: Order[] = [];
@@ -733,8 +796,8 @@ async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Ord
         const order = await toOrder(row, viewer, undefined, load);
         if (!journey) return order;
         const { reader, ride } = await load();
-        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id || row.driver_id === viewer.id))
-          order.driverRating = ratings?.get(order.driverId)?.rating ?? null;
+        if (order.driverId && canSeeJourneyDriverRating(viewer, row.customer_id))
+          order.driverRating = ratings?.get(serviceStatKey(order.driverId, order.service))?.rating ?? null;
         return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
       })));
     }
@@ -753,9 +816,9 @@ const offerOpen = `AND f.created_at > ? AND u.status = 'active'
     OR (EXISTS(SELECT 1 FROM orders t WHERE t.id = f.order_id AND ${poolableSql('t')})
       AND NOT EXISTS(SELECT 1 FROM orders b WHERE b.driver_id = u.id AND b.status IN (${activeSql}) AND NOT ${poolableSql('b')})))
   AND NOT EXISTS(SELECT 1 FROM order_releases x WHERE x.order_id = f.order_id AND x.driver_id = u.id)`;
-const driverStats = (id: number): Promise<DriverStats> => driverStatistics(persistence, id, finishedSql);
+const driverStats = (id: number, service?: Service): Promise<DriverStats> => driverStatistics(persistence, id, finishedSql, service);
 /** The customer's record as drivers see it; fewer than three ratings never exposes an average. */
-const customerStats = (id: number) => customerStatistics(persistence, id, finishedSql);
+const customerStats = (id: number, service?: Service) => customerStatistics(persistence, id, finishedSql, service);
 const myOffer = async (orderId: number, driverId: number) => {
   const f = (await one('SELECT price, created_at FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', orderId, driverId, Date.now() - OFFER_TTL));
   return f ? { price: f.price as number, createdAt: f.created_at as number } : null;
@@ -764,17 +827,15 @@ const myOffer = async (orderId: number, driverId: number) => {
 // A job page can contain 50 customers and 50 offers. Fetch each relation once per request;
 // neither result is cached across requests, so ratings and the driver's offers stay current.
 async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> {
-  const customers = new Map<number, { rating: number | null; trips: number }>();
+  const customers = new Map<string, CustomerStats>();
   const offers = new Map<number, { price: number; createdAt: number }>();
   if (!rows.length) return { customers, offers };
   const customerIds = [...new Set(rows.map(row => Number(row.customer_id)))];
   const orderIds = rows.filter(row => row.status === 'searching').map(row => Number(row.id));
-  const stats = await all(`SELECT customer_id, AVG(customer_rating) rating, COUNT(customer_rating) rated,
+  const stats = await all(`SELECT customer_id, service, AVG(customer_rating) rating, COUNT(customer_rating) rated,
     COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
-    WHERE customer_id IN (${customerIds.map(() => '?').join(',')}) GROUP BY customer_id`, ...customerIds);
-  for (const row of stats) customers.set(Number(row.customer_id), {
-    rating: Number(row.rated) >= 3 ? Math.round(Number(row.rating) * 10) / 10 : null, trips: Number(row.trips),
-  });
+    WHERE customer_id IN (${customerIds.map(() => '?').join(',')}) GROUP BY customer_id, service`, ...customerIds);
+  for (const row of stats) customers.set(serviceStatKey(Number(row.customer_id), String(row.service)), toCustomerStats(row));
   const rowsWithOffers = orderIds.length ? await all(`SELECT order_id, price, created_at FROM order_offers
     WHERE driver_id = ? AND created_at > ? AND order_id IN (${placeholders(orderIds)})`, driverId, Date.now() - OFFER_TTL, ...orderIds) : [];
   for (const row of rowsWithOffers) offers.set(Number(row.order_id), { price: Number(row.price), createdAt: Number(row.created_at) });
@@ -784,22 +845,19 @@ async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> 
   return { customers, offers, codGoods, shop: shopBatch };
 }
 async function driverStatsBatch(ids: number[]) {
-  const stats = new Map<number, DriverStats>();
+  const stats = new Map<string, DriverStats>();
   if (!ids.length) return stats;
-  const rows = await all(`SELECT driver_id, AVG(rating) rating, AVG(price_rating) price_rating,
+  const rows = await all(`SELECT driver_id, service, AVG(rating) rating, AVG(price_rating) price_rating,
     COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
-    WHERE driver_id IN (${placeholders(ids)}) GROUP BY driver_id`, ...ids);
-  const tenth = (value: unknown) => value == null ? null : Math.round(Number(value) * 10) / 10;
-  for (const row of rows) stats.set(Number(row.driver_id), {
-    rating: tenth(row.rating), priceRating: tenth(row.price_rating), trips: Number(row.trips),
-  });
+    WHERE driver_id IN (${placeholders(ids)}) GROUP BY driver_id, service`, ...ids);
+  for (const row of rows) stats.set(serviceStatKey(Number(row.driver_id), String(row.service)), toDriverStats(row));
   return stats;
 }
 
 // Eligibility depends on the booked seat count (one to four), so there are
 // at most five query shapes including freight/parcels. Apply the original
 // per-order top twenty *before* the active-load and profile checks.
-async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
+async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, Offer[]>> {
   const offers = new Map<number, Offer[]>();
   if (!orders.length) return offers;
   const groups = new Map<number, number[]>();
@@ -811,13 +869,18 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     groups.set(seats, ids);
   }
   const hasMeasured = orders.some(row => row.service === 'ride') && await measuredCapability(persistence);
-  const now = Date.now(), candidates: Row[] = [];
+  const candidates: Row[] = [];
   for (const [seats, ids] of groups) {
     const measured = seats > 0 && hasMeasured;
     const rideVehicles = seats ? rideVehiclesFor(String(seats)) : [];
     if (seats && !rideVehicles.length) continue;
     candidates.push(...await all(`SELECT * FROM (
       SELECT f.order_id, f.driver_id, f.revision, f.price, f.created_at, u.name, u.vehicle,
+        (SELECT value FROM settings WHERE key = 'orderCashCeiling') AS cash_ceiling,
+        (SELECT value FROM settings WHERE key = 'driverCashCap') AS driver_cash_cap,
+        (SELECT value FROM settings WHERE key = 'commission') AS standard_rate,
+        (SELECT value FROM settings WHERE key = 'proCommission') AS pro_rate,
+        ${persistence.backend === 'postgres' ? "to_regclass('shop_orders') IS NOT NULL" : "EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shop_orders')"} AS shop_ready,
         ROW_NUMBER() OVER (PARTITION BY f.order_id ORDER BY f.price, f.created_at) AS offer_rank
       FROM order_offers f JOIN users u ON u.id = f.driver_id
     ${measured ? 'LEFT JOIN order_requirements q ON q.order_id=f.order_id' : ''}
@@ -831,40 +894,68 @@ async function offersFor(orders: Row[]): Promise<Map<number, Offer[]>> {
     ) ranked WHERE offer_rank <= 20 ORDER BY order_id, offer_rank`, ...ids, now - OFFER_TTL, ...rideVehicles,
     ...(measured ? [seats, JSON.stringify(Object.fromEntries(rideVehicles.map(vehicle => [vehicle, seatsFor(vehicle)])))] : [])));
   }
-  const drivers = [...new Set(candidates.map(row => Number(row.driver_id)))];
-  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats }>();
+  if (!candidates.length) return offers;
+  const goods = await codGoodsMinorBatch(persistence, [...new Set(candidates.map(row => Number(row.order_id)))]);
+  // Read with the offers above, so a full page costs no extra statement. No row means the default, as in settings().
+  const tariff = { orderCashCeiling: Number(candidates[0]!.cash_ceiling ?? defaultSettings.orderCashCeiling) };
+  // A lowered ceiling hides the offer without withdrawing it; raising it restores the same live revision.
+  // Filtering after the top twenty loses nothing: they are the cheapest, and one ceiling applies to the whole order.
+  const affordable = candidates.filter(f => !cashCeilingExceeded(tariff, Number(f.price), goods.get(Number(f.order_id)) ?? 0));
+  const drivers = [...new Set(affordable.map(row => Number(row.driver_id)))];
+  const cashCap = Number(candidates[0]!.driver_cash_cap ?? (enabledServices.includes('shop') ? 1000 : defaultSettings.driverCashCap));
+  const standardRate = Number(candidates[0]!.standard_rate ?? defaultSettings.commission), proRate = Number(candidates[0]!.pro_rate ?? defaultSettings.proCommission);
+  const shopReady = Boolean(candidates[0]!.shop_ready), rateAt = Date.now();
+  const orderIds = [...new Set(affordable.map(row => Number(row.order_id)))];
+  const holds = new Map<number, number>();
+  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; statsByService: Map<string, DriverStats>; exposure: number; rate: number }>();
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
-    const [stats, lapsed] = await Promise.all([driverStatsBatch(ids), eligibility.expiredDriverIds(ids, now)]);
+    // Fold cash, effective plan, per-service rating and order holds into the former driver-stats read, not a new query per offer.
+    const [cash, lapsed] = await Promise.all([offerCashData(ids, start === 0 ? orderIds : [], shopReady, rateAt), eligibility.expiredDriverIds(ids, now)]);
+    for (const [id, hold] of cash.holds) holds.set(id, hold);
     for (const id of ids) {
-      if (accountModes && !await captainOnline(reader, id, now)) continue;
+      const snapshot = cash.drivers.get(id);
+      if (!snapshot || (accountModes && !await captainOnline(reader, id, now))) continue;
       if (lapsed.has(id)) continue;
-      eligible.set(id, { load: await activeLoad(id, reader), stats: stats.get(id) ?? { rating: null, priceRating: null, trips: 0 } });
+      eligible.set(id, { load: await activeLoad(id, reader), statsByService: snapshot.statsByService, exposure: snapshot.exposure, rate: snapshot.pro ? proRate : standardRate });
     }
   }
-  for (const f of candidates) {
+  for (const f of affordable) {
     const order = byId.get(Number(f.order_id))!, driver = eligible.get(Number(f.driver_id));
     if (!driver || (accountModes && order.customer_id === f.driver_id) || !servesFor(f.vehicle).includes(order.service)
-      || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)) continue;
+      || !canTake(driver.load, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle ?? null)
+      || driverCashCapExceeded(cashCap, driver.exposure, Number(f.price), planCoversService('pro', order.service as Service) ? driver.rate : standardRate, holds.get(Number(order.id)) ?? 0)) continue;
     const list = offers.get(order.id) ?? [];
     list.push({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at,
-      revision: f.revision as string, ...driver.stats });
+      revision: f.revision as string, ...(driver.statsByService.get(String(order.service)) ?? emptyDriverStats()) });
     offers.set(order.id, list);
   }
   return offers;
+}
+
+/** Who ended a cancelled order: "The order was cancelled. Open Wind for details" has to find them there. A failed pickup says so by
+ * its exceptionReason. Partner cancels and older cancels without an event stay unnamed rather than guessing from order age. */
+async function cancelledBy(r: Row): Promise<Order['cancelledBy']> {
+  if (r.exception_reason != null) return undefined;
+  const event = await one(`SELECT action FROM security_events WHERE order_id = ?
+    AND action IN ('ORDER_CANCELLED_BY_CUSTOMER', 'ORDER_CANCELLED_BY_ADMIN', 'RIDE_NO_SHOW', 'ORDER_EXPIRED') ORDER BY id DESC LIMIT 1`, r.id);
+  if (!event) return undefined;
+  return event.action === 'RIDE_NO_SHOW' ? 'no_show'
+    : event.action === 'ORDER_CANCELLED_BY_ADMIN' ? 'support'
+    : event.action === 'ORDER_EXPIRED' ? 'expired'
+    : 'customer';
 }
 
 async function getOrder(id: number, viewer: User, liveProtocol = false, recoveryProtocol = false, allowLapsedSearching = false): Promise<Order> {
   const r = (await one(`${orderSelect} WHERE o.id = ?`, id)) ?? fail(404, 'not_found');
   const released = viewer.role === 'driver' && r.status === 'searching' &&
     !!(await one('SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?', r.id, viewer.id));
-  const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && r.customer_id === viewer.id;
-  const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && r.driver_id === viewer.id;
+  const { personal, assigned: captain } = orderViewer(r, viewer);
   const canSee = viewer.role === 'admin' || personal || captain ||
     (viewer.role === 'driver' && viewer.status === 'active' && r.status === 'searching' && enabledServices.includes(r.service) && servesFor(viewer.vehicle).includes(r.service)
       && (r.scheduled_for == null || r.scheduled_for <= Date.now() + RELEASE_BEFORE) && !await profileAssignmentRefusal({ id: r.id, service: r.service }, viewer.id)
-      && (allowLapsedSearching || !await eligibility.documentExpired(viewer.id))) ||
+      && (allowLapsedSearching || (!await orderTownPaused(persistence, r) && !await eligibility.documentExpired(viewer.id)))) ||
     (await shop.merchantSees(r, viewer));
   if (!canSee || released) fail(404, 'not_found');
   const order = await toOrder(r, viewer);
@@ -872,10 +963,14 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   // Bind the revision to these instructions, even if the row changes during serialization.
   if (recoveryProtocol) order.recovery = recoveryMetadata(r);
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
-  if (order.driverId && (viewer.role === 'admin' || personal || captain))
-    order.driverRating = (await driverStats(order.driverId)).rating;
-  if ((personal || captain) && r.driver_id != null && r.status === 'completed')
-    order.pairBlocked = await askedToBlock(persistence, viewer.id, Number(personal ? r.driver_id : r.customer_id));
+  if (order.driverId && (viewer.role === 'admin' || personal))
+    order.driverRating = (await driverStats(order.driverId, order.service)).rating;
+  // The make and colour the captain gave (sign-up tells them riders see it), beside the plate and to the same people.
+  if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
+  if (r.status === 'cancelled' && r.service !== 'shop' && (viewer.role === 'admin' || personal || captain)) {
+    const by = await cancelledBy(r);
+    if (by) order.cancelledBy = by;
+  }
   return order;
 }
 
@@ -899,9 +994,10 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
     ON CONFLICT(key) DO UPDATE SET count = CASE WHEN request_limits.until > ? THEN request_limits.count + 1 ELSE 1 END,
     until = CASE WHEN request_limits.until > ? THEN request_limits.until ELSE excluded.until END RETURNING count, until`, key, now + windowMs, now, now))
     : (await one('SELECT count, until FROM request_limits WHERE key = ? AND until > ?', key, now));
-  if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
+  if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts', retryAfterSeconds(Number(row.until), now));
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
+const loginThrottle = loginLimits({ one, run, limit });
 // SQLite runs one API process. Reads need no durable allowance there. PostgreSQL
 // replicas continue sharing windows, and writes and authentication always use limit().
 const MAX_MEMORY_LIMIT_KEYS = 10_000;
@@ -934,7 +1030,7 @@ export class ReadRateLimits {
       this.expiry.get(windowMs)!.add(key);
     }
     this.windows.set(key, entry);
-    if (++entry.count > maximum) fail(429, 'too_many_attempts');
+    if (++entry.count > maximum) fail(429, 'too_many_attempts', retryAfterSeconds(entry.until, now));
   }
 }
 const readWindows = new ReadRateLimits();
@@ -944,15 +1040,16 @@ async function readRateLimit(key: string, maximum: number, windowMs: number) {
 }
 // Public share-link routes: per address before the lookup, so made-up tokens cannot flood database reads; generous enough for shared mobile addresses.
 async function limitTrackAddress(kind: string, req: IncomingMessage, maximum: number) {
-  const key = identityKey(kind, clientAddress(req)), windowMs = 10 * 60_000;
+  const key = identityKey(kind, addressBlock(clientAddress(req))), windowMs = 10 * 60_000;
   if (persistence.backend === 'sqlite' && kind !== 'track-view') {
     // Preserve the public live/ETA/realtime address guard: one marker per window
     // permits an operator to block or reset an address before any token lookup.
-    const marker = await one('SELECT count FROM request_limits WHERE key = ? AND until > ?', key, Date.now());
+    const now = Date.now();
+    const marker = await one('SELECT count, until FROM request_limits WHERE key = ? AND until > ?', key, now);
     if (!marker) {
       readWindows.reset(key);
       await limit(key, maximum, windowMs);
-    } else if (marker.count >= maximum) fail(429, 'too_many_attempts');
+    } else if (marker.count >= maximum) fail(429, 'too_many_attempts', retryAfterSeconds(Number(marker.until), now));
   }
   await readRateLimit(key, maximum, windowMs);
 }
@@ -986,7 +1083,7 @@ const entraExchange = async ({ body, req }: { body: Row; req: IncomingMessage })
   // never run while one is open. A linked identity needs no new placeholder.
   const known = (await one('SELECT id FROM users WHERE entra_oid = ?', claims!.oid));
   const placeholder = known ? '' : await hashPassword(randomBytes(32).toString('hex'));
-  return persistence.atomic({ purpose: 'http_public' }, () => emailTransaction(() => entraAccount(claims!, body, placeholder, req)));
+  return persistence.atomic({ purpose: 'http_public' }, () => writeTransaction(() => entraAccount(claims!, body, placeholder, req)));
 };
 
 async function entraAccount(claims: EntraClaims, body: Row, placeholder: string, req: IncomingMessage) {
@@ -1034,7 +1131,7 @@ async function entraAccount(claims: EntraClaims, body: Row, placeholder: string,
       const legacyDriver = role === 'driver' && !accountModes;
       const id = Number((await run('INSERT INTO users (phone, name, password, role, status, vehicle, plate, created_at, email, consent_at, consent_version, entra_oid, phone_verified_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         registrationPhone, name, placeholder, legacyDriver ? 'driver' : 'customer', legacyDriver ? 'pending' : 'active', legacyDriver ? vehicle : null, legacyDriver ? plate : null, Date.now(), email,
-        selfService ? Date.now() : null, selfService ? '2026-10-03' : null, claims.oid,
+        selfService ? Date.now() : null, selfService ? CONSENT_VERSION : null, claims.oid,
         phone === registrationPhone ? Date.now() : null, email ? Date.now() : null)).lastInsertRowid);
       if (accountModes && vehicle) await createCaptainApplication(id, vehicle, plate);
       else if (legacyDriver) await queuePush((await adminIds()), 'attention', 0, '/admin/users');
@@ -1086,12 +1183,8 @@ export async function dispatchPickupEtas(origins: readonly Point[], to: Point) {
   if (!origins.length) return [];
   if (!osrmUrl) return Promise.all(origins.map(from => straightLineEta(from, to)));
   let checkpoints: CheckpointState;
-  try {
-    const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
-      ? await persistence.savepoint(() => roads())
-      : await roads();
-    checkpoints = checkpointsFor(roadRows);
-  } catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
+  try { checkpoints = await readCheckpointsForRouting(); }
+  catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
   return Promise.all(origins.map(async from => {
     try {
       const route = await roadRoute(from, to, null, checkpoints);
@@ -1110,7 +1203,7 @@ async function hasOpenDispatch(orderId: number) {
   return !!await one(`SELECT 1 FROM dispatch_rounds WHERE order_id = ? AND state = 'open'
     UNION ALL SELECT 1 FROM dispatch_offers WHERE order_id = ? AND state = 'open' LIMIT 1`, orderId, orderId);
 }
-const rideLifecycle = new RideLifecycle(persistence, fail);
+const rideLifecycle = new RideLifecycle(persistence, fail, orderId => wakeOrderLive(orderId));
 registerRideLifecycleRoutes(route, rideLifecycle);
 const resourceScope = new ResourceScope(persistence, fail, wakeOrderLive);
 registerResourceScopeRoutes(route, resourceScope);
@@ -1152,24 +1245,8 @@ const postOrderJournals = async (orderId: number) => {
 // receivable that exists; a failed-trip pay is Wind's operating expense, owed to the captain against what he holds (DLV-15, DRV-17).
 async function postShopJournal(orderId: number, driverId: number, kind: 'collection' | 'trip', amounts: { goods?: number; service?: number; over?: number; trip?: number }) {
   if (!(await ledgerReady())) return;
-  const receivable = await ledger.ensureAccount(`driver:${driverId}:receivable`, 'driver_receivable', driverId);
-  if (kind === 'collection') {
-    const goods = amounts.goods ?? 0, service = amounts.service ?? 0, over = amounts.over ?? 0;
-    if (goods + service + over <= 0) return;
-    const shopPayable = await ledger.ensureAccount('platform:shop_goods_payable', 'merchant_cod_payable', null);
-    const revenue = await ledger.ensureAccount('platform:revenue', 'platform_revenue', null);
-    // ponytail: the customer overpay sits as a credit on a customer_receivable account; add its own kind if refunds of it get a flow.
-    const overpay = over ? await ledger.ensureAccount('platform:customer_overpay', 'customer_receivable', null) : null;
-    await ledger.postJournal({ businessRef: `order:${orderId}:shop_collection`, kind: 'cash_collection', orderId,
-      entries: [{ accountId: receivable.id as number, debitMinor: goods + service + over },
-        ...(goods ? [{ accountId: shopPayable.id as number, creditMinor: goods }] : []), ...(service ? [{ accountId: revenue.id as number, creditMinor: service }] : []),
-        ...(overpay ? [{ accountId: overpay.id as number, creditMinor: over }] : [])] });
-  } else if (amounts.trip) {
-    const expense = await ledger.ensureAccount('platform:operating_expense', 'operating_expense', null);
-    // An adjustment journal must say why (ledger_journals CHECK): without it every PostgreSQL shop trip pay failed the request.
-    await ledger.postJournal({ businessRef: `order:${orderId}:shop_trip`, kind: 'adjustment', orderId, reason: 'Captain trip pay, shop order not delivered',
-      entries: [{ accountId: expense.id as number, debitMinor: amounts.trip }, { accountId: receivable.id as number, creditMinor: amounts.trip }] });
-  }
+  const journal = await ledger.shopJournal(orderId, driverId, kind, amounts);
+  if (journal) await ledger.postJournal(journal);
 }
 const captainPayAvailable = async () => persistence.backend === 'sqlite' || persistence.memo('captainPay', async () =>
   !!(await one("SELECT to_regclass('schema_migrations') AS migrations"))?.migrations
@@ -1324,6 +1401,7 @@ registerPickupPayRoutes(route, async ({ user, params, body }) => {
   const id = Number(params[0]);
   await persistence.exec('BEGIN IMMEDIATE');
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance', 'support');
     const lock = persistence.backend === 'postgres';
     const order = await one(`SELECT * FROM orders WHERE id = ?${lock ? ' FOR UPDATE' : ''}`, id) ?? fail(404, 'not_found');
     const review = await pickupReview(id, lock) ?? fail(404, 'not_found');
@@ -1349,9 +1427,6 @@ registerPickupPayRoutes(route, async ({ user, params, body }) => {
 });
 const payments = createPayments(persistence, fail);
 registerPaymentsRoutes(route, payments);
-// OpenCode / T3 provider service (runs zro CLI and records jobs)
-const opencodeService = createOpencode(persistence, fail);
-registerOpencodeRoutes(route, opencodeService);
 const ops = new Ops(persistence, fail);
 registerOpsRoutes(route, ops);
 const intake = new IntakeController({ db: persistence, one, run });
@@ -1361,7 +1436,10 @@ registerTreasuryRoutes(route, {
   need: (user, ...roles) => need(user as User, ...(roles as Role[])),
 });
 registerPairBlockRoutes<User>(route, { db: persistence, fail, limit, getOrder });
-const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), fail, clientIp: clientAddress, limit });
+const corridorBoard = registerCorridorBoardRoutes(route, { readRoads: () => roads(), radius: () => CHECKPOINT_RADIUS, fail, clientIp: clientAddress, limit,
+  // The usual road, whatever is closed today: a closure must not move the line it is measured against.
+  // `osrmUrl` is declared further down, so the setting is read here.
+  usualRoad: !process.env.OSRM_URL?.trim() ? undefined : async (from, to) => (await roadRoute(city(from), city(to), null, { closed: [], slow: [] })).line });
 registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, telemetry, backupStatus, dispatchTelemetry,
   outboxSummary: persistence.backend === 'sqlite' ? () => sqliteOutbox.summary() : undefined,
   runtimeFlags: async () => ({
@@ -1372,6 +1450,7 @@ registerRuntimeRoutes(route, { db: persistence, need, needActive, fail, limit, t
     sqliteDriverDocsRequired: process.env.WIND_SQLITE_DRIVER_DOCS === 'required',
     subscriptionsEnabled: process.env.WIND_SUBSCRIPTIONS_ENABLED !== '0',
   }) });
+registerPilotMetricsRoutes(route, { db: persistence, need, fail, routingCounters: () => routingCounters, cashCapRefusalsSession: () => cashCapRefusalsSession, diagnostics: diagnosticsSummary });
 registerOutboxAdminRoutes(route, { db: persistence, one, all, run, fail, need });
 registerDriverReceiptRoutes(route, { db: persistence, need, needActive, fail });
 registerCommandReceiptRoutes(route, { db: persistence, fail });
@@ -1396,7 +1475,7 @@ registerEntraRoutes(route, entraExchange, recoveryChallenge);
 if (!modeRollback) await phoneIdentity.reconcileStale();
 
 route('GET', '/api/health', async ({ query }) => ({ ok: true, ...(query.get('protocol') === '1' ? { protocol: await protocolCapabilities() } : {}) }), true);
-route('GET', '/api/auth/options', () => ({ registrationOpen, emailReset: emailReady,
+route('GET', '/api/auth/options', () => ({ registrationOpen, emailReset: emailReady, ...(supportLink && { supportUrl: supportLink }),
   ...(accountModes && { profiles: true }), ...(firebaseEmail.resetEnabled ? { emailResetLinkProof: true } : {}) }), true);
 route('GET', '/api/ready', async () => {
   let schema = 3;
@@ -1447,7 +1526,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
       const legacyDriver = role === 'driver' && !accountModes;
       const id = Number((await run('INSERT INTO users (phone, name, password, role, status, vehicle, plate, created_at, email, consent_at, consent_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         phone, name, hashed, legacyDriver ? 'driver' : 'customer', legacyDriver ? 'pending' : 'active', legacyDriver ? vehicle : null, legacyDriver ? plate : null, Date.now(), email,
-        selfService ? Date.now() : null, selfService ? '2026-10-03' : null)).lastInsertRowid);
+        selfService ? Date.now() : null, selfService ? CONSENT_VERSION : null)).lastInsertRowid);
       // A new driver waits for approval: tell the admins, or they only see it on the dashboard (SPEC-driver-signup-alert.md).
       if (accountModes && vehicle) await createCaptainApplication(id, vehicle, plate);
       else if (legacyDriver) await queuePush((await adminIds()), 'attention', 0, '/admin/users');
@@ -1464,7 +1543,7 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
   firebaseEmail.background(async () => {
     await limitEmailSend('verify', email, address);
     const sessionHash = sha(session.token);
-    const send = await emailTransaction(async () => {
+    const send = await writeTransaction(async () => {
       const account = await lockEmailAccount(id);
       if (account.email !== email || account.password !== hashed || !await recoveryEmailSessionActive(account, sessionHash)) return;
       return reserveEmailCode(account, 'verify', sessionHash);
@@ -1477,27 +1556,31 @@ route('POST', '/api/auth/register', async ({ body, req }) => {
 route('POST', '/api/auth/login', async ({ body, req }) => {
   const identifier = String(body.identifier ?? body.phone ?? '').trim();
   const phone = normalizePhone(identifier), email = normalizeEmail(identifier);
-  const key = identityKey('login', phone ?? phoneIdentity.loginThrottleKey(identifier) ?? email ?? identifier.toLowerCase());
+  const throttled = phone ?? phoneIdentity.loginThrottleKey(identifier) ?? email ?? identifier.toLowerCase(), address = addressBlock(clientAddress(req));
   // Counted when the attempt starts, not after it fails: checking first let dozens of parallel guesses pass the check
-  // before the first failure was recorded (release review, 18 Nov). A successful sign-in clears the count below.
-  (await limit(key, 5, 10 * 60_000));
+  // before the first failure was recorded (release review, 18 Nov). A successful sign-in clears this address's count below.
+  await loginThrottle.attempt(throttled, address);
   const legacyAccount = phone ? (await one('SELECT * FROM users WHERE phone = ?', phone))
     : email ? (await one('SELECT * FROM users WHERE email = ? COLLATE NOCASE', email)) : undefined;
   const r = legacyAccount ?? await phoneIdentity.loginAccount(identifier);
   const valid = await checkLoginPassword(String(body.password ?? ''), r?.password);
   if (!valid) fail(401, 'wrong_credentials');
   const account = r ?? fail(401, 'wrong_credentials');
-  (await run('DELETE FROM request_limits WHERE key = ?', key));
-  return emailTransaction(async () => {
+  if (!adminRequestAllowed(account.id, account.role, req, account.status)) fail(401, 'wrong_credentials');
+  return writeTransaction(async () => {
     // A reset can revoke sessions while an earlier password check is still running.
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, account.id)
       ?? fail(401, 'wrong_credentials');
-    if (current.password !== account.password) fail(401, 'wrong_credentials');
+    if (current.password !== account.password || !adminRequestAllowed(current.id, current.role, req, current.status)) fail(401, 'wrong_credentials');
     if (current.status === 'blocked') fail(403, 'blocked');
     if (!await contactAllowed(current)) fail(403, 'verification_required');
     if (production && !selfService && !current.phone_verified_at) fail(403, 'phone_not_verified');
     if (production && selfService && current.role === 'admin' && !current.phone_verified_at && !current.approved_at) fail(403, 'pending_approval');
-    return startSession(current.id, req);
+    const session = await startSession(current.id, req);
+    // Commit the allowance and remembered address with the session, under the same password lock.
+    await loginThrottle.succeeded(throttled, address);
+    await run('UPDATE request_limits SET count = count - 1 WHERE key = ? AND count > 0', identityKey('/api/auth/login', address));
+    return session;
   });
 }, true);
 
@@ -1538,6 +1621,8 @@ async function me(user: User, payroll = false, sessionHash?: string, confirmSess
     captainOnline: profiles.mode === 'captain' && await captainOnline(persistence, user.id, Date.now(), sessionHash),
     workInHand: profiles.mode === 'captain' && await captainHasWork(persistence, user.id),
     ...(profiles.mode === 'captain' && sessionHash && { captainOfflineReason: await captainOfflineReason(persistence, user.id, sessionHash) }),
+    // The board is empty for a captain whose papers ended or are missing: say so, or it reads as a quiet day.
+    ...(profiles.mode === 'captain' && { papersRefusal: await eligibility.documentRefusal(user.id) }),
     updates: await waitingProfileUpdates(user.id, profiles.mode, profiles.shop != null),
     ...(profiles.mode === 'shop' && profiles.shop && { shopOrdersOpen: Number((await one(`SELECT COUNT(*) AS n FROM shop_orders s
       JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql})`, profiles.shop.id))!.n) }) } : undefined;
@@ -1570,7 +1655,12 @@ async function clearFirebaseReset(userId: number) {
 async function revokeUserAccess(userId: number) {
   await run('DELETE FROM sessions WHERE user_id = ?', userId);
   await run('DELETE FROM push_subscriptions WHERE user_id = ?', userId);
+  await deleteNativePushTokens('user_id = ?', userId);
   await clearFirebaseReset(userId);
+}
+async function deleteNativePushTokens(whereSql: string, ...args: SQLInputValue[]) {
+  if (persistence.backend === 'postgres' && !(await one("SELECT to_regclass('native_push_tokens') AS t"))?.t) return;
+  await run(`DELETE FROM native_push_tokens WHERE ${whereSql}`, ...args);
 }
 async function endRoleBenefits(userId: number) {
   // Keep paid revenue history while ending benefits belonging to the previous role.
@@ -1609,14 +1699,22 @@ async function sendEmail(to: string, subject: string, lines: string[]) {
   if (!sent) fail(503, 'email_unavailable');
 }
 
-const codeKey = randomBytes(32); // in memory only: a database copy cannot recover live codes; a restart voids pending ones
+// Keep recovery-code and public-share HMACs stable across restarts. Set WIND_CODE_HMAC_SECRET and
+// WIND_SHARE_REF_SECRET separately, or set WIND_HMAC_SECRET as their shared fallback. Purpose-specific
+// subkeys prevent cross-use between the two token families.
+const persistentHmacKey = (name: string, purpose: string) => {
+  const secret = process.env[name]?.trim() || process.env.WIND_HMAC_SECRET?.trim();
+  return secret ? createHmac('sha256', secret).update(`wind:${purpose}`).digest() : randomBytes(32);
+};
+const codeKey = persistentHmacKey('WIND_CODE_HMAC_SECRET', 'email-code');
 const codeHash = (r: Row, purpose: CodePurpose, code: string, sessionHash?: string) =>
   createHmac('sha256', codeKey).update(`${purpose}:${r.id}:${String(r.email).toLowerCase()}:${code}:${sessionHash ?? ''}`).digest('hex');
 async function reserveEmailCode(r: Row, purpose: CodePurpose, sessionHash?: string) {
   if (purpose === 'verify' && !sessionHash) throw new Error('Email verification needs an initiating session');
   if (!r.email) fail(409, 'no_email');
   const last = (await one('SELECT sent_at FROM email_codes WHERE user_id = ? AND purpose = ?', r.id, purpose));
-  if (last && Date.now() - last.sent_at < CODE_GAP) fail(429, 'code_recently_sent');
+  const checkedAt = Date.now();
+  if (last && checkedAt - last.sent_at < CODE_GAP) fail(429, 'code_recently_sent', retryAfterSeconds(Number(last.sent_at) + CODE_GAP, checkedAt));
   (await limit(identityKey(`email-${purpose}`, r.id), 5, 60 * 60_000));
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0'), now = Date.now();
   const hash = codeHash(r, purpose, code, sessionHash);
@@ -1656,14 +1754,14 @@ async function lockEmailAccount(id: number) {
   return row && row.status !== 'blocked' ? row : fail(401, 'unauthorized');
 }
 async function currentEmailProfile(id: number, req?: IncomingMessage) {
-  if (accountModes && req) return emailTransaction(() => sessionProfile(req));
+  if (accountModes && req) return writeTransaction(() => sessionProfile(req));
   return me(await toUser((await one('SELECT * FROM users WHERE id = ?', id))!));
 }
 async function sessionProfile(req: IncomingMessage, payroll = false) {
   const token = bearer(req) ?? fail(401, 'unauthorized');
   return me(await authenticate(req, false) ?? fail(401, 'unauthorized'), payroll, sha(token));
 }
-async function emailTransaction<T>(work: () => Promise<T>) {
+async function writeTransaction<T>(work: () => Promise<T>) {
   await persistence.exec('BEGIN IMMEDIATE');
   try {
     const result = await work();
@@ -1704,14 +1802,14 @@ async function emailAuthority({ user, body, req }: Ctx & { user: User }) {
 }
 async function limitEmailSend(purpose: 'verify' | 'reset', recipient: string, address: string) {
   await limit(identityKey(`recovery-${purpose}-recipient`, recipient.toLowerCase()), 5, 60 * 60_000);
-  await limit(identityKey(`recovery-${purpose}-address`, address), 20, 60 * 60_000);
+  await limit(identityKey(`recovery-${purpose}-address`, addressBlock(address)), 20, 60 * 60_000);
 }
 
 route('POST', '/api/me/email/code', async ctx => {
   if (!emailReady) fail(503, 'email_unavailable');
   const { check, sessionHash } = await emailAuthority(ctx);
   const address = clientAddress(ctx.req);
-  const send = await emailTransaction(async () => {
+  const send = await writeTransaction(async () => {
     const current = await check();
     if (await recoveryEmailVerified(persistence, current)) fail(409, 'already_verified');
     await limitEmailSend('verify', current.email ?? fail(409, 'no_email'), address);
@@ -1723,7 +1821,7 @@ route('POST', '/api/me/email/code', async ctx => {
 route('POST', '/api/me/email', async ctx => {
   const { check } = await emailAuthority(ctx);
   const email = normalizeEmail(ctx.body.email) ?? fail(400, 'invalid_email');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const account = await check();
     if (await recoveryEmailVerified(persistence, account)) fail(409, 'already_verified'); // verified addresses change through support
     if (account.email === email) return;
@@ -1738,7 +1836,7 @@ route('POST', '/api/me/email', async ctx => {
 route('POST', '/api/me/email/verify', async ctx => {
   if (!emailReady) fail(503, 'email_unavailable');
   const { check, sessionHash } = await emailAuthority(ctx);
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const account = await check();
     if (!await recoveryEmailVerified(persistence, account)) {
       // Committing an invalid code's try counter preserves the lockout even when validation fails.
@@ -1770,7 +1868,7 @@ route('POST', '/api/auth/reset/code', ({ body, req }) => {
     const account = await accountFor(body.identifier);
     if (!account) return;
     await limitEmailSend('reset', account.email, address);
-    const send = await emailTransaction(async () => {
+    const send = await writeTransaction(async () => {
       const current = await lockEmailAccount(account.id);
       if (current.email !== account.email || current.password !== account.password || current.role === 'admin'
         || !await recoveryEmailVerified(persistence, current)) return;
@@ -1790,7 +1888,7 @@ const requestResetLink: Handler = ({ body, req }) => {
     await limitEmailSend('reset', account.email, address);
     await limit(identityKey('firebase-reset-send-gap', account.id), 1, CODE_GAP);
     await limit(identityKey('firebase-reset-send', account.id), 5, 60 * 60_000);
-    const dispatch = await emailTransaction(async () => {
+    const dispatch = await writeTransaction(async () => {
       const current = await lockEmailAccount(account.id);
       if (current.email !== account.email || current.password !== account.password || current.role === 'admin'
         || !await recoveryEmailVerified(persistence, current)) return;
@@ -1806,7 +1904,7 @@ const requestVerificationLink: Handler = async ctx => {
   const { sessionHash, check } = await emailAuthority(ctx);
   const id = ctx.user.id;
   const address = clientAddress(ctx.req);
-  const dispatch = await emailTransaction(async () => {
+  const dispatch = await writeTransaction(async () => {
     const account = await check();
     if (await recoveryEmailVerified(persistence, account)) fail(409, 'already_verified');
     const email = account.email ?? fail(409, 'no_email');
@@ -1825,7 +1923,7 @@ const confirmVerificationLink: Handler = async ctx => {
   const account = await one('SELECT * FROM users WHERE id = ?', ctx.user.id);
   const attempt = account && await firebaseEmail.pending(account, 'verify', ctx.body.mailboxProof, sessionHash);
   if (!attempt || !await firebaseEmail.checkVerification(attempt).catch(() => false)) fail(400, 'wrong_email_code');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const current = await check();
     if ((await firebaseEmail.pending(current, 'verify', ctx.body.mailboxProof, sessionHash, true))?.uid !== attempt!.uid)
       fail(400, 'wrong_email_code');
@@ -1843,13 +1941,13 @@ const adoptResetLink: Handler = async ({ body }) => {
   const attempt = await firebaseEmail.pending(account, 'reset', body.mailboxProof, null) ?? deny();
   if (!await firebaseEmail.checkPassword(attempt, password).catch(() => false)) deny();
   const hashed = await hashPassword(password);
-  await persistence.atomic({ id: account.id }, () => emailTransaction(async () => {
+  await persistence.atomic({ id: account.id }, () => writeTransaction(async () => {
     const current = await lockEmailAccount(account.id);
     if (current.role === 'admin' || !await recoveryEmailVerified(persistence, current)
       || (await firebaseEmail.pending(current, 'reset', body.mailboxProof, null, true))?.uid !== attempt.uid) deny();
     await run('UPDATE users SET password = ? WHERE id = ?', hashed, current.id);
     await revokeUserAccess(current.id);
-    for (const id of [current.phone, current.email].filter(Boolean)) await run('DELETE FROM request_limits WHERE key = ?', identityKey('login', String(id).toLowerCase()));
+    await loginThrottle.forget(current.phone, current.email?.toLowerCase());
     await run("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'FIREBASE_PASSWORD_RESET', '{}', ?)", current.id, Date.now());
   }));
   firebaseEmail.background(() => firebaseEmail.sweep({ userId: account.id }));
@@ -1870,26 +1968,28 @@ route('POST', '/api/auth/reset', async ({ body }) => {
   try {
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
     if (!current || current.password !== r.password || current.email !== r.email || !await recoveryEmailVerified(persistence, current)
-      || current.status === 'blocked' || current.role === 'admin') fail(400, 'wrong_email_code');
+      || current.status === 'blocked' || current.role === 'admin') return fail(400, 'wrong_email_code');
     // Claim the code with the password and session writes. A failed write must leave a retryable code.
     if (!(await run('DELETE FROM email_codes WHERE user_id = ? AND purpose = ? AND code_hash = ? AND expires_at > ? AND tries < ?',
       r.id, 'reset', codeHash, Date.now(), CODE_TRIES)).changes) fail(400, 'wrong_email_code');
     (await run('UPDATE users SET password = ? WHERE id = ?', password, r.id));
     (await run('DELETE FROM sessions WHERE user_id = ?', r.id)); // a reset ends the session on every device
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', r.id));
+    (await deleteNativePushTokens('user_id = ?', r.id));
     await clearFirebaseReset(r.id);
-    for (const id of [r.phone, r.email].filter(Boolean)) (await run('DELETE FROM request_limits WHERE key = ?', identityKey('login', String(id).toLowerCase())));
+    await loginThrottle.forget(current.phone, current.email?.toLowerCase());
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return { ok: true }; // the app then signs in normally, through every login gate
 }, true);
 
 route('POST', '/api/auth/logout', async ({ user, req }) => {
-  if (accountModes && user.role !== 'admin') return emailTransaction(async () => {
+  if (accountModes && user.role !== 'admin') return writeTransaction(async () => {
     const current = await authenticate(req, false);
     if (!current) return { ok: true };
     const hash = sha(bearer(req)!);
     await run('DELETE FROM push_subscriptions WHERE user_id = ? AND auth_session_hash = ?', current.id, hash);
+    await deleteNativePushTokens('user_id = ? AND auth_session_hash = ?', current.id, hash);
     await run('DELETE FROM sessions WHERE user_id = ? AND token_hash = ?', current.id, hash);
     if (!await captainOnline(persistence, current.id)) {
       if (current.accountMode === 'captain') await setCaptainOffline(persistence, current.id);
@@ -1900,20 +2000,23 @@ route('POST', '/api/auth/logout', async ({ user, req }) => {
   forgetDriver(user.id); // off the nearby-cars map at once (nearby.ts)
   (await run('DELETE FROM sessions WHERE user_id = ?', user.id));
   (await run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id)); // every session ended, so every browser stops alerting
+  (await deleteNativePushTokens('user_id = ?', user.id));
   return { ok: true };
 });
 route('GET', '/api/me', async ({ user, query, req }) => {
   const token = bearer(req);
-  if (!accountModes) return me(user, query.get('payroll') === '1', token && sha(token), true);
+  if (query.get('payroll') === '1') return withLockedStaffRead(persistence, { user, fail, duties: [] },
+    () => me(user, true, token && sha(token), true));
+  if (!accountModes) return me(user, false, token && sha(token), true);
   const sessionHash = sha(token!);
   // Request authentication already ran for this GET; only the launch reset needs the write lock and re-read.
   if (user.accountMode !== 'captain' || query.get('launch') !== '1')
-    return me(user, query.get('payroll') === '1', sessionHash, true);
-  return emailTransaction(async () => {
+    return me(user, false, sessionHash, true);
+  return writeTransaction(async () => {
     const locked = await authenticate(req, false) ?? fail(401, 'unauthorized');
     if (locked.accountMode === 'captain')
       await setCaptainOffline(persistence, locked.id, await captainOfflineReason(persistence, locked.id, sessionHash, Date.now(), true));
-    return me(locked, query.get('payroll') === '1', sessionHash, true);
+    return me(locked, false, sessionHash, true);
   });
 });
 
@@ -1923,7 +2026,7 @@ async function changeSessionMode({ user, body, req }: Pick<Ctx, 'body' | 'req'> 
   if (!supportedMode(mode) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0) fail(400, 'invalid_input');
   const token = bearer(req) ?? fail(401, 'unauthorized');
   const sessionHash = sha(token);
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
     await switchSessionMode(persistence, sessionHash, user.id, mode, body.expectedRevision, enabledServices.includes('shop'), fail);
     return sessionProfile(req);
@@ -1935,7 +2038,7 @@ async function changeCaptainAvailability({ user, body, req }: Pick<Ctx, 'body' |
   if (typeof body.online !== 'boolean' || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0) fail(400, 'invalid_input');
   const token = bearer(req) ?? fail(401, 'unauthorized');
   const sessionHash = sha(token);
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
     await setCaptainAvailability(persistence, sessionHash, user.id, body.expectedRevision, body.online, fail);
     return sessionProfile(req);
@@ -1949,7 +2052,7 @@ async function endOtherSessions({ user, body, req }: Pick<Ctx, 'body' | 'req'> &
   await limit(identityKey('other-phones', user.id), 5, 10 * 60_000);
   const account = await one('SELECT password FROM users WHERE id = ?', user.id);
   if (!await checkLoginPassword(String(body.password ?? ''), account?.password)) fail(401, 'wrong_credentials');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const locked = await one('SELECT password FROM users WHERE id = ?', user.id);
     if (locked?.password !== account?.password || !await authenticate(req, false)) fail(401, 'unauthorized');
     if (await one("SELECT 1 FROM sessions WHERE user_id = ? AND active_mode = 'captain' AND token_hash <> ?", user.id, hash))
@@ -1962,56 +2065,8 @@ async function endOtherSessions({ user, body, req }: Pick<Ctx, 'body' | 'req'> &
   return { ok: true };
 }
 
-async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null, metadata?: Record<string, unknown>) {
-  const inserted = await run(`INSERT INTO captain_profiles(user_id, state, vehicle, plate, legacy_role, legacy_status, application_id)
-    VALUES (?, 'under_review', ?, ?, 'customer', 'active', ?) ON CONFLICT (user_id) DO NOTHING`, userId, vehicle, plate, randomBytes(16).toString('hex'));
-  if (inserted.changes) {
-    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CAPTAIN_APPLICATION_SUBMITTED', ?, ?)`,
-      userId, JSON.stringify(metadata ?? {}), Date.now());
-    await queuePush(await adminIds(), 'attention', 0, '/admin');
-  }
-}
-
-const allowedCaptainPapers = new Set(['licence', 'registration', 'selfie']);
-const dataImageRe = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
-function parseCaptainMetadata(body: Row): Record<string, unknown> | undefined {
-  if (body.carDetails === undefined && body.documents === undefined) return undefined;
-  const out: Record<string, unknown> = {};
-  if (body.carDetails !== undefined) {
-    if (!body.carDetails || typeof body.carDetails !== 'object' || Array.isArray(body.carDetails)) fail(400, 'invalid_input');
-    const d = body.carDetails as Row;
-    if (d.make !== undefined && typeof d.make !== 'string') fail(400, 'invalid_input');
-    if (d.colour !== undefined && typeof d.colour !== 'string') fail(400, 'invalid_input');
-    const make = d.make === undefined ? undefined : text(d.make, 40, false);
-    const colour = d.colour === undefined ? undefined : text(d.colour, 30, false);
-    const year = d.year === undefined ? undefined : (Number.isInteger(d.year) && (d.year as number) >= 1980 && (d.year as number) <= new Date().getFullYear() + 1 ? d.year : fail(400, 'invalid_input'));
-    const seats = d.seats === undefined ? undefined : (Number.isInteger(d.seats) && (d.seats as number) >= 0 && (d.seats as number) <= 7 ? d.seats : fail(400, 'invalid_input'));
-    const sharedRides = d.sharedRides === undefined ? undefined : (typeof d.sharedRides === 'boolean' ? d.sharedRides : fail(400, 'invalid_input'));
-    out.carDetails = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(year !== undefined ? { year } : {}), ...(seats !== undefined ? { seats } : {}), ...(sharedRides !== undefined ? { sharedRides } : {}) };
-  }
-  if (body.documents !== undefined) {
-    if (!body.documents || typeof body.documents !== 'object' || Array.isArray(body.documents)) fail(400, 'invalid_input');
-    const docs: Record<string, { kind: string; label: string; sha256?: string; bytes?: number }> = {};
-    for (const [k, raw] of Object.entries(body.documents as Record<string, unknown>)) {
-      if (!allowedCaptainPapers.has(k) || !raw || typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'invalid_input');
-      const r = raw as Row;
-      if (r.kind !== 'file' && r.kind !== 'reference') fail(400, 'invalid_input');
-      if (typeof r.label !== 'string') fail(400, 'invalid_input');
-      const label = text(r.label, 80, true);
-      if (r.kind === 'file') {
-        if (typeof r.dataUrl !== 'string' || r.dataUrl.length > 600_000) fail(400, 'invalid_input');
-        const match = dataImageRe.exec(r.dataUrl);
-        if (!match || !match[1]) return fail(400, 'invalid_input');
-        const buf = Buffer.from(match[1], 'base64');
-        if (buf.length === 0) fail(400, 'invalid_input');
-        docs[k] = { kind: 'file', label, sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
-      } else {
-        docs[k] = { kind: 'reference', label };
-      }
-    }
-    out.documents = docs;
-  }
-  return out;
+async function createCaptainApplication(userId: number, vehicle: Vehicle, plate: string | null, details?: ApplicationDetails) {
+  if (await saveApplication(persistence, userId, vehicle, plate, details)) await queuePush(await adminIds(), 'attention', 0, '/admin');
 }
 
 async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
@@ -2021,10 +2076,10 @@ async function applyAsCaptain({ req, body }: Pick<Ctx, 'body' | 'req'>) {
   if (!vehicles.includes(body.vehicle)) fail(400, 'invalid_vehicle');
   const plate = text(body.plate, 12, false) || null;
   if (body.vehicle !== 'bicycle' && (!plate || plate.length < 2)) fail(400, 'invalid_plate');
-  const metadata = parseCaptainMetadata(body);
+  const details = applicationDetails(body, text, fail);
   const account = await one('SELECT role FROM users WHERE id = ?', user.id);
   if (account?.role !== 'customer') fail(409, 'profile_exists');
-  await createCaptainApplication(user.id, body.vehicle, plate, metadata);
+  await createCaptainApplication(user.id, body.vehicle, plate, details);
   return me(user, false, sha(bearer(req)!));
 }
 
@@ -2087,6 +2142,7 @@ route('POST', '/api/me/password', async ({ user, body, req }) => {
     // A browser here cannot be told from the one that made this change, and a stolen session's browser must stop alerting. This one subscribes again when Account next opens.
     (await run('DELETE FROM push_subscriptions WHERE user_id = ?', user.id));
     await clearFirebaseReset(user.id);
+    await loginThrottle.forget(locked.phone, locked.email?.toLowerCase());
     (await run('DELETE FROM request_limits WHERE key = ?', key));
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -2095,18 +2151,8 @@ route('POST', '/api/me/password', async ({ user, body, req }) => {
 
 // Store rules require in-app account deletion. Orders stay for accounting, stripped of personal data.
 // Migration 36 lets the quote guard accept only this scrub: personal fields to ''/NULL, the fare untouched.
-const scrubQuotesSql = `UPDATE quotes SET pickup_note = '', dropoff_note = '', contact = '', pickup_contact = NULL, recipient_name = NULL,
-  recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''`; // the hash covers the phones
 export async function scrubDeletedQuotes(customerId?: number) { // exported for the quotes test
-  const target = customerId === undefined ? "customer_id IN (SELECT id FROM users WHERE phone LIKE 'deleted-%')" : 'customer_id = ?';
-  const due = `SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
-    OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
-    LIMIT 200`;
-  const params = customerId === undefined ? [] : [customerId];
-  // SQLite has no SKIP LOCKED; the statement waits on the in-process write lock instead.
-  if (persistence.backend === 'sqlite') return (await run(`${scrubQuotesSql} WHERE id IN (${due})`, ...params)).changes;
-  return (await run(`WITH due AS (${due} FOR UPDATE SKIP LOCKED) ${scrubQuotesSql.replace('UPDATE quotes SET', 'UPDATE quotes q SET')} FROM due WHERE q.id = due.id`,
-    ...params)).changes;
+  return scrubDeletedQuotesForDb(persistence, customerId === undefined ? undefined : { customerId });
 }
 // A quote nobody booked holds a customer's notes, phones and pins for no purpose once it has expired: keep a day, then delete.
 // Only unconsumed quotes (an order or payment references consumed ones); the guard blocks UPDATE, not DELETE.
@@ -2116,168 +2162,90 @@ export async function purgeExpiredQuotes(now = Date.now()) {
   return (await run('WITH due AS (SELECT id FROM quotes WHERE consumed_at IS NULL AND expires_at < ? LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE FROM quotes q USING due WHERE q.id = due.id', now - DAY)).changes;
 }
 
-const placeCodeSharesExist = async () => persistence.backend === 'postgres'
-  ? !!(await one("SELECT to_regclass('place_code_shares') AS t"))?.t
-  : !!(await one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'place_code_shares'"));
-// Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
-async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
-  if (await shopTables(persistence)) {
-    await deleteShopMedia(persistence, userId);
-    // Customers keep the shop's name on their past orders. Its phone and licence go, and shopOwnerActive() hides it everywhere else.
-    await run("UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE owner_user_id = ?", Date.now(), userId);
-    // Each order copied the shop's phone as its pickup contact. Empty, not NULL: NULL falls back to the customer's own number.
-    await run("UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)", userId);
-  }
-  (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
-    approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
-    heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${userId}`, userId));
-  await run('DELETE FROM captain_profiles WHERE user_id = ?', userId);
-  await run('UPDATE users SET captain_state = NULL WHERE id = ?', userId);
-  await phoneIdentity.forget(userId, phone, actorId);
-  (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, return_code = NULL, exception_detail = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
-    WHERE customer_id = ?`, userId));
-  await run('DELETE FROM pickup_changes WHERE customer_id = ?', userId);
-  // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
-  if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", userId);
-  (await run('DELETE FROM driver_locations WHERE driver_id = ?', userId));
-  (await run('DELETE FROM saved_places WHERE user_id = ?', userId));
-  // No route writes place_code_shares any more; rows from earlier releases are still personal data.
-  if (await placeCodeSharesExist()) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', userId));
-  if (await pairBlocksTableReady(persistence)) (await run('DELETE FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', userId, userId));
-  (await run('DELETE FROM hidden_recipients WHERE user_id = ?', userId)); // the phones they hid are personal data too
-  // Public place submissions are separate from private saved places. Approved rows keep their
-  // content for other customers, while the deleted account and every audit actor are detached.
-  // A deleted customer's unreviewed proposals leave the queue with submitted PII scrubbed; published places stay without their author.
-  (await run("INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) SELECT id, NULL, 'hide', 'account_deleted', ? FROM place_suggestions WHERE author_id = ? AND status = 'pending'", Date.now(), userId));
-  (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', name_ar = '—', name_en = '', phone = '', website = '', hours = '', note = '', lat = 0, lng = 0, reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), userId));
-  (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", userId));
-  (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", userId));
-  (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", userId));
-  (await run("UPDATE place_withdrawals SET restored_by = NULL WHERE restored_by = ?", userId));
-  (await run("UPDATE place_withdrawal_audit SET actor_id = NULL WHERE actor_id = ?", userId));
-  (await run('DELETE FROM email_codes WHERE user_id = ?', userId));
-  await clearFirebaseReset(userId);
-  await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', userId);
-  (await run('DELETE FROM push_subscriptions WHERE user_id = ?', userId));
-  if (persistence.backend === 'sqlite') {
-    await run('DELETE FROM push_outbox WHERE user_id = ?', userId); // each row holds a device's push address
-    // The papers log is append-only and names the vehicle by id, so the record stays and the plate goes. A plate belongs to one captain,
-    // so keeping it would also refuse the car's next driver.
-    await run(`UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended', updated_at = ?
-      WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)`, Date.now(), userId);
-  } else if (await measuredCapability(persistence)) {
-    // PostgreSQL lets captains share a vehicle: it keeps its plate while another of them still has an account.
-    await run(`UPDATE vehicles v SET plate = 'deleted-' || v.id, state = 'suspended', revision = v.revision + 1, updated_at = ?
-      WHERE v.id IN (SELECT vehicle_id FROM driver_vehicles WHERE driver_id = ? UNION SELECT vehicle_id FROM driver_eligibility WHERE driver_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM (SELECT driver_id, vehicle_id FROM driver_vehicles UNION SELECT driver_id, vehicle_id FROM driver_eligibility) d
-          JOIN users u ON u.id = d.driver_id WHERE d.vehicle_id = v.id AND d.driver_id <> ? AND u.phone NOT LIKE 'deleted-%')`,
-    Date.now(), userId, userId, userId);
-  }
-  (await run('UPDATE referral_codes SET active = 0 WHERE user_id = ?', userId)); // the code stops working and is never reissued
-  (await run("UPDATE checkpoint_reports SET note = '' WHERE reporter_id = ?", userId));
-  (await run("UPDATE order_messages SET body = '—' WHERE sender_id = ?", userId));
-  (await run("UPDATE support_messages SET body = '—' WHERE sender_id = ?", userId)); // their words to support go too
-  (await run("UPDATE support_threads SET status = 'closed', closed_at = ? WHERE user_id = ? AND status = 'open'", Date.now(), userId));
-  // Release review, 18 Nov: four more places held a deleted customer's words, phones or positions.
-  (await run("UPDATE order_disputes SET reason = '—' WHERE customer_id = ?", userId));
-  (await run("UPDATE safety_incidents SET note = '', lat = NULL, lng = NULL WHERE reporter_id = ?", userId));
-  if (persistence.backend === 'postgres') {
-    if ((await one("SELECT to_regclass('command_results') AS t"))?.t) {
-      (await run('DELETE FROM command_results WHERE actor_id = ?', userId)); // replies hold full order JSON
-      // A replay keeps its decision and rereads the redacted order through current authorization.
-      // ponytail: scans every stored order reply (captains, admins and merchants all hold some); deletion is rare. Add an order_id
-      // column to command_results if this ever shows in deletion latency.
-      (await run(`WITH order_replies AS MATERIALIZED (
-        SELECT actor_id, command_id, CASE WHEN pg_input_is_valid(response, 'jsonb') THEN response::jsonb END AS body
-        FROM command_results WHERE http_status = 200 AND response LIKE '%"pickupCity"%'
-      )
-      UPDATE command_results c SET response = json_build_object('redactedOrderId', o.id)::text
-      FROM orders o JOIN order_replies r ON r.body ->> 'id' = o.id::text
-      WHERE o.customer_id = ? AND r.body ->> 'pickupCity' IS NOT NULL AND c.actor_id = r.actor_id AND c.command_id = r.command_id`, userId));
-    }
-    // A quote held by an in-flight booking is skipped, not waited on (the deletion must not stall behind it);
-    // scrubDeletedQuotes() below catches it once that booking ends.
-    if ((await quotesAvailable(persistence))) while ((await scrubDeletedQuotes(userId)) === 200) { /* every unlocked quote of this customer, 200 at a time */ }
-  }
-  // SQLite always has the quotes table. Scrub inside this transaction whether or not WIND_SQLITE_QUOTES is on now:
-  // quotes issued while it was on must not keep a deleted customer's phones and pins.
-  if (persistence.backend === 'sqlite') while ((await scrubDeletedQuotes(userId)) === 200) { /* 200 at a time */ }
-  (await run("DELETE FROM subscriptions WHERE user_id = ? AND status = 'pending'", userId));
-  (await run('DELETE FROM sessions WHERE user_id = ?', userId));
-}
-
 // The deletion ledger sits beside the database, outside every backup, and names no one: an old backup brings deleted accounts back,
 // and only this file says who had left.
-const deletionLedger = process.env.WIND_DELETION_LEDGER_PATH?.trim()
-  || (production && persistence.backend === 'sqlite' ? resolve(dirname(process.env.DB_PATH!), 'deletions.jsonl') : null);
-type DeletionEntry = { userId: number; createdAt: number; reason: 'admin' | 'self' | 'recorded_later' | 'not_deleted' };
-function recordDeletion(entry: DeletionEntry) {
-  if (!deletionLedger) return;
-  // The service user owns the folder: a link planted there must never lead a root-run command to another file.
-  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
-  try {
-    const file = fstatSync(fd);
-    if (!file.isFile() || file.nlink !== 1) throw new Error('The deletion ledger must be a plain file');
-    if (process.platform !== 'win32') {
-      fchmodSync(fd, 0o600);
-      if (process.getuid?.() === 0) { // an operator's command run as root must not lock the service out of the file
-        const folder = statSync(dirname(deletionLedger));
-        fchownSync(fd, folder.uid, folder.gid);
-      }
-    }
-    writeSync(fd, `\n${JSON.stringify({ schemaVersion: 2, ...entry, deletedAt: Date.now() })}`, undefined, 'utf8'); // a line cut short by a crash cannot swallow this one
-    fsyncSync(fd);
-  } finally { closeSync(fd); }
+const deletionLedger = resolveDeletionLedgerPath({ env: process.env, backend: persistence.backend, production });
+const erasureDeps = (): AccountErasureDeps => ({
+  db: persistence,
+  activeSql,
+  ledgerPath: deletionLedger,
+  logServerError,
+  cashSettlementPending,
+  forgetLoginThrottle: (phone, email) => loginThrottle.forget(phone, email),
+  serializePhoneIdentity: () => phoneIdentity.serialize(),
+  forgetPhoneIdentity: (userId, phone, actorId) => phoneIdentity.forget(userId, phone, actorId),
+  deleteNativePushTokens,
+  wakeOrderLive,
+});
+
+// Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
+async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
+  await scrubAccountData(erasureDeps(), { userId, phone, actorId });
 }
-/** Who left, by id and sign-up time: after an older backup is restored the same id can belong to someone else. The last line for an account wins. */
-function readDeletions() {
-  const left = new Map<string, boolean>();
-  if (existsSync(deletionLedger!)) for (const line of readFileSync(deletionLedger!, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const { userId, createdAt, reason } = JSON.parse(line);
-      if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
-      left.set(`${userId}:${createdAt}`, reason !== 'not_deleted');
-    } catch { console.error('Wind API: skipped an unreadable line in the deletion ledger'); }
-  }
-  return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
-}
-/** Runs before the server listens. restore.sh leaves a deletion_replay table in the copy it installs; every account the ledger names is
- *  then erased again and the table goes, in one transaction. Accounts deleted before the ledger existed are added to it. */
+
+/** Runs before the server listens. A restore leaves a deletion_replay table in the copy it installs; every account the ledger names is
+ *  then erased again and the table goes, in one transaction. Works on both SQLite and PostgreSQL. */
 export async function replayDeletions() {
-  if (persistence.backend !== 'sqlite' || !deletionLedger) return 0;
-  const restored = !!await one("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deletion_replay'");
-  let erased = 0;
-  try {
-    const left = readDeletions();
-    if (restored) await emailTransaction(async () => {
-      for (const user of await all('SELECT id, phone, created_at FROM users')) if (left(user)) {
-        const id = Number(user.id);
-        // The backup can predate the end of a job. Its other party is still a customer or captain, so support has to finish it.
-        const open = await all(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, id, id);
-        if (open.length) console.error(`Wind API: orders ${open.map(o => o.id).join(', ')} are open for an account that was deleted later; support must close them`);
-        await eraseAccount(id, user.phone, null);
-        if (!String(user.phone).startsWith('deleted-')) erased++;
-      }
-      await run('DROP TABLE deletion_replay');
-    });
-    for (const user of await all('SELECT id, phone, created_at FROM users')) {
-      const gone = String(user.phone).startsWith('deleted-');
-      if (gone && !left(user)) recordDeletion({ userId: Number(user.id), createdAt: Number(user.created_at), reason: 'recorded_later' });
-      // Never erased here: this is a crash between the ledger and the commit, or a database put back without restore.sh. Someone has to look.
-      if (!gone && left(user)) console.error(`Wind API: account ${user.id} is in the deletion ledger but still open; check whether its deletion finished`);
-    }
-  } catch (error) {
-    if (restored) throw error; // never open a restored backup with deleted accounts in it
-    logServerError('deletion_ledger_failed', error); // an ordinary start goes on; deletions themselves fail until the file can be written
-  }
-  return erased;
+  return replayDeletedAccounts(erasureDeps(), {
+    writeTransaction,
+    erase: target => eraseAccount(target.userId, target.phone, target.actorId ?? null),
+  });
 }
-async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
-  let recorded: DeletionEntry | undefined;
+async function createLockedQuoteRecord(req: IncomingMessage, userId: number, input: Record<string, unknown>, feasibility: Awaited<ReturnType<typeof evaluateQuoteFeasibility>>) {
+  const token = bearer(req);
+  return writeTransaction(async () => {
+    await lockActiveCustomerForQuote({
+      db: persistence,
+      userId,
+      sessionHash: token ? sha(token) : null,
+      recheck: () => authenticate(req, false),
+      fail,
+    });
+    return createQuoteRecord(persistence, input as any, feasibility);
+  });
+}
+
+async function enforceEligibleDeletion(userId: number, proof?: Partial<EntraProof>) {
+  const hold = await findErasureHold(erasureDeps(), { userId });
+  if (hold) fail(409, hold);
+  if (proof?.oid) await spendEntraProof(proof as EntraProof);
+}
+
+async function auditAdminDeletion(userId: number, actorId: number | null, alreadyDeleted: boolean) {
+  if (alreadyDeleted) return;
+  if (actorId === null) return;
+  if (actorId === userId) return;
+  await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
+    actorId, JSON.stringify({ targetId: userId }), Date.now());
+}
+
+function persistDeletionLedger(current: Row | undefined, userId: number, actorId: number | null, alreadyDeleted: boolean): DeletionEntry | undefined {
+  // Phase 1: always durably fsync a 'pending' intent BEFORE commit or savepoint release
+  // (failing the DB tx on disk/symlink errors). Phase 2 confirms 'deleted' only after real COMMIT,
+  // and writes 'not_deleted' only on a definite pre-commit rollback (never on ambiguous COMMIT loss).
+  const pending = recordPendingDeletion({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+  if (!pending || !persistence.inEnvelope) return pending;
+  persistence.defer(() => confirmPendingDeletion({ ledgerPath: deletionLedger, pending }));
+  persistence.onRollback(() => cancelPendingDeletion({ ledgerPath: deletionLedger, pending }));
+  return undefined;
+}
+
+function finalizePendingLedger(pending: DeletionEntry | undefined, committed: boolean) {
+  if (!pending) return;
+  try {
+    if (committed) confirmPendingDeletion({ ledgerPath: deletionLedger, pending });
+    else cancelPendingDeletion({ ledgerPath: deletionLedger, pending });
+  } catch (e) { logServerError('deletion_ledger_failed', e); }
+}
+
+export async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
+  let pending: DeletionEntry | undefined;
+  let committing = false;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     await phoneIdentity.serialize();
+    // An administrator deleting someone else still holds that authority here, before the target row locks.
+    if (actorId !== null && actorId !== user.id) needStaff(await staffActor(persistence, { id: actorId, role: 'admin', status: 'active' }, true), fail);
     const current = await one(`SELECT * FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id);
     if (current?.role === 'admin') fail(409, 'cannot_change_self');
     if (proof) {
@@ -2288,31 +2256,20 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       if (proof.passwordHash !== undefined && current?.password !== proof.passwordHash) fail(401, 'wrong_password');
       if (proof.oid !== undefined && (current?.entra_oid !== proof.oid || !proof.challengeHash || !proof.tokenHash || !proof.expiresAt || proof.expiresAt <= now || !proof.authenticatedAt || proof.authenticatedAt < now - 5 * 60_000 - 999)) fail(401, 'invalid_token');
     }
-    (await cashSettled(user.id));
-    if ((await one(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, user.id, user.id)))
-      fail(409, 'active_orders');
-    // A shop cannot answer orders or settle money once its owner is gone, so open orders and unpaid goods are finished first.
-    const ownedShop = await shopTables(persistence)
-      ? await one(`SELECT id FROM merchants WHERE owner_user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id) : null;
-    if (ownedShop) {
-      if (await one(`SELECT 1 FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql}) LIMIT 1`, ownedShop.id))
-        fail(409, 'active_orders');
-      if (Number((await one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND merchant_id = ?", ownedShop.id))!.n) > 0) fail(409, 'cash_outstanding'); // what Wind owes the shop; a debt to Wind stays in the ledger
-    }
-    if (proof?.oid) await spendEntraProof(proof as EntraProof);
+    const alreadyDeleted = isDeletedUserRow(current);
+    if (!alreadyDeleted) await enforceEligibleDeletion(user.id, proof);
     await eraseAccount(user.id, current?.phone, actorId);
-    if (actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
-      actorId, JSON.stringify({ targetId: user.id }), Date.now()));
-    // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
-    // and enforce 0600 permissions even when the ledger file already exists.
-    recorded = { userId: user.id, createdAt: Number(current!.created_at), reason: actorId !== null && actorId !== user.id ? 'admin' : 'self' };
-    recordDeletion(recorded);
+    await auditAdminDeletion(user.id, actorId, alreadyDeleted);
+    pending = persistDeletionLedger(current, user.id, actorId, alreadyDeleted);
+    committing = true;
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
-    if (recorded) try { recordDeletion({ ...recorded, reason: 'not_deleted' }); } catch (e) { logServerError('deletion_ledger_failed', e); } // the account stays open
+    if (!committing) finalizePendingLedger(pending, false);
     throw error;
   }
+  finalizePendingLedger(pending, true);
+  corridorBoard.invalidate();
   return { ok: true };
 }
 route('POST', '/api/me/delete', async ({ user, body, req }) => {
@@ -2324,11 +2281,18 @@ route('POST', '/api/me/delete', async ({ user, body, req }) => {
   // A typed password is counted before it is checked (parallel guesses); it is tried first, so an Entra outage cannot refuse it.
   if (typeof body.password === 'string') {
     await limit(key, 5, 10 * 60_000);
-    if (body.password.length <= 100 && await checkPassword(body.password, current.password))
-      return persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), passwordHash: current.password }));
+    if (body.password.length <= 100 && await checkPassword(body.password, current.password)) {
+      const result = await persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), passwordHash: current.password }));
+      await persistence.flushEffects();
+      return result;
+    }
   }
   const proof = await entraProof('delete', token, body, current.entra_oid);
-  if (proof) return persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), ...proof }));
+  if (proof) {
+    const result = await persistence.atomic({ id: user.id }, () => deleteAccount(user, user.id, { sessionHash: sha(token), ...proof }));
+    await persistence.flushEffects();
+    return result;
+  }
   if (typeof body.password !== 'string') await limit(key, 5, 10 * 60_000); // a failed Entra-only attempt counts too
   fail(401, body.idToken ? 'invalid_token' : 'wrong_password');
 });
@@ -2452,47 +2416,17 @@ route('DELETE', '/api/me/places/:id', async ({ user, params }) => {
   return (await places(user));
 });
 
-// Promo codes (SPEC-promo-codes.md): fixed shekel discounts the customer does not pay in cash; Wind funds them
-// through the driver's cash ledger. A cancelled order frees its use.
-const promoUses = `SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id = pr.order_id WHERE o.status <> 'cancelled' AND pr.promo_id = ?`;
-async function promoFor(user: User, input: unknown, price: number) {
-  const code = String(input ?? '').trim().toUpperCase();
-  const valid = /^[A-Z0-9]{4,16}$/.test(code);
-  const p = valid ? (await one('SELECT * FROM promo_codes WHERE code = ? AND active = 1 AND expires_at > ?', code, Date.now())) : undefined;
-  if (!p) {
-    // A friend's invite code (SPEC-referral.md): first order only, never your own.
-    const ref = (valid ? (await one("SELECT r.user_id FROM referral_codes r JOIN users u ON u.id = r.user_id WHERE r.code = ? AND r.active = 1 AND u.status = 'active'", code)) : undefined)
-      ?? fail(400, 'invalid_promo');
-    if (ref.user_id === user.id) fail(400, 'invalid_promo');
-    if ((await one("SELECT id FROM orders WHERE customer_id = ? AND status <> 'cancelled'", user.id))) fail(409, 'invite_first_order_only');
-    if (price < 2) fail(409, 'promo_not_applicable');
-    return { id: null, referrerId: ref.user_id as number, code, discount: Math.min(REFERRAL_REWARD, price - 1) };
-  }
-  if (((await one('SELECT user_id FROM promo_owners WHERE promo_id = ?', p.id))?.user_id ?? user.id) !== user.id) fail(400, 'invalid_promo'); // someone's reward
-  // T26: the use count and the redemption insert share the caller's write transaction; PostgreSQL takes a
-  // per-promo-and-customer advisory lock so concurrent bookings cannot slip past the count under READ
-  // COMMITTED. A cancelled order frees its redemption (promoUses ignores cancelled orders), so a plain
-  // unique index would wrongly block the legitimate re-use of a cancelled booking's code.
-  if (persistence.backend === 'postgres')
-    (await run("SELECT pg_advisory_xact_lock(hashtextextended('wind_promo_use:' || ? || ':' || ?, 0))", p.id, user.id));
-  if ((await one(`${promoUses} AND pr.customer_id = ?`, p.id, user.id))!.n > 0 || (await one(promoUses, p.id))!.n >= p.max_uses
-    || (p.first_order_only && (await one("SELECT id FROM orders WHERE customer_id = ? AND status <> 'cancelled'", user.id)))) fail(409, 'promo_used');
-  if (price < 2) fail(409, 'promo_not_applicable'); // the fare never drops below ₪1, so nothing would be discounted
-  return { id: p.id as number, referrerId: null, code, discount: Math.min(p.amount, price - 1) };
-}
+const benefits = { db: persistence, fail };
 route('POST', '/api/promos/check', async ({ user, body }) => {
   need(user, 'customer');
   needActive(user);
   (await limit(identityKey('promo', user.id), 20, 60 * 60_000)); // codes are short words; no guessing at scale
   const price = Number(body.price);
   if (!Number.isFinite(price) || price < 1) fail(400, 'invalid_input');
-  const { code, discount } = (await promoFor(user, body.code, price));
+  const { code, discount } = await promoFor(benefits, { customerId: user.id, input: body.code, price, service: body.service });
   return { code, discount };
 });
 // Personal codes: invite codes (W…) and inviter rewards (R…) share the promo namespace.
-const REFERRAL_REWARD = 10;
-// ponytail: flat cap against farming with throwaway accounts; per-phone verification is the real fix once SMS exists.
-const REFERRAL_REWARDS_PER_30_DAYS = 5;
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const codeTaken = async (code: string) => !!((await one('SELECT id FROM promo_codes WHERE code = ?', code)) ?? (await one('SELECT user_id FROM referral_codes WHERE code = ?', code)));
 async function freshCode(prefix: string, length: number) {
@@ -2510,25 +2444,10 @@ async function ownedCode(prefix: string, ownerId: number, amount: number, create
 }
 /** The inviter's reward, once, when the friend's first order is delivered. */
 export async function rewardReferral(orderId: number, now: number) {
-  return persistence.scope(async () => {
-    if (persistence.backend === 'postgres' && !persistence.inTransaction) {
-      await persistence.exec('BEGIN');
-      try { const res = await applyReferralReward(orderId, now); await persistence.exec('COMMIT'); return res; }
-      catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
-    }
-    return applyReferralReward(orderId, now);
-  });
-}
-async function applyReferralReward(orderId: number, now: number) {
-  const ref = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
-  if (!ref) return;
-  // Serialize concurrent completions for the same inviter on PostgreSQL so the 30-day cap cannot be exceeded.
-  if (persistence.backend === 'postgres') await run("SELECT pg_advisory_xact_lock(hashtextextended('wind_referral:' || ?, 0))", ref.referrer_id);
-  const stillPending = (await one("SELECT r.referee_id, r.referrer_id FROM referrals r JOIN users u ON u.id = r.referrer_id WHERE r.order_id = ? AND r.reward_promo_id IS NULL AND u.status = 'active'", orderId));
-  if (!stillPending || (await one('SELECT COUNT(*) n FROM referrals r JOIN promo_codes p ON p.id = r.reward_promo_id WHERE r.referrer_id = ? AND p.created_at > ?',
-    stillPending.referrer_id, now - 30 * DAY))!.n >= REFERRAL_REWARDS_PER_30_DAYS) return;
-  const promoId = (await ownedCode('R', stillPending.referrer_id, REFERRAL_REWARD, stillPending.referrer_id, now));
-  (await run('UPDATE referrals SET reward_promo_id = ? WHERE referee_id = ?', promoId, stillPending.referee_id));
+  const issue = (ownerId: number, at: number) => ownedCode('R', ownerId, REFERRAL_REWARD, ownerId, at);
+  const reward = () => applyReferralReward(persistence, { id: orderId, now }, issue);
+  if (persistence.inTransaction) return reward();
+  return persistence.transaction(reward, { commandId: `referral:${orderId}` });
 }
 route('GET', '/api/me/referral', async ({ user }) => {
   need(user, 'customer');
@@ -2544,18 +2463,27 @@ route('GET', '/api/me/referral', async ({ user }) => {
 });
 const adminPromos = 'SELECT * FROM promo_codes WHERE id NOT IN (SELECT promo_id FROM promo_owners) ORDER BY active DESC, id DESC LIMIT 100';
 const promoRow = async (p: Row) => ({ id: p.id, code: p.code, amount: p.amount, maxUses: p.max_uses, uses: (await one(promoUses, p.id))!.n,
-  expiresAt: p.expires_at, firstOrderOnly: !!p.first_order_only, active: !!p.active,
+  services: p.service_lines?.split(',') ?? null, expiresAt: p.expires_at, firstOrderOnly: !!p.first_order_only, active: !!p.active,
   live: !!p.active && p.expires_at > Date.now() });
-route('GET', '/api/admin/promos', async ({ user }) => { need(user, 'admin'); return (await Promise.all((await all(adminPromos)).map(promoRow))); });
+route('GET', '/api/admin/promos', async ({ user }) => {
+  needStaff(await staffActor(persistence, user), fail, 'finance');
+  return Promise.all((await all(adminPromos)).map(promoRow));
+});
 route('POST', '/api/admin/promos', async ({ user, body }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'finance');
   const code = String(body.code ?? '').trim().toUpperCase();
   const whole = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (!/^[A-Z0-9]{4,16}$/.test(code) || !whole(body.amount, 1, 100) || !whole(body.maxUses, 1, 10_000) || !whole(body.days, 1, 90)) fail(400, 'invalid_input');
-  if ((await codeTaken(code))) fail(409, 'promo_exists');
-  (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now()));
+  const lines = promoServiceLines(body.services, fail);
+  (await persistence.exec('BEGIN IMMEDIATE'));
+  try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
+    if ((await codeTaken(code))) fail(409, 'promo_exists');
+    (await run('INSERT INTO promo_codes (code, amount, max_uses, expires_at, first_order_only, created_by, created_at, service_lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      code, body.amount, body.maxUses, Date.now() + body.days * DAY, body.firstOrderOnly ? 1 : 0, user.id, Date.now(), lines));
+    (await persistence.exec('COMMIT'));
+  } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
   return (await Promise.all((await all(adminPromos)).map(promoRow)));
 });
 route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
@@ -2563,6 +2491,7 @@ route('POST', '/api/admin/promos/:id/deactivate', async ({ user, params }) => {
   needStaff(await staffActor(persistence, user), fail, 'finance');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
     if (!(await run('UPDATE promo_codes SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'PROMO_DEACTIVATED', ?, ?)`,
       user.id, JSON.stringify({ promoId: Number(params[0]) }), Date.now()));
@@ -2580,6 +2509,7 @@ type PushKind = 'assigned' | 'at_pickup' | 'in_transit' | 'completed' | 'returne
   | 'pickup_request' | 'pickup_accepted' | 'pickup_declined'
   | 'destination_request' | 'destination_accepted' | 'destination_declined' | 'admin_assigned' | 'admin_unassigned' | 'dispatch_assigned' // WP-02
   | 'merchant_order' | 'shop_consent' | 'shop_update' // shop delivery (SRS §7)
+  | 'location_silent' // F11
   | 'office' | 'captain_offline' | 'captain_idle'; // SHIP-19 returned goods at the office
 // T37: the subject is read at send time and must be configured (no obsolete host default).
 const PUSH_SUBJECT = () => pushSubject();
@@ -2595,16 +2525,17 @@ async function pushKeys() {
 }
 // path opens a page that is not an order (order 0: cash, plans, admin queues); persisted atomically on both backends.
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
-// WIND_ALERT_USER_ID names one ordinary account whose phone rings instead. It learns that something needs review, never what or whose.
-// Blank is off, and a mistyped value is off too, with alertAccountProblem() saying so: a bad setting must not stop the server.
-export const alertAccountId = (setting = process.env.WIND_ALERT_USER_ID?.trim()) => setting && /^[1-9]\d{0,14}$/.test(setting) ? Number(setting) : null;
-const alertUserId = alertAccountId();
-const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number) => {
+// One ordinary account's phone rings instead (domain/alert-account.ts). It learns that something needs review, never what or whose.
+export { alertAccountId };
+const queuePushCount = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
-  if (alertUserId !== null && path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) await queuePush([alertUserId], kind, 0, '/');
+  if (path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) {
+    const { id: alertUser } = await alertTarget(persistence);
+    if (alertUser !== null) await queuePushCount([alertUser], kind, 0, '/');
+  }
   const ids = userIds.filter((id): id is number => id != null);
-  if (!ids.length) return;
-  if (persistence.backend === 'postgres') { await enqueuePush(persistence, ids, kind, order, path); return; }
+  if (!ids.length) return 0;
+  if (persistence.backend === 'postgres') return enqueuePush(persistence, ids, kind, order, path);
   // A notice queued after its change commits is lost if the process stops in between, and the retry finds the change already made.
   // Production still sends it; everywhere else this fails, so a new caller is caught by the tests.
   if (!persistence.inTransaction && !production) throw new Error(`queuePush(${kind}) outside its change's transaction`);
@@ -2614,6 +2545,11 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
     : undefined;
   const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
   if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
+  return queued;
+};
+
+const queuePush = async (...args: Parameters<typeof queuePushCount>): Promise<void> => {
+  await queuePushCount(...args);
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -2746,7 +2682,7 @@ async function profileNoticeCurrent(notice: ProfileNotice) {
 }
 
 async function resolveProfileNotification({ req, query }: Pick<Ctx, 'req' | 'query'>) {
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     const user = await authenticate(req, false) ?? fail(401, 'unauthorized');
     const ref = query.get('ref') ?? '';
     const notice = (accountModes ? profileNotices.get(ref) : undefined) ?? fail(404, 'not_found');
@@ -2877,7 +2813,7 @@ export async function alertMissedBackup(now = Date.now()) {
   if (!backupMarker) return false;
   const savedAt = lastBackupAt();
   const alertKey = identityKey('backup-alert', 'system');
-  const sent = await persistence.atomic({ purpose: 'backup_alert' }, () => emailTransaction(async () => {
+  const sent = await persistence.atomic({ purpose: 'backup_alert' }, () => writeTransaction(async () => {
     if (!isBackupStale(now, savedAt)) {
       await run('DELETE FROM request_limits WHERE key = ?', alertKey);
       return false;
@@ -2895,28 +2831,33 @@ export async function alertMissedBackup(now = Date.now()) {
 }
 /** A duty account that cannot be alerted fails in silence, so the log says so at start and every hour. The server still runs: a missed alert is not an outage. */
 export async function alertAccountProblem() {
-  const setting = process.env.WIND_ALERT_USER_ID?.trim();
-  if (!setting) return null;
-  const account = alertUserId === null ? undefined : await one('SELECT role, status FROM users WHERE id = ?', alertUserId);
-  const phones = account && expoPushDelivering() && await nativePushAvailable(persistence)
-    ? await all('SELECT prefs_json FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', alertUserId) : [];
-  const problem = alertUserId === null ? 'is not a user id' : !account ? 'does not exist' : account.role === 'admin' ? 'is an administrator, who gets no push' : account.status !== 'active' ? 'is not active'
-    : !await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', alertUserId)
-      && !phones.some(p => !nativeSuppression(p.prefs_json, 'safety', null))
-      ? 'has no phone or browser with notifications on' : null;
-  if (problem) console.error(`Wind API: WIND_ALERT_USER_ID ${alertUserId ?? ''} ${problem}; nobody is alerted to safety reports`);
-  return problem;
+  const { problem, accountId } = await alertAccountState();
+  if (!problem) return null;
+  const says = { not_set: 'is not named', not_an_account: 'is not a user id', missing: 'does not exist', administrator: 'is an administrator, who gets no push',
+    inactive: 'is not active', no_notifications: 'has no phone or browser with notifications on' }[problem];
+  console.error(`Wind API: the alert account ${accountId ?? ''} ${says}; nobody is alerted to safety reports`);
+  return says;
 }
-/** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
+async function alertReachable(userId: number) {
+  if (await one('SELECT 1 FROM push_subscriptions WHERE user_id = ?', userId)) return true;
+  const phones = expoPushDelivering() && await nativePushAvailable(persistence)
+    ? await all('SELECT prefs_json FROM native_push_tokens WHERE user_id = ? AND disabled_at IS NULL', userId) : [];
+  return phones.some(phone => !nativeSuppression(phone.prefs_json, 'safety', null));
+}
+const alertAccountState = () => alertState(persistence, alertReachable);
+registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountState, tx: writeTransaction,
+  needOwner: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail); },
+  limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
+  ring: accountId => queuePush([accountId], 'attention', 0, '/') });
+/** A safety report freezes a trip until someone answers it, so the alert escalates every 15 minutes for a day while one is open. */
 export async function remindOpenIncidents(now = Date.now()) {
-  const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
-  if (!await one(due, now - DAY, now - 15 * 60_000)) return false; // no write lock on a quiet minute
-  const sent = await persistence.atomic({ purpose: 'safety_reminder' }, () => emailTransaction(async () => {
-    if (!await one(due, now - DAY, now - 15 * 60_000)) return false;
-    try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); } catch { return false; }
-    await queuePush(await adminIds(), 'safety', 0, '/admin/orders');
-    return true;
-  }));
+  const sent = await escalateOpenIncidents({
+    one, all, run, adminIds, staffIds: supportStaffIds,
+    alertUserId: async () => (await alertTarget(persistence)).id,
+    limitReminder: async () => { try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); return true; } catch { return false; } },
+    queuePush: (ids, kind, order, path) => queuePush(ids, kind, order, path),
+    tx: work => persistence.atomic({ purpose: 'safety_reminder' }, () => writeTransaction(work)),
+  }, now);
   if (sent) await flushPush();
   return sent;
 }
@@ -2978,7 +2919,7 @@ async function deliverOutboxWeb(row: SqliteOutboxRow, ttl: number, urgent: boole
       }
       if (!target) return null;
       const { urgent: targetUrgent, ...payload } = target;
-      const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang });
+      const message = JSON.stringify({ ...payload, kind: webPushKind(payload.kind), lang: s.lang, ...(sessionHash ? { recipient: Number(s.user_id) } : {}) });
       const response = fetch(s.endpoint as string, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
         body: encrypt(Buffer.from(message), Buffer.from(s.p256dh as string, 'base64url'), Buffer.from(s.auth as string, 'base64url')),
         headers: { TTL: String(ttl), Urgency: targetUrgent ? 'high' : 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: vapid(s.endpoint as string, publicRaw, privateKey, PUSH_SUBJECT()) } }).catch(() => null);
@@ -3012,7 +2953,7 @@ export const sqliteOutbox = new SqlitePushOutbox({
   deliverNative: (row, ttl) => deliverOutboxNative(row, ttl),
 });
 /** A new job reaches free, approved drivers whose vehicle can take it (at most 100 per order). */
-async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number) {
+async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'service'>, driverId: number, sessionHash?: string) {
   if (await orderPairBlocked(persistence, order.id, driverId)) return 'pair_blocked';
   if (order.service === 'shop') {
     if (accountModes ? await shop.driverExcluded(order.id, driverId) : await shop.jobPaused(order.id))
@@ -3020,20 +2961,52 @@ async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'servic
   }
   if (!accountModes) return null;
   if (await one('SELECT 1 FROM orders WHERE id = ? AND customer_id = ?', order.id, driverId)) return 'own_order';
-  return await captainOnline(persistence, driverId) ? null : 'captain_offline';
+  return await captainOnline(persistence, driverId, Date.now(), sessionHash) ? null : 'captain_offline';
 }
 
-async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
+async function filterCashEligibleDrivers(drivers: Row[], orderId: number, orderPrice: number): Promise<Row[]> {
+  if (!drivers.length) return drivers;
+  const shopReady = await shopTables(persistence);
+  const current = await settings();
+  const standardRate = current.commission, proRate = current.proCommission;
+  const { drivers: cash, holds } = await offerCashData(drivers.map(d => Number(d.id)), [orderId], shopReady, Date.now());
+  const hold = holds.get(orderId) ?? 0;
+  return drivers.filter(driver => {
+    const snapshot = cash.get(Number(driver.id));
+    if (!snapshot) return false;
+    const rate = snapshot.pro ? proRate : standardRate;
+    return !driverCashCapExceeded(current.driverCashCap, snapshot.exposure, orderPrice, rate, hold);
+  });
+}
+
+async function filterEligiblePushDrivers(drivers: Row[], orderId: number, service: Service, orderPrice?: number) {
+  if (!drivers.length) return drivers;
+  const lapsed = await eligibility.expiredDriverIds(drivers.map(driver => Number(driver.id)));
+  let active = drivers.filter(driver => !lapsed.has(Number(driver.id)));
+  if (orderPrice !== undefined && active.length) active = await filterCashEligibleDrivers(active, orderId, orderPrice);
+  if (!accountModes) return active;
+  const refusals = await Promise.all(active.map(driver => profileAssignmentRefusal({ id: orderId, service }, driver.id)));
+  return active.filter((_, index) => !refusals[index]);
+}
+
+async function newJobPush(service: Service, orderId: number, customerId: number, opts: { exceptDriver?: number; emptyOk?: boolean } = {}) {
+  const exceptDriver = opts.exceptDriver ?? 0;
+  const emptyOk = Boolean(opts.emptyOk);
   if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
-  try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
-  const job = await one('SELECT shared, option FROM orders WHERE id = ?', orderId);
+  const job = await one('SELECT shared, option, price, pickup_city, dropoff_city FROM orders WHERE id = ?', orderId);
+  if (job && await orderTownPaused(persistence, job)) return emptyOk;
   const next = { shared: !!Number(job?.shared ?? 0), option: job?.option == null ? null : String(job.option) };
   const fits = vehicles.filter(v => vehicleServices[v].includes(service) && canTake([], service, next, v));
-  if (!fits.length) return false;
+  if (!fits.length) return emptyOk;
+  const now = Date.now(), createdFloor = now - SESSION_DAYS * DAY, idleFloor = now - SESSION_IDLE_DAYS * DAY;
+  const liveWebPush = `EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id
+    AND EXISTS(SELECT 1 FROM sessions s WHERE s.user_id = p.user_id
+      AND (p.auth_session_hash IS NULL OR s.token_hash = p.auth_session_hash)
+      AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?))`;
   const reachable = (await nativePushAvailable(persistence))
-    ? '(EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id) OR EXISTS(SELECT 1 FROM native_push_tokens n WHERE n.user_id = u.id AND n.disabled_at IS NULL))'
-    : 'EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id)';
+    ? `(${liveWebPush} OR EXISTS(SELECT 1 FROM native_push_tokens n WHERE n.user_id = u.id AND n.disabled_at IS NULL))`
+    : liveWebPush;
   // RIDE-13: a parcel or a shared ride also reaches drivers whose load can share (parcels, shared riders); seats are counted below.
   const pooled = poolable({ service, shared: next.shared });
   const candidates = (await all(`SELECT u.id, u.vehicle FROM users u WHERE u.role = 'driver' AND u.status = 'active' ${production && selfService ? 'AND u.approved_at IS NOT NULL' : ''}
@@ -3043,7 +3016,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
     AND (u.heading_city IS NULL OR u.heading_until <= ? OR u.heading_city = (SELECT dropoff_city FROM orders WHERE id = ?))
     AND ${pooled // a parcel or shared ride reaches drivers whose whole load can share; the rest need an empty vehicle
     ? `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}) AND NOT ${poolableSql('o')})`
-    : `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}))`} ORDER BY random() LIMIT ${pooled ? 400 : 100}`, ...fits, exceptDriver, orderId, Date.now(), orderId)); // ponytail: random fairness; nearest-first when driver positions are kept between jobs
+    : `NOT EXISTS(SELECT 1 FROM orders o WHERE o.driver_id = u.id AND o.status IN (${activeSql}))`} ORDER BY random() LIMIT ${pooled ? 400 : 100}`, ...fits, createdFloor, idleFloor, exceptDriver, orderId, now, orderId)); // ponytail: random fairness; nearest-first when driver positions are kept between jobs
   // Seats are counted after the random draw, so the pooled draw is wider and the 100 alerts come from cars that fit.
   let drivers = candidates;
   if (pooled && candidates.length) { // one query for every candidate's load, not one each
@@ -3052,32 +3025,31 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       loads.set(Number(o.driver_id), [...(loads.get(Number(o.driver_id)) ?? []), { service: o.service as Service, shared: !!Number(o.shared ?? 0), option: o.option == null ? null : String(o.option) }]);
     drivers = candidates.filter(d => canTake(loads.get(Number(d.id)) ?? [], service, next, (d.vehicle ?? null) as Vehicle | null)).slice(0, 100);
   }
-  if (drivers.length) {
-    const eligible = await Promise.all(drivers.map(async driver =>
-      (accountModes && await profileAssignmentRefusal({ id: orderId, service }, driver.id))
-        || await eligibility.documentExpired(Number(driver.id)) ? null : driver));
-    drivers = eligible.filter((driver): driver is Row => driver !== null);
-  }
-  await queuePush(drivers.map(d => d.id as number), 'job', orderId);
-  return true;
+  drivers = await filterEligiblePushDrivers(drivers, orderId, service, job?.price != null ? Number(job.price) : undefined);
+  if (!drivers.length) return emptyOk;
+  try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
+  const queued = await queuePushCount(drivers.map(d => d.id as number), 'job', orderId);
+  return emptyOk || queued > 0;
 }
+const canDispatchRide = async (service: Service) => service === 'ride' && dispatch.enabled() && await dispatch.available();
 /** WP10: a ride starts a deterministic dispatch round when enabled; otherwise the legacy broadcast is unchanged. */
 async function dispatchOrBroadcast(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
-  if (service === 'ride' && await dispatch.startRound(orderId)) return true;
-  return newJobPush(service, orderId, customerId, exceptDriver);
+  if (await canDispatchRide(service)) return Boolean((await dispatch.startRound(orderId))?.notified);
+  return newJobPush(service, orderId, customerId, { exceptDriver });
 }
 /** An order back in the pool after a driver left it, by release or block. That driver is excluded; a ride needs a new round, since the old one closed as matched. */
 async function reofferReleased(service: Service, orderId: number, customerId: number, driverId: number) {
-  if (service === 'ride' && dispatch.enabled()) {
+  if (await canDispatchRide(service)) {
     await dispatch.recordRelease(orderId, driverId);
-    if (await dispatch.startRound(orderId)) return;
+    await dispatch.startRound(orderId);
+    return;
   }
-  await newJobPush(service, orderId, customerId, driverId);
+  await newJobPush(service, orderId, customerId, { exceptDriver: driverId });
 }
 /** Scheduled orders reach drivers when they are released (30 minutes before pickup), once. */
 /** SHIP-19: the daily office reminders, with each push and its OFFICE_REMINDED record in one transaction. */
 export async function remindOfficeJobs(now = Date.now()) {
-  return persistence.atomic({ purpose: 'office_reminders' }, () => emailTransaction(() => remindOffice(persistence, queuePush, now)));
+  return persistence.atomic({ purpose: 'office_reminders' }, () => writeTransaction(() => remindOffice(persistence, queuePush, now)));
 }
 export async function alertReleasedJobs(now = Date.now()) {
   return persistence.atomic({ purpose: 'scheduled_job_release' }, () => releaseJobAlerts(now));
@@ -3087,16 +3059,21 @@ export async function alertReleasedJobs(now = Date.now()) {
  * An order a driver released (assigned_at kept, updated_at = release time) ages from its return to the board,
  * not from its booking, so it is never cancelled the minute it comes back. */
 export async function expireStaleDemand(now = Date.now()) {
-  return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => emailTransaction(async () => {
+  return persistence.atomic({ purpose: 'stale_demand_expiry' }, () => writeTransaction(async () => {
     if (draining) return 0;
-    const before = now - SEARCH_EXPIRY_MS;
-    const staleWhere = `status = 'searching' AND service <> 'shop' AND driver_id IS NULL AND COALESCE(scheduled_for, created_at) < ?
-      AND (assigned_at IS NULL OR updated_at < ?)`;
-    const stale = (await all(`SELECT id, customer_id FROM orders WHERE ${staleWhere} LIMIT 50`, before, before));
+    const before = now - SEARCH_EXPIRY_MS, rideBefore = now - Math.min(SEARCH_EXPIRY_MS, RIDE_SEARCH_MS);
+    // An order whose customer searched again ages from that, like one a captain gave back.
+    const cutoff = `CASE WHEN service = 'ride' THEN ${rideBefore} ELSE ${before} END`;
+    const staleWhere = `status = 'searching' AND service <> 'shop' AND driver_id IS NULL AND COALESCE(scheduled_for, created_at) < ${cutoff}
+      AND ((assigned_at IS NULL AND COALESCE(job_alerted_at, created_at) <= created_at + 60000) OR updated_at < ${cutoff})`;
+    const stale = (await all(`SELECT id, customer_id FROM orders WHERE ${staleWhere} LIMIT 50`));
     let expired = 0;
     for (const o of stale) {
       // CAS: only still searching, unassigned and stale (not rescheduled or released since) at the moment of the update.
-      if (!(await run(`UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND ${staleWhere}`, now, o.id, before, before)).changes) continue;
+      if (!(await run(`UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND ${staleWhere}`, now, o.id)).changes) continue;
+      if (o.customer_id != null) {
+        await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_EXPIRED', '{}', ?)`, o.customer_id, o.id, now);
+      }
       await dispatch.cancelForOrder(o.id, now);
       expired++;
       await queuePush([o.customer_id as number], 'cancelled', o.id as number); // the sender learns why their order left the board
@@ -3111,7 +3088,7 @@ async function releaseJobAlerts(now: number) {
   try {
     // A pickup already past is not a new job; a throttled customer's order is retried next minute.
     for (const o of (await all(`SELECT id, service, customer_id FROM orders WHERE status = 'searching' AND scheduled_for IS NOT NULL
-      AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL LIMIT 50`, now + RELEASE_BEFORE, now)))
+      AND scheduled_for <= ? AND scheduled_for > ? AND job_alerted_at IS NULL ${await openTownSql(persistence, 'orders')} LIMIT 50`, now + RELEASE_BEFORE, now)))
       if ((await dispatchOrBroadcast(o.service as Service, o.id as number, o.customer_id as number))) (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ? AND job_alerted_at IS NULL', now, o.id));
     for (const o of (await all(`SELECT id, customer_id FROM orders WHERE service = 'ride' AND status = 'searching' AND scheduled_for IS NOT NULL
       AND scheduled_for <= ? AND scheduled_for > ? AND unaccepted_notified_at IS NULL ORDER BY scheduled_for, id LIMIT 50`, now + UNACCEPTED_NOTICE_BEFORE, now)))
@@ -3122,6 +3099,23 @@ async function releaseJobAlerts(now: number) {
   } catch (error) { (await persistence.exec('ROLLBACK'));  throw error; }
   await flushPush();
 }
+const openSearch = { db: persistence, fail, need, tx: writeTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
+  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id), { emptyOk: true }),
+  notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
+registerOpenSearchRoutes(route, openSearch);
+export async function sweepOpenSearches(now = Date.now()) {
+  if (draining) return 0;
+  const changed = await persistence.atomic({ purpose: 'open_search_reminders' }, () => remindOpenSearches(openSearch, now));
+  if (changed) await flushPush();
+  return changed;
+}
+export async function sweepSilentCaptains(now = Date.now()) {
+  if (draining) return 0;
+  const told = await persistence.atomic({ purpose: 'silent_captains' }, () =>
+    remindSilentCaptains(persistence, (driverId, orderId, since) => queuePush([driverId], 'location_silent', orderId, undefined, since), now)); // a later silence is a new notice
+  if (told) await flushPush();
+  return told;
+}
 route('GET', '/api/push/key', async () => ({ key: b64url((await pushKeys()).publicRaw) }), true);
 route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   const endpoint = pushEndpoint(body.endpoint) ?? fail(400, 'invalid_input');
@@ -3129,7 +3123,7 @@ route('POST', '/api/push/subscribe', async ({ user, body, req }) => {
   if (key.length !== 65 || key[0] !== 4 || auth.length !== 16) fail(400, 'invalid_input');
   try { createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: b64url(key.subarray(1, 33)), y: b64url(key.subarray(33)) }, format: 'jwk' }); }
   catch { fail(400, 'invalid_input'); } // a point off the curve would fail on every send
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     // The account before its session, the order a password change takes them in; then the sign-in is read again under that lock.
     if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR SHARE', user.id);
     if (!await authenticate(req, false)) fail(401, 'unauthorized');
@@ -3182,36 +3176,38 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
   if (!(historicalPickup ? isCity(b.pickupCity) : isServiceCity(b.pickupCity)) || !isServiceCity(b.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(b.option)) ? String(b.option) : fail(400, 'invalid_option');
-  const shared = sharedRide(service, b.shared);
+  const shared = sharedRide(service, b.shared, b.pickupCity, b.dropoffCity);
   const priority = bookingPriority(service, b.priority, fail, b.scheduledFor ?? null);
   const pickupPoint = bookedPoint(b.pickupPoint, b.pickupCity), dropoffPoint = bookedPoint(b.dropoffPoint, b.dropoffCity);
   const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
   const at = Number.isInteger(b.scheduledFor) ? b.scheduledFor as number : Date.now();
+  const allRoads = await readRoadsSnapshot().catch(() => [] as RoadRow[]);
   let trip: RoadRoute | null = null;
-  try { trip = await roadRoute(from, to); } catch { /* estimate */ }
+  try { trip = await roadRoute(from, to, null, checkpointsFor(allRoads)); } catch { routingCounters.fallbacks++; /* estimate */ }
   const km = trip?.km ?? distanceKm(from, to), minutes = trip?.minutes ?? Math.round(km * 1.2);
-  const reports = (await roads());
+  const pricingMinutes = trip?.rawMinutes ?? minutes;
+  const reports = allRoads.filter(r => r.confidence === 'fresh');
   // A positioned checkpoint counts when the route passes it; one without a position counts for its cities.
-  const onTrip = (r: Awaited<ReturnType<typeof roads>>[number]) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
+  const onTrip = (r: RoadRow) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
     : r.cities.includes(b.pickupCity) || r.cities.includes(b.dropoffCity);
   const slow = reports.filter(r => r.status === 'slow' && onTrip(r)).map(r => r.name as string);
   // A closed one the route avoids already costs its detour; one it still crosses, or cannot be placed, costs waiting time.
   const closed = [...(trip?.through ?? []), ...reports.filter(r => r.status === 'closed' && (!r.point || !trip) && onTrip(r)).map(r => r.name as string)];
   const delayMinutes = slow.length * SLOW_MINUTES + closed.length * CLOSED_MINUTES;
   const effectiveTariff = tariff ?? await settings();
-  const plus = (await activePlan(user.id, 'customer')) === 'plus';
+  const plus = planCoversService('plus', service) && (await activePlan(user.id, 'customer')) === 'plus';
   const night = isNight(at);
   const loadingHelp = service === 'freight' && !!b.loadingHelp;
   const price = smartPrice(effectiveTariff, { service, option, pickupCity: b.pickupCity, dropoffCity: b.dropoffCity, pickupPoint, dropoffPoint,
-    loadingHelp, km, minutes, delayMinutes, at, plus, shared });
-  const breakdown = service === 'parcel' ? null : smartPriceParts(effectiveTariff, { service, option, loadingHelp, km, minutes, delayMinutes, night, plus, shared });
+    loadingHelp, km, minutes: pricingMinutes, delayMinutes, at, plus, shared });
+  const breakdown = service === 'parcel' ? null : smartPriceParts(effectiveTariff, { service, option, loadingHelp, km, minutes: pricingMinutes, delayMinutes, night, plus, shared });
   await guardCashCeiling(price); // the price screen and a destination change hear it before anyone commits
-  return { price, km, minutes, delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
+  return { price, km, minutes, ...(pricingMinutes !== minutes && { pricingMinutes }), delayMinutes, night, slow, closed, avoids: trip?.avoids ?? [], estimated: !trip, standard: service === 'parcel', ...(service === 'parcel' && { priority }), ...(shared && { shared }), ...(breakdown && breakdown.total === price && { parts: breakdown.parts }), line: trip?.line ?? null, at };
 }
 /** RIDE-13: only a ride may be shared, and only while rides run; anything else asking for it is refused, as before. */
-function sharedRide(service: Service, value: unknown) {
+function sharedRide(service: Service, value: unknown, from: CityId, to: CityId) {
   if (value == null || value === false) return false;
-  if (value !== true || service !== 'ride' || !enabledServices.includes('ride')) fail(409, 'pooling_unavailable');
+  if (value !== true || service !== 'ride' || !enabledServices.includes('ride') || !sharedRideAllowed(from, to)) fail(409, 'pooling_unavailable');
   return true;
 }
 /** G-U-04: a ride booked for someone else names the rider's phone as its pickup contact, and only with the booker's word
@@ -3222,7 +3218,7 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
   if (service === 'ride' && ((effective != null && effective !== own) || (contact != null && contact !== own)) && consent !== true)
     fail(400, 'rider_consent_needed');
 }
-route('POST', '/api/price', async ({ user, body }) => {
+route('POST', '/api/price', async ({ user, body, req }) => {
   need(user, 'customer');
   needActive(user);
   if (await intake.isPaused()) fail(503, 'intake_paused');
@@ -3309,7 +3305,7 @@ route('POST', '/api/price', async ({ user, body }) => {
     tariffVersion,
     declaredScope,
   };
-  const record = (await createQuoteRecord(persistence, input as any, feasibility));
+  const record = await createLockedQuoteRecord(req, user.id, input, feasibility);
   const etaBand = { minSeconds: record.eta_min_seconds, maxSeconds: record.eta_max_seconds };
   const reasons = record.reasons;
   const disclosures = record.disclosures;
@@ -3386,7 +3382,181 @@ async function guardCaptainBooking(userId: number, service: Service, scheduledFo
   }
 }
 
-async function createOrder(user: User, body: Row, smart?: { price: number; km: number }, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
+class QuoteRouteStale extends Error {}
+type QuoteRouteHint = { from: Point; to: Point; checkpointsKey: string | null; line: [number, number][] | null; estimated: boolean; final?: boolean };
+type OrderRouting = { price?: number; km?: number; quoteRoute?: QuoteRouteHint };
+const sameRoutePoint = (a: Point, b: Point) => a.latitude === b.latitude && a.longitude === b.longitude;
+const pointsMoved = (a: Point, b: Point) => Math.abs(a.latitude - b.latitude) > 1e-4 || Math.abs(a.longitude - b.longitude) > 1e-4;
+const hasValue = (value: unknown) => value != null && value !== '';
+const quotedText = (value: unknown) => typeof value === 'string' ? value : '';
+
+function fillQuoteText(quotedValue: unknown, bodyValue: unknown, max: number, required = true) {
+  const quoted = quotedText(quotedValue);
+  if (bodyValue === undefined) return quoted;
+  const supplied = text(String(bodyValue), max, required);
+  if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
+  return quoted || supplied;
+}
+
+function fillQuotePhone(quotedValue: unknown, bodyValue: unknown): string | null {
+  const quoted = quotedText(quotedValue);
+  if (!hasValue(bodyValue)) return quoted || null;
+  const supplied = normalizePhone(String(bodyValue)) ?? fail(400, 'invalid_phone');
+  if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
+  return quoted || supplied;
+}
+
+function checkpointRouteKey({ closed, slow }: { closed: { id: number; point: Point }[]; slow: { id: number; point: Point }[] }) {
+  const fmt = (prefix: string, list: { id: number; point: Point }[]) => list.map(c => `${prefix}${c.id}@${c.point.longitude},${c.point.latitude}`).join(',');
+  return `${fmt('c', closed)}|${fmt('s', slow)}`;
+}
+
+function matchesQuoteRoute(hint: QuoteRouteHint | undefined, from: Point, to: Point, checkpointsKey: string) {
+  if (!hint) return false;
+  if (hint.checkpointsKey !== checkpointsKey) return false;
+  return sameRoutePoint(hint.from, from) && sameRoutePoint(hint.to, to);
+}
+
+function quoteMatchesItinerary(quoted: Row, body: Row) {
+  const checks: [unknown, () => boolean][] = [
+    [body.service, () => body.service === quoted.service],
+    [body.pickupCity, () => body.pickupCity === quoted.pickup_city],
+    [body.dropoffCity, () => body.dropoffCity === quoted.dropoff_city],
+    [body.option, () => String(body.option) === String(quoted.option)],
+    [body.shared, () => !!body.shared === !!Number(quoted.shared)],
+    [body.loadingHelp, () => !!body.loadingHelp === !!Number(quoted.loading_help)],
+    [body.scheduledFor, () => body.scheduledFor === quoted.scheduled_for],
+  ];
+  return checks.every(([value, ok]) => value === undefined || ok());
+}
+
+function parcelAreaUnchanged(quoted: Row, stops: { pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint: Point | null; effPoint: Point | null; effDropoffPoint: Point | null }) {
+  if (quoted.service !== 'parcel') return true;
+  // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
+  // the category was recorded (no parcelArea) keeps the old boolean rule, so in-flight quotes still book.
+  const recordedArea = quoted.tariff_snapshot.parcelArea as { category?: unknown } | undefined;
+  if (recordedArea?.category != null) {
+    const effectiveArea = classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.effPoint, dropoffPoint: stops.effDropoffPoint });
+    return effectiveArea.category === recordedArea.category;
+  }
+  if (!quoted.tariff_snapshot.localParcel) return true;
+  return isLocalParcel({ pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.pickupPoint, dropoffPoint: stops.dropoffPoint })
+    === isLocalParcel({ pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.effPoint, dropoffPoint: stops.effDropoffPoint });
+}
+
+function fillQuotePin(pinned: Point | null, bodyValue: unknown, cityId: CityId, parcel: boolean) {
+  if (bodyValue == null) return pinned;
+  const supplied = bookedPoint(bodyValue, cityId);
+  if (!supplied) return pinned;
+  // A ride or load is priced by distance: a pin its quote never saw would redraw the route at the old fare
+  // (a 4 km city-centre quote booked as a 40 km trip). The app always quotes with its pins (release review, 18 Nov).
+  if (!pinned) {
+    if (!parcel) fail(409, 'itinerary_changed');
+    return supplied;
+  }
+  if (pointsMoved(supplied, pinned)) fail(409, 'itinerary_changed');
+  return pinned;
+}
+
+function resolveQuotePoints(quoted: Row, body: Row, pickupCity: CityId, dropoffCity: CityId) {
+  const parcel = quoted.service === 'parcel';
+  const pickupPoint = bookedPoint(quoted.pickup_lat == null ? null : { latitude: Number(quoted.pickup_lat), longitude: Number(quoted.pickup_lng) }, pickupCity);
+  const dropoffPoint = bookedPoint(quoted.dropoff_lat == null ? null : { latitude: Number(quoted.dropoff_lat), longitude: Number(quoted.dropoff_lng) }, dropoffCity);
+  const effPoint = fillQuotePin(pickupPoint, body.pickupPoint, pickupCity, parcel);
+  const effDropoffPoint = fillQuotePin(dropoffPoint, body.dropoffPoint, dropoffCity, parcel);
+  return { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom: effPoint ?? city(pickupCity), effTo: effDropoffPoint ?? city(dropoffCity) };
+}
+
+function validateQuoteNotes(quoted: Row, body: Row) {
+  if (!quoteMatchesItinerary(quoted, body)) fail(409, 'itinerary_changed');
+  const ride = quoted.service === 'ride';
+  const effPickupNote = fillQuoteText(quoted.pickup_note, body.pickupNote, 200);
+  const effDropoffNote = fillQuoteText(quoted.dropoff_note, body.dropoffNote, 200);
+  const effDetail = fillQuoteText(quoted.detail, body.detail, 500, !ride);
+  if (!effPickupNote || !effDropoffNote) fail(400, 'invalid_input');
+  if (!ride && !effDetail) fail(400, 'invalid_input');
+  return { effPickupNote, effDropoffNote, effDetail };
+}
+
+function validateQuoteContacts(user: User, quoted: Row, body: Row) {
+  const effContact = fillQuotePhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
+  const effPickupContact = fillQuotePhone(quoted.pickup_contact, body.pickupContact);
+  riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
+  return { effContact, effPickupContact };
+}
+
+function validateQuoteRecipient(quoted: Row, body: Row) {
+  if (quoted.service === 'ride' && hasValue(body.recipientPhone)) fail(400, 'invalid_input');
+  const effRecipientPhone = fillQuotePhone(quoted.recipient_phone, body.recipientPhone);
+  const effRecipientName = effRecipientPhone ? fillQuoteText(quoted.recipient_name, body.recipientName, 60, false) : '';
+  return { effRecipientPhone, effRecipientName };
+}
+
+function validateQuoteItinerary(user: User, quoted: Row, body: Row) {
+  const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
+  const notes = validateQuoteNotes(quoted, body);
+  const contacts = validateQuoteContacts(user, quoted, body);
+  // Added parcel pins can keep the immutable quote only within the same tariff category.
+  const points = resolveQuotePoints(quoted, body, pickupCity, dropoffCity);
+  apartPins(points.effPoint, points.effDropoffPoint);
+  if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, ...points })) fail(409, 'itinerary_changed');
+  const recipient = validateQuoteRecipient(quoted, body);
+  return { ...notes, ...contacts, ...points, ...recipient };
+}
+
+function quoteReadyForRoute(quoted: Row | undefined, customerId: number) {
+  if (!quoted) return false;
+  if (Number(quoted.customer_id) !== customerId) return false;
+  if (!isServiceCity(quoted.pickup_city)) return false;
+  if (!isServiceCity(quoted.dropoff_city)) return false;
+  if (quoted.feasibility === 'infeasible') return false;
+  if (quoted.consumed_at != null) return false;
+  return Date.now() <= Number(quoted.expires_at);
+}
+
+function tryValidateQuoteItinerary(user: User, quoted: Row, input: Row) {
+  try { return validateQuoteItinerary(user, quoted, input); }
+  catch { return undefined; }
+}
+
+async function readCheckpointsSafe() {
+  try {
+    const checkpoints = await readCheckpointsForRouting();
+    return { checkpoints, key: checkpointRouteKey(checkpoints) };
+  } catch { return null; }
+}
+
+async function resolveQuoteBookingRoute(precomputed: QuoteRouteHint | undefined, effFrom: Point, effTo: Point) {
+  if (!osrmUrl) return { line: null as [number, number][] | null, estimated: true };
+  const snap = await readCheckpointsSafe();
+  if (!snap) return { line: null as [number, number][] | null, estimated: true };
+  if (matchesQuoteRoute(precomputed, effFrom, effTo, snap.key)) return { line: precomputed!.line, estimated: precomputed!.estimated };
+  if (precomputed && !precomputed.final) throw new QuoteRouteStale();
+  try {
+    const trip = await roadRoute(effFrom, effTo, null, snap.checkpoints);
+    return { line: trip.line, estimated: false };
+  } catch { return { line: null as [number, number][] | null, estimated: true }; }
+}
+
+async function precomputeQuoteRoute(user: User, input: Row, final = false): Promise<OrderRouting | undefined> {
+  if (!osrmUrl || input.quoteId == null) return undefined;
+  if (input.service === 'shop') return undefined;
+  const quoted = await fetchQuote(persistence, String(input.quoteId));
+  if (!quoteReadyForRoute(quoted, user.id)) return undefined;
+  const resolved = tryValidateQuoteItinerary(user, quoted!, input);
+  if (!resolved) return undefined;
+  const snap = await readCheckpointsSafe();
+  if (!snap) return { quoteRoute: { from: resolved.effFrom, to: resolved.effTo, checkpointsKey: null, line: null, estimated: true, final } };
+  let line: [number, number][] | null = null, estimated = true;
+  try {
+    const trip = await roadRoute(resolved.effFrom, resolved.effTo, null, snap.checkpoints);
+    line = trip.line;
+    estimated = false;
+  } catch { /* chord fallback below */ }
+  return { quoteRoute: { from: resolved.effFrom, to: resolved.effTo, checkpointsKey: snap.key, line, estimated, final } };
+}
+
+async function createOrder(user: User, body: Row, smart?: OrderRouting, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
   // T21: the cap check and the insert share the caller's write transaction — every booking path enters
   // createOrder inside BEGIN IMMEDIATE (SQLite) or persistence.atomic (PostgreSQL), and PostgreSQL takes a
   // per-customer advisory lock so concurrent creates cannot slip past the count under READ COMMITTED.
@@ -3410,6 +3580,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const quoteId = String(body.quoteId);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) fail(400, 'invalid_quote');
     if (!(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
+    if (authorize) user = await authorize();
     // Lock quote for consumption; re-evaluate prohibition with current evidence before committing.
     const quoted = (await fetchQuoteForUpdate(persistence, quoteId)) ?? fail(404, 'quote_not_found');
     if (Number(quoted.customer_id) !== user.id) fail(404, 'quote_not_found');
@@ -3427,99 +3598,31 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     // Itinerary/scope immutability: a field supplied at booking must match the quote.
     // A field left unspecified at quote time ('' or a null pin) may be filled in at booking;
     // it then becomes part of the committed order. Effective values are used for the order.
-    const quotedText = (value: unknown) => typeof value === 'string' ? value : '';
-    const fillText = (quotedValue: unknown, bodyValue: unknown, max: number, required = true) => {
-      const quoted = quotedText(quotedValue);
-      if (bodyValue === undefined) return quoted;
-      const supplied = text(String(bodyValue), max, required);
-      if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
-      return quoted || supplied;
-    };
-    const fillPhone = (quotedValue: unknown, bodyValue: unknown): string | null => {
-      const quoted = quotedText(quotedValue);
-      if (bodyValue === undefined || bodyValue === null || bodyValue === '') return quoted || null;
-      const supplied = normalizePhone(String(bodyValue)) ?? fail(400, 'invalid_phone');
-      if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
-      return quoted || supplied;
-    };
-    const parcel = quoted.service === 'parcel';
-    const quotePoint = (lat: unknown, lng: unknown, id: CityId) => bookedPoint(lat == null ? null : { latitude: Number(lat), longitude: Number(lng) }, id);
-    const fillPoint = (quoted: Point | null, bodyValue: unknown, cityId: CityId) => {
-      if (bodyValue == null) return quoted;
-      const supplied = bookedPoint(bodyValue, cityId);
-      if (!supplied) return quoted;
-      // A ride or load is priced by distance: a pin its quote never saw would redraw the route at the old fare
-      // (a 4 km city-centre quote booked as a 40 km trip). The app always quotes with its pins (release review, 18 Nov).
-      if (!quoted && !parcel) fail(409, 'itinerary_changed');
-      if (quoted && (Math.abs(supplied.latitude - quoted.latitude) > 1e-4 || Math.abs(supplied.longitude - quoted.longitude) > 1e-4)) fail(409, 'itinerary_changed');
-      return quoted ?? supplied;
-    };
-    // For fields that are optional in the price request, only check when the booking body provides them.
-    if (body.service !== undefined && body.service !== quoted.service) fail(409, 'itinerary_changed');
-    if (body.pickupCity !== undefined && body.pickupCity !== quoted.pickup_city) fail(409, 'itinerary_changed');
-    if (body.dropoffCity !== undefined && body.dropoffCity !== quoted.dropoff_city) fail(409, 'itinerary_changed');
-    if (body.option !== undefined && String(body.option) !== String(quoted.option)) fail(409, 'itinerary_changed');
-    if (body.shared !== undefined && !!body.shared !== !!Number(quoted.shared)) fail(409, 'itinerary_changed');
-    if (body.loadingHelp !== undefined && !!body.loadingHelp !== !!Number(quoted.loading_help)) fail(409, 'itinerary_changed');
-    if (body.scheduledFor !== undefined && body.scheduledFor !== quoted.scheduled_for) fail(409, 'itinerary_changed');
-    const effPickupNote = fillText(quoted.pickup_note, body.pickupNote, 200);
-    const effDropoffNote = fillText(quoted.dropoff_note, body.dropoffNote, 200);
-    const effDetail = fillText(quoted.detail, body.detail, 500, quoted.service !== 'ride');
-    if (!effPickupNote || !effDropoffNote) fail(400, 'invalid_input');
-    if (quoted.service !== 'ride' && !effDetail) fail(400, 'invalid_input');
-    const effContact = fillPhone(quoted.contact, body.contact) ?? fail(400, 'invalid_phone');
-    const effPickupContact = fillPhone(quoted.pickup_contact, body.pickupContact);
-    riderConsent(user, quoted.service, effContact, effPickupContact, body.riderConsent);
-    // Added parcel pins can keep the immutable quote only within the same tariff category.
-    const pickupPoint = quotePoint(quoted.pickup_lat, quoted.pickup_lng, pickupCity), dropoffPoint = quotePoint(quoted.dropoff_lat, quoted.dropoff_lng, dropoffCity);
-    const effPoint = fillPoint(pickupPoint, body.pickupPoint, pickupCity);
-    const effDropoffPoint = fillPoint(dropoffPoint, body.dropoffPoint, dropoffCity);
-    apartPins(effPoint, effDropoffPoint);
-    if (parcel) {
-      // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
-      // the category was recorded (no parcelArea) keeps the old boolean rule, so in-flight quotes still book.
-      const recordedArea = quoted.tariff_snapshot.parcelArea as { category?: unknown } | undefined;
-      if (recordedArea?.category != null) {
-        const effectiveArea = classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint });
-        if (effectiveArea.category !== recordedArea.category) fail(409, 'itinerary_changed');
-      } else if (quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
-        !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
-    }
-    if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
-    const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);
-    const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
+    const {
+      effPickupNote, effDropoffNote, effDetail, effContact, effPickupContact,
+      effPoint, effDropoffPoint, effFrom, effTo, effRecipientPhone, effRecipientName,
+    } = validateQuoteItinerary(user, quoted, body);
     // Re-evaluate current prohibition on the same road geometry the quote used.
     // The straight chord cuts corners the road bends around (and vice versa).
-    const effFrom = effPoint ?? city(quoted.pickup_city as CityId), effTo = effDropoffPoint ?? city(quoted.dropoff_city as CityId);
-    let bookingLine: [number, number][] | null = null, bookingEstimated = true;
-    try { const trip = await roadRoute(effFrom, effTo); bookingLine = trip.line; bookingEstimated = false; } catch { /* chord fallback below */ }
+    const { line: bookingLine, estimated: bookingEstimated } = await resolveQuoteBookingRoute(smart?.quoteRoute, effFrom, effTo);
     const currentFeasibility = (await evaluateQuoteFeasibility(persistence, { service: quoted.service, routeLine: bookingLine, estimated: bookingEstimated, pickup: effFrom, dropoff: effTo }));
     // Current uncertain evidence does not block a valid uncertain quote.
     if (currentFeasibility.verdict.feasibility === 'infeasible') fail(409, 'route_prohibited');
     const service = quoted.service as Service;
     if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
-    if (Number(quoted.shared) === 1) sharedRide(service, true);
+    if (Number(quoted.shared) === 1) sharedRide(service, true, quoted.pickup_city, quoted.dropoff_city);
     const pieceCount = parcelPieceCount(service, body.pieceCount);
     const priority = bookingPriority(quoted.service, body.priority, fail, quoted.scheduled_for ?? null);
     if (priority !== (quoted.priority ?? 'standard')) fail(409, 'itinerary_changed');
     const price = Number(quoted.price_minor) / 100;
     await guardCashCeiling(price); // the ceiling may have been lowered since the quote
     const nowTs = Date.now();
-    const promo = body.promoCode == null ? null : (await promoFor(user, body.promoCode, price));
+    const promo = body.promoCode == null ? null : await promoFor(benefits, { customerId: user.id, input: body.promoCode, price, service, reserve: true });
     if (promo && body.expectedDiscount != null && Number(body.expectedDiscount) !== promo.discount) fail(409, 'promo_changed');
     const scheduledFor = quoted.scheduled_for as number | null;
     if (scheduledFor !== null && !(Number.isInteger(scheduledFor) && scheduledFor >= nowTs + RELEASE_BEFORE && scheduledFor <= nowTs + 7 * DAY)) fail(400, 'invalid_schedule');
     if (scheduledFor !== null) await guardScheduledCap(user.id);
     else await guardOpenRide(user.id, service);
-    // Promo last-budget race: lock the promo row when applicable.
-    if (promo?.id) {
-      // SQLite has no row locks; BEGIN IMMEDIATE already serializes the booking (as on the legacy path below).
-      const promoRow = (await one(persistence.backend === 'postgres' ? 'SELECT * FROM promo_codes WHERE id=? FOR UPDATE' : 'SELECT * FROM promo_codes WHERE id=?', promo.id)) ?? fail(409, 'promo_used');
-      const uses = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND o.status <> \'cancelled\'', promo.id))!.n);
-      if (uses >= Number(promoRow.max_uses)) fail(409, 'promo_used');
-      const perCustomer = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND pr.customer_id=? AND o.status <> \'cancelled\'', promo.id, user.id))!.n);
-      if (perCustomer > 0) fail(409, 'promo_used');
-    }
     const contact = effContact;
     const pickupContact = effPickupContact;
     const point = effPoint;
@@ -3548,9 +3651,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     effDetail,
     quoted.option as string, Number(quoted.loading_help), price, handoverCode, pickupCode, nowTs, nowTs, scheduledFor, promo?.discount ?? null,
     price, null, recipientName, recipientPhone, quoteId, priority, cashPayer, pieceCount, paymentMethod)).lastInsertRowid);
-    if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, nowTs));
-    else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, nowTs));
+    await recordBenefit(benefits, promo, { id, customerId: user.id, now: nowTs });
     // WP12: commit the declared scope with the order. A scope supplied at
     // booking must match the quoted scope; it never changes the price.
     {
@@ -3578,7 +3679,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   // Smart in-app bookings (including parcels, 7 Dec 2026) enable 80–125% captain offers; Souq partner and legacy fixed bookings keep recommended = undefined.
   const recommended = smart?.price;
   if (!enabledServices.includes(service)) fail(409, 'service_unavailable');
-  sharedRide(service, body.shared);
+  sharedRide(service, body.shared, body.pickupCity, body.dropoffCity);
   if (!isServiceCity(body.pickupCity) || !isServiceCity(body.dropoffCity)) fail(400, 'invalid_city');
   const option = optionsFor(service).includes(String(body.option)) ? String(body.option) : fail(400, 'invalid_option');
   const contact = normalizePhone(String(body.contact ?? '')) ?? fail(400, 'invalid_phone');
@@ -3600,20 +3701,13 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
   const priority = bookingPriority(service, body.priority, fail, body.scheduledFor ?? null);
   const price = recommended ?? quote((await settings()), { service, pickupCity: body.pickupCity, dropoffCity: body.dropoffCity,
     pickupPoint: point, dropoffPoint: dropoff, option, loadingHelp, shared,
-    plus: (await activePlan(user.id, 'customer')) === 'plus' });
+    plus: planCoversService('plus', service) && (await activePlan(user.id, 'customer')) === 'plus' });
   // The app shows a price before commitment; if tariffs or the plan changed since, make the customer re-confirm.
   if (body.quotedPrice != null && Number(body.quotedPrice) !== price) fail(409, 'price_changed');
   await guardCashCeiling(price);
   const now = Date.now();
-  const promo = body.promoCode == null ? null : (await promoFor(user, body.promoCode, price));
+  const promo = body.promoCode == null ? null : await promoFor(benefits, { customerId: user.id, input: body.promoCode, price, service, reserve: true });
   if (promo && body.expectedDiscount != null && Number(body.expectedDiscount) !== promo.discount) fail(409, 'promo_changed');
-  if (promo?.id) {
-    const promoRow = (await one(persistence.backend === 'postgres' ? 'SELECT * FROM promo_codes WHERE id=? FOR UPDATE' : 'SELECT * FROM promo_codes WHERE id=?', promo.id)) ?? fail(409, 'promo_used');
-    const uses = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND o.status <> \'cancelled\'', promo.id))!.n);
-    if (uses >= Number(promoRow.max_uses)) fail(409, 'promo_used');
-    const perCustomer = Number((await one('SELECT COUNT(*) n FROM promo_redemptions pr JOIN orders o ON o.id=pr.order_id WHERE pr.promo_id=? AND pr.customer_id=? AND o.status <> \'cancelled\'', promo.id, user.id))!.n);
-    if (perCustomer > 0) fail(409, 'promo_used');
-  }
   const scheduledFor = body.scheduledFor ?? null;
   if (scheduledFor !== null && !(Number.isInteger(scheduledFor) && scheduledFor >= now + RELEASE_BEFORE && scheduledFor <= now + 7 * DAY)) fail(400, 'invalid_schedule');
   if (scheduledFor !== null) await guardScheduledCap(user.id);
@@ -3642,10 +3736,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     if (!(await scopeAvailable(persistence))) fail(409, 'scope_unavailable');
     await saveDeclaredScope(persistence, fail, id, service, validateDeclaredScope(service, body.declaredScope, fail));
   }
-  if (promo?.id) (await run('INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)', promo.id, user.id, id, now));
-  // Only reachable again after the earlier first order was cancelled (promoFor refuses otherwise).
-  else if (promo) (await run(`INSERT INTO referrals (referee_id, referrer_id, order_id, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(referee_id) DO UPDATE SET referrer_id = excluded.referrer_id, order_id = excluded.order_id, created_at = excluded.created_at`, user.id, promo.referrerId, id, now));
+  await recordBenefit(benefits, promo, { id, customerId: user.id, now });
   if (scheduledFor == null) { (await run('UPDATE orders SET job_alerted_at = ? WHERE id = ?', now, id)); (await dispatchOrBroadcast(service, id, user.id)); }
   return (await getOrder(id, user));
 }
@@ -3656,8 +3747,10 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   needActive(user);
   if (body.promoCode != null) (await limit(identityKey('promo', user.id), 20, 60 * 60_000)); // no unlimited code guessing through booking
   const { requestId, commandExpiresAt, ...input } = body;
-  // Routing is async, so the recommendation is computed before the write transaction (SPEC-driver-offers.md).
-  const smart = async () => input.pricing === 'smart' ? await recommend(user, input) : undefined;
+  // Routing is async, so both smart recommendations and quote road geometry run before any write locks (SPEC-driver-offers.md).
+  const routeHint = async (final = false): Promise<OrderRouting | undefined> => input.quoteId != null
+    ? await precomputeQuoteRoute(user, input, final)
+    : input.pricing === 'smart' ? await recommend(user, input) : undefined;
   // Quote-bound clients cannot supply an authoritative total; legacy quotedPrice remains supported.
   const validateQuote = async () => {
     if (input.quoteId == null) return;
@@ -3682,13 +3775,19 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (requestId == null) {
     if (await intake.isPaused()) fail(503, 'intake_paused');
     await validateQuote();
-    const recommended = input.quoteId ? undefined : await smart();
-    user = (await authorize());
-    (await persistence.exec('BEGIN IMMEDIATE'));
-    try {
-      if (await intake.isPaused()) fail(503, 'intake_paused');
-      const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
-    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+    let recommended = await routeHint();
+    for (let retry = 0; ; retry++) {
+      user = (await authorize());
+      (await persistence.exec('BEGIN IMMEDIATE'));
+      try {
+        if (await intake.isPaused()) fail(503, 'intake_paused');
+        const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
+      } catch (error) {
+        (await persistence.exec('ROLLBACK'));
+        if (error instanceof QuoteRouteStale && retry === 0) { recommended = await routeHint(true); continue; }
+        throw error;
+      }
+    }
   }
   if (typeof requestId !== 'string' || !uuid.test(requestId)) fail(400, 'invalid_request_id');
   // A command can commit only until its own deadline, so a missing receipt after it is a real absence.
@@ -3730,38 +3829,41 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (done) return done;
   if (expired()) fail(409, 'booking_command_expired');
   if (await intake.isPaused()) fail(503, 'intake_paused');
-  let recommended: Awaited<ReturnType<typeof smart>>;
+  let recommended: OrderRouting | undefined;
   try {
     // A saved command still names its cities even when its old locked quote is expired or purged.
     if (input.service !== 'shop' && [input.pickupCity, input.dropoffCity].some(id => isCity(id) && !isServiceCity(id))) fail(400, 'invalid_city');
     await validateQuote();
-    recommended = input.quoteId ? undefined : await smart();
+    recommended = await routeHint();
   } catch (error) {
     if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
     throw error;
   }
-  user = (await authorize());
-  (await persistence.exec('BEGIN IMMEDIATE'));
-  let order: Order;
-  try {
-    await lockCustomerDemand(user.id);
-    const raced = (await replay()); // the same command may have committed while routing was awaited
-    if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
-    if (expired()) fail(409, 'booking_command_expired');
-    if (await intake.isPaused()) fail(503, 'intake_paused');
-    order = (await createOrder(user, input, recommended, () => authorize(true)));
-    (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
-  } catch (error) {
-    (await persistence.exec('ROLLBACK'));
-    // A terminal refusal is recorded only after the attempted mutation rolls back and the command is checked again.
-    if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
-    const won = await replay();
-    if (won) return won;
-    throw error;
+  for (let retry = 0; ; retry++) {
+    user = (await authorize());
+    (await persistence.exec('BEGIN IMMEDIATE'));
+    let order: Order;
+    try {
+      await lockCustomerDemand(user.id);
+      const raced = (await replay()); // the same command may have committed while routing was awaited
+      if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
+      if (expired()) fail(409, 'booking_command_expired');
+      if (await intake.isPaused()) fail(503, 'intake_paused');
+      order = (await createOrder(user, input, recommended, () => authorize(true)));
+      (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
+    } catch (error) {
+      (await persistence.exec('ROLLBACK'));
+      if (error instanceof QuoteRouteStale && retry === 0) { recommended = await routeHint(true); continue; }
+      // A terminal refusal is recorded only after the attempted mutation rolls back and the command is checked again.
+      if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
+      const won = await replay();
+      if (won) return won;
+      throw error;
+    }
+    // Commit uncertainty is never an idempotent replay: preserve the unexpected-500 support reference.
+    (await persistence.exec('COMMIT'));
+    return order;
   }
-  // Commit uncertainty is never an idempotent replay: preserve the unexpected-500 support reference.
-  (await persistence.exec('COMMIT'));
-  return order;
 });
 
 registerBookingReceiptRoutes(route, { need, fail, uuid, one });
@@ -3814,16 +3916,9 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
   partner(req);
   const ref = text(body.externalRef, 150);
   if (!Number.isSafeInteger(body.quotedPrice) || body.quotedPrice < 1) fail(400, 'invalid_input');
-  const identity = priorityIdentity(body); // a stored omitted-priority hash still matches an explicit standard
-  const hash = payloadHash(identity);
-  const existing = (await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref));
-  if (existing) {
-    if (existing.payload_hash !== hash) {
-      if (existing.payload_hash !== sha(JSON.stringify(identity))) fail(409, 'idempotency_conflict');
-      (await run('UPDATE partner_orders SET payload_hash = ? WHERE external_ref = ?', hash, ref));
-    }
-    return (await getOrder(existing.order_id, (await partnerUser())));
-  }
+  const hashes = partnerPayloadHashes(priorityIdentity(body)); // omitted defaults match explicit defaults; canonical + legacy hashes supported
+  const matchedId = await resolvePartnerMapping(persistence, ref, hashes, fail);
+  if (matchedId != null) return (await getOrder(matchedId, (await partnerUser())));
   if (await intake.isPaused()) fail(503, 'intake_paused');
   const user = await partnerUser(); // its one-time placeholder KDF must precede the transaction
   // Same short atomic boundary the HTTP envelope used, including the partner_api audit purpose.
@@ -3835,15 +3930,15 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
-        const raced = await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref);
-        if (raced) {
-          if (raced.payload_hash !== hash) fail(409, 'idempotency_conflict');
+        const raced = evaluatePartnerMapping(await one('SELECT order_id, payload_hash FROM partner_orders WHERE external_ref = ?', ref), hashes);
+        if (raced.kind !== 'missing') {
           await persistence.exec('ROLLBACK');
-          return (await getOrder(raced.order_id, user));
+          if (raced.kind === 'conflict') return fail(409, 'idempotency_conflict');
+          return (await getOrder(raced.orderId, user));
         }
         if (await intake.isPaused()) fail(503, 'intake_paused');
         order = (await createOrder(user, { ...input, service: 'parcel' }, undefined, undefined, true));
-        (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hash, order.id));
+        (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hashes.canonicalHash, order.id));
       } catch (error) { bookingFailed = true; await persistence.exec('ROLLBACK'); throw error; }
       // A real SQLite COMMIT failure is not a booking race; leave bookingFailed false.
       await persistence.exec('COMMIT');
@@ -3853,15 +3948,15 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
     // Replay only callback failures: an outer commit failure has an unknown outcome and keeps its 500 reference.
     if (!bookingFailed) throw error;
     // A concurrent retry can fill the searching cap before we reach the unique insert.
-    const winner = (await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref));
-    if (!winner) throw error;
-    if (winner.payload_hash !== hash) fail(409, 'idempotency_conflict');
-    return (await getOrder(winner.order_id, (await partnerUser())));
+    const winnerId = await resolvePartnerMapping(persistence, ref, hashes, fail);
+    if (winnerId == null) throw error;
+    return (await getOrder(winnerId, (await partnerUser())));
   }
 }, true);
 
 async function partnerOrder(req: IncomingMessage, id: number) {
   partner(req);
+  if (!isValidPartnerOrderId(id)) fail(404, 'not_found');
   if (!(await one('SELECT 1 FROM partner_orders WHERE order_id = ?', id))) fail(404, 'not_found');
   return (await getOrder(id, (await partnerUser())));
 }
@@ -3889,12 +3984,16 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
   const order = (await partnerOrder(req, Number(params[0])));
   if (order.status === 'cancelled') return order;
   if (!cancellable.includes(order.status)) fail(409, 'cannot_cancel');
+  const user = await partnerUser(); // keep KDF outside the transaction
   // The KDF carve-out runs partner routes outside the HTTP envelope, so the cancelled push needs its
   // own mutation transaction (enqueuePush refuses without one); same short boundary as partner create.
   return (await persistence.atomic({ purpose: 'partner_api', correlationId: randomUUID() }, async () => {
     await persistence.exec('BEGIN IMMEDIATE');
     try {
-      const changed = await cancelBeforePickup(order.id, 'partner_cancelled', (await partnerUser()).id);
+      const changed = await cancelBeforePickup(order.id, 'partner_cancelled', user.id);
+      if (changed) {
+        await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_PARTNER', '{}', ?)`, user.id, order.id, Date.now());
+      }
       const cancelled = await partnerOrder(req, order.id);
       if (changed) {
         if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);
@@ -3908,22 +4007,13 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
 
 route('GET', '/api/orders', async ({ user, query, req }) => {
   need(user, 'customer', 'driver', 'admin');
-  const status = query.get('status'), before = query.get('before');
   const journey = query.get('journeyProtocol') === '1';
   if (!journey && user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
-  const where = user.role === 'admin' ? '1 = 1' : user.role === 'driver' ? 'o.driver_id = ?' : 'o.customer_id = ?';
-  const args: SQLInputValue[] = user.role === 'admin' ? [] : [user.id];
-  const filter = (status ? (args.push(status), ' AND o.status = ?') : '') + (journey && user.role === 'driver'
-    ? " AND NOT (o.status = 'searching' AND EXISTS (SELECT 1 FROM order_releases x WHERE x.order_id = o.id AND x.driver_id = o.driver_id))" : '');
-  const open = `o.status IN ('requested','searching',${activeSql})`;
-  // Load more: the next page of ended orders below the oldest one the client holds. Open work is never paged.
-  if (before !== null) {
-    const id = /^[1-9]\d{0,14}$/.test(before) ? Number(before) : fail(400, 'invalid_input');
-    return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND NOT (${open}) AND o.id < ? ORDER BY o.id DESC LIMIT ${HISTORY_PAGE}`, ...args, id), user, journey);
-  }
-  // First page: every open order, however much newer history there is, plus the newest page of ended ones.
-  const newest = `SELECT o.id FROM orders o WHERE ${where}${filter} AND NOT (${open}) ORDER BY o.id DESC LIMIT 1 OFFSET ${HISTORY_PAGE - 1}`;
-  return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND (${open} OR o.id >= COALESCE((${newest}), 0)) ORDER BY o.id DESC`, ...args, ...args), user, journey);
+  const { sql, args } = ordersListQuery({
+    orderSelect, activeSql, historyPage: HISTORY_PAGE, role: user.role, userId: user.id,
+    status: query.get('status'), before: query.get('before'), activeOnly: query.get('active') === '1', journey,
+  }, fail);
+  return toOrders(await all(sql, ...args), user, journey);
 });
 
 async function withMeasuredScopes<T extends {id:number}>(orders:T[]) {
@@ -3954,12 +4044,13 @@ route('GET', '/api/orders/:id/live', async ({ user, params, query, req }) => {
     const o = await getOrder(Number(params[0]), viewer, true);
     if (!limited) { await readRateLimit(identityKey('order-live', user.id), 2400, 10 * 60_000); limited = true; }
     return { orderId: o.id, driverId: o.driverId, driverKey: o.driverId == null || o.driverTrackingEnded ? null : String(o.driverId),
-      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), holdOpen: isLiveWatchableStatus(o.status) };
+      assignmentEpoch: o.assignmentEpoch, fix: o.driverLocation ?? null, stateTag: orderLiveStateTag(o), installedStateTag: orderLiveStateTag(o, false), holdOpen: isLiveWatchableStatus(o.status) };
   }, query, req, true));
 });
 
 const customerCancelReasons = new Set(['plans', 'far', 'other', 'mistake']);
 route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
+  if (user.role === 'admin') needStaff(await staffActor(persistence, user), fail, 'support', 'dispatcher');
   const cancelReason = body?.reason;
   if (cancelReason !== undefined && (typeof cancelReason !== 'string' || !customerCancelReasons.has(cancelReason))) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
@@ -3972,10 +4063,11 @@ route('POST', '/api/orders/:id/cancel', async ({ user, params, body }) => {
   if (!allowed) fail(409, 'cannot_cancel');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    if (user.role === 'admin') needStaff(await staffActor(persistence, user, true), fail, 'support', 'dispatcher');
     const changed = await cancelBeforePickup(order.id, user.role === 'admin' ? 'support_cancelled' : 'customer_cancelled', user.id);
     if (changed) {
       if (user.role === 'admin') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_ADMIN', '{}', ?)`, user.id, order.id, Date.now()));
-      else if (typeof cancelReason === 'string') (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify({ reason: cancelReason }), Date.now()));
+      else (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_CUSTOMER', ?, ?)`, user.id, order.id, JSON.stringify(typeof cancelReason === 'string' ? { reason: cancelReason } : {}), Date.now()));
     }
     const cancelled = (await getOrder(order.id, user));
     if (changed) {
@@ -4005,35 +4097,7 @@ route('POST', '/api/orders/:id/schedule', async ({ user, params, body }) => {
 
 route('POST', '/api/orders/:id/rate', async ({ user, params, body }) => {
   const order = (await getOrder(Number(params[0]), user));
-  // The driver and the price (SPEC-driver-offers.md) are rated separately, each once.
-  const stars = (v: unknown) => v == null ? null : Number(v) >= 1 && Number(v) <= 5 ? Math.round(Number(v)) : fail(409, 'cannot_rate');
-  if (user.id === order.driverId && user.role === 'driver') { // the driver rates the customer, once (SPEC-customer-rating.md)
-    const customerRating = stars(body.customerRating);
-    if (order.status !== 'completed' || customerRating == null || (order.customerRating && order.customerRating !== customerRating)) fail(409, 'cannot_rate');
-    if (order.customerRating === customerRating) return order; // a lost response must not make a saved rating look rejected
-    // T26: the claim is conditional on the column still being empty or already equal, so a concurrent
-    // second rating can neither overwrite the first with a different value nor double-write, while a
-    // replay of a lost response (same value) still succeeds.
-    if (!(await run('UPDATE orders SET customer_rating = ? WHERE id = ? AND (customer_rating IS NULL OR customer_rating = ?)',
-      customerRating, order.id, customerRating)).changes) {
-      const saved = Number((await one('SELECT customer_rating FROM orders WHERE id = ?', order.id))!.customer_rating);
-      if (saved !== customerRating) fail(409, 'cannot_rate');
-    }
-    return (await getOrder(order.id, user));
-  }
-  const rating = stars(body.rating), priceRating = stars(body.priceRating);
-  if (order.customerId !== user.id || order.status !== 'completed' || (rating == null && priceRating == null)
-    || (rating != null && order.rating && order.rating !== rating)
-    || (priceRating != null && order.priceRating && order.priceRating !== priceRating)) fail(409, 'cannot_rate');
-  // T26: each provided column must still be empty or already equal (a raced different value is refused; a
-  // replay of a lost response, alone or beside a new field, still succeeds against the saved row).
-  const claims = [rating != null ? '(rating IS NULL OR rating = ?)' : '', priceRating != null ? '(price_rating IS NULL OR price_rating = ?)' : ''].filter(Boolean);
-  const claimValues = [rating, priceRating].filter(v => v != null);
-  if (!(await run(`UPDATE orders SET rating = COALESCE(?, rating), price_rating = COALESCE(?, price_rating) WHERE id = ?${claims.length ? ` AND ${claims.join(' AND ')}` : ''}`,
-    rating, priceRating, order.id, ...claimValues)).changes) {
-    const saved = (await one('SELECT rating, price_rating FROM orders WHERE id = ?', order.id))!;
-    if ((rating != null && Number(saved.rating) !== rating) || (priceRating != null && Number(saved.price_rating) !== priceRating)) fail(409, 'cannot_rate');
-  }
+  await submitOrderRating({ db: persistence, order, user, body, fail });
   return (await getOrder(order.id, user));
 });
 
@@ -4062,7 +4126,7 @@ route('POST', '/api/orders/:id/share/revoke', async ({ user, params }) => {
   wakeOrderLive(Number(params[0]), true);
   return { ok: true };
 });
-const shareRefKey = randomBytes(32); // in memory only: public driver refs must not be invertible from the link itself
+const shareRefKey = persistentHmacKey('WIND_SHARE_REF_SECRET', 'share-driver-ref');
 // Per link and per assignment: A, then B, then A again gives a new ref, so a follower never redraws A's earlier fix (Sol M5).
 const shareDriverRef = (token: string, r: Row) => createHmac('sha256', shareRefKey).update(`${token}:${r.driver_id}:${r.assigned_at ?? ''}`).digest('hex').slice(0, 12);
 route('GET', '/api/track/([a-f0-9]{64})', async ({ params, req }) => {
@@ -4100,14 +4164,12 @@ async function trackView(token: string) {
   } };
 }
 
-// A dispute advances updated_at, but must never reopen phone, chat or public tracking access.
-function contactWindowStart(r: Row) { return Math.min(r.updated_at, r.completed_at ?? r.updated_at); }
-
 // One dispute per finished order, opened by its customer within a week. Resolution is a recorded
 // decision only; refunds and cash corrections belong to cash settlement.
 route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   if (user.accountMode) need(user, 'customer');
-  const r = (await one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', Number(params[0]), user.id)) ?? fail(404, 'not_found');
+  const orderId = positiveId(params[0]) ?? fail(404, 'not_found');
+  const r = (await one('SELECT * FROM orders WHERE id = ? AND customer_id = ?', orderId, user.id)) ?? fail(404, 'not_found');
   const reason = text(body.reason, 1000);
   if (reason.length < 10) fail(400, 'invalid_input');
   // One dispute per order. A double tap or a resend after a lost reply (same customer, same reason) gets the dispute it
@@ -4120,7 +4182,7 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
   };
   if (await resent()) return (await getOrder(r.id, user));
   if (!finishedStatuses.includes(r.status) || Date.now() - (r.completed_at ?? r.updated_at) > 7 * DAY) fail(409, 'cannot_dispute');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     const inserted = (await run('INSERT INTO order_disputes (order_id, customer_id, reason, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(order_id) DO NOTHING',
       r.id, user.id, reason, Date.now())).changes;
     if (!inserted) await resent(); // a concurrent tap won the insert: replay it or refuse a different reason
@@ -4138,8 +4200,11 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
 
 route('GET', '/api/admin/disputes', async ({ user }) => {
   need(user, 'admin');
-  return (await all(`SELECT od.id, od.order_id orderId, od.reason, od.status, od.resolution, od.created_at createdAt, od.resolved_at resolvedAt,
-    o.status orderStatus, c.name customerName, (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) creditAmount FROM order_disputes od JOIN orders o ON o.id = od.order_id JOIN users c ON c.id = od.customer_id
+  needStaff(await staffActor(persistence, user), fail, 'support', 'finance');
+  return (await all(`SELECT od.id, od.order_id orderId, od.reason, od.status, od.resolution, od.resolved_by resolvedBy, rb.name resolvedByName,
+    od.created_at createdAt, od.resolved_at resolvedAt, o.status orderStatus, c.name customerName,
+    (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) creditAmount
+    FROM order_disputes od JOIN orders o ON o.id = od.order_id JOIN users c ON c.id = od.customer_id LEFT JOIN users rb ON rb.id = od.resolved_by
     ORDER BY od.status = 'open' DESC, od.id DESC LIMIT 200`));
 });
 
@@ -4151,13 +4216,25 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   const credit = body.creditShekels == null ? null : Number.isInteger(body.creditShekels) && body.creditShekels >= 1 && body.creditShekels <= 50
     ? body.creditShekels as number : fail(400, 'invalid_input');
   needStaff(await staffActor(persistence, user), fail, ...(credit ? ['finance'] : ['support', 'finance']));
-  const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
-  // A blocked or deleted customer could never redeem it; resolve without a credit instead.
-  if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
+  const disputeId = positiveId(params[0]) ?? fail(404, 'not_found');
+  const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', disputeId)) ?? fail(404, 'not_found');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, ...(credit ? ['finance'] : ['support', 'finance']));
+    // Lock customer before updating order_disputes (matches deleteAccount users -> order_disputes lock order).
+    const customer = credit
+      ? await one(`SELECT status FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, dispute.customer_id)
+      : undefined;
     if (!(await run("UPDATE order_disputes SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
-      resolution, user.id, Date.now(), dispute.id)).changes) fail(409, 'cannot_resolve');
+      resolution, user.id, Date.now(), dispute.id)).changes) {
+      // The same decision from the same person again: its first answer was lost. Nothing is credited or sent twice.
+      const saved = await one('SELECT d.resolution, d.resolved_by, p.amount FROM order_disputes d LEFT JOIN promo_codes p ON p.id = d.credit_promo_id WHERE d.id = ?', dispute.id);
+      if (saved?.resolved_by !== user.id || saved.resolution !== resolution || (saved.amount ?? null) !== credit) fail(409, 'cannot_resolve');
+      await persistence.exec('COMMIT');
+      return { ok: true };
+    }
+    // A blocked or deleted customer could never redeem it.
+    if (credit && customer?.status !== 'active') fail(409, 'customer_inactive');
     if (credit) (await run('UPDATE order_disputes SET credit_promo_id = ? WHERE id = ?', (await ownedCode('C', dispute.customer_id, credit, user.id, Date.now())), dispute.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DISPUTE_RESOLVED', ?, ?)`,
       user.id, dispute.order_id, JSON.stringify({ resolution, credit }), Date.now()));
@@ -4217,12 +4294,14 @@ route('POST', '/api/orders/:id/sos', async ({ user, params, body }) => {
 route('GET', '/api/admin/incidents', async ({ user }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'support');
-  return (await all(`SELECT si.id, si.order_id orderId, si.kind, si.note, si.status, si.resolution, si.reporter_role reporterRole,
+  const rows = (await all(`SELECT si.id, si.order_id orderId, si.kind, si.note, si.status, si.resolution, si.reporter_role reporterRole,
     si.lat latitude, si.lng longitude, si.created_at createdAt, si.resolved_at resolvedAt, o.status orderStatus,
     rp.name reporterName, rp.phone reporterPhone, c.name customerName, c.phone customerPhone, o.contact orderContact, d.name driverName, d.phone driverPhone
     FROM safety_incidents si JOIN orders o ON o.id = si.order_id JOIN users rp ON rp.id = si.reporter_id
     JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
     ORDER BY si.status = 'open' DESC, si.id DESC LIMIT 200`));
+  const states = await loadIncidentStates(all, rows.map(r => ({ id: Number(r.id), orderId: Number(r.orderId) })));
+  return rows.map(r => ({ ...r, ...states.get(Number(r.id)) }));
 });
 
 route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body }) => {
@@ -4233,10 +4312,18 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
   const incident = (await one('SELECT * FROM safety_incidents WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'support');
     const order = (await one(`SELECT id, service, status, customer_id, driver_id FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`,
       incident.order_id))!;
+    const owner = await incidentOwner(all, { id: Number(incident.id), order_id: Number(incident.order_id) });
+    if (owner.ownerId !== null && owner.ownerId !== user.id) fail(409, 'incident_owned');
     if (!(await run("UPDATE safety_incidents SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
-      resolution, user.id, Date.now(), incident.id)).changes) fail(409, 'cannot_resolve');
+      resolution, user.id, Date.now(), incident.id)).changes) {
+      const saved = await one('SELECT resolution, resolved_by FROM safety_incidents WHERE id = ?', incident.id); // a resend after a lost reply
+      if (saved?.resolved_by !== user.id || saved.resolution !== resolution) fail(409, 'cannot_resolve');
+      await persistence.exec('COMMIT');
+      return { ok: true };
+    }
     await invalidateSafetyProof(order);
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'SAFETY_RESOLVED', ?, ?)`,
       user.id, incident.order_id, JSON.stringify({ incident: incident.id, resolution }), Date.now()));
@@ -4249,21 +4336,26 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
 // In-trip chat (SPEC-in-app-chat.md): the two parties write while the order is active and read for a day after;
 // administrators read for support. Never part of the public tracking view.
 async function chatAccess(user: User, id: number) {
-  const r = (await one('SELECT id, status, customer_id, driver_id, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
-  const role = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
+  const r = (await one('SELECT id, status, customer_id, driver_id, assigned_at, assignment_epoch, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
+  const role: 'customer' | 'driver' | 'admin' = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
     : r.driver_id === user.id && (!user.accountMode || user.accountMode === 'captain') ? 'driver'
     : user.role === 'admin' ? 'admin' : fail(404, 'not_found');
   return { r, role, active: activeStatuses.includes(r.status) };
 }
-// A released job's conversation stays with that assignment: the next driver starts a fresh thread.
-const chat = async (user: User, id: number, driverId: number | null) => (user.role === 'admin' && user.id !== driverId
-  ? (await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? ORDER BY id DESC LIMIT 50', id))
-  : (await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? ORDER BY id DESC LIMIT 50', id, driverId)))
-  .reverse().map(m => ({ id: m.id, mine: m.sender_id === user.id, role: m.sender_role, body: m.body, createdAt: m.created_at }));
+// A released or reassigned job's conversation stays with that assignment: the next driver (or same driver returning
+// in a later assignment epoch) starts a fresh thread. Admin-as-customer sees only the active assignment's thread.
+const readOrderMessages = async (user: User, r: Row, role: 'customer' | 'driver' | 'admin') => {
+  const rows = role === 'admin'
+    ? await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? ORDER BY id DESC LIMIT 50', r.id)
+    : r.assigned_at == null
+      ? await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? ORDER BY id DESC LIMIT 50', r.id, r.driver_id)
+      : await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? AND created_at >= ? ORDER BY id DESC LIMIT 50', r.id, r.driver_id, r.assigned_at);
+  return rows.reverse().map(m => ({ id: m.id, mine: m.sender_id === user.id, role: m.sender_role, body: m.body, createdAt: m.created_at }));
+};
 route('GET', '/api/orders/:id/messages', async ({ user, params }) => {
   const { r, role, active } = (await chatAccess(user, Number(params[0])));
   if (role !== 'admin' && !active && Date.now() - contactWindowStart(r) > DAY) fail(409, 'chat_closed');
-  return (await chat(user, r.id, r.driver_id));
+  return (await readOrderMessages(user, r, role));
 });
 route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   const { r, role, active } = (await chatAccess(user, Number(params[0])));
@@ -4276,13 +4368,23 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   const saved = requestId && (await one('SELECT order_id, body FROM order_messages WHERE sender_id = ? AND request_id = ?', user.id, requestId));
   if (saved) {
     if (saved.order_id !== r.id || saved.body !== message) fail(409, 'idempotency_conflict');
-    return (await chat(user, r.id, r.driver_id));
+    return (await readOrderMessages(user, r, role));
   }
+  // Older apps cannot identify the recipient of a new send after reassignment. A retry with a saved request ID
+  // was handled above, so only a genuinely new legacy send is limited to the first assignment.
+  if (body.expectedAssignment === undefined
+    ? Number(r.assignment_epoch) !== 1
+    : body.expectedAssignment !== `${r.driver_id}:${r.assigned_at ?? ''}`) fail(409, 'chat_closed');
   if (!active) fail(409, 'chat_closed');
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
-  const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
+    // The job may have changed while checking the retry id or the rate limit.
+    const current = await one(`SELECT driver_id, assigned_at, assignment_epoch, status FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
+    if (!current || !activeStatuses.includes(current.status) || current.driver_id !== r.driver_id
+      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) return fail(409, 'chat_closed');
+    const createdAt = Math.max(Date.now(), Number(current.assigned_at ?? 0));
+    const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      r.id, user.id, r.driver_id, role, message, createdAt, requestId);
     try {
       await persistence.savepoint(insertMessage);
     } catch (error) {
@@ -4299,57 +4401,67 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     }
     await queuePush([role === 'customer' ? r.driver_id : r.customer_id], 'message', r.id);
   });
-  return (await chat(user, r.id, r.driver_id));
+  return (await readOrderMessages(user, r, role));
 });
 
-// Road status (SPEC-road-status.md): admin-managed checkpoints, crowd reports from drivers, fresh for two hours.
-const ROAD_FRESH = 2 * 3_600_000;
-type RoadRow = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number };
+// Road status (SPEC-road-status.md): admin-managed checkpoints, crowd reports from active users, fresh for two hours.
+const ROAD_FRESH = REPORT_WINDOW_MS;
+type RoadRow = { id: number; name: string; cities: CityId[]; point: Point | null; status: 'open' | 'slow' | 'closed' | null; note: string; reportedAt: number | null; agreeing: number; reportId: number | null; level: '' | 'light' | 'heavy'; direction: 'both' | 'inbound' | 'outbound'; confidence: 'fresh' | 'stale' | 'none'; uncertain: boolean; youReported: boolean; youConfirmed: boolean; reportAgainAt: number | null };
 // No cache: a report must show up in the next read. One request that needs it several times reads it once and passes
 // the answer on (the ETA route needs the checkpoints three times).
-async function roads(): Promise<RoadRow[]> {
+async function roads(viewerId?: number): Promise<RoadRow[]> {
   const since = Date.now() - ROAD_FRESH;
   const checkpoints = await all('SELECT id, name, cities, lat, lng FROM checkpoints WHERE active = 1 ORDER BY name, id');
   if (!checkpoints.length) return [];
   const ids = checkpoints.map(c => Number(c.id));
   // Blocked (and deleted) accounts stop counting; each person counts once however often they report.
-  const reports = await all(`SELECT r.checkpoint_id, r.reporter_id, r.status, r.note, r.created_at
+  const reports = await all(`SELECT r.id, r.checkpoint_id, r.reporter_id, r.status, r.note, r.created_at, r.level, r.direction, r.weight_bp, r.reporter_role
     FROM checkpoint_reports r JOIN users u ON u.id = r.reporter_id
     WHERE r.checkpoint_id IN (${ids.map(() => '?').join(',')}) AND r.created_at > ? AND u.status <> 'blocked'
     ORDER BY r.checkpoint_id, r.created_at DESC, r.id DESC`, ...ids, since);
-  const latestBy = new Map<number, Row>();
-  const agreeingBy = new Map<number, Set<number>>();
-  for (const r of reports) {
-    const cid = Number(r.checkpoint_id);
-    let latest = latestBy.get(cid);
-    if (!latest) {
-      latest = r;
-      latestBy.set(cid, latest);
-      agreeingBy.set(cid, new Set([Number(r.reporter_id)]));
-    } else if (r.status === latest.status) {
-      agreeingBy.get(cid)!.add(Number(r.reporter_id));
-    }
-  }
+  const reportIds = reports.map(r => Number(r.id));
+  const confirmations = reportIds.length ? await all(`SELECT cf.report_id, cf.user_id, cf.still, cf.created_at
+    FROM checkpoint_confirmations cf JOIN users u ON u.id = cf.user_id
+    WHERE cf.report_id IN (${reportIds.map(() => '?').join(',')}) AND u.status <> 'blocked'`, ...reportIds) : [];
   return checkpoints.map(c => {
     const cid = Number(c.id);
-    const latest = latestBy.get(cid);
+    const checkpointReports = reports.filter(r => Number(r.checkpoint_id) === cid).map(r => ({
+      id: Number(r.id), reporterId: Number(r.reporter_id), status: r.status, note: r.note, createdAt: Number(r.created_at),
+      level: r.level ?? '', direction: r.direction ?? 'both', weightBp: Number(r.weight_bp ?? 10000), reporterRole: r.reporter_role,
+    }));
+    const reportSet = new Set(checkpointReports.map(r => r.id));
+    const checkpointConfirmations = confirmations.filter(r => reportSet.has(Number(r.report_id))).map(r => ({
+      reportId: Number(r.report_id), userId: Number(r.user_id), still: !!r.still, createdAt: Number(r.created_at),
+    }));
+    const summary = summarizeRoadReports(checkpointReports, checkpointConfirmations, Date.now(), viewerId);
     return { id: c.id, name: c.name, cities: JSON.parse(c.cities), point: c.lat == null ? null : { latitude: c.lat, longitude: c.lng },
-      status: latest?.status ?? null, note: latest?.note ?? '', reportedAt: latest?.created_at ?? null, agreeing: agreeingBy.get(cid)?.size ?? 0 };
+      ...summary };
   });
 }
-route('GET', '/api/roads', async () => (await roads()));
+route('GET', '/api/roads', async ({ user }) => (await roads(user.id)));
 route('POST', '/api/roads/:id/report', async ({ user, params, body }) => {
-  if (user.role === 'customer') fail(403, 'forbidden');
   needActive(user);
   if (!['open', 'slow', 'closed'].includes(body.status)) fail(400, 'invalid_input');
+  const level = body.level === undefined ? '' : body.level;
+  const direction = body.direction === undefined ? 'both' : body.direction;
+  if (!['', 'light', 'heavy'].includes(level) || (level !== '' && body.status !== 'slow')) fail(400, 'invalid_input');
+  if (!['both', 'inbound', 'outbound'].includes(direction)) fail(400, 'invalid_input');
   const note = text(body.note, 120, false);
   const id = Number(params[0]);
+  if (!Number.isSafeInteger(id) || id <= 0) fail(404, 'not_found');
   if (!(await one('SELECT id FROM checkpoints WHERE id = ? AND active = 1', id))) fail(404, 'not_found');
   if ((await one('SELECT id FROM checkpoint_reports WHERE checkpoint_id = ? AND reporter_id = ? AND created_at > ?', id, user.id, Date.now() - 10 * 60_000))) fail(429, 'already_reported');
   (await limit(identityKey('road', user.id), 30, 60 * 60_000)); // across all checkpoints
-  (await run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at) VALUES (?, ?, ?, ?, ?)', id, user.id, body.status, note, Date.now()));
+  await writeTransaction(() => run('INSERT INTO checkpoint_reports (checkpoint_id, reporter_id, status, note, created_at, level, direction, source, reporter_role, weight_bp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id, user.id, body.status, note, Date.now(), level, direction, user.role === 'admin' ? 'admin' : 'app', user.role,
+    ROLE_WEIGHT_BP[user.role as keyof typeof ROLE_WEIGHT_BP] ?? ROLE_WEIGHT_BP.customer));
   corridorBoard.invalidate();
-  return (await roads());
+  return (await roads(user.id));
+});
+registerRoadConfirmRoutes(route, {
+  db: persistence, needActive, fail, roads,
+  limit: userId => limit(identityKey('road-confirm', userId), 60, 60 * 60_000),
+  onChange: () => corridorBoard.invalidate(),
 });
 route('POST', '/api/admin/roads', async ({ user, body }) => {
   need(user, 'admin');
@@ -4357,7 +4469,7 @@ route('POST', '/api/admin/roads', async ({ user, body }) => {
   const list = Array.isArray(body.cities) ? [...new Set(body.cities)] : [];
   if (name.length < 3 || !list.length || list.length > 3 || !list.every(isCity)) fail(400, 'invalid_input');
   const point = checkpointPoint(body.point, list);
-  (await run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
+  await writeTransaction(() => run('INSERT INTO checkpoints (name, cities, lat, lng, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)', name, JSON.stringify(list), point?.latitude ?? null, point?.longitude ?? null, user.id, Date.now()));
   corridorBoard.invalidate();
   return (await roads());
 });
@@ -4398,13 +4510,13 @@ route('POST', '/api/admin/roads/:id/place', async ({ user, params, body }) => {
   need(user, 'admin');
   const row = (await one('SELECT cities FROM checkpoints WHERE id = ? AND active = 1', Number(params[0]))) ?? fail(404, 'not_found');
   const point = checkpointPoint(body.point, JSON.parse(row.cities)) ?? fail(400, 'invalid_location');
-  (await run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
+  await writeTransaction(() => run('UPDATE checkpoints SET lat = ?, lng = ? WHERE id = ?', point.latitude, point.longitude, Number(params[0])));
   corridorBoard.invalidate();
   return (await roads());
 });
 route('POST', '/api/admin/roads/:id/remove', async ({ user, params }) => {
   need(user, 'admin');
-  if (!(await run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0]))).changes) fail(404, 'not_found');
+  if (!(await writeTransaction(() => run('UPDATE checkpoints SET active = 0 WHERE id = ? AND active = 1', Number(params[0])))).changes) fail(404, 'not_found');
   corridorBoard.invalidate();
   return (await roads());
 });
@@ -4460,6 +4572,7 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
     AND (o.scheduled_for IS NULL OR o.scheduled_for <= ?) ${headingSql}
     AND NOT EXISTS(SELECT 1 FROM order_releases r WHERE r.order_id = o.id AND r.driver_id = ?)
     ${await pairOpenSql(persistence, String(Number(user.id)), 'o.customer_id')}
+    ${await openTownSql(persistence, 'o')}
     ${accountModes ? 'AND o.customer_id <> ?' : ''}
     ${hasShop ? `AND NOT EXISTS (SELECT 1 FROM shop_orders s ${accountModes ? 'JOIN merchants m ON m.id = s.merchant_id' : ''}
       WHERE s.order_id = o.id AND (${accountModes ? 'm.owner_user_id = ? OR ' : ''}s.paused_at IS NOT NULL OR s.merchant_state = 'awaiting_approval'))` : ''}
@@ -4494,43 +4607,49 @@ route('GET', '/api/jobs', async ({ user, query, req }) => {
  *  The fee saved by the first accept stands, even if the resend names another. */
 const alreadyAccepted = (order: Order, driverId: number, body: Row) => body.offerId === undefined && body.leaseNonce === undefined
   && order.driverId === driverId && activeStatuses.includes(order.status);
-route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
+/** The same for an offer: the customer may take it before the captain hears that it arrived. Once the job has moved on, a price is refused. */
+const offerTaken = (order: Order, driverId: number) => order.driverId === driverId && order.status === 'assigned';
+const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
+  if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
+  const shopView = target.shop;
+  if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) return fail(400, 'invalid_input');
+  const fee: number = rawFee;
+  const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
+  const currentShekels = currentAgorot / 100;
+  if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
+  // D-ShopFee (7 Dec 2026): captain may lower shop delivery to a whole shekel down to ₪7, never higher.
+  if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) fail(400, 'invalid_input');
+  return { effectivePrice: fee, loweredAgorot: fee * 100 };
+};
+route('POST', '/api/jobs/:id/accept', async ({ user, params, body, req }) => {
   need(user, 'driver');
   needActive(user);
+  const sessionHash = accountModes ? sha(bearer(req)!) : undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
   const freshDriver = (await one('SELECT id, role, status, vehicle, approved_at FROM users WHERE id = ?', user.id));
   if (!freshDriver || freshDriver.role !== 'driver' || freshDriver.status !== 'active') fail(403, 'blocked');
   user.vehicle = freshDriver!.vehicle;
-  const resolveShopAcceptFee = (target: Order, rawFee: unknown): { effectivePrice: number; loweredAgorot: number | null } => {
-    if (rawFee === undefined) return { effectivePrice: target.price, loweredAgorot: null };
-    const shopView = target.shop;
-    if (target.service !== 'shop' || !shopView || typeof rawFee !== 'number' || !Number.isFinite(rawFee)) return fail(400, 'invalid_input');
-    const fee: number = rawFee;
-    const currentAgorot = Math.round(shopView.deliveryFeeAgorot);
-    const currentShekels = currentAgorot / 100;
-    if (fee === currentShekels) return { effectivePrice: target.price, loweredAgorot: null };
-    // D-ShopFee (7 Dec 2026): captain may lower shop delivery to a whole shekel down to ₪7, never higher.
-    if (!Number.isInteger(fee) || fee < SHOP_DELIVERY_MIN_FARE || fee * 100 >= currentAgorot) return fail(400, 'invalid_input');
-    return { effectivePrice: fee, loweredAgorot: fee * 100 };
-  };
   if (body.offerId !== undefined || body.leaseNonce !== undefined) {
+    if (accountModes && !await captainOnline(persistence, user.id, Date.now(), sessionHash)) fail(409, 'captain_offline');
     const dispatched = await dispatch.acceptOffer({ driverId: user.id, orderId: Number(params[0]), offerId: body.offerId, leaseNonce: body.leaseNonce, capacityProtocol: body.capacityProtocol, expectedRequirementsRevision: body.expectedRequirementsRevision }, guardRideAssignment, async () => {
       const offered = (await getOrder(Number(params[0]), user));
       if (!enabledServices.includes(offered.service)) fail(409, 'service_unavailable');
       if (!servesFor(user.vehicle).includes(offered.service)) fail(409, 'wrong_vehicle');
       const carryingOffer = (await activeLoad(user.id));
       if (!canTake(carryingOffer, offered.service, offered, user.vehicle)) fail(409, 'vehicle_busy');
-      const offeredRate = await driverRate(user.id);
+      const offeredRate = await driverRate(user.id, offered.service);
       const { effectivePrice: offeredPrice, loweredAgorot: offeredLowered } = resolveShopAcceptFee(offered, body.deliveryFee);
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
-      const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
+      if (shippingOrder(offered)) await recordAssignedFrom(offered.id, user.id, user.id, body.position);
+      const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
+      const offerAssignedAt = await nextAssignedAt(one, offered.id, offered.assignedAt);
       const changedOffer = (await run(
         offeredLowered !== null
           ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
           : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
         ...(offeredLowered !== null ? [offeredPrice] : []),
-        user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
+        user.id, commissionOn(offeredPrice, offeredRate), offerAssignedAt, offerAssignedAt, offered.id, offered.id, user.id,
       )).changes;
       if (!changedOffer) fail(409, 'already_taken');
       if (offeredLowered !== null) await run('UPDATE shop_orders SET delivery_fee_agorot = ? WHERE order_id = ?', offeredLowered, offered.id);
@@ -4554,18 +4673,19 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
   if (alreadyAccepted(order, user.id, body)) { await persistence.exec('COMMIT'); return order; }
   // ponytail: one active job until inspected aggregate load/route policy supports batching.
   const carrying = (await activeLoad(user.id));
-  const rate = await driverRate(user.id);
+  const rate = await driverRate(user.id, order.service);
   if (order.status !== 'searching') fail(409, 'already_taken'); // say so before any cash message; the UPDATE below still decides
   const { effectivePrice, loweredAgorot } = resolveShopAcceptFee(order, body.deliveryFee);
   // The driver checks shared with the admin assign (driver-refusal.ts). Parcels stack up to PARCEL_LOAD; rides and freight are exclusive.
-  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE, modeRefusal: profileAssignmentRefusal,
+  const refused = await driverRefusal({ one, enabledServices, servesFor, canTake, activeLoad, guardCashCap, permanentApprovalRequired: production && selfService, releaseBefore: RELEASE_BEFORE,
+    modeRefusal: (refusalOrder, id) => profileAssignmentRefusal(refusalOrder, id, sessionHash),
     documentRefusal: id => eligibility.documentRefusal(id) },
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
   await guardRideAssignment(order.id);
-  const now = Date.now();
+  const now = await nextAssignedAt(one, order.id, order.assignedAt);
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
-  const pairOpen = await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id');
+  const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
   const changed = (await run(
     loweredAgorot !== null
       ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
@@ -4595,6 +4715,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   need(user, 'driver');
   needActive(user);
   const order = (await getOrder(Number(params[0]), user)); // 404 unless an open job this driver may take
+  if (offerTaken(order, user.id)) return order;
   if (order.status !== 'searching') fail(409, 'already_taken');
   if (order.service === 'shop') fail(409, 'fixed_price');
   const recommended = order.recommendedPrice ?? fail(409, 'fixed_price'); // Souq and older apps: accept at the shown price
@@ -4605,7 +4726,7 @@ route('POST', '/api/jobs/:id/offer', async ({ user, params, body }) => {
   const [min, max] = offerRange(recommended, seats);
   if (!Number.isInteger(body.price) || body.price < min || body.price > max) fail(400, 'invalid_offer');
   await guardCashCeiling(body.price, order.id); // a driver's own price may not take the order past the ceiling either
-  await guardCashCap(user.id, body.price, await driverRate(user.id), undefined, order.id);
+  await guardCashCap(user.id, body.price, await driverRate(user.id, order.service), undefined, order.id);
   // A driver changing their own live offer does not ring the customer again (SPEC-offer-alerts.md); exact-amount expectedPrice still guards acceptance.
   if (!(await one('SELECT 1 FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', order.id, user.id, Date.now() - OFFER_TTL)))
     await queuePush([(await one('SELECT customer_id FROM orders WHERE id = ?', order.id))!.customer_id as number], 'offer', order.id);
@@ -4646,16 +4767,15 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     if (!canTake(offerCarrying, order.service, { shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) }, f.vehicle as Vehicle | null)) fail(409, 'offer_expired');
     await guardRideAssignment(order.id);
     await guardCashCeiling(Number(f.price), order.id); // lowered since the driver offered, or a goods COD added since
-    const rate = await driverRate(f.id);
+    const rate = await driverRate(f.id, order.service);
     await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired', order.id); // the driver went over the cash cap since offering
-    const now = Date.now();
+    const now = await nextAssignedAt(one, order.id, order.assigned_at);
     if (shippingOrder(order)) await recordAssignedFrom(order.id, Number(f.id), user.id);
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
-    const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));
-    const cappedDiscount = nextDiscount == null ? null : Math.min(nextDiscount, Math.max(0, Number(f.price) - 1));
+    const discount = await restoredDiscount(order.id, Number(f.price), order.discount);
     const assigned = await run(`UPDATE orders SET driver_id = ?, price = ?, discount = ?,
       commission = ?, accepted_offer_revision = ?, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching'
-      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, cappedDiscount, commissionOn(f.price, rate), f.revision, now, now, order.id);
+      ${await pairOpenSql(persistence, String(Number(f.id)), 'orders.customer_id')}`, f.id, f.price, discount, commissionOn(f.price, rate), f.revision, now, now, order.id);
     if (!assigned.changes) fail(409, 'offer_expired');
     await run('UPDATE orders SET commission_rate = ? WHERE id = ?', rate, order.id); // T33: both backends bind the rate snapshot
     await rideLifecycle.ensureAssignment(order.id, Number(f.id), 'legacy');
@@ -4677,9 +4797,9 @@ async function promoCapFor(orderId: number, current: number | null, reader = per
 }
 
 async function restoredDiscount(orderId: number, price: number, current: number | null) {
-  if (current == null || price < 2) return current;
+  if (current == null) return null;
   const cap = await promoCapFor(orderId, current);
-  return cap == null ? current : Math.min(cap, price - 1);
+  return cappedDiscount(cap ?? current, price);
 }
 
 registerOfferRoutes(route, { need, needActive, fail, one, run, getOrder, wakeOrderLive });
@@ -4687,7 +4807,7 @@ registerPickupRoutes(route, { need, needActive, fail, limit, identityKey, text, 
   db: persistence, safetyFree, queuePush, wakeOrderLive, getOrder,
   arrived: async (r, user) => r.service === 'ride' && (await rideLifecycle.summary(r.id, user, r))?.arrivedAt != null });
 registerDestinationRoutes(route, { need, needActive, fail, limit, identityKey, text, bookedPoint, uuid,
-  db: persistence, settings, tariffVersionFor, activePlan, safetyFree, queuePush, wakeOrderLive, getOrder,
+  db: persistence, settings, tariffVersionFor, activePlan: (userId: number) => activePlan(userId, 'customer'), safetyFree, queuePush, wakeOrderLive, getOrder,
   recommend: (user, body, tariff) => recommend(user, body, tariff, true), restoredDiscount, commissionOn });
 registerOrderRecipientRoutes(route, {
   fail, text, normalizePhone, wakeOrderLive, getOrder, run, deliveryPolicy,
@@ -4704,20 +4824,133 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
   if (!ids.length) return [];
   const rows = await all(`${orderSelect} WHERE o.id IN (${ids.map(() => '?').join(',')}) ORDER BY o.id DESC`, ...ids);
   const orders = await toOrders(rows, viewer);
-  const visibleRatings = orders.filter(order => {
-    const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && order.customerId === viewer.id;
-    const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && order.driverId === viewer.id;
-    return order.driverId && (viewer.role === 'admin' || personal || captain);
-  });
+  const visibleRatings = orders.filter(order => order.driverId && canSeeJourneyDriverRating(viewer, order.customerId));
   const stats = await driverStatsBatch([...new Set(visibleRatings.map(order => order.driverId!))]);
-  for (const order of visibleRatings) order.driverRating = stats.get(order.driverId!)?.rating ?? null;
+  for (const order of visibleRatings) order.driverRating = stats.get(serviceStatKey(order.driverId!, order.service))?.rating ?? null;
   return orders;
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
+  lockMoneySession: async (req, actorId) => {
+    const current = await authenticate(req, false, persistence.backend === 'postgres');
+    if (current?.id !== actorId || current.role !== 'admin') fail(401, 'unauthorized');
+  },
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
-  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), limit, readLimit: readRateLimit, identityKey,
-  owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0, flushPush, journal: postShopJournal,
+  dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), dispatchPickupEta, limit, readLimit: readRateLimit, identityKey,
+  owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
+  owedCentsBatch: async driverIds => {
+    const result = new Map<number, number>();
+    if (!driverIds.length) return result;
+    const rows = await cashBalances(`u.id IN (${driverIds.map(() => '?').join(',')})`, ...driverIds);
+    for (const row of rows) result.set(Number(row.driverId), Number(row.owedCents));
+    return result;
+  },
+  lockCashDriver,
+  cashSnapshot: async driverId => {
+    const shopReady = await shopTables(persistence);
+    const row = await one(`SELECT ${owedColumns(shopReady)},
+        ${cashSum("kind = 'remittance' AND status = 'confirmed'")} settled_remitted,
+        ${shopReady ? `COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE ${captainTripPaySql} AND l.driver_id = u.id), 0)` : '0'} settled_shop_pay,
+        COALESCE((SELECT SUM(-e.amount_cents) FROM cash_entries e WHERE e.driver_id = u.id
+          AND e.kind = 'adjustment' AND e.amount_cents < 0 AND e.source IN ('trip_pay', 'pickup_pay')), 0) settled_opex,
+        COALESCE((SELECT MAX(e.id) FROM cash_entries e WHERE e.driver_id = u.id), 0) cash_seq
+      FROM users u WHERE u.id = ?`, driverId);
+    if (!row) return { owedCents: 0, settledCents: 0, cashSeq: 0 };
+    return {
+      owedCents: sumMinor(cashOwed(row.commission, row.discounts, row.adjustments, row.remitted), Number(row.shop_due)),
+      settledCents: sumMinor(Number(row.remitted), Number(row.discounts), Number(row.settled_shop_pay), Number(row.settled_opex)),
+      cashSeq: Number(row.cash_seq),
+    };
+  },
+  flushPush, journal: postShopJournal, refundJournal: refund => ledger.postShopRefund(refund),
   driverCommand: (user, id, body, apply) => driverCommand(user, id, body, apply), safetyFree, profileModes: accountModes };
+async function readShopTownRevision(city: string) {
+  // The town defaults are materialized together, so serialize switches before reading any town.
+  if (persistence.backend === 'postgres') await one("SELECT pg_advisory_xact_lock(hashtextextended('wind:shop_towns',0))");
+  const town = await one('SELECT enabled, updated_at FROM shop_towns WHERE city = ?', city);
+  if (town) return { enabled: Boolean(town.enabled), updatedAt: Number(town.updated_at) };
+  const configured = process.env.WIND_SHOP_TOWN?.trim();
+  return { enabled: !configured || configured === city, updatedAt: null };
+}
+
+async function checkShopTownEdit(body: Row) {
+  if (!shopDeps.enabled() || !(await shopTables(persistence))) fail(409, 'service_unavailable');
+  if (!isServiceCity(body.city) || typeof body.enabled !== 'boolean') fail(400, 'invalid_input');
+  const current = await readShopTownRevision(body.city);
+  if (body.expectedEnabled !== current.enabled || body.expectedUpdatedAt !== current.updatedAt) fail(409, 'settings_changed');
+}
+
+// These queues and the town switch share the owner's policy at the HTTP boundary.
+const shopDecisionPath = /^\/api\/admin\/merchants\/\d+(?:\/(?:reject|identity))?$/;
+const adminReadDuties = new Map<string, string[] | null>([
+  ['/api/admin/shop/towns', []],
+  ['/api/admin/merchants', ['finance']],
+  ['/api/admin/shop/attention', ['support', 'dispatcher']],
+  ['/api/admin/users', null],
+  ['/api/admin/stats', null],
+  ['/api/admin/subscriptions', ['finance']],
+  ['/api/admin/promos', ['finance']],
+  ['/api/admin/alert-account', []],
+  ['/api/admin/place-suggestions', ['support']],
+  ['/api/admin/disputes', ['support', 'finance']],
+  ['/api/admin/incidents', ['support']],
+  ['/api/admin/cash', ['finance']],
+  ['/api/admin/cash/pending', ['finance']],
+  ['/api/admin/intake', ['support', 'safety']],
+  ['/api/admin/office', null],
+  ['/api/admin/outbox/review', []],
+  ['/api/admin/pilot-metrics', null],
+  ['/api/admin/place-withdrawals', null],
+  ['/api/admin/routing', null],
+  ['/api/admin/runtime', null],
+  ['/api/admin/support', ['support']],
+  ['/api/admin/support/tags', ['support']],
+  ['/api/admin/treasury/summary', ['finance']],
+  ['/api/admin/treasury/export', ['finance']],
+  ['/api/admin/owner-money', ['finance']],
+  ['/api/admin/owner-money/export', ['finance']],
+]);
+const adminReadPatterns: [RegExp, string[] | null][] = [
+  [/^\/api\/admin\/merchants\/\d+\/statement$/, ['finance']],
+  [/^\/api\/admin\/users\/\d+\/shop-review$/, ['support']],
+  [/^\/api\/admin\/driver-docs\/\d+$/, ['driver_reviewer']],
+  [/^\/api\/admin\/orders\/\d+\/assignable-drivers$/, ['dispatcher']],
+  [/^\/api\/admin\/cash\/\d+\/adjustments$/, ['finance']],
+  [/^\/api\/admin\/cash\/commands\/[^/]+$/, null],
+  [/^\/api\/admin\/incidents\/\d+\/timeline$/, ['support']],
+  [/^\/api\/admin\/orders\/\d+\/office$/, null],
+  [/^\/api\/admin\/support\/\d+$/, ['support']],
+];
+const snapshotReadPaths = new Set([
+  '/api/admin/stats',
+  '/api/admin/treasury/summary',
+  '/api/admin/treasury/export',
+  '/api/admin/owner-money',
+  '/api/admin/owner-money/export',
+]);
+const adminReadScope = (path: string, query: URLSearchParams) => {
+  if (path === '/api/admin/merchants' && ['pending', 'rejected'].includes(query.get('status') ?? '')) return [];
+  return adminReadDuties.has(path) ? adminReadDuties.get(path) : adminReadPatterns.find(([pattern]) => pattern.test(path))?.[1];
+};
+
+async function invokeShopAdminWrite(path: string, ctx: Parameters<Handler>[0], handler: Handler) {
+  const verifyPayout = /^\/api\/admin\/merchants\/\d+$/.test(path) && ctx.body?.verifyPayout === true;
+  return writeTransaction(async () => {
+    needStaff(await staffActor(persistence, ctx.user, true), fail, ...(verifyPayout ? ['finance'] : []));
+    if (path === '/api/admin/shop/towns') await checkShopTownEdit(ctx.body);
+    else if (!verifyPayout && !Number.isSafeInteger(ctx.body?.expectedUpdatedAt)) fail(409, 'settings_changed');
+    return handler(ctx);
+  });
+}
+
+async function invokeAdminRoute(path: string, ctx: Parameters<Handler>[0], handler: Handler) {
+  const townSwitch = path === '/api/admin/shop/towns';
+  const shopEdit = townSwitch || shopDecisionPath.test(path);
+  if (shopEdit && ctx.req.method === 'POST') return invokeShopAdminWrite(path, ctx, handler);
+  const duties = adminReadScope(path, ctx.query);
+  if (ctx.req.method === 'GET' && duties !== undefined) return withLockedStaffRead(persistence,
+    { user: ctx.user, fail, duties, snapshot: snapshotReadPaths.has(path) }, async () => handler(ctx));
+  return handler(ctx);
+}
 const shop = registerShop(route, shopDeps);
 /** One pass of the shop timers; the server runs it each minute and tests call it with a chosen time. */
 export const shopSweep = (now = Date.now()) => shop.sweep(now);
@@ -4740,7 +4973,7 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
     (await safetyFree(current.id));
     const now = Date.now();
     // Never raise the customer's agreed fare after release without a new yes (7 Dec 2026); lowering back to the recommendation is allowed.
-    const restoredPrice = Math.min(current.price, await restoredFare(current.id, current.recommendedPrice ?? current.price, current.price));
+    const restoredPrice = await restoredFare(current.id, current.service, current.recommendedPrice ?? current.price, current.price);
     const discount = (await restoredDiscount(current.id, restoredPrice, current.discount));
     (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
       job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, restoredPrice, discount, now, now, current.id)); // back to the recommendation
@@ -4757,6 +4990,24 @@ route('POST', '/api/orders/:id/release', async ({ user, params, body }) => {
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
 });
 
+const proofMatches = (supplied: unknown, expected: unknown) => {
+  const actual = Buffer.from(String(supplied ?? ''), 'utf8');
+  const wanted = Buffer.from(String(expected ?? ''), 'utf8');
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+};
+// Called inside the completion savepoint. A refused update rolls back both the marker and the outbox entry.
+async function completionCommission(order: Row, next: string, door: Parameters<typeof fareUnpaid>[1],
+  { rate, now, actor }: { rate: number; now: number; actor: number }) {
+  if (next === 'returned') return 0;
+  const booked = order.commission ?? commissionOn(order.price, rate);
+  if (!fareUnpaid(order, door)) return booked;
+  const commissionCents = Math.round(Number(booked) * 100);
+  await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_UNPAID}', ?, ?)`,
+    actor, order.id, JSON.stringify({ commissionCents }), now);
+  await queuePush(await adminIds(), 'attention', order.id, `/order/${order.id}`);
+  return 0;
+}
+
 async function advanceOrder(user: User, id: number, body: Row, requestId: string, oldCaptainApp = false) {
   // PostgreSQL: lock the row first, so a support takeover or custody recovery committing meanwhile is seen by the custody check
   // below instead of racing it (SQLite's BEGIN IMMEDIATE already serialises both; Sonnet L6 on PR #101, G-PG).
@@ -4768,6 +5019,16 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   // D-7: only the last step of a ride may end without the rider's trip code (see below); anywhere else the flag is refused.
   const noCode = body.noCode === true && r.service === 'ride' && next === 'completed';
   if (body.noCode !== undefined && !noCode) fail(400, 'invalid_input');
+  if (noCode) {
+    const recent = Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE actor_id = ? AND action = 'RIDE_ENDED_WITHOUT_CODE' AND created_at >= ?", user.id, Date.now() - DAY))?.n ?? 0);
+    if (recent >= 3) {
+      // driverCommand catches HttpError to record order_actions. detached ensures this audit survives even when
+      // an enclosing transaction rolls back.
+      void persistence.detached(() => run("INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RIDE_NOCODE_LIMIT_HIT', ?)", user.id, r.id, Date.now()))
+        .catch(error => logServerError('ride_nocode_limit_audit_failed', error));
+      fail(409, 'nocode_limit');
+    }
+  }
   if (r.service === 'ride' && next === 'completed' && r.handover_code && oldCaptainApp) fail(426, 'client_update_required'); // D-7: it cannot ask for the code
   // A11 + 7 Dec cash payer: sender-paid parcels collect cash at pickup (at_pickup -> in_transit); recipient-paid/legacy parcels and shop orders collect at delivery (in_transit -> completed).
   const doorAtPickup = r.service === 'parcel' && r.cash_payer === 'sender' && next === 'in_transit';
@@ -4775,6 +5036,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
   if (!doorAtPickup && !doorAtDelivery && (body.collectedCents !== undefined || body.varianceReason !== undefined)) fail(400, 'invalid_input');
   if ((doorAtPickup || doorAtDelivery) && typeof body.collectedCents === 'number' && body.collectedCents > 0 && await paymentsAvailable(persistence))
     await payments.settlementGate(id, 'cash');
+  if (next === 'completed') await payments.needCodRecorded(id);
   await shop.beforeAdvance(r, next, body, user.id);
   await safetyFree(r.id, body);
   const now = Date.now();
@@ -4793,18 +5055,18 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     const expected = noCode ? null : next === 'completed' ? r.handover_code : r.return_code;
     // Five wrong codes lock the order for both paths: "the rider has no code" is not a way round the lock (SHIP-05, D-7).
     if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
-    if (expected && latinDigits(String(body.code ?? '').trim()) !== expected) {
+    if (expected && !proofMatches(latinDigits(String(body.code ?? '').trim()), expected)) {
       (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
       (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
       if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`); // the fifth miss locks it
       fail(400, 'wrong_code');
     }
-    const rate = await driverRate(user.id);
+    const rate = await driverRate(user.id, r.service as Service);
     const door = doorAtDelivery ? (r.service === 'shop' ? await shop.doorCash(r, body) : doorCash(r.price, r.discount, body, fail)) : null;
     await persistence.savepoint(async () => {
       // A11: the five door columns are one immutable fact (write-once triggers in both schemas).
       // When door cash was already recorded at pickup (sender-paid parcel) or is absent (ride/return), leave the five columns untouched.
-      const commission = next === 'returned' ? 0 : r.commission ?? commissionOn(r.price, rate); // DRV-17: a return earns no commission
+      const commission = await completionCommission(r, next, door, { rate, now, actor: user.id });
       const updated = door
         ? await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ?, collected_cents = ?, variance_reason = ?,
             door_expected_cents = ?, door_collected_by = ?, door_request_id = ? WHERE id = ? AND status = ?`,
@@ -4826,7 +5088,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     // SHIP-04: parcel pickup code verification (5-strike lockout, cleared on pickup so delivery gets its own 5 attempts).
     if (next === 'in_transit' && r.service === 'parcel' && r.pickup_code) {
       if (((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures ?? 0) >= 5) fail(409, 'proof_locked');
-      if (latinDigits(String(body.code ?? '').trim()) !== r.pickup_code) {
+      if (!proofMatches(latinDigits(String(body.code ?? '').trim()), r.pickup_code)) {
         (await run(`INSERT INTO proof_attempts (order_id, failures) VALUES (?, 1) ON CONFLICT(order_id) DO UPDATE SET failures = proof_attempts.failures + 1`, r.id));
         (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'PROOF_FAILED', ?)`, user.id, r.id, now));
         if ((await one('SELECT failures FROM proof_attempts WHERE order_id = ?', r.id))?.failures === 5) await queuePush((await adminIds()), 'attention', r.id, `/order/${r.id}`);
@@ -4921,10 +5183,14 @@ route('POST', '/api/admin/orders/:id/resolve', async ({ user, params, body, req 
   const from = confirmsReturn || takeover ? 'returning' : action === 'reattempt' || action === 'return' ? 'on_hold' : null;
   const to = confirmsReturn ? 'returned' : action === 'reattempt' ? 'in_transit' : 'returning';
   if (reason.length < 5 || !from) fail(400, 'invalid_input');
-  if (confirmsReturn || takeover) needStaff(await staffActor(persistence, user), fail, 'support');
+  const duties = confirmsReturn || takeover ? ['support'] : ['support', 'dispatcher'];
+  needStaff(await staffActor(persistence, user), fail, ...duties);
   const id = Number(params[0]);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    const staff = await staffActor(persistence, user, true);
+    needAdmin(staff, fail);
+    needStaff(staff, fail, ...duties);
     const order = (await one(`SELECT id, customer_id, driver_id, status, service, exception_reason, price, assignment_epoch, assigned_at, cash_payer, collected_cents FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     const startsSupportReturn = takeover && order.status !== from && await canStartSupportReturn(order);
     if (order.status !== from && !startsSupportReturn) fail(409, 'cannot_resolve');
@@ -5076,6 +5342,7 @@ registerActiveGpsRoutes(route, async ({ user, body, req }) => {
   return { sessionId, generation: generation + (existing?.id === sessionId ? 0 : 1), seq: Number(current!.seq), assignments: authority.assignments };
 });
 
+const judgeLocation = createLocationJudge();
 route('POST', '/api/location', async ({ user, body, req }) => {
   needActive(user);
   need(user, 'driver');
@@ -5124,27 +5391,16 @@ route('POST', '/api/location', async ({ user, body, req }) => {
   // accept, and the marker upsert itself cannot move backward. Older fixes are dropped.
   // Still 2xx: a background task stops on 409, and newer fixes keep coming.
   if (age > 60_000 || fixAt < Number(since) - 15_000) return { ok: true, accepted: false };
-  // A jump no vehicle can make (over 70 m/s, ~250 km/h, beyond both fixes' error) is a GPS outlier (urban multipath,
-  // a network fix): keep the last good one. A more precise fix always wins.
-  // Two yardsticks: the last *plausible* fix (good_*), which the reference follows, and the last displayed fix, which
-  // catches the next real fix after a wild one won on accuracy (that froze the marker kilometres away for minutes).
+  // Impossible jumps and forged places keep the last good fix (location-judge.ts). Two yardsticks: the last *plausible* fix
+  // (good_*), which the reference follows, and the last displayed fix, which catches the next real fix after a bypass.
   const last = (await one('SELECT lat, lng, updated_at, accuracy, good_lat, good_lng, good_at, good_acc FROM driver_locations WHERE driver_id = ?', user.id));
-  const plausible = (ref: { lat: number; lng: number; at: number; accuracy: number | null } | null) => {
-    if (!ref || fixAt <= ref.at) return false;
-    const metres = crowKm({ latitude: ref.lat, longitude: ref.lng }, { latitude: lat, longitude: lng }) * 1000
-      - (accuracy ?? 50) - (ref.accuracy ?? 50);
-    return metres / Math.max(1, (fixAt - ref.at) / 1000) <= 70;
-  };
-  const reference = last ? (last.good_at != null
-    ? { lat: last.good_lat, lng: last.good_lng, at: last.good_at, accuracy: last.good_acc }
-    : { lat: last.lat, lng: last.lng, at: last.updated_at, accuracy: last.accuracy }) : null;
   const displayed = last ? { lat: last.lat, lng: last.lng, at: last.updated_at, accuracy: last.accuracy } : null;
-  const outcome = !last ? 'ok'
-    : plausible(reference) ? 'ok' // plausible: the reference moves on
-    : plausible(displayed) ? 'bypass' // next to the fix on screen: real movement, not a new outlier
-    : (accuracy ?? 50) < (reference?.accuracy ?? 50) ? 'bypass' // a more precise fix always wins
-    : 'reject';
-  if (outcome === 'reject') return { ok: true, accepted: false };
+  const good = last && last.good_at != null ? { lat: last.good_lat, lng: last.good_lng, at: last.good_at, accuracy: last.good_acc } : displayed;
+  const { outcome, reason } = await judgeLocation(user.id, { lat, lng, at: fixAt, accuracy }, displayed && good && { good, displayed }, async () =>
+    (await all(`SELECT pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, user.id))
+      .map(o => ({ from: o.pickup_lat != null ? { latitude: o.pickup_lat, longitude: o.pickup_lng } : city(o.pickup_city),
+        to: o.dropoff_lat != null ? { latitude: o.dropoff_lat, longitude: o.dropoff_lng } : city(o.dropoff_city) })));
+  if (outcome === 'reject') return { ok: true, accepted: false, ...(reason && { reason }) };
   // Only a plausible fix becomes the reference; a wild one may be shown, but it never becomes the yardstick.
   // The accuracy is stored as its effective value (an unreported accuracy is 50 m), so the reference never keeps a
   // stale accuracy from an earlier fix.
@@ -5192,7 +5448,7 @@ route('POST', '/api/location', async ({ user, body, req }) => {
 // request waits here and returns as soon as the driver's next fix is stored, so the marker moves within network
 // latency of the upload instead of up to a poll interval later. Held under the clients' 20 s request timeout.
 // ponytail: in-process waiters, one API process; several instances need shared pub/sub (e.g. Redis) here.
-const LIVE_HOLD = 12_000, LIVE_WATCHERS = 20, LIVE_TOTAL = 200; // per order, and in total: a link must not pin sockets
+const LIVE_HOLD = 12_000, LIVE_WATCHERS = 20, LIVE_TOTAL = 1_000; // per order, and in total (half of maxConnections): a link must not pin sockets
 type LiveWaiter = { wake: () => void; stateAware: boolean };
 const fixWaiters = new Map<number, Set<LiveWaiter>>(); // keyed by order id: a reassignment wakes the same watchers
 let liveTotal = 0;
@@ -5203,7 +5459,7 @@ function wakeOrderLive(orderId: number, wakeAll = false) {
   persistence.defer(() => { fixWaiters.get(orderId)?.forEach(waiter => { if (wakeAll || waiter.stateAware) waiter.wake(); }); });
 }
 type LiveRead = { orderId: number; driverId: number | null; driverKey: string | null; assignmentEpoch?: number; fix: { updatedAt: number } | null;
-  stateTag?: string; holdOpen?: boolean };
+  stateTag?: string; installedStateTag?: string; holdOpen?: boolean };
 async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, req: IncomingMessage, authenticated = false) {
   const since = Number(query.get('since')) || 0;
   const want = query.get('driver'); // the driver the client already shows: a fix from another car is never returned
@@ -5211,10 +5467,14 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   const wantState = query.get('state');
   const changed = (snapshot: LiveRead) => (want != null && want !== snapshot.driverKey)
     || (assignment != null && assignment !== String(snapshot.assignmentEpoch));
-  const stateChanged = (snapshot: LiveRead) => snapshot.stateTag != null && wantState !== snapshot.stateTag;
+  // Apps from before stateV=2 build the tag without its ride part. Comparing them with it would answer every read at once.
+  const tagOf = (snapshot: LiveRead) => query.get('stateV') === '2' ? snapshot.stateTag : snapshot.installedStateTag ?? snapshot.stateTag;
+  const stateChanged = (snapshot: LiveRead) => tagOf(snapshot) != null && wantState !== tagOf(snapshot);
+  const ended = (snapshot: LiveRead) => authenticated && query.get('privacy') === '1' && snapshot.holdOpen === false
+    ? { matchEnded: true } : {};
   const now = (await read());
   if (changed(now)) return { driverLocation: null, driverKey: now.driverKey, driverChanged: true,
-    ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
+    ...ended(now), ...(wantState != null && stateChanged(now) ? { orderChanged: true } : {}) };
   if (wantState == null) {
     // Keep the pre-state parameter contract byte-for-byte stable for installed clients.
     if (!now.driverId || !now.driverKey) return { driverLocation: null, driverKey: null };
@@ -5226,7 +5486,7 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
     if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true };
     return { driverLocation: after.fix, driverKey: after.driverKey };
   }
-  if (stateChanged(now)) return { driverLocation: now.fix, driverKey: now.driverKey, orderChanged: true };
+  if (stateChanged(now)) return { driverLocation: now.fix, driverKey: now.driverKey, orderChanged: true, ...ended(now) };
   // No live source (no driver, or a finished trip): answer at once instead of holding a socket for nothing.
   if (!now.holdOpen && (!now.driverId || !now.driverKey)) return { driverLocation: null, driverKey: null };
   if (!now.holdOpen) return { driverLocation: now.fix, driverKey: now.driverKey };
@@ -5236,8 +5496,8 @@ async function liveFix(read: () => Promise<LiveRead>, query: URLSearchParams, re
   await holdLive(now, req, true);
   const after = (await read());
   if (changed(after)) return { driverLocation: null, driverKey: after.driverKey, driverChanged: true,
-    ...(stateChanged(after) ? { orderChanged: true } : {}) };
-  if (stateChanged(after)) return { driverLocation: after.fix, driverKey: after.driverKey, orderChanged: true };
+    ...ended(after), ...(stateChanged(after) ? { orderChanged: true } : {}) };
+  if (stateChanged(after)) return { driverLocation: after.fix, driverKey: after.driverKey, orderChanged: true, ...ended(after) };
   return { driverLocation: after.fix, driverKey: after.driverKey };
 }
 
@@ -5268,9 +5528,10 @@ let routingHealth: { healthy: boolean | null; checkedAt: number | null; reason: 
   { healthy: null, checkedAt: null, reason: 'not_checked' };
 const routingTimeout = Math.min(10_000, Math.max(1000, Number(process.env.OSRM_TIMEOUT_MS) || 3000));
 registerRoutingStatusRoutes(route, () => ({ provider: 'osrm', configured: !!osrmUrl, ...routingHealth,
-  reason: osrmUrl ? routingHealth.reason : 'not_configured', timeoutMs: routingTimeout }), user => need(user, 'admin'));
+  reason: osrmUrl ? routingHealth.reason : 'not_configured', timeoutMs: routingTimeout, counters: { ...routingCounters } }), user => need(user, 'admin'));
 type NavStep = { type: string; modifier?: string; name?: string; exit?: number; latitude: number; longitude: number };
-type RoadRoute = { km: number; minutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
+type RoadRoute = { km: number; minutes: number; rawMinutes: number; seconds: number; line: [number, number][]; avoids: string[]; through: string[]; closed: Point[]; provider: 'osrm'; calculatedAt: number; steps: NavStep[] };
+export const routingCounters = { routeRequests: 0, osrmOk: 0, osrmErrors: 0, outsideGraph: 0, noRoute: 0, fallbacks: 0, cacheHits: 0, detourAttempts: 0, detourSucceeded: 0 };
 type OsrmRoute = { distance: number; duration: number; line: [number, number][]; steps: NavStep[] };
 const roadCache = new Map<string, { promise: Promise<RoadRoute>; points: number; calculatedAt?: number }>(); // least recently used evicted
 const ROUTE_VALIDITY_MS = 30_000;
@@ -5295,11 +5556,14 @@ const DETOUR_CONCURRENCY = 8;
 let activeDetours = 0;
 const detourQueue: (() => void)[] = [];
 async function detourRoute(points: Point[], extra: string, signal: AbortSignal) {
+  routingCounters.detourAttempts++;
   if (activeDetours < DETOUR_CONCURRENCY) activeDetours++;
   else await new Promise<void>(resolve => detourQueue.push(resolve));
   try {
     if (signal.aborted) return undefined;
-    return (await osrmRoutes(points, extra, signal))[0];
+    const route = (await osrmRoutes(points, extra, signal))[0];
+    if (route) routingCounters.detourSucceeded++;
+    return route;
   } catch {
     // osrmRoutes records upstream failures. Other vias can still give a clear route.
     return undefined;
@@ -5319,6 +5583,7 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
     if (!res.ok) fail(503, 'route_unavailable');
     const j: any = await res.json();
     if (j?.code === 'NoRoute') {
+      routingCounters.noRoute++;
       routingHealth = { healthy: true, checkedAt: Date.now(), reason: null };
       return [];
     }
@@ -5336,6 +5601,7 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
     // pass 3). OSRM always returns waypoints for /route; an answer without them is judged by the checks above alone.
     const snapped = Array.isArray(j.waypoints) ? [...(extra.includes('bearings=') ? [] : [j.waypoints[0]]), j.waypoints.at(-1)] : [];
     if (snapped.some((w: any) => typeof w?.distance === 'number' && w.distance > OUTSIDE_GRAPH_METRES)) throw new OutsideGraph();
+    routingCounters.osrmOk++;
     return j.routes
       .map((r: any) => ({ distance: r.distance, duration: r.duration, line: r.geometry.coordinates.map(([x, y]: number[]) => [Math.round(x * 1e5) / 1e5, Math.round(y * 1e5) / 1e5]),
         // Turn-by-turn for the driver's banner; only /api/route?steps=1 sends them.
@@ -5347,7 +5613,8 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
             ...(step.maneuver.modifier && { modifier: String(step.maneuver.modifier) }), ...(step.name && { name: String(step.name).slice(0, 80) }), ...(Number.isInteger(step.maneuver.exit) && { exit: step.maneuver.exit }) }] : [];
         }) }));
   } catch (error) {
-    if (error instanceof OutsideGraph) fail(503, 'route_unavailable');
+    if (error instanceof OutsideGraph) { routingCounters.outsideGraph++; fail(503, 'route_unavailable'); }
+    routingCounters.osrmErrors++;
     routingHealth = { healthy: false, checkedAt: Date.now(), reason: 'route_unavailable' };
     throw error;
   }
@@ -5358,11 +5625,20 @@ async function osrmRoutes(points: Point[], extra = '', signal = AbortSignal.time
 // A known driver heading is a bearing hint so the route starts the way the car moves. Full geometry: simplified lines
 // cut corners through buildings at street zoom.
 // The closed checkpoints a route must go around; one request reads the road state once and passes it on.
-const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'closed' && r.point) as { id: number; name: string; point: Point }[];
-const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.point) as { id: number; name: string; point: Point }[];
+const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'closed' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
+const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
 type CheckpointState = { closed: ReturnType<typeof closedCheckpoints>; slow: ReturnType<typeof slowCheckpoints> };
 const checkpointsFor = (state: RoadRow[]): CheckpointState => ({ closed: closedCheckpoints(state), slow: slowCheckpoints(state) });
+async function readRoadsSnapshot(): Promise<RoadRow[]> {
+  return persistence.backend === 'postgres' && persistence.inTransaction
+    ? persistence.savepoint(() => roads())
+    : roads();
+}
+async function readCheckpointsForRouting(): Promise<CheckpointState> {
+  return checkpointsFor(await readRoadsSnapshot());
+}
 async function roadRoute(a: Point, b: Point, heading: number | null = null, checkpoints?: CheckpointState): Promise<RoadRoute> {
+  routingCounters.routeRequests++;
   if (!osrmUrl) fail(503, 'route_unavailable');
   // ~10 m rounding: nearby fixes share one request and one cached answer.
   const round = (p: Point) => ({ latitude: Math.round(p.latitude * 1e4) / 1e4, longitude: Math.round(p.longitude * 1e4) / 1e4 });
@@ -5377,7 +5653,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
   if (found?.calculatedAt !== undefined && Date.now() >= found.calculatedAt + ROUTE_VALIDITY_MS) {
     roadCachePoints -= found.points; roadCache.delete(key); found = undefined;
   }
-  if (found) { roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
+  if (found) { if (found.calculatedAt !== undefined) routingCounters.cacheHits++; roadCache.delete(key); roadCache.set(key, found); } // recently used stays: the trip line outlives driver churn
   else {
     if (pendingRoutes >= ROAD_PENDING_LIMIT) fail(503, 'route_unavailable');
     trimRoadCache(1);
@@ -5391,7 +5667,9 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
       // slightly longer clear route the better ETA, not only the cheaper fare.
       const delay = (r: OsrmRoute) => checkpointDelaySeconds(slowCrossed(r).length);
       const fastest = routes[0], blocked = crossed(fastest);
-      let chosen = bestRoute(routes, delay) ?? fastest;
+      // Never trade a slow checkpoint on an open route for a faster alternative that crosses a closed one.
+      const openRoutes = routes.filter(r => !crossed(r).length);
+      let chosen = bestRoute(openRoutes.length ? openRoutes : routes, delay) ?? fastest;
       if (blocked.length) {
         const usable = (r: OsrmRoute) => !crossed(r).length && !backtracks(r.line); // no out-and-back to a dead-end via point
         let options = routes.filter(usable);
@@ -5410,7 +5688,7 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
         chosen = bestRoute(options, delay) ?? fastest;
       }
       const through = crossed(chosen), slowOn = slowCrossed(chosen);
-      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, minutes: expectedMinutes(chosen.duration, slowOn.length), seconds: Math.round(expectedSeconds(chosen.duration, slowOn.length)), line: chosen.line, steps: chosen.steps,
+      return { calculatedAt: Date.now(), km: Math.round(chosen.distance / 100) / 10, rawMinutes: Math.max(1, Math.round(chosen.duration / 60)), minutes: expectedMinutes(chosen.duration, slowOn.length), seconds: Math.round(expectedSeconds(chosen.duration, slowOn.length)), line: chosen.line, steps: chosen.steps,
         avoids: blocked.filter(c => !through.includes(c)).map(c => c.name), through: through.map(c => c.name), provider: 'osrm' as const,
         closed: [...new Set([...blocked, ...through])].map(c => c.point) }; // drawn as no-entry markers
     })().catch(error => {
@@ -5436,10 +5714,19 @@ route('GET', '/api/route', async ({ user, query }) => {
   await readRateLimit(identityKey('route', user.id), 120, 10 * 60_000);
   const heading = query.get('heading') == null ? null : Number(query.get('heading'));
   if (heading != null && !(heading >= 0 && heading < 360)) fail(400, 'invalid_heading');
-  const { calculatedAt, steps, seconds: _seconds, ...line } = await roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
+  const find = () => roadRoute(queryPoint(query.get('from')), queryPoint(query.get('to')), heading);
+  // One clock reading decides whether the route is still valid and dates its ETA.
+  const clock = (route: RoadRoute) => Math.max(Date.now(), route.calculatedAt);
+  let found = await find(), now = clock(found);
+  // It can expire between the cache check and this answer, so route again once. Apps read minutes without an ETA as
+  // current: never send them.
+  if (now >= found.calculatedAt + ROUTE_VALIDITY_MS) { found = await find(); now = clock(found); }
+  const { calculatedAt, steps, seconds: _seconds, rawMinutes: _rawMinutes, ...line } = found;
   const lang = query.get('lang') === 'en' ? 'en' : 'ar';
   const result = query.get('steps') === '1' ? { ...line, steps: steps.map(step => step.name ? { ...step, name: streetName(step.name, lang) } : step) } : line;
-  return query.get('journeyProtocol') === '1' ? { ...result, eta: etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS) } : result;
+  if (query.get('journeyProtocol') !== '1') return result;
+  const eta = etaProjection(result.minutes * 60, calculatedAt, calculatedAt + ROUTE_VALIDITY_MS, now);
+  return { ...result, eta: eta ?? fail(503, 'route_unavailable') };
 });
 
 // Map search (real OpenStreetMap places, server/domain/place-search.ts) and national postcode proxy (server/domain/postcode.ts).
@@ -5448,12 +5735,20 @@ const aerialTiles = createAerialTileHandler({
   baseUrl: process.env.AERIAL_URL || undefined,
   limitIp: req => readRateLimit(identityKey('map-aerial', clientAddress(req)), 600, 10 * 60_000),
 });
-registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
+registerPlaceSearchRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-search', id),
+  withdrawals: () => activePlaceWithdrawals({ all }) }, process.env.GEOCODER_URL || undefined, postcodeService.smartAutocomplete);
 registerPostcodeRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('postcode', id) }, postcodeService);
 registerNearbyRoutes(route, { fail, need, needActive, limit: readRateLimit, limitKey: id => identityKey('nearby', id), enabledServices: () => enabledServices, servesFor,
-  available: async (driverId, service, vehicle) => {
-    const driver = await one('SELECT role, status FROM users WHERE id = ?', driverId);
-    if (!driver || driver.role !== 'driver' || driver.status !== 'active' || (accountModes && !await captainOnline(persistence, driverId))) return false;
+  available: async (driverId, service, vehicle, viewerId) => {
+    const shopReady = await shopTables(persistence);
+    const driver = await one(`SELECT u.vehicle, u.approved_at, ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
+      (SELECT value FROM settings WHERE key = 'driverCashCap') AS driver_cash_cap
+      FROM users u WHERE u.id = ? AND u.role = 'driver' AND u.status = 'active'
+      ${await pairOpenSql(persistence, 'u.id', String(Number(viewerId)))}`, driverId);
+    if (!driver || driver.vehicle !== vehicle || (production && selfService && !accountModes && !driver.approved_at)
+      || (accountModes && !await captainOnline(persistence, driverId)) || await eligibility.documentExpired(driverId)) return false;
+    const cap = Number(driver.driver_cash_cap ?? (enabledServices.includes('shop') ? 1000 : defaultSettings.driverCashCap));
+    if (cashExposureFrom(driver) >= Math.round(cap * 100)) return false;
     // A car shows while it could take one more rider (idle, or a shared run with a seat free) or one more parcel.
     return canTake(await activeLoad(driverId), service, service === 'ride' ? { shared: true, option: '1' } : undefined, vehicle);
   } });
@@ -5461,9 +5756,9 @@ registerPlaceIndexRoutes(route, { fail, limit: readRateLimit, limitKey: id => id
   withdrawals: () => activePlaceWithdrawals({ all }) });
 registerPlaceLinkRoutes(route, { fail, limit: readRateLimit, limitKey: id => identityKey('place-link', id) });
 registerPlaceContributionRoutes(route, { all, one, run, fail, need, limit, limitKey: id => identityKey('place-contribution', id),
+  needReviewer: async (user, lock) => needStaff(await staffActor(persistence, user, lock), fail, 'support'),
   contactAllowed: async id => { const row = await one('SELECT * FROM users WHERE id = ?', id); return !!row && Boolean(await contactAllowed(row)); },
-  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work(),
-  defer: effect => persistence.defer(effect) });
+  transaction: work => persistence.backend === 'sqlite' && !persistence.inTransaction ? persistence.sqliteModeWrite(work) : work() });
 registerPlaceWithdrawalRoutes(route, { all, one, run, fail, need,
   transaction: work => persistence.backend === 'postgres'
     ? persistence.atomic({ purpose: 'place_withdrawal' }, work)
@@ -5517,10 +5812,10 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => 
 route('GET', '/api/driver/earnings', async ({ user }) => {
   need(user, 'driver');
   const since = async (from: number) => {
-    // A returned order collected no fare (DRV-17); a shop return's failed-trip pay comes from the shop ledger.
-    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
+    // A returned order collected no fare (DRV-17), and an unpaid one only Wind's promo; a shop return's failed-trip pay comes from the shop ledger.
+    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 WHEN ${unpaidFareSql('orders')} THEN COALESCE(discount, 0) ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
       FROM orders WHERE driver_id = ? AND status IN (${finishedSql}) AND completed_at >= ?`, user.id, from))!;
-    const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE book = 'captain' AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
+    const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE ${captainTripPaySql} AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
     const gross = Math.round((Number(r.gross) + trip) * 100) / 100;
     const tripPayCents = await captainPayAvailable() ? Number((await one(`SELECT -COALESCE(SUM(amount_cents), 0) n FROM cash_entries WHERE driver_id = ?
       AND source IN ('trip_pay', 'pickup_pay') AND created_at >= ?`, user.id, from))!.n) : 0;
@@ -5538,9 +5833,9 @@ const cashSum = (filter: string) => `COALESCE((SELECT SUM(amount_cents) FROM cas
 const cashMinor = (column: 'commission' | 'discount') => persistence.backend === 'postgres' ? `${column}_minor` : `CAST(ROUND(${column} * 100) AS INTEGER)`;
 // The four inputs of cashOwed, as columns of one row per driver `u`.
 // All shop cash collected at completed shop doors above the delivery fee: goods, the service fee and any over-collection (DLV-15),
-// less captain pay from the shop ledger (DRV-17).
+// less trip pay and goods cash already refunded by the captain (DRV-17, DLV-22).
 const shopDue = (shop: boolean) => shop ? `COALESCE((SELECT SUM(CASE WHEN COALESCE(o.collected_cents, 0) - s.delivery_fee_agorot <= 0 THEN 0 ELSE COALESCE(o.collected_cents, 0) - s.delivery_fee_agorot END)
-    FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE o.driver_id = u.id AND o.status = 'completed'), 0) - COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE l.book = 'captain' AND l.driver_id = u.id), 0)` : '0';
+    FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE o.driver_id = u.id AND o.status = 'completed'), 0) - COALESCE((SELECT SUM(l.amount_agorot) FROM shop_ledger l WHERE ${captainBookSql} AND l.driver_id = u.id), 0)` : '0';
 // DRV-17 (19 Nov): a return collects no fare, so it owes no commission and earns no promo relief. A return this release closed carries
 // commission 0 and the RETURN_NO_FARE marker; any other return keeps what it was booked with.
 const owedColumns = (shop: boolean) => `${shopDue(shop)} shop_due, COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${finishedSql})), 0) commission,
@@ -5568,18 +5863,57 @@ const inHandCashColumns = (shopReady: boolean) =>
   `COALESCE((SELECT SUM(${cashMinor('commission')}) FROM orders WHERE driver_id = u.id AND status IN (${activeSql})), 0) active,
     ${shopReady ? `COALESCE((SELECT SUM(s.goods_cap_agorot + s.service_fee_agorot) FROM shop_orders s JOIN orders o ON o.id = s.order_id
       WHERE o.driver_id = u.id AND o.status IN (${activeSql})), 0)` : '0'} shop_hold`;
+const cashExposureFrom = (row: Row) => sumMinor(cashOwed(row.commission, row.discounts, row.adjustments, row.remitted), Number(row.shop_due), Number(row.active), Number(row.shop_hold));
 async function cashExposureCents(driverId: number) {
   // One statement, so PostgreSQL reads owed and in-hand from one snapshot: a job finishing between two reads cannot vanish from both.
   const shopReady = await shopTables(persistence);
   const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
-  return r ? sumMinor(cashOwed(r.commission, r.discounts, r.adjustments, r.remitted), Number(r.shop_due), Number(r.active), Number(r.shop_hold)) : 0;
+  return r ? cashExposureFrom(r) : 0;
 }
-const driverRate = async (driverId: number) => (await activePlan(driverId, 'driver')) === 'pro' ? (await settings()).proCommission : (await settings()).commission;
+/** One read per driver batch: the same settled/active columns used by the accept guard, plus per-service ratings and plan. */
+async function offerCashData(ids: number[], orderIds: number[], shopReady: boolean, rateAt: number) {
+  const includeHolds = shopReady && orderIds.length > 0;
+  const rows = await all(`WITH chosen AS (SELECT id FROM users WHERE id IN (${placeholders(ids)}))
+    SELECT u.id driver_id, NULL AS service, CAST(NULL AS BIGINT) AS order_id, NULL AS rating, NULL AS price_rating, NULL AS trips,
+      ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
+      EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.ends_at > ? AND s.plan = 'pro' ${accountModes ? '' : "AND u.role = 'driver'"}) AS pro,
+      0 AS next_hold FROM users u JOIN chosen c ON c.id = u.id
+    UNION ALL SELECT driver_id, service, CAST(NULL AS BIGINT), AVG(rating), AVG(price_rating),
+      COUNT(*) FILTER (WHERE status IN (${finishedSql})),
+      NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+      FROM orders WHERE driver_id IN (SELECT id FROM chosen) GROUP BY driver_id, service
+    ${includeHolds ? `UNION ALL SELECT NULL, NULL, order_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, goods_cap_agorot + service_fee_agorot
+      FROM shop_orders WHERE order_id IN (${placeholders(orderIds)})` : ''}`, ...ids, rateAt, ...(includeHolds ? orderIds : []));
+  const drivers = new Map<number, { statsByService: Map<string, DriverStats>; exposure: number; pro: boolean }>(), holds = new Map<number, number>();
+  const statsByDriver = new Map<number, Map<string, DriverStats>>();
+  for (const row of rows) {
+    if (row.order_id != null) holds.set(Number(row.order_id), Number(row.next_hold));
+    else if (row.service != null) {
+      const id = Number(row.driver_id);
+      const map = statsByDriver.get(id) ?? new Map<string, DriverStats>();
+      map.set(String(row.service), toDriverStats(row));
+      statsByDriver.set(id, map);
+    } else {
+      const id = Number(row.driver_id);
+      const map = statsByDriver.get(id) ?? new Map<string, DriverStats>();
+      statsByDriver.set(id, map);
+      drivers.set(id, { exposure: cashExposureFrom(row), pro: Boolean(row.pro), statsByService: map });
+    }
+  }
+  return { drivers, holds };
+}
+const driverCashCapExceeded = (cap: number, exposure: number, price: number, rate: number, hold: number) =>
+  exposure + Math.round(commissionOn(price, rate) * 100) + hold > Math.round(cap * 100);
+export let cashCapRefusalsSession = 0;
+const driverRate = async (driverId: number, service: string) =>
+  planCoversService('pro', service as Service) && (await activePlan(driverId, 'driver')) === 'pro'
+    ? (await settings()).proCommission
+    : (await settings()).commission;
 /** Refuses work that would take a driver past settings.driverCashCap; `code` is what the caller is told. */
-async function guardCashCap(driverId: number, price: number, rate: number, code = 'cash_cap_exceeded', orderId?: number) {
-  const cap = Math.round((await settings()).driverCashCap * 100);
+async function guardCashCap(driverId: number, price: number, rate: number, code = 'cash_cap_exceeded', orderId?: number, countRefusal = true) {
+  const cap = (await settings()).driverCashCap;
   const hold = orderId === undefined ? 0 : await shop.holdCents(orderId); // a shop job adds its door cash (CON-05)
-  if ((await cashExposureCents(driverId)) + Math.round(commissionOn(price, rate) * 100) + hold > cap) fail(409, code);
+  if (driverCashCapExceeded(cap, await cashExposureCents(driverId), price, rate, hold)) { if (countRefusal) cashCapRefusalsSession++; fail(409, code); }
 }
 function currentPickupReview(order: Row, review: Row) {
   return order.driver_id != null && review.driverId === order.driver_id && review.assignmentEpoch === order.assignment_epoch;
@@ -5639,36 +5973,59 @@ const cashEntry = (r: Row) => ({ id: r.id, kind: r.kind, amountCents: r.amount_c
   reference: r.source === 'payout' ? `P-${String(r.id).padStart(6, '0')}` : r.kind === 'remittance' ? `R-${String(r.id).padStart(6, '0')}` : null, createdAt: r.created_at, decidedAt: r.decided_at ?? null });
 // T25: administrator resolution of pending cash handovers (additive module owns its route declarations).
 async function lockCashDriver(driverId: number) {
-  if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', driverId);
+  if (persistence.backend === 'postgres') await one("SELECT id FROM users WHERE id = ? AND role = 'driver' FOR UPDATE", driverId);
 }
 async function settleableDriver(driverId: number) {
   return !!(await one(`SELECT id FROM users WHERE id = ? AND role = 'driver' AND phone NOT LIKE 'deleted-%'
     ${persistence.backend === 'postgres' ? 'FOR UPDATE' : ''}`, driverId));
 }
-const needCashFinance = async (user: User) => needStaff(await staffActor(persistence, user), fail, 'finance');
-const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : emailTransaction(work);
-registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, settle: cashSettlement });
+/** `lock` holds the cashier's authority to the end of the money transaction; the reads outside one leave it off. */
+const needCashFinance = async (user: User, lock = false) => needStaff(await staffActor(persistence, user, lock), fail, 'finance');
+const cashSettlement = <T,>(work: () => Promise<T>) => persistence.inTransaction ? persistence.savepoint(work) : writeTransaction(work);
+registerCashOpsRoutes(route, { one, all, run, fail, need, text, cashEntry, queuePush, postCashJournal, lockCashDriver, needCashFinance, uuid, settle: cashSettlement,
+  balance: async id => (await cashBalances('u.id = ?', id))[0] ?? fail(404, 'not_found') });
 registerCashReceiptRoutes(route, { need, fail, uuid, one, cashEntry });
 // The rails a customer is offered are exactly the rails POST /api/orders accepts (orderPaymentRail).
 registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, digitalProviderActive: paymentsConfig().testFake, enabledServices });
 registerWalletRoutes(route, { need, needActive, limit: readRateLimit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
-registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
+// Only staff who can open the inbox/incidents hear about a new conversation or safety escalation.
+const supportStaffIds = async () => (await Promise.all((await all("SELECT id, role, status FROM users WHERE role = 'admin' AND status = 'active'"))
+  .map(async a => ({ id: a.id as number, ok: await supportScoped(a as never) })))).filter(a => a.ok).map(a => a.id);
+const supportTx = <T>(work: () => Promise<T>) => persistence.scope(async () => {
+  if (persistence.backend === 'sqlite' && persistence.inTransaction) return work();
+  await persistence.exec(persistence.backend === 'postgres' ? 'BEGIN' : 'BEGIN IMMEDIATE');
+  try { const value = await work(); await persistence.exec('COMMIT'); return value; }
+  catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
+});
+const needSupportActor = async (user: User, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); };
+const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
   limitKey: id => identityKey('support', id), queuePush,
+  pairBlocked: (orderId, driverId) => orderPairBlocked(persistence, orderId, driverId),
   holdPerson: async id => !!(await one(`SELECT id FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'${persistence.backend === 'postgres' ? ' FOR KEY SHARE' : ''}`, id)),
-  // Only staff who can open the inbox hear about a new conversation (finance or dispatch admins would get a 403).
-  staffIds: async () => (await Promise.all((await all("SELECT id, role, status FROM users WHERE role = 'admin' AND status = 'active'"))
-    .map(async a => ({ id: a.id as number, ok: await supportScoped(a as never) })))).filter(a => a.ok).map(a => a.id),
-  // PostgreSQL requests already run in the envelope transaction, where BEGIN opens a savepoint: a unique violation then rolls
-  // back only this unit and the replay that follows still works (no 'current transaction is aborted').
-  tx: work => persistence.scope(async () => {
-    if (persistence.backend === 'sqlite' && persistence.inTransaction) return work();
-    await persistence.exec(persistence.backend === 'postgres' ? 'BEGIN' : 'BEGIN IMMEDIATE');
-    try { const value = await work(); await persistence.exec('COMMIT'); return value; }
-    catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
-  }),
-  needSupport: async user => { need(user, 'admin'); needStaff(await staffActor(persistence, user), fail, 'support'); } });
+  staffIds: supportStaffIds,
+  tx: supportTx,
+  needSupport: needSupportActor });
+registerSafetyRoutes(route, {
+  db: persistence, one, all, run, fail, text, needSupport: needSupportActor,
+  adminIds, staffIds: supportStaffIds,
+  alertUserId: async () => (await alertTarget(persistence)).id,
+  limitReminder: async () => { try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); return true; } catch { return false; } },
+  invalidateProof: invalidateSafetyProof,
+  queuePush: (ids, kind, order, path) => queuePush(ids, kind, order, path),
+  wakeOrderLive,
+  tx: supportTx,
+});
+/** Messages waiting for an answer ring again by day (the first one rang when it arrived). */
+export const remindSupport = async (now = Date.now()) => {
+  if (isNight(now)) return false;
+  const sent = await persistence.atomic({ purpose: 'support_reminder' }, () => supportInbox.remindWaiting(now));
+  if (sent) await flushPush();
+  return sent;
+};
+registerCaptainReviewRoutes(route, { db: persistence, fail, text, tx: writeTransaction, writeToPerson: supportInbox.writeToPerson,
+  needReviewer: async (user, lock = false) => { need(user as User, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'driver_reviewer'); } });
 // WP-02: admin assign / reassign, through the same guards as the driver accept.
 registerAdminAssignRoutes(route, { one, all, run, db: persistence, fail, need, text, enabledServices, servesFor, canTake, activeLoad, driverRate, commissionOn, guardCashCap,
   safetyFree, hasOpenOffer: hasOpenDispatch, guardRideAssignment, ensureAssignment: (o, d, s) => rideLifecycle.ensureAssignment(o, d, s), assignedFrom: recordAssignedFrom, getOrder, queuePush,
@@ -5754,6 +6111,7 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
   if (kind === 'adjustment' && note.length < 5) fail(400, 'invalid_input');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    await needCashFinance(user, true);
     await lockCashDriver(Number(body.driverId));
     // The same request may have committed while this one waited for the lock: replay it here too, never a second entry.
     const raced = requestId && (await one('SELECT * FROM cash_entries WHERE request_id = ?', requestId));
@@ -5806,25 +6164,80 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
 route('POST', '/api/admin/cash/remittance', async ({ user, body, req }) => (await recordCash(user, body, 'remittance', req.headers['x-wind-client'])));
 route('POST', '/api/admin/cash/adjustment', async ({ user, body, req }) => (await recordCash(user, body, 'adjustment', req.headers['x-wind-client'])));
 
+// The customer paid after all, or the captain's "did not pay" was wrong: the commission the order was booked with comes back, once.
+// It raises what the captain owes, like a cash adjustment, so finance staff decide and name the reason.
+registerUnpaidFareRoutes(route, async ({ user, params, body }) => {
+  need(user, 'admin');
+  await needCashFinance(user);
+  const reason = text(body.reason, 500);
+  if (reason.length < 5) fail(400, 'invalid_input');
+  await cashSettlement(async () => {
+    await needCashFinance(user, true);
+    const o = (await one(`SELECT * FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
+    if (!o.driver_id || !fareUnpaid(o, null)) fail(409, 'order_changed');
+    const unpaid = await unpaidEvent(persistence, o.id) ?? fail(409, 'order_changed');
+    await lockCashDriver(Number(o.driver_id));
+    if (!(await settleableDriver(Number(o.driver_id)))) fail(404, 'not_found'); // a closed captain account keeps no balance to charge
+    const { commissionCents } = auditDetail(unpaid);
+    if (!Number.isSafeInteger(commissionCents) || commissionCents < 0) fail(409, 'order_changed');
+    await run('UPDATE orders SET commission = ?, updated_at = ? WHERE id = ?', commissionCents / 100, Date.now(), o.id);
+    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_PAID_LATER}', ?, ?)`,
+      user.id, o.id, JSON.stringify({ commissionCents, reason }), Date.now());
+    await postOrderJournals(o.id as number);
+    await queuePush([o.driver_id], 'cash', 0, '/driver/earnings');
+  });
+  return getOrder(Number(params[0]), user);
+});
+
 // Subscriptions: requested in-app, paid in cash, activated after the administrator confirms receipt.
-route('POST', '/api/subscriptions', async ({ user, req }) => {
+route('POST', '/api/subscriptions', async ({ user, body, req }) => {
   need(user, 'customer', 'driver');
+  needActive(user);
   if (!subscriptionsEnabled) fail(409, 'service_unavailable');
-  const plan = planForRole[user.role] ?? fail(403, 'forbidden');
-  if ((await latestSubscription(user.id, user.role))) fail(409, 'already_subscribed');
+  const plan = resolveSubscriptionPlan(user.role, user.accountMode) ?? fail(403, 'forbidden');
+  const parsed = normalizeSubscriptionRequestId(body?.requestId, req.headers['idempotency-key']);
+  if (!parsed.ok) return fail(400, parsed.error);
+  const { requestId } = parsed;
+  const sessionHash = sha(bearer(req)!);
+  const findReplay = async (): Promise<Row | null> => {
+    if (!requestId) return null;
+    const existing = await one('SELECT * FROM subscriptions WHERE user_id = ? AND request_id = ?', user.id, requestId);
+    const action = subscriptionIdempotentAction(existing?.plan as string | null, plan);
+    if (action === 'conflict') fail(409, 'idempotency_conflict');
+    return action === 'replay' ? existing! : null;
+  };
+  const replayResponse = async (row: Row) => ({ ...(await me(user, false, sessionHash)), subscription: toSubscription(row) });
+  const initialReplay = await findReplay();
+  if (initialReplay) return replayResponse(initialReplay);
+  if ((await latestSubscription(user.id, user.role))) {
+    const raced = await findReplay();
+    if (raced) return replayResponse(raced);
+    fail(409, 'already_subscribed');
+  }
   const s = (await settings());
+  let replayedRow: Row | null = null;
   try {
-    await emailTransaction(async () => {
-      (await run("INSERT INTO subscriptions (user_id, plan, status, price, created_at) VALUES (?, ?, 'pending', ?, ?)",
-        user.id, plan, plan === 'plus' ? s.plusPrice : s.proPrice, Date.now()));
+    replayedRow = await writeTransaction(async () => {
+      const first = await findReplay();
+      if (first) return first;
+      if ((await latestSubscription(user.id, user.role))) {
+        const second = await findReplay();
+        if (second) return second;
+        fail(409, 'already_subscribed');
+      }
+      (await run("INSERT INTO subscriptions (user_id, plan, status, price, created_at, request_id) VALUES (?, ?, 'pending', ?, ?, ?)",
+        user.id, plan, plan === 'plus' ? s.plusPrice : s.proPrice, Date.now(), requestId));
       await queuePush((await adminIds()), 'attention', 0, '/admin/subscriptions');
+      return null;
     });
   } catch (error) {
-    // T22: a concurrent double tap committed its pending row first; the unique index turns it into one record.
-    if ((error as { code?: string }).code === '23505') fail(409, 'already_subscribed');
-    throw error;
+    // T22 / CON-07: handle unique-constraint races on both PostgreSQL and SQLite; replay exact row for (user_id, request_id).
+    if (!isUniqueConstraintError(error)) throw error;
+    const winner = await findReplay();
+    if (winner) return replayResponse(winner);
+    fail(409, 'already_subscribed');
   }
-  return me(user, false, sha(bearer(req)!));
+  return replayedRow ? replayResponse(replayedRow) : me(user, false, sessionHash);
 });
 
 // Admin
@@ -5835,8 +6248,10 @@ route('POST', '/api/admin/orders/:id/proof-reset', async ({ user, params, body }
   if (reason.length < 5) fail(400, 'invalid_input');
   const order = (await getOrder(Number(params[0]), user));
   if (!['in_transit', 'returning'].includes(order.status) && !(order.service === 'parcel' && order.status === 'at_pickup')) fail(409, 'cannot_advance');
-  await emailTransaction(async () => {
+  await writeTransaction(async () => {
     needStaff(await staffActor(persistence, user, true), fail, 'support');
+    const resets = Number((await one("SELECT COUNT(*) AS n FROM security_events WHERE order_id = ? AND action IN ('PROOF_RESET', 'PROOF_ATTEMPTS_RESET')", order.id))?.n ?? 0);
+    if (resets >= 2) fail(409, 'proof_reset_limit');
     (await run('DELETE FROM proof_attempts WHERE order_id = ?', order.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'PROOF_RESET', ?, ?)`, user.id, order.id, JSON.stringify({ reason }), Date.now()));
     await queuePush([order.driverId ?? null], 'support', order.id); // the driver can enter the code again
@@ -5854,7 +6269,6 @@ let sqliteOrderStatsCache: {
   arrivals: { onTime: number; total: number };
 } | null = null;
 route('GET', '/api/admin/stats', async ({ user }) => {
-  need(user, 'admin');
   // Calendar days in server local time (set TZ), built with setDate so DST changes don't shift the buckets.
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -5958,8 +6372,11 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
+    shopAttention: enabledServices.includes('shop') && await shopTables(persistence) ? await shop.attentionCount(user) : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
+    openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),
+    alertProblem: (await alertAccountState()).problem, // a safety report that rings no phone is seen only by whoever has the Dashboard open
     // D-7, SHIP-05, NFR-07: what an admin push would have said, kept here because production sends no admin push.
     proofLocked: (await all(`SELECT p.order_id AS id FROM proof_attempts p JOIN orders o ON o.id = p.order_id
       WHERE p.failures >= 5 AND o.status IN (${activeSql}) ORDER BY p.order_id DESC LIMIT 20`)).map(r => Number(r.id)),
@@ -5972,6 +6389,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     // DRV-17: block reviews past their 2 working days; their trip pay stays unposted until a second admin decides.
     ...(await blockReviewsAvailable() ? { blockReviewsOverdue: Number((await one('SELECT COUNT(*) n FROM courier_block_reviews WHERE decided_at IS NULL AND due_at < ?', Date.now()))!.n) } : {}),
     // Undecided pickup-pay reviews whose driver and assignment still match the order (R5-M2).
+    captainsWithoutPapers: (await captainsWithoutPapers()).size,
     papersEndingCount: papersEnding.length,
     papersEnding: papersEnding.slice(0, 20),
     pickupPayReviewsOpen: pickupPayReviews.length,
@@ -5980,24 +6398,44 @@ route('GET', '/api/admin/stats', async ({ user }) => {
   };
 });
 
+/** Working captains the papers rule (WIND_SQLITE_DRIVER_DOCS=required) would stop today, whether or not it is on. */
+async function captainsWithoutPapers() {
+  if (persistence.backend !== 'sqlite') return new Set<number>();
+  const working = await all(`SELECT id FROM users WHERE role = 'driver' AND status = 'active' AND approved_at IS NOT NULL ${accountModes ? "AND captain_state = 'active'" : ''}
+    AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'`);
+  return expiredDriverIds(persistence, working.map(r => Number(r.id)), Date.now(), true);
+}
 route('GET', '/api/admin/users', async ({ user, query }) => {
   need(user, 'admin');
-  const escaped = (query.get('q') ?? '').replace(/[\\%_]/g, '\\$&');
-  const role = query.get('role'), q = `%${escaped}%`;
+  const actor = await staffActor(persistence, user);
+  const queue = query.get('review') === 'captains';
+  if (queue || query.get('papers') === 'missing') needStaff(actor, fail, 'driver_reviewer');
+  else if (query.get('role') === 'driver') needStaff(actor, fail, 'support', 'driver_reviewer');
+  else needStaff(actor, fail, 'support');
+  const reviewer = ['platform_admin', 'driver_reviewer'].includes(staffRoleOf(actor) ?? '');
+  // A number pasted from WhatsApp (+970...) or typed in Arabic digits finds the account stored as 05...
+  const typed = query.get('q') ?? '', escaped = (normalizePhone(typed) ?? latinDigits(typed)).replace(/[\\%_]/g, '\\$&');
+  const role = queue ? 'driver' : query.get('role'), q = `%${escaped}%`;
   const search = ['name','phone','email'].map(column => `${column} ${persistence.backend === 'postgres' ? "ILIKE ? ESCAPE '\\'" : "LIKE ? ESCAPE '\\'"}`).join(' OR ');
   if (accountModes) {
+    // Captains who could not work if papers became a rule (the "No papers" tab).
+    const noPapers = query.get('papers') === 'missing' ? [...await captainsWithoutPapers()] : null;
+    if (noPapers && !noPapers.length) return [];
     const rows = await all(`SELECT u.*, p.vehicle AS application_vehicle, p.plate AS application_plate,
       p.state AS profile_state, p.revision AS profile_revision, p.application_id
       FROM users u LEFT JOIN captain_profiles p ON p.user_id = u.id
-      WHERE (? IS NULL OR u.role = ? OR (? = 'driver' AND u.role = 'customer' AND u.status = 'active' AND p.state = 'under_review'))
-        AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'
-      ORDER BY (u.status = 'pending' OR u.captain_state = 'review' OR p.state = 'under_review') DESC, u.id DESC LIMIT 200`, role, role, role, q, q, q);
+      WHERE (? IS NULL OR u.role = ? ${reviewer ? "OR (? = 'driver' AND u.role = 'customer' AND u.status = 'active' AND p.state = 'under_review')" : ''})
+        AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%' ${noPapers ? `AND u.id IN (${noPapers.join(',')})` : ''}
+      ORDER BY ${reviewer ? "(u.status = 'pending' OR u.captain_state = 'review' OR p.state = 'under_review')" : "(u.status = 'pending')"} DESC, u.id DESC LIMIT 200`, role, role, ...(reviewer ? [role] : []), q, q, q);
+    const applications = reviewer ? await applicationsOf(persistence, rows.map(row => Number(row.id))) : new Map();
     return Promise.all(rows.map(async row => {
-      const waiting = row.status === 'active' && (row.profile_state === 'under_review' || row.profile_state === 'review');
+      const waiting = reviewer && row.status === 'active' && (row.profile_state === 'under_review' || row.profile_state === 'review');
       const application = waiting && row.role === 'customer' && role === 'driver';
       const projected = await toUser(application ? { ...row, role: 'driver', status: 'pending', approved_at: null,
         vehicle: row.application_vehicle, plate: row.application_plate } : waiting && row.role === 'driver' ? { ...row, status: 'pending' } : row);
-      return waiting ? { ...projected, captainApproval: { applicationId: row.application_id, revision: Number(row.profile_revision), state: row.profile_state } } : projected;
+      const { car, papers } = applications.get(Number(row.id)) ?? {};
+      return { ...projected, ...(car && (waiting || row.role === 'driver') && { captainCar: car }),
+        ...(waiting && { captainApproval: { applicationId: row.application_id, revision: Number(row.profile_revision), state: row.profile_state, ...(papers && { papers }) } }) };
     }));
   }
   return (await Promise.all((await all(`SELECT * FROM users WHERE (? IS NULL OR role = ?) AND (${search}) AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'
@@ -6011,6 +6449,12 @@ const editUser: Handler = async ({ user, params, body }) => {
   needStaff(actor, fail, 'support');
   const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
+  // The captains list shows a waiting applicant as a captain. An edit there corrects the application and leaves the decision to Approve.
+  const applying = accountModes && target.role === 'customer' && target.status === 'active' && body.expectedRole === 'driver' && body.role !== 'customer'
+    ? await one("SELECT vehicle, plate, revision FROM captain_profiles WHERE user_id = ? AND state = 'under_review'", target.id) : undefined;
+  if (applying) body = { ...body, role: 'customer', expectedRole: 'customer' };
+  const applied = applying && { vehicle: body.vehicle === undefined ? applying.vehicle : vehicles.includes(body.vehicle) ? body.vehicle : fail(400, 'invalid_vehicle'),
+    plate: body.plate === undefined ? applying.plate : text(body.plate, 12, false) || null };
   // The role the editing admin saw: another admin's role change in between is refused, not silently reverted.
   if (body.expectedRole !== undefined && body.expectedRole !== target.role) fail(409, 'user_changed');
   const name = body.name === undefined ? target.name : text(body.name, 60);
@@ -6030,17 +6474,20 @@ const editUser: Handler = async ({ user, params, body }) => {
   if (email && (await one('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?', email, target.id))) fail(409, 'email_taken');
   const identityChanged = phone !== target.phone || email !== (target.email ?? null);
   const roleChanged = role !== target.role;
-  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes require platform_admin.
-  if (identityChanged || roleChanged || status !== target.status) needStaff(actor, fail);
   const vehicleChanged = vehicle !== target.vehicle || (accountModes && plate !== (target.plate ?? null));
   const recheck = identityChanged || (!addingCaptain && vehicleChanged) || (status !== target.status && status === 'pending');
   const identityOrRoleChange = recheck || (!accountModes && roleChanged);
   if (!accountModes && selfService && role === 'driver' && (identityChanged || roleChanged || vehicleChanged) && status === 'active') status = 'pending';
+  // Scoped support staff can update non-sensitive details (e.g. name); identity, role or status changes, the one just above
+  // included, require platform_admin.
+  const editScopes = identityChanged || roleChanged || status !== target.status ? [] : ['support'];
+  needStaff(actor, fail, ...editScopes);
   if (production && selfService && role === 'driver' && status === 'active' && !target.approved_at
       && !addingCaptain && !(accountModes && hasCaptainProfile(target))) fail(409, 'pending_approval');
   let carrying: Row[] = [], prelocked: number[] = [];
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    needStaff(await staffActor(persistence, user, true), fail, ...editScopes); // the staff row first, then orders, then the target
     // Re-checked inside the write transaction: a job accepted after the reads above must not be stranded by this edit.
     // The driver's active orders lock before the driver row: an advance holds its order and the assignment trigger then wants the
     // driver row, so locking the driver first could deadlock against it (review 19 Nov).
@@ -6092,6 +6539,9 @@ const editUser: Handler = async ({ user, params, body }) => {
       if (addingCaptain && captainState === 'active') await run("INSERT INTO security_events(actor_id,action,detail,created_at) VALUES (?,'USER_APPROVED',?,?)",
         user.id, JSON.stringify({ targetId: target.id, role: 'driver' }), Date.now());
     }
+    if (applied && (applied.vehicle !== applying.vehicle || applied.plate !== (applying.plate ?? null))) {
+      if (!await correctApplication(persistence, target.id, user.id, applied.vehicle, applied.plate, applying.revision)) fail(409, 'user_changed');
+    }
     if (!accountModes && roleChanged) await endRoleBenefits(target.id);
     if (accountModes && storedRole === 'customer' && (identityChanged || accountStatus !== target.status))
       await run('UPDATE captain_profiles SET revision = revision + 1 WHERE user_id = ?', target.id);
@@ -6110,6 +6560,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       vehicle !== (target.vehicle ?? null) ? 'vehicle' : null,
       plate !== (target.plate ?? null) ? 'plate' : null,
     ].filter(Boolean);
+    if (vehicleChanged || roleChanged || accountStatus !== target.status) persistence.defer(() => forgetDriver(target.id));
     if (auditFields.length) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'USER_UPDATED', ?, ?)`,
       user.id, JSON.stringify({ targetId: target.id, fields: auditFields, identityChanged, roleChanged: storedRole !== target.role }), now));
     for (const o of carrying) {
@@ -6119,10 +6570,9 @@ const editUser: Handler = async ({ user, params, body }) => {
       o.requeued = (o.status === 'assigned' || o.status === 'at_pickup') && !handedOver;
       // Recover the goods or finish the occupied ride before a sole administrator opens
       // a pay review that requires a different deciding administrator. This transaction rolls back the block.
-      if (privateAdminEnabled() && !o.requeued && !o.supportHolds
-          && (o.service !== 'ride' || persistence.backend === 'postgres')) fail(409, 'handover_before_block');
+      if (privateAdminEnabled() && !o.requeued && !o.supportHolds) fail(409, 'handover_before_block');
       if (o.requeued) { // not collected yet: back to the pool, never above the customer's agreed fare (7 Dec 2026)
-        const backPrice = Math.min(Number(o.price), await restoredFare(Number(o.id), (o.recommended_price ?? o.price) as number, o.price as number)); // ADM-12, as a release
+        const backPrice = await restoredFare(Number(o.id), o.service as Service, Number(o.recommended_price ?? o.price), Number(o.price)); // ADM-12, as a release
         const backDiscount = (await restoredDiscount(Number(o.id), backPrice, o.discount as number | null));
         (await run(`UPDATE orders SET driver_id = NULL, commission = NULL, price = ?, discount = ?, status = 'searching',
           job_alerted_at = COALESCE(job_alerted_at, ?), updated_at = ? WHERE id = ?`, backPrice, backDiscount, now, now, o.id));
@@ -6132,7 +6582,7 @@ const editUser: Handler = async ({ user, params, body }) => {
       else if (o.service === 'ride') {
         // SRS §2.1: the rider pays nothing; the captain's trip so far waits on the block review.
         // ponytail: trip so far = half the booked fare; measured distance comes with the active GPS route.
-        if (persistence.backend === 'postgres' && await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
+        if (await blockReviewsAvailable()) await run(`INSERT INTO courier_block_reviews (order_id, driver_id, blocked_by, service, from_status, trip_pay_cents, blocked_at, due_at)
           VALUES (?, ?, ?, 'ride', ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING`, o.id, target.id, user.id, o.status,
           Math.floor(fareCents(o) / 2), now, twoWorkingDays(now)); // a promo is Wind's cost, never the captain's
         await run("UPDATE orders SET status = 'cancelled', commission = NULL, return_code = NULL, updated_at = ? WHERE id = ?", now, o.id);
@@ -6226,6 +6676,7 @@ registerBlockReviewRoutes(route, async ({ user, params, body }) => {
   const id = Number(params[0]);
   await persistence.exec('BEGIN IMMEDIATE');
   try {
+    needStaff(await staffActor(persistence, user, true), fail, 'finance');
     const review = (await one(`SELECT * FROM courier_block_reviews WHERE order_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id)) ?? fail(404, 'not_found');
     if (review.decided_at != null) {
       if (!!review.cleared === body.cleared && Number(review.decided_by) === user.id && review.note === note) {
@@ -6258,29 +6709,52 @@ registerBlockReviewRoutes(route, async ({ user, params, body }) => {
 });
 route('POST', '/api/admin/users/:id', editUser); // existing clients
 route('PATCH', '/api/admin/users/:id', editUser);
+function needLegacyApproval(actor: Awaited<ReturnType<typeof staffActor>>, target: Row, expectedStatus: unknown) {
+  if (target.role === 'driver') {
+    if (expectedStatus !== undefined && expectedStatus !== target.status) fail(409, 'user_changed');
+    if (target.status === 'pending') return;
+  }
+  needStaff(actor, fail);
+}
+
 route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'driver_reviewer');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
-    const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail, 'driver_reviewer');
+    // An administrator is refused before the row lock: a role grant takes administrators in id order, and this would cross it.
+    if ((await one('SELECT role FROM users WHERE id = ?', Number(params[0])))?.role === 'admin') {
+      if (!accountModes) needStaff(actor, fail);
+      fail(409, 'cannot_change_admin');
+    }
+    const target = (await one(`SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
+    if (!accountModes) needLegacyApproval(actor, target, body.expectedStatus);
     if (target.role === 'admin') fail(409, 'cannot_change_admin');
     if (accountModes) {
-      const profile = await one('SELECT state, revision, application_id, vehicle, plate FROM captain_profiles WHERE user_id = ?', target.id);
+      const profile = await one(`SELECT state, revision, application_id, vehicle, plate FROM captain_profiles WHERE user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, target.id);
       const eligible = !!profile && target.status === 'active' && (target.role === 'customer' && profile.state === 'under_review'
         || target.role === 'driver' && target.captain_state === 'review' && profile.state === 'review');
-      if (!eligible || profile.application_id !== body.expectedApplicationId || profile.revision !== body.expectedRevision
+      if (!eligible || profile.application_id !== body.expectedApplicationId || Number(profile.revision) !== body.expectedRevision
           || profile.state !== body.expectedState) fail(409, 'user_changed');
       const approvedAt = Date.now();
       await run(`UPDATE users SET role = 'driver', captain_state = 'active', vehicle = ?, plate = ?, approved_at = ? WHERE id = ?`,
         profile!.vehicle, profile!.plate, approvedAt, target.id);
       await run("UPDATE captain_profiles SET state = 'approved', approved_at = ?, revision = revision + 1 WHERE user_id = ?", approvedAt, target.id);
-      await run(`INSERT INTO security_events(actor_id, action, detail, created_at) VALUES (?,'USER_APPROVED',?,?)`, user.id,
+      await run(`INSERT INTO security_events(actor_id, action, detail, created_at) VALUES (?,'USER_APPROVED',?,?)`, actor.id,
         JSON.stringify({ targetId: target.id, role: 'driver', from: profile!.state }), approvedAt);
       await queuePush([target.id], 'approved', 0, '/profiles');
       await persistence.exec('COMMIT');
       return toUser((await one('SELECT * FROM users WHERE id = ?', target.id))!);
     }
+    // The legacy empty request represents an approval of a pending captain. Only an explicit
+    // review of a blocked account may clear a block. An old empty replay of an approval is harmless.
+    if (body.expectedStatus === undefined && target.role === 'driver' && target.status === 'active') {
+      await persistence.exec('COMMIT');
+      return toUser(target);
+    }
+    if (target.status !== (body.expectedStatus ?? 'pending')) fail(409, 'user_changed');
     // Unblocking a courier must not skip what blocking enforces. The admin users screen sends
     // this route to clear a block, so without this check a blocked driver holding parcels came
     // back to 'active' in one call, bypassing the carrying_parcels guard in editUser.
@@ -6288,12 +6762,12 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
       const carrying = await all(`SELECT id, status, driver_id, assignment_epoch, assigned_at FROM orders WHERE driver_id = ? AND status IN (${activeSql})`, target.id);
       const stranded = [];
       for (const o of carrying) if (!(o.status === 'returning' && (await returnCustody(persistence, o)).supportHasGoods)) stranded.push(o);
-      if (stranded.length && body.recovery !== 'return') fail(409, 'carrying_parcels');
+      if (stranded.length) fail(409, 'carrying_parcels');
     }
     (await run("UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, ?) WHERE id = ?", Date.now(), target.id));
     // This route also unblocks customers: the row says what changed, not that a driver was approved.
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'USER_APPROVED', ?, ?)`,
-      user.id, JSON.stringify({ targetId: target.id, role: target.role, from: target.status }), Date.now()));
+      actor.id, JSON.stringify({ targetId: target.id, role: target.role, from: target.status }), Date.now()));
     if (target.role === 'driver' && target.status !== 'active') await queuePush([target.id], 'approved', 0, '/driver');
     (await persistence.exec('COMMIT'));
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
@@ -6302,7 +6776,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
 route('DELETE', '/api/admin/users/:id', async ({ user, params }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail);
-  const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
+  const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
   return (await deleteAccount((await toUser(target)), user.id));
 });
@@ -6341,16 +6815,18 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
   const hashed = await hashPassword(password);
   // Keep the envelope's actor on the journaled security event: the route no longer runs inside it.
   await persistence.atomic({ id: user.id, correlationId: randomUUID() }, () =>
-    emailTransaction(async () => {
+    writeTransaction(async () => {
       needStaff(await staffActor(persistence, user, true), fail, 'support');
-      await supportTarget(target.id, true);
+      const current = await supportTarget(target.id, true);
       // Recheck after the target row wait, then pin the session through the credential write.
       if (!await authenticate(req, false, persistence.backend === 'postgres')) fail(401, 'unauthorized');
       // The password the check was bound to, or two requests racing one proof would both win.
       if (!(await run('UPDATE users SET password = ? WHERE id = ? AND password = ?', hashed, target.id, target.password)).changes) fail(409, 'identity_check_required');
       (await run('DELETE FROM sessions WHERE user_id = ?', target.id));
       (await run('DELETE FROM push_subscriptions WHERE user_id = ?', target.id));
+      (await deleteNativePushTokens('user_id = ?', target.id));
       await clearFirebaseReset(target.id);
+      await loginThrottle.forget(current.phone, current.email?.toLowerCase());
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUPPORT_PASSWORD_RESET', ?, ?)`,
         user.id, JSON.stringify({ targetId: target.id, sessionsRevoked: true, verification }), Date.now()));
     }));
@@ -6361,9 +6837,14 @@ route('POST', '/api/admin/users/:id/password', async ({ user, params, body, req 
 route('POST', '/api/admin/users/:id/identity-code', async ({ user, params }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'support');
-  const target = (await supportTarget(params[0]));
-  if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
-  if (!await (await reserveEmailCode(target, 'support'))()) fail(409, 'user_changed');
+  const send = await writeTransaction(async () => {
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail, 'support');
+    const target = await supportTarget(params[0], true);
+    if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
+    return reserveEmailCode(target, 'support');
+  });
+  if (!await send()) fail(409, 'user_changed');
   return { sent: true };
 });
 route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body }) => {
@@ -6371,13 +6852,19 @@ route('POST', '/api/admin/users/:id/identity-check', async ({ user, params, body
   needStaff(await staffActor(persistence, user), fail, 'support');
   const target = (await supportTarget(params[0]));
   if (!await recoveryEmailVerified(persistence, target)) fail(409, 'email_not_verified');
-  (await useCode(target, 'support', body.code));
+  // A wrong code is counted, so its refusal leaves the transaction after the commit.
+  const refusal = await writeTransaction(async () => {
+    try { await useCode(target, 'support', body.code); }
+    catch (error) { if (error instanceof HttpError) return error; throw error; }
+  });
+  if (refusal) throw refusal;
   const at = Date.now();
   return { confirmed: true, at, proof: `${at}.${supportProof(user.id, target, at)}` };
 });
 
 route('GET', '/api/admin/subscriptions', async ({ user }) => {
   need(user, 'admin');
+  needStaff(await staffActor(persistence, user), fail, 'finance');
   return (await all(`SELECT s.*, u.name user_name, u.phone user_phone FROM subscriptions s JOIN users u ON u.id = s.user_id
     ORDER BY s.status = 'pending' DESC, s.id DESC LIMIT 200`)).map(toSubscription);
 });
@@ -6386,16 +6873,23 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'finance');
   // T22: the decision reads, checks and writes inside one transaction with a status predicate on the
-  // update, so a concurrent activate/reject race has exactly one outcome; the loser is already_decided.
+  // update, so a concurrent activate/reject race has exactly one outcome.
   return (await persistence.atomic({ purpose: 'admin_subscription_decision' }, async () => {
     (await persistence.exec('BEGIN IMMEDIATE'));
     try {
-      const sub = (await one("SELECT * FROM subscriptions WHERE id = ? AND status = 'pending'", Number(params[0]))) ?? fail(404, 'not_found');
+      const actor = await staffActor(persistence, user, true);
+      needStaff(actor, fail, 'finance');
+      const sub = (await one('SELECT * FROM subscriptions WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
+      if (sub.status !== 'pending') fail(409, 'subscription_decided');
       if (body.action === 'activate') {
-        const target = (await one('SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ?', sub.user_id))!;
-        const eligible = accountModes
-          ? (sub.plan === 'plus' && target.role !== 'admin') || (sub.plan === 'pro' && captainGrant(target))
-          : sub.plan === planForRole[target.role as User['role']];
+        const target = (await one(`SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ? AND role <> 'admin'${persistence.backend === 'postgres' ? ' FOR SHARE' : ''}`, sub.user_id)) ?? fail(409, 'invalid_action');
+        if (target.status !== 'active') fail(409, 'invalid_action');
+        const eligible = subscriptionAdminEligibility(
+          String(sub.plan),
+          { role: String(target.role), status: String(target.status) },
+          accountModes,
+          Boolean(captainGrant(target)),
+        );
         if (!eligible) fail(409, 'invalid_action');
         if (!(await run("UPDATE subscriptions SET status = 'active', activated_at = ?, ends_at = ? WHERE id = ? AND status = 'pending'", Date.now(), Date.now() + 30 * DAY, sub.id)).changes)
           fail(409, 'subscription_decided');
@@ -6406,7 +6900,7 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
       }
       else fail(400, 'invalid_action');
       (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SUBSCRIPTION_DECIDED', ?, ?)`,
-        user.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action, ...(body.action === 'activate' && { tender: 'cash', amount: Number(sub.price) }) }), Date.now()));
+        actor.id, JSON.stringify({ subscriptionId: sub.id, decision: body.action, ...(body.action === 'activate' && { tender: 'cash', amount: Number(sub.price) }) }), Date.now()));
       const holder = (await one('SELECT role FROM users WHERE id = ?', sub.user_id))!;
       await queuePush([sub.user_id], 'plan', 0, holder.role === 'driver' ? '/driver/account' : '/account');
       (await persistence.exec('COMMIT'));
@@ -6417,18 +6911,16 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
 
 route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...body } }) => {
   need(user, 'admin');
-  needStaff(await staffActor(persistence, user), fail, 'finance');
+  needStaff(await staffActor(persistence, user), fail);
   const payroll = query.get('payroll') === '1';
-  if (Object.hasOwn(body, 'pickupPayPerKm')) {
-    if (!payroll) fail(400, 'invalid_setting');
-    needStaff(await staffActor(persistence, user), fail, 'finance');
-  }
+  if (Object.hasOwn(body, 'pickupPayPerKm') && !payroll) fail(400, 'invalid_setting');
   // `expected` is the value each changed key had when this admin's review was built. If the stored value has moved
   // since, another admin saved first: refuse, so a review is never written over a change it did not show.
-  // Clients that predate it send no `expected` and keep the old behaviour.
   if (expected !== undefined && (!expected || typeof expected !== 'object' || Array.isArray(expected))) fail(400, 'invalid_setting');
-  for (const key of Object.keys(expected ?? {})) if (!(key in body)) fail(400, 'invalid_setting');
-  if (expected !== undefined) for (const key of Object.keys(body)) if (!(key in expected)) fail(400, 'invalid_setting');
+  for (const [key, value] of Object.entries(expected ?? {})) {
+    if (!Object.hasOwn(body, key) || typeof value !== 'number' || !Number.isFinite(value)) fail(400, 'invalid_setting');
+  }
+  if (expected !== undefined) for (const key of Object.keys(body)) if (!Object.hasOwn(expected, key)) fail(400, 'invalid_setting');
   for (const [key, value] of Object.entries(body)) {
     if (key === 'pickupPayPerKm' && typeof value !== 'number' && !(typeof value === 'string' && value.trim()))
       fail(400, 'invalid_setting:pickupPayPerKm');
@@ -6440,6 +6932,8 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
   if (bad) fail(400, `invalid_setting:${bad}`);
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
+    const actor = await staffActor(persistence, user, true);
+    needStaff(actor, fail);
     // Serialize saves before the snapshot, including keys that have no stored row yet.
     if (persistence.backend === 'postgres') await one("SELECT pg_advisory_xact_lock(hashtextextended('wind:admin_settings',0))");
     const previous = await settings();
@@ -6454,13 +6948,15 @@ route('POST', '/api/admin/settings', async ({ user, query, body: { expected, ...
     const next = { ...previous, ...Object.fromEntries(Object.entries(body).map(([k, v]) => [k, Number(v)])) } as Settings;
     // Only a save that touches either value is refused, so other settings stay editable while an old pair is fixed.
     if (enabledServices.includes('shop') && ('orderCashCeiling' in body || 'driverCashCap' in body) && next.orderCashCeiling > next.driverCashCap) fail(409, 'ceiling_above_cap');
-    for (const [key, value] of Object.entries(body)) (await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, Number(value)));
-    (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SETTINGS_UPDATED', ?, ?)`,
-      user.id, JSON.stringify({ changes }), Date.now()));
+    if (expected === undefined && Object.keys(changes).length) fail(409, 'settings_changed');
+    for (const [key, value] of Object.entries(changes))
+      await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value.new);
+    if (Object.keys(changes).length) await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'SETTINGS_UPDATED', ?, ?)`,
+      actor.id, JSON.stringify({ changes }), Date.now());
     (await persistence.exec('COMMIT'));
+    const result = settingsResponse(next, payroll);
+    return payroll ? result : result.settings;
   } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
-  const result = settingsResponse(await settings(), payroll);
-  return payroll ? result : result.settings;
 });
 
 // Additive protocol; installed-client snapshots keep their frozen response shapes.
@@ -6566,7 +7062,8 @@ let draining = false;
 // /api/auth/phone/recovery/challenges enforces per-phone, per-device, provider-budget, and IP-review
 // controls inside PhoneIdentity without hard-denying shared carrier NAT addresses.
 const publicAuthLimits: Record<string, number> = {
-  '/api/auth/login': 50, '/api/auth/register': 20, '/api/auth/entra': 30,
+  '/api/auth/login': 50, '/api/auth/register': 60, // a carrier or campus puts hundreds of people behind one address
+  '/api/auth/entra': 30,
   '/api/auth/reset/code': 10, '/api/auth/reset': 20,
   '/api/auth/reset/link/code': 10, '/api/auth/reset/link': 20,
   '/api/auth/phone/recovery/verify': 20,
@@ -6587,7 +7084,9 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     res.once('finish', recordOutcome);
     res.once('close', recordOutcome);
   }
-  if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  res.setHeader('Cross-Origin-Opener-Policy', entra ? 'same-origin-allow-popups' : 'same-origin');
   res.setHeader('Access-Control-Allow-Origin', '*'); // Bearer [REDACTED], no cookies: open CORS is safe
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Wind-Client, X-Wind-Mode-Revision');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
@@ -6601,7 +7100,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   let url: URL;
   try { url = new URL(req.url ?? '/', 'http://localhost'); }
   catch { res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'invalid_request_target' })); return; }
-  let status = 200, payload: unknown;
+  let status = 200, payload: unknown, retryAfter: number | undefined;
   const correlationId = randomUUID();
   try {
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
@@ -6610,7 +7109,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     }
     await persistence.scope(async () => {
     if (draining) fail(503, 'unavailable');
-    if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
+    if (url.pathname.startsWith('/api/') && !clientUpdateExempt(req.method, url.pathname, url.searchParams) && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
     if (req.method === 'GET' && url.pathname === '/recovery-email') {
       res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'sha256-${recoveryPageScriptHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
       res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
@@ -6624,7 +7123,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
       return;
     }
-    if (req.method === 'GET' && serveWeb(url.pathname, req, res)) return;
+    if ((req.method === 'GET' || (req.method === 'HEAD' && url.pathname.startsWith('/tiles/'))) && serveWeb(url.pathname, req, res)) return;
     if (req.method === 'GET' && await aerialTiles.handle(url.pathname, req, res)) return;
     const match = routes.map(([method, pattern, handler, isPublic]) => ({ method, m: pattern.exec(url.pathname), handler, isPublic }))
       .find(r => r.method === req.method && r.m) ?? fail(404, 'not_found');
@@ -6633,7 +7132,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     let user = !match.isPublic ? (await authenticate(req)) ?? fail(401, 'unauthorized') : null;
     // Count the address before reading a body: a flood of large sign-in bodies is refused before it is buffered.
     const perAddress = publicAuthLimits[url.pathname];
-    if (perAddress) (await limit(identityKey(url.pathname, clientAddress(req)), perAddress, 10 * 60_000));
+    if (perAddress) (await limit(identityKey(url.pathname, addressBlock(clientAddress(req))), perAddress, 10 * 60_000));
     // Photo uploads are the sole raw-byte API. The media domain applies its own 700 KB stream cap and image parser.
     const body: Row = rawMediaUpload ? await shop.readPhoto(user!, req)
       : hasBody ? await readBody(req, url.pathname === '/api/merchant/items/batch' ? 128 * 1024 : undefined) : {};
@@ -6646,20 +7145,24 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
 
     const invoke = async () => {
       const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(url.pathname);
+      const targetId = target ? positiveId(Number(target[1])) : null;
       // Release checks its saved acknowledgement before it reads the live order.
-      if (user?.accountMode && target && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
+      if (user?.accountMode && targetId !== null && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
         && ['POST','PATCH','DELETE'].includes(req.method ?? ''))
-        await getOrder(Number(target[1]), user);
-      if (persistence.backend === 'postgres' && persistence.inTransaction && target && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
+        await getOrder(targetId, user);
+      if (persistence.backend === 'postgres' && persistence.inTransaction && targetId !== null && ['POST','PATCH','DELETE'].includes(req.method ?? '')) {
         // Handler-owned authorization/replay ordering is part of the installed-client contract.
-        const orderId = Number(target[1]);
+        const orderId = targetId;
+        // Staff authority before the order, as every admin write takes them: the other order closes a circle with a user edit
+        // (staff row, then the driver's orders) and a role grant (platform administrators, then the staff row).
+        if (user?.role === 'admin') await lockStaffRow(persistence, user.id);
         if (url.pathname.endsWith('/cash-receipt/collect') && body.action !== 'return') {
           // The legacy ledger checks captures. Also exclude an in-flight provider charge
           // before accepting new cash, without disclosing payment state to a non-collector.
           const order = await one('SELECT id, driver_id FROM orders WHERE id=? FOR UPDATE', orderId);
           if (order && (user?.role === 'admin' || (user?.role === 'driver' && user.id === order.driver_id))
             && await paymentsAvailable(persistence)) await payments.settlementGate(orderId, 'cash');
-        } else await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
+        } else if (!isShopRefund(url.pathname)) await one('SELECT id FROM orders WHERE id=? FOR UPDATE', orderId);
       }
       const driverWork = /^\/api\/jobs\/(\d+)\/(accept|offer)$/.exec(url.pathname);
       const customerOffer = /^\/api\/orders\/(\d+)\/offers\/(\d+)\/accept$/.exec(url.pathname);
@@ -6681,7 +7184,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // P63.3: allowLapsedSearching keeps hidden/wrong-vehicle rides 404 here (Sol R2-M1) while lapsed papers hit 409 in eligibility.guard below.
         const work = await getOrder(Number(driverWork[1]), user!, false, false, true);
         // The handler re-reads the order under its lock and answers; the assignment checks below are for a new job.
-        const resent = driverWork[2] === 'accept' && alreadyAccepted(work, user!.id, body);
+        const resent = driverWork[2] === 'accept' ? alreadyAccepted(work, user!.id, body) : offerTaken(work, user!.id);
         if (driverWork[2] === 'accept' && !resent) await guardRideAssignment(Number(driverWork[1]));
         const legacyWork = !resent && (driverWork[2] === 'offer' || (body.offerId === undefined && body.leaseNonce === undefined));
         if (legacyWork && await hasOpenDispatch(work.id)) fail(409, 'dispatch_offer_required');
@@ -6693,7 +7196,10 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           need(current, 'driver'); needActive(current);
           user = current;
           if (work.service === 'ride' && !work.shared && !canTake([], 'ride', work, current.vehicle)) fail(409, 'wrong_vehicle');
-          if (driverWork[2] === 'accept') await guardCashCap(current.id, work.price, await driverRate(current.id), undefined, work.id);
+          if (driverWork[2] === 'accept') {
+            const { effectivePrice } = resolveShopAcceptFee(work, body.deliveryFee);
+            await guardCashCap(current.id, effectivePrice, await driverRate(current.id, work.service as Service), undefined, work.id);
+          }
         }
         if (legacyWork) await eligibility.guard(user!.id, Number(driverWork[1]), driverWork[2] as 'accept'|'offer', body.capacityProtocol, body.price, body.expectedRequirementsRevision);
       } else if (req.method === 'POST' && customerOffer) {
@@ -6709,7 +7215,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
           const offer = await one('SELECT price, revision FROM order_offers WHERE order_id=? AND driver_id=?', Number(customerOffer[1]), Number(customerOffer[2]));
           if (offer && body?.expectedPrice !== undefined && Number(offer.price) !== Number(body.expectedPrice)) fail(409, 'offer_changed');
           if (offer && staleOfferRevision(offer.revision, body?.expectedRevision)) fail(409, 'offer_changed');
-          if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2])), 'offer_expired', order.id);
+          if (offer) await guardCashCap(Number(customerOffer[2]), Number(offer.price), await driverRate(Number(customerOffer[2]), order.service as Service), 'offer_expired', order.id);
           if (persistence.backend === 'postgres') await one('SELECT id FROM users WHERE id = ? FOR UPDATE', Number(customerOffer[2])); // captain before policy (Sol R2-H1)
           await eligibility.guard(Number(customerOffer[2]), Number(customerOffer[1]), 'offer_accept', body.capacityProtocol, undefined, body.expectedRequirementsRevision);
         }
@@ -6717,11 +7223,23 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         // An installed booking may be measured by an operator; it cannot assert its own verified load.
         await eligibility.available(); fail(409, 'operator_order_assessment_required');
       }
-      const result = await match.handler({ user: user!, body, params: match.m!.slice(1), query: url.searchParams, req });
+      const ctx = { user: user!, body, params: match.m!.slice(1), query: url.searchParams, req };
+      const result = await (url.pathname.startsWith('/api/admin/') ? invokeAdminRoute(url.pathname, ctx, match.handler) : match.handler(ctx));
       if (boundary) await persistence.exec('COMMIT');
       return result;
       } catch (error) { if (boundary) return persistence.rollbackAfterError(error); throw error; }
     };
+    // An administrator's authority was read before the write began. Read it again, locked, first in each transaction the write
+    // opens. A role grant, an account edit or deletion and the phone routes do so themselves, after the locks they need first. Their own
+    // account and native push take that same row for update, so a shared lock first would deadlock two requests of one administrator.
+    if (user?.role === 'admin' && ['POST','PATCH','DELETE'].includes(req.method ?? '')
+      && !/^\/api\/(?:(?:me|auth|partner|admin\/phone|push\/native)\/|me$|admin\/(?:staff\/\d+\/role|users\/\d+)$)/.test(url.pathname)) {
+      const actor = user, before = await staffActor(persistence, actor);
+      persistence.guardTransactions(async () => {
+        const now = await staffActor(persistence, actor, true);
+        if (now.role !== 'admin' || staffRoleOf(now) !== staffRoleOf(before)) fail(403, 'forbidden');
+      });
+    }
     const journeyHistory = req.method === 'GET' && url.pathname === '/api/orders' && url.searchParams.get('journeyProtocol') === '1';
     const profileWrite = user?.accountMode && ['POST','PATCH','DELETE'].includes(req.method ?? '')
       && /^\/api\/(?:orders|jobs|location|driver|captain|merchant|roads|subscriptions|promos|me\/(?:places|place-suggestions))(?:\/|$)/.test(url.pathname)
@@ -6752,7 +7270,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       // current authority. It owns short transactions and command results instead of an HTTP-long lock.
       payload = await invoke();
     } else if (['POST','PATCH','DELETE'].includes(req.method ?? '') &&
-      (/^\/api\/(?:auth\/(?:login|register|reset(?:\/(?:code|link(?:\/code)?))?|entra)|me\/(?:password|delete|email(?:\/(?:code|verify|link(?:\/confirm)?))?)|admin\/users\/\d+\/password)$/.test(url.pathname)
+      (/^\/api\/(?:auth\/(?:login|register|reset(?:\/(?:code|link(?:\/code)?))?|entra)|me\/(?:password|delete|email(?:\/(?:code|verify|link(?:\/confirm)?))?)|admin\/users\/\d+\/(?:password|identity-code))$/.test(url.pathname)
         || /^\/api\/partner\//.test(url.pathname))) {
       // These routes own short transactions. Hashing credentials or waiting for a mail provider
       // inside the envelope would hold a pooled connection for that external work.
@@ -6769,7 +7287,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         && !(await durableProtocolAvailable(persistence))) fail(503, 'durable_schema_required');
       let failure: HttpError | undefined;
       payload = await persistence.atomic({ id: user?.id, correlationId, purpose: user ? undefined : url.pathname.startsWith('/api/partner/') ? 'partner_api' : 'http_public' }, async () => {
-        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined }); }
+        try { const rawToken = /^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1]; const driverWorkCommand = req.method === 'POST' && /^\/api\/jobs\/\d+\/(?:accept|offer)$/.test(url.pathname); return await versionedCommand(persistence, user, body, url.pathname, req.method!, invoke, fail, e => e instanceof HttpError, (id, allowLapsed = false) => getOrder(id, user!, false, false, allowLapsed && driverWorkCommand), { requirePermanentDriverApproval: production && selfService, sessionHash: rawToken ? sha(rawToken) : undefined, lockRefundOrder: shop.lockRefundOrder }); }
         catch (error) { if (!(error instanceof HttpError)) throw error; failure = error; }
       });
       if (failure) throw failure;
@@ -6786,6 +7304,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
         return invoke();
       }, { commandId: randomUUID() });
     } else payload = await invoke();
+    persistence.clearTransactionGuard();
     if (user?.accountMode && req.method === 'GET' && /^\/api\/(?:orders|jobs|driver|merchant)(?:\/|$)/.test(url.pathname)) {
       const latest = await authenticate(req, false) ?? fail(401, 'unauthorized');
       if (latest.accountMode !== user.accountMode || latest.modeRevision !== user.modeRevision) fail(409, 'mode_changed');
@@ -6823,6 +7342,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
 
     if (!req.complete && url.pathname === '/api/merchant/photos') res.setHeader('Connection', 'close');
     status = error instanceof HttpError ? error.status : databaseUnavailable(error) ? 503 : 500;
+    retryAfter = error instanceof HttpError ? error.retryAfterSeconds : undefined;
     const code = error instanceof HttpError ? error.message : 'server_error';
     payload = { error: code };
     const verb = /^\/api\/jobs\/\d+\/accept$/.test(url.pathname) ? 'accept'
@@ -6835,13 +7355,24 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
       if (!(error instanceof HttpError)) payload = { ...(payload as object), reference: correlationId };
     }
   }
-  if (status === 429 || status === 503) res.setHeader('Retry-After', (payload as Row)?.error === 'intake_paused' ? '300' : '60');
+  // A restart takes seconds: phones told to wait a minute would leave a live trip frozen for that minute.
+  const retryHeader = retryAfterHeader(status, (payload as Row)?.error, retryAfter, draining);
+  if (retryHeader !== undefined) res.setHeader('Retry-After', retryHeader);
   if (draining) res.setHeader('Connection', 'close');
-  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
+  const text = JSON.stringify(payload);
+  // Fifty trips are about 55 KB of JSON and a captain's phone reads them every ten seconds: ten times less over mobile data.
+  const packed = text && text.length >= 1024 && acceptsEncoding(req.headers['accept-encoding'], 'gzip')
+    ? await gzipText(text).catch(() => undefined) : undefined;
+  if (res.destroyed) return;
+  res.writeHead(status, { 'Content-Type': 'application/json', Vary: 'Accept-Encoding', ...(packed && { 'Content-Encoding': 'gzip', 'Content-Length': packed.length }) })
+    .end(packed ?? text);
 });
-server.requestTimeout = 30_000;
+const gzipText = promisify<string, Buffer>(gzip);
+server.requestTimeout = 75_000; // a 700 KB shop photo on a slow uplink; the app gives it 60 s
 server.headersTimeout = 10_000;
-server.keepAliveTimeout = 5_000;
+// Longer than the two minutes a reverse proxy keeps an idle connection. When Node closed first, the proxy sent the next request
+// down a dying connection and answered 502 for a write it cannot repeat.
+server.keepAliveTimeout = 125_000;
 server.maxHeadersCount = 50;
 server.maxConnections = 2_000; // a held live request is a socket: a cap keeps one client from taking the API down
 let presenceSweepTimer: ReturnType<typeof setInterval> | undefined;
@@ -6853,7 +7384,7 @@ let firebaseSweepRunning = false;
 let outboxSweepTimer: ReturnType<typeof setInterval> | undefined;
 let outboxSweepJob: Promise<void> = Promise.resolve();
 let outboxSweepRunning = false;
-const maintenanceTimers: Array<() => void> = [];
+const maintenanceTimers: (() => void)[] = [];
 const maintenanceJobs = new Set<Promise<void>>();
 function scheduleMaintenance(work: () => Promise<void>, ms: number, once = false) {
   const runJob = () => {
@@ -6875,7 +7406,7 @@ server.on('listening', () => {
     if(presenceSweepRunning || draining)return;
     presenceSweepRunning=true;
     presenceSweepJob = presenceSweepJob.then(() => persistence.detached(async () => {
-      if (accountModes) await emailTransaction(async () => {
+      if (accountModes) await writeTransaction(async () => {
         await expireCaptainAvailability(persistence, (id, reason) => queuePush([id], reason === 'idle' ? 'captain_idle' : 'captain_offline', 0, '/driver'));
         for (const { id } of await all("SELECT id FROM users WHERE captain_state = 'closing'")) await closeCaptainIfSettled(id);
       });
@@ -6915,13 +7446,15 @@ export async function pruneExpired() {
   (await run('DELETE FROM sessions WHERE created_at < ? OR COALESCE(last_seen_at, created_at) < ?', now - SESSION_DAYS * DAY, now - SESSION_IDLE_DAYS * DAY));
   (await run('DELETE FROM push_subscriptions WHERE user_id NOT IN (SELECT user_id FROM sessions)')); // the last session gone, no browser should keep alerting
   (await run('DELETE FROM request_limits WHERE until < ?', now));
+  try { await run('DELETE FROM checkpoint_confirmations WHERE report_id IN (SELECT id FROM checkpoint_reports WHERE created_at < ?)', now - 30 * DAY); }
+  catch (error) { if ((error as { code?: string }).code !== '42P01' && !/no such table:\s*checkpoint_confirmations/i.test(String((error as Error)?.message ?? ''))) throw error; }
   await run('DELETE FROM checkpoint_reports WHERE created_at < ?', now - 30 * DAY); // only the last two hours are shown
   if (persistence.backend === 'sqlite') await sqliteOutbox.prune(now);
 }
 
 async function rollbackSqliteProfiles() {
   if (accountModes || persistence.backend !== 'sqlite') throw Object.assign(new Error('Profile rollback requires SQLite and disabled profile switching'), { code: 'PROFILE_ROLLBACK_CONFIG' });
-  return emailTransaction(async () => {
+  return writeTransaction(async () => {
     if (await shop.legacyPayoutChanges()) throw Object.assign(new Error('The older release would change shop payouts'), { code: 'PROFILE_ROLLBACK_LEGACY_PAYOUT' });
     // Older writers update subscriptions by endpoint without maintaining the session binding.
     if ((await all('PRAGMA table_info(push_subscriptions)')).some(column => column.name === 'auth_session_hash'))
@@ -7043,7 +7576,7 @@ if (import.meta.main) {
       const name = text(process.argv[5], 60), password = newPassword(readFileSync(0, 'utf8').trimEnd());
       if ((await one('SELECT id FROM users WHERE phone = ?', phone))) fail(409, 'phone_taken');
       const hashed = await hashPassword(password);
-      await persistence.scope(() => emailTransaction(async () => {
+      await persistence.scope(() => writeTransaction(async () => {
         const application = accountModes && role === 'driver';
         const inserted = await run('INSERT INTO users (phone, name, password, role, status, vehicle, created_at, phone_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           phone, name, hashed, application ? 'customer' : role, role === 'driver' && !application ? 'pending' : 'active', application ? null : vehicle, Date.now(), Date.now());
@@ -7072,11 +7605,16 @@ if (import.meta.main) {
     scheduleMaintenance(maintenance, 5 * 60_000, true);
     scheduleMaintenance(maintenance, 60 * 60_000); // expired throttles never pile up
     const port = Number(process.env.PORT ?? 4000);
+    void corridorBoard.loadRoads(); // before the first reader: a checkpoint often names only one end of the road it is on
     server.listen(port, process.env.HOST ?? (production ? '127.0.0.1' : '0.0.0.0'), () => console.log(`Wind API on :${port}`));
     scheduleMaintenance(async () => { (await alertReleasedJobs()); }, 60_000); // scheduled-job release alerts
+    scheduleMaintenance(async () => { (await sweepOpenSearches()); }, 60_000); // requests nobody has taken (RIDE-05)
+    scheduleMaintenance(async () => { (await sweepSilentCaptains()); }, 60_000); // a captain's closed app stops the customer's map (F11)
     scheduleMaintenance(async () => { await remindOpenIncidents(); }, 60_000);
+    scheduleMaintenance(async () => { await remindSupport(); }, 10 * 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
     scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
+    scheduleMaintenance(async () => { await privateObjects.purgeExpired(); }, 60 * 60_000); // remove expired private proof objects and grants
     scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute
     // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
     if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') scheduleMaintenance(async () => {

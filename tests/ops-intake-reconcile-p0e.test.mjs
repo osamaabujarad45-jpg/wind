@@ -201,6 +201,16 @@ try {
   assert.throws(() => reconcileShift(copyPath, shiftStart, shiftEnd), /Only one of/);
   copy.exec('DROP TABLE shop_orders');
   assert.deepEqual(reconcileShift(copyPath, shiftStart, shiftEnd).totals, cleanReport.totals);
+  // Only an entry that undoes the payout exactly is drawer cash: an event that names another amount, or nothing readable, moves none.
+  const book = copy.prepare("INSERT INTO cash_entries (driver_id, kind, amount_cents, note, status, recorded_by, created_at, source, request_id) VALUES (?, 'adjustment', ?, 'Office', 'confirmed', ?, ?, ?, ?)");
+  const enter = (cents, source) => Number(book.run(driver.user.id, cents, driver.user.id, shiftStart + 1, source, randomUUID()).lastInsertRowid);
+  const link = detail => copy.prepare("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'CASH_REVERSED', ?, ?)").run(driver.user.id, detail, shiftStart + 1);
+  const payout = enter(300, 'payout'), other = enter(-200, null), undo = enter(-300, null);
+  const drawerBooks = () => { const { totals } = reconcileShift(copyPath, shiftStart, shiftEnd); return [totals.shiftPayoutsCents, totals.shiftManualAdjCents]; };
+  link('not json'); link(JSON.stringify({ entryId: payout, reversalId: other }));
+  assert.deepEqual(drawerBooks(), [300, -500]);
+  link(JSON.stringify({ entryId: payout, reversalId: undo, reason: 'Never handed over' }));
+  assert.deepEqual(drawerBooks(), [0, -200]);
   copy.prepare('UPDATE orders SET completed_at = NULL WHERE id = ?').run(orderId);
   const undated = reconcileShift(copyPath, shiftStart, shiftEnd);
   copy.close();
@@ -215,6 +225,37 @@ try {
   // A settlement event clears it only once the parcel is returned.
   db.prepare("INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'RETURN_CASH', '{}', ?)").run(driver.user.id, partnerOrder.json.id, Date.now());
   assert.equal(reconcileShift(dbPath, shiftStart, shiftEnd).totals.strandedSenderCashCents, 2500);
+
+  // A pre-v78 shop-enabled SQLite database (no shop_ledger.settlement_method column) reconciles read-only with a historical NULL-method refund pair.
+  const pre78Path = join(dir, 'reconcile-pre78.db');
+  db.exec(`VACUUM INTO '${pre78Path.replaceAll("'", "''")}'`);
+  const pre78 = new DatabaseSync(pre78Path);
+  const pre78Now = shiftStart + 1000;
+  pre78.exec(`PRAGMA foreign_keys = OFF;
+    DROP TABLE shop_ledger;
+    CREATE TABLE shop_ledger (
+      id INTEGER PRIMARY KEY, book TEXT NOT NULL CHECK (book IN ('merchant','captain','wind')),
+      merchant_id INTEGER REFERENCES merchants(id), driver_id INTEGER REFERENCES users(id), order_id INTEGER REFERENCES orders(id),
+      kind TEXT NOT NULL, amount_agorot INTEGER NOT NULL CHECK (amount_agorot <> 0), note TEXT NOT NULL, reference TEXT,
+      actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, payout_channel TEXT);`);
+  assert.equal(pre78.prepare("SELECT 1 FROM pragma_table_info('shop_ledger') WHERE name = 'settlement_method'").get(), undefined);
+  const pre78MerchantId = Number(pre78.prepare(`INSERT INTO merchants(owner_user_id,name,category,city,lat,lng,phone,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at)
+    VALUES(?,?, 'bakery', 'ramallah', 31.9038, 35.2034, '0599699901', 'active', 0, 0, 1000, 0, 1000, 20, 'LIC-77', ?, ?, ?)`).run(driver.user.id, 'Pre78 Shop', pre78Now + 86_400_000, pre78Now, pre78Now).lastInsertRowid);
+  const pre78OrderId = Number(pre78.prepare(`INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,completed_at,collected_cents)
+    VALUES(?,?, 'shop', 0, 'ramallah', 'ramallah', 'Shop', 'Home', '0599699901', 'Basket', 'shop', 0, 10, 0, 'completed', ?, ?, ?, 2000)`).run(driver.user.id, driver.user.id, pre78Now, pre78Now, pre78Now).lastInsertRowid);
+  pre78.prepare(`INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+    VALUES(?, ?, 'handed_over', ?, 1000, 1000, 1000, 1000, 0, 0.1, '1234')`).run(pre78OrderId, pre78MerchantId, pre78Now);
+  pre78.prepare("INSERT INTO shop_faults(order_id,result,actor_id,note,created_at) VALUES(?,'wind',?,'Historical fault',?)").run(pre78OrderId, driver.user.id, pre78Now);
+  pre78.prepare("INSERT INTO security_events(order_id,actor_id,action,detail,created_at) VALUES(?,?,'SHOP_GOODS_CASH_OWED',?,?)").run(pre78OrderId, driver.user.id, JSON.stringify({ owedCents: 1000, settledCents: 0, cashSeq: 0 }), pre78Now);
+  const pre78Ref = `shop-refund-${pre78OrderId}-${randomUUID()}`;
+  pre78.prepare("INSERT INTO shop_ledger(book,merchant_id,driver_id,order_id,kind,amount_agorot,note,actor_id,business_ref,created_at) VALUES('wind',?,?,?,'refund',-100,'Historical refund',?,?,?)").run(pre78MerchantId, driver.user.id, pre78OrderId, driver.user.id, pre78Ref, pre78Now + 1);
+  pre78.prepare("INSERT INTO shop_ledger(book,driver_id,order_id,kind,amount_agorot,note,actor_id,business_ref,reference,created_at) VALUES('captain',?,?,'refund_relief',100,'Goods cash replenished',?,?,?,?)").run(driver.user.id, pre78OrderId, driver.user.id, `${pre78Ref}-relief`, pre78Ref, pre78Now + 1);
+  pre78.prepare("INSERT INTO security_events(order_id,actor_id,action,detail,created_at) VALUES(?,?,'SHOP_REFUND',?,?)").run(pre78OrderId, driver.user.id, JSON.stringify({
+    orderId: pre78OrderId, actorId: driver.user.id, driverId: driver.user.id, amount: 100, reason: 'Historical refund', businessRef: pre78Ref, source: 'captain', payer: 'wind',
+  }), pre78Now + 2);
+  pre78.close();
+  const pre78Report = reconcileShift(pre78Path, shiftStart, shiftEnd);
+  assert.deepEqual(pre78Report.exceptions.filter(e => e.rule === 'shop_refund_transfer'), []);
 
   console.log('ops-intake-reconcile-p0e: ok');
 } finally {

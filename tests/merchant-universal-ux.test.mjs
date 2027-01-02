@@ -114,18 +114,41 @@ test('copy parity and screen wiring across merchant and customer store screens',
   assert.match(catalogue, /filterCatalogueItems\(allItems \?\? \[\], query, stockFilter\)/);
 
   const settings = read('src/merchant-settings.tsx');
-  assert.match(settings, /HOURS_PRESETS\.map/);
+  const hoursEditor = read('src/merchant-hours.tsx');
+  assert.match(settings, /MerchantHoursEditor/);
+  assert.match(hoursEditor, /days\.map/);
+  assert.match(settings, /export function MerchantHours[\s\S]*?const shopProfile = me\?\.accountProfile\?\.mode === 'shop'/);
+  assert.match(settings, /!merchant\.hours\.length \? \(shopProfile \? c\.merchantBusyNone : c\.merchantHours24\)/);
+  assert.equal(copy.ar.merchantBusyNone, 'بدون');
+  assert.equal(copy.en.merchantBusyNone, 'None');
+  assert.equal(copy.ar.merchantHours24, '24 ساعة');
+  assert.equal(copy.en.merchantHours24, '24 hours');
   assert.match(settings, /export function MerchantPrep/);
   assert.match(settings, /min=\{1\} max=\{180\} step=\{5\}/, 'prep stepper preserves full server range 1..180');
   assert.match(settings, /api\('\/merchant\/settings', \{ prepMinutes: minutes \}\)/);
 
   const merchantShop = read('src/app/merchant/shop.tsx');
-  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} \/>/);
+  assert.match(merchantShop, /<MerchantTerms merchant=\{merchant\} \/>/);
+  assert.match(merchantShop, /label: c\.adminShopMin, value: money\(merchant\.minOrderAgorot \/ 100\)/);
+  assert.match(merchantShop, /label: c\.adminShopFee, value: money\(merchant\.deliveryFeeAgorot \/ 100\)/);
+  assert.match(merchantShop, /if \(merchant\.serviceFeeAgorot > 0\).*label: c\.adminShopService, value: money\(merchant\.serviceFeeAgorot \/ 100\)/);
+  assert.match(merchantShop, /if \(merchant\.commissionBps !== undefined\).*label: c\.adminShopCommission, value: ltr\(`\$\{merchant\.commissionBps \/ 100\}%`\)/);
+  assert.match(merchantShop, /<MerchantPrep merchant=\{merchant\} reload=\{reload\} open=\{open\.prep\}/);
+  assert.match(hoursEditor, /<Choices/);
+  assert.doesNotMatch(merchantShop, /<Txt[^>]*>\{isolate\(merchant\.name\)\}<\/Txt>/);
+  for (const key of ['hours', 'days', 'prep', 'photo']) assert.match(merchantShop, new RegExp(`${key}: false`), `${key} is closed at rest`);
+  assert.match(merchantShop, /<View style=\{open\.photo \? undefined : \{ display: 'none' \}\}><PhotoField/, 'shop photo field stays mounted while collapsed');
+  assert.doesNotMatch(merchantShop, /\{open\.photo && <PhotoField/, 'shop photo field is not conditionally mounted');
 
   const merchantIndex = read('src/app/merchant/index.tsx');
-  assert.match(merchantIndex, /merchant\.status === 'pending'[\s\S]*?router\.push\('\/merchant\/catalogue'\)/);
+  assert.match(merchantIndex, /merchant\.status === 'pending'/);
+  assert.doesNotMatch(merchantIndex, /router\.push\('\/merchant\/catalogue'\)/, 'catalogue stays on My shop, outside the counter');
+  assert.doesNotMatch(merchantIndex, /<MerchantBusy/);
 
   const merchantOrder = read('src/app/merchant/order\/\[id\]\.tsx');
+  assert.match(merchantOrder, /s\.captainName && \(order\.status === 'assigned' \|\| order\.status === 'at_pickup'\) && [\s\S]{0,60}<PersonRow title=\{c\[order\.status\]\} name=\{s\.captainName\}/,
+    'the shop sees which captain comes for the order and when they are here');
+  assert.doesNotMatch(merchantOrder, /order\.driver(?:Phone|Name|Plate|Vehicle)/, 'captain identity comes only from the scoped display name');
   assert.match(merchantOrder, /const savedPrep = shop \? prepNow\(shop\.prepMinutes, shop\.busyExtraMinutes \?\? 0/, 'the offered minutes include the extra time the shop set');
   assert.match(merchantOrder, /min=\{1\} max=\{180\} step=\{5\}/, 'order accept stepper preserves full server range 1..180');
   assert.match(merchantOrder, /shop \|\| prepChoice !== null \? \{ prepMinutes: prep \} : \{\}/,

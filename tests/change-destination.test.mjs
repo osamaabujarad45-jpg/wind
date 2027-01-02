@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 import assert from 'node:assert/strict';
 import { createDecipheriv, createECDH, createHmac, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -65,7 +66,7 @@ try {
   db.prepare("UPDATE orders SET pickup_city = 'gaza', pickup_lat = NULL, pickup_lng = NULL WHERE id = ?").run(homeward.id);
   assert.equal((await post(homeward.id, 'quote', customer.token, { city: 'ramallah', note: 'Available destination' })).city, 'ramallah');
   await call(`/orders/${homeward.id}/cancel`, { token: customer.token, body: {} });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34, commission: 0.3 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 34, commission: 0.3 });
   const request = { city: 'hebron', note: 'New address', point: { latitude: 31.5326, longitude: 35.0998 } };
   const roads = await call('/admin/roads', { token: admin.token, body: { name: 'Hebron checkpoint', cities: ['hebron'] } });
   await call(`/roads/${roads.find(road => road.name === 'Hebron checkpoint').id}/report`, { token: driver.token, body: { status: 'slow' } });
@@ -156,7 +157,7 @@ try {
   // The public link is what family and the ETA page read: it must follow the accepted destination and never the old one.
   const share = await call(`/orders/${discounted.id}/share`, { token: customer.token, body: {} });
   assert.equal((await call(share.path)).dropoffCity, 'nablus');
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
   const cheaper = await post(discounted.id, 'quote', customer.token, { city: 'hebron', note: 'Cheaper destination' });
   assert.equal(cheaper.discount, 19);
   assert.equal(cheaper.price - cheaper.discount, 1);
@@ -185,10 +186,10 @@ try {
   // A fare change cannot overtake a live payment or an unsettled receipt; declines stay open.
   const paymentRequest = { city: 'hebron', note: 'Payment guard', point: { latitude: 31.5326, longitude: 35.0998 } };
   const paymentOrder = async () => {
-    await call('/admin/settings', { token: admin.token, body: { parcelPrice: 34 } });
+    await saveAdminSettings(call, admin.token, { parcelPrice: 34 });
     const booked = await call('/orders', { token: customer.token, body: nextInput });
     const assigned = await call(`/jobs/${booked.id}/accept`, { token: other.token, body: {} });
-    await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+    await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
     return assigned;
   };
   const paymentError = result => assert.equal(result.error, 'payment_in_progress');

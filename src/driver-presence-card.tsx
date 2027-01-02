@@ -6,8 +6,9 @@ import { Platform, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { CopyKey } from './copy';
 import type { BackgroundResult } from './background-permission';
+import { AvailabilitySign } from './captain-availability';
 import { CaptainDisclosure } from './captain-disclosure';
-import { Button, type IconName, Reason, Row, Txt, useCopy } from './ui';
+import { Button, iconSize, type IconName, Reason, Row, Txt, useCopy } from './ui';
 import { Banner, Note } from './wind-kit';
 import { themedStyles, useTheme } from './theme-context';
 import { space } from './theme';
@@ -65,13 +66,17 @@ export function useDriverPresencePanel({ state, consentAccepted = false, request
   const connectReason = waiting ? c.presence_reason_pending : blocker ? c[blocker] : startDisabled ? startReason : undefined;
   const showBackgroundConsent = Platform.OS === 'web' || backgroundLocationEnabled();
 
-  const status = <View accessibilityLiveRegion="polite">
-    <Row gap={space[2]}>
-      <Ionicons name={view.icon} size={18} color={tone.fg} />
-      <Txt variant={lead ? 'h1' : 'title'} header={lead} style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
-    </Row>
-    <Txt variant="caption">{c[view.body]}</Txt>
-    {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
+  const status = <View accessibilityLiveRegion="polite" style={{ gap: space[2] }}>
+    {lead ? <AvailabilitySign on={state === 'online'} title={c[view.title]} icon={view.icon} tone={view.tone === 'muted' ? undefined : tone.fg}
+      detail={[c[view.body], state === 'online' && (requestsOn ? c.presence_requests_on : c.presence_requests_off)].filter(Boolean).join(' ')} />
+      : <View>
+        <Row gap={space[2]}>
+          <Ionicons name={view.icon} size={iconSize.md} color={tone.fg} />
+          <Txt variant="title" style={{ flex: 1, color: tone.fg }}>{c[view.title]}</Txt>
+        </Row>
+        <Txt variant="caption">{c[view.body]}</Txt>
+        {state === 'online' && <Txt variant="caption">{requestsOn ? c.presence_requests_on : c.presence_requests_off}</Txt>}
+      </View>}
     {!!error && <Banner icon="alert-circle-outline" tone="problem" role="alert" text={error} />}
     {connectReason && (showConnect || showDisconnect && waiting) && <Reason>{connectReason}</Reason>}
   </View>;

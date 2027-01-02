@@ -1,0 +1,57 @@
+const THEMES = {
+  night: { land: '#111419', block: '#1D2129', blockLine: '#16191F', resid: '#161A21', park: '#13261E', water: '#112538', road: '#2A2F38', minor: '#22262E', major: '#3F4652', casing: '#0C0E12', majorCasing: '#0C0E12', label: '#B4BAC6', city: '#F4F6FA', route: '#F4F6FA', routeCasing: '#0C0E12', approach: '#F4F6FA', ring: '#F4F6FA', markFill: '#0C0E12', control: '#F4F6FA', building: '#1D2129', buildingLow: '#181C23', buildingHigh: '#323844', buildingOpacity: 0.68 },
+  day: { land: '#E9EAED', block: '#DCDFE5', blockLine: '#CFD3DC', resid: '#E2E4E9', park: '#D3E7D2', water: '#AFCDE3', road: '#FFFFFF', minor: '#FFFFFF', major: '#FFFFFF', casing: '#C8CCD4', majorCasing: '#A3A8B3', label: '#4A505C', city: '#111318', route: C.forest, routeCasing: '#FFFFFF', approach: C.forest, ring: C.forest, markFill: '#FFFFFF', control: C.forest, building: '#E2E4E9', buildingLow: '#F5F6F8', buildingHigh: '#C6CBD4', buildingOpacity: 0.72 },
+};
+const charRange = (a, n) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
+const HEBREW_LETTERS = charRange(0x5d0, 27);
+const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
+const hasLetter = letters => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
+const localName = ['let', 'n', ['to-string', ['get', 'name']],
+  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
+const arabicName = ['let', 'n', ['to-string', ['get', 'name']],
+  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
+const labelField = language => language === 'ar'
+  ? ['coalesce', ['get', 'name:ar'], arabicName]
+  : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
+function restyle() {
+  buildingLayers = [];
+  const set = (id, property, value) => { try { map.setPaintProperty(id, property, value); } catch {} };
+  for (const [key, value] of stylePaint) { const cut = key.indexOf('\n'); set(key.slice(0, cut), key.slice(cut + 1), value); }
+  for (const [id, shown] of hiddenAtNight) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', shown);
+  hiddenAtNight.clear();
+  const paint = (id, property, value) => {
+    const key = `${id}\n${property}`;
+    if (!stylePaint.has(key)) { try { stylePaint.set(key, map.getPaintProperty(id, property)); } catch { return; } }
+    set(id, property, value);
+  };
+  const ink = (id, c, w) => { paint(id, 'text-color', c); paint(id, 'text-halo-color', M.land); if (w) { paint(id, 'text-halo-width', w); paint(id, 'text-halo-blur', 0); } };
+  for (const layer of map.getStyle().layers) {
+    const { id, type } = layer;
+    if (OWN_LAYERS.has(id)) continue;
+    if (!labelsDone && type === 'symbol' && id.startsWith('poi')) { try { map.setLayoutProperty(id, 'icon-image', null); } catch {} }
+    if (!labelsDone && type === 'symbol' && JSON.stringify(layer.layout?.['text-field'] ?? '').includes('name'))
+      map.setLayoutProperty(id, 'text-field', labelField(config.language));
+    if (type === 'fill-extrusion' && (/building/i.test(id) || layer['source-layer'] === 'building')) buildingLayers.push(id);
+    if (type === 'fill-extrusion' || id.includes('shield') || id === 'boundary_3' || id === 'park_outline' || id === 'natural_earth') { map.setLayoutProperty(id, 'visibility', 'none'); continue; }
+    if (type === 'background') paint(id, 'background-color', M.land);
+    else if (type === 'fill' && id.startsWith('building')) { paint(id, 'fill-color', M.block); paint(id, 'fill-outline-color', M.blockLine); }
+    else if (type === 'fill' && /residential|landuse_(school|hospital|cemetery)/.test(id)) paint(id, 'fill-color', M.resid);
+    else if (type === 'fill' && /park|wood|grass|landcover/.test(id)) { paint(id, 'fill-color', M.park); if (id === 'park') paint(id, 'fill-outline-color', M.park); }
+    else if (type === 'fill' && /water/.test(id)) paint(id, 'fill-color', M.water);
+    else if (type === 'line' && /^(road|tunnel|bridge)_/.test(id)) {
+      const main = /motorway|trunk|primary/.test(id) && !/link/.test(id), small = /minor|street|service|path/.test(id), casing = /casing/.test(id);
+      paint(id, 'line-color', casing ? main ? M.majorCasing : M.casing : main ? M.major : small ? M.minor : M.road);
+    } else if (type === 'line' && /waterway/.test(id)) paint(id, 'line-color', M.water);
+    else if (type === 'line' && id.startsWith('boundary')) { paint(id, 'line-color', M.majorCasing); paint(id, 'line-width', 1); }
+    else if (type === 'symbol' && id.startsWith('poi')) ink(id, M.label);
+    else if (type === 'symbol' && id.startsWith('highway-name')) ink(id, M.label);
+    else if (type === 'symbol' && /^label_(city|town)/.test(id)) ink(id, M.city, 1.6);
+    else if (type === 'symbol' && id.startsWith('label')) ink(id, M.label, 1.4);
+    else if (type === 'symbol' && night) ink(id, M.label);
+    else if (night && type === 'fill') {
+      if (layer.paint?.['fill-pattern']) { hiddenAtNight.set(id, map.getLayoutProperty(id, 'visibility') ?? 'visible'); map.setLayoutProperty(id, 'visibility', 'none'); }
+      else { paint(id, 'fill-color', /water/.test(id) ? M.water : M.resid); paint(id, 'fill-outline-color', M.blockLine); }
+    } else if (night && type === 'line') paint(id, 'line-color', /water/.test(id) ? M.water : M.casing);
+  }
+  labelsDone = true;
+}

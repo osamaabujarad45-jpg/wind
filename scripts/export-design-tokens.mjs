@@ -26,7 +26,8 @@ function pairs(name) {
     'faint on muted': pair(p.faint, p.muted, 'text'), 'warn on warnPale': pair(p.warn, p.warnPale, 'text'),
     'control edge (field) on paper': pair(p.field, p.paper, 'non-text'), 'control edge (field) on card': pair(p.field, p.card, 'non-text'),
     'sheet grip (field) on paper': pair(p.field, p.paper, 'non-text'),
-    'clay on paper (markers only)': pair(p.clay, p.paper, 'non-text'),
+    // Yellow never carries meaning alone on a light ground: what is written or drawn on it does.
+    'ink on clay': pair(theme.brandInk, p.clay, 'text'),
     ...Object.fromEntries(Object.entries(s).map(([state, look]) => [`state ${state}: fg on bg`, pair(look.fg, look.bg, 'text')])),
   };
 }

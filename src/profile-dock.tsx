@@ -13,6 +13,7 @@ import Moving, { cubicBezier, useReducedMotion } from './motion';
 import { dockRelease, profileDock, type DockRow } from './profile-dock-state';
 import { captainStateLabel, shopStateLabel, useProfileSwitch } from './profile-switch';
 import { useSession, type Me } from './session';
+import { apiSessionRevision } from './api';
 import { motion, radius, space } from './theme';
 import { useTheme } from './theme-context';
 import { Avatar, Button, fill, haptic, Press, Txt, useCopy } from './ui';
@@ -70,13 +71,20 @@ export function ProfileDock() {
     void select(entry.mode);
   }, [close, entries, profile?.mode, select]);
   useEffect(() => { dockRelease.current = choose; return () => { dockRelease.current = null; }; }, [choose]);
+  useEffect(() => () => profileDock.close(), []); // a gated or replaced session must not leave the shared gesture open
 
   // The rows tell the gesture where they stand; the finger is compared with that on every move, without a render.
+  const placeSeq = useRef(0);
   const place = useCallback(() => {
-    stack.current?.measureInWindow((_x, top) => profileDock.place(entries.flatMap((entry): DockRow[] => {
-      const box = boxes.current.get(entry.key);
-      return box ? [{ key: entry.key, top: top + box.y, bottom: top + box.y + box.height, disabled: entry.disabled }] : [];
-    })));
+    const node = stack.current, revision = apiSessionRevision(), seq = ++placeSeq.current;
+    node?.measureInWindow((_x, top) => {
+      // Native measurements can arrive after the modal was replaced, or after a newer layout.
+      if (stack.current !== node || revision !== apiSessionRevision() || seq !== placeSeq.current) return;
+      profileDock.place(entries.flatMap((entry): DockRow[] => {
+        const box = boxes.current.get(entry.key);
+        return box ? [{ key: entry.key, top: top + box.y, bottom: top + box.y + box.height, disabled: entry.disabled }] : [];
+      }));
+    });
   }, [entries]);
 
   // A tick under the finger for every profile it crosses.
@@ -126,7 +134,7 @@ export function ProfileDock() {
 
   return <View style={[StyleSheet.absoluteFill, { zIndex: 20 }]} pointerEvents={leaving ? 'none' : 'auto'} accessibilityViewIsModal={!leaving}>
     {shown && !turning && <>
-      <Moving.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(18,14,10,0.62)' }, !reduced && { animationName: appear, animationDuration: '180ms' }]}>
+      <Moving.View style={[StyleSheet.absoluteFill, { backgroundColor: palette.shade }, !reduced && { animationName: appear, animationDuration: '180ms' }]}>
         <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={c.close} style={{ flex: 1 }} />
       </Moving.View>
       <View pointerEvents="box-none" style={[styles.place, { bottom: Math.max(space[4], height - (anchor || height) + space[2]) }]}>
@@ -154,7 +162,7 @@ export function ProfileDock() {
                         <Txt variant="title" numberOfLines={2} style={under && { color: colors.onAction }}>{isolate(entry.name)}</Txt>
                         {!!entry.state && <Txt variant="caption" numberOfLines={2} style={under && { color: colors.onAction }}>{entry.state}</Txt>}
                       </View>
-                      {current ? <Ionicons name="checkmark-circle" size={24} color={under ? colors.onAction : palette.olive} />
+                      {current ? <Ionicons name="checkmark-circle" size={24} color={under ? colors.onAction : palette.forest} />
                         : entry.to ? <Ionicons name="add" size={24} color={under ? colors.onAction : palette.secondary} /> : null}
                     </Press>
                   </Moving.View>

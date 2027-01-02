@@ -40,10 +40,13 @@ try {
   const d2 = await registerDriver('0599590011', 'Verified Captain', 'car');
   const order1 = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
 
-  // 2. Authz boundary: non-admin cannot read or write driver docs.
+  // 2. Authz boundary: customer, captain owner, and non-admin callers fail closed (403) before validation.
   await call(`/admin/driver-docs/${d1.user.id}`, { token: customer.token, expect: 403 });
-  await call(`/admin/driver-docs/${d1.user.id}`, { token: d1.token, body: {}, expect: 403 });
+  await call(`/admin/driver-docs/${d1.user.id}`, { token: d1.token, expect: 403 });
+  await call(`/admin/driver-docs/${d1.user.id}`, { token: d1.token, body: { plate: '' }, expect: 403 });
+  await call(`/admin/driver-docs/${d1.user.id}`, { token: customer.token, body: { plate: '' }, expect: 403 });
   await call(`/admin/driver-docs/${d1.user.id}/revoke`, { token: d1.token, body: {}, expect: 403 });
+  await call(`/admin/driver-docs/${d1.user.id}/revoke`, { token: customer.token, body: {}, expect: 403 });
 
   // 3. Fail-closed under WIND_SQLITE_DRIVER_DOCS=required: captain without persisted docs is refused everywhere.
   assert.equal(await eligibility.documentRefusal(d1.user.id), 'driver_document_invalid');
@@ -93,6 +96,9 @@ try {
   const carried = await call('/orders', { token: customer.token, body: { ...parcelBody, quotedPrice: quote(defaultSettings, parcelBody) } });
   const assigned = await call(`/jobs/${carried.id}/accept`, { token: d2.token, body: {} });
   assert.equal(assigned.status, 'assigned');
+  const nearby = async () => (await call('/drivers/nearby?service=parcel&near=32.31,35.02', { token: customer.token })).count;
+  await call('/jobs?near=32.31,35.02', { token: d2.token });
+  assert.equal(await nearby(), 1);
 
   // Re-insert an offer directly to test the customer offer-accept TOCTOU guard even if a stale offer row still exists.
   const revoked = await call(`/admin/driver-docs/${d2.user.id}/revoke`, {
@@ -100,6 +106,7 @@ try {
     body: { kind: 'driver_license', evidenceRef: 'REV-P0B-1', reason: 'License suspended by pilot ops' },
   });
   assert.equal(revoked.refusal, 'driver_document_invalid');
+  assert.equal(await nearby(), 0, 'revocation hides the remembered vehicle immediately');
   assert.equal((await latest()).find(c => c.kind === 'driver_license').outcome, 'suspended');
   assert.deepEqual(await ending(), [], 'papers an admin stopped are not a renewal to chase');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM order_offers WHERE driver_id = ?').get(d2.user.id).n, 0, 'revoke clears open offers');
@@ -167,6 +174,68 @@ try {
   assert.equal(plateChanged.refusal, 'vehicle_document_invalid');
   assert.equal((await call(`/jobs/${order1.id}/accept`, { token: d2.token, body: {}, expect: 409 })).error, 'vehicle_document_invalid');
 
+  // 8. Rejected document correction & selective unlock: approving one check never clears another rejected check.
+  const rejectedReg = await call(`/admin/driver-docs/${d2.user.id}`, {
+    token: admin.token,
+    body: {
+      plate: 'P0B-CAR-200',
+      vehicleClass: 'car',
+      validUntil: now + 7 * 86_400_000,
+      evidenceRef: 'DOC-P0B-REJ-REG',
+      reason: 'Registration photo unreadable; license and inspection ok',
+      checks: [
+        { kind: 'driver_license', outcome: 'approved', validFrom: now - 60_000, expiresAt: now + 7 * 86_400_000 },
+        { kind: 'vehicle_registration', outcome: 'rejected', validFrom: now - 60_000, expiresAt: now + 7 * 86_400_000 },
+        { kind: 'vehicle_inspection', outcome: 'approved', validFrom: now - 60_000, expiresAt: now + 7 * 86_400_000 },
+      ],
+    },
+  });
+  assert.equal(rejectedReg.refusal, 'vehicle_document_invalid', 'rejected registration blocks captain');
+  assert.deepEqual(await call('/jobs', { token: d2.token }), [], 'captain with rejected registration sees no jobs');
+  // Re-approving only driver_license must NOT unlock the rejected vehicle_registration.
+  const partialFix = await call(`/admin/driver-docs/${d2.user.id}`, {
+    token: admin.token,
+    body: {
+      plate: 'P0B-CAR-200',
+      vehicleClass: 'car',
+      validUntil: now + 7 * 86_400_000,
+      evidenceRef: 'DOC-P0B-PARTIAL-FIX',
+      reason: 'Re-checked license only; registration still rejected',
+      checks: [
+        { kind: 'driver_license', outcome: 'approved', validFrom: now - 60_000, expiresAt: now + 7 * 86_400_000 },
+      ],
+    },
+  });
+  assert.equal(partialFix.refusal, 'vehicle_document_invalid', 'approving one doc line must not unlock rejected registration');
+  // Correcting and resubmitting the rejected registration unlocks cleanly.
+  const fullFix = await call(`/admin/driver-docs/${d2.user.id}`, {
+    token: admin.token,
+    body: {
+      plate: 'P0B-CAR-200',
+      vehicleClass: 'car',
+      validUntil: now + 7 * 86_400_000,
+      evidenceRef: 'DOC-P0B-FIXED-REG',
+      reason: 'Corrected registration verified by reviewer',
+      checks: [
+        { kind: 'vehicle_registration', outcome: 'approved', validFrom: now - 60_000, expiresAt: now + 7 * 86_400_000 },
+      ],
+    },
+  });
+  assert.equal(fullFix.refusal, null, 'corrected registration unlocks captain');
+  assert.ok((await call('/jobs', { token: d2.token })).some(j => j.id === order1.id), 'unlocked captain sees open parcel');
+  // Changing vehicle class bumps revision and refuses until vehicle papers are re-verified for the new class.
+  const classChanged = await call(`/admin/driver-docs/${d2.user.id}`, {
+    token: admin.token,
+    body: {
+      plate: 'P0B-CAR-200',
+      vehicleClass: 'truck',
+      validUntil: now + 7 * 86_400_000,
+      evidenceRef: 'DOC-P0B-CLASS-TRUCK',
+      reason: 'Requested class change to truck before inspection',
+    },
+  });
+  assert.equal(classChanged.refusal, 'vehicle_document_invalid', 'class change invalidates prior vehicle checks');
+
   // Demoted admin loses driver-doc mutation rights cleanly.
   const tempAdmin = await call('/auth/register', { body: { phone: '0599590099', name: 'Temp Admin', password: 'secret1' } });
   await promote('0599590099');
@@ -177,10 +246,17 @@ try {
     body: { kind: 'driver_license', evidenceRef: 'REV-DEMOTED', reason: 'Demoted admin attempt' },
     expect: 403,
   });
+  // SQLite does not load scoped staff_role (see ops.ts); this verifies blocked-admin 403 before validation. PG tests active support staff in tests/private-objects.mjs.
+  db.prepare("UPDATE users SET role = 'admin', status = 'blocked' WHERE id = ?").run(tempAdmin.user.id);
+  await call(`/admin/driver-docs/${d2.user.id}`, {
+    token: tempLogin.token,
+    body: { plate: '' },
+    expect: 403,
+  });
 
   // Verify user_version stays 3 for rollback safety.
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
-  console.log('sqlite-driver-docs: ok (persisted expiry, append-only revoke, vehicle revision, plate lock, insurance non-blocking, TOCTOU privacy, fail-closed)');
+  console.log('sqlite-driver-docs: ok (persisted expiry, append-only revoke, vehicle revision, class change, rejected doc correction, plate lock, insurance non-blocking, TOCTOU privacy, fail-closed)');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });

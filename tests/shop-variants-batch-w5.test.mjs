@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Wave 5 Step 2: Store Marketplace Item Variants / Modifier Groups & Batched Substitutions.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -237,11 +238,11 @@ try {
       point: { latitude: 31.9038, longitude: 35.2034 },
       phone: '0599520002',
       licenceNo: 'RAM-W5-2',
-      licenceExpiresAt: Date.now() + 30 * 86_400_000,
+      payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 30 * 86_400_000,
     },
   });
   const merchantId = applied.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, {
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, {
     token: admin.token,
     body: { status: 'active', minOrderAgorot: 3000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 200 },
   });
@@ -402,7 +403,7 @@ try {
       lineDecisions: { [String(smallLine(milk.id))]: 'approve', [String(smallLine(oil.id))]: 'decline' } } });
     assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
   }
-  // The same for a full approval when the shop's minimum rose while the customer was deciding.
+  // A full approval keeps the order, also when the shop's minimum rose while the customer was deciding (DLV-06).
   const raised = await placeOrder([
     { itemId: bread.id, qtyMilli: 1000, policy: 'remove' },
     { itemId: milk.id, qtyMilli: 1000, policy: 'ask_first' },
@@ -412,11 +413,12 @@ try {
   await persistence.run('UPDATE merchants SET min_order_agorot = 5000');
   for (let sent = 0; sent < 2; sent++) {
     const ended = await call(`/orders/${raised.id}/shop/consent`, { token: buyer.token, body: { changeId: raisedPaused.shop.change.id, decision: 'approve' } });
-    assert.deepEqual([ended.status, ended.shop.cancelReason], ['cancelled', 'below_minimum']);
+    assert.deepEqual([ended.status, ended.shop.state, ended.shop.cancelReason], ['requested', 'preparing', null]);
   }
   await persistence.run('UPDATE merchants SET min_order_agorot = 3000');
-  for (const id of [small.id, raised.id])
-    assert.equal(Number((await persistence.one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CANCELLED'", id)).n), 1);
+  for (const [id, action] of [[small.id, 'SHOP_CANCELLED'], [raised.id, 'SHOP_CHANGE_APPROVED']])
+    assert.equal(Number((await persistence.one('SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = ?', id, action)).n), 1);
+  await call(`/admin/orders/${raised.id}/shop/cancel`, { token: admin.token, body: { reason: 'merchant_request', note: 'Frees the customer for the next orders' } });
 
   // 5. Auto-apply batch when policies are 'similar' and combined total stays within cap (0 pause).
   const order3 = await placeOrder([
@@ -777,6 +779,10 @@ try {
     body: { section: 'Grill', nameAr: 'فلافل', nameEn: 'Falafel', priceAgorot: 2000, byWeight: false, variantGroups: [] },
   });
   assert.equal(clearedEmpty.variantGroups, undefined);
+  // After the merchant clears all modifier groups, Buy Again must still flag the lost historical choice rather than silently dropping it.
+  const optAgainCleared = await call(`/orders/${optOrder.id}/shop/again`, { token: buyer.token, body: {} });
+  assert.equal(optAgainCleared.lines.length, 0);
+  assert.equal(optAgainCleared.changes[0].kind, 'unavailable');
 
   // 10. Merchant substitution into required-variant item: rejected without variants (400), priced accurately with valid variants.
   const buyer2 = await call('/auth/register', { body: { phone: '0599520004', name: 'Buyer2 W5', password: 'secret-w5-password' } });

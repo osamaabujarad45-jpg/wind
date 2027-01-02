@@ -1,9 +1,8 @@
 // Phase 10: Shared Palestinian Arabic + Levantine Arabizi place normalization.
-// Pure, offline-safe, deterministic — used by local offline search and server matching.
+// Pure, offline-safe, deterministic — use the same spelling fold as place identity and map search.
+import { foldPlace } from './model.ts';
 
 const ARABIC_INDIC = /[\u0660-\u0669\u06F0-\u06F9]/g;
-const DIACRITICS = /[\u064B-\u065F\u0670\u0640]/g;
-const PUNCT = /[-–—_.,/\\'"()[\]{}:;!?،؛؟]+/g;
 
 /** Fold Eastern Arabic (٠-٩) and Persian (۰-۹) digits to ASCII 0-9. */
 export function normalizeArabicDigits(text: string): string {
@@ -15,16 +14,7 @@ export function normalizeArabicDigits(text: string): string {
 
 /** Normalize Arabic hamza/alef/ta-marbuta/diacritics, digits, casing, and punctuation. */
 export function normalizePlaceText(text: string): string {
-  return normalizeArabicDigits(text)
-    .trim()
-    .toLowerCase()
-    .replace(DIACRITICS, '')
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .replace(PUNCT, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return foldPlace(String(text ?? ''));
 }
 
 /** Palestinian town & common landmark Latin/Arabizi aliases folded to canonical Arabic/English roots. */
@@ -63,6 +53,8 @@ const PALESTINIAN_ALIASES: Readonly<Record<string, readonly string[]>> = {
   jamea: ['جامعه'],
   jamia: ['جامعه'],
 };
+
+const aliasesFor = (key: string) => Object.hasOwn(PALESTINIAN_ALIASES, key) ? PALESTINIAN_ALIASES[key] : undefined;
 
 const ARABIZI_DIGITS: Readonly<Record<string, string>> = {
   '2': 'ا',
@@ -120,7 +112,7 @@ export function expandPlaceQuery(query: string): string[] {
   if (!norm) return [];
   const out = new Set<string>([norm]);
   const compact = norm.replace(/\s+/g, '');
-  const wholeAliases = PALESTINIAN_ALIASES[compact] ?? PALESTINIAN_ALIASES[norm];
+  const wholeAliases = aliasesFor(compact) ?? aliasesFor(norm);
   if (wholeAliases) for (const a of wholeAliases) out.add(normalizePlaceText(a));
   const tokens = norm.split(' ');
   let changed = false;
@@ -139,21 +131,25 @@ export function expandPlaceQuery(query: string): string[] {
     const t = tokens[0];
     if (t.length >= 4 && (t.startsWith('al') || t.startsWith('el'))) {
       const stripped = t.slice(2);
-      const sub = PALESTINIAN_ALIASES[stripped];
+      const sub = aliasesFor(stripped);
       if (sub) for (const a of sub) out.add(normalizePlaceText(a));
     }
   }
   return [...out];
 }
 
+// JavaScript's word-boundary assertion is ASCII-oriented; Arabic article removal instead uses
+// normalized word starts and keeps short or non-Arabic tokens intact.
+const withoutArticle = (text: string) => text.split(' ').map(word => /^ال[ء-غف-ي]{2}/u.test(word) ? word.slice(2) : word).join(' ');
+
 /** True when any expanded Arabic, English, or Levantine Arabizi candidate matches the normalized haystack. */
 export function placeMatchesQuery(haystack: string, query: string): boolean {
   const hay = normalizePlaceText(haystack);
   if (!hay) return false;
-  const hayStripped = hay.replace(/\bال/g, '');
+  const hayStripped = withoutArticle(hay);
   for (const candidate of expandPlaceQuery(query)) {
     if (hay.includes(candidate)) return true;
-    const stripped = candidate.replace(/\bال/g, '');
+    const stripped = withoutArticle(candidate);
     if (stripped.length >= 2 && hayStripped.includes(stripped)) return true;
   }
   return false;

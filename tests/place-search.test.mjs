@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { cities, samePlace } from '../src/model.ts';
+import { cities, city, crowKm, samePlace, servedCity } from '../src/model.ts';
 import { confirmPlace, mapChoices, pinCaption, placeAt, proposePlace, searchPlaces } from '../src/place-search.ts';
 
 const places = [
@@ -88,6 +88,23 @@ const nour = { name: 'صيدلية النور', latitude: 32.3104, longitude: 35
 assert.equal(samePlace(nour, { name: 'صيدليه النور', latitude: 32.311, longitude: 35.029 }), true, 'the same pharmacy, spelled with a plain ha, is one place');
 assert.equal(samePlace(nour, { ...nour, latitude: 31.9038, longitude: 35.2034 }), false, 'its namesake in Ramallah is another place');
 assert.equal(samePlace(nour, { name: 'مخبز الأمل', latitude: 32.3105, longitude: 35.0287 }), false, 'a different place next door stays');
+test('same-name entrances on opposite sides of a town boundary stay distinct offline', () => {
+  const ramallah = city('ramallah'), bireh = city('bireh');
+  const nearBoundary = (fraction) => ({
+    latitude: ramallah.latitude + fraction * (bireh.latitude - ramallah.latitude),
+    longitude: ramallah.longitude + fraction * (bireh.longitude - ramallah.longitude),
+  });
+  const west = nearBoundary(0.49), east = nearBoundary(0.51);
+  assert.equal(servedCity(west), 'ramallah');
+  assert.equal(servedCity(east), 'bireh');
+  assert.ok(crowKm(west, east) < 0.3);
+  assert.equal(samePlace({ ...west, name: 'بوابة النّور' }, { ...east, name: 'بوابه النور' }), false);
+  const saved = [
+    { id: 91, label: 'other', city: 'ramallah', note: 'بوابة النّور', point: west },
+    { id: 92, label: 'other', city: 'bireh', note: 'بوابه النور', point: east },
+  ];
+  assert.deepEqual(searchPlaces('بوابة، النور', saved, false).choices.map(hit => hit.saved?.point), [west, east]);
+});
 const sheet = readFileSync(new URL('../src/trip-search.tsx', import.meta.url), 'utf8');
 const filterSource = sheet.slice(sheet.indexOf('  const shownHits ='), sheet.indexOf('  const searchWider ='));
 assert.ok(filterSource && /wideHits\)\?\.map\(|\{wideHits\?\.map\(/.test(sheet), 'the search sheet renders filtered wider hits');
@@ -116,6 +133,21 @@ assert.equal(bare(pinCaption(pharmacy, 'صيدليه النور', 'en')), facts,
 const other = bare(pinCaption(pharmacy, 'Near the clock', 'en'));
 assert.ok(other.startsWith('صيدلية النور · ') && other.endsWith(facts), `another landmark: the caption names the mapped place, then its facts: ${other}`);
 const book = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8');
+test('revisiting an approved entrance reads its current reverse label', async () => {
+  const source = readFileSync(new URL('../src/reverse-place.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+  const exports = {};
+  const active = { ...pin, name: 'East Entrance', detail: '', placeKey: 'coord:poi:east entrance:31.9038,35.2034', source: 'wind_verified' };
+  const fallback = { ...pin, name: 'Ramallah', detail: '' };
+  let response = active;
+  runInNewContext(outputText, { exports, require(id) {
+    assert.equal(id, './api');
+    return { api: async () => response };
+  } });
+  assert.equal(await exports.reversePlace(pin, 'en'), active);
+  response = fallback;
+  assert.equal(await exports.reversePlace(pin, 'en'), fallback);
+});
 // MAP-3: the pin panel keeps one height, so the caption always holds its one line (empty when
 // nothing is known) instead of appearing, wrapping and moving the pin.
 assert.ok(book.includes('const pinLine = pinCaption(pinLabel, pinNote, language);') && book.includes('<Txt variant="caption" numberOfLines={1}>{pinLine}</Txt>')
@@ -130,7 +162,7 @@ const locateSrc = bookLf.slice(bookLf.indexOf('  async function locate() {'), bo
 {
   let label = pharmacy, movedTo = null;
   const ctx = {
-    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
+    AbortController, locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, step: 'pin', pinFor: 'dropoff', localityPin: false,
     pickupLocation: async () => ({ city: 'ramallah', point: { latitude: 31.9038, longitude: 35.2034 }, accuracy: 12 }),
     accountId: 7, setLocating() {}, setLocationError() {}, setHere() {}, rememberHere: async () => {},
     setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoved() {}, setPinMoving() {},
@@ -148,7 +180,7 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
 {
   let label = pharmacy, movedTo = null, step = 'search', moving = true, localityPreview = true;
   const ctx = {
-    locationRequest: { current: null }, pickupTouched: { current: false }, cancelIncomingShare() {}, setLocating() {},
+    locationRequest: { current: null }, pickupTouched: { current: false }, pinPointRef: { current: null }, cancelIncomingShare() {}, setLocating() {},
     pickupChosen: false, pickupPoint: null, dropoffChosen: false, dropoffPoint: null, here: null, previewFrom: null,
     city: () => ({ latitude: 31.9, longitude: 35.2 }), pickupCity: 'ramallah', dropoffCity: 'ramallah',
     setPinFor() {}, setPinNote() {}, setPinCenter() {}, setPinPoint(p) { movedTo = p; }, setPinLabel(v) { label = v; }, setPinMoving(v) { moving = v; },
@@ -164,3 +196,323 @@ const openPinSrc = bookLf.slice(bookLf.indexOf('  const openPin = ('), bookLf.in
   assert.equal(step, 'pin');
 }
 console.log('Place search: map hits, Arabic/English matching, empty/offline/outside feedback and pin safety passed');
+
+import test from 'node:test';
+// Ordinary offline saved search must agree with the canonical model's identity spelling rules.
+{
+  const { placeMatchesQuery } = await import('../src/place-normalize.ts');
+  const ram = { latitude: 31.9038, longitude: 35.2034 };
+  const entries = [
+    { id: 401, label: 'other', city: 'ramallah', note: 'مكتبة نور', point: ram },
+    { id: 402, label: 'other', city: 'ramallah', note: 'مكتبة\u200f الهدى', point: ram },
+    { id: 403, label: 'other', city: 'ramallah', note: 'École Qaisārīa', point: ram },
+    { id: 404, label: 'other', city: 'ramallah', note: 'مؤسسة رؤيا', point: ram },
+    { id: 405, label: 'other', city: 'ramallah', note: 'Constructor Hall', point: ram },
+    { id: 406, label: 'other', city: 'gaza', note: 'مكتبة نور', point: { latitude: 31.5017, longitude: 34.4668 } },
+  ];
+  for (const [query, id] of [
+    ['مكتبة النور', 401], ['مكتبة الهدى', 402], ['ecole qaisaria', 403],
+    ['موسسه رويا', 404], ['constructor', 405],
+  ]) test(`offline saved recall preserves visible identity: ${query}`, () => {
+    const result = searchPlaces(query, entries, false);
+    assert.deepEqual(result.choices.map(hit => hit.key), [`saved:${id}`], `offline recall: ${query}`);
+    assert.deepEqual(result.choices[0].saved.point, ram, 'saved identity retains its exact original point');
+    assert.equal(result.offline, true);
+    assert.equal(result.feedback, null);
+  });
+  test('offline controls preserve empty/unserved and unrelated result behavior', () => {
+  assert.deepEqual(searchPlaces('مكتبة الصفا', entries, false), { choices: [], feedback: 'offline', offline: true });
+  assert.deepEqual(searchPlaces('مكتبة النور', [entries[5]], false), { choices: [], feedback: 'offline', offline: true });
+  assert.ok(placeMatchesQuery('ملعب قمر', 'ملعب القمر'), 'optional Arabic article is handled at a word boundary');
+  assert.ok(!placeMatchesQuery('مكتب الباص', 'مكتب القمر'), 'same category is not a match for a different name');
+  });
+}
+
+// Deterministic transpiled-component harness: real PlaceSuggestionForm code, mock React hooks and
+// network responses. This is not native/device or external-provider evidence.
+{
+  const [model, rules, { copy }] = await Promise.all([
+    import('../src/model.ts'), import('../src/place-rules.ts'), import('../src/copy.ts'),
+  ]);
+  const source = readFileSync(new URL('../src/place-suggestion.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const drain = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const old = { id: 101, nameAr: 'مكتبة سابقة', nameEn: 'Previous library', status: 'approved' };
+  const added = { id: 102, nameAr: 'مكتبة جديدة', nameEn: 'New library', status: 'pending' };
+  const point = { latitude: 31.9038, longitude: 35.2034 };
+  function fixture(language) {
+    const states = [], refs = [];
+    let stateCursor = 0, refCursor = 0, effectRan = false, effect;
+    const get = deferred(), post = deferred(), requests = [];
+    const element = (type, props) => ({ type, props });
+    const walk = (node, out = []) => {
+      if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
+      if (!node || typeof node !== 'object') return out;
+      out.push(node); walk(node.props?.children, out); return out;
+    };
+    const mocks = {
+      react: {
+        useState(initial) {
+          const n = stateCursor++;
+          if (!(n in states)) states[n] = typeof initial === 'function' ? initial() : initial;
+          return [states[n], next => { states[n] = typeof next === 'function' ? next(states[n]) : next; }];
+        },
+        useRef(initial) {
+          const n = refCursor++;
+          if (!(n in refs)) refs[n] = { current: initial };
+          return refs[n];
+        },
+        useEffect(fn) { if (!effectRan) { effectRan = true; effect = fn; } },
+      },
+      'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+      'react-native': { Keyboard: { dismiss() {} }, StyleSheet: { create: s => s }, View: 'View' },
+      './api': { apiSessionRevision: () => 1, api(path, payload) {
+        assert.equal(path, '/me/place-suggestions');
+        requests.push({ path, payload });
+        return payload === undefined ? get.promise : post.promise;
+      }, errorCode: () => '' },
+      './model': model, './place-rules': rules, './pin-sheet': { __esModule: true, default: 'PinSheet' },
+      './scene-map': { BaselinePin: 'BaselinePin' },
+      './ui': { Button: 'Button', Card: 'Card', Check: 'Check', ErrorText: 'ErrorText', Field: 'Field',
+        Header: 'Header', Screen: 'Screen', Txt: 'Txt', useCopy: () => ({ c: copy[language], language, err: String }) },
+      './theme': { radius: {}, space: [] },
+      './theme-context': { themedStyles: fn => () => fn(), useTheme: () => ({ palette: {} }) },
+    };
+    const mod = { exports: {} };
+    runInNewContext(compiled, { module: mod, exports: mod.exports, require(id) {
+      assert.ok(id in mocks, `unexpected PlaceSuggestionForm require: ${id}`);
+      return mocks[id];
+    } });
+    const props = { draft: { city: 'ramallah', point, nameAr: added.nameAr, nameEn: added.nameEn } };
+    function render() {
+      stateCursor = refCursor = 0;
+      const tree = mod.exports.PlaceSuggestionForm(props);
+      if (effect) { const fn = effect; effect = undefined; fn(); }
+      return tree;
+    }
+    function submit() {
+      let tree = render();
+      const pin = walk(tree).find(n => n.type === 'BaselinePin');
+      pin.props.onGesture(); pin.props.onChange(point);
+      tree = render();
+      walk(tree).find(n => n.type === 'Check').props.onChange(true);
+      tree = render();
+      assert.equal(tree.props.footer.props.disabled, false);
+      tree.props.footer.props.onPress();
+      assert.equal(requests.filter(r => r.payload).length, 1);
+      assert.equal(requests.find(r => r.payload).payload.latitude, point.latitude);
+      assert.equal(requests.find(r => r.payload).payload.longitude, point.longitude);
+    }
+    const captions = () => walk(render()).filter(n => n.type === 'Txt' && n.props.variant === 'caption').map(n => String(n.props.children));
+    return { render, submit, captions, get, post };
+  }
+  const includes = (rows, item, language) => rows.some(s => s.includes(language === 'ar' ? item.nameAr : item.nameEn));
+  for (const language of ['en', 'ar']) test(`suggestion late initial list preserves newer receipt (${language})`, async () => {
+    const h = fixture(language);
+    h.render(); h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    assert.ok(includes(h.captions(), added, language), 'successful addition is visible before the initial list returns');
+    h.get.resolve({ suggestions: [old] }); await drain();
+    const rows = h.captions();
+    assert.ok(includes(rows, added, language), 'late initial response must not erase a successful newer submission');
+    assert.ok(includes(rows, old, language), 'late initial response still fills the existing history');
+    assert.ok(rows[0].includes(language === 'ar' ? added.nameAr : added.nameEn), 'new submission remains first');
+  });
+  // Normal ordering retains both records, and an overlapping initial list does not duplicate a newer receipt.
+  test('suggestion initial list first preserves history and new receipt', async () => {
+    const h = fixture('en'); h.render(); h.get.resolve({ suggestions: [old] }); await drain();
+    h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    assert.ok(includes(h.captions(), added, 'en') && includes(h.captions(), old, 'en'));
+  });
+  test('suggestion late same-id list does not replace newer receipt', async () => {
+    const h = fixture('ar'); h.render(); h.submit(); h.post.resolve({ suggestion: added }); await drain();
+    h.get.resolve({ suggestions: [{ ...added, status: 'approved' }, old] }); await drain();
+    const rows = h.captions();
+    assert.equal(rows.filter(row => row.includes(added.nameAr)).length, 1);
+    assert.ok(rows[0].includes(copy.ar.placeSuggestPending), 'newer submission receipt wins over the stale same-id list row');
+  });
+}
+
+// Ticket #48: place-suggest.tsx draft guard (inactive city, out-of-area point, wrong-town alignment, bidi cleanup)
+// and places.tsx add/denied-GPS/out-of-area/offline recovery without silent wrong-town pins.
+{
+  const [model, rules, { copy, fill }] = await Promise.all([
+    import('../src/model.ts'), import('../src/place-rules.ts'), import('../src/copy.ts'),
+  ]);
+  const compile = rel => ts.transpileModule(readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const walk = (node, out = []) => {
+    if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
+    if (!node || typeof node !== 'object') return out;
+    out.push(node); walk(node.props?.children, out); return out;
+  };
+  const element = (type, props) => ({ type, props });
+  const plain = value => JSON.parse(JSON.stringify(value)); // route and event payloads originate in a VM realm
+
+  const suggestMod = { exports: {} };
+  runInNewContext(compile('app/place-suggest.tsx'), {
+    module: suggestMod, exports: suggestMod.exports,
+    require(id) {
+      if (id === 'react/jsx-runtime') return { jsx: element, jsxs: element, Fragment: 'Fragment' };
+      if (id === 'expo-router') return { useLocalSearchParams: () => ({}) };
+      if (id === '../model') return model;
+      if (id === '../place-rules') return rules;
+      if (id === '../place-suggestion') return { PlaceSuggestionForm: 'PlaceSuggestionForm' };
+      throw new Error(`unexpected place-suggest require: ${id}`);
+    },
+  });
+  const { buildPlaceSuggestionDraft } = suggestMod.exports;
+
+  test('place-suggest rejects inactive cities and out-of-area points and aligns city with served pin', () => {
+    const tulkarmEntrance = { latitude: 32.31462, longitude: 35.03005 };
+    const aligned = buildPlaceSuggestionDraft({
+      city: 'ramallah',
+      latitude: String(tulkarmEntrance.latitude),
+      longitude: String(tulkarmEntrance.longitude),
+      name: ' \u200Fمدخل المستشفى\u202E ',
+    });
+    assert.deepEqual(plain(aligned), { city: 'tulkarm', point: tulkarmEntrance, nameAr: 'مدخل المستشفى' },
+      'valid served pin aligns city to its actual town and strips invisible bidi marks');
+
+    const inactive = buildPlaceSuggestionDraft({ city: 'gaza', latitude: '31.5017', longitude: '34.4668', name: 'Old Gate' });
+    assert.deepEqual(plain(inactive), { city: 'ramallah', point: null, nameEn: 'Old Gate' },
+      'inactive city and Gaza coordinates are rejected instead of opening outside the served area');
+
+    const outside = buildPlaceSuggestionDraft({ city: 'nablus', latitude: '32.0853', longitude: '34.7818', name: ['Al-Najah Gate', 'Ignored'] });
+    assert.deepEqual(plain(outside), { city: 'nablus', point: null, nameEn: 'Al-Najah Gate' },
+      'out-of-area Tel Aviv coordinates drop the pin while keeping the valid served city and first param');
+
+    const emptyCoords = buildPlaceSuggestionDraft({ city: 'hebron', latitude: '', longitude: '', name: '' });
+    assert.deepEqual(plain(emptyCoords), { city: 'hebron', point: null, nameEn: '' },
+      'empty coordinate strings do not parse to 0,0');
+    const hexadecimal = buildPlaceSuggestionDraft({ city: 'hebron', latitude: '0x20', longitude: '35.3' });
+    assert.equal(hexadecimal.point, null, 'a non-decimal route value cannot seed an entrance pin');
+  });
+
+  const depsChanged = (prev, deps) => !prev || !deps || deps.some((v, idx) => !Object.is(v, prev.deps?.[idx]));
+
+  function mountSavedPlaces({ language = 'ar', add, data, error, remembered = null } = {}) {
+    const states = [], effects = [], timers = [], calls = [];
+    let cursor = 0, currentData = data;
+    const setParams = [];
+    const ui = Object.fromEntries('Button Choices Empty ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(k => [k, k]));
+    const mod = { exports: {} };
+    const mocks = {
+      react: {
+        useState(init) {
+          const i = cursor++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+          return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }];
+        },
+        useEffect(fn, deps) {
+          const i = cursor++, prev = effects[i];
+          if (depsChanged(prev, deps)) {
+            prev?.cleanup?.();
+            effects[i] = { deps, cleanup: fn() };
+          }
+        },
+      },
+      'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+      'react-native': { BackHandler: { addEventListener: () => ({ remove() {} }) }, View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
+      'expo-router': { Redirect: 'Redirect', router: { setParams: p => setParams.push(p), replace() {} }, useLocalSearchParams: () => (add ? { add } : {}) },
+      '../model': model,
+      '../pin-sheet': { __esModule: true, default: 'PinSheet' },
+      '../api': {
+        api: async (...args) => { calls.push(args); return currentData ?? { saved: [], recent: [] }; },
+        useApi: () => ({ data: currentData, error, reload() {}, setData: next => { currentData = next; } }),
+      },
+      '../pickup-location': { pickupLocation: async () => { throw new Error('permission'); }, rememberedHere: () => remembered },
+      '../ui': { ...ui, useCopy: () => ({ c: copy[language], language, err: code => `err:${code}` }), haptic: { success() {}, error() {} }, fill, confirm: () => {} },
+      '../session': { useSession: () => ({ me: { user: { id: 7, role: 'customer' } } }) },
+      '../wind-kit': { SkeletonList: 'SkeletonList' },
+      '../theme': { space: [0, 4, 8, 12, 16] },
+    };
+    runInNewContext(compile('app/places.tsx'), {
+      module: mod, exports: mod.exports, setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
+      require(id) {
+        assert.ok(id in mocks, `unexpected places.tsx require: ${id}`);
+        return mocks[id];
+      },
+    });
+    const render = () => { cursor = 0; return mod.exports.default(); };
+    const flushTimers = () => { while (timers.length) timers.shift()(); };
+    return { render, flushTimers, calls, setParams, replaceData: next => { currentData = next; } };
+  }
+
+  test('places.tsx add flow with denied GPS never fabricates a Ramallah pin and blocks out-of-area points', async () => {
+    const tulkarmEntrance = { latitude: 32.31462, longitude: 35.03005 };
+    const h = mountSavedPlaces({ language: 'ar', add: 'home', data: { saved: [], recent: [] }, remembered: null });
+    h.render();
+    h.flushTimers();
+    let tree = h.render();
+    let pinSheet = walk(tree).find(n => n.type === 'PinSheet');
+    assert.ok(pinSheet, 'add=home opens the map pin sheet');
+    await assert.rejects(pinSheet.props.onLocate(new AbortController().signal, true), /permission/);
+    // Closing the map sheet without confirming (e.g. after denied GPS) must NOT leave an unconfirmed Ramallah pin.
+    pinSheet.props.onClose();
+    tree = h.render();
+    const field = walk(tree).find(n => n.type === 'Field');
+    field.props.onChangeText('باب مستشفى ثابت ثابت');
+    tree = h.render();
+    const saveBtn = walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.save);
+    assert.equal(saveBtn.props.disabled, true, 'Save stays disabled until a real pin is confirmed on the map');
+    assert.equal(saveBtn.props.hint, copy.ar.placeSuggestLocation, 'disabled Save states the pin requirement');
+    saveBtn.props.onPress();
+    assert.equal(h.calls.length, 0, 'cancelled pin never submits a silent Ramallah city-centre pin');
+
+    // Reopen map, reject an out-of-area point, then confirm the real Tulkarm entrance pin.
+    walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.setOnMap).props.onPress();
+    tree = h.render();
+    pinSheet = walk(tree).find(n => n.type === 'PinSheet');
+    assert.equal(pinSheet.props.pointIssue({ latitude: 32.0853, longitude: 34.7818 }), copy.ar.placeOutsideArea);
+    pinSheet.props.onConfirm({ latitude: 32.0853, longitude: 34.7818 });
+    tree = h.render();
+    assert.ok(walk(tree).find(n => n.type === 'PinSheet'), 'out-of-area point is refused and keeps PinSheet open');
+    assert.equal(walk(tree).find(n => n.type === 'ErrorText').props.children, copy.ar.placeOutsideArea);
+
+    pinSheet.props.onConfirm(tulkarmEntrance);
+    tree = h.render();
+    assert.equal(walk(tree).find(n => n.type === 'PinSheet'), undefined);
+    const enabledSave = walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.save);
+    assert.equal(enabledSave.props.disabled, false);
+    enabledSave.props.onPress();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(plain(h.calls[0]), ['/me/places', { label: 'home', city: 'tulkarm', note: 'باب مستشفى ثابت ثابت', point: tulkarmEntrance }]);
+  });
+
+  test('a refreshed list cannot turn a deleted saved-place draft into an add', () => {
+    const place = { id: 9, label: 'work', city: 'tulkarm', note: 'East gate', point: { latitude: 32.30378, longitude: 35.02958 } };
+    const h = mountSavedPlaces({ add: 'home', data: { saved: [place], recent: [] } });
+    walk(h.render()).find(node => node.type === 'ListRow').props.onPress();
+    assert.ok(walk(h.render()).some(node => node.type === 'Field'));
+    h.replaceData({ saved: [], recent: [] });
+    assert.ok(!walk(h.render()).some(node => node.type === 'Field'), 'the obsolete draft is no longer actionable');
+    assert.equal(h.calls.length, 0);
+  });
+
+  test('places.tsx uses an existing served saved place as camera start under denied GPS and preserves list on offline error', () => {
+    const tulkarmWork = { id: 9, label: 'work', city: 'tulkarm', note: 'دوار السلام', point: { latitude: 32.30378, longitude: 35.02958 }, pinSaved: true };
+    const withSaved = mountSavedPlaces({ language: 'en', add: 'home', data: { saved: [tulkarmWork], recent: [] }, remembered: null });
+    withSaved.render();
+    withSaved.flushTimers();
+    const pinSheet = walk(withSaved.render()).find(n => n.type === 'PinSheet');
+    assert.deepEqual(pinSheet.props.start, tulkarmWork.point, 'denied GPS centers map on an existing served saved place instead of wrong town');
+
+    const offlineInitial = mountSavedPlaces({ language: 'en', data: undefined, error: 'network' });
+    const loading = walk(offlineInitial.render()).find(n => n.type === 'Loading');
+    assert.equal(loading?.props.failed, true, 'offline initial load shows retryable failure state');
+
+    const offlineStale = mountSavedPlaces({ language: 'en', data: { saved: [tulkarmWork], recent: [] }, error: 'network' });
+    const staleTree = offlineStale.render();
+    assert.ok(walk(staleTree).find(n => n.type === 'ListRow'), 'offline refresh error keeps previously loaded saved places visible');
+    assert.equal(walk(staleTree).find(n => n.type === 'ErrorText').props.children, 'err:network');
+  });
+}

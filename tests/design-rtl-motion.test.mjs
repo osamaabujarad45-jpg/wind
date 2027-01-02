@@ -256,9 +256,9 @@ assert.ok(routeNativeSource.includes('bottom: 34 + (props.insets?.bottom ?? 0)')
 assert.ok(mapSheetSource.includes('!focused || !open || !expandable') && mapSheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'MapSheet collapses on Android hardware Back only while focused');
 assert.ok(shopSource.includes('disabled={!merchantOpen || !available}') && shopSource.includes('canIncrease={merchantOpen && available}') && shopSource.includes('c.shopNowUnavailable'), 'shop items respect item.available on Add and QtyControl increases while allowing decrease/removal');
 assert.ok(supportSource.includes("for (const m of fresh) announce(`${c.supportFromWind}: ${m.body}`, { once: `support:${m.id}` });") && !supportSource.includes('borderRadius: 14'), 'support queues every incoming staff reply in order and uses token radius');
-assert.ok(bookSource.includes('contentContainerStyle={{ gap: space[2] }}') && pinSheetSource.includes('contentContainerStyle={{ gap: 8 }}'),
-  'pin controls use 8dp spacing and preserve 48dp hit areas when height is constrained');
-assert.ok(pinSheetSource.includes("<IconButton compact icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet uses compact locate IconButton to match book pin mode');
+assert.ok(/<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\}[^\n]*\n\s*<ControlStrip>/.test(pinSheetSource),
+  'pin controls are one strip of 48dp keys that scrolls when height is constrained');
+assert.ok(pinSheetSource.includes("<IconButton icon={locating ? 'hourglass-outline' : 'locate'}"), 'PinSheet keeps locate, and says when it is locating');
 const countdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitSource.includes('{isolate(name)}') && !countdownSection.includes('accessibilityLiveRegion'), 'PersonRow isolates names and Countdown omits ticking live-region spam');
 
@@ -268,7 +268,7 @@ assert.ok(driverIndexSource.includes('trailing={earn(selected)}') && driverIndex
 assert.ok(uiSource.includes('secondary: { bg: colors.actionSoft, fg: colors.onActionSoft }') && uiSource.includes('const stackTrailing = !!trailing && fontScale > wrapAbove;') && uiSource.includes("justifyContent: 'space-between', flexWrap: 'wrap', alignContent: 'center', rowGap: 2, columnGap: 10, paddingVertical: 8"), 'Button secondary uses Wind 4 colors.actionSoft/onActionSoft and wraps/stacks trailing figure cleanly on web zoom and native large text');
 
 // Cash pricing Group 1: SafetyRow + MoneyLine in wind-kit, parcel pricing views (B-ParcelPrice, B-PinNeeded, B-Unavailable) wired in book.tsx.
-assert.ok(kitSource.includes('export function SafetyRow(') && kitSource.includes('palette.bluePale') && kitSource.includes('export function MoneyLine('), 'wind-kit exports SafetyRow (Safety Sky) and MoneyLine');
+assert.ok(kitSource.includes('export function SafetyRow(') && kitSource.includes('palette.muted') && kitSource.includes('export function MoneyLine('), 'wind-kit exports neutral SafetyRow and MoneyLine');
 const parcelViewsSource = fs.readFileSync(path.join(srcDir, 'parcel-pricing-views.tsx'), 'utf8');
 assert.ok(parcelViewsSource.includes('export function ParcelPriceSection') && parcelViewsSource.includes('export function ParcelPinNeededCard') && !parcelViewsSource.includes('export function ParcelPinOverlay') && parcelViewsSource.includes('export function RouteUnavailableCard'), 'parcel-pricing-views exports B-ParcelPrice, B-PinNeeded and B-Unavailable without a second floating price');
 assert.ok(bookSource.includes('<ParcelPriceSection') && bookSource.includes('<ParcelPinNeededCard') && bookSource.includes('<RouteUnavailableCard'), 'book.tsx wires all three parcel cash-pricing views');
@@ -285,20 +285,20 @@ assert.ok(kitSource.includes("tone?: 'muted' | 'clay'") && kitSource.includes('p
 assert.ok(cashCodeViewsSource.includes('export function CaptainCollectCard') && cashCodeViewsSource.includes('export function CaptainTripCodePanel') && cashCodeViewsSource.includes('export function SenderPickupCodeCard'), 'cash-code-views exports D-Collect, D-TripCode, and O-PickupCode');
 assert.ok(orderScreenSource.includes('<CaptainCollectCard') && orderScreenSource.includes('<CaptainTripCodePanel') && orderScreenSource.includes('<SenderPickupCodeCard') && orderScreenSource.includes('<CodeField label={codeLabel} length={4}'), 'order/[id].tsx wires D-Collect, D-TripCode (4-cell CodeField), and O-PickupCode');
 assert.ok(orderScreenSource.includes('hideParcelDeliveryCode') && orderScreenSource.includes('!hideParcelDeliveryCode') && orderScreenSource.includes('order.recipientName || c.recipient') && orderScreenSource.includes("pathname: '/support', params: { order: String(order.id) }"), 'order/[id].tsx gates delivery handoverCode at parcel pickup, keeps recipient fallback truthful, and passes numeric order id to /support');
-assert.ok(!cashCodeViewsSource.includes('pickupCallThroughWind') && cashCodeViewsSource.includes('title={c.call}') && cashCodeViewsSource.includes("const senderPays = order.cashPayer === 'sender';"), 'SenderPickupCodeCard uses truthful direct-call label c.call and treats legacy null cashPayer as delivery-paid');
+assert.ok(!cashCodeViewsSource.includes('pickupCallThroughWind') && cashCodeViewsSource.includes("const senderPays = order.cashPayer === 'sender';") && orderScreenSource.includes('<CaptainCard name={order.driverName}') && orderScreenSource.includes('onCall={!hearingMode && order.driverPhone'), 'SenderPickupCodeCard stays focus-only while CaptainCard owns direct Call and treats legacy null cashPayer as delivery-paid');
 // Cash pricing Group 4: B-RideReview, D-JobsFix, D-SharedJob, R-ReceiptCash wired across book.tsx, driver/index.tsx, and receipt/[id].tsx.
 const rideViewsSource = fs.readFileSync(path.join(srcDir, 'ride-pricing-views.tsx'), 'utf8');
 const receiptSource = fs.readFileSync(path.join(srcDir, 'app/receipt/[id].tsx'), 'utf8');
 assert.ok(rideViewsSource.includes('export function RideReviewSection') && rideViewsSource.includes('export function CaptainSharedJobCard') && rideViewsSource.includes('export function ReceiptCashHeader') && rideViewsSource.includes('export function ReceiptTipNote') && rideViewsSource.includes('export function ReceiptRatingCard'), 'ride-pricing-views exports B-RideReview, D-SharedJob, and R-ReceiptCash components');
 assert.ok(bookSource.includes('<RideReviewSection') && bookSource.includes('sharedRideAllowed(pickupCity, dropoffCity)') && bookSource.includes('quotedTotal={price}') && bookSource.includes('c.rideRequestCash'), 'book.tsx wires B-RideReview with Tulkarm<->Nablus shared corridor gating, authoritative quotedTotal, and cash CTA');
-assert.ok(driverIndexSource.includes('<CaptainSharedJobCard') && driverIndexSource.includes('styles.decisionSelected') && driverIndexSource.includes('minWidth: 120'), 'driver/index.tsx wires D-JobsFix single-filled selected card, 120px single-line offer button, and D-SharedJob');
+assert.ok(driverIndexSource.includes('<CaptainSharedJobCard') && driverIndexSource.includes('styles.earnSign, assigned ? styles.earnPlain : { backgroundColor: colors.sign }') && driverIndexSource.includes('minWidth: 120'), 'driver/index.tsx leads the opened job with what it pays, 120px single-line offer button, and D-SharedJob');
 assert.ok(receiptSource.includes('<ReceiptCashHeader') && receiptSource.includes('<ReceiptTipNote />') && receiptSource.includes('<ReceiptRatingCard') && receiptSource.includes('useOnce') && receiptSource.includes('c.receiptPromo'), 'receipt/[id].tsx wires R-ReceiptCash hero total, promo dash line, PAY-08 tip note, and useOnce-guarded inline customer rating');
 // Cash pricing Group 5: P-CartPrice, D-ShopFee, and P-DriverLowered wired across shop/cart.tsx, driver/index.tsx, and shop-ui.tsx.
 const shopPricingViewsSource = fs.readFileSync(path.join(srcDir, 'shop-pricing-views.tsx'), 'utf8');
 const cartSource = fs.readFileSync(path.join(srcDir, 'app/shop/cart.tsx'), 'utf8');
 const shopUiSource = fs.readFileSync(path.join(srcDir, 'shop-ui.tsx'), 'utf8');
-assert.ok(shopPricingViewsSource.includes('export function ShopCartLowerNote') && shopPricingViewsSource.includes('export function CaptainShopFeePanel') && shopPricingViewsSource.includes('export function ShopDriverLoweredCard'), 'shop-pricing-views exports P-CartPrice, D-ShopFee, and P-DriverLowered components');
-assert.ok(cartSource.includes('<ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx wires P-CartPrice SafetyRow, olive ₪0 service fee, and total-labeled Place order CTA');
+assert.ok(!shopPricingViewsSource.includes('ShopCartLowerNote') && shopPricingViewsSource.includes('export function CaptainShopFeePanel') && shopPricingViewsSource.includes('export function ShopDriverLoweredCard'), 'shop-pricing-views drops P-CartPrice prose and keeps D-ShopFee and P-DriverLowered components');
+assert.ok(!cartSource.includes('ShopCartLowerNote') && cartSource.includes('palette.olive') && cartSource.includes('trailing={money((goods + fees) / 100)}'), 'shop/cart.tsx drops repeated fee prose and keeps olive ₪0 service fee and total-labeled Place order CTA');
 assert.ok(driverIndexSource.includes('<CaptainShopFeePanel') && driverIndexSource.includes('deliveryFee: chosenFee'), 'driver/index.tsx wires D-ShopFee downward-only fee chips and accept payload');
 assert.ok(shopUiSource.includes('<ShopDriverLoweredCard') && shopUiSource.includes('originalDeliveryFeeAgorot'), 'shop-ui.tsx wires P-DriverLowered informational notice and strikethrough lowered fee');
 // Cash pricing Group 6: D-Problem, D-NoShow, O-Cancel, D-Chat, D-Call, D-Earnings and month-plan removal.
@@ -307,11 +307,11 @@ const earningsSource = fs.readFileSync(path.join(srcDir, 'app/driver/earnings.ts
 assert.ok(flowViewsSource.includes('export function ProblemSheetCard') && flowViewsSource.includes('export function NoShowDecisionCard') && flowViewsSource.includes('export function CancelOrderCard') && flowViewsSource.includes('export function TripCallModal'), 'flow-views exports D-Problem, D-NoShow, O-Cancel, and D-Call components');
 assert.ok(orderScreenSource.includes('<ProblemSheetCard') && orderScreenSource.includes('<NoShowDecisionCard') && orderScreenSource.includes('<CancelOrderCard') && orderScreenSource.includes('<TripCallModal') && orderScreenSource.includes('c.chatPrivacyNote') && orderScreenSource.includes('c.chatMessagesOnlySub') && orderScreenSource.includes('c.chatQuickReplies'), 'order/[id].tsx wires D-Problem, D-NoShow, O-Cancel, D-Call, and D-Chat upgrades');
 assert.ok(!earningsSource.includes('PlanCard') && earningsSource.includes('c.earningsAfterCut') && earningsSource.includes('c.earningsHandInOffice') && earningsSource.includes('c.earningsTipsNote'), 'driver/earnings.tsx wires D-Earnings and drops month-plan PlanCard');
-// Cash pricing Group 7: Q-CaptainCar, Q-CaptainPapers (insurance "Not needed for now"), Q-DocCamera wired in captain-apply.tsx.
+// Cash pricing Group 7: Q-CaptainCar, Q-CaptainPapers (insurance "Not needed for now") wired in captain-apply.tsx.
 const captainSignupViewsSource = fs.readFileSync(path.join(srcDir, 'captain-signup-views.tsx'), 'utf8');
 const captainApplySource = fs.readFileSync(path.join(srcDir, 'app/captain-apply.tsx'), 'utf8');
-assert.ok(captainSignupViewsSource.includes('export function CaptainCarStep') && captainSignupViewsSource.includes('export function CaptainPapersStep') && captainSignupViewsSource.includes('export function DocCameraModal') && captainSignupViewsSource.includes('c.captainInsuranceNotNeeded'), 'captain-signup-views exports Q-CaptainCar, Q-CaptainPapers (with insurance deferred), and Q-DocCamera');
-assert.ok(captainApplySource.includes('<CaptainCarStep') && captainApplySource.includes('<CaptainPapersStep') && captainApplySource.includes('<DocCameraModal'), 'captain-apply.tsx wires all Group 7 captain sign-up steps');
+assert.ok(captainSignupViewsSource.includes('export function CaptainCarStep') && captainSignupViewsSource.includes('export function CaptainPapersStep') && captainSignupViewsSource.includes('export function PaperNumberModal') && captainSignupViewsSource.includes('c.captainInsuranceNotNeeded'), 'captain-signup-views exports Q-CaptainCar, Q-CaptainPapers (with insurance deferred), and the paper number sheet');
+assert.ok(captainApplySource.includes('<CaptainCarStep') && captainApplySource.includes('<CaptainPapersStep') && captainApplySource.includes('<PaperNumberModal'), 'captain-apply.tsx wires all Group 7 captain sign-up steps');
 
 // R2.1: Skeleton shimmer respects useReducedMotion and cleans up on unmount; kit, MapSheet, and admin/support avoid off-scale drift.
 const adminSupportSource = fs.readFileSync(path.join(srcDir, 'app/admin/support.tsx'), 'utf8');
@@ -346,7 +346,8 @@ const offerClockSource = fs.readFileSync(path.join(srcDir, 'driver-offer-clock.t
 const kitCountdownSection = kitSource.slice(kitSource.indexOf('export function Countdown'), kitSource.indexOf('export function Banner'));
 assert.ok(kitCountdownSection.includes("'problem'") && kitCountdownSection.includes('palette.error') && kitCountdownSection.includes('accessibilityElementsHidden') && kitCountdownSection.includes('importantForAccessibility="no-hide-descendants"'), 'Countdown supports problem urgency tone and hides decorative meter track from assistive tech');
 assert.ok(offerClockSource.includes('total = 15') && offerClockSource.includes('total?: number'), 'OfferClock accepts optional total defaulting to 15');
-assert.ok(offerClockSource.includes('<Countdown') && offerClockSource.includes("tone={seconds <= 5 ? 'problem' : 'attention'}") && offerClockSource.includes('outcome={seconds === 0 ? c.dispatchExpired : c.err_dispatch_offer_closed}'), 'OfferClock delegates to kit Countdown with <=5s problem urgency and end-outcome text');
+assert.ok(offerClockSource.includes('<Countdown') && offerClockSource.includes("tone={seconds <= 5 ? 'problem' : 'attention'}") && offerClockSource.includes("outcome={seconds === 0 ? '' : c.err_dispatch_offer_closed}"), 'OfferClock delegates to kit Countdown with <=5s problem urgency and end-outcome text');
+assert.ok(offerClockSource.includes('label={seconds === 0 ? c.dispatchExpired : c.dispatchOfferSettings}') && offerClockSource.includes("left={seconds === 0 ? ltr('0:00') : fill(c.dispatchOfferSeconds, { n: seconds })}"), 'OfferClock says the seconds once, and a lapsed offer says it expired once');
 assert.ok(offerClockSource.includes('AccessibilityInfo.announceForAccessibility(aloud(announcement))') && offerClockSource.includes('accessibilityLiveRegion="polite"'), 'OfferClock preserves native and web accessibility announcements');
 assert.ok(driverIndexSource.includes('offerWindowSeconds(order.dispatch.myOffer)') && driverIndexSource.includes('Number.isFinite(span) && span > 0'), 'driver/index.tsx guards computed offer window before passing total to OfferClock');
 
@@ -355,8 +356,10 @@ const roadsSource = fs.readFileSync(path.join(srcDir, 'app/roads.tsx'), 'utf8');
 assert.ok(roadsSource.includes('sortRoadsByUrgency(') && roadsSource.includes('<FilterChips label={c.roadCities}') && roadsSource.includes('<SkeletonList rows={4} />'), 'roads.tsx adopts urgency sorting, corridor FilterChips, and SkeletonList');
 assert.doesNotMatch(roadsSource, /paddingHorizontal:\s*14\b|marginTop:\s*10\b/, 'roads.tsx avoids off-scale 14/10 spacing drift');
 assert.ok(shopSource.includes('<SkeletonCard />') && shopSource.includes('<SkeletonList rows={4} decorative />'), 'shop/[id].tsx renders SkeletonCard + decorative SkeletonList on initial load');
-assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('{!!hours && <Txt variant="caption"'), 'shop/[id].tsx displays today hours for open shops as well as closed ones');
-assert.ok(shopSource.includes('<ShopFacts shop={m} />') && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 2, 'shop/[id].tsx shows the shared shop facts and uses tabular-nums on item prices');
+assert.ok(!shopSource.includes('!m.open && hours') && shopSource.includes('shopEta'), 'shop/[id].tsx keeps the compact W1A hours/ETA header for open and closed shops');
+assert.ok(!shopSource.includes('<ShopFacts shop={m} />') && shopSource.includes('shopEta') && shopSource.includes('facts')
+  && (shopSource.match(/fontVariant:\s*\['tabular-nums'\]/g)?.length ?? 0) >= 2,
+  'shop/[id].tsx uses the compact W1A header and facts row with shopEta and tabular-nums prices');
 
 // R4.2: Corridor road alerts urgency + town deep-link, PlaceSheet semantic open/closed & ODbL attribution, Receipt shimmer & tabular-nums, Support shimmer, and Shop Cart Note.
 const placeSheetSource = fs.readFileSync(path.join(srcDir, 'place-sheet.tsx'), 'utf8');
@@ -395,7 +398,7 @@ assert.ok(
   merchantCatalogueSource.includes('<SkeletonList rows={4} />') &&
   merchantCatalogueSource.includes('minHeight: sizes.rowTall') &&
   merchantCatalogueSource.includes('space[2]') &&
-  merchantCatalogueSource.includes('<Loading failed onRetry={reload} />'),
+  merchantCatalogueSource.includes('<Loading failed onRetry={reload} error={error} />'),
   'merchant/catalogue.tsx adopts SkeletonList, tall rows for its pictures, space tokens, and error retry',
 );
 assert.doesNotMatch(merchantCatalogueSource, /minHeight:\s*44\b/, 'merchant/catalogue.tsx replaces 44dp switch row with sizes.touchMin');
@@ -403,7 +406,7 @@ for (const [name, source] of [
   ['merchant/shop.tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/shop.tsx'), 'utf8')],
   ['merchant/order/[id].tsx', fs.readFileSync(path.join(srcDir, 'app/merchant/order/[id].tsx'), 'utf8')],
 ]) {
-  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
+  assert.ok(source.includes('<SkeletonCard /><SkeletonList rows={3} decorative />') && source.includes('<Loading failed onRetry={reload} error={error} />'), `${name} adopts SkeletonCard + decorative SkeletonList while keeping error retry`);
 }
 for (const [name, source, needle] of [
   ['admin/index.tsx', fs.readFileSync(path.join(srcDir, 'app/admin/index.tsx'), 'utf8'), '<SkeletonCard /><SkeletonList rows={3} decorative />'],
@@ -429,6 +432,8 @@ assert.ok(
   kitSource.includes('accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(\', \')}'),
   'OptionRow accepts an optional accessibilityLabel override without breaking existing callers',
 );
+// A choice's caption is what tells it apart ("Fits a bag, or a box up to 10 kg"): on a 360 px phone one line cut the number off.
+assert.ok(kitSource.includes('{!!subtitle && <Txt variant="caption">{subtitle}</Txt>}\n      {large && amount}'), 'OptionRow never cuts its caption');
 assert.ok(
   adminAssignSource.includes('<OptionRow') &&
   adminAssignSource.includes('<SkeletonList rows={3} />') &&
@@ -438,7 +443,7 @@ assert.ok(
   'admin-assign.tsx adopts OptionRow, SkeletonList, and space tokens while preserving error retry and blocked reasons',
 );
 assert.doesNotMatch(adminAssignSource, /minHeight:\s*44\b|marginBottom:\s*12\b/, 'admin-assign.tsx removes hardcoded 44/12 spacing literals');
-assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 8, 'admin/index.tsx adopts Banner across all 8 ops alert surfaces');
+assert.equal((adminIndexSource.match(/<Banner\b/g)?.length ?? 0), 9, 'admin/index.tsx adopts Banner across all 9 ops alert surfaces');
 assert.doesNotMatch(adminIndexSource, /paddingVertical:\s*10\b|marginTop:\s*10\b|gap:\s*14\b/, 'admin/index.tsx removes off-scale 10/14 spacing literals');
 assert.ok(
   adminSupportSource.includes('<FilterChips<\'all\' | Tag> label={c.supportTopics}') &&
@@ -462,11 +467,10 @@ assert.ok(
 );
 assert.ok(
   earningsSource.includes('<Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push(\'/help\')} />') &&
-  earningsSource.includes('cash.error ? <><ErrorText>{err(cash.error)}</ErrorText><Loading failed onRetry={cash.reload} /></> : <SkeletonList rows={3} />'),
+  earningsSource.includes('cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />'),
   'driver/earnings.tsx: Banner alert at the cash limit; SkeletonList only while loading, error + Retry on failure',
 );
-assert.match(earningsSource, /periodBar: \{ backgroundColor: palette\.muted, borderRadius: radius\.pill, padding: space\[1\], marginBottom: space\[3\] \}/, 'earnings period bar on tokens');
-assert.match(earningsSource, /periodTab: \{ flex: 1, minHeight: sizes\.touchMin, borderRadius: radius\.pill/, 'earnings period tab keeps the 44 touch floor via sizes.touchMin');
+assert.match(earningsSource, /<Choices tabs label=\{c\.earnings\}/, 'earnings uses the shared tab choices');
 assert.match(earningsSource, /capAlert: \{ marginVertical: space\[2\] \}/, 'cash-limit alert spacing on tokens (the Banner draws the surface)');
 assert.ok(
   officeUiSource.includes('<Countdown') &&
@@ -486,10 +490,8 @@ assert.ok(
   !bookSource.includes('styles.skeleton'),
   'book.tsx: both pin-step address lines use the kit Skeleton',
 );
-assert.match(bookSource, /pinTopCard: \{ flex: 1, alignItems: 'center', gap: space\[2\], backgroundColor: palette\.card, borderRadius: radius\.xl/, 'pin top card radius on tokens');
-assert.match(bookSource, /pinUnavailableCard: \{ gap: space\[3\], padding: space\[4\], borderRadius: radius\.lg/, 'pin unavailable card on tokens');
-assert.ok(bookSource.includes('shortLandscape || rtl ? { left: safe.left + space[2] } : { right: safe.right + space[2] }]}>'),
-  'pin locate stack mirrors the reading edge and stays inside the rail above the action dock');
+assert.ok(bookSource.includes('<ControlStrip across') && pinSheetSource.includes('<ControlStrip across'), 'both full-screen pins close from the same joined top strip');
+assert.ok(bookSource.includes('pinPanel({') && pinSheetSource.includes('pinPanel({'), 'both full-screen pins keep one panel height, from src/pin-layout.ts');
 assert.doesNotMatch(bookSource, /borderRadius:\s*(?:18|22)\b|padding:\s*14\b/, 'book.tsx avoids off-scale 18/22 radius and 14 padding drift');
 assert.ok(sizes.control >= 48 && sizes.touchMin >= 44, 'the token touch floors stay at 48 / 44');
 
@@ -506,5 +508,33 @@ assert.deepEqual(holdClock(0, 24 * H, 22 * H + M).left, { unit: 'h', n: 2 }, '1 
 assert.equal(holdClock(0, 24 * H, 6 * H).total, 0.75, 'the meter is the share of the hold still to run');
 const zero = holdClock(5 * H, 5 * H, 4 * H);
 assert.ok(zero.total === 1 && zero.left?.unit === 'h' && Number.isFinite(zero.left.n), 'receivedAt == until: no division by zero, no NaN');
+
+// Ticket #36: assistive operation, modal focus return / Escape / Back / aria-modal, reduced motion on modals,
+// non-clipping QuickChips height at 200% text, Section keyboard focus ring, and Field aria-invalid.
+const modalA11ySource = fs.readFileSync(path.join(srcDir, 'use-modal-a11y.ts'), 'utf8');
+assert.ok(
+  modalA11ySource.includes("event.key === 'Escape'") &&
+  modalA11ySource.includes('document.activeElement') &&
+  modalA11ySource.includes('previous?.isConnected') &&
+  modalA11ySource.includes('previous.focus({ preventScroll: true })'),
+  'use-modal-a11y.ts handles Escape, saves activeElement, and restores focus when connected',
+);
+let modalCount = 0;
+for (const file of files) {
+  const source = code(fs.readFileSync(file, 'utf8'));
+  if (!/<Modal\b/.test(source)) continue;
+  modalCount++;
+  const rel = where(file);
+  assert.ok(source.includes('useModalA11y('), `${rel} uses useModalA11y for Escape close and web focus return`);
+  assert.ok(/animationType=\{still \? 'none' :/.test(source), `${rel} disables Modal animation under reduced motion`);
+  assert.ok(source.includes('onRequestClose='), `${rel} handles Android hardware Back via onRequestClose`);
+  assert.ok(source.includes('accessibilityViewIsModal') && source.includes('aria-modal'), `${rel} marks Modal content as modal for native and web screen readers`);
+}
+assert.ok(modalCount >= 5, `all shared Modal components were audited (${modalCount})`);
+const quickChipsSection = kitSource.slice(kitSource.indexOf('export function QuickChips'), kitSource.indexOf('export const lineArt'));
+assert.ok(quickChipsSection.includes('minHeight: sizes.control') && !/\bheight:\s*sizes\.control\b/.test(quickChipsSection), 'QuickChips uses minHeight so 200% text never clips');
+const sectionBlock = uiSource.slice(uiSource.indexOf('export function Section('), uiSource.indexOf('export function Card('));
+assert.ok(sectionBlock.includes('focusRing(colors.focus)') && sectionBlock.includes('webNoOutline'), 'Section trailing action shows the Wind keyboard focus ring');
+assert.ok(uiSource.includes('aria-invalid={!!error}'), 'Field exposes aria-invalid on TextInput for web screen readers');
 
 console.log('design rtl and motion ok');

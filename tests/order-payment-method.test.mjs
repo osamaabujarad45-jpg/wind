@@ -1,3 +1,4 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 // Horizon 2 Pillar 4: end-to-end order payment rail. POST /api/orders (legacy, quote-bound and Shop) validates the rail
 // fail-closed against the active market, persists orders.payment_method and returns paymentMethod; the app's saved
 // commands carry it and the checkout keeps the cash-only wording for cash. Runs on SQLite, and with --postgres.
@@ -64,9 +65,9 @@ if (postgres) {
   const cart = readFileSync(new URL('../src/app/shop/cart.tsx', import.meta.url), 'utf8');
   assert.match(book, /payCash \? fill\(c\.parcelRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.parcelRequestPay, \{ p: money\(pay\), m: railName \}\)/);
   assert.match(book, /payCash \? fill\(c\.rideRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.rideRequestPay, \{ p: money\(pay\), m: railName \}\)/);
-  assert.match(book, /\{payCash \? <>\s*<Txt variant="label">\{service === 'parcel' \? parcelCashLine : c\.bookingCashTerms\}<\/Txt>\s*<Txt variant="caption">\{c\.noChangeBook\}<\/Txt>\s*<\/> : <Txt variant="label">\{fill\(c\.payByRail, \{ m: railName \}\)\}<\/Txt>\}/);
-  assert.match(book, /\.\.\.\(service === 'parcel' && payCash && \{ cashPayer \}\)/, 'a non-cash parcel sends no cash payer');
-  assert.match(book, /\.\.\.\(!payCash && \{ paymentMethod: selectedRail \}\)/);
+  assert.match(book, /\(payCash \? <>\s*<Txt variant="label" style=\{onSign\}>\{service === 'parcel' \? parcelCashLine : c\.bookingCashTerms\}<\/Txt>\s*<Txt variant="caption" style=\{onSignSoft\}>\{c\.noChangeBook\}<\/Txt>\s*<\/> : <Txt variant="label" style=\{onSign\}>\{fill\(c\.payByRail, \{ m: railName \}\)\}<\/Txt>\)\}/);
+  // The screen hands its rail to the shared builder; tests/booking-submit.test.mjs checks what each rail sends.
+  assert.match(book, /buildBookingCommand\(\{[^}]*\bpayCash, cashPayer, selectedRail\b[^}]*\}\)/, 'the booking command is built from the chosen rail');
   assert.equal(book.match(/cashPayment=\{payCash\}/g)?.length, 2, 'the parcel who-pays chips and the ride cash rule follow the rail');
   const ride = readFileSync(new URL('../src/ride-pricing-views.tsx', import.meta.url), 'utf8');
   assert.match(ride, /cashPayment \? fill\(c\.rideReviewRule, \{ lo: money\(lo\), hi: money\(hi\), p: money\(payAmount\) \}\) : fill\(c\.rideRuleRail,/);
@@ -75,12 +76,12 @@ if (postgres) {
   assert.match(book, /<PaymentMethodSelector paymentMethods=\{paymentMethods\} value=\{selectedRail\}/);
   assert.match(book, /pending \? pending\.payload\.paymentMethod \?\? 'cash'/, 'a saved command keeps the rail it was sent with');
   assert.match(cart, /\{payCash \? c\.shopCashAtDoor : c\.total\}/);
-  assert.match(cart, /\{payCash \? <>\{c\.shopCashOnly\} \{c\.noChangeBook\}<\/> : fill\(c\.payByRail,/);
+  assert.match(cart, /\{payCash \? c\.noChangeBook : fill\(c\.payByRail,/);
   assert.match(cart, /\.\.\.\(!payCash && \{ paymentMethod: selectedRail \}\)/);
   assert.match(cart, /<PaymentMethodSelector paymentMethods=\{paymentMethods\} value=\{selectedRail\}/);
   for (const language of ['en', 'ar']) {
     const c = copy[language];
-    for (const key of ['parcelRequestCash', 'rideRequestCash', 'bookingCashTerms', 'shopCashOnly', 'noChangeBook', 'shopCashAtDoor']) assert.ok(c[key], key);
+    for (const key of ['parcelRequestCash', 'rideRequestCash', 'bookingCashTerms', 'noChangeBook', 'shopCashAtDoor']) assert.ok(c[key], key);
     for (const key of ['parcelRequestPay', 'rideRequestPay', 'rideRuleRail']) {
       if (key !== 'rideRuleRail') { assert.match(c[key], /\{p\}/); assert.match(c[key], /\{m\}/); }
       assert.doesNotMatch(c[key], /cash|كاش|نقد/i, `${language}.${key} never says cash`);
@@ -89,7 +90,7 @@ if (postgres) {
       assert.match(c[key], language === 'ar' ? /كاش فقط/ : /cash only/i, key);
     }
     assert.match(c.payByRail, /\{m\}/);
-    for (const term of [c.bookingCashTerms, c.shopCashOnly, c.noChangeBook]) assert.ok(!c.payByRail.includes(term));
+    for (const term of [c.bookingCashTerms, c.noChangeBook]) assert.ok(!c.payByRail.includes(term));
   }
 
   // The selector renders nothing in a cash-only market (Palestine: no change on screen) and the active rails elsewhere.
@@ -220,9 +221,9 @@ try {
   admin.token = (await call('/auth/login', { body: { phone: '0599761010', password: 'secret1' } })).token;
   const owner = await call('/auth/register', { body: { phone: '0599761011', name: 'Baker', password: 'secret1' } });
   const applied = await call('/merchant/apply', { token: owner.token, body: { name: 'Rail Bakery', category: 'bakery', city: 'tulkarm',
-    point: { latitude: 32.3120, longitude: 35.0290 }, phone: '0599761011', licenceNo: 'PM-1', licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
+    point: { latitude: 32.3120, longitude: 35.0290 }, phone: '0599761011', licenceNo: 'PM-1', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * 86_400_000 } });
   const merchantId = applied.merchant.id;
-  await call(`/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 1000, deliveryFeeAgorot: 1000,
+  await callReviewedMerchant(call, `/admin/merchants/${merchantId}`, { token: admin.token, body: { status: 'active', minOrderAgorot: 1000, deliveryFeeAgorot: 1000,
     serviceFeeAgorot: 0, commissionBps: 1000 } });
   const bread = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 500 } });
   const shopBody = extra => ({ service: 'shop', merchantId, lines: [{ itemId: bread.id, qtyMilli: 2000, policy: 'remove' }], dropoffCity: 'tulkarm',

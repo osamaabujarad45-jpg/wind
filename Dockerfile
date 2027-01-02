@@ -1,5 +1,5 @@
 # Build the installable iPhone web app once. It uses the same public API origin as the native app.
-FROM node:24-slim AS web-build
+FROM node:24.12.0-slim AS web-build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY vendor ./vendor
@@ -14,17 +14,22 @@ ARG EXPO_PUBLIC_API_URL
 # Support WhatsApp in international digits (e.g. 972597127547); unset hides the support buttons, as in the native build.
 ARG EXPO_PUBLIC_SUPPORT_WHATSAPP=
 ARG EXPO_PUBLIC_SUPPORT_CONTACT=
-ARG WIND_BUILD_HEAP_MB=768
+ARG WIND_BUILD_HEAP_MB=1536
 ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} EXPO_PUBLIC_SUPPORT_WHATSAPP=${EXPO_PUBLIC_SUPPORT_WHATSAPP} EXPO_PUBLIC_SUPPORT_CONTACT=${EXPO_PUBLIC_SUPPORT_CONTACT} WIND_RELEASE=1 WIND_LOCAL_TEST=0 NODE_ENV=production
 # Metro tree shaking: drops unused library exports (674 -> 482 kB gzip, SPEC-web-bundle.md).
 ENV EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1
 RUN NODE_OPTIONS="--max-old-space-size=${WIND_BUILD_HEAP_MB}" npx expo export --platform web --max-workers 1
+# Production images mount the verified release read-only at /app/web/tiles.
+# Never copy the checkout's QA archive into the runtime image.
+RUN rm -rf /app/dist/tiles && mkdir /app/dist/tiles
+COPY infra/vm-israel/build-release.sh infra/vm-israel/publish-apk.sh ./infra/vm-israel/
+RUN bash infra/vm-israel/build-release.sh --stage-guide dist
 COPY server ./server
 COPY scripts/runtime-dependencies.mjs scripts/runtime-sources.mjs ./scripts/
 RUN node scripts/runtime-dependencies.mjs api-runtime
 
 # Wind API. Node 24 runs the TypeScript directly (node:http + node:sqlite).
-FROM node:24-slim
+FROM node:24.12.0-slim
 WORKDIR /app
 RUN mkdir -p /data && chown node:node /data
 COPY server ./server

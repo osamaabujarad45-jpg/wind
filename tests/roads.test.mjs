@@ -18,6 +18,7 @@ try {
   await promote('0599900001');
   admin.token = (await call('/auth/login', { body: { phone: '0599900001', password: 'secret1' } })).token;
   const customer = await call('/auth/register', { body: { phone: '0599900002', name: 'Customer', password: 'secret1' } });
+  const customer2 = await call('/auth/register', { body: { phone: '0599900006', name: 'Customer Two', password: 'secret1' } });
   const driver = await call('/auth/register', { body: { phone: '0599900003', name: 'Driver One', password: 'secret1', role: 'driver', vehicle: 'car' } });
   const driver2 = await call('/auth/register', { body: { phone: '0599900004', name: 'Driver Two', password: 'secret1', role: 'driver', vehicle: 'car' } });
   const pending = await call('/auth/register', { body: { phone: '0599900005', name: 'Pending', password: 'secret1', role: 'driver', vehicle: 'car' } });
@@ -32,7 +33,9 @@ try {
   let roads = await call('/admin/roads', { token: admin.token, body: { name: ' Checkpoint A ', cities: ['ramallah', 'nablus', 'ramallah'] } });
   roads = await call('/admin/roads', { token: admin.token, body: { name: 'Checkpoint B', cities: ['hebron'] } });
   const a = roads.find(r => r.name === 'Checkpoint A');
-  assert.deepEqual(a, { id: a.id, name: 'Checkpoint A', cities: ['ramallah', 'nablus'], point: null, status: null, note: '', reportedAt: null, agreeing: 0 });
+  const b = roads.find(r => r.name === 'Checkpoint B');
+  assert.deepEqual(a, { id: a.id, name: 'Checkpoint A', cities: ['ramallah', 'nablus'], point: null, status: null, note: '', reportedAt: null, agreeing: 0,
+    reportId: null, level: '', direction: 'both', confidence: 'none', uncertain: false, youReported: false, youConfirmed: false, reportAgainAt: null });
 
   // Position (SPEC-checkpoint-routing.md): optional, within 25 km of one of its cities, admin-only to set later.
   for (const point of [{ latitude: 95, longitude: 35 }, { latitude: '32', longitude: 35 }])
@@ -49,20 +52,34 @@ try {
   roads = await call(`/admin/roads/${roads.find(r => r.name === 'Checkpoint C').id}/remove`, { token: admin.token, body: {} });
 
   // Who may report.
-  await call(`/roads/${a.id}/report`, { token: customer.token, body: { status: 'open' }, expect: 403 });
+  roads = await call(`/roads/${a.id}/report`, { token: customer.token, body: { status: 'open' } });
+  assert.equal(roads.find(r => r.id === a.id).youReported, true);
   await call(`/roads/${a.id}/report`, { token: pending.token, body: { status: 'open' }, expect: 403 });
   for (const body of [{ status: 'maybe' }, { status: 'slow', note: 'x'.repeat(121) }])
     await call(`/roads/${a.id}/report`, { token: driver.token, body, expect: 400 });
+  await call(`/roads/${a.id}/report`, { token: driver.token, body: { status: 'open', level: 'light' }, expect: 400 });
+  await call(`/roads/${a.id}/report`, { token: driver.token, body: { status: 'open', direction: 'north' }, expect: 400 });
   await call('/roads/999/report', { token: driver.token, body: { status: 'open' }, expect: 404 });
 
-  roads = await call(`/roads/${a.id}/report`, { token: driver.token, body: { status: 'slow', note: ' 20 min queue ' } });
+  roads = await call(`/roads/${a.id}/report`, { token: driver.token, body: { status: 'slow', level: 'light', direction: 'inbound', note: ' 20 min queue ' } });
   assert.deepEqual(roads.find(r => r.id === a.id).status, 'slow');
+  assert.equal(roads.find(r => r.id === a.id).level, 'light');
   assert.equal(roads.find(r => r.id === a.id).note, '20 min queue');
   await call(`/roads/${a.id}/report`, { token: driver.token, body: { status: 'closed' }, expect: 429 }); // one per 10 minutes
-  roads = await call(`/roads/${a.id}/report`, { token: driver2.token, body: { status: 'slow' } });
+  roads = await call(`/roads/${a.id}/report`, { token: driver2.token, body: { status: 'slow', level: 'heavy' } });
   let row = roads.find(r => r.id === a.id);
   assert.equal(row.agreeing, 2);
   assert.ok(!JSON.stringify(roads).includes('Driver'));
+  await call(`/roads/${b.id}/confirm`, { token: customer2.token, body: { reportId: row.reportId, still: true }, expect: 404 });
+  roads = await call(`/roads/${a.id}/confirm`, { token: customer2.token, body: { reportId: row.reportId, still: true } });
+  row = roads.find(r => r.id === a.id);
+  assert.deepEqual([row.youConfirmed, row.uncertain, row.agreeing], [true, false, 3]);
+  assert.equal((await call(`/roads/${a.id}/confirm`, { token: customer2.token, body: { reportId: row.reportId, still: true }, expect: 409 })).error, 'already_confirmed');
+  assert.equal((await call(`/roads/${a.id}/confirm`, { token: driver2.token, body: { reportId: row.reportId, still: true }, expect: 409 })).error, 'own_report');
+  db.prepare("UPDATE users SET status = 'blocked' WHERE id = ?").run(customer2.user.id);
+  row = (await call('/roads', { token: customer.token })).find(r => r.id === a.id);
+  assert.deepEqual([row.youConfirmed, row.uncertain, row.agreeing], [false, false, 2]);
+  db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(customer2.user.id);
   roads = await call(`/roads/${a.id}/report`, { token: admin.token, body: { status: 'closed' } });
   row = roads.find(r => r.id === a.id);
   assert.deepEqual([row.status, row.agreeing, row.note], ['closed', 1, '']);
@@ -79,11 +96,18 @@ try {
   assert.equal(roads.find(r => r.id === a.id).agreeing, 1);
 
   // Deleted reporters stop counting and their notes are erased; blocked ones stop counting too.
+  const bReport = (await call(`/roads/${b.id}/report`, { token: admin.token, body: { status: 'open' } })).find(r => r.id === b.id);
+  await call(`/roads/${b.id}/confirm`, { token: driver.token, body: { reportId: bReport.reportId, still: true } });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM checkpoint_confirmations WHERE user_id = ?').get(driver.user.id).n, 1);
   await call('/me/delete', { token: driver.token, body: { password: 'secret1' } });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM checkpoint_confirmations WHERE user_id = ?').get(driver.user.id).n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM checkpoint_reports WHERE note != ''").get().n, 0);
   row = (await call('/roads', { token: customer.token })).find(r => r.id === a.id);
   assert.deepEqual([row.status, row.agreeing], [null, 0]);
-  await call(`/roads/${a.id}/report`, { token: driver2.token, body: { status: 'closed' } });
+  roads = await call(`/roads/${a.id}/report`, { token: driver2.token, body: { status: 'closed' } });
+  row = roads.find(r => r.id === a.id);
+  roads = await call(`/roads/${a.id}/confirm`, { token: customer2.token, body: { reportId: row.reportId, still: false } });
+  assert.equal(roads.find(r => r.id === a.id).uncertain, true);
   db.prepare("UPDATE users SET status = 'blocked' WHERE id = ?").run(driver2.user.id);
   assert.equal((await call('/roads', { token: customer.token })).find(r => r.id === a.id).status, null);
   db.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(driver2.user.id);

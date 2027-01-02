@@ -1,15 +1,22 @@
 // The API must boot from its packaged files without finding dependencies in the developer checkout.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const built = spawnSync(process.execPath, ['scripts/runtime-dependencies.mjs'], { cwd: root, encoding: 'utf8', windowsHide: true });
-assert.equal(built.status, 0, built.stderr);
+// Unit and persistence both package the API in the same checkout.
+for (let build = 1; build <= 2; build++) {
+  const built = spawnSync(process.execPath, ['scripts/runtime-dependencies.mjs'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(built.status, 0, `Package build ${build}: ${built.stderr}`);
+}
 const isolated = mkdtempSync(join(tmpdir(), 'wind-packaged-api-'));
+process.on('exit', () => rmSync(isolated, { recursive: true, force: true }));
 cpSync(join(root, '.expo/api-runtime/node_modules'), join(isolated, 'node_modules'), { recursive: true });
+const links = readdirSync(join(isolated, 'node_modules'), { recursive: true, withFileTypes: true })
+  .filter(entry => entry.isSymbolicLink()).map(entry => entry.name);
+assert.deepEqual(links, [], 'packaged dependencies must be portable without the prepared install');
 cpSync(join(root, 'server'), join(isolated, 'server'), { recursive: true });
 cpSync(join(root, '.expo/api-runtime/src'), join(isolated, 'src'), { recursive: true });
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.pg;

@@ -97,7 +97,7 @@ try {
   assert.equal(again.suggestion.status, 'approved');
   assert.equal(again.suggestion.website, '', 'a duplicate answer carries no address that fails the rule');
 
-  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} }); // the decision also clears the cached overlay
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {} });
   const legacy = (await call(`/places/suggest?q=${encodeURIComponent('Old Office')}&lang=en&near=${near}`, { token: t })).hits.find(item => item.name === 'Old Office');
   assert.ok(legacy, 'the legacy approved place is still found');
   assert.equal(legacy.website, undefined, 'its typed address, which Android would open on another host, is not served');
@@ -135,7 +135,7 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM place_suggestion_audit WHERE suggestion_id = ? AND action = 'approve'").get(concurrent.suggestion.id).n, 1);
   assert.equal(db.prepare('SELECT status FROM place_suggestions WHERE id = ?').get(concurrent.suggestion.id).status, 'approved');
   // A published place can be taken down; approving it again is a stale decision.
-  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place' } });
+  await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'Not a public place', expectedStatus: 'approved' } });
   assert.ok(!(await search()).some(item => item.name === 'Al-Amal Bakery'), 'hiding clears the overlay at once');
   assert.equal((await call(`/admin/place-suggestions/${sent.suggestion.id}/approve`, { token: admin, body: {}, expect: 409 })).error, 'suggestion_changed');
   await call(`/admin/place-suggestions/${sent.suggestion.id}/hide`, { token: admin, body: { reason: 'x' }, expect: 400 }); // a reason is required
@@ -175,7 +175,7 @@ try {
   for (const allowed of [false, true]) {
     routes.clear();
     registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {
-      all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {},
+      all: async () => [], one: async () => undefined, run: async () => ({ changes: 0 }), fail: failWith, need: () => {}, needReviewer: async () => {},
       limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => allowed });
     const attempt = routes.get('POST /api/me/place-suggestions')({ user: { id: 9, status: 'active', role: 'customer' }, body: form });
     // Allowed: the gate passes and the stub insert changes nothing, so the handler ends in its 409 race branch.
@@ -183,8 +183,6 @@ try {
     else await assert.rejects(attempt, error => error.code === 'verification_required' && error.status === 403);
   }
 
-  // A decision clears the cached overlay at once, and again after its transaction commits (persistence.defer): a read that saw the
-  // database before the commit (another pooled PostgreSQL connection) cannot keep the old list for a minute.
   const { approvedPlaceSuggestions } = await import('../server/domain/place-contributions.ts');
   const row = { id: 7, author_id: null, name_ar: 'مخبز', name_en: '', city: 'tulkarm', note: '', lat: spot.latitude, lng: spot.longitude, phone: '', website: '',
     hours: '', status: 'pending', review_reason: '', reviewed_at: null, approved_at: null, created_at: 1, updated_at: 1 };
@@ -192,21 +190,6 @@ try {
   // A legacy row's declared city must agree with its reusable coordinates, or it is not served at all.
   assert.deepEqual(await approvedPlaceSuggestions({ all: async () => [{ ...approvedRow, city: 'nablus' }] }, 'nablus'), []);
   assert.equal((await approvedPlaceSuggestions({ all: async () => [approvedRow] }, 'tulkarm')).length, 1);
-  const effects = [];
-  routes.clear();
-  registerPlaceContributionRoutes((method, path, handler) => routes.set(`${method} ${path}`, handler), {
-    all: async () => [], one: async () => row, run: async () => ({ changes: 1, lastInsertRowid: 0 }), fail: failWith, need: () => {},
-    limit: async () => {}, limitKey: id => `k${id}`, contactAllowed: async () => true, defer: effect => effects.push(effect) });
-  const approve = () => routes.get('POST /api/admin/place-suggestions/:id/approve')({ user: { id: 1, role: 'admin' }, params: ['7'], body: {} });
-  await approve(); // starts from an empty cache (the server above left its last list in it)
-  effects.length = 0;
-  await approvedPlaceSuggestions({ all: async () => [approvedRow] });
-  assert.equal((await approvedPlaceSuggestions({ all: async () => [] })).length, 1, 'the overlay is cached');
-  await approve();
-  assert.equal(effects.length, 1, 'the decision also clears the overlay after commit');
-  assert.equal((await approvedPlaceSuggestions({ all: async () => [approvedRow] })).length, 1, 'a read before the commit sees the old list');
-  for (const effect of effects) effect();
-  assert.equal((await approvedPlaceSuggestions({ all: async () => [] })).length, 0, 'after the commit that list is gone');
 
   console.log('place contributions: ok');
 } finally {

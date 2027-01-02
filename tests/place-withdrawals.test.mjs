@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { city } from '../src/model.ts';
+import { registerPlaceSearchRoutes } from '../server/domain/place-search.ts';
 import { withdrawalMatches } from '../server/domain/place-withdrawals.ts';
 import { apiCaller } from './support/api.mjs';
 
@@ -17,7 +18,40 @@ await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(() => base);
 
+async function checkWiderSearchCache() {
+  const entrance = { latitude: 31.9038, longitude: 35.2034 };
+  const outOfArea = { latitude: 32.0853, longitude: 34.7818 };
+  const place = { osm_type: 'node', osm_id: 67, name: 'East Gate', lat: entrance.latitude, lon: entrance.longitude,
+    namedetails: { 'name:ar': 'البوابة الشرقية' } };
+  const neighbour = { ...place, osm_id: 68, lat: entrance.latitude + 0.00001 };
+  const record = { scope: 'record', targetKey: 'osm:n67', foldedName: 'البوابه الشرقيه', ...entrance };
+  let withdrawals = [], providerCalls = 0, handler;
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = async () => {
+    providerCalls++;
+    return Response.json([place, neighbour, { ...place, osm_id: 69, lat: outOfArea.latitude, lon: outOfArea.longitude }]);
+  };
+  try {
+    registerPlaceSearchRoutes((_method, _path, next) => { handler = next; }, {
+      fail(status, code) { throw new Error(`${status} ${code}`); },
+      limit: async () => {}, limitKey: String, withdrawals: async () => withdrawals,
+    });
+    const search = () => handler({ user: { id: 1 }, query: new URLSearchParams({ q: 'East Gate', lang: 'en' }) });
+    assert.deepEqual((await search()).hits.map(hit => hit.latitude), [entrance.latitude, neighbour.lat]);
+    withdrawals = [record];
+    assert.deepEqual((await search()).hits.map(hit => hit.latitude), [neighbour.lat], 'withdrawn OSM ID is filtered from the English cache without hiding its neighbor');
+    withdrawals = [{ ...record, targetKey: 'coord:poi:البوابه الشرقيه:31.9038,35.2034' }];
+    assert.deepEqual((await search()).hits, [], 'a coordinate withdrawal matches the provider’s Arabic alternate name');
+    withdrawals = [];
+    assert.equal((await search()).hits.length, 2, 'restoring the record makes the same cached search visible again');
+    assert.equal(providerCalls, 1, 'each response applies the current withdrawals to the same provider result');
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+}
+
 try {
+  await checkWiderSearchCache();
   const ramallah = city('ramallah');
   const tulkarm = city('tulkarm');
   const customer = await call('/auth/register', { body: { phone: '0599710001', name: 'Nour', password: 'secret1' } });
@@ -167,6 +201,125 @@ try {
     'legacy foldedName still respects 30 m proximity boundary');
   assert.equal(withdrawalMatches(legacyOsmRule, { placeKey: 'osm:n43', name: 'Cafe', latitude: 31.9038, longitude: 35.2034 }), false,
     'distinct osm:* elements still never suppress each other even after diacritic folding');
+
+  // 9. Ticket #48: Approved entrance resolves across Arabic, alternate spelling, and English; bare-town and wrong-town queries stay clean;
+  //    withdrawing a contribution (hide OR runtime withdrawal, including article-variant same-site withdrawal) removes it from search/reverse
+  //    without deleting or altering the customer's personal saved address at the same entrance.
+  const entrance = { latitude: tulkarm.latitude + 0.0024, longitude: tulkarm.longitude - 0.0018 };
+  const nearTulkarm = `${entrance.latitude},${entrance.longitude}`;
+  const entranceSuggestion = await call('/me/place-suggestions', {
+    token: customer.token,
+    body: {
+      city: 'tulkarm',
+      ...entrance,
+      nameAr: 'مدخل مستشفى النور الشرقي',
+      nameEn: 'Al-Nour East Entrance',
+      phone: '09 267 8899',
+      consent: true,
+    },
+  });
+  await call(`/admin/place-suggestions/${entranceSuggestion.suggestion.id}/approve`, { token: admin, body: {} });
+
+  // Customer also saves a personal saved address at the exact same entrance.
+  const savedBefore = await call('/me/places', {
+    token: customer.token,
+    body: { label: 'other', city: 'tulkarm', note: 'مدخل مستشفى النور الشرقي', point: entrance },
+  });
+  const personalAddress = savedBefore.saved.find(p => p.note === 'مدخل مستشفى النور الشرقي');
+  assert.ok(personalAddress, 'customer saved personal address at the entrance');
+
+  // Arabic name, alternate Arabic spelling (مشفى / المستشفى / ى->ي), English label, and alternate English spellings (Al-Noor / An-Nour)
+  // all resolve to the exact same entrance coordinates.
+  for (const [q, lang] of [
+    ['مدخل مستشفى النور الشرقي', 'ar'],
+    ['مَدْخَلُ مُسْتَشْفَى، النُّورِ الشَّرْقِيّ', 'ar'],
+    ['مدخل مشفى النور الشرقي', 'ar'],
+    ['مدخل المستشفي النور الشرقي', 'ar'],
+    ['Al-Nour East Entrance', 'en'],
+    ['Al-Noor East Entrance', 'en'],
+    ['An-Nour East Entrance', 'en'],
+    ['Al-Noor East Entrance Tulkarem', 'en'],
+  ]) {
+    const hits = (await call(`/places/suggest?q=${encodeURIComponent(q)}&lang=${lang}&near=${nearTulkarm}`, { token: customer.token })).hits;
+    const hit = hits.find(h => h.source === 'wind_verified' && Math.abs(h.latitude - entrance.latitude) < 1e-5 && Math.abs(h.longitude - entrance.longitude) < 1e-5);
+    assert.ok(hit, `"${q}" (${lang}) resolves to the approved entrance pin`);
+    assert.equal(hit.latitude, entrance.latitude);
+    assert.equal(hit.longitude, entrance.longitude);
+  }
+
+  // Negative controls: bare town query must not flood with unrelated approved POIs; wrong-town qualification must not match.
+  const bareTownHits = (await call(`/places/suggest?q=${encodeURIComponent('طولكرم')}&lang=ar&near=${nearTulkarm}`, { token: customer.token })).hits;
+  assert.ok(!bareTownHits.some(h => h.name === 'مدخل مستشفى النور الشرقي'), 'bare town search does not pull in unrelated approved POIs');
+  const wrongTownHits = (await call(`/places/suggest?q=${encodeURIComponent('Al-Nour East Entrance Nablus')}&lang=en&near=${nearTulkarm}`, { token: customer.token })).hits;
+  assert.ok(!wrongTownHits.some(h => h.name === 'Al-Nour East Entrance'), 'wrong-town qualifier does not match Tulkarm contribution');
+
+  // Article-variant cross-source withdrawal within 30 m matches without suppressing a different neighbor within 30 m or a >30 m branch.
+  const articleRule = { targetKey: 'osm:n77001', foldedName: 'مدخل مستشفي نور شرقي', latitude: entrance.latitude, longitude: entrance.longitude };
+  assert.equal(withdrawalMatches(articleRule, {
+    placeKey: 'coord:poi:مدخل مستشفي النور الشرقي:32.3140,35.0261',
+    name: 'مدخل مستشفى النور الشرقي',
+    altNames: ['مدخل مستشفى النور الشرقي', 'Al-Nour East Entrance'],
+    latitude: entrance.latitude,
+    longitude: entrance.longitude,
+  }), true, 'article-variant same-site withdrawal suppresses the approved entrance within 30 m');
+  assert.equal(withdrawalMatches(articleRule, {
+    placeKey: 'coord:poi:مخبز النور:32.3140,35.0261',
+    name: 'مخبز النور',
+    latitude: entrance.latitude,
+    longitude: entrance.longitude,
+  }), false, 'negative control: different neighbor within 30 m is not suppressed');
+  assert.equal(withdrawalMatches(articleRule, {
+    placeKey: 'coord:poi:مدخل مستشفي النور الشرقي:32.3146,35.0261',
+    name: 'مدخل مستشفى النور الشرقي',
+    latitude: entrance.latitude + 0.0006,
+    longitude: entrance.longitude,
+  }), false, 'negative control: same-name branch > 30 m away is not suppressed');
+
+  // Runtime record withdrawal hides the approved entrance from search & reverse while preserving the customer's personal saved address.
+  const revBeforeW = await call(`/places/reverse?at=${entrance.latitude},${entrance.longitude}&lang=ar`, { token: customer.token });
+  assert.equal(revBeforeW.name, 'مدخل مستشفى النور الشرقي', 'approved entrance names /reverse before withdrawal');
+
+  const entranceWithdrawal = await call('/admin/place-withdrawals', {
+    token: admin,
+    body: {
+      name: 'مدخل مستشفى نور شرقي',
+      latitude: entrance.latitude,
+      longitude: entrance.longitude,
+      scope: 'record',
+      reason: 'Entrance temporarily closed for maintenance',
+    },
+  });
+  for (const [q, lang] of [['مدخل مستشفى النور الشرقي', 'ar'], ['Al-Noor East Entrance', 'en']]) {
+    const hits = (await call(`/places/suggest?q=${encodeURIComponent(q)}&lang=${lang}&near=${nearTulkarm}`, { token: customer.token })).hits;
+    assert.ok(!hits.some(h => h.source === 'wind_verified' && Math.abs(h.latitude - entrance.latitude) < 1e-5),
+      `withdrawn entrance disappears from ${lang} /suggest (${q})`);
+  }
+  const revAfterW = await call(`/places/reverse?at=${entrance.latitude},${entrance.longitude}&lang=ar`, { token: customer.token });
+  assert.notEqual(revAfterW.name, 'مدخل مستشفى النور الشرقي', 'withdrawn entrance does not name /reverse');
+
+  const savedAfterRuntimeW = await call('/me/places', { token: customer.token });
+  const stillSaved1 = savedAfterRuntimeW.saved.find(p => p.id === personalAddress.id);
+  assert.deepEqual(stillSaved1, personalAddress, 'runtime place withdrawal never deletes or mutates a personal saved address');
+
+  // Restore runtime withdrawal, then hide (withdraw) the contribution itself: search drops it, personal saved address still survives.
+  await call(`/admin/place-withdrawals/${entranceWithdrawal.withdrawal.id}/restore`, { token: admin, body: { reason: 'Testing contribution hide path' } });
+  const entranceSearch = `/places/suggest?q=${encodeURIComponent('Al-Nour East Entrance')}&lang=en&near=${nearTulkarm}`;
+  const searchAsCustomer = () => call(entranceSearch, { token: customer.token });
+  assert.ok((await searchAsCustomer()).hits.some(hit => hit.source === 'wind_verified' && hit.latitude === entrance.latitude));
+  // Simulate the published row changing in a different worker without this process's moderation hook.
+  const setStatus = db.prepare('UPDATE place_suggestions SET status = ? WHERE id = ?');
+  setStatus.run('hidden', entranceSuggestion.suggestion.id);
+  assert.ok(!(await searchAsCustomer()).hits.some(hit => hit.source === 'wind_verified' && hit.latitude === entrance.latitude));
+  setStatus.run('approved', entranceSuggestion.suggestion.id);
+  await call(`/admin/place-suggestions/${entranceSuggestion.suggestion.id}/hide`, { token: admin, body: { reason: 'Withdrawn by moderator', expectedStatus: 'approved' } });
+  for (const [q, lang] of [['مدخل مستشفى النور الشرقي', 'ar'], ['Al-Nour East Entrance', 'en']]) {
+    const hits = (await call(`/places/suggest?q=${encodeURIComponent(q)}&lang=${lang}&near=${nearTulkarm}`, { token: customer.token })).hits;
+    assert.ok(!hits.some(h => h.source === 'wind_verified' && Math.abs(h.latitude - entrance.latitude) < 1e-5),
+      `hidden contribution disappears from ${lang} /suggest (${q})`);
+  }
+  const savedAfterHide = await call('/me/places', { token: customer.token });
+  const stillSaved2 = savedAfterHide.saved.find(p => p.id === personalAddress.id);
+  assert.deepEqual(stillSaved2, personalAddress, 'withdrawing/hiding a public contribution never deletes a personal saved address');
 
   console.log('place withdrawals: ok');
 } finally {

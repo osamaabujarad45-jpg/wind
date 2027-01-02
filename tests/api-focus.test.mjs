@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // Exercise the real hook's focus/AppState callbacks without a renderer or device.
-const state = { refs: [], cursor: 0, calls: [], sets: [], summaries: [], hook: null, listener: null, focus: null };
+const state = { refs: [], cursor: 0, calls: [], sets: [], summaries: [], hook: null, listener: null, focus: null, revision: 0, revListeners: new Set() };
 globalThis.__apiFocusTest = state;
 const modules = {
   react: `const s=globalThis.__apiFocusTest;
@@ -20,7 +20,7 @@ const modules = {
   './api-client': `const s=globalThis.__apiFocusTest;export const request=async (url,body,method,signal)=>{s.calls.push(url);
     if(s.liveRequest)return s.liveRequest(url,signal);if(s.gate)await s.gate;return new URL(url).pathname==='/api/orders'?[]:{};};
     export const errorCode=error=>error.message;export class ApiError extends Error{};
-    export const apiSessionRevision=()=>0;export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
+    export const apiSessionCredential=()=>null;export const apiSessionRevision=()=>s.revision;export const subscribeApiSessionRevision=fn=>{s.revListeners.add(fn);return()=>s.revListeners.delete(fn);};export const configureApi=()=>{};export const configureOwnerDeviceToken=()=>{};export const invalidateApiSessionActions=()=>{};`,
   './owner-device': `export const isOwnerControlAndroidTarget=()=>false;export const loadOrProvisionOwnerDeviceToken=async()=>{};export const provisionOwnerDeviceTokenFromUrl=async()=>{};`,
   './web-storage': `export const webGet=()=>null;export const webSet=()=>{};`,
   './offline-recovery': `export const cacheOrderSummaries=(orders,replace)=>{globalThis.__apiFocusTest.summaries.push({orders,replace});return Promise.resolve();};`,
@@ -68,6 +68,160 @@ try {
   assert.equal(state.summaries.at(-1).replace, false, 'history pages do not replace current work');
   await api('/orders?status=completed');
   assert.equal(state.summaries.at(-1).replace, false, 'a filtered list is not a complete active-work snapshot');
+  await api('/orders?active=1');
+  assert.ok(state.calls.at(-1).endsWith('/api/orders?active=1&journeyProtocol=1'), 'active poll opts into journeyProtocol cleanly');
+  assert.equal(state.summaries.at(-1).replace, true, 'active-work snapshot clears obsolete assignments from offline summary');
+  // Active-only polls evict obsolete open details while preserving ended order details for offline fallback.
+  state.liveRequest = async url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/42') return { id: 42, status: 'completed', updatedAt: 20 };
+    if (pathname === '/api/orders/11') return { id: 11, status: 'assigned', updatedAt: 20 };
+    return [];
+  };
+  await api('/orders/42');
+  await api('/orders/11');
+  await api('/orders?active=1');
+  state.liveRequest = async () => { throw new Error('network'); };
+  const setsBeforeOffline = state.sets.length;
+  cleanup = render('/orders/42'); await flush(); cleanup();
+  assert.equal(state.sets.slice(setsBeforeOffline).some(entry => entry?.path === '/orders/42' && entry.value?.id === 42), true, 'ended detail survives active=1 poll');
+  const setsBeforeObsolete = state.sets.length;
+  cleanup = render('/orders/11'); await flush(); cleanup();
+  assert.equal(state.sets.slice(setsBeforeObsolete).some(entry => entry?.path === '/orders/11' && entry.value?.id === 11), false, 'obsolete active detail is evicted by active=1 poll');
+  const cached = async path => {
+    state.liveRequest = async () => { throw new Error('network'); };
+    state.refs = [];
+    const start = state.sets.length;
+    const leave = render(path);
+    await flush();
+    leave();
+    return state.sets.slice(start).find(entry => entry?.path === path && entry.value?.id)?.value;
+  };
+  const path = '/orders/23';
+  const assigned = { id: 23, status: 'assigned', updatedAt: 30, pickupNote: 'Gate', pickupPoint: { latitude: 1, longitude: 2 }, contact: 'private' };
+  state.liveRequest = async () => assigned;
+  await api(path);
+  assert.equal((await cached(path)).pickupNote, 'Gate', 'a live captain can work offline');
+  const blockedActive = { ...assigned, pickupNote: '', pickupPoint: null, contact: null };
+  state.refs = [];
+  state.liveRequest = async () => assigned;
+  const leave = render(path);
+  await flush();
+  const beforeWithdrawal = state.sets.length;
+  state.liveRequest = async url => {
+    if (new URL(url).pathname === '/api/orders') return [blockedActive];
+    throw new Error('network');
+  };
+  await api('/orders?active=1');
+  await flush();
+  assert.ok(state.sets.slice(beforeWithdrawal).includes(undefined), 'an earlier mounted session discards the old detail');
+  leave();
+  assert.equal((await cached(path)).pickupPoint, null, 'active-only refresh can withdraw the same assignment’s stops');
+  state.liveRequest = async () => assigned;
+  await api(path);
+  const oldReply = Promise.withResolvers();
+  state.liveRequest = () => oldReply.promise;
+  const delayed = api(path);
+  const cancelled = { id: 23, status: 'cancelled', updatedAt: 30, pickupNote: '', pickupPoint: null, contact: null };
+  state.liveRequest = async () => [cancelled];
+  await api('/orders');
+  oldReply.resolve(assigned);
+  await delayed;
+  assert.equal((await cached(path)).status, 'cancelled', 'a delayed detail cannot restore withdrawn stops at the same timestamp');
+  const completed = { ...cancelled, status: 'completed', contact: 'lost-item' };
+  state.liveRequest = async () => completed;
+  assert.equal((await api(path)).contact, 'lost-item');
+  assert.equal((await cached(path)).contact, null, 'contact after completion requires an online check');
+  state.hook.setData({ ...completed, pairBlocked: true, contact: null });
+  assert.equal((await cached(path)).pairBlocked, true, 'block acknowledgement replaces the cached order');
+  state.liveRequest = async () => ({ ...completed, pairBlocked: false, contact: null });
+  assert.equal((await api(path)).contact, null, 'refetch after expiry stays redacted');
+  state.hook.invalidateOrder();
+  assert.equal(await cached(path), undefined, 'a revoked assignment has no fallback');
+  // Concurrent unrelated completed order detail must not suppress active-list eviction for released order B.
+  const orderA = { id: 501, status: 'completed', updatedAt: 40, contact: 'lost-item' };
+  const orderB = { id: 502, status: 'assigned', updatedAt: 40, pickupNote: 'Door', pickupPoint: { latitude: 3, longitude: 4 }, contact: 'secret' };
+  state.liveRequest = async () => orderB;
+  await api('/orders/502');
+  state.refs = [];
+  const leaveB = render('/orders/502');
+  await flush();
+  const activeListReply = Promise.withResolvers();
+  const detailAReply = Promise.withResolvers();
+  state.liveRequest = url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/501') return detailAReply.promise;
+    if (pathname === '/api/orders') return activeListReply.promise;
+    throw new Error('network');
+  };
+  const pendingActiveList = api('/orders?active=1');
+  const pendingDetailA = api('/orders/501');
+  detailAReply.resolve(orderA);
+  await pendingDetailA;
+  const setsBeforeEvictB = state.sets.length;
+  activeListReply.resolve([]);
+  await pendingActiveList;
+  await flush();
+  assert.equal(state.sets.slice(setsBeforeEvictB).includes(undefined), true, 'withdrawal listener fires for released order B despite concurrent unrelated order A completion');
+  leaveB();
+  assert.equal(await cached('/orders/502'), undefined, 'released order B is evicted from cache even after unrelated order A completed in flight');
+  // A stale detail fetch for an already-evicted order A still must not resurrect A.
+  state.refs = [];
+  state.liveRequest = async () => orderA;
+  const leaveA = render('/orders/501');
+  await flush();
+  const staleAReply = Promise.withResolvers();
+  state.liveRequest = () => staleAReply.promise;
+  const staleFetchA = api('/orders/501');
+  state.hook.invalidateOrder();
+  leaveA();
+  staleAReply.resolve(orderA);
+  await staleFetchA;
+  assert.equal(await cached('/orders/501'), undefined, 'stale detail response for evicted order A does not resurrect A');
+  // Invalidation-map overflow (>256 other orders invalidated) still blocks stale resurrection of order A.
+  const staleTarget = { id: 601, service: 'parcel', status: 'assigned', updatedAt: 50, pickupNote: 'Lobby', contact: 'private-601' };
+  const overflowDetailReply = Promise.withResolvers();
+  state.liveRequest = url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/601') return overflowDetailReply.promise;
+    return { id: Number(pathname.split('/').pop()), status: 'completed', updatedAt: 50 };
+  };
+  const overflowFetchA = api('/orders/601');
+  state.refs = [];
+  const leave601 = render('/orders/601');
+  await flush();
+  state.hook.invalidateOrder();
+  leave601();
+  state.liveRequest = async url => ({ id: Number(new URL(url).pathname.split('/').pop()), status: 'completed', updatedAt: 50 });
+  for (let id = 1000; id < 1260; id++) await api(`/orders/${id}`);
+  overflowDetailReply.resolve(staleTarget);
+  await overflowFetchA;
+  assert.equal(await cached('/orders/601'), undefined, 'invalidation-map overflow still blocks stale resurrection of order A');
+  // Mixed unfiltered active list containing stale A and omitting released B replaces offline summaries without either.
+  const mixedA = { id: 701, service: 'parcel', status: 'assigned', updatedAt: 60, pickupNote: 'Lobby', contact: 'private-701' };
+  const mixedB = { id: 702, service: 'parcel', status: 'assigned', updatedAt: 60, pickupNote: 'Gate', contact: 'private-702' };
+  state.liveRequest = async () => [mixedA, mixedB];
+  await api('/orders?active=1');
+  const seededSummary = state.summaries.at(-1);
+  assert.equal(seededSummary.replace, true, 'initial unfiltered active list replaces offline summaries');
+  assert.equal(seededSummary.orders.some(row => row.id === 702), true, 'released order B is initially persisted in offline summaries');
+  const mixedListReply = Promise.withResolvers();
+  state.liveRequest = url => new URL(url).pathname === '/api/orders' ? mixedListReply.promise : mixedA;
+  const pendingMixedList = api('/orders?active=1');
+  state.refs = [];
+  const leave701 = render('/orders/701');
+  await flush();
+  state.hook.invalidateOrder();
+  leave701();
+  const summariesBeforeMixed = state.summaries.length;
+  mixedListReply.resolve([mixedA]);
+  await pendingMixedList;
+  const mixedSummary = state.summaries.slice(summariesBeforeMixed).at(-1);
+  assert.equal(mixedSummary.replace, true, 'mixed unfiltered active list replaces persisted offline summaries');
+  assert.equal(mixedSummary.orders.some(row => row.id === 701), false, 'stale evicted order A is excluded from replaced offline summaries');
+  assert.equal(mixedSummary.orders.some(row => row.id === 702), false, 'omitted released order B is evicted from replaced offline summaries');
+  state.refs = [];
+  state.liveRequest = null;
   // An admin saves, then searches before the save's reload runs: that reload comes from the old search's render.
   cleanup = render('/admin/users?q=spare');
   await flush();
@@ -278,4 +432,48 @@ try {
   }
   assert.equal(state.listener, null, 'leaving unsubscribes from foreground changes');
   console.log('Live tracking lifecycle: one held request, no background timer, and resume from the last accepted fix');
+
+  // Ticket #26: session revision change immediately clears cached order details and drops mounted useApi data even while blurred.
+  const revClearSets = [];
+  state.liveRequest = async url => new URL(url).pathname === '/api/orders/77' ? { id: 77, status: 'assigned', updatedAt: 50 } : [];
+  await api('/orders/77');
+  cleanup = render('/orders/77');
+  await flush();
+  cleanup(); // simulate blur while component stays mounted
+  const beforeBlurRev = state.sets.length;
+  state.revision++;
+  for (const notify of state.revListeners) notify();
+  await flush();
+  revClearSets.push(...state.sets.slice(beforeBlurRev));
+  assert.equal(revClearSets.includes(undefined), true, 'blurred useApi clears mounted state on session revision change');
+  state.liveRequest = async () => { throw new Error('network'); };
+  const setsAfterRevChange = state.sets.length;
+  cleanup = render('/orders/77');
+  await flush();
+  cleanup();
+  assert.equal(state.sets.slice(setsAfterRevChange).some(entry => entry?.path === '/orders/77' && entry.value?.id === 77), false, 'order detail cache is cleared immediately on session revision change');
+  // Ticket #26: session replacement during an in-flight focused request starts a fresh poll for the new session.
+  let releaseStale;
+  const staleInFlight = new Promise(resolve => { releaseStale = resolve; });
+  let reqCount = 0;
+  state.liveRequest = async url => {
+    reqCount++;
+    if (reqCount === 1) { await staleInFlight; return { id: 88, owner: 'old' }; }
+    return { id: 88, owner: 'new' };
+  };
+  const callsBeforeSwap = state.calls.length;
+  cleanup = render('/orders/88');
+  await flush();
+  assert.equal(state.calls.length, callsBeforeSwap + 1, 'initial focused request started');
+  state.revision++;
+  for (const notify of state.revListeners) notify();
+  await flush();
+  assert.equal(state.calls.length, callsBeforeSwap + 2, 'new session starts a fresh poll immediately without waiting for stale in-flight request');
+  const setsBeforeStaleResolve = state.sets.length;
+  releaseStale();
+  await flush();
+  assert.equal(state.sets.slice(setsBeforeStaleResolve).some(entry => entry?.value?.owner === 'old'), false, 'stale in-flight response never overwrites replacement session');
+  cleanup();
+  state.liveRequest = null;
+  console.log('Session revision change: order cache and mounted hook state cleared');
 } finally { hooks.deregister(); delete globalThis.__apiFocusTest; }

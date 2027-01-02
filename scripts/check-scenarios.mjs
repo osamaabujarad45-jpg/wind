@@ -10,6 +10,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { checkMissingGlyphRange } from './map-assets/browser.mjs';
+import { MAP_WIRE_BUDGET_BYTES, ROUTE_BUDGET_ETA_LABEL, assertMapWireBudget } from './lib/scenario-wire-budget.mjs';
+import { resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { parcelLifecycleTrace } from './lib/parcel-lifecycle-evidence.mjs';
 import { orderRequest, pendingKey } from '../src/booking.ts';
@@ -24,6 +27,11 @@ const output = join(root, parcelOnly ? '.expo/scenarios-parcel' : '.expo/scenari
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-scenarios-')), 'stories.db');
 process.env.WEB_ROOT = join(root, '.expo/location-review-web');
+process.env.WIND_TILES_DIR = resolveHarnessTilesDir({
+  root,
+  label: 'check-scenarios',
+  fallbackDirs: process.argv.includes('--no-build') ? [join(process.env.WEB_ROOT, 'tiles')] : [],
+});
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = parcelOnly ? 'parcel' : 'parcel,ride,freight';
@@ -75,10 +83,12 @@ async function jobAccept(page, id) {
   await decision.waitFor();
   return button(page, acceptJobLabel(c));
 }
+// A driver standing still uploads every 15 s (locationCadence): two rounds and some slack.
+const NEXT_FIX = 40_000;
 const field = (page, name) => page.getByLabel(name, { exact: true });
 const bookingField = (page, name) => page.getByRole('textbox', { name, exact: true });
-async function until(read, predicate, message) {
-  const end = Date.now() + 20_000;
+async function until(read, predicate, message, timeout = 20_000) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     const value = await read();
     if (predicate(value)) return value;
@@ -175,8 +185,10 @@ const doubleText = async page => {
     for (const element of document.querySelectorAll('body *')) {
       if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent.trim())) continue;
       const computed = getComputedStyle(element);
-      element.style.fontSize = `${parseFloat(computed.fontSize) * 2}px`;
-      if (computed.lineHeight !== 'normal') element.style.lineHeight = `${parseFloat(computed.lineHeight) * 2}px`;
+      const fontSize = parseFloat(computed.fontSize);
+      const lineHeight = computed.lineHeight === 'normal' ? null : parseFloat(computed.lineHeight);
+      element.style.fontSize = `${fontSize * 2}px`;
+      if (lineHeight !== null && Number.isFinite(lineHeight)) element.style.lineHeight = `${lineHeight * 2}px`;
     }
   });
   await page.waitForTimeout(400);
@@ -202,15 +214,18 @@ async function atStatus(id, status) { return until(() => state(id), o => o?.stat
 function parcelRequest(page, words, scheduled = false) {
   return page.getByTestId('booking-action').getByRole('button', { name: new RegExp(`^${escapeRegExp(scheduled ? words.scheduleRequest : words.request)}`) });
 }
-async function fillBooking(page, { service = 'parcel', scheduled = false, words = c, detail } = {}) {
-  await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
-  await button(page, words.sheetExpand).click();
-  await bookingField(page, service === 'ride' ? words.pickupNote_ride : words.pickupNote).fill('QA pickup: shop entrance');
-  if (service !== 'ride') await bookingField(page, words.dropoffNote).fill('QA dropoff: office reception');
+// `here`: complete the form already on screen (a copied one) instead of opening a new one.
+async function fillBooking(page, { service = 'parcel', scheduled = false, words = c, detail, here = false, buyer = { note: 'QA dropoff: office reception', phone: '0599000707', name: 'QA Recipient' } } = {}) {
+  if (!here) {
+    await page.goto(`${base}/book?service=${service}&from=ramallah&to=nablus`);
+    await button(page, words.sheetExpand).click();
+  }
+  if (!here) await bookingField(page, service === 'ride' ? words.pickupNote_ride : words.pickupNote).fill('QA pickup: shop entrance');
+  if (service !== 'ride') await bookingField(page, words.dropoffNote).fill(buyer.note);
   await bookingField(page, words[`${service}Detail`]).fill(detail ?? (service === 'parcel' ? 'Sealed documents' : service === 'freight' ? 'One boxed appliance' : 'Meet at the entrance'));
   if (service !== 'ride') {
-    await bookingField(page, words.recipientPhone).fill('0599000707');
-    await bookingField(page, words.recipientName).fill('QA Recipient');
+    await bookingField(page, words.recipientPhone).fill(buyer.phone);
+    await bookingField(page, words.recipientName).fill(buyer.name);
   }
   if (scheduled) {
     // The compact booking row is named after its service. Keep the time-title fallback
@@ -428,6 +443,141 @@ async function advance(page, id, current, next, code) {
   await (current === 'at_pickup' || current === 'in_transit' ? advance.or(button(page, priceLabel(c.collectGotCash))) : advance).click();
   await atStatus(id, next);
 }
+async function checkMapTransfer(pickup, dropoff) {
+  // Maps Item 2: enforce cold wire ceiling (<= 330 KB first-party) and zero warm immutable payload bytes.
+  // Ticket #18: Brotli is required on compressible assets; 206 PMTiles byte ranges and no-store /tiles/manifest.json
+  // may use identity encoding, and their bytes are explicitly counted in the 330,000 B cold/route budgets.
+  const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const budgetPage = await budgetCtx.newPage();
+  await budgetPage.addInitScript(() => {
+    window.mapMessages = [];
+    window.ReactNativeWebView = { postMessage: json => window.mapMessages.push(JSON.parse(json)) };
+  });
+  const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
+  await budgetCdp.send('Network.enable');
+  const browse = { mode: 'browse', language: 'ar', center: pickup };
+  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
+    const seen = new Map(), networkStatus = new Map(), requested = new Map(), failed = new Map();
+    const onRequest = p => {
+      if (p.request.url.startsWith(`${base}/`)) requested.set(p.requestId, p.request.url.slice(base.length));
+    };
+    // Chromium exposes a revalidated document as 200 to JavaScript, but the actual
+    // HTTP status is carried in ExtraInfo (which can precede responseReceived).
+    const onExtra = p => networkStatus.set(p.requestId, p.statusCode);
+    const onResp = p => {
+      if (p.response.url.startsWith(`${base}/`)) {
+        seen.set(p.requestId, {
+          path: new URL(p.response.url).pathname,
+          url: p.response.url,
+          status: p.response.status,
+          encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
+          cacheControl: p.response.headers['cache-control'] || p.response.headers['Cache-Control'] || '',
+          fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
+          bytes: 0,
+        });
+      }
+    };
+    const done = new Set();
+    const onFin = p => { const r = seen.get(p.requestId); if (r) r.bytes = p.encodedDataLength || 0; done.add(p.requestId); };
+    const onFail = p => {
+      const path = requested.get(p.requestId) || seen.get(p.requestId)?.path;
+      if (path) failed.set(path, p.errorText);
+      done.add(p.requestId);
+    };
+    budgetCdp.on('Network.requestWillBeSent', onRequest);
+    budgetCdp.on('Network.responseReceivedExtraInfo', onExtra);
+    budgetCdp.on('Network.responseReceived', onResp);
+    budgetCdp.on('Network.loadingFinished', onFin);
+    budgetCdp.on('Network.loadingFailed', onFail);
+    try {
+      await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
+      await budgetPage.goto('about:blank');
+      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
+      await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
+      if (update) {
+        await budgetPage.evaluate(value => window.wind(value), update);
+        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
+        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
+          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
+          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
+            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Wind Sans' && font.status === 'loaded');
+        }, update.labels, { timeout: 20_000 });
+        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
+        // arrive). A first Arabic route pays for it, so it is counted here, once.
+        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
+          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
+      }
+      // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
+      // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
+      await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
+        .catch(() => { throw new Error('map page never went network-idle: a request still pending would be missing from the wire budget'); });
+      // Bytes land on loadingFinished: an asset still downloading at the cutoff would count as 0 B.
+      // Chromium reports the module preload and a separate start for a dedicated
+      // worker. The latter finishes on its own target, never on this page session.
+      // Require both the finished HTTP preload in the budget and the live worker.
+      const transferredWorker = id => {
+        const path = requested.get(id);
+        if (seen.has(id) || !path?.endsWith('/maplibre-gl-worker.mjs')) return;
+        if ([...requested].filter(([key, url]) => url === path && !seen.has(key)).length !== 1) return;
+        const preloads = [...seen].filter(([, asset]) => asset.url === base + path);
+        if (preloads.length !== 1) return;
+        const [[key, preload]] = preloads;
+        if (preload.status !== 200 || !done.has(key) || (cacheDisabled && !preload.bytes)) return;
+        return budgetPage.workers().find(worker => worker.url() === base + path);
+      };
+      const pending = () => [...new Set([...requested.keys(), ...seen.keys()])].filter(id => !done.has(id) && !transferredWorker(id));
+      for (const until = Date.now() + 10_000; pending().length && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
+      assert.deepEqual(pending().map(id => requested.get(id) || seen.get(id).path), [], 'first-party map requests still downloading after 10 s');
+      assert.deepEqual([...failed], [], 'failed first-party map requests must not count as zero-byte cache hits');
+      for (const [id, path] of requested) if (!seen.has(id)) {
+        const worker = transferredWorker(id);
+        assert.ok(worker, `missing first-party response for ${path}`);
+        assert.equal(await worker.evaluate(() => self.location.href), base + path, 'worker must answer on its own target');
+      }
+      return [...seen].map(([id, record]) => ({ ...record, wireStatus: networkStatus.get(id) }));
+    } finally {
+      budgetCdp.off('Network.requestWillBeSent', onRequest);
+      budgetCdp.off('Network.responseReceivedExtraInfo', onExtra);
+      budgetCdp.off('Network.responseReceived', onResp);
+      budgetCdp.off('Network.loadingFinished', onFin);
+      budgetCdp.off('Network.loadingFailed', onFail);
+    }
+  };
+  const coldAssets = await measureFirstPartyMap(true);
+  await measureFirstPartyMap(false); // prime the cache after a disabled-cache measurement
+  const warmAssetsSecond = await measureFirstPartyMap(false);
+  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
+  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: ROUTE_BUDGET_ETA_LABEL });
+  await budgetCtx.close();
+
+  assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
+  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
+  const cold = assertMapWireBudget(coldAssets, { label: 'First-party cold map', budget: MAP_WIRE_BUDGET_BYTES });
+  const coldWire = cold.totalBytes;
+  console.log('Cold Wind map wire bytes', coldWire, cold, coldAssets.map(({ path, bytes, encoding, wireStatus }) => [path, bytes, encoding, wireStatus]));
+  console.log('Warm Wind map wire bytes', warmAssetsSecond.map(({ path, bytes, wireStatus }) => [path, bytes, wireStatus]));
+  // server/main.ts and map-cache.test.mjs require no-cache + ETag, not stale immutable HTML.
+  const pagesOnWire = warmAssetsSecond.filter(asset => asset.path === '/map/v1/map.html');
+  assert.equal(pagesOnWire.length, 1, 'the map must revalidate exactly once');
+  const [pageOnWire] = pagesOnWire;
+  assert.equal(pageOnWire.wireStatus, 304, 'a 200 would redownload the map instead of revalidating');
+  assert.ok(pageOnWire.bytes > 0 && pageOnWire.bytes <= 2048, 'only bounded revalidation headers belong on the wire');
+  const warmManifests = warmAssetsSecond.filter(asset => asset.path === '/tiles/manifest.json');
+  assert.ok(warmManifests.every(asset => asset.bytes <= 2048), `unbounded warm manifest transfer: ${JSON.stringify(warmManifests)}`);
+  const warmStatic = warmAssetsSecond.filter(asset => asset !== pageOnWire && asset.path !== '/tiles/manifest.json');
+  assert.ok(warmStatic.length >= 4, 'the warm run must still exercise the module graph');
+  assert.equal(warmStatic.reduce((sum, asset) => sum + asset.bytes, 0), 0, 'immutable map assets must transfer zero bytes');
+  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
+  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['WindSans-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
+  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
+  const route = assertMapWireBudget(routeAssets, { label: 'Labelled cold route', budget: MAP_WIRE_BUDGET_BYTES, minBytes: coldWire + 1 });
+  const routeWire = route.totalBytes;
+  console.log('Cold Wind route wire bytes', routeWire, route, routeAssets.map(({ path, bytes, encoding, wireStatus }) => [path, bytes, encoding, wireStatus]));
+  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget, manifest=${route.manifestBytes} B, pmtiles206=${route.pmtilesRangeBytes} B) with one label face`);
+  pass(`page session incl. worker preload: cold map wire weight (${coldWire} B <= 330,000 B budget, manifest=${cold.manifestBytes} B, pmtiles206=${cold.pmtilesRangeBytes} B) and 0 B warm payload plus ${pageOnWire.bytes} B of 304 headers verified`);
+}
 async function fullScenario() {
   stage = 'recovery messaging when phone codes are unavailable';
   for (const language of ['en', 'ar']) for (const emailReset of [false, true]) {
@@ -509,7 +659,10 @@ async function fullScenario() {
   const inactivePlace = customerPage.getByLabel(legacyNote + ', ' + c.placeOutsideArea, { exact: true });
   await inactivePlace.waitFor();
   assert.equal(await button(customerPage, legacyNote + ', ' + c.placeOutsideArea).count(), 0, 'the unavailable stop is not offered as a button');
-  await button(customerPage, 'Tulkarm').waitFor();
+  // The town's accessible name includes its distance once a location is available.
+  const town = button(customerPage, /^Tulkarm(?:, \d+(?:\.\d)?\s+km)?$/);
+  await town.waitFor();
+  assert.ok(await town.isEnabled(), 'a supported town remains selectable');
   const removedPlace = customerPage.waitForResponse(response => response.url().endsWith('/api/me/places/' + legacyPlace.lastInsertRowid)
     && response.request().method() === 'DELETE');
   await button(customerPage, c.forgetPlace + ': ' + legacyNote).click();
@@ -546,9 +699,20 @@ async function fullScenario() {
     await until(() => subError.boundingBox(), box => box && box.y >= 0 && box.y + box.height <= adminPage.viewportSize().height, 'Subscription error is off-screen');
 
     await adminPage.goto(base + '/admin/cash');
-    await adminPage.getByText(/QA Cash Driver 18(?!\d)/).waitFor(); // the name is wrapped in direction marks
-    await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).scrollIntoViewIfNeeded();
-    assert.ok((await adminPage.getByText(/QA Cash Driver 1(?!\d)/).boundingBox()).y < 0, 'Cash list must be scrolled down');
+    // FlatList mounts distant rows as the cashier scrolls past the summary.
+    const firstDriver = adminPage.getByText(/QA Cash Driver 1(?!\d)/);
+    await firstDriver.scrollIntoViewIfNeeded();
+    await firstDriver.hover();
+    const lastDriver = adminPage.getByText(/QA Cash Driver 18(?!\d)/);
+    await until(async () => {
+      if (await lastDriver.isVisible()) return true;
+      await adminPage.mouse.wheel(0, 600);
+      return false;
+    }, Boolean, 'Cash list never reached the last captain');
+    const captain = button(adminPage, /^QA Cash Driver 18 · /);
+    await captain.scrollIntoViewIfNeeded();
+    assert.ok((await firstDriver.boundingBox()).y < 0, 'Cash list must be scrolled down');
+    await captain.click();
     await button(adminPage, `${c.cashRecord}: QA Cash Driver 18`).click();
     await field(adminPage, c.cashAmount).waitFor();
     await button(adminPage, c.cashRecord).click();
@@ -614,16 +778,20 @@ async function fullScenario() {
   // the location unit suites, so the browser scenario pins only the not-discarded guarantee.
   await driverPage.route('**/api/location', async route => {
     const response = await route.fetch();
+    // The next point is 122 m away: 8 s after the first fix is a street pace, sooner is a jump the server rejects.
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 8_000 - route.request().postDataJSON().age)));
     const before = await driverPage.evaluate(() => window.scenarioFixCount);
     await driverPage.context().setGeolocation({ latitude: 31.9045, longitude: 35.2044, accuracy: 15 });
     await driverPage.waitForFunction(n => (window.scenarioFixCount ?? 0) > n, before);
     await route.fulfill({ response });
   }, { times: 1 });
+  // The emulated browser keeps stamping a fix with the time it was set, and the app rightly drops one older than 30 s.
+  await driverPage.context().setGeolocation({ latitude: 31.9038, longitude: 35.2034, accuracy: 15 });
   await driverPage.goto(base + '/driver');
   await (await jobAccept(driverPage, id)).click();
   await driverPage.waitForURL(new RegExp(`/order/${id}$`));
   await atStatus(id, 'assigned');
-  await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload');
+  await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9045, 'Latest GPS fix was lost during the previous upload', NEXT_FIX);
   await customerPage.getByText(c.assigned, { exact: true }).waitFor();
   await mapOf(customerPage).locator('.maplibregl-marker').nth(2).waitFor();
   // The live marker follows the driver: a new fix moves the car on the customer's map, with no user gesture.
@@ -635,7 +803,7 @@ async function fullScenario() {
   await driverPage.context().setGeolocation({ latitude: 31.9049, longitude: 35.2047, accuracy: 15 });
   await driverPage.waitForFunction(n => (window.scenarioFixCount ?? 0) > n, fixesBefore);
   await until(() => call(`/orders/${id}`, { token: customerToken }), o => o.driverLocation?.latitude === 31.9049,
-    'The server did not accept the next driver fix');
+    'The server did not accept the next driver fix', NEXT_FIX);
   await until(markerSpot, ([x, y]) => Math.hypot(x - beforeMove[0], y - beforeMove[1]) > 0.5,
     'The live marker did not follow the driver to its new position');
   // The camera rides with the car, framing it with the next stop, so it never drifts out of the map.
@@ -648,16 +816,38 @@ async function fullScenario() {
   pass('driver accepts, real MapLibre renders pickup/dropoff/driver, GPS reaches customer');
 
   stage = 'chat and recipient';
-  await button(customerPage, c.sheetExpand).click();
-  await button(driverPage, c.sheetExpand).click();
-  await button(customerPage, c.messages).and(customerPage.locator('[aria-expanded="false"]')).click();
-  await button(driverPage, c.messages).and(driverPage.locator('[aria-expanded="false"]')).click();
+  // The contact row's button gives the chat the whole sheet, so the field is in reach (OPPO, 28 Dec).
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'The chat button left the message field out of view');
+  await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().click();
   await field(customerPage, c.chatMessage).fill('Please use the shop entrance.');
   await button(customerPage, c.send).click();
   await driverPage.getByText(visibleText('Please use the shop entrance.')).waitFor();
   await field(driverPage, c.chatMessage).fill('I am at the entrance.');
   await button(driverPage, c.send).click();
   await customerPage.getByText(visibleText('I am at the entrance.')).waitFor();
+  // A long chat opens at its end: the newest message and the field, not the first message.
+  for (let n = 1; n <= 12; n++) await call(`/orders/${id}/messages`, { token: driverToken, body: { body: `Update ${n}` } });
+  await customerPage.getByText(visibleText('Update 12')).waitFor();
+  const closeChat = page => button(page, c.close);
+  await field(customerPage, c.chatMessage).fill('Unsent draft');
+  await button(customerPage, c.safety).click();
+  await until(() => field(customerPage, c.chatMessage).isVisible(), v => !v, 'Safety has the sheet to itself');
+  await button(customerPage, c.close).waitFor();
+  await button(customerPage, c.close).click();
+  await field(customerPage, c.chatMessage).waitFor();
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'Safety preserves the chat draft');
+  await closeChat(customerPage).click();
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await until(() => field(customerPage, c.chatMessage).evaluate(el => { const r = el.getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }), Boolean,
+    'A long chat left the message field out of view');
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), 'Unsent draft', 'closing chat preserves the draft on this assignment');
+  // Leaving the chat brings the trip back, on both sides.
+  await closeChat(customerPage).click();
+  await closeChat(driverPage).click();
+  await button(driverPage, c.messages).and(driverPage.locator(':not([aria-expanded])')).first().waitFor();
+  await button(customerPage, c.sheetExpand).click();
   await button(customerPage, c.trackingLink).and(customerPage.locator('[aria-expanded="false"]')).click();
   const shareResponse = customerPage.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/orders/${id}/share`) && r.request().method() === 'POST');
   await button(customerPage, c.shareTracking).click();
@@ -672,10 +862,12 @@ async function fullScenario() {
 
   stage = 'handover and receipt';
   await call('/location', { token: driverToken, body: { latitude: 31.9049, longitude: 35.2047, accuracy: 5 } });
+  await recipient.getByText(/^Driver arrives in /).waitFor();
   const pickupEta = recipient.waitForResponse(r => r.url().includes(`/track/${share.token}/eta?`) && new URL(r.url()).searchParams.get('status') === 'at_pickup');
   await advance(driverPage, id, 'assigned', 'at_pickup');
   await pickupEta;
-  await recipient.getByText(/^Driver arrives in /).waitFor();
+  // Arrived: the page says so and counts no more minutes to that stop.
+  await until(() => recipient.getByText(/^Driver arrives in /).count(), n => n === 0, 'The recipient page still counts minutes to a pickup the driver reached');
   let releaseTransitEta, transitEtaWaiting = false;
   const transitEtaGate = new Promise(resolve => { releaseTransitEta = resolve; });
   await recipient.route(`**/api/track/${share.token}/eta?*`, async route => {
@@ -693,11 +885,14 @@ async function fullScenario() {
   // A lost reply holds the typed code so it can replay, and says why the field is locked; the server's answer then frees it.
   const advancePath = apiRoute(`/api/orders/${id}/advance`);
   await driverPage.route(advancePath, route => route.abort());
+  // Leaving the focused chat restored the collapsed road view (`doorLater`), so tap the delivery button once to open the door steps.
+  const deliverBtn = button(driverPage, c.advance_in_transit).or(button(driverPage, priceLabel(c.collectGotCash)));
+  if (await field(driverPage, c.codeFromRecipient).count() === 0) await deliverBtn.click();
   await field(driverPage, c.codeFromRecipient).fill(order.handoverCode === '0000' ? '1111' : '0000');
-  await button(driverPage, c.advance_in_transit).click();
+  await deliverBtn.click();
   await driverPage.getByText(c.codeHeldForRetry).waitFor();
   await driverPage.unroute(advancePath);
-  await button(driverPage, c.advance_in_transit).click();
+  await deliverBtn.click();
   await driverPage.getByText(c.err_wrong_code, { exact: true }).waitFor();
   assert.equal(state(id).status, 'in_transit');
   await advance(driverPage, id, 'in_transit', 'completed', order.handoverCode);
@@ -718,6 +913,7 @@ async function fullScenario() {
   const beforeCash = await call('/driver/cash', { token: driverToken });
   assert.ok(beforeCash.owedCents > 0);
   await adminPage.goto(base + '/admin/cash');
+  await button(adminPage, /^QA Driver · /).click();
   await button(adminPage, `${c.cashRecord}: QA Driver`).click();
   await field(adminPage, c.cashAmount).fill(String(beforeCash.owedCents / 100));
   await field(adminPage, c.problemNote).fill('QA cash handover at office.');
@@ -744,7 +940,23 @@ async function fullScenario() {
   // The pickup stays; search asks for the next destination, and nothing of the old recipient comes along.
   await customerPage.getByPlaceholder('QA pickup: shop entrance').waitFor();
   await customerPage.getByPlaceholder(c.whereTo).waitFor();
-  const cancelId = await booking(customerPage);
+  await button(customerPage, /^Nablus(,|$)/).click();
+  await button(customerPage, c.sheetExpand).click();
+  // Read the copied form itself before typing: only the pickup came along, and the goods are confirmed afresh.
+  assert.equal(await bookingField(customerPage, c.pickupNote).inputValue(), 'QA pickup: shop entrance');
+  // A picked town names the new drop-off; nothing of the old buyer's spot may follow it.
+  assert.equal(await bookingField(customerPage, c.dropoffNote).inputValue(), 'Nablus');
+  for (const name of [c.parcelDetail, c.recipientPhone, c.recipientName])
+    assert.equal(await bookingField(customerPage, name).inputValue(), '', `Send another must leave "${name}" blank`);
+  assert.equal(await customerPage.getByRole('checkbox', { name: c.prohibitedConfirm, exact: true }).isChecked(), false, 'Send another asks for the goods confirmation again');
+  const firstOrder = state(id), ordersBefore = orderIds(customerId);
+  const cancelId = await booking(customerPage, { here: true, detail: 'Second buyer: a book', buyer: { note: 'QA second dropoff: side door', phone: '0599000799', name: 'QA Second Buyer' } });
+  assert.deepEqual(orderIds(customerId), [...ordersBefore, cancelId], 'Send another creates exactly one new order');
+  assert.deepEqual(state(id), firstOrder, 'Send another leaves the first order unchanged');
+  const second = state(cancelId);
+  assert.equal(second.pickup_note, 'QA pickup: shop entrance');
+  assert.equal(second.dropoff_note, 'QA second dropoff: side door');
+  assert.equal(second.recipient_name, 'QA Second Buyer');
   await cancelFree(customerPage, c);
   await atStatus(cancelId, 'cancelled');
   pass('send another retains pickup only; customer cancellation reaches terminal state');
@@ -813,12 +1025,17 @@ async function fullScenario() {
   await advance(driverPage, rideId, 'assigned', 'at_pickup');
   await button(driverPage, c.advance_at_pickup_ride).click();
   await atStatus(rideId, 'in_transit');
+  // This ride has no destination pin. The road view keeps code entry behind End trip.
+  const endTrip = button(driverPage, priceLabel(c.tripCodeEndCollect));
+  await endTrip.click();
+  await field(driverPage, c.codeFromRider).waitFor();
+  assert.equal(state(rideId).status, 'in_transit', 'Opening the code field must not finish the ride');
   for (const label of [c.codeFromCustomer, c.codeFromRecipient])
     assert.equal(await field(driverPage, label).count(), 0, 'Passenger trip must not request a parcel code');
   const ride = await call(`/orders/${rideId}`, { token: customerToken });
   assert.match(ride.handoverCode, /^\d{4}$/, 'the rider receives a trip code to share after payment');
   await field(driverPage, c.codeFromRider).fill(ride.handoverCode);
-  await button(driverPage, priceLabel(c.tripCodeEndCollect)).click();
+  await endTrip.click();
   await atStatus(rideId, 'completed');
   pass('enabled ride service: boarding and trip completion with the rider trip code');
 
@@ -826,7 +1043,7 @@ async function fullScenario() {
   await customerPage.goto(base + '/account');
   await customerPage.getByRole('button', { name: new RegExp(`^${c.plusTitle}`) }).click(); // the plan's details open from its row
   await button(customerPage, c.subscribe).click();
-  await customerPage.getByText(c.subPending, { exact: true }).waitFor();
+  await customerPage.getByText(`${c.pending}. ${c.subPending}`, { exact: true }).waitFor();
   await adminPage.goto(base + '/admin/subscriptions');
   await adminPage.getByRole('button', { name: new RegExp(`^${c.activate}: `) }).click(); // the row's action names its person
   await until(() => call('/me', { token: customerToken }), me => me.plan === 'plus', 'Plan was not activated');
@@ -846,6 +1063,24 @@ async function fullScenario() {
   await swapRecipient.goto(base + swapShare.path);
   await swapRecipient.getByText(/QA/).first().waitFor();
   await until(() => liveWatcherCount(swapId), n => n >= 2, 'Both live trackers did not subscribe');
+  const swapMessages = apiRoute(`/api/orders/${swapId}/messages`);
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  // Return a stable transport failure. Aborting a repeatable POST can be retried by the client and turn into a 409,
+  // which removes the queued message before the reassignment check can exercise its discard-only path.
+  // Wait for the intercepted 503 POST and settled error before unrouting: outbox.save() paints chatNotSent before POST fires.
+  let postFailed;
+  const swapPostFailed = new Promise(resolve => { postFailed = resolve; });
+  await customerPage.route(swapMessages, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'network' }) });
+    postFailed();
+  });
+  await field(customerPage, c.chatMessage).fill('Old pickup directions');
+  await button(customerPage, c.send).click();
+  await swapPostFailed;
+  await customerPage.getByText(c.chatNotSent, { exact: true }).waitFor();
+  await customerPage.getByText(c.err_network, { exact: true }).waitFor();
+  await customerPage.unroute(swapMessages);
   await customerPage.route(apiRoute(`/api/orders/${swapId}`), route => route.abort());
   await swapRecipient.route(`**/api/track/${swapShare.token}`, route => route.abort());
   await call(`/orders/${swapId}/release`, { token: driverToken, body: {} });
@@ -858,6 +1093,14 @@ async function fullScenario() {
   await swapRecipient.unroute(`**/api/track/${swapShare.token}`);
   await customerPage.getByText(/Baker Driver/).first().waitFor({ timeout: 35_000 });
   await swapRecipient.getByText(/Baker/).first().waitFor({ timeout: 35_000 });
+  assert.equal(await field(customerPage, c.chatMessage).count(), 0, 'reassignment closes the old focused chat');
+  await button(customerPage, c.messages).and(customerPage.locator(':not([aria-expanded])')).first().click();
+  await field(customerPage, c.chatMessage).waitFor();
+  await button(customerPage, c.chatDiscardPrevious).waitFor();
+  assert.equal(await field(customerPage, c.chatMessage).inputValue(), '');
+  assert.equal(await customerPage.getByText(/Old pickup directions/).count(), 0);
+  assert.equal(await button(customerPage, `${c.chatResend}: Old pickup directions`).count(), 0);
+  await closeChat(customerPage).click();
   await call(`/orders/${swapId}/release`, { token: replacement.token, body: {} });
   await call(`/orders/${swapId}/cancel`, { token: customerToken, body: {} });
   pass('reassignment hides the old driver during failed refresh and shows the replacement after recovery');
@@ -978,7 +1221,7 @@ async function fullScenario() {
   const chosen = (await pinQuote).postDataJSON().pickupPoint;
   assert.ok(Math.abs(chosen.latitude - 31.9038) + Math.abs(chosen.longitude - 35.2034) > 0.0001,
     'Confirm immediately after dragging must save the moved pin, not the starting city centre');
-  const missingDropoff = button(customerPage, c.dropoffNote);
+  const missingDropoff = button(customerPage, c.need_dropoff);
   await missingDropoff.click();
   await bookingField(customerPage, c.dropoffNote).waitFor({ state: 'visible' });
   pass('map picker loads real tiles, pans and confirms an exact pickup');
@@ -1007,12 +1250,19 @@ async function fullScenario() {
 
   stage = 'map download recovery';
   const recovery = await newPage();
+  // Attach the abort on the context before login so sw.js intercepts it and cannot cache maplibre-gl.mjs first.
+  await recovery.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(recovery, '0599000701');
-  await recovery.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await recovery.goto(base + '/book?from=ramallah&to=nablus');
-  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click({ trial: true });
-  await recovery.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
-  await button(recovery, `${c.mapLoadFailed} — ${c.retry}`).click();
+  const bookingRetry = button(recovery, `${c.mapLoadFailed} — ${c.retry}`);
+  await bookingRetry.waitFor();
+  await recovery.setViewportSize({ width: 600, height: 320 });
+  await doubleText(recovery);
+  await bookingRetry.click({ trial: true });
+  const retryBox = await bookingRetry.boundingBox();
+  assert.ok(retryBox && retryBox.width >= 48 && retryBox.height >= 48, 'Booking recovery keeps a full touch target at 200%');
+  await recovery.context().unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
+  await bookingRetry.click();
   await mapOf(recovery).locator('.maplibregl-marker').first().waitFor();
   pass('failed map library download shows fallback and recovers with Retry');
 
@@ -1020,8 +1270,8 @@ async function fullScenario() {
   stage = 'map download recovery under the order sheet';
   const coveredId = await booking(customerPage);
   const short = await newPage('en', { width: 320, height: 620 }); // narrow, so the shortened screen below stays portrait
+  await short.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(short, '0599000701');
-  await short.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await short.goto(`${base}/order/${coveredId}`);
   await short.getByText(c.findingTitle, { exact: true }).waitFor();
   // The top card names the service under the order number, also on a short window, unless Accept says it.
@@ -1033,11 +1283,19 @@ async function fullScenario() {
   // The sheet shrinks with the viewport (45% cap), so subtracting the original
   // column height does not predict the new gap. Enlarged text on a short portrait
   // viewport leaves about 72px, enough for Retry only after scrolling past the stops.
-  await short.setViewportSize({ width: 320, height: 360 });
-  await doubleText(short);
-  await until(between, state => placed(state) && Math.abs(state.height - 72) <= 4,
-    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`);
   const title = short.getByText(c.findingTitle, { exact: true });
+  await short.setViewportSize({ width: 320, height: 360 });
+  await until(between, state => placed(state) && state.height < first.height - 100,
+    `The fallback column did not resize for 320x360 from ${first.height}px`);
+  // Wait for OrderDetail's tightSearch (viewportHeight < 440 -> caption 14px vs label 15px) to commit before doubleText mutates inline styles.
+  await until(() => title.evaluate(el => parseFloat(getComputedStyle(el).fontSize)), size => size <= 14.5,
+    'The compact searching title did not settle before doubling text');
+  await doubleText(short);
+  let lastBetween = null;
+  await until(async () => (lastBetween = await between()), state => placed(state) && Math.abs(state.height - 72) <= 4,
+    `The enlarged fallback did not shrink to the narrow slot from ${first.height}px`).catch(err => {
+      throw new Error(`${err.message} (last: ${JSON.stringify(lastBetween)})`);
+    });
   const cancel = button(short, c.cancelOrder);
   const grip = await button(short, c.sheetExpand).boundingBox();
   assert.ok(grip.y >= 360 * 0.55 - 1, 'The collapsed sheet must leave at least 55% above the grip');
@@ -1053,13 +1311,13 @@ async function fullScenario() {
   const reached = await until(retryNow, state => state.scrolled > before.scrolled && state.clear, 'The wheel did not scroll the whole Retry clear of the order sheet');
   assert.ok(reached.width >= 48 && reached.height >= 48, `The full-screen Retry keeps a 48px target: ${JSON.stringify(reached)}`);
   await short.screenshot({ path: join(output, 'order-retry-large-text.png') });
-  await short.unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
+  await short.context().unroute('**/vendor/maplibre-*/maplibre-gl.mjs');
   await columnRetry.click();
   await mapOf(short).locator('.maplibregl-marker').first().waitFor();
   // At a split-screen height the captain's money and Accept lead an open sheet; closed, it leaves the map room for Retry.
   const captain = await newPage('en', { width: 320, height: 350 });
+  await captain.context().route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await login(captain, '0599000708');
-  await captain.route('**/vendor/maplibre-*/maplibre-gl.mjs', route => route.abort());
   await captain.goto(`${base}/order/${coveredId}`);
   await button(captain, c.sheetCollapse).waitFor();
   await button(captain, c.accept).click({ trial: true });
@@ -1126,7 +1384,7 @@ async function fullScenario() {
   let releaseTiles;
   const tilesReady = new Promise(resolve => { releaseTiles = resolve; });
   // The style can reference a separate TileJSON document. Only hold actual tiles so style.load can fire.
-  const basemapTile = /^https:\/\/tiles\.openfreemap\.org\/.*\/\d+\/\d+\/\d+\.(?:pbf|png)(?:\?.*)?$/;
+  const basemapTile = new RegExp(`^${escapeRegExp(base)}/tiles/.*(?:pmtiles|pbf|png)(?:\\?.*)?$`);
   await androidMap.route(basemapTile, async route => {
     await tilesReady;
     await route.continue();
@@ -1204,7 +1462,7 @@ async function fullScenario() {
     const passengerMap = await newPage(language);
     const rtl = language === 'ar';
     const name = rtl ? 'المدخل الرئيسي لمستشفى طولكرم' : 'Tulkarm hospital main entrance';
-    const eta = rtl ? '٧ دقائق' : '7 min';
+    const eta = rtl ? ROUTE_BUDGET_ETA_LABEL : '7 min';
     const driver = theme === 'night' ? jerichoCar : nearbyCar;
     const config = { mode: 'route', language, theme, driver, pickup: stop, dropoff, padding: 40 };
     await passengerMap.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
@@ -1214,10 +1472,10 @@ async function fullScenario() {
       const chips = [...document.querySelectorAll('.stop-label')].filter(el => el.getClientRects().length);
       const chip = chips.find(el => el.querySelector('b'));
       if (innerWidth === 516 && chips.length !== 1) return false;
-      if (!chip || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
+      if (!chip || getComputedStyle(chip).visibility !== 'visible' || chip.querySelector('span')?.textContent !== name || chip.querySelector('b')?.textContent !== eta) return false;
       const badge = chip.querySelector('b');
       const box = chip.getBoundingClientRect();
-      if (innerWidth === 516 && (box.width > 128 || badge.getBoundingClientRect().height > 42)) return false;
+      if (innerWidth === 516 && (box.width > 152 || badge.getBoundingClientRect().height > 2 * parseFloat(getComputedStyle(badge).lineHeight) + 1)) return false; // two lines at most
       const range = document.createRange();
       range.selectNodeContents(badge);
       if (![...range.getClientRects()].every(r => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)) return false;
@@ -1254,7 +1512,7 @@ async function fullScenario() {
         assert.equal(freeZoom, 7);
         await passengerMap.evaluate(({ pickup, dropoff }) => window.wind({
           mode: 'route', pickup, dropoff, focus: null, eta: null,
-        }), { pickup: stop, dropoff: jerichoCar });
+        }), { pickup: { latitude: 31.5017, longitude: 34.4668 }, dropoff: jerichoCar });
         await passengerMap.waitForFunction(({ left, right }) => {
           const markers = [...document.querySelectorAll('.maplibregl-marker')];
           return !window.windMap.isMoving() && window.windMap.getZoom() < 7 && markers.length === 2
@@ -1266,132 +1524,12 @@ async function fullScenario() {
   }
   pass('Nearby and intercity cars, next stop and ETA stay visible after landscape rotation and Recenter on either side of the sheet');
 
+  stage = 'missing Arabic glyph range';
+  await checkMissingGlyphRange(await newPage(), base, pickup);
+  pass('Arabic presentation forms draw locally when their range is unavailable');
+
   stage = 'cold map weight budget and warm HTTP cache';
-  // Maps Item 2: enforce cold Brotli wire ceiling (<= 330 KB first-party, measured 276,316 B on SM-A5360) and zero warm payload bytes. The HTML shell must still validate its ETag.
-  const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-  const budgetPage = await budgetCtx.newPage();
-  await budgetPage.addInitScript(() => {
-    window.mapMessages = [];
-    window.ReactNativeWebView = { postMessage: json => window.mapMessages.push(JSON.parse(json)) };
-  });
-  const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
-  await budgetCdp.send('Network.enable');
-  const browse = { mode: 'browse', language: 'ar', center: pickup };
-  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
-    const seen = new Map(), networkStatus = new Map(), requested = new Map(), failed = new Map();
-    const onRequest = p => {
-      if (p.request.url.startsWith(`${base}/`)) requested.set(p.requestId, p.request.url.slice(base.length));
-    };
-    // Chromium exposes a revalidated document as 200 to JavaScript, but the actual
-    // HTTP status is carried in ExtraInfo (which can precede responseReceived).
-    const onExtra = p => networkStatus.set(p.requestId, p.statusCode);
-    const onResp = p => {
-      if (p.response.url.startsWith(`${base}/`)) {
-        seen.set(p.requestId, {
-          path: new URL(p.response.url).pathname,
-          url: p.response.url,
-          status: p.response.status,
-          encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
-          fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
-          bytes: 0,
-        });
-      }
-    };
-    const done = new Set();
-    const onFin = p => { const r = seen.get(p.requestId); if (r) r.bytes = p.encodedDataLength || 0; done.add(p.requestId); };
-    const onFail = p => {
-      const path = requested.get(p.requestId) || seen.get(p.requestId)?.path;
-      if (path) failed.set(path, p.errorText);
-      done.add(p.requestId);
-    };
-    budgetCdp.on('Network.requestWillBeSent', onRequest);
-    budgetCdp.on('Network.responseReceivedExtraInfo', onExtra);
-    budgetCdp.on('Network.responseReceived', onResp);
-    budgetCdp.on('Network.loadingFinished', onFin);
-    budgetCdp.on('Network.loadingFailed', onFail);
-    try {
-      await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
-      await budgetPage.goto('about:blank');
-      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
-      await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
-      if (update) {
-        await budgetPage.evaluate(value => window.wind(value), update);
-        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
-        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
-          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
-          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
-            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Readex Pro' && font.status === 'loaded');
-        }, update.labels, { timeout: 20_000 });
-        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
-        // arrive). A first Arabic route pays for it, so it is counted here, once.
-        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
-          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
-      }
-      // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
-      // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
-      await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
-        .catch(() => { throw new Error('map page never went network-idle: a request still pending would be missing from the wire budget'); });
-      // Bytes land on loadingFinished: an asset still downloading at the cutoff would count as 0 B.
-      // Chromium reports the module preload and a separate start for a dedicated
-      // worker. The latter finishes on its own target, never on this page session.
-      // Require both the finished HTTP preload in the budget and the live worker.
-      const transferredWorker = id => {
-        const path = requested.get(id);
-        if (seen.has(id) || !path?.endsWith('/maplibre-gl-worker.mjs')) return;
-        if ([...requested].filter(([key, url]) => url === path && !seen.has(key)).length !== 1) return;
-        const preloads = [...seen].filter(([, asset]) => asset.url === base + path);
-        if (preloads.length !== 1) return;
-        const [[key, preload]] = preloads;
-        if (preload.status !== 200 || !done.has(key) || (cacheDisabled && !preload.bytes)) return;
-        return budgetPage.workers().find(worker => worker.url() === base + path);
-      };
-      const pending = () => [...new Set([...requested.keys(), ...seen.keys()])].filter(id => !done.has(id) && !transferredWorker(id));
-      for (const until = Date.now() + 10_000; pending().length && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
-      assert.deepEqual(pending().map(id => requested.get(id) || seen.get(id).path), [], 'first-party map requests still downloading after 10 s');
-      assert.deepEqual([...failed], [], 'failed first-party map requests must not count as zero-byte cache hits');
-      for (const [id, path] of requested) if (!seen.has(id)) {
-        const worker = transferredWorker(id);
-        assert.ok(worker, `missing first-party response for ${path}`);
-        assert.equal(await worker.evaluate(() => self.location.href), base + path, 'worker must answer on its own target');
-      }
-      return [...seen].map(([id, record]) => ({ ...record, wireStatus: networkStatus.get(id) }));
-    } finally {
-      budgetCdp.off('Network.requestWillBeSent', onRequest);
-      budgetCdp.off('Network.responseReceivedExtraInfo', onExtra);
-      budgetCdp.off('Network.responseReceived', onResp);
-      budgetCdp.off('Network.loadingFinished', onFin);
-      budgetCdp.off('Network.loadingFailed', onFail);
-    }
-  };
-  const coldAssets = await measureFirstPartyMap(true);
-  const coldWire = coldAssets.reduce((sum, a) => sum + a.bytes, 0);
-  assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
-  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
-  assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
-  assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
-  await measureFirstPartyMap(false); // prime the cache after a disabled-cache measurement
-  const warmAssetsSecond = await measureFirstPartyMap(false);
-  // server/main.ts and map-cache.test.mjs require no-cache + ETag, not stale immutable HTML.
-  const pagesOnWire = warmAssetsSecond.filter(asset => asset.path === '/map/v1/map.html');
-  assert.equal(pagesOnWire.length, 1, 'the map must revalidate exactly once');
-  const [pageOnWire] = pagesOnWire;
-  assert.equal(pageOnWire.wireStatus, 304, 'a 200 would redownload the map instead of revalidating');
-  assert.ok(pageOnWire.bytes > 0 && pageOnWire.bytes <= 2048, 'only bounded revalidation headers belong on the wire');
-  const warmStatic = warmAssetsSecond.filter(asset => asset !== pageOnWire);
-  assert.ok(warmStatic.length >= 4, 'the warm run must still exercise the module graph');
-  assert.equal(warmStatic.reduce((sum, asset) => sum + asset.bytes, 0), 0, 'immutable map assets must transfer zero bytes');
-  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
-  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
-    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
-  const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
-  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
-  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['ReadexPro-SemiBold.woff2'], 'a labelled route loads one label face');
-  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
-  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
-  assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
-  await budgetCtx.close();
-  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
-  pass(`page session incl. worker preload: cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm payload plus ${pageOnWire.bytes} B of 304 headers verified`);
+  await checkMapTransfer(pickup, dropoff);
 
   stage = 'map tile failure';
   const badTiles = await newPage();
@@ -1421,7 +1559,7 @@ async function fullScenario() {
   await webBadTiles.getByText(c.pinUnavailable, { exact: true }).waitFor();
   assert.equal(await button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).count(), 0, 'A blank web map cannot confirm a pin');
   await webBadTiles.unroute(basemapTile);
-  await button(webBadTiles, `${c.mapLoadFailed} — ${c.retry}`).click();
+  await button(webBadTiles, c.retry).click();
   await until(() => button(webBadTiles, pinLabel(c, c.confirmPickupSpot)).isEnabled(), Boolean, 'The web pin picker did not recover after tile service returned');
   pass('web pin picker refuses blank tiles and recovers after Retry');
 
@@ -1432,10 +1570,29 @@ async function fullScenario() {
     await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).waitFor();
     assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `Admin overflow at ${width}`);
   }
+  // A short desktop window: every page stays reachable in the side rail, by wheel and by keyboard.
+  await adminPage.setViewportSize({ width: 1100, height: 400 });
+  await adminPage.goto(base + '/admin');
+  const lastTab = adminPage.getByRole('tab', { name: c.placeSuggestTitle, exact: true });
+  const inWindow = () => lastTab.evaluate(tab => { const box = tab.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && tab.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); });
+  await adminPage.getByRole('tab', { name: c.supportTab, exact: true }).waitFor(); // it joins the rail once the stats arrive
+  await lastTab.waitFor();
+  assert.equal(await inWindow(), false, 'the short window must start with the last page below the fold');
+  await adminPage.getByRole('tab', { name: c.dashboardTab, exact: true }).hover();
+  await adminPage.mouse.wheel(0, 1000);
+  await until(inWindow, Boolean, 'The admin rail does not scroll to its last page');
+  await adminPage.mouse.wheel(0, -1000);
+  await until(inWindow, shown => !shown, 'The admin rail does not scroll back');
+  await lastTab.focus();
+  await until(inWindow, Boolean, 'Keyboard focus does not reveal the last admin page');
+  await adminPage.keyboard.press('Enter');
+  await adminPage.waitForURL(url => url.pathname === '/admin/places');
+  pass('short desktop window scrolls the admin rail to every page');
   await driverPage.goto(base + '/driver/earnings');
   await driverPage.getByText(c.cashSettlement, { exact: true }).waitFor();
   await customerPage.goto(base + '/account');
-  await button(customerPage, `${c.languageTitle}: ${c.language}`).click();
+  await button(customerPage, `${c.languageTitle}: ${copy.ar.language}`).click();
   await until(() => customerPage.evaluate(() => document.documentElement.lang), lang => lang === 'ar', 'Arabic language did not apply');
   await customerPage.goto(base + `/order/${id}`);
   await button(customerPage, copy.ar.viewReceipt).waitFor();
@@ -1527,7 +1684,8 @@ async function fullScenario() {
   await pricePage.unroute(bookingPath);
 
   const orderPath = apiRoute(`/api/orders/${scheduledId}`);
-  let orderFixture = { ...scheduledSnapshot, scheduledFor: Date.now() - 60_000, dispatch: null };
+  // The order dates from early in the run; without a fresh time a slow run shows the unanswered search instead (searchUnanswered).
+  let orderFixture = { ...scheduledSnapshot, updatedAt: Date.now(), scheduledFor: Date.now() - 60_000, dispatch: null };
   await pricePage.route(orderPath, route => route.fulfill({ json: orderFixture }));
   await pricePage.goto(`${base}/order/${scheduledId}`);
   await pricePage.getByText(c.scheduledMissed, { exact: true }).waitFor();

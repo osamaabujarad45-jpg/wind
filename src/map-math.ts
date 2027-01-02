@@ -91,9 +91,43 @@ export function glider(start: Pose) {
   };
 }
 
+type Insets = { top?: number; bottom?: number; left?: number; right?: number };
+type MapSize = { width: number; height: number };
+
+/** Shared by native and Google web. Never cache a fit that has no drawable area. */
+export function routePadding(size: MapSize, insets: Insets = {}, margin = 44) {
+  const top = Math.max(0, insets.top ?? 0), bottom = Math.max(0, insets.bottom ?? 0);
+  const left = Math.max(0, insets.left ?? 0), right = Math.max(0, insets.right ?? 0);
+  const width = size.width - left - right, height = size.height - top - bottom;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 40 || height < 40) return null;
+  const extra = (room: number) => Math.max(0, Math.min(margin, Math.floor((room - 80) / 2)));
+  const x = extra(width), y = extra(height);
+  return { top: top + y, bottom: bottom + y, left: left + x, right: right + x };
+}
+
+export function nativeRouteFrame(points: Point[]) {
+  const bounds = fitBounds(points);
+  const [[west, south], [east, north]] = bounds;
+  return { bounds, region: {
+    latitude: (south + north) / 2, longitude: (west + east) / 2,
+    latitudeDelta: Math.max((north - south) * 1.6, 0.02), longitudeDelta: Math.max((east - west) * 1.6, 0.02),
+  } };
+}
+
+// Shift the camera opposite the desired screen displacement of the car. The map widens the shorter span to fill its shape.
+export function nativeFollowRegion(driver: Point, size: MapSize, insets: Insets = {}) {
+  const { top = 0, bottom = 0, left = 0, right = 0 } = insets;
+  const delta = 0.012, wide = size.width / (size.height * Math.cos(driver.latitude * Math.PI / 180));
+  return {
+    latitude: driver.latitude + Math.max(delta, delta / wide) * (top - bottom) / (2 * size.height),
+    longitude: driver.longitude + Math.max(delta, delta * wide) * (right - left) / (2 * size.width),
+    latitudeDelta: delta, longitudeDelta: delta,
+  };
+}
+
 /** A pin map's own frame inside its full-screen box: offset so its centre (where the pin is drawn and the centre the map
  * reports) is the centre of what the top bar and panel leave visible. Renderers without camera padding use it (Apple, Google). */
-export function pinFrame(insets?: { top?: number; bottom?: number; left?: number; right?: number } | null) {
+export function pinFrame(insets?: Insets | null) {
   const top = insets?.top ?? 0, bottom = insets?.bottom ?? 0, left = insets?.left ?? 0, right = insets?.right ?? 0;
   return { position: 'absolute' as const, top: Math.max(0, top - bottom), bottom: Math.max(0, bottom - top), left: Math.max(0, left - right), right: Math.max(0, right - left) };
 }
@@ -121,15 +155,26 @@ export function routeFramePoints({ pickup, dropoff, driver, focus, road, approac
   ];
 }
 
-/** Map label expression for the app language (OpenMapTiles name fields). */
-// Arabic labels stay Arabic-first. A Latin fallback made regional villages appear in English beside Arabic labels.
-// Features without an Arabic name stay unlabeled until the source supplies one. English keeps the local fallback.
-// ponytail: letter probe, not a script test; a Hebrew name with none of these twelve letters would still show.
-const localName = ['let', 'n', ['to-string', ['get', 'name']],
-  ['case', ['any', ...[...'אבהוילמרתנשק'].map(letter => ['>=', ['index-of', letter, ['var', 'n']], 0])], '', ['var', 'n']]];
+/** Map labels by UI language. Arabic uses name:ar, else a name with an Arabic letter and no Hebrew letter, else blank. English uses name:en -> name:latin -> non-Hebrew name. */
+const charRange = (a: number, n: number) => Array.from({ length: n }, (_, i) => String.fromCharCode(a + i));
+const HEBREW_LETTERS = charRange(0x5d0, 27);
+const ARABIC_LETTERS = [...charRange(0x621, 26), ...charRange(0x641, 10)];
+const hasLetter = (letters: readonly string[]) => ['any', ...letters.map(l => ['>=', ['index-of', l, ['var', 'n']], 0])];
+/** Return the first raw OSM name value. OSM commonly stores multilingual values as `a;b`. */
+const trimTrailingSpace = (value: unknown) => ['case', ['>', ['length', value], 0],
+  ['case', ['==', ['slice', value, ['-', ['length', value], 1]], ' '], ['slice', value, 0, ['-', ['length', value], 1]], value], value];
+export const firstSemicolonPart = (expr: unknown) => ['let', 's', ['to-string', expr],
+  ['let', 'i', ['index-of', ';', ['var', 's']], ['let', 'part', ['case', ['>=', ['var', 'i'], 0], ['slice', ['var', 's'], 0, ['var', 'i']], ['var', 's']], trimTrailingSpace(['var', 'part'])]]];
+const localName = ['let', 'n', firstSemicolonPart(['get', 'name']),
+  ['case', hasLetter(HEBREW_LETTERS), '', ['var', 'n']]];
+const arabicName = ['let', 'n', firstSemicolonPart(['get', 'name']),
+  ['case', hasLetter(HEBREW_LETTERS), '', hasLetter(ARABIC_LETTERS), ['var', 'n'], '']];
 export const labelField = (language: 'ar' | 'en') => language === 'ar'
-  ? ['coalesce', ['get', 'name:ar'], '']
-  : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], localName];
+  ? ['case', ['!=', ['get', 'name:ar'], null], firstSemicolonPart(['get', 'name:ar']), arabicName]
+  : ['case',
+    ['!=', ['get', 'name:en'], null], firstSemicolonPart(['get', 'name:en']),
+    ['!=', ['get', 'name:latin'], null], firstSemicolonPart(['get', 'name:latin']),
+    localName];
 
 /** "Less than N minutes" wording for a short estimate: N from the upper bound (3, 5 or 10), else null. Missing, negative or non-finite input gets no bucket. */
 export const etaBucket = (hiMinutes: number | null | undefined): 3 | 5 | 10 | null =>
@@ -219,8 +264,8 @@ export function onRoad(p: Point, line?: readonly LngLatTuple[] | null, metres = 
   return best <= metres ? { latitude, longitude } : { latitude: p.latitude, longitude: p.longitude };
 }
 
-/** The road line from the driver's point on: snapped within `snapMetres` and vertices behind dropped, so the line starts under the car. */
-export function fromDriver(line: readonly LngLatTuple[], p: Point, snapMetres = 40): [number, number][] {
+/** Trim behind the closest point on the road. A distant GPS fix is a marker, never a road vertex. */
+export function fromDriver(line: readonly LngLatTuple[], p: Point): [number, number][] {
   if (line.length < 2) return line.map(([longitude, latitude]): [number, number] => [longitude, latitude]);
   const kx = 111_320 * Math.cos(rad(p.latitude)), ky = 110_540;
   let best = Infinity, next = 1, startLng = p.longitude, startLat = p.latitude;
@@ -235,17 +280,8 @@ export function fromDriver(line: readonly LngLatTuple[], p: Point, snapMetres = 
       startLat = line[i - 1][1] + t * (line[i][1] - line[i - 1][1]);
     } // before a segment's start: keep that vertex, it is ahead
   }
-  const head: [number, number] = best <= snapMetres ? [startLng, startLat] : [p.longitude, p.latitude];
-  let rest = line.slice(next);
-  // Prevent acute fold-back hairpins when an off-road fix projects near a past vertex (`head -> rest[0] -> rest[1]`).
-  if (next > 0 && best > snapMetres && rest.length >= 2) {
-    const v1x = (rest[0][0] - head[0]) * kx, v1y = (rest[0][1] - head[1]) * ky;
-    const v2x = (rest[1][0] - rest[0][0]) * kx, v2y = (rest[1][1] - rest[0][1]) * ky;
-    const len1 = Math.hypot(v1x, v1y), len2 = Math.hypot(v2x, v2y);
-    if (len1 > 0 && len1 <= 150 && len2 > 0 && (v1x * v2x + v1y * v2y) / (len1 * len2) < -0.5) {
-      rest = rest.slice(1);
-    }
-  }
+  const head: [number, number] = [startLng, startLat];
+  const rest = line.slice(next);
   // Drop the duplicate only while two points remain: at the last vertex the line must still be a LineString.
   return rest.length > 1 && rest[0][0] === head[0] && rest[0][1] === head[1]
     ? rest.map(([longitude, latitude]): [number, number] => [longitude, latitude])

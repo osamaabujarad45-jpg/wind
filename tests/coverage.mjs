@@ -9,7 +9,7 @@ try {
   await call('/admin/eligibility/areas',{token:customer.token,body:{},expect:403});
   await call('/admin/eligibility',{expect:401});
   const before=(await db.one('SELECT revision FROM eligibility_policy')).revision;
-  await post('/areas',{...f.common,key:'invalid',geometry:{type:'Polygon',coordinates:[[[35.19,31.89],[35.21,31.91],[35.19,31.91],[35.21,31.89],[35.19,31.89]]]}},400);
+  await post('/areas',{...f.common,key:'invalid', expectedVersion: 0,geometry:{type:'Polygon',coordinates:[[[35.19,31.89],[35.21,31.91],[35.19,31.91],[35.21,31.89],[35.19,31.89]]]}},400);
   assert.equal((await db.one('SELECT revision FROM eligibility_policy')).revision,before,'invalid geometry rolls back full configuration action');
   const matrix=await f.setupCoverage(['synthetic_permit']);
   await f.verify();
@@ -28,15 +28,24 @@ try {
   // Whole line must fit; matching endpoints do not authorize a route exiting its corridor.
   const detour=await f.book();await f.assess(detour,{items:[{count:1,gramsEach:1,lengthMm:1,widthMm:1,heightMm:1}],route:{type:'LineString',coordinates:[pickup,[35.3,32],dropoff]}});
   assert.equal((await call(`/jobs/${detour.id}/accept`,{token:d1.token,body:{},expect:409})).error,'route_not_permitted');
-  const revised=await post('/areas',{...f.common,key:'synthetic_from',state:'suspended',geometry:polygon(35.19,31.89,35.21,31.91)});
+  const revBeforeSuspend=Number((await db.one('SELECT revision FROM eligibility_policy')).revision);
+  const revised=await post('/areas',{...f.common,key:'synthetic_from',expectedVersion:1,state:'suspended',geometry:polygon(35.19,31.89,35.21,31.91)});
   assert.equal(revised.version,2);
-  assert.equal((await db.one('SELECT activated FROM eligibility_policy')).activated,0,'coverage edit closes measured activation');
-  // Even after explicit policy review, superseded area IDs cannot grant authorization.
-  await f.activatePolicy();
+  assert.equal((await post('/areas',{...f.common,key:'synthetic_from',expectedVersion:1,state:'approved',geometry:polygon(35.19,31.89,35.21,31.91)},409)).error,'eligibility_changed');
+  assert.deepEqual(await db.one('SELECT revision,activated FROM eligibility_policy'),{revision:revBeforeSuspend,activated:1},'suspending one area keeps global policy active and revision unchanged for neighbouring towns');
+  // Suspended area denies new acceptance immediately without deactivating neighbouring towns.
   const blocked=await f.book();await f.assess(blocked,{items:[{count:1,gramsEach:1,lengthMm:1,widthMm:1,heightMm:1}]});
   assert.equal((await call(`/jobs/${blocked.id}/accept`,{token:d1.token,body:{},expect:409})).error,'route_not_permitted');
+  // Reopening a suspended area keeps the active eligibility policy and revision intact so unaffected town presence/offers survive.
+  const reopened=await post('/areas',{...f.common,key:'synthetic_from',expectedVersion:2,state:'approved',geometry:polygon(35.19,31.89,35.21,31.91)});
+  assert.equal(reopened.version,3);
+  assert.deepEqual(await db.one('SELECT revision,activated FROM eligibility_policy'),{revision:revBeforeSuspend,activated:1},'reopening a suspended area keeps global policy active without bumping revision');
+  // Non-reopening new approved area edits still bump policy revision and require explicit policy re-activation.
+  const freshArea=await post('/areas',{...f.common,key:'synthetic_extra',expectedVersion:0,state:'approved',geometry:polygon(35.22,31.95,35.24,31.97)});
+  assert.equal(freshArea.version,1);
+  assert.deepEqual(await db.one('SELECT revision,activated FROM eligibility_policy'),{revision:revBeforeSuspend+1,activated:0},'new approved area still bumps revision and deactivates policy');
   assert.ok(matrix.from.id);
-  assert.equal((await db.one("SELECT count(*) n FROM eligibility_audit WHERE action='area_version_created'")).n,3);
+  assert.equal((await db.one("SELECT count(*) n FROM eligibility_audit WHERE action='area_version_created'")).n,5);
   console.log('WP05 coverage: empty legal seeds, guards, invalid polygons, exact boundary, directed route, full corridor, permit and revision gates passed');
 } finally {await f.close();}
 

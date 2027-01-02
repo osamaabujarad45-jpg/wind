@@ -1,26 +1,36 @@
 // Wind 4 Captain sign-up flow (Group 7): Q-CaptainCar -> Review (D-Pending).
-// Q-CaptainPapers (+ Q-DocCamera) sits between them only while CAPTAIN_PAPERS_AT_SIGNUP is on.
+// Q-CaptainPapers sits between them only while CAPTAIN_PAPERS_AT_SIGNUP is on.
 import { useEffect, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from '../api';
+import { useDeclinedCaptainApplication } from '../captain-application-status';
 import {
   CAPTAIN_PAPERS_AT_SIGNUP,
   carStepReady,
   missingCaptainPapers,
-  type CaptainPaperCapture,
   type CaptainPaperKey,
+  type CaptainPaperNumbers,
   type CarStepInput,
 } from '../captain-signup';
-import { CaptainCarStep, CaptainPapersStep, CaptainSignupSteps, DocCameraModal } from '../captain-signup-views';
+import { latinDigits } from '../model';
+import { CaptainCarStep, CaptainPapersStep, CaptainSignupSteps, PaperNumberModal } from '../captain-signup-views';
 import { useSession } from '../session';
 import { useOnce } from '../use-once';
-import { Button, Card, Header, Row, Screen, Txt, useCopy } from '../ui';
+import { Button, Header, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
+import { space } from '../theme';
+import { Banner, SignPanel } from '../wind-kit';
+
+const shouldCheckDeclined = (profile: { captain?: unknown } | null | undefined, step: string) =>
+  !!profile && !profile.captain && step === 'car';
+
+const captainDocTitle = (openPaper: CaptainPaperKey | null, c: { captainPaperLicence: string; captainPaperRegistration: string }) =>
+  openPaper === 'licence' ? c.captainPaperLicence : openPaper === 'registration' ? c.captainPaperRegistration : '';
 
 export default function CaptainApply() {
-  const { palette } = useTheme();
+  const { colors, palette } = useTheme();
   const { me, refresh } = useSession();
   const { c, err } = useCopy();
   const profile = me?.accountProfile;
@@ -36,27 +46,26 @@ export default function CaptainApply() {
     seats: 4,
     sharedRides: true,
   });
-  const [papers, setPapers] = useState<Partial<Record<CaptainPaperKey, CaptainPaperCapture>>>({});
-  const [cameraDoc, setCameraDoc] = useState<CaptainPaperKey | null>(null);
+  const [papers, setPapers] = useState<CaptainPaperNumbers>({});
+  const [openPaper, setOpenPaper] = useState<CaptainPaperKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const declined = useDeclinedCaptainApplication(shouldCheckDeclined(profile, step));
 
-  // Android hardware Back closes document camera or returns from papers to the car step instead of discarding car info & photos.
+  // Android hardware Back closes the open paper or returns from papers to the car step instead of discarding what was typed.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (cameraDoc) { setCameraDoc(null); return true; }
+      if (openPaper) { setOpenPaper(null); return true; }
       if (step === 'papers' && !busy) { setStep('car'); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [cameraDoc, step, busy]);
+  }, [openPaper, step, busy]);
 
   if (!profile) return <Redirect href="/" />;
   if (profile.mode !== 'personal' && !profile.captain) return <Redirect href="/profiles" />;
 
-  const docTitle = cameraDoc === 'licence' ? c.captainPaperLicence
-    : cameraDoc === 'registration' ? c.captainPaperRegistration
-    : cameraDoc === 'selfie' ? c.captainPaperSelfie : '';
+  const docTitle = captainDocTitle(openPaper, c);
 
   async function submitApplication() {
     if (busy || !carStepReady(car) || (CAPTAIN_PAPERS_AT_SIGNUP && missingCaptainPapers(papers).length > 0)) return;
@@ -64,11 +73,9 @@ export default function CaptainApply() {
       setBusy(true);
       setError('');
       try {
-        const documents: Record<string, { kind: 'file' | 'reference'; label: string; dataUrl?: string }> = {};
-        for (const [key, item] of Object.entries(papers)) {
-          if (item) documents[key] = { kind: item.kind, label: item.label, ...(item.dataUrl ? { dataUrl: item.dataUrl } : {}) };
-        }
-        const yearNum = /^\d{4}$/.test(car.year.trim()) ? Number(car.year.trim()) : undefined;
+        const documents = Object.fromEntries(Object.entries(papers).map(([key, label]) => [key, { kind: 'reference', label }]));
+        const yearText = latinDigits(car.year).trim();
+        const yearNum = /^\d{4}$/.test(yearText) ? Number(yearText) : undefined;
         await api('/captain/application', {
           vehicle: car.vehicle,
           plate: car.vehicle === 'bicycle' ? '' : car.plate.trim(),
@@ -95,6 +102,7 @@ export default function CaptainApply() {
     <Screen>
       <Header title={c.captainSignupTitle} back />
       <CaptainSignupSteps active={step} />
+      <DeclinedApplicationBanner declined={step === 'car' && declined} text={c.profileState_rejected} action={c.support} />
       {step === 'car' && <CaptainCarStep value={car} onChange={setCar} busy={busy} error={error}
         onNext={() => {
           if (!CAPTAIN_PAPERS_AT_SIGNUP) { void submitApplication(); return; }
@@ -102,23 +110,32 @@ export default function CaptainApply() {
         }} />}
       {step === 'papers' && <>
         <CaptainPapersStep papers={papers} busy={busy} error={error}
-          onOpenCamera={key => setCameraDoc(key)}
+          onOpen={key => setOpenPaper(key)}
           onSubmit={() => { void submitApplication(); }} />
         <View style={{ marginTop: 8 }}>
           <Button title={c.back} variant="ghost" disabled={busy} onPress={() => setStep('car')} />
         </View>
       </>}
-      {step === 'review' && <Card style={{ gap: 12 }}>
-        <Row gap={10}>
-          <Ionicons name="time-outline" size={24} color={palette.warn} />
-          <Txt variant="h2" header style={{ flex: 1 }}>{c.captainReviewTitle}</Txt>
-        </Row>
-        <Txt variant="body">{c.captainReviewBody}</Txt>
-        <Button title={c.captainBackToProfiles} onPress={() => router.replace('/profiles')} />
-      </Card>}
-      <DocCameraModal visible={cameraDoc !== null} docKey={cameraDoc} docTitle={docTitle}
-        onCaptured={(key, capture) => setPapers(prev => ({ ...prev, [key]: capture }))}
-        onClose={() => setCameraDoc(null)} />
+      {step === 'review' && <>
+        <SignPanel style={{ gap: space[1] }}>
+          <Row gap={space[2]}>
+            <Ionicons name="time-outline" size={24} color={palette.warn} />
+            <Txt variant="h1" header style={{ flex: 1, color: colors.onSign }}>{c.captainReviewTitle}</Txt>
+          </Row>
+          <Txt style={{ color: colors.onSign }}>{c.captainReviewBody}</Txt>
+        </SignPanel>
+        <View style={{ marginTop: space[4] }}><Button title={c.captainBackToProfiles} onPress={() => router.replace('/profiles')} /></View>
+      </>}
+      <PaperNumberModal docKey={openPaper} docTitle={docTitle}
+        onDone={(key, number) => setPapers(prev => ({ ...prev, [key]: number }))}
+        onClose={() => setOpenPaper(null)} />
     </Screen>
   </KeyboardAvoidingView>;
+}
+
+function DeclinedApplicationBanner({ declined, text, action }: { declined: boolean; text: string; action: string }) {
+  if (!declined) return null;
+  return <View style={{ marginBottom: space[4] }}>
+    <Banner icon="chatbubble-ellipses-outline" text={text} action={action} onAction={() => router.push('/support')} />
+  </View>;
 }

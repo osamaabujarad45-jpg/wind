@@ -12,3 +12,11 @@ export function sumMinor(...parts: number[]): number {
 export function cashOwed(commission: number, discounts: number, adjustments: number, remitted: number) {
   return sumMinor(commission, -discounts, adjustments, -remitted);
 }
+
+/** Door cash covers delivery first, then goods, then the service fee. Any excess belongs to the customer. */
+export function shopCollection(collected: number, delivery: number, goodsDue: number, serviceDue: number) {
+  const atDoor = Math.max(0, collected - delivery);
+  const goods = Math.min(goodsDue, atDoor);
+  const service = Math.min(serviceDue, atDoor - goods);
+  return { goods, service, over: atDoor - goods - service };
+}

@@ -12,6 +12,7 @@ import { copy } from '../src/copy.ts';
 import * as marketPack from '../src/market-pack.ts';
 import * as paymentRails from '../src/payment-rails.ts';
 import * as model from '../src/model.ts';
+import { baseProfileModules } from './support/profile-screen-stubs.mjs';
 
 class FakeApiError extends Error {
   status;
@@ -117,30 +118,26 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
       Platform: { OS: 'android' },
       View: 'View',
     },
-    '../api': {
-      api: (path, body) => apiHandler(path, body),
-      ApiError: FakeApiError,
-      SUPPORT_URL: '',
-    },
-    '../model': model,
-    '../session': {
-      useSession: () => ({
-        me: currentMe,
-        refresh,
-        refreshAccount,
-        switchMode: async mode => {
-          switchCalls.push(mode);
-          currentMe = { ...currentMe, accountProfile: { ...currentMe.accountProfile, mode, revision: currentMe.accountProfile.revision + 1 } };
-        },
-      }),
-    },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' } }) },
-    '../ui': {
-      Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
-      Field: 'Field', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
-      ListGroup: 'ListGroup', ListRow: 'ListRow', Row: 'Row', Screen: 'Screen', Txt: 'Txt',
-      useCopy: () => ({ c, err: e => e?.message ?? String(e) }),
-    },
+    ...baseProfileModules(c, {
+      '../api': {
+        api: (path, body) => apiHandler(path, body),
+        ApiError: FakeApiError,
+        apiSessionRevision: () => 1,
+        errorCode: e => e instanceof FakeApiError ? e.message : 'server_error',
+        SUPPORT_URL: '',
+      },
+      '../session': {
+        useSession: () => ({
+          me: currentMe,
+          refresh,
+          refreshAccount,
+          switchMode: async mode => {
+            switchCalls.push(mode);
+            currentMe = { ...currentMe, accountProfile: { ...currentMe.accountProfile, mode, revision: currentMe.accountProfile.revision + 1 } };
+          },
+        }),
+      },
+    }),
   };
 
   const loadModule = rel => {
@@ -162,6 +159,7 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
   };
 
   modules['../profile-switch'] = loadModule('../src/profile-switch.tsx');
+  modules['../profile-notice'] = loadModule('../src/profile-notice.ts');
   const Profiles = loadModule('../src/app/profiles.tsx').default;
 
   let activeFocusFn = null;
@@ -287,13 +285,14 @@ function createSessionHarness({
   let apiClientMod;
   let sharedApi;
   if (useRealApiClient) {
-    const apiClockMod = { noteResponseClock() {}, noteServerDate() {}, serverOffset: () => 0 };
+    const apiClockMod = { noteResponseClock() {}, noteServerDate() {}, restoreServerOffset() {}, serverOffset: () => 0 };
     const apiClientSandbox = {
       module: { exports: {} }, exports: {},
       require: name => {
         if (name === './wire-contracts.ts') return { validateApiResponse() {} };
         if (name === './client-diagnostics.ts') return { clientDiagnostics: { record() {}, clear() {} } };
         if (name === './api-clock.ts') return apiClockMod;
+        if (name === './api-signals.ts') return { noteReached() {}, noteUnreachable() {}, noteModeChanged() {} };
         assert.fail(`missing api-client stub: ${name}`);
       },
       fetch: (...args) => fetchImpl(...args),
@@ -367,9 +366,10 @@ function createSessionHarness({
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: qaProfile ? { phoneTest: qaProfile } : {} } } },
     './api': sharedApi,
     './api-client': apiClientMod,
+    './api-signals': { subscribeModeChanged: () => () => {} },
     './offline-recovery': { configureRecoveryActor() {}, savedOfflineSummary: async () => null },
     './recovery-storage': { recoveryStorage: { clear: noop }, pendingRecoveryWake: async () => null, acknowledgeRecoveryWake: noop },
-    './chat-outbox': { outboxKey: id => `outbox.${id}` },
+    './chat-outbox': { outboxKey: id => `outbox.${id}`, clearAccountOutboxStore: noop, dropAccountOutboxStore: noop },
     './shop-cart': { clearShopCartForSignOut: noop, setShopCartUser: noop },
     './home-places-cache': { clearHomePlacesCache: noop },
     './personal-services': { clearHomeDestination() {} },
@@ -429,8 +429,8 @@ test('returning to the same mounted /profiles screen refreshes stale pending Cap
   let tree = await h.render({ triggerFocus: true });
   assert.equal(h.refreshCalls, 1, 'initial focus performs one refresh');
   assert.equal(h.timers, 0, 'no polling timers are registered');
-  const captainRowBefore = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRowBefore = walk(tree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRowBefore = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRowBefore = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRowBefore.props.value, copy.en.profileState_under_review);
   assert.equal(captainRowBefore.props.expanded, false, 'pending Captain opens status disclosure instead of switching');
   assert.equal(shopRowBefore.props.value, copy.en.profileState_under_review);
@@ -447,8 +447,8 @@ test('returning to the same mounted /profiles screen refreshes stale pending Cap
   await h.render({ triggerFocus: true });
   assert.equal(h.refreshCalls, 2, 'refocusing triggers a fresh server read');
   tree = await h.render();
-  const captainRowAfter = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRowAfter = walk(tree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRowAfter = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRowAfter = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRowAfter.props.value, undefined, 'approved Captain clears under-review label on refocus');
   assert.equal(shopRowAfter.props.value, undefined, 'active Shop clears under-review label on refocus');
   assert.equal(captainRowAfter.props.expanded, undefined, 'available Captain is now directly switchable');
@@ -480,7 +480,7 @@ test('intervening blur+approval+refocus during an in-flight read coalesces into 
   await releaseFirst();
   assert.equal(h.refreshCalls, 2, 'intervening focus events coalesce into exactly one trailing refresh');
   const tree = await h.render();
-  const captainRow = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
+  const captainRow = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
   assert.equal(captainRow.props.value, undefined, 'trailing refresh updates screen to approved Captain without another blur/focus');
 
   // If the user leaves again before the in-flight read settles, no trailing refresh fires while unfocused.
@@ -529,7 +529,7 @@ test('work-in-hand permission and resume-work gate stay intact under focus refre
   const h = harness({ initialMe: captainBusy });
   h.setServerMe(captainBusy);
   const tree = await h.render({ triggerFocus: true });
-  const personalRow = walk(tree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profilePersonal);
+  const personalRow = walk(tree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profilePersonal);
   await personalRow.props.onPress();
   assert.deepEqual(h.switchCalls, [], 'work-in-hand still blocks switching out of Captain');
   assert.ok(walk(tree).some(n => n.type === 'Button' && n.props.title === copy.en.captainResumeWork), 'Resume work remains primary footer CTA');
@@ -587,16 +587,10 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
       useFocusEffect: cb => focusCallbacks.push(cb),
     },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: { openURL: noop }, Platform: { OS: 'android' }, View: 'View' },
-    '../api': s.sharedApi,
-    '../model': model,
-    '../session': { useSession: () => s.sessionValue },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' } }) },
-    '../ui': {
-      Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
-      Field: 'Field', fill: (str, v) => str.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
-      ListGroup: 'ListGroup', ListRow: 'ListRow', Row: 'Row', Screen: 'Screen', Txt: 'Txt',
-      useCopy: () => ({ c: copy.en, err: e => e?.message ?? String(e) }),
-    },
+    ...baseProfileModules(copy.en, {
+      '../api': s.sharedApi,
+      '../session': { useSession: () => s.sessionValue },
+    }),
   };
   const loadProfileMod = rel => {
     const mod = { exports: {} };
@@ -609,6 +603,7 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     return mod.exports;
   };
   profileMods['../profile-switch'] = loadProfileMod('../src/profile-switch.tsx');
+  profileMods['../profile-notice'] = loadProfileMod('../src/profile-notice.ts');
   const Profiles = loadProfileMod('../src/app/profiles.tsx').default;
 
   const blurProfiles = () => { for (const clean of focusCleanups.splice(0)) clean?.(); activeFocusFn = null; };
@@ -641,8 +636,8 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
   assert.equal(s.tokenWrites, 1, 'refocusing /profiles must NOT rewrite token storage');
   assert.equal(s.apiClientMod.apiSessionCredential(), 'qa-token-1', 'existing QA credential stays intact');
   assert.ok(meCalls > meCallsBeforeRefocus, 'refocus reads GET /me on existing credential');
-  const captainRow = walk(refreshedTree).find(n => n.type === 'ListRow' && n.props.label === copy.en.profileCaptain);
-  const shopRow = walk(refreshedTree).find(n => n.type === 'ListRow' && n.props.label.includes('QA Bakery'));
+  const captainRow = walk(refreshedTree).find(n => n.type === 'ProfileRow' && n.props.label === copy.en.profileCaptain);
+  const shopRow = walk(refreshedTree).find(n => n.type === 'ProfileRow' && n.props.label.includes('QA Bakery'));
   assert.equal(captainRow.props.value, undefined, 'approved Captain renders after refocus');
   assert.equal(shopRow.props.value, undefined, 'active Shop renders after refocus');
 });
@@ -985,6 +980,7 @@ test('quiet() foreground sync invalidates older in-flight refreshAccount() so su
 
   // 2. App returns to foreground -> quiet() starts a newer sequenced /me read (held at v2).
   serverAccount = v2;
+  s.triggerAppState('background');
   s.triggerAppState('active');
   await s.flush();
   assert.equal(meCalls, baseCalls + 2, 'quiet() starts a newer sequenced /me');

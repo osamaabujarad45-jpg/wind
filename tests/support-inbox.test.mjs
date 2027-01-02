@@ -14,7 +14,7 @@ import { apiCaller } from './support/api.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'wind-support-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-const { shutdown, server, db, promote } = await import('../server/main.ts');
+const { shutdown, server, db, promote, remindSupport } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(() => base);
@@ -191,8 +191,176 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM support_threads WHERE user_id = ? AND status = 'open'").get(customer.user.id).n, 0);
   await call(`/admin/support/${threadId}/reply`, { token: admin.token, body: { body: 'Hello?', requestId: randomUUID() }, expect: 409 });
   await call(`/admin/support/${threadId}/reopen`, { token: admin.token, body: {}, expect: 409 });
-  console.log('Support inbox: one open thread, own orders only, idempotent sends, staff-only admin, replies, tags, close/reopen and deletion passed');
+
+  // Ticket #51 regression suite: isolated claimant, actor/reason retention, operator races, SLA/overdue, disconnected reopen & cross-order negative controls.
+  await verifyDisputeAndInboxTicket51({ call, db, promote, remindSupport, say, input, admin });
+  console.log('Support inbox: one open thread, own orders only, idempotent sends, staff-only admin, replies, tags, close/reopen, races, SLA and deletion passed');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });
+}
+
+async function verifyDisputeAndInboxTicket51({ call, db, promote, remindSupport, say, input, admin }) {
+  const HOUR = 3_600_000;
+  const admin2 = await call('/auth/register', { body: { phone: '0599120004', name: 'Admin Two', password: 'secret1' } });
+  await promote('0599120004');
+  admin2.token = (await call('/auth/login', { body: { phone: '0599120004', password: 'secret1' } })).token;
+  const claimant = await call('/auth/register', { body: { phone: '0599120005', name: 'Claimant', password: 'secret1' } });
+  const outsider = await call('/auth/register', { body: { phone: '0599120006', name: 'Outsider', password: 'secret1' } });
+  const priced = { ...input, contact: '0599120005', quotedPrice: quote(defaultSettings, input) };
+  const caseOrder = await call('/orders', { token: claimant.token, body: { ...priced, detail: 'Ticket 51 box' } });
+  const otherOrder = await call('/orders', { token: outsider.token, body: { ...priced, contact: '0599120006', detail: 'Outsider box' } });
+  const now = Date.now();
+  db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id IN (?, ?)").run(now, now, caseOrder.id, otherOrder.id);
+
+  // Negative controls: cross-order access, unauthorized admin mutations, overflow thread ID, and cross-order requestId replay conflict.
+  await call(`/admin/support/99999999999999999999`, { token: admin.token, expect: 404 });
+  const sharedReq = randomUUID();
+  const opened = await say(claimant.token, 'Item arrived crushed', { orderId: caseOrder.id, requestId: sharedReq });
+  const caseThreadId = opened.thread.id;
+  const conflict = await say(claimant.token, 'Item arrived crushed', { orderId: otherOrder.id, requestId: sharedReq }, 409);
+  assert.equal(conflict.error, 'idempotency_conflict');
+  await say(outsider.token, 'Snooping claimant order', { orderId: caseOrder.id }, 404);
+  const outsiderOwn = await say(outsider.token, 'Item arrived crushed', { orderId: otherOrder.id, requestId: sharedReq });
+  assert.notEqual(outsiderOwn.thread.id, caseThreadId);
+  assert.equal(outsiderOwn.messages.length, 1);
+  for (const [path, body] of [
+    [`/admin/support/${caseThreadId}/close`, { seen: 0 }],
+    [`/admin/support/${caseThreadId}/reopen`, {}],
+    [`/admin/support/${caseThreadId}/tags`, { tags: ['payment'] }],
+    ['/admin/support/tags', null],
+    ['/admin/disputes', null],
+  ]) await call(path, { token: outsider.token, ...(body === null ? {} : { body }), expect: 403 });
+
+  // Support deadline / SLA / overdue handling (fresh vs overdue vs legacy waiting_since IS NULL).
+  const openList = await call('/admin/support', { token: admin.token });
+  const freshRow = openList.find(r => r.id === caseThreadId);
+  assert.equal(freshRow.waitingSince, freshRow.dueAt - HOUR);
+  assert.equal(freshRow.overdue, false);
+  const newerRow = await say(outsider.token, 'Follow-up on outsider order', { orderId: otherOrder.id });
+  db.prepare('UPDATE support_threads SET waiting_since = ? WHERE id = ?').run(now - 2 * HOUR, caseThreadId);
+  db.prepare('UPDATE support_threads SET waiting_since = NULL, updated_at = ? WHERE id = ?').run(now - 3 * HOUR, outsiderOwn.thread.id);
+  const overdueList = await call('/admin/support', { token: admin.token });
+  assert.equal(overdueList[0].id, outsiderOwn.thread.id, 'oldest waiting legacy NULL row sorts first');
+  assert.equal(overdueList[0].overdue, true);
+  assert.equal(overdueList[0].dueAt, overdueList[0].waitingSince + HOUR);
+  const caseOverdue = overdueList.find(r => r.id === caseThreadId);
+  assert.equal(caseOverdue.overdue, true);
+  assert.equal((await call(`/admin/support/${caseThreadId}`, { token: admin.token })).overdue, true);
+  assert.ok(newerRow.thread.id);
+  // Remind sweep honours legacy waiting_since IS NULL rows too.
+  db.prepare("DELETE FROM request_limits WHERE key LIKE 'support-reminder%'").run();
+  db.prepare("UPDATE support_threads SET status = 'closed' WHERE id NOT IN (?)").run(outsiderOwn.thread.id);
+  const hebronNoon = (() => { const d = new Date(); d.setUTCHours(10, 0, 0, 0); return d.getTime(); })();
+  db.prepare('UPDATE support_threads SET waiting_since = NULL, updated_at = ? WHERE id = ?').run(hebronNoon - 2 * HOUR, outsiderOwn.thread.id);
+  assert.equal(await remindSupport(hebronNoon), true, 'legacy row with NULL waiting_since still triggers SLA reminder');
+  db.prepare("UPDATE support_threads SET status = 'open' WHERE id = ?").run(caseThreadId);
+
+  // Two operators reply; staff view keeps exact senderId/senderName while claimant view never leaks internal staff identity.
+  const r1 = await call(`/admin/support/${caseThreadId}/reply`, { token: admin.token, body: { body: 'Checking photos', requestId: randomUUID() } });
+  const r2 = await call(`/admin/support/${caseThreadId}/reply`, { token: admin2.token, body: { body: 'Issuing review update', requestId: randomUUID() } });
+  const staffMsgs = r2.messages.filter(m => m.fromStaff);
+  assert.deepEqual(staffMsgs.map(m => [m.senderId, m.senderName]), [[admin.user.id, 'Admin'], [admin2.user.id, 'Admin Two']]);
+  assert.equal(r2.waitingSince, null);
+  assert.equal(r2.dueAt, null);
+  assert.equal(r2.overdue, false);
+  const claimantView = await call('/support/thread', { token: claimant.token });
+  for (const m of claimantView.messages.filter(m => m.fromStaff)) {
+    assert.equal('senderId' in m, false);
+    assert.equal('senderName' in m, false);
+  }
+  for (const hidden of ['tags', 'closedBy', 'closedByName']) assert.equal(hidden in claimantView.thread, false);
+
+  // Stale close using a cursor before admin2's reply must fail with 409 new_message instead of closing over the reply.
+  const staleSeen = r1.messages.at(-1).id;
+  const staleClose = await call(`/admin/support/${caseThreadId}/close`, { token: admin.token, body: { seen: staleSeen }, expect: 409 });
+  assert.equal(staleClose.error, 'new_message');
+  assert.equal((await call(`/admin/support/${caseThreadId}`, { token: admin.token })).status, 'open');
+
+  // Racing tag edits with expectedTags: one wins, the loser gets 409 tags_changed (no silent overwrite).
+  const tagResults = await Promise.all([
+    call(`/admin/support/${caseThreadId}/tags`, { token: admin.token, body: { tags: ['payment'], expectedTags: [] } }).then(() => 200, e => e.message),
+    call(`/admin/support/${caseThreadId}/tags`, { token: admin2.token, body: { tags: ['captain'], expectedTags: [] } }).then(() => 200, e => e.message),
+  ]);
+  assert.equal(tagResults.filter(x => x === 200).length, 1);
+  assert.ok(tagResults.some(x => typeof x === 'string' && x.includes('tags_changed')));
+
+  // Concurrent close by two operators preserves a single closedBy/closedByName/closedAt without overwrite.
+  const latestSeen = r2.messages.at(-1).id;
+  const [c1, c2] = await Promise.all([
+    call(`/admin/support/${caseThreadId}/close`, { token: admin.token, body: { seen: latestSeen } }),
+    call(`/admin/support/${caseThreadId}/close`, { token: admin2.token, body: { seen: latestSeen } }),
+  ]);
+  assert.equal(c1.status, 'closed');
+  assert.equal(c1.closedBy, c2.closedBy);
+  assert.equal(c1.closedByName, c2.closedByName);
+  assert.equal(c1.closedAt, c2.closedAt);
+  assert.ok([admin.user.id, admin2.user.id].includes(c1.closedBy));
+
+  // Disconnected claimant (no push subscriptions) reads the closed outcome, then reads again after staff reopen.
+  const closedRead = await call('/support/thread', { token: claimant.token });
+  assert.equal(closedRead.thread.status, 'closed');
+  assert.equal(closedRead.thread.orderId, caseOrder.id);
+  assert.ok(closedRead.thread.closedAt > 0);
+  assert.deepEqual(closedRead.messages.filter(m => m.fromStaff).map(m => m.body), ['Checking photos', 'Issuing review update']);
+  await call(`/admin/support/${caseThreadId}/reopen`, { token: admin2.token, body: {} });
+  const reopenedRead = await call('/support/thread', { token: claimant.token });
+  assert.equal(reopenedRead.thread.status, 'open');
+  assert.equal(reopenedRead.thread.closedAt, null);
+  assert.equal(reopenedRead.thread.orderId, caseOrder.id);
+  assert.equal(reopenedRead.messages.length, 3);
+
+  await verifyDisputeDeadlineAndIdGuards({
+    call, db, say, admin, admin2, claimant, outsider, priced, caseOrder, otherOrder, caseThreadId, now, hour: HOUR,
+  });
+}
+
+async function verifyDisputeDeadlineAndIdGuards({
+  call, db, say, admin, admin2, claimant, outsider, priced, caseOrder, otherOrder, caseThreadId, now, hour,
+}) {
+  // Order dispute race & actor retention + deadline, overflow ID & cross-order negative controls.
+  const DAY = 24 * hour;
+  for (const badId of ['99999999999999999999', 'abc', '1e3', '0x10', '0']) {
+    await call(`/orders/${badId}/dispute`, { token: claimant.token, body: { reason: 'Malformed order id check' }, expect: 404 });
+    await call(`/admin/disputes/${badId}/resolve`, { token: admin.token, body: { resolution: 'Malformed dispute id' }, expect: 404 });
+  }
+  const expiredOrder = await call('/orders', { token: claimant.token, body: { ...priced, detail: 'Expired dispute box' } });
+  db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(now - 8 * DAY, now - 8 * DAY, expiredOrder.id);
+  const expiredRes = await call(`/orders/${expiredOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Too late after eight days' }, expect: 409 });
+  assert.equal(expiredRes.error, 'cannot_dispute');
+  await call(`/orders/${caseOrder.id}/dispute`, { token: outsider.token, body: { reason: 'Trying to file on another order' }, expect: 404 });
+  await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Corner crushed during delivery' } });
+  const conflictDispute = await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Different reason after open' }, expect: 409 });
+  assert.equal(conflictDispute.error, 'dispute_exists');
+  // Same-reason replay succeeds even after the 7-day window closes.
+  db.prepare('UPDATE orders SET completed_at = ? WHERE id = ?').run(now - 8 * DAY, caseOrder.id);
+  const replayedDispute = await call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Corner crushed during delivery' } });
+  assert.equal(replayedDispute.dispute.reason, 'Corner crushed during delivery');
+  const disputeRow = (await call('/admin/disputes', { token: admin.token })).find(d => d.orderId === caseOrder.id);
+  const disputeRace = await Promise.all([
+    call(`/admin/disputes/${disputeRow.id}/resolve`, { token: admin.token, body: { resolution: 'Verified photo from Admin One' } }).then(() => admin.user.id, () => null),
+    call(`/admin/disputes/${disputeRow.id}/resolve`, { token: admin2.token, body: { resolution: 'Verified call from Admin Two' } }).then(() => admin2.user.id, () => null),
+  ]);
+  const winners = disputeRace.filter(id => id !== null);
+  assert.equal(winners.length, 1);
+  const resolved = (await call('/admin/disputes', { token: admin.token })).find(d => d.id === disputeRow.id);
+  assert.equal(resolved.resolvedBy, winners[0]);
+  assert.equal(resolved.resolvedByName, winners[0] === admin.user.id ? 'Admin' : 'Admin Two');
+  assert.equal(resolved.resolution, winners[0] === admin.user.id ? 'Verified photo from Admin One' : 'Verified call from Admin Two');
+  const auditEvent = db.prepare("SELECT actor_id, order_id, detail FROM security_events WHERE order_id = ? AND action = 'DISPUTE_RESOLVED' ORDER BY id DESC LIMIT 1").get(caseOrder.id);
+  assert.equal(auditEvent.actor_id, winners[0]);
+  assert.equal(JSON.parse(auditEvent.detail).resolution, resolved.resolution);
+  const claimantOrder = await call(`/orders/${caseOrder.id}`, { token: claimant.token });
+  assert.equal(claimantOrder.dispute.status, 'resolved');
+  assert.equal(claimantOrder.dispute.reason, 'Corner crushed during delivery');
+  assert.equal(claimantOrder.dispute.resolution, resolved.resolution);
+  assert.equal((await call(`/orders/${otherOrder.id}`, { token: outsider.token })).dispute, null);
+  await call(`/orders/${caseOrder.id}`, { token: outsider.token, expect: 404 });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM push_subscriptions WHERE user_id = ?').get(claimant.user.id).n, 0);
+  // Once closed and the claimant starts a newer thread, reopening the old disconnected thread is refused.
+  await call(`/admin/support/${caseThreadId}/close`, { token: admin.token, body: { seen: Number.MAX_SAFE_INTEGER } });
+  const freshThread = await say(claimant.token, 'New conversation after close');
+  assert.notEqual(freshThread.thread.id, caseThreadId);
+  const reopenConflict = await call(`/admin/support/${caseThreadId}/reopen`, { token: admin2.token, body: {}, expect: 409 });
+  assert.equal(reopenConflict.error, 'already_open');
 }

@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // P0 A (E01 / ONE-13): zero excluded-service leaks across pre-login Welcome, Tour, Shop route guards,
 // Admin Settings, API refusals, SMS brand string, and guardCashCap orderId forwarding.
 import assert from 'node:assert/strict';
@@ -138,7 +139,7 @@ try {
   assert.equal((await call('/subscriptions', { token: customer.token, body: {}, expect: 409 })).error, 'service_unavailable');
 
   // Unchanged excluded keys in legacy payload stay 200 OK (vc77 compatibility).
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 22, rideBase: defaultSettings.rideBase, freightBase: defaultSettings.freightBase, shopAcceptMinutes: defaultSettings.shopAcceptMinutes } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 22, rideBase: defaultSettings.rideBase, freightBase: defaultSettings.freightBase, shopAcceptMinutes: defaultSettings.shopAcceptMinutes });
 
   // Changing any excluded-service tariff is refused 409 service_unavailable.
   for (const patch of [{ rideBase: 12 }, { freightBase: 90 }, { shopAcceptMinutes: 8 }, { plusPrice: 35 }]) {

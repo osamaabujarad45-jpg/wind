@@ -166,3 +166,24 @@ test('session and focus fence late failures; a different identity cannot settle 
     assert.equal(s.calls.length, 2);
   }
 });
+
+test('a captain whose accept was saved but never confirmed sees their job, not an error', async () => {
+  for (const error of [new ApiError('network'), new ApiError('server_error', 502)]) for (const mine of [true, false]) {
+    const s = screen('parcel', 'en', 'driver'), taken = [];
+    Object.assign(s.ctx, { work: { known: true, orders: [], prepareTracking: async () => true, reload: async () => {}, update: order => taken.push(order.id) },
+      canTake: () => true, dispatchAcceptance: () => ({}), tapTime: () => 0, acceptPosition: async () => null, capacityCommand: () => ({}) });
+    s.ctx.me.user.vehicle = 'car';
+    const sent = s.render().act('accept', '/jobs/42/accept');
+    await flush();
+    s.calls[0].reject(error);
+    await flush();
+    assert.deepEqual([s.calls[1].method, s.calls[1].path], ['GET', '/orders/42?capacityProtocol=1&recoveryProtocol=1&liveProtocol=1']);
+    s.calls[1].resolve({ ...s.order, status: 'assigned', driverId: mine ? 7 : 8, updatedAt: 200 });
+    await flush();
+    s.calls[2]?.resolve(s.order);
+    await sent;
+    assert.deepEqual(taken, mine ? [42] : []);
+    assert.equal(s.render().actionError, mine ? '' : errorText('en', errorCode(error)));
+    assert.equal(s.calls.filter(call => call.method === 'POST').length, 1, 'an accept is never sent again by itself');
+  }
+});

@@ -1,5 +1,7 @@
 // Live map (SPEC-live-map.md): exact dropoff points with pickup-point visibility, driver heading/accuracy.
 import assert from 'node:assert/strict';
+import { createExpression } from '@maplibre/maplibre-gl-style-spec';
+import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
 import { mapStyle } from '../scripts/map-style.mjs';
 import { mkdirSync, rmSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
@@ -91,7 +93,7 @@ try {
   await call('/location', { token: driver.token, body: { latitude: 31.5, longitude: 35.5, age: 30_000 } });
   seen = (await call(`/orders/${order.id}`, { token: customer.token })).driverLocation;
   assert.deepEqual([seen.latitude, seen.accuracy], [31.9601, null]);
-  // GPS outlier: a 5 km jump in a moment from a fix no more precise is ignored; a more precise one always wins.
+  // GPS outlier: a 5 km jump in a moment from a fix no more precise is ignored; a more precise one wins.
   assert.equal((await call('/location', { token: driver.token, body: { latitude: 32.0051, longitude: 35.2201, accuracy: 60 } })).accepted, false);
   assert.equal((await call('/location', { token: driver.token, body: { latitude: 32.0051, longitude: 35.2201, accuracy: 10 } })).accepted, true);
   await call('/location', { token: driver.token, body: { latitude: 31.9601, longitude: 35.2201, accuracy: 5, age: 0 } });
@@ -139,8 +141,10 @@ try {
   await call(`/jobs/${order2.id}/accept`, { token: driver2.token, body: {} });
   const here = { latitude: 31.9801, longitude: 35.2301, accuracy: 30 };
   assert.equal((await call('/location', { token: driver2.token, body: here })).accepted, true);
-  assert.equal((await call('/location', { token: driver2.token, body: { latitude: 32.9, longitude: 35.9, accuracy: 3 } })).accepted, true,
-    'a more precise fix always wins');
+  assert.equal((await call('/location', { token: driver2.token, body: { latitude: 32.03, longitude: 35.2301, accuracy: 3 } })).accepted, true,
+    'a more precise fix wins within a town');
+  assert.deepEqual(await call('/location', { token: driver2.token, body: { latitude: 32.9, longitude: 35.9, accuracy: 3 } }),
+    { ok: true, accepted: false, reason: 'outside_area' }, 'a place far outside the service area is never stored, however precise');
   assert.equal((await call('/location', { token: driver2.token, body: { ...here, accuracy: 60 } })).accepted, true,
     'the next real fix is measured against the plausible one, not the wild one');
   const back = (await call(`/orders/${order2.id}`, { token: customer.token })).driverLocation;
@@ -161,7 +165,7 @@ try {
   await call(`/admin/users/${driver3.user.id}/approve`, { token: admin.token, body: {} });
   const swapOrder = await book({});
   await call(`/jobs/${swapOrder.id}/accept`, { token: driver2.token, body: {} });
-  await call('/location', { token: driver2.token, body: { latitude: 31.7, longitude: 35.3, accuracy: 10 } });
+  await call('/location', { token: driver2.token, body: { latitude: 31.9802, longitude: 35.2302, accuracy: 10 } });
   const current = (await call(`/orders/${swapOrder.id}`, { token: customer.token })).driverLocation;
   const heldSwap = call(`/orders/${swapOrder.id}/live?since=${current.updatedAt}&driver=${driver2.user.id}`, { token: customer.token });
   void heldSwap.catch(() => {});
@@ -212,7 +216,55 @@ try {
   // A single point still produces a usable box instead of a zero-size one.
   const [[w, s], [e, n]] = fitBounds([{ latitude: 32, longitude: 35 }]);
   assert.ok(e - w > 0.005 && n - s > 0.005);
-  assert.deepEqual(labelField('ar'), ['coalesce', ['get', 'name:ar'], '']);
+  // Exercise MapLibre itself, including null and type handling for missing tags.
+  const evaluateLabel = (expression, properties) => {
+    const parsed = createExpression(expression, 'layers.place.layout.text-field', { type: 'string', default: '' });
+    assert.equal(parsed.result, 'success');
+    return parsed.value.evaluate({}, { properties });
+  };
+  const arabicCases = [
+    [{ name: 'شارع 60' }, 'شارع 60'], [{ name: 'مطعم KFC' }, 'مطعم KFC'],
+    [{ 'name:ar': 'حوارة', name: 'Huwara' }, 'حوارة'], [{ name: 'RESHIT' }, ''],
+    [{ name: 'OZ TSION' }, ''], [{ name: 'עוז ציון' }, ''], [{ name: 'גג' }, ''],
+    [{ name: 'حوارة חווארה' }, ''], [{ name: '60' }, ''], [{}, ''],
+    [{ name: 'رام الله;Ramallah' }, 'رام الله'],
+    [{ name: 'البيرة ; Al-Bireh' }, 'البيرة'],
+    [{ 'name:ar': 'نابلس ; Nablus' }, 'نابلس'],
+    [{ 'name:ar': null, name: 'رام الله' }, 'رام الله'],
+  ];
+  const englishCases = [
+    [{}, ''],
+    [{ name: 'Ramallah;رام الله' }, 'Ramallah'],
+    [{ name: 'Al-Bireh ; البيرة' }, 'Al-Bireh'],
+    [{ 'name:en': 'Ramallah;Al-Bireh' }, 'Ramallah'],
+    [{ 'name:latin': 'Bireh ; Al-Bireh' }, 'Bireh'],
+    [{ name: 'עוז ציון' }, ''],
+    [{ name: 'رام الله' }, 'رام الله'],
+    [{ 'name:en': 'Nablus', name: 'نابلس' }, 'Nablus'],
+    [{ 'name:en': null, 'name:latin': 'Bireh ; Al-Bireh', name: 'البيرة' }, 'Bireh'],
+    [{ 'name:en': null, 'name:latin': null, name: 'Ramallah' }, 'Ramallah'],
+  ];
+  const html = readFileSync(new URL('../public/map.html', import.meta.url), 'utf8');
+  const expectedArabicLetters = [...Array.from({ length: 26 }, (_, i) => String.fromCharCode(0x621 + i)), ...Array.from({ length: 10 }, (_, i) => String.fromCharCode(0x641 + i))];
+  assert.equal(expectedArabicLetters.length, 36);
+  assert.equal([...new Set(expectedArabicLetters)].length, 36);
+  assert.ok(expectedArabicLetters.every(letter => JSON.stringify(labelField('ar')).includes(letter)), 'src labelField has every Arabic letter');
+  const compiledDayAr = compileStyle(liberty, 'day', 'ar', '/tiles/west-bank-ci.pmtiles');
+  const arabic = compiledDayAr.layers.find(layer => layer.id === 'highway-name-major').layout['text-field'];
+  assert.ok(expectedArabicLetters.every(letter => JSON.stringify(arabic).includes(letter)), 'compiled street names recognize every Arabic letter');
+  const arabicRegex = /const ARABIC = \/([^/]+)\//.exec(html)?.[1];
+  assert.equal(arabicRegex, '[\\u0621-\\u063A\\u0641-\\u064A]');
+  const arabicPattern = new RegExp(arabicRegex);
+  for (let codePoint = 0x0600; codePoint <= 0x06ff; codePoint++) {
+    const letter = String.fromCodePoint(codePoint);
+    assert.equal(arabicPattern.test(letter), expectedArabicLetters.includes(letter), `Arabic regex parity at U+${codePoint.toString(16).padStart(4, '0')}`);
+  }
+  const arExpression = labelField('ar');
+  for (const [properties, expected] of arabicCases) assert.equal(evaluateLabel(arExpression, properties), expected, `Arabic label for ${JSON.stringify(properties)}`);
+  const enExpression = labelField('en');
+  for (const [properties, expected] of englishCases) assert.equal(evaluateLabel(enExpression, properties), expected, `English label for ${JSON.stringify(properties)}`);
+  assert.equal(evaluateLabel(enExpression, { name: 'גג' }), '');
+  assert.equal(evaluateLabel(enExpression, { name: 'Ramallah' }), 'Ramallah');
   assert.deepEqual(etaRange(10), [10, 15]);
   // "Less than N minutes" ladder on the upper bound: 0, 1, 2, the 3/5/10 edges, fractions either side, then no bucket at 10 and above.
   assert.deepEqual([0, 1, 2, 2.99, 3, 4, 4.99, 5, 9, 9.99, 10, 11, 1e9].map(m => etaBucket(m)), [3, 3, 3, 3, 5, 5, 5, 10, 10, 10, null, null, null]);
@@ -241,7 +293,7 @@ try {
   assert.deepEqual([far.frame(4_000).now.latitude, far.frame(4_000).now.longitude], [32.2, 35.2], 'a km-scale jump (new driver) snaps, never glides across the city');
   const still = glider(A); still.fix(A, 1_000, true); still.fix({ ...C, heading: 0 }, 4_000, true);
   assert.deepEqual(still.frame(4_000), { now: { ...C, rotation: 0 }, done: true }, 'reduced motion lands at once');
-  // Approach line starts under the car: snapped within 40 m so GPS drift stays on the street, raw beyond 40 m on wrong turns, points behind dropped.
+  // Only the marker can leave the road. The remaining line stays on provider geometry.
   const way = [[35.2, 32], [35.21, 32], [35.22, 32], [35.23, 32]];
   assert.deepEqual(onRoad({ latitude: 32.00018, longitude: 35.215 }, way), { latitude: 32, longitude: 35.215 }, '~20 m north snaps onto the straight street');
   assert.deepEqual(onRoad({ latitude: 32.0005, longitude: 35.215 }, way), { latitude: 32.0005, longitude: 35.215 }, '~55 m off-route wrong turn keeps the raw fix');
@@ -249,8 +301,8 @@ try {
   assert.deepEqual(onRoad({ latitude: 32.001, longitude: 35.2 }, [[35.2, 32]]), { latitude: 32.001, longitude: 35.2 }, 'single-point line beyond 40 m keeps raw');
   assert.deepEqual(onRoad({ latitude: 32.00018, longitude: 35.215 }, null), { latitude: 32.00018, longitude: 35.215 });
   assert.deepEqual(fromDriver(way, { latitude: 32.0001, longitude: 35.215 }), [[35.215, 32], [35.22, 32], [35.23, 32]]);
-  assert.deepEqual(fromDriver(way, { latitude: 32.0005, longitude: 35.215 }), [[35.215, 32.0005], [35.22, 32], [35.23, 32]], 'wrong turn keeps raw start');
-  assert.deepEqual(fromDriver(way, { latitude: 32, longitude: 35.199 }), [[35.199, 32], ...way], 'before the start: nothing dropped');
+  assert.deepEqual(fromDriver(way, { latitude: 32.0005, longitude: 35.215 }), [[35.215, 32], [35.22, 32], [35.23, 32]], 'a wrong turn never draws a cross-country connector');
+  assert.deepEqual(fromDriver(way, { latitude: 32, longitude: 35.199 }), way, 'before the start the whole verified road remains');
   for (const end of [{ latitude: 32, longitude: 35.23 }, { latitude: 32.0001, longitude: 35.2301 }])
     assert.ok(fromDriver(way, end).length >= 2, 'at or past the destination the approach stays a two-point LineString');
   // Approach ETA: fresh wins; the kept one only for the same stop; a failed refresh shows none, even with cached data.
@@ -272,8 +324,12 @@ assert.ok(backtracks([[35.2, 32.0], [35.21, 32.0], [35.22, 32.0], [35.21, 32.0],
 assert.ok(!backtracks([[35.2, 32.0], [35.201, 32.0], [35.2, 32.0001], [35.19, 32.0]]), '~190 m loop: a U-turn, not a spur');
 assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.equal(roadPath({ latitude: 31.90381, longitude: 35.20341 }, { latitude: 32.2211, longitude: 35.2544 }), '/route?from=31.904,35.203&to=32.22110,35.25440');
-  const local = labelField('en')[3];
-  assert.equal(local[0], 'let'); assert.deepEqual(local[2], ['to-string', ['get', 'name']]);
+  const local = labelField('en')[5];
+  assert.equal(local[0], 'let');
+  assert.equal(local[1], 'n');
+  assert.equal(local[2][0], 'let');
+  assert.equal(local[2][1], 's');
+  assert.deepEqual(local[2][2], ['to-string', ['get', 'name']], 'missing name must coerce to string before index-of');
   assert.ok(JSON.stringify(local).includes('"index-of","ו"') && JSON.stringify(local).includes('"index-of","י"'));
 
   // T06: renderer capability and route provenance (tasks/maps-contract.md).
@@ -362,7 +418,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   { // A refused cancel changed nothing on screen: the error sat in the body of a closed sheet (A53).
     const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
     const header = screen.slice(screen.indexOf('<MapSheet open={sheetShown}'), screen.indexOf('footer={focusedPanel ? undefined : accept && dockAccept ?'));
-    assert.ok(header.includes('{codeAtDoor && <View>{codes}</View>}') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
+    assert.ok(header.includes('{codeSoon && <View>{codes}</View>}') && screen.includes('const codeSoon = codeAtDoor && (!etaLeads || !eta || eta[1] <= 10);') && screen.includes('{codeAtDoor && !codeSoon && <Plate>') && header.includes('<OrderCode digits={boardingPin}'), 'the handover and boarding codes stay visible in a closed sheet when needed');
     const code = screen.slice(screen.indexOf('function OrderCode'), screen.indexOf('const useStyles', screen.indexOf('function OrderCode')));
     assert.ok(code.includes('<CodeCells code={digits}') && code.indexOf('<CodeCells code={digits}') < code.indexOf('{hint}</Txt>'), 'the digits precede long instructions');
     assert.ok(screen.includes('footer={focusedPanel ? undefined : accept && dockAccept ? <BoundedFooter>{accept}</BoundedFooter>') &&
@@ -385,7 +441,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
       assert.ok(book.includes("if (fixMarked.current && !Object.values(next).some(Boolean)) { fixMarked.current = false; setError(''); }") && book.includes('setError(c.fixMarked); fixMarked.current = true;'), 'and the fix-marked banner clears with the last marked field'); }
     // A booked-ahead order is neither finding nor active: its closed sheet showed a bare grip (A53, 8 Nov).
     assert.ok(header.includes('{!focusedPanel && !!booked && <Row') && screen.includes("const booked = order.status === 'searching' && order.scheduledFor && now < order.scheduledFor"), 'a closed sheet still says when a booked-ahead order is due');
-    assert.ok(screen.includes('{!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}') && screen.includes("order.status === 'searching' && order.scheduledFor && !booked"),
+    assert.ok(screen.includes('{!live && <Txt variant="h1">{fill(c.scheduledFor, { t: time(later) })}</Txt>}') && screen.includes("order.scheduledFor && (order.status === 'assigned' || order.status === 'at_pickup' || order.status === 'searching' && !booked)"),
       'and the open sheet does not say it twice, including the scheduled dispatch window');
     // The header's copy may carry a condition (a locked or paused ride drops the old "ask for the PIN"), never a second place.
     // Any ErrorText whose expression mentions the action error counts, however it is wrapped.
@@ -426,7 +482,7 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const sceneMap = readFileSync(new URL('../src/scene-map.tsx', import.meta.url), 'utf8');
   assert.ok(!androidMap.includes('accessible={!!label}') && sceneMap.includes('label={`${c.routeOnMap}'), 'the route label travels in the page update');
   assert.ok(sceneMap.includes('fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })') && !/[←→]/.test(sceneMap), 'the baseline route is described in words ("A to B"), never a spoken arrow');
-  assert.ok(mapPage.includes('right: calc(var(--inset-right) + 10px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
+  assert.ok(mapPage.includes('#rail { position: absolute; bottom: calc(var(--inset-bottom) + 12px); right: calc(var(--inset-right) + 12px)') && mapPage.includes('.maplibregl-ctrl-bottom-right { right: var(--inset-right)'), 'map controls clear a side sheet, or recenter is unreachable under it');
   const appleSource = readFileSync(new URL('../src/route-map.native.tsx', import.meta.url), 'utf8');
   assert.ok(appleSource.includes('!props.follow && stop') && appleSource.includes('fitBounds([driver, stop])') && appleSource.includes('fitToCoordinates(corners'), 'iOS frames the car with its next stop for anyone not driving');
   assert.ok(mapPage.includes("mapEl.setAttribute('aria-label', update.label)") && mapPage.indexOf('id="recenter"') > mapPage.indexOf('<div id="map"></div>'), 'map.html labels the map; Recenter is outside it');
@@ -441,11 +497,11 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(googleWeb.includes('l.remove()'), 'map listeners are removed on unmount');
   assert.ok(googleWeb.includes('setMap(null)'), 'overlays are detached from the map on unmount');
   assert.ok(!googleWeb.includes('GOOGLE_MAPS_SERVER_KEY'), 'the server route key never reaches the web renderer');
-  const baselineCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; font-src 'self' data:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  const baselineCsp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
   assert.equal(webCspFor(false), baselineCsp, 'a baseline deployment keeps the exact installed CSP');
   const googleCsp = webCspFor(true);
   assert.match(googleCsp, /script-src 'self' https:\/\/maps\.googleapis\.com/);
-  assert.match(googleCsp, /connect-src 'self' https:\/\/tiles\.openfreemap\.org https:\/\/maps\.googleapis\.com/);
+  assert.match(googleCsp, /connect-src 'self' https:\/\/maps\.googleapis\.com/);
   assert.match(googleCsp, /img-src [^;]*https:\/\/\*\.googleapis\.com https:\/\/\*\.gstatic\.com/);
   assert.match(googleCsp, /font-src 'self' data: https:\/\/fonts\.gstatic\.com/);
   assert.ok(googleCsp.includes("frame-ancestors 'none'"), 'Google never weakens the framing guard');
@@ -464,15 +520,15 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.ok(page.includes(`<link rel="stylesheet" href="${style.href}">`));
   assert.ok(!page.includes('/maplibre-gl.css'), 'do not transfer the unused toolbar art as well');
   assert.ok(style.css.includes('.maplibregl-ctrl-attrib-button{') && style.css.includes('.maplibregl-compact:after{'));
-  assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|new ml\.(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen)Control\b/,
-    'restore the relevant optional artwork before mounting extra MapLibre controls');
+  assert.doesNotMatch(page, /maplibreLogo\s*:\s*true|cooperativeGestures\s*:|new ml\.(?:Popup|(?:Logo|Navigation|Geolocate|Globe|Terrain|Fullscreen|Scale)Control)\b/,
+    'restore the relevant optional styles in scripts/map-style.mjs before mounting extra MapLibre controls');
   const helpers = page.slice(page.indexOf('// Same helpers'), page.indexOf('// End of helpers.'));
-  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, labelField, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
+  const copy = new Function(`${helpers}; return { bearing, ease, fitBounds, glideMs, metersPerPixelAtCoordinate, onRoad, overviewFrame, routeFramePoints, turn };`)();
   assert.deepEqual(copy.onRoad({ latitude: 32.0002, longitude: 35.215 }, way), onRoad({ latitude: 32.0002, longitude: 35.215 }, way), 'map.html and map-math agree on road projection');
   assert.deepEqual(copy.onRoad({ latitude: 32.0005, longitude: 35.215 }, way), onRoad({ latitude: 32.0005, longitude: 35.215 }, way), 'map.html and map-math agree on wrong-turn threshold');
-  assert.ok(page.includes("map.addLayer({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
+  assert.ok(page.includes("add({ id: 'stop-guard', type: 'symbol'") && page.includes("map.getSource('stop-guard')?.setData("), 'stop markers reserve collision space over base place labels');
   // Maps Item 2: raw first-party cold-map weight ceiling (map.html + vendored MapLibre + RTL text plugin <= 1.45 MB uncompressed).
-  const coldRawBytes = ['../public/map.html', '../public/vendor/mapbox-gl-rtl-text.js', `../public${style.href}`,
+  const coldRawBytes = ['../public/map.html', '../public/map-style-v1.mjs', '../public/vendor/pmtiles-4.5.0/pmtiles.mjs', '../public/vendor/mapbox-gl-rtl-text.js', `../public${style.href}`,
     ...['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs'].map(f => `../public/vendor/maplibre-${version}/${f}`)]
     .reduce((sum, relPath) => sum + readFileSync(new URL(relPath, import.meta.url)).byteLength, 0);
   assert.ok(coldRawBytes <= 1_450_000, `Cold map raw assets (${coldRawBytes} B) exceeded 1,450,000 B budget`);
@@ -519,7 +575,10 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   assert.deepEqual(copy.ease(a, b, 0.3), ease(a, b, 0.3));
   assert.deepEqual(copy.ease(a, b, 3), ease(a, b, 3));
   for (const points of [[a, b], [a]]) assert.deepEqual(copy.fitBounds(points), fitBounds(points));
-  for (const language of ['ar', 'en']) assert.deepEqual(copy.labelField(language), labelField(language));
+  for (const language of ['ar', 'en']) {
+    const compiled = compileStyle(liberty, 'day', language, '/tiles/west-bank-ci.pmtiles');
+    assert.deepEqual(compiled.layers.find(layer => layer.id === 'label_city').layout['text-field'], labelField(language));
+  }
   for (const gap of [0, 200, 3_000, 9_000]) assert.equal(copy.glideMs(gap), glideMs(gap));
   for (const [x, y, t] of [[350, 10, 0.5], [10, 350, 0.25], [90, 270, 1]]) assert.equal(copy.turn(x, y, t), turn(x, y, t));
   // Camera frame: live = driver, next stop and the road to it; otherwise both pins and the whole road.
@@ -532,10 +591,13 @@ assert.ok(!backtracks([[35.2, 32.0], [35.2, 32.0]]), 'too short to judge');
   const web = join(dir, 'web');
   mkdirSync(web);
   writeFileSync(join(web, 'map.html'), page);
+  // This server only hands out a file: on its own SQLite, also when the suite itself runs against PostgreSQL.
+  const own = { ...process.env, WEB_ROOT: web, DB_PATH: join(web, 'w.db') };
+  for (const key of ['WIND_DATABASE_URL', 'WIND_POSTGRES_TEST_GUARD', 'WIND_POSTGRES_TEST_ONLY', 'WIND_POSTGRES_TEST_SCHEMA']) delete own[key];
   const child = await promisify(execFile)(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
     `const { server, shutdown } = await import(${JSON.stringify(new URL('../server/main.ts', import.meta.url).href)}); server.listen(0, async () => {
       const r = await fetch('http://127.0.0.1:' + server.address().port + '/map.html'); console.log(r.status, r.headers.get('content-type'), r.headers.get('cache-control'), (await r.text()).includes('maplibre')); await shutdown(); });`],
-    { env: { ...process.env, WEB_ROOT: web, DB_PATH: join(web, 'w.db') }, encoding: 'utf8' });
+    { env: own, encoding: 'utf8' });
   assert.equal(child.stdout.trim(), '200 text/html; charset=utf-8 no-cache true', child.stderr);
 
   // The production web build is tree-shaken (SPEC-web-bundle.md); losing the flags silently re-adds ~190 kB gzip.

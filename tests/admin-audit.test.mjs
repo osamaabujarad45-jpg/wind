@@ -1,3 +1,4 @@
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Admin revocation and attribution over HTTP, using an isolated SQLite database.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -181,9 +182,9 @@ try {
   }
 
   await forbidden('/admin/settings', { parcelPrice: 25 });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 25, plusPrice: defaultSettings.plusPrice } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 25, plusPrice: defaultSettings.plusPrice });
   audit('SETTINGS_UPDATED', admin, { changes: { parcelPrice: { old: defaultSettings.parcelPrice, new: 25 } } });
-  await call('/admin/settings', { token: admin.token, body: { parcelPrice: 27 } });
+  await saveAdminSettings(call, admin.token, { parcelPrice: 27 });
   audit('SETTINGS_UPDATED', admin, { changes: { parcelPrice: { old: 25, new: 27 } } });
   const beforeInvalid = events('SETTINGS_UPDATED').length;
   await call('/admin/settings', { token: admin.token, body: { parcelPrice: 0 }, expect: 400 });
@@ -219,7 +220,8 @@ try {
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0, 'scrubbed target and audit actor retain valid references');
   for (const row of db.prepare('SELECT detail FROM security_events').all())
     for (const personal of [...phones, ...names, email]) assert.ok(!row.detail.includes(personal), 'audit details contain no personal data');
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM security_events WHERE actor_id=?').get(customer.user.id).n, 0, 'forbidden admin requests wrote no audits');
+  // Their own cancel is on record, so the order can say who ended it; nothing else of theirs is.
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM security_events WHERE actor_id=? AND NOT (action='ORDER_CANCELLED_BY_CUSTOMER' AND order_id=?)").get(customer.user.id, own.id).n, 0, 'forbidden admin requests wrote no audits');
   console.log('admin-audit: ok');
 } finally {
   await shutdown();

@@ -47,13 +47,16 @@ export function registerOfficeRoutes(route: Register, deps: Deps) {
     if (action !== 'collected' && note.trim().length < 5) deps.fail(400, 'invalid_input');
     await deps.db.exec('BEGIN IMMEDIATE');
     try {
-      needStaff(await staffActor(deps.db, user), deps.fail, 'support');
+      needStaff(await staffActor(deps.db, user, true), deps.fail, 'support');
       const order = await deps.db.one(`SELECT id, customer_id, service, status FROM orders WHERE id = ?${deps.db.backend === 'postgres' ? ' FOR UPDATE' : ''}`, id); // one ending per order
       if (!order) deps.fail(404, 'not_found');
       if (order!.status !== 'returned' || !['parcel', 'freight', 'shop'].includes(String(order!.service))) deps.fail(409, 'office_unavailable');
       // A code-confirmed or explicit sender handback can never enter the office shelf.
       if (action === 'received' && !(await viaOffice(deps.db, id))) deps.fail(409, 'office_unavailable');
       const state = await officeState(deps.db, id), now = Date.now();
+      // The same step sent again after a lost reply reads back what was saved.
+      const done = action === 'received' ? state && !state.closed && state.perishable === (body.perishable === true) : state?.closed?.action === action;
+      if (done) { await deps.db.exec('COMMIT'); return { orderId: id, office: state }; }
       if (action === 'received' ? state : !state || state.closed) deps.fail(409, 'office_conflict');
       if ((action === 'donated' || action === 'destroyed') && now < state!.until) deps.fail(409, 'office_hold_running');
       const detail = action === 'received' ? { perishable: body.perishable === true, note } : { note };

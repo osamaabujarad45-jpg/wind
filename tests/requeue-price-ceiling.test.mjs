@@ -1,3 +1,5 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
+import { saveAdminSettings } from './support/admin-settings.mjs';
 // Pricing plan ticket 04: no requeue or reassignment may raise the last accepted fare or door cash without new consent.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -112,7 +114,7 @@ try {
   // 5. A revised destination quote changes money only after the customer proposes it and the captain accepts it.
   {
     const accepted = await acceptedAt18(destinationDriver);
-    await call('/admin/settings', { token: admin.token, body: { parcelPrice: 25 } });
+    await saveAdminSettings(call, admin.token, { parcelPrice: 25 });
     try {
       const quote = await call(`/orders/${accepted.id}/destination/quote`, { token: customer.token,
         body: { city: 'hebron', note: 'Consented destination', point: { latitude: 31.5326, longitude: 35.0998 } } });
@@ -132,7 +134,7 @@ try {
       assert.deepEqual(JSON.parse(audit.detail).newPrice, 25);
       console.log('5 destination change: holds before consent; ₪25 / 2000 agorot only after both sides consent');
     } finally {
-      await call('/admin/settings', { token: admin.token, body: { parcelPrice: 20 } });
+      await saveAdminSettings(call, admin.token, { parcelPrice: 20 });
     }
   }
 
@@ -141,8 +143,8 @@ try {
     const owner = await call('/auth/register', { body: { phone: '0599660012', name: 'Shop owner', password: 'secret1' } });
     const shopPoint = { latitude: 32.3120, longitude: 35.0290 };
     const { merchant } = await call('/merchant/apply', { token: owner.token, body: { name: 'Ceiling Bakery', category: 'bakery',
-      city: 'tulkarm', point: shopPoint, phone: '0599660012', licenceNo: 'CEILING-04', licenceExpiresAt: Date.now() + 86_400_000 } });
-    await call(`/admin/merchants/${merchant.id}`, { token: admin.token,
+      city: 'tulkarm', point: shopPoint, phone: '0599660012', licenceNo: 'CEILING-04', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86_400_000 } });
+    await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin.token,
       body: { status: 'active', minOrderAgorot: 2000, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, commissionBps: 500 } });
     const bread = await call('/merchant/items', { token: owner.token,
       body: { section: 'Bakery', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 2000 } });

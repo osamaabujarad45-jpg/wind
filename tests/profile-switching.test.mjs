@@ -1,3 +1,4 @@
+import { callReviewedMerchantForAccount } from './support/admin-merchants.mjs';
 import assert from 'node:assert/strict';
 import { privateControlProxy } from './support/control-proxy.mjs';
 import { randomUUID, createECDH, createHash } from 'node:crypto';
@@ -81,6 +82,73 @@ async function call(path, token, input, revision, expected = 200, code) {
   return response.body;
 }
 
+async function correctShopApplication({ admin, phone, merchant, item, captain }) {
+  const rejected = await callReviewedMerchantForAccount(call, '/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the shop entrance' });
+  const current = (await call('/merchant', phone)).merchant;
+  assert.equal(current.rejectReason, 'Correct the shop entrance');
+  assert.equal(current.rejectedAt, rejected.merchant.rejectedAt);
+  const patch = { name: current.name, kind: current.kind, city: current.city, point: { latitude: 32.3124, longitude: 35.0293 },
+    phone: '0599691077', licenceNo: 'QA-44', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: current.licenceExpiresAt, expectedRejectedAt: current.rejectedAt };
+  await call('/merchant/apply', captain.token, patch, captain.accountProfile.revision, 403, 'forbidden');
+  await call('/merchant/apply', phone, patch, 0, 409, 'mode_changed');
+  const revised = await call('/merchant/apply', phone, patch, 1);
+  assert.equal(revised.merchant.id, merchant.id);
+  assert.equal(revised.merchant.phone, patch.phone);
+  assert.deepEqual(revised.merchant.point, patch.point);
+  assert.equal(revised.merchant.status, 'pending');
+  assert.equal(revised.merchant.rejectedAt, null);
+  assert.equal((await call('/merchant/catalogue', phone)).items[0].id, item.id);
+  assert.equal((await call('/me', phone)).accountProfile.revision, 1);
+  await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
+  const second = await callReviewedMerchantForAccount(call, '/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the trade licence' });
+  await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
+  const personal = await login(2);
+  const next = { ...patch, licenceNo: 'QA-45', expectedRejectedAt: second.merchant.rejectedAt };
+  await call('/merchant/apply', personal.token, next, personal.accountProfile.revision, 403, 'forbidden');
+  // The sixth submission is blocked even when the owner has corrected every field.
+  await call('/merchant/apply', phone, next, 1, 429, 'too_many_attempts');
+  assert.equal((await call('/merchant', phone)).merchant.rejectedAt, next.expectedRejectedAt);
+  const key = 'merchant-apply:' + hash(String(personal.user.id));
+  const window = await persistence.one('SELECT count, until FROM request_limits WHERE key = ?', key);
+  assert.equal(window.count, 6);
+  assert.ok(window.until > Date.now());
+  await persistence.run('UPDATE request_limits SET until = ? WHERE key = ?', Date.now() - 1, key);
+  const restored = await call('/merchant/apply', phone, next, 1);
+  assert.equal(restored.merchant.licenceNo, next.licenceNo);
+  assert.equal(restored.merchant.rejectReason, null);
+}
+
+async function reviewPersonalShopping({ admin, application, basket, captain, other }) {
+  const { token, user } = application;
+  const path = '/admin/users/' + user.id + '/shop-review';
+  const actorId = (await call('/me', admin)).user.id;
+  const approved = (await call('/me', captain.token)).accountProfile;
+  assert.equal(approved.mode, 'captain');
+  assert.equal((await persistence.one('SELECT role FROM users WHERE id = ?', user.id)).role, 'driver');
+  await call(path, admin, undefined, undefined, 404, 'not_found');
+  await call(path, admin, { note: 'No personal purchases yet' }, undefined, 404, 'not_found');
+  const place = (expected, code) => call('/orders', token, { ...basket, requestId: randomUUID() }, 0, expected, code);
+  for (const reason of ['refused', 'absent']) {
+    const { id } = await place();
+    const at = now - 86_400_000;
+    await persistence.atomic({ purpose: 'test' }, async () => {
+      await persistence.run("UPDATE orders SET status = 'returned', exception_reason = ?, updated_at = ?, completed_at = ? WHERE id = ?", reason, at, at, id);
+      await persistence.run("INSERT INTO shop_faults(order_id, result, actor_id, note, created_at) VALUES (?, 'none', ?, 'PAY-09', ?)", id, actorId, at);
+    });
+  }
+  await place(409, 'shop_cash_paused');
+  await call(path, other, undefined, undefined, 403, 'forbidden');
+  assert.deepEqual(await call(path, admin), { paused: true, reason: 'cash_review_required' });
+  await call(path, admin, { note: 'no' }, undefined, 400, 'invalid_input');
+  assert.equal((await call(path, admin)).paused, true);
+  await call(path, admin, { note: 'Reviewed buyer cash outcomes' });
+  assert.deepEqual(await call(path, admin), { paused: false, reason: null });
+  const after = (await call('/me', captain.token)).accountProfile;
+  assert.equal(after.mode, approved.mode);
+  assert.deepEqual(after.captain, approved.captain);
+  assert.equal(after.revision, approved.revision);
+}
+
 const password = 'Synthetic-profile-pass-123';
 const register = (suffix, extra) => call('/auth/register', null, { phone: '059969103' + suffix,
   name: 'Synthetic Profile ' + suffix, password, consent: true, ...extra });
@@ -154,15 +222,16 @@ try {
   // The same person owns a shop and drives one car, with an independent Personal view on the second phone.
   const shopPoint = { latitude: 32.312, longitude: 35.029 };
   const { merchant } = await call('/merchant/apply', phone, { name: 'QA Bakery', category: 'bakery', city: 'tulkarm', point: shopPoint,
-    phone: '0599691032', licenceNo: 'QA-42', licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
+    phone: '0599691032', licenceNo: 'QA-42', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const shopProfile = await switchTo(phone, 'shop', 0);
   assert.equal(shopProfile.shop.id, merchant.id);
   await call('/orders', phone, undefined, undefined, 403, 'forbidden');
   const itemDraft = { section: 'Pantry', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 3500, requestId: randomUUID() };
   const item = await call('/merchant/items', phone, itemDraft, 1);
   assert.equal((await call('/merchant/items', phone, itemDraft, 1)).id, item.id);
+  await correctShopApplication({ admin, phone, merchant, item, captain });
   await call('/merchant/settings', phone, { paused: false }, 1, 409, 'shop_approval_required');
-  await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active' });
+  await callReviewedMerchantForAccount(call, `/admin/merchants/${merchant.id}`, admin, { status: 'active' });
   assert.deepEqual((await call('/shop/merchants', buyer)).merchants, []);
   await call('/merchant/settings', phone, { paused: false }, 1, 409, 'shop_hours_required');
   const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
@@ -190,6 +259,7 @@ try {
   assert.deepEqual((await switchTo(personalOwner.token, 'shop', 0)).updates, { count: 0, ref: null });
   assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: `/merchant/order/${shopOrder.id}` });
   assert.deepEqual((await switchTo(personalOwner.token, 'personal', 1)).updates, updates, 'the unaccepted order still needs attention');
+  await reviewPersonalShopping({ admin, application, basket, captain, other: buyer });
   const ownBasket = await call('/orders', application.token, { ...basket, requestId: randomUUID(),
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'ask_first' }] }, 0);
   assert.equal((await profile(personalOwner.token)).updates.count, 2);
@@ -201,7 +271,6 @@ try {
   await call(`/orders/${ownBasket.id}/share`, phone, {}, 1, 403, 'forbidden');
   await call(`/orders/${ownBasket.id}/share/revoke`, phone, {}, 1, 403, 'forbidden');
   await call(`/orders/${ownBasket.id}/dispute`, phone, { reason: 'Please review this order' }, 1, 403, 'forbidden');
-  await call(`/admin/users/${application.user.id}/shop-review`, admin, { note: 'Reviewed buyer cash outcomes' });
   await call(`/merchant/orders/${shopOrder.id}/accept`, phone, { prepMinutes: 20 }, 1);
   assert.equal((await profile(personalOwner.token)).updates.count, 1);
   await call(newShopNotice, personalOwner.token, undefined, undefined, 404, 'not_found');
@@ -407,10 +476,10 @@ try {
 
   const restaurant = (await register(6)).token;
   const opened = await call('/merchant/apply', restaurant, { name: 'QA Restaurant', category: 'restaurant', city: 'tulkarm',
-    point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
+    point: shopPoint, phone: '0599691036', licenceNo: 'QA-R6', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 7 * 86_400_000 }, 0);
   const restaurantMode = await switchTo(restaurant, 'shop', 0);
   const meal = await call('/merchant/items', restaurant, { ...itemDraft, nameAr: 'وجبة', nameEn: 'Lunch', requestId: randomUUID() }, restaurantMode.revision);
-  await call(`/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });
+  await callReviewedMerchantForAccount(call, `/admin/merchants/${opened.merchant.id}`, admin, { status: 'active' });
   await call('/merchant/settings', restaurant, { paused: false, hours }, restaurantMode.revision);
   const food = await call('/orders', buyer, { ...basket, merchantId: opened.merchant.id, requestId: randomUUID(),
     lines: [{ itemId: meal.id, qtyMilli: 1000, policy: 'remove' }] }, 0);

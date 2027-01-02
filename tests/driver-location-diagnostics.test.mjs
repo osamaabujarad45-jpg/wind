@@ -41,7 +41,7 @@ const old = driverLocationDiagnostics({ id: 'old', lastSentAt: stamp, fixAt: sta
 assert.equal(old.lastServerAcknowledgementAt, null, 'old receipts do not fabricate an acknowledgement timestamp');
 assert.deepEqual(driverLocationDiagnostics(null, false, null, 'android'), {
   lastAcceptedFixAt: null, lastServerAcknowledgementAt: null, requested: false,
-  registration: 'unknown', foregroundService: 'unknown', nextRetry: 'none', lastSendFailed: false,
+  registration: 'unknown', foregroundService: 'unknown', nextRetry: 'none', lastSendFailed: false, problem: null,
 });
 assert.equal(driverLocationDiagnostics(null, true, false, 'android').nextRetry, 'unknown');
 assert.equal(driverLocationDiagnostics(null, null, null, 'android').nextRetry, 'unknown', 'a pending status read cannot imply no retry');
@@ -53,7 +53,7 @@ assert.equal(sameDiagnostics(undefined, accepted), false);
 assert.equal(sameDiagnostics({ ...accepted }, accepted), true);
 for (const key of Object.keys(accepted)) assert.equal(sameDiagnostics({ ...accepted, [key]: 'changed' }, accepted), false, key);
 assert.equal(driverLocationDiagnostics(null, true, true, 'ios').foregroundService, 'not_applicable');
-assert.deepEqual(Object.keys(accepted).sort(), ['foregroundService', 'lastAcceptedFixAt', 'lastServerAcknowledgementAt', 'nextRetry', 'registration', 'requested', 'lastSendFailed'].sort());
+assert.deepEqual(Object.keys(accepted).sort(), ['foregroundService', 'lastAcceptedFixAt', 'lastServerAcknowledgementAt', 'nextRetry', 'registration', 'requested', 'lastSendFailed', 'problem'].sort());
 assert.ok(!JSON.stringify(accepted).includes('private-token'));
 let language = 'en';
 const jsx = (type, props) => ({ type, props });

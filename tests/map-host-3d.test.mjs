@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const page = read('../public/map.html');
@@ -40,10 +41,36 @@ function load(file, modules, extra = {}) {
   return module.exports;
 }
 
+// Bridge diagnostics use the initial mount as their clock, reset only for a real reload, and never report after unmount.
+{
+  let now = 1_000;
+  const timers = [], diagnostics = [];
+  const h = hooks();
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => diagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let api, failed = 0, ready = 0;
+  const render = () => h.run(() => { api = bridge.useMapBridge(undefined, () => {}, { onFail: () => failed++, onReady: () => ready++ }); });
+  render(); now = 1_100; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_400; api.receive(JSON.stringify({ type: 'ready' })); render();
+  assert.equal(ready, 1); assert.deepEqual(diagnostics[0], { category: 'map_ready', durationMs: 400, provider: 'maplibre', outcome: 'ok' });
+  now = 1_500; api.receive(JSON.stringify({ type: 'drawing' })); render(); now = 1_700; api.receive(JSON.stringify({ type: 'ready' }));
+  assert.equal(diagnostics.filter(item => item.category === 'map_ready').length, 2); assert.equal(diagnostics[1].durationMs, 200);
+  const late = timers.at(-1); h.unmount(); now = 2_000; late.fn();
+  assert.equal(diagnostics.length, 2, 'unmount suppresses late diagnostics');
+  const timeoutTimers = [], timeoutDiagnostics = [], timeoutHooks = hooks();
+  const timeoutBridge = load('map-bridge.ts', { react: timeoutHooks.react, './runtime-config': { mapReadyMs: () => 20 }, './client-diagnostics.ts': { clientDiagnostics: { record: (category, detail) => timeoutDiagnostics.push({ category, ...detail }) } } }, {
+    Date: { now: () => now }, setTimeout: (fn, delay) => { const timer = { fn, delay, cleared: false }; timeoutTimers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; },
+  });
+  let timeoutFailed = 0; timeoutHooks.run(() => timeoutBridge.useMapBridge(undefined, () => {}, { onFail: () => timeoutFailed++ })); now = 2_100; timeoutTimers[0].fn();
+  assert.equal(timeoutFailed, 1); assert.deepEqual(timeoutDiagnostics[0], { category: 'map_failed', durationMs: 100, provider: 'maplibre', outcome: 'error' });
+}
+
+
+
 // 1. The bridge sends only the fields that changed; a large unchanged road never crosses again.
 {
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const { changed, seen } = bridge.changedFields({ a: 1, road: [[1, 2]] }, null);
   assert.deepEqual(Object.keys(changed), ['a', 'road'], 'the first crossing is the whole snapshot');
   assert.deepEqual(Object.keys(bridge.changedFields({ a: 2, road: [[1, 2]] }, seen).changed), ['a'], 'an unchanged field stays behind');
@@ -88,7 +115,7 @@ function load(file, modules, extra = {}) {
 }
 { // Stale viewports are dropped until expectedCenter arrives, after which a keyboard arrow pan (moving -> center without gesture) settles cleanly.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [];
   let moving = false, api;
   const render = update => h.run(() => {
@@ -199,6 +226,24 @@ function load(file, modules, extra = {}) {
   assert.equal(tree.props.children[0].props.pointerEvents, 'box-none', 'a returning screen gets the live page back, no reboot');
   h.unmount();
   assert.equal(state.currentMapHost(), null, 'unmounting the provider unregisters it');
+
+  // Keyed replacement / account switch: host B registers before host A's cleanup runs.
+  const hA = hooks(), hB = hooks(), raceState = load('map-host-state.ts', {});
+  const makeHost = h => load('map-host.tsx', {
+    react: h.react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } }, View: 'View' },
+    './map-host-state': raceState, './scene-map': { SceneMapView: 'SceneMapView' }, ...themeModules('./'),
+  });
+  const hostA = makeHost(hA), hostB = makeHost(hB);
+  hA.run(() => hostA.MapHostProvider({ children: 'A', enabled: true }));
+  const registeredA = raceState.currentMapHost();
+  hB.run(() => hostB.MapHostProvider({ children: 'B', enabled: true }));
+  const registeredB = raceState.currentMapHost();
+  assert.notEqual(registeredA, registeredB, 'account switch mounts a distinct host instance');
+  hA.unmount();
+  assert.equal(raceState.currentMapHost(), registeredB, 'old provider cleanup never clears the newly registered host');
+  hB.unmount();
+  assert.equal(raceState.currentMapHost(), null, 'unmounting the active host clears registration');
 }
 
 // 3a. The host is enabled on Android: the stack wrapper and map screens now pass empty-area touches through (A53).
@@ -224,7 +269,7 @@ function load(file, modules, extra = {}) {
   assert.match(boundary, /<Map key=\{`\$\{stops\}\$\{attemptKey\}`\}/);
   for (const file of ['../src/app/(customer)/index.tsx', '../src/app/book.tsx']) assert.match(read(file), /<SceneMap fill shared/, `${file} draws on the shared host`);
   assert.match(read('../src/app/order/[id].tsx'), /<RouteMap fill shared tilt/, 'a live order draws on the shared host');
-  assert.match(read('../src/app/_layout.tsx'), /<MapHostProvider><Stack/, 'the host sits under the stack');
+  assert.match(read('../src/app/_layout.tsx'), /<MapHostProvider key=\{mapHostKey\}><Stack/, 'the keyed host sits under the stack');
   const home = read('../src/app/(customer)/index.tsx');
   assert.match(home, /sceneHeight=\{sceneHeight\}[\s\S]*?bottom: peek,/, 'Home supplies its scene height and unmodified peek to the shared host');
   const map = read('../public/map.html');
@@ -248,19 +293,18 @@ function load(file, modules, extra = {}) {
   assert.match(book, /const describe = \(point: Point, signal\?: AbortSignal\) => reversePlace\(point, language, signal\);/);
 }
 
-// 6. Full-screen PinSheet (Uber-style): the map mounts at once with no bottom slide covering it; address floats at top and Confirm floats at bottom.
+// 6. Full-screen PinSheet (Uber-style): the map mounts at once with no bottom slide covering it; one panel of a fixed height holds the address and Confirm.
 {
   const sheet = read('../src/pin-sheet.tsx');
   assert.doesNotMatch(sheet, /mapHeight/, 'the map is not delayed until a layout pass');
-  assert.doesNotMatch(sheet, /styles\.panel\b|borderTopLeftRadius/, 'no opaque bottom slide covers the full-screen map');
   assert.match(sheet, /<PinMap fill height=\{height\}/);
-  assert.match(sheet, /const pinFloat = Math\.round\(PIN_SHEET_FLOAT \+ PIN_SHEET_FLOAT_GROWTH \* \(scale - 1\)\) \+ \(safe\?\.bottom \?\? 0\);/, 'one fixed floating bottom clearance from text size only');
+  assert.match(sheet, /const panel = pinPanel\(\{ scale, width, height, bottom: safe\?\.bottom \?\? 0, horizontal: \(safe\?\.left \?\? 0\) \+ \(safe\?\.right \?\? 0\), labels: \[c\.confirmPin\] \}\), pinFloat = panel\.height;/, 'the panel keeps one height, from the text size, safe area and window only');
   assert.match(sheet, /insets=\{\{ top: topHeight, bottom: pinFloat, left: safe\?\.left, right: safe\?\.right \}\}/, 'the pin sits at the centre of the free area');
   assert.match(sheet, /reversePlace\(point, language, request\.signal\)/, 'what is under the pin is named, abortably');
   assert.match(sheet, /return \(\) => \{ request\.abort\(\); clearTimeout\(timer\); \};/, 'a new drag or closing aborts the request');
   assert.match(sheet, /const label = settled && answer\?\.key === spot \? answer\.hit : null;/, 'a moved pin never shows the last spot’s name');
   assert.match(sheet, /c\.pinZoomIn[\s\S]*c\.pinZoomOut/, 'zoom controls');
-  assert.match(sheet, /dragging && styles\.hidden/, 'floating controls and Confirm recede while dragging');
+  assert.match(sheet, /dragging && styles\.hidden/, 'the control strip recedes while dragging');
 }
 
 // 6b. P-Place: the reverse answer belongs to the tapped place only, and is aborted when another place is tapped or the sheet closes.
@@ -318,21 +362,14 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   ctx.webglLost = false; ctx.buildingLayers = []; ctx.apply(false);
   assert.equal(tilt.hidden, true, 'tilt hides when the loaded style has no building extrusion layers');
 }
-{ // Day after Night gives every layer back the style's own paint and visibility.
-  const props = { 'water.fill-color': '#a0c8f0', 'aeroway.fill-color': '#e0e0e0' }, vis = { 'texture.visibility': 'visible' };
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'aeroway', type: 'fill' }, { id: 'texture', type: 'fill', paint: { 'fill-pattern': 'x' } }, { id: 'building-3d', type: 'fill-extrusion' }, { id: 'structures', type: 'fill-extrusion', 'source-layer': 'building' }];
-  const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: (id, k) => props[`${id}.${k}`], setPaintProperty: (id, k, v) => { props[`${id}.${k}`] = v; },
-    getLayoutProperty: (id, k) => vis[`${id}.${k}`], setLayoutProperty: (id, k, v) => { vis[`${id}.${k}`] = v; } };
-  const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', resid: '#132019', blockLine: '#0A1411' }, labelField: () => 'name' };
-  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle; globalThis.setNight = v => { night = v; }; globalThis.buildings = () => buildingLayers;`, ctx);
-  ctx.restyle();
-  assert.equal(props['water.fill-color'], '#0B1C24'); assert.equal(props['aeroway.fill-color'], '#132019', 'Night paints the rest of the ground');
-  assert.equal(vis['texture.visibility'], 'none', 'Night hides Day textures');
-  assert.equal(vis['building-3d.visibility'], 'none'); assert.deepEqual(plain(ctx.buildings()), ['building-3d', 'structures'], 'every building extrusion layer (by id or source-layer) is collected for the 3D control');
-  ctx.setNight(false); Object.assign(ctx.M, { water: '#CBDBE4' }); ctx.restyle();
-  assert.equal(props['water.fill-color'], '#CBDBE4', 'Day water takes the Day palette');
-  assert.equal(props['aeroway.fill-color'], '#e0e0e0', 'a layer only Night painted gets the style colour back');
-  assert.equal(vis['texture.visibility'], 'visible', 'Day restores the texture');
+{ // Compiled Day/Night styles own basemap colors, so theme changes need no layer mutation loop.
+  const day = compileStyle(liberty, 'day', 'ar', '/tiles/west-bank-ci.pmtiles');
+  const night = compileStyle(liberty, 'night', 'ar', '/tiles/west-bank-ci.pmtiles');
+  assert.equal(day.transition.duration, 0);
+  assert.equal(night.transition.duration, 0);
+  assert.equal(day.layers.find(layer => layer.id === 'background').paint['background-color'], '#E9EAED');
+  assert.equal(night.layers.find(layer => layer.id === 'background').paint['background-color'], '#111419');
+  assert.equal(page.includes('function restyle'), false, 'theme switches do not retain the O(layers) restyle loop');
 }
 { // A tap on a mapped place names it as its label reads (the reader's language first, never a Hebrew-only name); roads and land are not places.
   const sent = [];
@@ -348,6 +385,19 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   features[0] = { properties: { name: 'בית מרקחת' }, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
   ctx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
   assert.equal(sent.length, 1, 'a Hebrew-only name is not offered');
+  const tappedName = (language, properties) => {
+    const out = [];
+    const feature = { properties, geometry: { type: 'Point', coordinates: [35.21, 31.91] } };
+    const tapMap = { getStyle: () => ({ layers: [{ id: 'poi_r1', type: 'symbol' }] }), queryRenderedFeatures: () => [feature] };
+    const tapCtx = { map: tapMap, config: { language }, send: message => out.push(message), validPoint: p => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) };
+    runInNewContext(`${segment('const HEBREW =', 'const followOffset =')} globalThis.tap = placeTap;`, tapCtx);
+    tapCtx.tap({ point: { x: 10, y: 10 }, lngLat: { lat: 0, lng: 0 } });
+    return out[0]?.name;
+  };
+  assert.equal(tappedName('ar', { name: 'صيدلية', 'name:en': 'Pharmacy' }), 'صيدلية');
+  assert.equal(tappedName('ar', { name: 'RESHIT' }), undefined);
+  assert.equal(tappedName('ar', { name: 'בית', 'name:en': 'Beit' }), undefined);
+  assert.equal(tappedName('en', { 'name:ar': 'حوارة', 'name:latin': 'Huwara' }), 'Huwara');
   const click = segment("  map.on('click', e => {", "  map.on('moveend',");
   assert.match(click, /if \(!pinning\(\)\) \{ if \(state\.mode === 'browse'\) placeTap\(e\); return; \}/, 'browse taps open a place and never move the map');
 }
@@ -359,17 +409,43 @@ assert.doesNotMatch(segment('function drawCars()', 'function drawUser()'), /drop
   assert.equal(sets, 1, 'the same cars are not sent to the GPU again');
   ctx.state.cars = []; ctx.draw();
   assert.equal(sets, 2, 'an empty answer clears them');
-  assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  assert.match(segment('function updateJourney(', 'const framePoints ='), /if \(roadOpacity !== drawnRoadOpacity\)/);
+  {
+    const opacity = [];
+    const ctx = {
+      state: { driver: { latitude: 31.9, longitude: 35.2 }, stale: false, approach: null },
+      validLine: line => Array.isArray(line) && line.length >= 2 ? line : null,
+      mapEl: { classList: { toggle() {} } },
+      map: { getStyle: () => ({ layers: [] }), getLayer: () => false, setPaintProperty: (id, prop, val) => { if (id === 'road' && prop === 'line-opacity') opacity.push(val); } },
+    };
+    runInNewContext(`let journeyFocus = false, drawnRoadOpacity = null; const hiddenPois = new Map(); ${segment('function updateJourney(', 'const framePoints =')} globalThis.update = updateJourney;`, ctx);
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a driver without a live approach line keeps the planned route at full contrast');
+    ctx.state.approach = [[35.2, 31.9], [35.21, 31.91]];
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 0.35, 'the planned route fades only when a fresh approach line is drawn');
+    ctx.state.stale = true;
+    ctx.update(false);
+    assert.equal(opacity.at(-1), 1, 'a stale driver fix restores full route opacity');
+    ctx.state.stale = false;
+    ctx.update(true);
+    assert.equal(opacity.at(-1), 0, 'journey focus hides the planned route');
+  }
+  assert.match(segment('function draw(paddingChanged', 'function frameChanged'), /updateJourney\(wantsJourney\(\)\)/);
   assert.match(segment('function drawUser()', 'function drawDriver()'), /if \(userKey === drawnUser\) return;/);
 }
 // 8. Wave 1B review fixes. Finding 1: a screen owns the shared page only while focused; anything pushed over it takes it away.
 const tag = (type, props, key) => ({ type, key, props });
 const jsx = { jsx: tag, jsxs: tag, Fragment: 'Fragment' };
+const signals = await import('../src/api-signals.ts');
+// The real recovery hook; the app's return is told by hand through h.app.
+const recovery = h => load('map-recovery.ts', { react: h.react, './api-signals.ts': signals,
+  'react-native': { AppState: { addEventListener: (_event, fn) => { h.app = fn; return { remove() { h.app = undefined; } }; } } } });
 const sceneModules = (h, extra) => ({
   react: h.react, 'react/jsx-runtime': jsx,
   'react-native': { ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: s => s, absoluteFill: { position: 'absolute' } } },
   './map-page': { MAP_GROUND: 'ground', MAP_GROUND_NIGHT: 'night', MapPage: 'MapPage' }, './motion': { useReducedMotion: () => false },
-  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, ...themeModules('./'), ...extra,
+  './route-preview': { default: 'RoutePreview' }, './model': { aloud }, './map-recovery': recovery(h), ...themeModules('./'), ...extra,
 });
 const walk = (node, out = []) => { if (!node || typeof node !== 'object') return out; out.push(node); for (const child of [node.props?.children].flat(Infinity)) walk(child, out); return out; };
 {
@@ -475,6 +551,15 @@ function hostHarness() {
   assert.equal(walk(tree).find(n => n.type === 'MapPage')?.key, 'ar:0', 'the new page is drawn, not the old failure');
   render();
   assert.equal(loads, 2, 'an ordinary render is not a new page');
+  // MR-1: a failed page boots again by itself once the network or the person comes back, and only then.
+  const page = () => walk(tree).find(n => n.type === 'MapPage');
+  assert.equal(h.app, undefined, 'a page that works listens for nothing');
+  for (const back of [() => { signals.noteUnreachable(); signals.noteReached(); }, () => h.app('active')]) {
+    page().props.onFail(); render(); tree = render();
+    assert.ok(!page(), 'a failure alone starts no loop');
+    h.app('background'); tree = render(); assert.ok(!page());
+    back(); tree = render(); assert.ok(page(), 'one more try without a tap');
+  }
   h.unmount();
 }
 
@@ -497,7 +582,7 @@ function hostHarness() {
   const events = [];
   const classes = new Set(['maplibregl-compact-show']);
   const credits = { open: true, classList: { contains: name => classes.has(name), remove: name => classes.delete(name) } };
-  runInNewContext(segment('const reportCredits =', 'if (credits) {') + 'closeCredits();', { credits, send: event => events.push(event.open) });
+  runInNewContext(segment('const reportCredits =', 'let creditsWired = false;') + 'closeCredits();', { credits, send: event => events.push(event.open) });
   assert.equal(credits.open, false, 'native details and the visual state collapse together');
   assert.deepEqual(events, [false]);
   assert.match(wind, /const newScene = update\.scene !== undefined && update\.scene !== drawnScene;/);
@@ -529,19 +614,17 @@ function hostHarness() {
   const ctx = { state: { mode: 'route' }, map: { getMinZoom: () => 0, setMinZoom() {}, setPadding: () => calls.push('padding'), jumpTo: () => calls.push('jump') },
     minZoom: () => 0, drawPin() {}, pinEl: {}, pinBase: {}, canvasLabel() {}, free: () => false, pinning: () => false, still: () => false,
     mapEl: { classList: { toggle: (name, enabled) => calls.push([name, enabled]) } },
-    applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit') };
+    applyThreeD: () => calls.push('threeD'), drawStops: () => calls.push('stops'), refit: () => calls.push('refit'), applyAerial: () => calls.push('aerial') };
   runInNewContext(`let drawnMode = 'pin', moved = true, pinDragged = true; ${segment('function applyMode()', "map.once('style.load'")} applyMode();`, ctx);
   assert.ok(calls.indexOf('threeD') >= 0 && calls.indexOf('threeD') < calls.indexOf('refit'), 'pin → route: the pitch settles first, so its jump cannot cancel the new fitBounds');
+  assert.ok(calls.includes('aerial'), 'a mode change re-evaluates the aerial overlay');
   assert.ok(calls.some(([name, enabled]) => name === 'placing-pin' && enabled === false), 'leaving pin mode returns credits to the lower corner');
 }
-{ // Live Day ↔ Night never repaints or records Wind's own layers as the basemap's.
-  const touched = [];
-  const layers = [{ id: 'water', type: 'fill' }, { id: 'road-casing', type: 'line' }, { id: 'road', type: 'line' }, { id: 'approach', type: 'line' }, { id: 'cars', type: 'symbol' }];
-  const map = { getStyle: () => ({ layers }), getLayer: () => true, getPaintProperty: () => '#000', setPaintProperty: id => touched.push(id), getLayoutProperty: () => 'visible', setLayoutProperty() {} };
-  const ctx = { map, config: { language: 'en' }, M: { water: '#0B1C24', casing: '#111' }, labelField: () => 'name' };
-  runInNewContext(`let night = true; ${segment('const stylePaint = new Map()', '// Day ↔ Night on the running map')} globalThis.restyle = restyle;`, ctx);
-  ctx.restyle(); ctx.restyle();
-  assert.deepEqual([...new Set(touched)], ['water'], 'only basemap layers are themed');
+{ // Theme switching is a single precompiled style diff.
+  assert.match(page, /map\.setStyle\(styleFor\(night\), \{ diff: true/);
+  assert.match(page, /const collectBuildingLayers = \(/);
+  const styleSwitch = page.slice(page.indexOf('const OWN_LAYERS'), page.indexOf('let aerialActive'));
+  assert.doesNotMatch(styleSwitch, /for \(const layer of map\.getStyle\(\)\.layers\)/, 'style changes do not scan and repaint every basemap layer');
 }
 { // A Hebrew-only label in the same hit box never hides a named place beside it.
   const sent = [];
@@ -555,7 +638,7 @@ function hostHarness() {
 }
 { // A reloaded page re-arms the centre guard: its old viewport is not reported over the centre the bridge sends it.
   const h = hooks();
-  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 } });
+  const bridge = load('map-bridge.ts', { react: h.react, './runtime-config': { mapReadyMs: () => 20_000 }, './client-diagnostics.ts': { clientDiagnostics: { record() {} } } });
   const centers = [], at = { latitude: 31.9, longitude: 35.2 };
   let api;
   const render = () => h.run(() => { api = bridge.useMapBridge({ mode: 'pin', center: at }, () => {}, { onFail() {}, onCenter: p => centers.push(plain(p)) }); });
@@ -575,11 +658,18 @@ function hostHarness() {
   assert.deepEqual(plain(math.pinFrame({ top: 80, bottom: 240 })), { position: 'absolute', top: 0, bottom: 160, left: 0, right: 0 });
   assert.deepEqual(plain(math.pinFrame({ top: 60, bottom: 0, left: 340 })), { position: 'absolute', top: 60, bottom: 0, left: 340, right: 0 }, 'a side panel shifts it sideways');
   const sheet = read('../src/pin-sheet.tsx');
-  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: Math\.round\(PIN_SHEET_ADDRESS \* scale\) \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?\{!failed && <View[\s\S]*?<Button title=\{c\.confirmPin\}/,
-    'the address scrolls in a fixed-height floating top pill while Confirm floats at the bottom');
-  assert.match(sheet, /style=\{\[styles\.controls, end, \{ bottom: pinFloat \+ 4 \}, dragging && styles\.hidden\]\}/, 'floating controls stay above the confirm action');
-  assert.match(sheet, /<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\} contentContainerStyle=\{\{ gap: 8 \}\}>/, 'controls stay in a scrollable rail when text or the viewport grows');
-  assert.match(sheet, /\{zoomable && <IconButton compact icon="add"[\s\S]*\{zoomable && <IconButton compact icon="remove"/);
+  assert.match(sheet, /<ScrollView style=\{\{ flexGrow: 0, flexShrink: 1, height: panel\.address \}\} keyboardShouldPersistTaps="handled">\n\s*<View accessible[\s\S]*?<\/ScrollView>[\s\S]*?<Button title=\{c\.confirmPin\}/,
+    'the address scrolls in its fixed place while Confirm keeps its own');
+  const { pinPanel } = await import('../src/pin-layout.ts');
+  for (const scale of [1, 1.3, 1.6, 2]) for (const [width, height] of [[320, 568], [360, 640], [390, 844], [844, 390], [768, 1024]]) {
+    const p = pinPanel({ scale, width, height, bottom: 24, labels: ['Confirm this place'] });
+    assert.ok(p.confirm >= 52 && p.slot >= 48, 'Confirm and the postcode row keep a full 48dp touch height');
+    assert.ok(p.height >= p.confirm + 24, `Confirm fits in the panel (${width}x${height} at ${scale})`);
+    assert.ok(p.height <= height * 0.62, `the map keeps the rest (${width}x${height} at ${scale}: ${p.height})`);
+  }
+  assert.match(sheet, /style=\{\[styles\.controls, end, \{ bottom: pinFloat \+ space\[1\] \}, dragging && styles\.hidden\]\}/, 'the strip stands on the panel');
+  assert.match(sheet, /<ScrollView style=\{\{ maxHeight: railRoom, flexGrow: 0 \}\}[^\n]*\n\s*<ControlStrip>/, 'the strip scrolls when text or the viewport leaves less room');
+  assert.match(sheet, /\{zoomable && <IconButton icon="add"[\s\S]*\{zoomable && <IconButton icon="remove"/);
   assert.match(sheet, /\[title, label\?\.name, detail \|\| hint \|\| c\.pinSheetHint, spoken\]/, 'MAP.md §3: the pin’s title and coordinates are spoken');
   assert.match(read('../src/route-map.native.tsx'), /export const usePinZoom = \(\) => false;/, 'iOS (Apple or Google) has no zoom buttons');
   for (const file of ['route-map.tsx', 'route-map.android.tsx']) assert.match(read(`../src/${file}`), /usePinZoom = \(\) => useMapRenderer\('(web|android)'\) === 'maplibre'/);

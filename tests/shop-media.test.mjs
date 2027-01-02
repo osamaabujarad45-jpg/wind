@@ -1,9 +1,10 @@
+import { callReviewedMerchant } from './support/admin-merchants.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MEDIA_MAX_BYTES, mediaPath, parseMedia, writeMediaFile } from '../server/domain/shop-media.ts';
+import { MEDIA_MAX_BYTES, collectOrphanMedia, mediaPath, parseMedia, writeMediaFile } from '../server/domain/shop-media.ts';
 import { MediaError } from '../server/domain/shop-image.ts';
 import { shopKinds, shopKindForCategory } from '../src/shop-kinds.ts';
 import { apiCaller } from './support/api.mjs';
@@ -115,6 +116,69 @@ const day = 86_400_000;
 const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
 const register = async (phone, name) => call('/auth/register', { body: { phone, name, password: 'secret1' } });
 const catalogue = async token => (await call('/merchant/catalogue', { token })).items;
+const removeItem = (token, id) => call(`/merchant/items/${id}/delete`, { token, method: 'POST' });
+const photoStatus = async photo => (await fetch(origin + photo.url, { method: 'HEAD' })).status;
+
+async function seedPhotoClaims(merchantId, start, count, createdAt) {
+  for (let offset = 0; offset < count; offset += 100) {
+    const ids = Array.from({ length: Math.min(100, count - offset) }, (_, i) => (start + offset + i).toString(16).padStart(64, '0'));
+    await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES
+      ${ids.map(() => "(?, ?, 'jpg', 1, ?)").join(',')}`, ...ids.flatMap(hash => [merchantId, hash, createdAt]));
+  }
+}
+
+async function deletedPhotoRetention(shop, item) {
+  const { token } = shop;
+  const photo = await upload(token, jpeg({ quant: 3 }));
+  const add = () => call('/merchant/items', { token, body: { ...item, photo: photo.photo } });
+  const first = await add(), second = await add();
+  await removeItem(token, first.id);
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(photo), 200, 'another catalogue item still uses the file');
+
+  // The final item outlived the original upload grace period.
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ?', Date.now() - 2 * day, shop.id);
+  await removeItem(token, second.id);
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(photo), 200, 'grace runs from the last deletion');
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(photo), 404, 'deleted items without orders release the photo');
+  await call('/merchant/items', { token, body: { ...item, photo: photo.photo }, expect: 403 });
+}
+
+async function orderPhotoRetention(shop, other, customer, item) {
+  const { token } = shop;
+  const original = await upload(token, jpeg({ quant: 4 }));
+  assert.deepEqual(await upload(other.token, jpeg({ quant: 4 })), original);
+  const added = await call('/merchant/items', { token, body: { ...item, priceAgorot: 3500, photo: original.photo } });
+  const placed = await call('/orders', { token: customer, body: {
+    service: 'shop', requestId: randomUUID(), merchantId: shop.id,
+    lines: [{ itemId: added.id, qtyMilli: 1000, policy: 'remove' }],
+    dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.313, longitude: 35.03 }, dropoffNote: 'Blue gate', contact: '0599518002',
+  } });
+  assert.equal(placed.shop.lines[0].photo, original.url);
+  await call(`/orders/${placed.id}/cancel`, { token: customer, body: {} });
+
+  const replace = photo => call(`/merchant/items/${added.id}`, { token, body: { ...item, photo: photo.photo } });
+  const middle = await upload(token, jpeg({ quant: 5 }));
+  const last = await upload(token, jpeg({ quant: 6 }));
+  await replace(middle);
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?',
+    Date.now() - 2 * day, shop.id, middle.photo.split('.')[0]);
+  await replace(last);
+  await removeItem(token, added.id);
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(middle), 200, 'replacement starts a new grace period');
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(middle), 404, 'unused replacement expires');
+  assert.equal(await photoStatus(original), 200, 'the placement snapshot URL survives replacement');
+  await call('/merchant/settings', { token: other.token, body: { cover: original.photo }, expect: 403 });
+  const history = await call(`/orders/${placed.id}`, { token: customer });
+  assert.equal(history.shop.lines[0].photo, last.url, 'history still reads the deleted item');
+  assert.equal(await photoStatus(last), 200, 'history URL still resolves');
+  return [original.photo, last.photo];
+}
+
 try {
   await register('0599518001', 'Admin');
   await promote('0599518001');
@@ -124,10 +188,10 @@ try {
   const openShop = async (phone, name, kind) => {
     const { token } = await register(phone, name);
     const { merchant } = await call('/merchant/apply', { token, body: { name, category: 'grocery', kind, city: 'tulkarm',
-      point: { latitude: 32.312, longitude: 35.029 }, phone, licenceNo: 'TL-' + phone, licenceExpiresAt: Date.now() + 365 * day, hours } });
+      point: { latitude: 32.312, longitude: 35.029 }, phone, licenceNo: 'TL-' + phone, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 365 * day, hours } });
     assert.equal((await search(name)).merchants.length, 0);
     await upload(token, image, 403);
-    await call(`/admin/merchants/${merchant.id}`, { token: admin, body: { status: 'active' } });
+    await callReviewedMerchant(call, `/admin/merchants/${merchant.id}`, { token: admin, body: { status: 'active' } });
     return { id: merchant.id, token, merchant };
   };
   const a = await openShop('0599518003', 'مخبز الأمل', 'bakery');
@@ -216,9 +280,14 @@ try {
   const same = await upload(b.token, image);
   assert.deepEqual(same, first);
   await settings(b.token, { cover: same.photo });
-  const adminRemove = (token, expect) => call(`/admin/merchants/${a.id}/photos/remove`, { token, body: { photo: first.url }, expect });
-  await adminRemove(a.token, 403);
-  await adminRemove(admin);
+  const { updated_at: revision } = await db.one('SELECT updated_at FROM merchants WHERE id = ?', a.id);
+  const adminRemove = (token, expectedUpdatedAt, expect = 200) =>
+    call(`/admin/merchants/${a.id}/photos/remove`, { token, body: { photo: first.url, expectedUpdatedAt }, expect });
+  await adminRemove(a.token, revision, 403);
+  assert.equal((await adminRemove(admin, revision - 1, 409)).error, 'settings_changed');
+  assert.equal((await search('الامل')).merchants[0].cover, first.url, 'stale removal keeps the current cover');
+  await adminRemove(admin, revision);
+  assert.equal((await adminRemove(admin, revision, 409)).error, 'settings_changed');
   assert.equal((await catalogue(a.token)).filter(row => row.photo).length, 0);
   assert.equal((await search('الامل')).merchants[0].cover, undefined);
   assert.equal((await search('my shop')).merchants[0].cover, same.url);
@@ -242,7 +311,10 @@ try {
   await settings(a.token, { cover: spare.photo });
   await shopSweep(Date.now() + 2 * day);
   assert.equal((await fetch(origin + spare.url)).status, 200, 'an old cover stays');
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ?', Date.now() - 2 * day, a.id);
   await settings(a.token, { cover: null });
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(spare), 200, 'removing an old cover starts a new grace period');
   const temp = join(dir, 'media', '.' + randomUUID() + '.tmp');
   writeFileSync(temp, 'interrupted');
   utimesSync(temp, 1, 1);
@@ -259,18 +331,108 @@ try {
   assert.equal((await db.one('SELECT COUNT(*) n FROM merchant_media WHERE merchant_id = ?', a.id)).n, 0);
   assert.deepEqual(readdirSync(join(dir, 'media')), []);
 
-  for (let start = 0; start < 699; start += 100) {
-    const ids = Array.from({ length: Math.min(100, 699 - start) }, (_, i) => (start + i).toString(16).padStart(64, '0'));
-    await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES
-      ${ids.map(() => "(?, ?, 'jpg', 1, ?)").join(',')}`, ...ids.flatMap(hash => [a.id, hash, Date.now()]));
-  }
+  await deletedPhotoRetention(a, item);
+  const c = await openShop('0599518005', 'Order history');
+  const retained = await orderPhotoRetention(c, a, customer, item);
+  const now = Date.now();
+  await seedPhotoClaims(a.id, 0, 101, now - day / 2);
+  await seedPhotoClaims(a.id, 101, 598, now);
   const racing = await Promise.all([image, jpeg({ quant: 2 })].map(body => fetch(origin + '/api/merchant/photos',
     { method: 'POST', body, headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + a.token } })));
   assert.deepEqual(racing.map(r => r.status).sort(), [200, 409]);
   const winner = await racing.find(r => r.ok).json();
   assert.equal((await racing.find(r => !r.ok).json()).error, 'photo_quota');
   assert.deepEqual(await upload(a.token, readFileSync(join(dir, 'media', winner.photo))), winner);
-  assert.equal(readdirSync(join(dir, 'media')).length, 1);
+  assert.deepEqual(readdirSync(join(dir, 'media')).sort(), [...retained, winner.photo].sort());
+
+  // Only the first 101 claims have expired. Drain two bounded passes and
+  // refill exactly those slots, with real uploads on either side of the cap.
+  const drainAt = now + 18 * 3_600_000;
+  assert.equal(await shopSweep(drainAt), 100);
+  assert.equal(await shopSweep(drainAt), 1);
+  assert.equal(await shopSweep(drainAt), 0);
+  assert.equal(await photoStatus(winner), 200);
+  await seedPhotoClaims(a.id, 699, 100, now);
+  assert.equal(await photoStatus(await upload(a.token, jpeg({ quant: 7 }))), 200);
+  assert.equal((await upload(a.token, jpeg({ quant: 8 }), 409)).error, 'photo_quota');
+
+  // Repeated replacement/deletion + shared cross-merchant quota recovery.
+  const quotaCount = async merchantId => Number((await db.one('SELECT COUNT(*) AS n FROM merchant_media WHERE merchant_id = ?', merchantId)).n);
+  const d = await openShop('0599518006', 'Shared recovery');
+  const sharedSource = jpeg({ quant: 9 });
+  const sharedOnC = await upload(c.token, sharedSource);
+  const sharedOnD = await upload(d.token, sharedSource);
+  const altOnD = await upload(d.token, jpeg({ quant: 10 }));
+  assert.deepEqual(sharedOnD, sharedOnC);
+  assert.equal(await quotaCount(d.id), 2);
+  const sharedHash = sharedOnC.photo.split('.')[0];
+  const cItem = await call('/merchant/items', { token: c.token, body: { ...item, photo: sharedOnC.photo } });
+  const dItem = await call('/merchant/items', { token: d.token, body: { ...item, photo: sharedOnD.photo } });
+  for (const next of [altOnD, sharedOnD, altOnD]) {
+    const swapped = await call(`/merchant/items/${dItem.id}`, { token: d.token, body: { ...item, photo: next.photo } });
+    assert.equal(swapped.photo, next.url);
+  }
+  assert.equal(await quotaCount(d.id), 2, 'repeated replacement does not duplicate quota claims');
+  await removeItem(d.token, dItem.id);
+  // Age only merchant d's claim for the shared photo past retention; c still references it.
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?', now - 2 * day, d.id, sharedHash);
+  await shopSweep(now + 2 * day);
+  assert.equal(await db.one('SELECT 1 FROM merchant_media WHERE merchant_id = ? AND sha256 = ?', d.id, sharedHash), undefined,
+    'unreferenced merchant releases its own claim oldest-first');
+  assert.equal(await photoStatus(sharedOnC), 200, 'shared blob stays live for the other merchant');
+  assert.ok(existsSync(join(dir, 'media', sharedOnC.photo)), 'shared file remains on disk');
+  // Once the other merchant removes its item and retention passes, the blob is purged and returns 404.
+  await removeItem(c.token, cItem.id);
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?', now - 2 * day, c.id, sharedHash);
+  await shopSweep(now + 4 * day);
+  assert.equal(await photoStatus(sharedOnC), 404, 'last unreferenced owner purges the shared blob');
+  assert.ok(!existsSync(join(dir, 'media', sharedOnC.photo)), 'shared file deleted after final owner expires');
+  for (const photo of retained) assert.equal(await photoStatus({ url: '/media/' + photo }), 200, 'order history photos survive purge');
+
+  // Partial storage/DB failure isolation and retry idempotency on orphan disk scan.
+  {
+    const before = process.env.WIND_MEDIA_DIR, spare = mkdtempSync(join(tmpdir(), 'wind-media-scan-'));
+    process.env.WIND_MEDIA_DIR = spare;
+    try {
+      const failHash = '1'.repeat(64), okHash = '2'.repeat(64), goneHash = '3'.repeat(64);
+      const staleTmp = `.${randomUUID()}.tmp`;
+      for (const name of [`${failHash}.jpg`, `${okHash}.jpg`, staleTmp]) {
+        const target = join(spare, name);
+        writeFileSync(target, 'orphan');
+        utimesSync(target, 1, 1);
+      }
+      let shouldFail = true, goneUnlinked = 0;
+      const goneTarget = join(spare, `${goneHash}.jpg`);
+      const fakeDb = {
+        backend: 'sqlite',
+        all: async () => [],
+        one: async (_sql, hash) => {
+          if (shouldFail && hash === failHash) throw new Error('simulated_storage_check_failure');
+          if (hash === goneHash && existsSync(goneTarget)) {
+            unlinkSync(goneTarget);
+            goneUnlinked++;
+          }
+          return undefined;
+        },
+        transaction: async work => work('media-cleanup'),
+      };
+      await collectOrphanMedia(fakeDb, now);
+      assert.ok(existsSync(join(spare, `${failHash}.jpg`)), 'failing entry is preserved for retry');
+      assert.ok(!existsSync(join(spare, `${okHash}.jpg`)), 'healthy orphan is cleaned despite sibling failure');
+      assert.ok(!existsSync(join(spare, staleTmp)), 'stale temp file is cleaned despite sibling failure');
+      // Blob vanishes after lstat and before unlinkUnowned unlinks it; retry must swallow ENOENT and clean remaining files.
+      shouldFail = false;
+      writeFileSync(goneTarget, 'gone');
+      utimesSync(goneTarget, 1, 1);
+      await collectOrphanMedia(fakeDb, now + 2 * 3_600_000);
+      assert.equal(goneUnlinked, 1, 'gone blob was enumerated, lstat-checked, and removed before unlinkUnowned');
+      assert.ok(!existsSync(join(spare, `${failHash}.jpg`)), 'retry cleans previously failed orphan');
+      assert.deepEqual(readdirSync(spare), []);
+    } finally {
+      if (before === undefined) delete process.env.WIND_MEDIA_DIR; else process.env.WIND_MEDIA_DIR = before;
+      rmSync(spare, { recursive: true, force: true });
+    }
+  }
 
   const plain = { ...item, photo: null };
   for (let added = 2; added < 499; added += 40)

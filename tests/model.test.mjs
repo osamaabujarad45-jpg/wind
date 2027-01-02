@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, ltr, listSep, aloud } from '../src/model.ts';
+import { captainShareOf, commissionOn, goodsCapFor, defaultSettings as s, distanceKm, canTake, city, isNight, latinDigits, licenceExpiryFromText, typedNumber, tariffNumber, minorFromText, PARCEL_LOAD, nearestCity, nextStatus, normalizePhone, offerRange, quote, roadAlerts, runSheet, servedCity, smartPrice, smartPriceParts, cashMeter, statusFlow, varianceAllowed, varianceReasons, vehicleServices, vehicles, exceptionReasons, exceptionNextAction, suggestedNextAction, isolate, ltr, listSep, aloud } from '../src/model.ts';
+// BE-10: half an agora rounds up even when binary multiplication falls just below the midpoint.
+for (const [price, rate, expected] of [[7, 0.035, 0.25], [3, 0.115, 0.35], [29, 0.015, 0.44]]) assert.equal(commissionOn(price, rate), expected);
+assert.equal(goodsCapFor(50, 0.15), 58);
+assert.equal(goodsCapFor(125, 0.14), 143);
+assert.equal(goodsCapFor(100000, 0.12345), 112345);
 // Free text is isolated and cannot carry its own marks: a stray PDI or override would close or flip the line around it.
 assert.equal(isolate('سائق'), '\u2068سائق\u2069');
 assert.equal(isolate('a\u2069\u202eb\u200f'), '\u2068ab\u2069');
@@ -56,6 +61,11 @@ assert.deepEqual(varianceReasons.filter(r => varianceAllowed(5200, 4900, r)), ['
 assert.deepEqual(varianceReasons.filter(r => varianceAllowed(4000, 4900, r)), ['PARTIAL_PAYMENT', 'APPROVED_DISCOUNT', 'RETURNED_ITEMS', 'INCORRECT_CASH', 'OTHER_ADMIN_REVIEW']);
 assert.deepEqual(varianceReasons.filter(r => varianceAllowed(0, 4900, r)), ['CUSTOMER_DID_NOT_PAY', 'APPROVED_DISCOUNT', 'RETURNED_ITEMS', 'INCORRECT_CASH', 'OTHER_ADMIN_REVIEW']);
 assert.equal(varianceAllowed(4000, 4900, null), false, 'a difference never passes without a reason');
+// The captain's share: the fare less the commission booked on it; a fare nobody paid leaves only what Wind's promo covers.
+assert.equal(captainShareOf({ price: 49, discount: 5, commission: 7.35 }, 0.1), 41.65);
+assert.equal(captainShareOf({ price: 49, discount: 0, commission: null }, 0.1), 44.1, 'before a captain is set, at the viewer\'s rate');
+assert.equal(captainShareOf({ price: 49, discount: 0, commission: 0, fareUnpaid: { commissionCents: 735 } }, 0.15), 0);
+assert.equal(captainShareOf({ price: 49, discount: 5, commission: 0, fareUnpaid: { commissionCents: 735 } }, 0.15), 5);
 assert.equal(varianceAllowed(4000, 4900, 'customer_short'), false, 'retired vocabulary is refused');
 for (const bad of ['', ' ', '.', '-', '1.234', '1.2.3', '1,000.5', '1,000', '1.000', '1 000', 'abc', '12a', '--1', '+1', '1e3', '0x10', 'Infinity', '99999999999999'])
   assert.ok(Number.isNaN(minorFromText(bad)), `refused: ${JSON.stringify(bad)}`);

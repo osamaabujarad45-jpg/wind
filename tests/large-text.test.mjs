@@ -81,10 +81,46 @@ assert.ok(txt.includes(">{typeof children === 'string' && !selectable ? tailRoom
 assert.ok(ui.includes("const inkFit = Platform.OS === 'android';"), 'room for the tail on Android only');
 for (const label of ['tailRoom(title, inkFit)', 'tailRoom(label, inkFit)']) assert.ok(ui.includes(`>{${label}}</Text>`), `${label} in ui.tsx (Button, Badge)`);
 assert.equal(ui.split('>{ownText(tailRoom(item.label, inkFit))}</Text>').length - 1, 2, 'Choices and FilterChips labels: isolated on screen, plain when spoken');
-assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 13, lineHeight: 26 }'),
+assert.ok(ui.includes('small && styles.buttonTextSmall') && ui.includes('buttonTextSmall: { fontSize: 15, lineHeight: 26 }'),
   'a small button sets size and line together, so large text keeps its ratio');
 assert.match(ui, /export function useLines\(n\?: number\) \{ return linesFor\(n, useTextScale\(\)\); \}/);
 assert.match(ui, /maxFontSizeMultiplier=\{maxScale\} \/\* A11Y-03: 200%; two lines in the shared bar/, 'tab labels follow the 200% floor (A11Y-03, design review H-08)');
+
+// A web browser can enlarge text without changing RN Web's window font scale.
+const adminColumns = /export function useAdminColumns\(\) \{([\s\S]*?)\n}/.exec(read('../src/admin-layout.tsx'))?.[1] ?? '';
+assert.match(adminColumns, /const fontScale = useTextScale\(\);/);
+assert.match(adminColumns, /return wide && fontScale <= 1\.25;/);
+// A lowered delivery price must stay visible beside the original or wrap to the next line.
+const shopUi = read('../src/shop-ui.tsx');
+const windKit = read('../src/wind-kit.tsx');
+assert.match(shopUi, /<MoneyLine\s+label=\{c\.shopDeliveryFeeLine\}[\s\S]*?strikeValue=\{s\.originalDeliveryFeeAgorot != null && s\.originalDeliveryFeeAgorot > s\.deliveryFeeAgorot/);
+const moneyLine = windKit.slice(windKit.indexOf('export function MoneyLine('), windKit.indexOf('export function Skeleton('));
+assert.ok(moneyLine.length > 0 && moneyLine.length < 2500, 'the slice holds MoneyLine alone');
+assert.match(moneyLine, /style=\{\[styles\.moneyLine,/);
+assert.match(windKit, /\n  moneyLine: \{[^}\n]*flexWrap: 'wrap'/, 'the amounts drop under a long label');
+assert.match(moneyLine, /<View style=\{\{ flexDirection: row, flexWrap: 'wrap',[^}]*maxWidth: '100%' \}\}>/, 'the old and new amounts wrap inside the card');
+assert.match(moneyLine, /strikeValue \? fill\(c\.moneyWas, \{ to: value, from: strikeValue \}\) : value/, 'a screen reader hears the old price');
+const rootLayout = read('../src/app/_layout.tsx');
+const updateScreen = read('../src/update-help-panel.tsx');
+assert.match(rootLayout, /if \(mustUpdate\) return renderUpdateGate\(/, 'the update gate routes to the dedicated update screen');
+assert.match(rootLayout, /<UpdateRequiredScreen\b/, 'the update gate mounts UpdateRequiredScreen');
+assert.match(updateScreen.split('export function UpdateRequiredScreen(')[1], /return <ScrollView [^\n]*flexGrow: 1/, 'the update screen scrolls at 200% text');
+
+// Wrap whole admin tabs and shop facts, even when browser text zoom leaves the reported scale unchanged.
+const bar = ui.slice(ui.indexOf('export function TabBar('), ui.indexOf('export function SideRail('));
+assert.match(read('../src/app/admin/_layout.tsx'), /<TabBar \{\.\.\.props\} wrapLabels \/>/);
+assert.match(bar, /flexDirection: row .*wrapLabels && \{ flexWrap: 'wrap' \}/);
+assert.match(bar, /wrapLabels \? styles\.barFit : \{ flex: 1 \}/);
+assert.match(ui, /barFit: \{[^}]*flexShrink: 0, flexBasis: 'auto'/);
+assert.match(bar, /numberOfLines=\{wrapLabels \? undefined : 2\}/);
+assert.match(bar, /!wrapLabels && \[styles\.barOverlay/, 'a growing admin badge participates in layout');
+const facts = read('../src/shop-pictures.tsx').split('export function ShopFacts(')[1].split('export function OpenSign(')[0];
+assert.match(facts, /const stacked = useTextScale\(\) > wrapAbove/);
+assert.match(facts, /stacked \? undefined : \{ flexDirection: row, flexWrap: 'wrap'/);
+assert.match(facts, /flexShrink: 0, flexBasis: 'auto'/, 'compact facts take their natural widths');
+assert.match(facts, /stacked \? \{ flexDirection: row, flexWrap: 'wrap'/, 'a long amount can wrap below its label');
+assert.doesNotMatch(facts, /flexShrink: 1|numberOfLines=|clamp=/, 'a price must never compress or truncate the label');
+assert.match(facts, /accessibilityLabel=\{aloud\(fact\.spoken\)\}/);
 
 // 3. Every JSX <Text> and <TextInput> under src, found whatever order its attributes come in and however many lines
 // the tag spans. The tag ends at the first '>' outside braces, so arrow functions inside attributes do not end it early.
@@ -126,7 +162,7 @@ for (const path of tsxFiles(srcDir)) {
 // 4. Fixed `height:` / `lineHeight:` in the style sheets of the shared kit and the order screen is for icons, dots and bars only.
 // Expressions count as much as literals. A lineHeight set together with its fontSize is fine (it
 // scales with the font), so they are exempt.
-const iconOnly = new Set(['iconButton', 'iconButtonCompactFace', 'stepperKey','listIcon', 'emptyIcon', 'barPill', 'grip', 'send', 'segment']);
+const iconOnly = new Set(['iconButton', 'iconButtonCompactFace', 'stepperKey','listIcon', 'emptyIcon', 'barPill', 'barMark', 'grip', 'send', 'segment']);
 for (const file of ['../src/ui.tsx', '../src/app/order/[id].tsx']) {
   for (const [, name, style] of read(file).matchAll(/\n  (\w+): \{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
     const pins = /(?<![A-Za-z])(height|lineHeight)\s*:/g;
@@ -143,5 +179,6 @@ assert.ok(ui.includes('{!!right && <View style={styles.headerRight}>{right}</Vie
 assert.ok(ui.includes("headerRight: { flexShrink: 1, maxWidth: '55%' }"), 'the right slot shrinks and never takes more than 55%');
 assert.match(read('../src/app/order/[id].tsx'), /<Header title=\{orderCode\(order\.id\)\}.* back right=\{helpButton\} \/>/, 'the order status badge sits under the header, not beside the order number');
 assert.ok(read('../src/app/merchant/catalogue.tsx').includes("Platform.OS === 'web' && { activeThumbColor: palette.card }"), 'the web switch keeps the brand thumb');
+assert.match(read('../src/wind-kit.tsx'), /const hasAction = !!\(action && onAction\);\s+const stack = hasAction && scale > 1\.2;[\s\S]*?flexDirection: stack \? 'column' : row[\s\S]*?flex: 1, minWidth: 0, color: look\.fg[\s\S]*?containerStyle=\{stack && \{ alignSelf:/, 'a banner stacks only a usable action and positions its hit target at large text without overflowing 320dp');
 
 console.log('large-text ok');

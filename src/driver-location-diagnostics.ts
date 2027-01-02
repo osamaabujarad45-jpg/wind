@@ -1,4 +1,4 @@
-import type { TrackingReceipt } from './location-delivery';
+import type { LocationProblem, TrackingReceipt } from './location-delivery';
 
 export type DriverLocationDiagnostics = {
   lastAcceptedFixAt: number | null;
@@ -9,6 +9,8 @@ export type DriverLocationDiagnostics = {
   nextRetry: 'fresh_fix' | 'none' | 'unknown';
   /** The last upload attempt failed (no answer or a non-2xx); the next answered send (2xx, accepted or not) clears it (K18). */
   lastSendFailed: boolean;
+  /** Why fixes do not count, until one is accepted again. */
+  problem: LocationProblem | null;
 };
 
 // Select metadata explicitly: support views must never receive coordinates, credentials or assignment IDs.
@@ -27,6 +29,7 @@ export function driverLocationDiagnostics(receipt: TrackingReceipt | null, reque
     // A native retry is only promised when the task is known to be registered; an unreadable status cannot promise one.
     nextRetry: requested === false ? 'none' : requested === null || (!foregroundOnly && registered !== true) ? 'unknown' : 'fresh_fix',
     lastSendFailed: receipt?.failed === true,
+    problem: receipt?.problem ?? null,
   };
 }
 

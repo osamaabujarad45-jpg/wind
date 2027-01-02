@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 
 if (process.platform === 'win32') { console.log('israel-scripts: skipped on Windows (no bash/flock); the gate runs it'); process.exit(0); }
@@ -142,6 +143,12 @@ const nodeSwap = ['/opt/node/bin/node', node];
 const hold = join(root, 'wind-ingress-hold');
 const swapMarker = join(root, 'wind-db-swap');
 const provisionText = readFileSync(new URL('../infra/vm-israel/provision.sh', import.meta.url), 'utf8');
+const publishText = readFileSync(new URL('../infra/vm-israel/publish-apk.sh', import.meta.url), 'utf8');
+assert.match(provisionText, /apt-get install -y -q[^\n]*\baapt\b/, 'production provisioning installs aapt for APK publish and rollback');
+assert.match(provisionText, /command -v aapt/, 'production provisioning verifies aapt');
+assert.match(publishText, /MANIFEST_RE=.*versionCode='\(\[1-9\]\[0-9\]\{0,9\}\)'/, 'APK publish rejects empty and leading-zero version codes');
+assert.match(publishText, /MANIFEST_PACKAGE.*BASH_REMATCH/, 'APK publish parses and compares the manifest package literally');
+assert.match(publishText, /\[\[ \"\$LIVE\" =~ \^\[1-9\]\[0-9\]\{0,9\}\$/, 'APK rollback rejects malformed leading-zero live version codes');
 const restoreGuard = /^ExecStartPre=:\/bin\/sh -c '([^'\n]+Wind restore: Firebase email links must be off[^'\n]+)'$/m
   .exec(provisionText)?.[1].replaceAll('/etc/wind-ingress-hold', hold);
 assert.ok(restoreGuard, 'the unit checks the effective Firebase switches without pre-expanding shell variables');
@@ -151,7 +158,10 @@ const swapCheck = swapGuard[0][1].replace('/etc/wind-db-swap', swapMarker);
 const configPath = join(root, 'wind-api.env'), processEnvPath = join(root, 'process-env');
 const configSwap = ['API_ENV=/etc/wind-api.env', `API_ENV=${configPath}`];
 const processSwap = ['"/proc/$pid/environ"', `"${processEnvPath}"`];
+const tileStore = join(root, 'wind-tiles'), mapConfig = join(root, 'map.Caddyfile');
+writeFileSync(mapConfig, readFileSync(new URL('../infra/vm-israel/Caddyfile', import.meta.url), 'utf8').replaceAll('/srv/wind-tiles', tileStore));
 const install = script('install-release.sh', [nodeSwap,
+  ['/srv/wind-tiles', tileStore], ['/etc/caddy/Caddyfile', mapConfig],
   ['RELEASES=/opt/wind-releases; LIVE=/opt/windapi; DATA=/data; DB=/data/wind.db; HOLD=/etc/wind-ingress-hold', `RELEASES=${releases}; LIVE=${live}; DATA=${data}; DB=${db}; HOLD=${hold}`],
   ['SWAP=/etc/wind-db-swap', `SWAP=${swapMarker}`],
   configSwap, processSwap, ["prune /opt 'windapi-old-*'", `prune ${opt} 'windapi-old-*'`]]);
@@ -212,6 +222,14 @@ let tarN = 0;
 const release = (markers = []) => {
   const dir = mkdtempSync(join(root, 'rel-')), t = join(dir, 'windapi');
   mkdirSync(join(t, 'server'), { recursive: true }); mkdirSync(join(t, 'web'));
+  // Exercise the real inventory consumer with a stand-in for the candidate
+  // process. map-release.test.mjs covers rejection by the production verifier.
+  mkdirSync(join(t, 'web', 'tiles'));
+  writeFileSync(join(t, 'web', 'tiles', 'map object.pbf'), 'shared object');
+  writeFileSync(join(t, 'server', 'map-release.ts'), `
+if (process.env.FAKE_MAP_INVALID) throw Error('invalid production map');
+process.stdout.write('map object.pbf\\0');
+`);
   // The dry run only has to stay up; it records the environment it was given.
   writeFileSync(join(t, 'server', 'main.ts'), `
 if (process.env.PORT === '4010') {
@@ -228,7 +246,265 @@ setInterval(() => {}, 1000);
 };
 const active = () => readlinkSync(live);
 
+const apkSigner = '5947bab05b2173ee99fc29a817e94070e71e15f93ae2c6681fcdce5e08403a2c';
+const apkHash = bytes => createHash('sha256').update(bytes).digest('hex');
+const previousApk = { version: '1.1.20', code: 80, bytes: 'PKprevious' };
+const nextApk = { version: '1.1.22', code: 82, bytes: 'PKnext-release' };
+
+function apkHost() {
+  const host = mkdtempSync(join(root, 'apk-'));
+  const tools = join(host, 'bin'), download = join(host, 'download');
+  mkdirSync(tools);
+  const tool = (name, body) => writeFileSync(join(tools, name), `#!/bin/bash\nset -eu\n${body}\n`, { mode: 0o755 });
+  tool('aapt', `[[ "$1 $2" == 'dump badging' ]]
+echo "package: name='$TEST_PACKAGE' versionCode='$TEST_CODE' versionName='$TEST_VERSION'"`);
+  tool('apksigner', `[[ "$1 $2 $3" == 'verify --verbose --print-certs' ]]
+echo "Verified using v2 scheme (APK Signature Scheme v2): $TEST_V2"
+echo "Signer #1 certificate SHA-256 digest: $TEST_SIGNER"
+if [[ -v EXTRA_SIGNER ]]; then echo "Signer #2 certificate SHA-256 digest: $EXTRA_SIGNER"; fi
+if [[ -v REPLACE_UPLOAD ]]; then echo PKchanged > "$REPLACE_UPLOAD"; fi
+exit "$VERIFY_EXIT"`);
+  const publisher = join(host, 'publish-apk.sh');
+  assert.ok(publishText.includes('/srv/wind-public'));
+  writeFileSync(publisher, publishText.replaceAll('/srv/wind-public', host));
+  function publish({ version, code, bytes }, extra = {}, sha = apkHash(bytes)) {
+    const source = join(host, 'source.apk');
+    writeFileSync(source, bytes);
+    return spawnSync('bash', [publisher, source, sha, version, String(code)], {
+      encoding: 'utf8', timeout: 10000,
+      env: { PATH: `${tools}:${process.env.PATH}`, TEST_PACKAGE: 'ps.wind.app', TEST_CODE: String(code), TEST_VERSION: version,
+        TEST_SIGNER: apkSigner, TEST_V2: 'true', VERIFY_EXIT: '0', ...extra },
+    });
+  }
+  const read = file => readFileSync(join(download, file), 'utf8');
+  return { download, publish, read, tool, upload: join(host, 'source.apk') };
+}
+
+function assertPublished(host, apk) {
+  const info = JSON.parse(host.read('latest.json'));
+  assert.equal(info.version, apk.version);
+  assert.equal(info.versionCode, apk.code);
+  assert.equal(info.bytes, Buffer.byteLength(apk.bytes));
+  assert.equal(info.sha256, apkHash(apk.bytes));
+  assert.equal(info.signerSha256, apkSigner);
+  assert.equal(info.file, `wind-${apk.version}-vc${apk.code}.apk`);
+  assert.equal(host.read(info.file), apk.bytes);
+  assert.equal(host.read('wind.apk'), apk.bytes);
+}
+
+function checkApkIdentity() {
+  const host = apkHost();
+  const first = host.publish(previousApk);
+  assert.equal(first.status, 0, first.stderr);
+  const before = host.read('latest.json');
+  for (const [extra, reason, digest] of [
+    [{ TEST_SIGNER: 'a'.repeat(64) }, /signer/],
+    [{ EXTRA_SIGNER: 'b'.repeat(64) }, /signer/],
+    [{ TEST_V2: 'false' }, /signature/],
+    [{ VERIFY_EXIT: '1' }, /signature/],
+    [{ TEST_PACKAGE: 'ps.wind.app.captain' }, /package metadata/],
+    [{ TEST_CODE: '83' }, /does not match/],
+    [{ TEST_VERSION: '1.1.21' }, /does not match/],
+    [{ TEST_CODE: '082' }, /unreadable/],
+    [{}, /sha256 mismatch/, '0'.repeat(64)],
+  ]) {
+    const failed = host.publish(nextApk, extra, digest);
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, reason);
+    assert.equal(host.read('latest.json'), before);
+    assertPublished(host, previousApk);
+    assert.ok(!existsSync(join(host.download, 'wind-1.1.22-vc82.apk')));
+  }
+  publishOk(host, nextApk, { REPLACE_UPLOAD: host.upload });
+  assert.equal(readFileSync(host.upload, 'utf8').trim(), 'PKchanged');
+}
+
+function publishOk(host, apk, env) {
+  const result = host.publish(apk, env);
+  assert.equal(result.status, 0, result.stderr);
+  assertPublished(host, apk);
+}
+
+function prepareCutover(mode) {
+  const host = apkHost();
+  if (mode === 'first') return host;
+  publishOk(host, previousApk);
+  if (mode === 'rollback') publishOk(host, nextApk);
+  if (mode === 'legacy') {
+    // Start with the ordinary files installed by the previous publisher.
+    const files = ['wind.apk', 'latest.json', 'wind-1.1.20-vc80.apk'].map(name => [name, host.read(name)]);
+    rmSync(host.download, { recursive: true });
+    mkdirSync(host.download);
+    for (const [name, bytes] of files) writeFileSync(join(host.download, name), bytes);
+  }
+  return host;
+}
+
+function assertCutover(host, before, after) {
+  if (!existsSync(join(host.download, 'latest.json'))) {
+    assert.equal(before, null, 'an existing release never disappears');
+    assert.ok(!existsSync(join(host.download, 'wind.apk')), 'first install exposes both files together');
+    return;
+  }
+  const live = JSON.parse(host.read('latest.json'));
+  assertPublished(host, live.versionCode === after.code ? after : before);
+}
+
+function assertGenerations(host) {
+  const dirs = readdirSync(join(host.download, '..')).filter(name => /^\.apk-(stage|release)\./.test(name));
+  assert.deepEqual(dirs, [readlinkSync(join(host.download, '.current')).slice(3)]);
+}
+
+function checkPartialMigration() {
+  const mixed = prepareCutover('legacy');
+  writeFileSync(join(mixed.download, 'wind.apk'), nextApk.bytes);
+  assert.match(mixed.publish(nextApk).stderr, /inconsistent live APK/);
+  assert.equal(existsSync(join(mixed.download, '.current')), false);
+  for (const missing of ['wind.apk', 'latest.json']) {
+    const host = prepareCutover('legacy');
+    unlinkSync(join(host.download, missing));
+    assert.equal(host.publish(nextApk).status, 1, 'repair requires the original build');
+    assert.equal(existsSync(join(host.download, missing)), false);
+    publishOk(host, previousApk);
+    assertGenerations(host);
+    publishOk(host, nextApk);
+  }
+}
+
+function interruptApkCutover(mode, when) {
+  const before = { first: null, legacy: previousApk, update: previousApk, rollback: nextApk }[mode];
+  const after = mode === 'rollback' ? previousApk : nextApk;
+  const options = mode === 'rollback' ? { WIND_APK_ROLLBACK: '1' } : {};
+  for (let index = 1; index <= 20; index++) {
+    const host = prepareCutover(mode);
+    for (const op of ['ln', 'mv']) host.tool(op, `echo x >> "$TRACE"
+stop() { if [[ "$1" == "$WHEN" && $(wc -l < "$TRACE") == "$INDEX" ]]; then kill -KILL "$PPID"; exit 99; fi; }
+stop before
+/bin/${op} "$@"
+stop after`);
+    const result = host.publish(after, { ...options, WHEN: when, INDEX: String(index), TRACE: join(host.download, 'trace') });
+    if (result.status === 0) {
+      assert.ok(index > 1, 'the probe must have observed a link or rename');
+      assertPublished(host, after);
+      return;
+    }
+    assert.equal(result.signal, 'SIGKILL', result.stderr);
+    assertCutover(host, before, after);
+    for (const op of ['ln', 'mv']) host.tool(op, `exec /bin/${op} "$@"`);
+    publishOk(host, after, options);
+    assertGenerations(host);
+  }
+  assert.fail('rename rehearsal did not reach a complete publish');
+}
+
+function checkApkRollback() {
+  const host = prepareCutover('update');
+  const rollback = { WIND_APK_ROLLBACK: '1' };
+  assert.equal(host.publish(nextApk, rollback).status, 1, 'unknown rollback refused');
+  publishOk(host, nextApk);
+  const files = ['wind.apk', 'latest.json'].map(name => join(host.download, name));
+  const modified = files.map(file => Math.floor(statSync(file).mtimeMs / 1000));
+  assert.equal(host.publish(previousApk).status, 1, 'downgrade requires an explicit rollback');
+  assert.equal(host.publish(previousApk, { ...rollback, TEST_SIGNER: '0'.repeat(64) }).status, 1);
+  assertPublished(host, nextApk);
+  publishOk(host, previousApk, rollback);
+  files.forEach((file, index) => assert.ok(Math.floor(statSync(file).mtimeMs / 1000) > modified[index],
+    'rollback must invalidate Last-Modified even for a prior APK'));
+  assert.equal(host.publish({ ...nextApk, bytes: 'PKdifferent' }).status, 1);
+  assert.equal(host.publish({ ...nextApk, code: 81 }).status, 1);
+  assertPublished(host, previousApk);
+}
+
+async function openPackagedGuide(source, info) {
+  const nodes = {};
+  const getElementById = id => nodes[id] ??= { addEventListener() {}, setAttribute() {}, textContent: '' };
+  getElementById('apk').href = '/download/stale.apk';
+  getElementById('apk').download = 'stale.apk';
+  getElementById('apk-meta').textContent = 'stale';
+  getElementById('apk-sha').textContent = 'stale';
+  const requests = [];
+  runInNewContext(source, {
+    navigator: { language: 'en' }, window: { matchMedia: () => ({ matches: false }) },
+    document: { documentElement: {}, getElementById, querySelector: () => ({}), querySelectorAll: () => [] },
+    fetch: async (url, options) => {
+      requests.push([url, options.cache]);
+      if (info instanceof Error) throw info;
+      return { ok: info !== null, json: async () => info };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [['/download/latest.json', 'no-store']]);
+  return nodes;
+}
+
+function assertDownload(host, nodes, apk) {
+  assert.ok(nodes['apk-meta'].textContent.includes(`${apk.version} (${apk.code})`));
+  assert.equal(nodes['apk-sha'].textContent, 'SHA-256 ' + apkHash(apk.bytes));
+  assert.equal(nodes.apk.href, `/download/wind-${apk.version}-vc${apk.code}.apk`);
+  assert.equal(nodes.apk.download, `wind-${apk.version}-vc${apk.code}.apk`);
+  assert.equal(host.read(nodes.apk.href.slice('/download/'.length)), apk.bytes);
+}
+
+function checkDockerGuide(workspace, build) {
+  const source = readFileSync(join(workspace, 'install.js'), 'utf8');
+  const result = spawnSync('bash', [build, '--stage-guide', 'dist'], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(workspace, 'dist/install.js'), 'utf8'), source);
+  assert.ok(readFileSync(join(workspace, 'dist/install.html'), 'utf8').includes('/install.js?v=' + apkHash(source)));
+}
+
+async function checkPackagedDownloads(archive) {
+  const entry = name => {
+    const result = spawnSync('tar', ['-xOzf', archive, 'windapi/web/' + name], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const source = entry('install.js');
+  assert.equal(source, readFileSync(new URL('../public/install.js', import.meta.url), 'utf8'));
+  assert.ok(entry('install.html').includes('/install.js?v=' + apkHash(source)), 'bust the immutable script cache');
+  const host = prepareCutover('update');
+  const reload = () => openPackagedGuide(source, JSON.parse(host.read('latest.json')));
+  const stale = await reload();
+  publishOk(host, nextApk);
+  assertDownload(host, stale, previousApk);
+  const refreshed = await reload();
+  assertDownload(host, refreshed, nextApk);
+  publishOk(host, previousApk, { WIND_APK_ROLLBACK: '1' });
+  assertDownload(host, refreshed, nextApk);
+  assertDownload(host, await reload(), previousApk);
+  await checkInvalidGuides(source, JSON.parse(host.read('latest.json')));
+}
+
+async function checkInvalidGuides(source, release) {
+  const invalid = [
+    { file: 'wind.apk' }, { file: '../' + release.file }, { versionCode: 82 }, { versionCode: '80' },
+    { versionCode: 2100000001, file: 'wind-1.1.20-vc2100000001.apk' },
+    { version: 'a', file: 'wind-a-vc80.apk' }, { version: [release.version] },
+    { signerSha256: '0'.repeat(64) }, { signerSha256: undefined }, { sha256: '' }, { sha256: [release.sha256] },
+    { bytes: 0 }, { bytes: 1.5 }, { bytes: '10' }, { bytes: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const info of [null, new Error('offline'), ...invalid.map(fields => ({ ...release, ...fields }))]) {
+    const guide = await openPackagedGuide(source, info);
+    assert.equal(guide.apk.href, '/download/wind.apk');
+    assert.equal(guide.apk.download, 'wind.apk');
+    assert.equal(guide['apk-meta'].textContent, '');
+    assert.equal(guide['apk-sha'].textContent, '');
+  }
+}
+
 try {
+  for (const name of ['publish-apk.sh', 'build-release.sh']) {
+    const path = fileURLToPath(new URL('../infra/vm-israel/' + name, import.meta.url));
+    const syntax = spawnSync('bash', ['-n', path], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, syntax.stderr);
+  }
+  checkApkIdentity();
+  checkApkRollback();
+  checkPartialMigration();
+  for (const mode of ['first', 'legacy', 'update', 'rollback']) {
+    interruptApkCutover(mode, 'before');
+    interruptApkCutover(mode, 'after');
+  }
   // Exercise the full-provision preflight up to its first package operation in a temporary host layout.
   const aptBoundary = provisionText.indexOf('\napt-get update -q');
   assert.ok(aptBoundary > 0);
@@ -240,7 +516,9 @@ try {
     .replaceAll('/etc/wind-ingress-hold', hold)
     .replaceAll('/etc/caddy/Caddyfile', caddyConfig)
     .replaceAll('/etc/caddy/wind-tls-alias', join(root, 'tls-alias')));
-  const provision = () => spawnSync('bash', [preflight, 'pilot.example.org'], { encoding: 'utf8' });
+  const provision = () => spawnSync('bash', [preflight, 'pilot.example.org'], {
+    encoding: 'utf8', env: { ...process.env, WIND_SUPPORT_CONTACT: '+972597127547' },
+  });
   assert.equal(provision().status, 0, 'fresh host can provision');
   writeFileSync(caddyConfig, 'pilot.example.org {\n    respond 503\n}\n');
   assert.match(provision().stderr, /in maintenance/);
@@ -272,17 +550,71 @@ try {
   // 1. A host from before the symlink: its /opt/windapi directory becomes legacy-<time>, the checkpoint follows the freeze.
   freshDb(db); setUnits();
   mkdirSync(join(live, 'server'), { recursive: true }); writeFileSync(join(live, 'server', 'main.ts'), '');
+  const realCaddyfile = readFileSync(mapConfig, 'utf8');
+  for (const [label, broken] of [
+    ['commented manifest handler', realCaddyfile.replace('handle /tiles/manifest.json', '# handle /tiles/manifest.json')],
+    ['wrong manifest proxy', realCaddyfile.replace(/handle \/tiles\/manifest\.json\s*\{\s*reverse_proxy 127\.0\.0\.1:4000/, 'handle /tiles/manifest.json {\n\t\treverse_proxy 127.0.0.1:9999')],
+    ['commented manifest proxy', realCaddyfile.replace(/handle \/tiles\/manifest\.json\s*\{\s*reverse_proxy 127\.0\.0\.1:4000/, 'handle /tiles/manifest.json {\n\t\t# reverse_proxy 127.0.0.1:4000')],
+    ['wrong tile root', realCaddyfile.replace(`root * ${tileStore}`, 'root * /tmp/wrong')],
+    ['commented tile root', realCaddyfile.replace(`root * ${tileStore}`, `# root * ${tileStore}`)],
+    ['missing @fixture', realCaddyfile.replace('@fixture path /*-ci.*', '')],
+    ['wrong @fixture matcher', realCaddyfile.replace('@fixture path /*-ci.*', '@fixture path /other')],
+    ['missing respond @fixture 404', realCaddyfile.replace('respond @fixture 404', '')],
+    ['commented @fixture guard', realCaddyfile.replace('@fixture path /*-ci.*', '# @fixture path /*-ci.*').replace('respond @fixture 404', '# respond @fixture 404')],
+    ['wrong @fixture status', realCaddyfile.replace('respond @fixture 404', 'respond @fixture 4040')],
+    ['@fixture guard outside tiles block', realCaddyfile.replace('@fixture path /*-ci.*', '').replace('respond @fixture 404', '') + '\n@fixture path /*-ci.*\nrespond @fixture 404\n'],
+    ['missing file_server in tiles block', realCaddyfile.replace(/^\t\tfile_server$/m, '')],
+    ['commented file_server in tiles block', realCaddyfile.replace(/^\t\tfile_server$/m, '\t\t# file_server')],
+    ['quoted brace escaping tiles block', realCaddyfile.replace('@fixture path /*-ci.*', '').replace('respond @fixture 404', '').replace(`root * ${tileStore}`, `root * ${tileStore}\n\t\theader X-Note "{"`) + '\n@fixture path /*-ci.*\nrespond @fixture 404\n'],
+    ['unterminated quote', realCaddyfile.replace('header Accept-Ranges "bytes"', 'header Accept-Ranges "bytes')],
+  ]) {
+    writeFileSync(mapConfig, broken);
+    const badCaddy = run(install, release());
+    assert.notEqual(badCaddy.status, 0, `${label} must fail installer preflight`);
+    assert.match(badCaddy.err, /install the map Caddy configuration first/, label);
+    assert.ok(!existsSync(tileStore) && !badCaddy.calls.some(c => c.startsWith('systemctl stop')), `${label} leaves host untouched`);
+  }
+  const caddyChecker = /check_map_caddy\(\) \{\n\s*\/opt\/node\/bin\/node - \/etc\/caddy\/Caddyfile \/srv\/wind-tiles <<'NODE'\n([\s\S]+?)\nNODE/.exec(
+    readFileSync(new URL('../infra/vm-israel/install-release.sh', import.meta.url), 'utf8'),
+  )?.[1];
+  assert.ok(caddyChecker, 'check_map_caddy inline script is present');
+  writeFileSync(mapConfig, realCaddyfile.replace(
+    `root * ${tileStore}`,
+    `root * ${tileStore}\n\t\theader X-Note "# keep"\n\t\theader X-Raw \`{ # keep\n\t\tline2 }\`\n\t\theader X-Single '{ # keep }'`,
+  ));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 0, 'quoted #, {, } do not corrupt comment stripping or block depth');
+  writeFileSync(mapConfig, realCaddyfile.replace(`root * ${tileStore}`, `root * /tmp/wrong # root * ${tileStore}`));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'unquoted # still strips comments');
+  writeFileSync(mapConfig, realCaddyfile.replace(/^\t\tfile_server$/m, '\t\theader X-Note `ignored\nfile_server\n`'));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'multiline backtick string cannot impersonate file_server');
+  writeFileSync(mapConfig, realCaddyfile.replace(/^\t\tfile_server$/m, '\t\theader X-Note `ignored\n  ` file_server'));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'token after closing multiline backtick cannot impersonate file_server');
+  writeFileSync(mapConfig, realCaddyfile);
+  const invalidMap = run(install, release(), { FAKE_MAP_INVALID: '1' });
+  assert.match(invalidMap.err, /invalid production map/);
+  assert.notEqual(invalidMap.status, 0);
+  assert.ok(!existsSync(tileStore) && !invalidMap.calls.some(c => c.startsWith('systemctl stop')));
   let r = run(install, release(), { FAKE_WRITE_ON_STOP: 'acknowledged-at-stop' });
   assert.equal(r.status, 0, r.err);
+  const sharedMap = join(tileStore, 'map object.pbf');
+  assert.equal(readFileSync(sharedMap, 'utf8'), 'shared object');
   assert.ok(statSync(live).isDirectory() && active().startsWith(`${releases}/`), 'the live path is a symlink to a release');
   let first = active();
+  const dry = JSON.parse(readFileSync(dryEnv, 'utf8'));
+  writeFileSync(sharedMap, 'prior release');
+  const conflict = run(install, release());
+  assert.match(conflict.err, /immutable map conflict/);
+  assert.notEqual(conflict.status, 0);
+  assert.equal(active(), first);
+  assert.equal(readFileSync(sharedMap, 'utf8'), 'prior release');
+  assert.ok(!conflict.calls.some(c => c.startsWith('systemctl stop')));
+  writeFileSync(sharedMap, 'shared object');
   assert.ok(!existsSync(hold), 'the ingress hold is lifted at the commit');
   assert.ok(readdirSync(releases).some(n => n.startsWith('legacy-')), 'the legacy tree is kept as a release');
   const stops = r.calls.filter(c => /systemctl (stop|start) (caddy|wind-api)$/.test(c));
   assert.deepEqual(stops, ['systemctl stop caddy', 'systemctl stop wind-api', 'systemctl start wind-api', 'systemctl start caddy'], 'Caddy closes first and opens last');
   const checkpoint = readdirSync(join(data, 'backups')).find(n => n.startsWith('pre-install-'));
   assert.deepEqual(notes(join(data, 'backups', checkpoint)), ['first', 'acknowledged-at-stop'], 'the checkpoint holds the write acknowledged while stopping');
-  const dry = JSON.parse(readFileSync(dryEnv, 'utf8'));
   for (const name of ['WIND_FIREBASE_API_KEY', 'WIND_PUBSUB_ENABLED', 'WIND_PUBSUB_ENDPOINT', 'WIND_EXPO_PUSH_ENABLED', 'WIND_ACS_KEY', 'OSRM_URL']) {
     assert.equal(dry[name], undefined, `${name} stays out of the dry run`);
   }
@@ -728,6 +1060,53 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.match(r.err, /displaced database needs email reconciliation/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress for the displaced journal');
 
+  // 8c. The restore ledger merge preserves monotonic deleted/pending states over stale attemptId rollbacks,
+  // fails closed on corrupt lines, and lets a real deletion win over an older local not_deleted record.
+  rmSync(hold, { force: true }); setUnits(); freshDb(db);
+  const externalLedger = join(root, 'wind-deletions-20990101.jsonl');
+  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n');
+  writeFileSync(join(data, 'deletions.jsonl'), '{"userId":7,"createdAt":70,"deletedAt":100,"reason":"not_deleted"}\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  assert.equal(unit('caddy'), 'active', '--open reopens Caddy after a valid merged ledger');
+  const mergedLedger = readFileSync(join(data, 'deletions.jsonl'), 'utf8');
+  assert.match(mergedLedger, /"reason":"account_deleted"/);
+  assert.doesNotMatch(mergedLedger, /not_deleted/);
+
+  // A stale not_deleted(A) or later pending(B, recorded_later) -> not_deleted(B) must never overwrite deleted(A) or pending(B).
+  setUnits(); freshDb(db);
+  writeFileSync(externalLedger, [
+    JSON.stringify({ schemaVersion: 2, type: 'deleted', attemptId: 'att-b', userId: 11, createdAt: 110, deletedAt: 200, reason: 'self' }),
+    JSON.stringify({ schemaVersion: 2, type: 'pending', attemptId: 'att-p', userId: 12, createdAt: 120, deletedAt: 200, reason: 'self' }),
+    JSON.stringify({ schemaVersion: 2, type: 'deleted', attemptId: 'att-a', userId: 13, createdAt: 130, deletedAt: 100, reason: 'self' }),
+  ].join('\n') + '\n');
+  writeFileSync(join(data, 'deletions.jsonl'), [
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-a', userId: 11, createdAt: 110, deletedAt: 300, reason: 'not_deleted' }),
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-old', userId: 12, createdAt: 120, deletedAt: 300, reason: 'not_deleted' }),
+    JSON.stringify({ schemaVersion: 2, type: 'pending', attemptId: 'att-b', userId: 13, createdAt: 130, deletedAt: 200, reason: 'recorded_later' }),
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-b', userId: 13, createdAt: 130, deletedAt: 300, reason: 'not_deleted' }),
+  ].join('\n') + '\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 0, r.err);
+  const monoMerged = readFileSync(join(data, 'deletions.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(monoMerged.find(e => e.userId === 11)?.type, 'deleted');
+  assert.equal(monoMerged.find(e => e.userId === 11)?.attemptId, 'att-b');
+  assert.equal(monoMerged.find(e => e.userId === 12)?.type, 'pending');
+  assert.equal(monoMerged.find(e => e.userId === 12)?.attemptId, 'att-p');
+  assert.equal(monoMerged.find(e => e.userId === 13)?.type, 'deleted');
+  assert.equal(monoMerged.find(e => e.userId === 13)?.attemptId, 'att-a');
+
+  // A corrupt line in either ledger fails closed and stops the restore before installing.
+  writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n{"\n');
+  r = run(restore, [cleanCopy, '--open']);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /could not merge the deletion ledger/);
+
+  r = run(restore, [cleanCopy, '--open', join(root, 'missing-deletions.jsonl')]);
+  assert.equal(r.status, 1);
+  assert.match(r.err, /no such deletion ledger: .*missing-deletions\.jsonl/);
+  rmSync(join(data, 'deletions.jsonl'), { force: true }); rmSync(externalLedger, { force: true });
+
   const earlierHold = 'install recovery pending\n';
   writeFileSync(hold, earlierHold);
   r = run(restore, [cleanCopy, '--open']);
@@ -736,7 +1115,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.ok(readFileSync(hold, 'utf8').endsWith(earlierHold));
   rmSync(hold);
 
-  writeFileSync(join(data, 'deletions.jsonl'), '{}');
+  writeFileSync(join(data, 'deletions.jsonl'), '\n');
   setUnits();
   r = spawnSync('bash', [restore, 'copy-clean.db', '--open'], { encoding: 'utf8', cwd: root, env: env({}) });
   assert.equal(r.status, 0, r.stderr);
@@ -748,7 +1127,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(r.status, 0, r.err);
   assert.match(r.err, /no deletion ledger/);
   assert.deepEqual([unit('caddy'), existsSync(hold)], ['inactive', true], '--open holds ingress when the ledger is gone');
-  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '{}');
+  rmSync(hold); writeFileSync(join(data, 'deletions.jsonl'), '\n');
   // A release that cannot replay deletions would put deleted accounts back in service, so ingress waits for the operator.
   setUnits(); freshDb(db);
   r = run(restore, [cleanCopy, '--open'], { FAKE_NO_REPLAY: '1' });
@@ -1103,6 +1482,157 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     assert.equal(res.status, 1, res.stderr);
     assert.match(res.stderr, /could not download .*pass a dated extract/);
     assert.ok(!existsSync(join(fresh, 'source.osm.pbf')));
+  }
+
+  // 13. PS-07 cleanup traps: build-release.sh kills any live dry-run PID and removes staging/db/log/pid files;
+  //     provision.sh removes staged temp files on early exit without removing installed targets and preserves exit code.
+  {
+    const buildReleaseText = readFileSync(new URL('../infra/vm-israel/build-release.sh', import.meta.url), 'utf8');
+    assert.match(buildReleaseText, /^cleanup\(\) \{/m, 'build-release.sh defines cleanup()');
+    assert.match(buildReleaseText, /^trap cleanup EXIT$/m, 'build-release.sh registers EXIT cleanup trap');
+    assert.match(buildReleaseText, /kill -KILL "\$DRY_PID"/, 'build-release.sh escalates killing a live dry-run PID');
+    for (const target of ['"$DB" "$DB"-wal "$DB"-shm', '"$STAGE"', '/tmp/wind-release-export.log', '/tmp/wind-release-dry.log', '/tmp/wind-release-dry.pid', '/tmp/wind-release-ready.json', '/tmp/wind-release-report.log']) {
+      assert.ok(buildReleaseText.includes(target), `build-release.sh cleans ${target}`);
+    }
+
+    const bDir = mkdtempSync(join(root, 'build-release-'));
+    const bBin = join(bDir, 'bin'), bWs = join(bDir, 'ws'), bOut = join(bDir, 'releases'), bTmp = join(bDir, 'tmp');
+    for (const d of [bBin, bOut, bTmp, join(bWs, 'server'), join(bWs, 'assets'), join(bWs, 'infra', 'vm-israel'), join(bWs, 'scripts')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(bWs, 'server', 'main.ts'), '');
+    writeFileSync(join(bWs, 'assets', 'icon.png'), '');
+    writeFileSync(join(bWs, 'infra', 'vm-israel', 'backup.sh'), '#!/bin/sh\n');
+    writeFileSync(join(bWs, 'infra', 'vm-israel', 'restore.sh'), '#!/bin/sh\n');
+    writeFileSync(join(bWs, 'scripts', 'shift-reconcile.mjs'), '');
+    const spawnedPidFile = join(bDir, 'spawned.pid');
+    const mapReleaseCalls = join(bDir, 'map-release.calls');
+    const buildCopy = join(bDir, 'build-release.sh');
+    let patchedBuild = buildReleaseText
+      .replace('export PATH=/home/agent/node24/bin:$PATH', 'export PATH="$PATH"')
+      .replaceAll('/home/agent/releases', bOut)
+      .replaceAll('/tmp/wind-release-', `${bTmp}/wind-release-`);
+    assert.notEqual(patchedBuild, buildReleaseText);
+    writeFileSync(buildCopy, patchedBuild);
+    const writeStub = (name, body) => { writeFileSync(join(bBin, name), `#!/bin/bash\n${body}\n`); chmodSync(join(bBin, name), 0o755); };
+    for (const name of ['install.html', 'install.js']) {
+      writeFileSync(join(bWs, name), readFileSync(new URL('../public/' + name, import.meta.url)));
+    }
+    writeFileSync(join(bWs, 'infra', 'vm-israel', 'publish-apk.sh'), publishText);
+    writeStub('npx', 'if [ -n "${FAKE_EXPORT_FAIL:-}" ]; then echo "export failed"; exit 1; fi; mkdir -p dist/tiles; cp install.html install.js dist/; echo ok > dist/index.html; echo ci > dist/tiles/west-bank-ci.pmtiles; echo "export ok"');
+    writeStub('node', `case "$*" in
+  --input-type=module*) exec "${node}" "$@" ;;
+  *server/map-release.ts*)
+    printf '%s\\n' "$*" >> "${mapReleaseCalls}"
+    if [ -n "\${FAKE_MAP_RELEASE_FAIL:-}" ]; then echo "invalid map release" >&2; exit 1; fi
+    if [ -n "\${3:-}" ]; then mkdir -p "$3"; cp -a "$2"/. "$3"/; fi
+    exit 0 ;;
+  *runtime-dependencies.mjs*) mkdir -p api-runtime/src api-runtime/node_modules; exit 0 ;;
+  *server/main.ts*) trap '' TERM; echo $$ > "${spawnedPidFile}"; exec "${realSleep}" 30 ;;
+  *) exit 0 ;;
+esac`);
+    writeStub('curl', `case "$*" in
+  *" -m 2 "*) echo 000; exit 7 ;;
+  *) if [ -n "$FAKE_READY" ]; then echo 200; exit 0; fi ;;
+esac
+case "$*" in
+  *" -w "*) echo 000; exit 7 ;;
+  */api/ready*) i=0; while [ ! -e "${spawnedPidFile}" ] && [ $i -lt 50 ]; do "${realSleep}" 0.05; i=$((i + 1)); done; exit 7 ;;
+  *) exit 7 ;;
+esac`);
+    writeStub('sleep', 'exit 0');
+    const runBuild = (extra = {}) => spawnSync('bash', [buildCopy, bWs, 'test'], {
+      encoding: 'utf8',
+      env: { PATH: `${bBin}:${process.env.PATH}`, WIND_API_HOST: 'wind.example.org', WIND_TILES_DIR: tileStore, ...extra },
+    });
+
+    const noMap = runBuild({ WIND_TILES_DIR: '' });
+    assert.notEqual(noMap.status, 0);
+    assert.match(noMap.stderr, /set WIND_TILES_DIR/);
+
+    const missingMap = runBuild({ WIND_TILES_DIR: join(bDir, 'missing-tiles') });
+    assert.notEqual(missingMap.status, 0, 'non-existent WIND_TILES_DIR fails build');
+
+    rmSync(mapReleaseCalls, { force: true });
+    const badMap = runBuild({ FAKE_MAP_RELEASE_FAIL: '1' });
+    assert.equal(badMap.status, 1, badMap.stderr + badMap.stdout);
+    assert.match(badMap.stderr, /invalid map release/);
+    assert.deepEqual(readFileSync(mapReleaseCalls, 'utf8').trim().split('\n'), [`server/map-release.ts ${tileStore}`]);
+    assert.deepEqual(readdirSync(bTmp), [], 'failed map-release preflight cleans stage');
+
+    const publisherPath = join(bWs, 'infra', 'vm-israel', 'publish-apk.sh');
+    writeFileSync(publisherPath, publishText.replace(apkSigner, '0'.repeat(64)));
+    const drift = runBuild({ FAKE_READY: '1' });
+    assert.equal(drift.status, 1, drift.stderr);
+    assert.match(drift.stderr, /APK signer pin mismatch/);
+    assert.deepEqual(readdirSync(bTmp), []);
+    writeFileSync(publisherPath, publishText);
+    checkDockerGuide(bWs, buildCopy);
+
+    const failedExport = runBuild({ FAKE_EXPORT_FAIL: '1' });
+    assert.equal(failedExport.status, 1, failedExport.stderr + failedExport.stdout);
+    assert.match(failedExport.stdout, /export failed/);
+    assert.deepEqual(readdirSync(bTmp), [], 'failed export removes stage and export log');
+
+    rmSync(spawnedPidFile, { force: true });
+    let spawnedPid = 0;
+    try {
+      const failedDry = runBuild();
+      assert.equal(failedDry.status, 1, failedDry.stderr + failedDry.stdout);
+      assert.match(failedDry.stdout, /dry run did not become ready/);
+      assert.ok(existsSync(spawnedPidFile), 'dry-run node stub started');
+      spawnedPid = Number(readFileSync(spawnedPidFile, 'utf8').trim());
+      assert.ok(Number.isInteger(spawnedPid) && spawnedPid > 0);
+      assert.throws(() => process.kill(spawnedPid, 0), { code: 'ESRCH' }, 'cleanup kills live dry-run PID even when TERM is ignored');
+      spawnedPid = 0;
+      assert.deepEqual(readdirSync(bTmp), [], 'failed dry run removes stage, db, logs, pid, and ready json');
+    } finally {
+      if (spawnedPid > 0) try { process.kill(spawnedPid, 'SIGKILL'); } catch { /* already gone */ }
+    }
+
+    rmSync(mapReleaseCalls, { force: true });
+    const built = runBuild({ FAKE_READY: '1' });
+    assert.equal(built.status, 0, built.stderr + built.stdout);
+    const mapCalls = readFileSync(mapReleaseCalls, 'utf8').trim().split('\n');
+    assert.equal(mapCalls.length, 2, 'build-release.sh verifies then stages tiles via server/map-release.ts');
+    assert.equal(mapCalls[0], `server/map-release.ts ${tileStore}`);
+    assert.match(mapCalls[1], new RegExp(`^server/map-release\\.ts ${tileStore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} .+/windapi/web/tiles$`));
+    const tarball = join(bOut, 'wind-test.tar.gz');
+    const members = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
+    assert.equal(members.status, 0, members.stderr);
+    const entries = members.stdout.split('\n');
+    assert.ok(entries.includes('windapi/web/tiles/map object.pbf'), 'staged tile file is packaged in release tarball');
+    assert.ok(!entries.some(entry => entry.includes('west-bank-ci.pmtiles')), 'dist/tiles CI fixture is stripped before packaging');
+    const packagedTile = spawnSync('tar', ['-xOzf', tarball, 'windapi/web/tiles/map object.pbf'], { encoding: 'utf8' });
+    assert.equal(packagedTile.status, 0, packagedTile.stderr);
+    assert.equal(packagedTile.stdout, 'shared object');
+    await checkPackagedDownloads(tarball);
+
+    const provCleanupStart = provisionText.indexOf('KEY="" CADDY_NEW="" STATE_NEW="" OSRM_NEW=""');
+    const provCleanupEnd = provisionText.indexOf('\napt-get update -q', provCleanupStart);
+    assert.ok(provCleanupStart > 0 && provCleanupEnd > provCleanupStart, 'provision.sh registers EXIT cleanup trap before package/temp steps');
+    const provCleanup = provisionText.slice(provCleanupStart, provCleanupEnd);
+    assert.match(provCleanup, /^trap cleanup EXIT$/m);
+    for (const name of ['"$KEY"', '"$CADDY_NEW"', '"$STATE_NEW"', '"$OSRM_NEW"']) {
+      assert.ok(provCleanup.includes(name), `provision.sh cleanup tracks ${name}`);
+    }
+    for (const installed of ['/etc/caddy/Caddyfile', '/usr/share/keyrings/', '/etc/systemd/system/wind-osrm.service', '$TLS_ALIAS_FILE']) {
+      assert.ok(!provCleanup.includes(installed), `provision.sh cleanup never targets ${installed}`);
+    }
+    const pDir = mkdtempSync(join(root, 'provision-cleanup-'));
+    const keptTarget = join(pDir, 'installed-target');
+    writeFileSync(keptTarget, 'keep');
+    const provPathsFile = join(pDir, 'paths');
+    const provRes = spawnSync('bash', ['-euo', 'pipefail', '-c', `${provCleanup}
+KEY=$(mktemp "${pDir}/key.XXXXXX")
+CADDY_NEW=$(mktemp "${pDir}/caddy.new.XXXXXX")
+STATE_NEW=$(mktemp "${pDir}/alias.new.XXXXXX")
+OSRM_NEW=$(mktemp "${pDir}/osrm.XXXXXX")
+printf '%s\\n' "$KEY" "$CADDY_NEW" "$STATE_NEW" "$OSRM_NEW" > "${provPathsFile}"
+exit 7`], { encoding: 'utf8' });
+    assert.equal(provRes.status, 7, 'provision.sh cleanup preserves exact exit code');
+    const provTempPaths = readFileSync(provPathsFile, 'utf8').trim().split('\n');
+    assert.equal(provTempPaths.length, 4);
+    for (const path of provTempPaths) assert.equal(existsSync(path), false, `removed temp file ${path}`);
+    assert.equal(readFileSync(keptTarget, 'utf8'), 'keep', 'installed target file remains untouched');
   }
   console.log('israel-scripts: install, backup and restore failure paths passed');
 } finally {

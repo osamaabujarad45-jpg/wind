@@ -1,6 +1,6 @@
 // The papers Wind checks for a captain, as the admin sees them. Pure: the server alone decides who may work
 // (server/domain/eligibility.ts driverDocumentRefusal).
-import type { Vehicle } from './model';
+import type { User, Vehicle } from './model';
 
 export const PAPER_KINDS = ['driver_license', 'vehicle_registration', 'vehicle_inspection'] as const;
 export type PaperKind = (typeof PAPER_KINDS)[number];
@@ -41,3 +41,10 @@ export const paperDay = (expiresAt: number) => new Date(expiresAt).toISOString()
 export const paperReason = (text: string) => text.replace(/[\x00-\x1f]+/g, ' ').trim();
 /** The reference format the server accepts. */
 export const paperRefOk = (ref: string) => /^[A-Za-z0-9][A-Za-z0-9_.:/-]{2,159}$/.test(ref.trim());
+
+/** What an applicant wrote, for the admin who decides: the car, then the paper numbers while sign-up asks for them. */
+export const applicationFacts = (user: User) => {
+  const { make, colour, year, seats } = user.captainCar ?? {};
+  const { licence, registration } = user.captainApproval?.papers ?? {};
+  return { car: [make, colour, year].filter(Boolean).join(' · '), seats: seats || null, licence, registration };
+};

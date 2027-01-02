@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-const native = { store:new Map(), writes:[], registered:true, foreground:false, starts:[], stops:0, fail:false, backgroundEnabled:true };
+import { CLIENT_BUILD, clientUpdateRequired, configureApiModeRevision, subscribeClientUpdate } from '../src/api-client.ts';
+import { subscribeModeChanged } from '../src/api-signals.ts';
+const native = { store:new Map(), writes:[], deletes:[], registered:true, foreground:false, starts:[], stops:0, fail:false, backgroundEnabled:true, readHook:null, writeHook:null };
 const originalFetch = globalThis.fetch;
 const originalNow = Date.now;
 let now=originalNow();Date.now=()=>now;
@@ -17,9 +19,9 @@ const modules = {
   'expo-crypto': `let n=0;export const randomUUID=()=>\`synthetic-\${++n}\`;`,
   'expo-constants': `export default {get expoConfig(){return {extra:{backgroundLocationEnabled:globalThis.__windNative.backgroundEnabled}}}};`,
   'expo-secure-store': `const n=globalThis.__windNative;export const AFTER_FIRST_UNLOCK=8;
-    export const getItemAsync=async key=>n.store.get(key)??null;
-    export const setItemAsync=async(key,value,options)=>{n.writes.push({key,options});n.store.set(key,value)};
-    export const deleteItemAsync=async key=>{n.store.delete(key)};`,
+    export const getItemAsync=async key=>{const value=n.store.get(key)??null;return n.readHook?await n.readHook(key,value):value;};
+    export const setItemAsync=async(key,value,options)=>{n.writes.push({key,options});n.store.set(key,value);if(n.writeHook)await n.writeHook(key,value);};
+    export const deleteItemAsync=async key=>{n.deletes.push(key);n.store.delete(key)};`,
   './api': `export const API_URL='https://example.test';`,
 };
 const hooks=registerHooks({
@@ -99,11 +101,12 @@ try {
   assert.equal(foregroundPosts,1,'foreground fallback reaches the server through the shared delivery path');
   assert.equal(JSON.parse(native.store.get('wind.tracking')).orderId,7);
   assert.equal(foregroundBody.latitude,32);
-  const answer=async status=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response('{}',{status});};
+  const answer=async(status,body='{}')=>{now+=15000;globalThis.fetch=async()=>{if(!status)throw Error('offline');return new Response(body,{status});};
     await location.deliverForegroundDriverFix({timestamp:now,coords:{latitude:32,longitude:35,accuracy:10}});return location.backgroundLocationState();};
   assert.equal(await answer(0),'starting','a send that never left keeps the authority');
   assert.equal(await answer(503),'starting','so does a server fault');
-  assert.equal(await answer(403),'off','a refusal by the server ends it');
+  for(const status of [401,403,409])assert.equal(await answer(status,'<html>Sign in to this network</html>'),'starting','a page from anything in between never ends it');
+  assert.equal(await answer(403,'{"error":"forbidden"}'),'off','a refusal by the server ends it');
   // One effect closes and the next opens in the same tick: the old stop must not take the new authority with it.
   await location.startBackgroundLocation(2,7);
   const closing=location.stopBackgroundLocation(),opening=location.startBackgroundLocation(2,8);
@@ -149,5 +152,89 @@ try {
   assert.equal(requests,0,'stop immediately revokes upload authority while native registration is pending');
   release(); await starting; await stopping; await callback; native.blockStart=null;
   assert.equal(native.store.has('wind.tracking'),false);
+  // CL-03: stale SecureStore read cannot repopulate readCache after a newer write/invalidate.
+  let releaseOldRead, oldReadStarted;
+  const oldReadEntered = new Promise(resolve => { oldReadStarted = resolve; });
+  let interceptOldContext = true;
+  native.store.set('token','current-driver');
+  native.store.set('wind.tracking',JSON.stringify({id:'old-id',token:'current-driver',actor:2,orderId:3}));
+  now += 3_000;
+  native.readHook = async (key, value) => {
+    if (key === 'wind.tracking' && interceptOldContext) {
+      interceptOldContext = false;
+      oldReadStarted();
+      await new Promise(resolve => { releaseOldRead = resolve; });
+      return value;
+    }
+    return value;
+  };
+  const staleDiag = location.backgroundLocationDiagnostics(2, 3);
+  await oldReadEntered;
+  assert.equal(await location.startBackgroundLocation(2, 9), true);
+  releaseOldRead();
+  await staleDiag;
+  native.readHook = null;
+  const freshDiag = await location.backgroundLocationDiagnostics(2, 9);
+  assert.equal(freshDiag.registration, 'registered', 'fresh context (order 9) is read instead of stale cached order 3');
+  await location.stopBackgroundLocation();
+  // CL-03: post-write rollback deletes CONTEXT when generation matches, and never deletes when a newer stop bumped generation.
+  let postWriteValid = true;
+  native.writeHook = async key => {
+    if (key === 'wind.tracking') postWriteValid = false;
+  };
+  assert.equal(await location.startBackgroundLocation(2, 10, undefined, () => postWriteValid), false);
+  native.writeHook = null;
+  assert.equal(native.store.has('wind.tracking'), false, 'failed post-write check rolls back orphaned CONTEXT');
+  assert.equal(await location.backgroundLocationState(), 'off');
+  // B1: leaving the app mid-restart while tracking is ALREADY live must NOT delete CONTEXT or drop fixes.
+  assert.equal(await location.startBackgroundLocation(2, 10), true);
+  const liveBeforeMidRestart = native.store.get('wind.tracking');
+  let liveValid = true;
+  native.writeHook = async key => { if (key === 'wind.tracking') liveValid = false; };
+  assert.equal(await location.startBackgroundLocation(2, 10, undefined, () => liveValid), false);
+  native.writeHook = null;
+  assert.equal(native.store.get('wind.tracking'), liveBeforeMidRestart, 'mid-restart backgrounding preserves live CONTEXT');
+  let livePostCount = 0;
+  globalThis.fetch = async () => { livePostCount++; return new Response(JSON.stringify({ accepted: true })); };
+  now += 15_000;
+  await native.task({ data: { locations: [{ ...fix, timestamp: now }] } });
+  assert.equal(livePostCount, 1, 'live tracking still uploads fixes after a declined mid-restart');
+  await location.stopBackgroundLocation();
+  let pendingStop = null;
+  const deletesBeforeRace = native.deletes.length;
+  native.writeHook = async key => {
+    if (key === 'wind.tracking') {
+      native.writeHook = null;
+      pendingStop = location.stopBackgroundLocation();
+    }
+  };
+  assert.equal(await location.startBackgroundLocation(2, 11), false);
+  await pendingStop;
+  assert.deepEqual(native.deletes.slice(deletesBeforeRace), ['wind.tracking', 'wind.tracking.receipt'], 'stale start with changed generation never deletes CONTEXT itself');
+  // CL-02: /api/location sends X-Wind-Client + captured X-Wind-Mode-Revision and triggers 409/426 signals.
+  native.backgroundEnabled = false;
+  configureApiModeRevision(7);
+  await location.startBackgroundLocation(2, 12);
+  let sentHeaders;
+  globalThis.fetch = async (_url, options) => { sentHeaders = options.headers; return new Response(JSON.stringify({ accepted: true })); };
+  now += 15_000;
+  await location.deliverForegroundDriverFix({ timestamp: now, coords: { latitude: 32, longitude: 35, accuracy: 10 } });
+  assert.equal(sentHeaders['X-Wind-Client'], String(CLIENT_BUILD));
+  assert.equal(sentHeaders['X-Wind-Mode-Revision'], '7');
+  let modeSignals = 0; const unsubMode = subscribeModeChanged(() => modeSignals++);
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'mode_changed' }), { status: 409 });
+  now += 15_000;
+  await location.deliverForegroundDriverFix({ timestamp: now, coords: { latitude: 32, longitude: 35, accuracy: 10 } });
+  assert.equal(modeSignals, 1, '/api/location 409 mode_changed triggers noteModeChanged');
+  unsubMode();
+  await location.startBackgroundLocation(2, 12);
+  let updateSignals = 0; const unsubUpdate = subscribeClientUpdate(() => updateSignals++);
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'client_update_required' }), { status: 426 });
+  now += 15_000;
+  await location.deliverForegroundDriverFix({ timestamp: now, coords: { latitude: 32, longitude: 35, accuracy: 10 } });
+  assert.equal(clientUpdateRequired(), true, '/api/location 426 client_update_required triggers noteClientUpdateRequired');
+  assert.equal(updateSignals, 1);
+  unsubUpdate();
+  configureApiModeRevision(undefined);
   console.log('PASS restored native task restarts its foreground service; authority, logout and start failure remain safe');
-} finally {Date.now=originalNow;if(performanceDescriptor)Object.defineProperty(globalThis,'performance',performanceDescriptor);else delete globalThis.performance;globalThis.fetch=originalFetch;hooks.deregister();delete globalThis.__windNative;}
+} finally {configureApiModeRevision(undefined);Date.now=originalNow;if(performanceDescriptor)Object.defineProperty(globalThis,'performance',performanceDescriptor);else delete globalThis.performance;globalThis.fetch=originalFetch;hooks.deregister();delete globalThis.__windNative;}

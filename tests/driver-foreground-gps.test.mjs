@@ -18,6 +18,7 @@ const fix = { timestamp: 1, coords: { latitude: 32, longitude: 35, accuracy: 8, 
 async function mount(options = {}) {
   const h = {
     me: captain(9), orders: [job(1)], armed: true, state: 'starting', background: false, services: true,
+    permissionGranted: true, apiPaths: [], presenceStops: 0, presenceSubscribers: [],
     watchers: [], starts: [], stops: 0, delivered: 0, osPrompts: 0, timers: new Map(), ...options,
   };
   const slots = [];
@@ -38,8 +39,9 @@ async function mount(options = {}) {
     useMemo(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) slots[i] = { deps, value: fn() }; return slots[i].value; },
     useEffect: effect, useLayoutEffect: effect,
   };
-  const granted = { granted: true, status: 'granted', canAskAgain: true, expires: 'never' };
-  const getPermission = async () => granted;
+  const getPermission = async () => h.permissionGranted
+    ? { granted: true, status: 'granted', canAskAgain: true, expires: 'never' }
+    : { granted: false, status: 'denied', canAskAgain: false, expires: 'never' };
   const osPrompt = async () => { h.osPrompts++; return { granted: false }; };
   const modules = {
     react: { ...react, __esModule: true, default: react },
@@ -49,6 +51,7 @@ async function mount(options = {}) {
       Accuracy: { High: 4 }, useForegroundPermissions: () => [null, getPermission, getPermission],
       hasServicesEnabledAsync: async () => h.services, enableNetworkProviderAsync: async () => {},
       getBackgroundPermissionsAsync: osPrompt, requestBackgroundPermissionsAsync: osPrompt, getProviderStatusAsync: osPrompt,
+      getCurrentPositionAsync: opts => h.getCurrentPositionAsync ? h.getCurrentPositionAsync(opts) : Promise.resolve(fix),
       watchPositionAsync(opts, onFix, onError) {
         const watcher = { opts, onFix, onError, removed: 0 };
         h.watchers.push(watcher);
@@ -56,7 +59,7 @@ async function mount(options = {}) {
         return h.holdWatch ? h.holdWatch.promise.then(() => subscription) : h.watchFails ? Promise.reject(new Error('no provider')) : Promise.resolve(subscription);
       },
     },
-    './api': { api: async () => h.orders, ApiError: class extends Error {}, apiSessionRevision: () => 0, errorCode: () => 'server_error' },
+    './api': { api: async path => { h.apiPaths.push(path); return h.orders; }, ApiError: class extends Error {}, apiSessionRevision: () => 0, errorCode: () => 'server_error' },
     './model': { activeStatuses: ['assigned', 'at_pickup', 'in_transit', 'on_hold', 'returning'] },
     './session': { useSession: () => ({ me: h.me, ready: true, signingOut: !!h.signingOut, locationCleanupRequired: false, language: 'ar' }) },
     './background-location': {
@@ -66,13 +69,26 @@ async function mount(options = {}) {
       startBackgroundLocation: async (actor, orderId) => { h.starts.push([actor, orderId]); return h.armed; },
       stopBackgroundLocation: async () => { h.stops++; },
     },
-    './location-delivery': { MIN_GAP: 1000, locationCadence: () => 5000, movingHeading: () => null },
+    './location-delivery': { MIN_GAP: 1000, clockProblem: () => undefined, fixAge: () => 0, locationCadence: () => 5000, movingHeading: () => null },
+    './api-clock': { serverNow: () => Date.now() },
     './driver-location-diagnostics': { driverLocationDiagnostics: () => ({}), sameDiagnostics: () => true },
-    './driver-presence-runtime': { deliverPresenceFix: async () => {}, startPresence: async () => false, stopPresence: async () => {}, subscribePresence: () => () => {}, subscribePresenceError: () => () => {}, suspendPresence() {} },
+    './driver-presence-runtime': {
+      deliverPresenceFix: async () => { h.presenceDelivered = (h.presenceDelivered ?? 0) + 1; },
+      startPresence: async () => { h.presenceSubscribers.forEach(cb => cb('online')); return true; },
+      stopPresence: async () => { h.presenceStops++; h.presenceSubscribers.forEach(cb => cb('offline')); },
+      subscribePresence: cb => {
+        h.presenceSubscribers.push(cb);
+        if (h.initialPresence) cb(h.initialPresence);
+        return () => { h.presenceSubscribers = h.presenceSubscribers.filter(fn => fn !== cb); };
+      },
+      subscribePresenceError: () => () => {}, suspendPresence() {},
+    },
     './background-permission': { requestBackgroundTracking: async () => { h.osPrompts++; return 'granted'; } },
     './presence-start-guard': { createPresenceStartGuard: () => ({ invalidate() {}, snapshot: () => 0, allows: () => false }) },
     './location-web-clock': { createLocationWebClock: () => ({}) },
-    './location-permission-timeout': { boundedPermission: fn => fn() },
+    './location-permission-timeout': { boundedPermission: (fn, ms) => h.boundedPermission ? h.boundedPermission(fn, ms) : fn() },
+    './keep-screen-on': { keepScreenOn: () => { h.screenHeld = (h.screenHeld ?? 0) + 1; return () => { h.screenHeld--; }; } },
+    './driver-work-context': { DriverWorkContext: { Provider: 'DriverWorkProvider' }, useDriverWork: () => null },
   };
   const sandbox = {
     exports: {}, Promise, Date, Error,
@@ -98,6 +114,22 @@ async function mount(options = {}) {
   await h.settle();
   return h;
 }
+
+test('the screen stays on only while a job is being shared from the open app', async () => {
+  const h = await mount({ state: 'sharing' });
+  await h.tick(3_000);
+  assert.equal(h.screenHeld, 1);
+  await h.tick(3_000); await h.settle();
+  assert.equal(h.screenHeld, 1, 're-renders do not stack holds');
+  await h.appState('background');
+  assert.equal(h.screenHeld, 0);
+  await h.appState('active'); await h.tick(3_000);
+  assert.equal(h.screenHeld, 1);
+  h.unmount();
+  assert.equal(h.screenHeld, 0);
+  assert.ok(!(await mount({ orders: [], state: 'off' })).screenHeld, 'no job, no hold');
+  assert.ok(!(await mount({ background: true, state: 'sharing' })).screenHeld, 'the captain build shares with the screen locked');
+});
 
 test('an active order opens exactly one foreground watcher, and re-renders do not add another', async () => {
   const h = await mount();
@@ -212,4 +244,104 @@ test('a build with background location opens no foreground watcher', async () =>
   const h = await mount({ background: true });
   assert.deepEqual(h.starts, [[9, 1]]);
   assert.equal(h.watchers.length, 0);
+});
+
+test('CL-05: presence fallback getCurrentPositionAsync is bounded at 10s so a hanging GPS never locks refreshing forever', async () => {
+  const timeouts = [];
+  let calls = 0;
+  let resolveSecond;
+  const h = await mount({
+    orders: [],
+    initialPresence: 'online',
+    boundedPermission: (fn, ms) => {
+      timeouts.push(ms);
+      const run = fn();
+      if (calls === 1) return Promise.resolve(null); // simulates 10s timeout returning null
+      return run;
+    },
+    getCurrentPositionAsync: () => {
+      calls++;
+      if (calls === 1) return new Promise(() => {}); // hangs indoors indefinitely
+      return new Promise(resolve => { resolveSecond = () => resolve(fix); });
+    },
+  });
+  await h.tick(15_000);
+  assert.equal(calls, 1, 'first 15s tick calls getCurrentPositionAsync');
+  assert.deepEqual(timeouts, [10_000], 'boundedPermission is invoked with 10_000 ms');
+  assert.equal(h.presenceDelivered ?? 0, 0, 'timeout null result does not call publish');
+  await h.tick(15_000);
+  assert.equal(calls, 2, 'refreshing resets after timeout so subsequent ticks retry GPS');
+  resolveSecond();
+  await h.settle();
+  assert.equal(h.presenceDelivered, 1, 'subsequent successful fix is delivered');
+  h.unmount();
+});
+
+test('Ticket #24: DriverWorkProvider polls /orders?active=1 and drops ended/released jobs immediately to stop GPS', async () => {
+  const h = await mount({ orders: [] });
+  assert.deepEqual(h.apiPaths, ['/orders?active=1'], 'initial assignment poll requests active orders only');
+  await h.tick(10_000);
+  assert.deepEqual(h.apiPaths, ['/orders?active=1', '/orders?active=1'], '10s idle poll stays on /orders?active=1');
+  assert.equal(h.watchers.length, 0, 'idle offline captain opens no GPS watcher');
+  h.unmount();
+
+  // Active -> completed / cancelled / returned via work.update drops the job and stops GPS immediately.
+  for (const ended of [
+    { ...job(1), status: 'completed' },
+    { ...job(1), status: 'cancelled' },
+    { ...job(1), status: 'returned' },
+    { ...job(1), status: 'searching', driverId: null },
+    { ...job(1), status: 'assigned', driverId: 99 },
+  ]) {
+    const active = await mount();
+    const stopsBefore = active.stops;
+    assert.equal(active.live(), 1);
+    // Negative control: an unrelated order update does not drop the captain's active job.
+    active.work.update({ id: 999, driverId: 99, status: 'assigned' });
+    await active.settle();
+    assert.equal(active.live(), 1, 'unrelated order leaves active watcher running');
+    active.work.update(ended);
+    await active.settle();
+    assert.deepEqual(active.work.orders, [], `status=${ended.status} driverId=${ended.driverId} dropped immediately`);
+    assert.equal(active.work.tracking, 'idle');
+    assert.equal(active.live(), 0, 'active GPS watcher closes immediately');
+    assert.ok(active.stops > stopsBefore, 'background authority withdrawn immediately');
+    active.unmount();
+  }
+});
+
+test('DRV-01: presence GPS stops on offline, background, and GPS-denied transitions', async () => {
+  // Online -> Offline stops presence watch immediately.
+  const online = await mount({ orders: [], initialPresence: 'online' });
+  assert.equal(online.watchers.length, 1, 'online idle captain opens presence watcher');
+  online.watchers[0].onFix(fix);
+  assert.equal(online.presenceDelivered, 1);
+  await online.work.disablePresence();
+  await online.settle();
+  assert.equal(online.work.presenceState, 'offline');
+  assert.equal(online.live(), 0, 'going offline closes presence watcher');
+  online.watchers[0].onFix(fix);
+  assert.equal(online.presenceDelivered, 1, 'no fixes delivered after going offline');
+  online.unmount();
+
+  // Online -> Background calls stopPresence and closes presence watcher.
+  const bg = await mount({ orders: [], initialPresence: 'online' });
+  assert.equal(bg.live(), 1);
+  await bg.appState('background');
+  assert.ok(bg.presenceStops > 0, 'backgrounding stops presence session');
+  assert.equal(bg.live(), 0, 'backgrounding closes presence watcher');
+  bg.unmount();
+
+  // GPS permission denied stops presence and opens zero watchers (idle or active).
+  const deniedIdle = await mount({ orders: [], initialPresence: 'online', permissionGranted: false });
+  assert.equal(deniedIdle.live(), 0, 'denied permission opens zero presence watchers');
+  assert.equal(deniedIdle.work.presenceState, 'permission_denied');
+  assert.ok(deniedIdle.presenceStops > 0);
+  deniedIdle.unmount();
+
+  const deniedActive = await mount({ orders: [job(1)], permissionGranted: false });
+  assert.equal(deniedActive.live(), 0, 'denied permission opens zero active-job watchers');
+  assert.equal(deniedActive.work.tracking, 'off');
+  assert.ok(deniedActive.stops > 0);
+  deniedActive.unmount();
 });

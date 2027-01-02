@@ -11,12 +11,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
+import { resolveHarnessTilesDir } from './lib/tiles-dir.mjs';
 const base = 'http://localhost:4188', output = resolve('.expo/scenarios');
 const openedTarget = process.env.WIND_ANDROID_BROWSER_TARGET || undefined; // an empty value means unset
 if (openedTarget) assert.match(openedTarget, /^http:\/\/localhost:4188\/auth\?phoneCheck=[A-Za-z0-9-]+$/, 'Use a unique local phoneCheck tab');
 mkdirSync(output, { recursive: true });
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'wind-phone-')), 'phone.db');
 process.env.WEB_ROOT = resolve('.expo/location-review-web');
+process.env.WIND_TILES_DIR = resolveHarnessTilesDir({
+  root: resolve(import.meta.dirname, '..'),
+  label: 'check-android-browser',
+  fallbackDirs: [join(process.env.WEB_ROOT, 'tiles')],
+});
 process.env.WIND_LOCAL_TEST = '1';
 process.env.WIND_IDENTITY_MODE = 'self-service';
 process.env.WIND_ENABLED_SERVICES = 'parcel';
@@ -65,10 +71,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('requestfailed', request => {
     const message = request.failure()?.errorText ?? '';
-    if (request.url().startsWith('https://tiles.openfreemap.org/') && !message.includes('ABORTED')) mapFailures.push(message);
+    if (new URL(request.url()).pathname.startsWith('/tiles/') && !message.includes('ABORTED')) mapFailures.push(message);
   });
   page.on('response', response => {
-    if (response.url().startsWith('https://tiles.openfreemap.org/') && response.status() >= 400) mapFailures.push(`HTTP ${response.status()}`);
+    if (new URL(response.url()).pathname.startsWith('/tiles/') && response.status() >= 400) mapFailures.push(`HTTP ${response.status()}`);
   });
   await page.waitForLoadState('domcontentloaded');
   // A pre-opened tab may have reached Chrome's error page before this server started.

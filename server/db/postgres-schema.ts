@@ -3,7 +3,7 @@ import type { Persistence } from './persistence.ts';
 import { migratePostgresAccountProfiles } from './account-profiles.ts';
 
 export const MIGRATION_LOCK = 5703001;
-export const POSTGRES_SCHEMA_VERSION = 66;
+export const POSTGRES_SCHEMA_VERSION = 78;
 const firstMigration = 3, skippedMigration = 24;
 
 /** Runtime probes inspect the migration ledger without creating or changing it. */
@@ -285,8 +285,63 @@ export async function initializePostgres(database: Persistence, schema: string) 
       await database.run(readFileSync(new URL('./postgres-shop-media.sql', import.meta.url), 'utf8'));
       await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(66,?)', Date.now());
     }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 67'))) {
+      await database.run(readFileSync(new URL('./postgres-money-indexes.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(67,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 68'))) {
+      await database.run(readFileSync(new URL('./postgres-profile-sessions.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(68,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 69'))) {
+      await database.run(readFileSync(new URL('./postgres-shop-commission.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(69,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 70'))) {
+      await database.run(readFileSync(new URL('./postgres-shop-minimum.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(70,?)', Date.now());
+    }
+    if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 71'))) {
+      await database.run(readFileSync(new URL('./postgres-traffic-intel.sql', import.meta.url), 'utf8'));
+      await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(71,?)', Date.now());
+    }
+    await migrateRecentFeatures(database);
     // Any row an import or an older build left without a revision gets one (cheap: only live offers are stored).
     await database.run('UPDATE order_offers SET revision = gen_random_uuid()::text WHERE revision IS NULL');
   });
+}
+
+async function migratePromoScope(database: Persistence) {
+  if (await database.one('SELECT version FROM schema_migrations WHERE version = 76')) return;
+  await database.run('ALTER TABLE promo_codes ADD COLUMN IF NOT EXISTS service_lines TEXT');
+  await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(76,?)', Date.now());
+}
+
+async function migrateRecentFeatures(database: Persistence) {
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 72'))) {
+    await database.run(readFileSync(new URL('./postgres-shop-item-description.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(72,?)', Date.now());
+  }
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 73'))) {
+    await database.run(readFileSync(new URL('./postgres-merchant-ops.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(73,?)', Date.now());
+  }
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 74'))) {
+    await database.run(readFileSync(new URL('./postgres-shop-money-refusals.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(74,?)', Date.now());
+  }
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 75'))) {
+    await database.run(readFileSync(new URL('./postgres-subscriptions-idempotency.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(75,?)', Date.now());
+  }
+  await migratePromoScope(database);
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 77'))) {
+    await database.run(readFileSync(new URL('./postgres-merchant-payout.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(77,?)', Date.now());
+  }
+  if (!(await database.one('SELECT version FROM schema_migrations WHERE version = 78'))) {
+    await database.run(readFileSync(new URL('./postgres-shop-refund-settlement.sql', import.meta.url), 'utf8'));
+    await database.run('INSERT INTO schema_migrations(version,applied_at) VALUES(78,?)', Date.now());
+  }
 }
 

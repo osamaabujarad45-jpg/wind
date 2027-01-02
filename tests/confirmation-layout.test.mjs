@@ -6,13 +6,18 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 
 test('merchant Accept follows prep time and Ready follows the packing controls', () => {
   const order = read('src/app/merchant/order/[id].tsx');
-  assert.match(order, /<Stepper value=\{prep\}[\s\S]*?<ShopLines order=\{order\} totalsOnly[\s\S]*?title=\{c.merchantAccept\}/);
-  assert.match(order, /title=\{c.merchantRemovePackage\}[\s\S]*?title=\{c.merchantReady\}[\s\S]*?packages: cleanPacking/);
+  const footer = order.split('const footer = ')[1].split('/** The change')[0];
+  const stepper = order.indexOf('<Stepper value={prep}');
+  const totals = order.indexOf('<ShopLines order={order} totalsOnly');
+  assert.ok(stepper >= 0 && totals > stepper, 'prep Stepper and collapsed ShopLines are in the body in that order');
+  assert.match(footer, /title=\{c.merchantAccept\}/);
+  assert.match(order, /title=\{c.merchantRemovePackage\}/);
+  assert.match(footer, /title=\{c.merchantReady\}[\s\S]*?packages: cleanPacking/);
 });
 
 test('the current total, fees and cash terms precede Place order in the cart body', () => {
   const cart = read('src/app/shop/cart.tsx').split('<Screen footer={footer} scrollRef={scroll}>')[1];
-  assert.match(cart, /shopDeliverTo[\s\S]*?shopCashAtDoor[\s\S]*?money\(\(goods \+ fees\) \/ 100\)[\s\S]*?shopGoodsEstimate[\s\S]*?shopDeliveryFeeLine[\s\S]*?shopServiceFee[\s\S]*?shopAgreedLimit[\s\S]*?shopCashOnly[\s\S]*?noChangeBook[\s\S]*?title=\{c.shopPlace\}/);
+  assert.match(cart, /shopDeliverTo[\s\S]*?shopGoodsEstimate[\s\S]*?shopDeliveryFeeLine[\s\S]*?shopServiceFee[\s\S]*?shopCashAtDoor[\s\S]*?money\(\(goods \+ fees\) \/ 100\)[\s\S]*?shopGoodsUpTo[\s\S]*?noChangeBook[\s\S]*?title=\{c.shopPlace\}/);
 });
 
 test('the captain accepts and sends a price from the selected job after its details', () => {
@@ -58,7 +63,9 @@ test('live-order acceptance shows its route and cash, and progression follows it
   const accept = order.split('  const accept = isDriver')[1].split('  const dockAccept')[0];
   assert.match(accept, /tripTitle\(order, language, rtl\)[\s\S]*?cashLabel, dueCents[\s\S]*?c.youEarn, captainShare[\s\S]*?title=\{c.accept\}/);
   const footer = order.split('footer={focusedPanel ? undefined : accept &&')[1].split('      {body}')[0];
-  assert.match(footer, /<BoundedFooter><View[\s\S]*?orderCode\(order.id\)[\s\S]*?SealToggles[\s\S]*?doorCollected[\s\S]*?codeLabel[\s\S]*?rideArrivalHint[\s\S]*?title=\{rideAction[\s\S]*?<\/BoundedFooter>/);
+  assert.match(footer, /<BoundedFooter><View[\s\S]*?SealToggles[\s\S]*?doorCollected[\s\S]*?codeLabel[\s\S]*?rideArrivalHint[\s\S]*?title=\{advanceTitle\}[\s\S]*?<\/BoundedFooter>/);
+  assert.match(order, /\{!!maneuver && <Txt variant="micro">\{orderCode\(order\.id\)\}<\/Txt>\}/, 'a captain with several parcels sees which one this is while directions cover the plate that names it');
+  assert.match(order, /const advanceTitle = [\s\S]{0,20}rideAction/);
   assert.doesNotMatch(footer, /<ScrollView/, 'the action and its proof fields scroll together');
 });
 
@@ -74,7 +81,8 @@ test('sign-up and catalogue saves follow their form disclosures and fields', () 
 test('booking pin confirmation follows the address and profile switching names its destination', () => {
   const booking = read('src/app/book.tsx');
   const pinSection = booking.split("{step === 'pin' && <>")[1].split("{step === 'trip' && <MapSheet")[0];
-  assert.match(pinSection, /styles\.pinAddress[\s\S]*?c\.confirmPickupSpot[\s\S]*?onPress=\{confirmPinSpot\}/);
+  assert.match(pinSection, /styles\.pinAddress[\s\S]*?title=\{pinServed && pinParcelPrice !== null \? fill\(c\.pinNeededUse[\s\S]*?: pinConfirm\}[\s\S]*?onPress=\{confirmPinSpot\}/);
+  assert.match(booking, /const pinConfirm = [^;]*c\.confirmPickupSpot/);
   const profiles = read('src/app/profiles.tsx');
   assert.match(profiles, /const switchWarning = confirm[\s\S]*?c.profileSwitchTo[\s\S]*?c.profileShopSwitch[\s\S]*?\{switchWarning\}\{submitSwitch\}/);
 });

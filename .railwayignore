@@ -1,6 +1,12 @@
 # Upload only the API and web-build inputs. Never send phone fixtures, native builds or secrets.
 *
 !Dockerfile
+!infra/
+infra/*
+!infra/vm-israel/
+infra/vm-israel/*
+!infra/vm-israel/build-release.sh
+!infra/vm-israel/publish-apk.sh
 !.dockerignore
 !railway.json
 !package.json
@@ -24,6 +30,7 @@
 !scripts/
 !scripts/runtime-dependencies.mjs
 !scripts/runtime-sources.mjs
+!scripts/retired-api-hosts.json
 **/.env*
 **/*.db*
 **/*.log

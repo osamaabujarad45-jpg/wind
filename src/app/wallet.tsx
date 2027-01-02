@@ -3,12 +3,14 @@ import { useApi } from '../api';
 import { formatMoney } from '../format-money';
 import { aloud, ltr } from '../model';
 import { useFormat } from '../parts';
-import { space } from '../theme';
-import { Card, Empty, Header, Loading, Screen, Section, Txt, useCopy } from '../ui';
-import { MoneyLine, SkeletonList } from '../wind-kit';
+import { radius, space } from '../theme';
+import { useTheme } from '../theme-context';
+import { Empty, Header, Loading, Screen, Section, Txt, useCopy } from '../ui';
+import { MoneyLine, SignPanel, SkeletonList } from '../wind-kit';
 import type { WalletBalanceSummary, WalletCreditKind } from '../wallet-contract';
 
 export default function Wallet() {
+  const { colors, palette, shadow } = useTheme();
   const { c, language } = useCopy();
   const { date } = useFormat();
   const { data, error, reload } = useApi<WalletBalanceSummary>('/me/wallet');
@@ -25,17 +27,17 @@ export default function Wallet() {
       };
       const nextExpiry = data.nextExpiryAt != null ? `${c.walletExpires} ${date(data.nextExpiryAt)}` : undefined;
       return <>
-        <Card>
-          <Txt variant="caption">{c.walletAvailable}</Txt>
-          <Txt variant="display" header accessibilityLabel={aloud(`${c.walletAvailable}: ${format(data.availableMajor)}`)}>
+        <SignPanel style={{ marginBottom: space[6], gap: 0 }}>
+          <Txt variant="label" style={{ color: colors.onSignSoft }}>{c.walletAvailable}</Txt>
+          <Txt variant="display" header style={{ color: colors.onSign }} accessibilityLabel={aloud(`${c.walletAvailable}: ${format(data.availableMajor)}`)}>
             {format(data.availableMajor)}
           </Txt>
-          {nextExpiry && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{nextExpiry}</Txt>}
-        </Card>
+          {nextExpiry && <Txt variant="caption" style={{ color: colors.onSignSoft, fontVariant: ['tabular-nums'] }}>{nextExpiry}</Txt>}
+        </SignPanel>
         <Section title={c.walletCredits} />
         {data.credits.length === 0
           ? <Empty icon="wallet-outline" title={c.walletNoCredits} />
-          : <View>
+          : <View style={[{ backgroundColor: palette.card, borderRadius: radius.lg, paddingHorizontal: space[4], paddingTop: space[2] }, shadow]}>
             {data.credits.map((credit, index) => {
               const caption = `${ltr(credit.code)} · ${c.walletExpires} ${date(credit.expiresAt)}`;
               return <View key={credit.code}>

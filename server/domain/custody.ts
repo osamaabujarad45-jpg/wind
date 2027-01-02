@@ -14,7 +14,7 @@ const failureCodes = new Set<string>([...exceptionReasons, 'wrong_or_missing_ite
 const decisionCodes = new Set(['reattempt', 'return', 'confirm_return']);
 const fromEvent: Record<string, CustodyKind> = {
   PICKUP_FAILED: 'pickup_failed', DELIVERY_EXCEPTION: 'held', EXCEPTION_RESOLVED: 'decided', COURIER_BLOCKED: 'blocked',
-  RETURN_COMPLETED: 'returned', ORDER_CANCELLED_BY_ADMIN: 'cancelled',
+  RETURN_COMPLETED: 'returned', ORDER_CANCELLED_BY_ADMIN: 'cancelled', ORDER_CANCELLED_BY_PARTNER: 'cancelled',
   OFFICE_RECEIVED: 'office_received', OFFICE_COLLECTED: 'office_collected', OFFICE_DONATED: 'office_donated', OFFICE_DESTROYED: 'office_destroyed',
 };
 
@@ -38,7 +38,7 @@ export function registerCustodyRoutes(route: Register, deps: Deps) {
     if (o!.assigned_at) steps.push({ at: Number(o!.assigned_at), kind: 'assigned', by: 'driver', ...(o!.driver_name && { driver: String(o!.driver_name) }) });
     if (o!.picked_up_at) steps.push({ at: Number(o!.picked_up_at), kind: 'picked_up', by: 'driver' });
     const events = await deps.db.all(`SELECT e.action, e.detail, e.created_at, a.role FROM security_events e JOIN users a ON a.id = e.actor_id
-      WHERE e.order_id = ? AND e.action IN ('PICKUP_FAILED','DELIVERY_EXCEPTION','EXCEPTION_RESOLVED','COURIER_BLOCKED','RETURN_COMPLETED','ORDER_CANCELLED_BY_ADMIN',
+      WHERE e.order_id = ? AND e.action IN ('PICKUP_FAILED','DELIVERY_EXCEPTION','EXCEPTION_RESOLVED','COURIER_BLOCKED','RETURN_COMPLETED','ORDER_CANCELLED_BY_ADMIN','ORDER_CANCELLED_BY_PARTNER',
         'CUSTODY_TAKEN','ELIGIBILITY_CUSTODY_RECOVERY','OFFICE_RECEIVED','OFFICE_COLLECTED','OFFICE_DONATED','OFFICE_DESTROYED') ORDER BY e.created_at, e.id`, id);
     let supportTransferShown = false;
     for (const e of events) {
@@ -60,7 +60,8 @@ export function registerCustodyRoutes(route: Register, deps: Deps) {
       const blocked = action === 'COURIER_BLOCKED' && Number.isSafeInteger(Number(detail.driverId))
         ? (await deps.db.one('SELECT name FROM users WHERE id = ?', Number(detail.driverId)))?.name : undefined;
       const until = e.action === 'OFFICE_RECEIVED' ? Number(e.created_at) + (detail.perishable ? OFFICE_HOLD.perishable : OFFICE_HOLD.other) : undefined;
-      steps.push({ at: Number(e.created_at), kind, by: e.role === 'admin' ? 'support' : 'driver', ...(reason && { reason }), ...(until && { until }), ...(blocked && { driver: String(blocked) }) });
+      const by: CustodyStep['by'] = e.role === 'admin' ? 'support' : action === 'ORDER_CANCELLED_BY_PARTNER' ? 'sender' : 'driver';
+      steps.push({ at: Number(e.created_at), kind, by, ...(reason && { reason }), ...(until && { until }), ...(blocked && { driver: String(blocked) }) });
     }
     if (o!.status === 'completed' && o!.completed_at) steps.push({ at: Number(o!.completed_at), kind: 'delivered', by: 'driver' });
     // A return can also close through custody recovery, with no RETURN_COMPLETED event.

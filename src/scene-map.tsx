@@ -1,7 +1,7 @@
-// The baseline map (MapLibre + OpenFreeMap, public/map.html) as the screens use it. One SceneMap can change between a plain
+// The baseline self-hosted MapLibre page (public/map.html) as the screens use it. One SceneMap can change between a plain
 // map, a centre pin and a drawn trip without reloading, so a booking keeps one map from search to request.
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import type { MapPlaceTap } from './map-bridge';
 import { currentMapHost, type MapHost } from './map-host-state';
@@ -13,6 +13,7 @@ import { fill as fillIn, maxScale, useCopy } from './ui'; // `fill` is also the 
 import { themedStyles, useTheme } from './theme-context';
 import { face } from './theme';
 import { aloud } from './model';
+import { useMapRecovery } from './map-recovery';
 
 export type SceneMapInsets = MapInsets;
 
@@ -22,7 +23,7 @@ export type SceneMapProps = {
   center?: Point | null; zoom?: number;
   pickup?: Point | null; dropoff?: Point | null;
   driver?: RouteMapProps['driver']; driverVehicle?: RouteMapProps['driverVehicle']; road?: RouteMapProps['road']; approach?: RouteMapProps['approach']; closed?: RouteMapProps['closed'];
-  focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean;
+  focus?: RouteMapProps['focus']; stale?: boolean; follow?: boolean; journey?: boolean;
   night?: boolean; // design system v2: the Night map; follows the app theme when absent
   user?: UserDot | null; insets?: SceneMapInsets; labels?: { pickup?: string; dropoff?: string } | null; eta?: string | null;
   cars?: Point[] | null; // RIDE-14: unnamed nearby cars on a plain map (browse or pin)
@@ -86,60 +87,213 @@ function HostedScene({ host, ...props }: SceneMapProps & { host: MapHost }) {
   return null;
 }
 
+function useWebMounted() {
+  const [mounted, setMounted] = useState(Platform?.OS !== 'web');
+  useEffect(() => {
+    if (Platform?.OS !== 'web') return;
+    const frame = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return mounted;
+}
+
+function renderSceneMapFailure({ fill, height, ground, fallback, insets, failure, c, onRetry, styles }: {
+  fill?: boolean; height: number; ground: string; fallback?: ReactNode;
+  insets: { top: number; bottom: number; left: number; right: number };
+  failure?: string; c: { retry: string }; onRetry: () => void; styles: ReturnType<typeof useStyles>;
+}) {
+  return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
+    {fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
+    <ScrollView style={{ position: 'absolute', ...insets }} contentContainerStyle={styles.slot}>
+      <Pressable onPress={onRetry} accessibilityRole="button"
+        accessibilityLiveRegion={failure ? 'polite' : 'none'}
+        accessibilityLabel={aloud(failure ? `${failure} — ${c.retry}` : c.retry)}
+        style={styles.retry}>
+        {!!failure && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{failure}</Text>}
+        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
+      </Pressable>
+    </ScrollView>
+  </View>;
+}
+
+function buildLiveDriver(driver: RouteMapProps['driver'], vehicle: RouteMapProps['driverVehicle']) {
+  if (!driver) return null;
+  return {
+    latitude: driver.latitude,
+    longitude: driver.longitude,
+    heading: driver.heading ?? null,
+    accuracy: driver.accuracy ?? null,
+    ...(vehicle && { vehicle }),
+  };
+}
+
+function buildUserDot(user: UserDot | null | undefined) {
+  if (!user) return null;
+  return {
+    latitude: user.latitude,
+    longitude: user.longitude,
+    accuracy: user.accuracy ?? null,
+  };
+}
+
+function resolveFailureInsets(insets?: SceneMapInsets) {
+  return {
+    top: insets?.top ?? 0,
+    bottom: insets?.bottom ?? 0,
+    left: insets?.left ?? 0,
+    right: insets?.right ?? 0,
+  };
+}
+
+function resolveMapMargin(props: SceneMapProps, height: number) {
+  if (props.padding !== undefined) return props.padding;
+  return props.fill ? 56 : Math.round(Math.min(56, height / 5));
+}
+
+function buildAccessibleTitle(mode: SceneMapProps['mode'], spokenLabel: string | undefined, c: ReturnType<typeof useCopy>['c']) {
+  if (mode === 'pin') return c.setOnMap;
+  return spokenLabel ?? c.routeOnMap;
+}
+
+function buildMapConfig(
+  props: SceneMapProps,
+  meta: {
+    language: 'ar' | 'en';
+    still: boolean;
+    night: boolean;
+    margin: number;
+    liveDriver: ReturnType<typeof buildLiveDriver>;
+    dot: ReturnType<typeof buildUserDot>;
+    spokenLabel: string | undefined;
+    c: ReturnType<typeof useCopy>['c'];
+  },
+) {
+  return {
+    mode: props.mode,
+    ...(props.pinKind && { pinKind: props.pinKind }),
+    fullScreen: !!props.fill,
+    language: meta.language,
+    still: meta.still,
+    center: props.center,
+    zoom: props.zoom,
+    pickup: props.pickup,
+    dropoff: props.dropoff,
+    driver: meta.liveDriver,
+    user: meta.dot,
+    insets: props.insets,
+    recenter: meta.c.recenter,
+    tilt: !!props.tilt,
+    tiltHidden: !!props.tiltHidden,
+    aerial: !!props.aerial,
+    controlsSide: props.controlsSide,
+    creditsHidden: !!props.inert,
+    buildings: meta.c.map3d,
+    flat: meta.c.map2d,
+    accessibleTitle: buildAccessibleTitle(props.mode, meta.spokenLabel, meta.c),
+    ...(meta.night && { theme: 'night' as const }),
+    padding: meta.margin,
+  };
+}
+
+function buildRouteStops(props: SceneMapProps) {
+  if (props.mode !== 'route') return undefined;
+  if (!props.pickup) return undefined;
+  if (!props.dropoff) return undefined;
+  return { pickup: props.pickup, dropoff: props.dropoff };
+}
+
+function buildMapUpdate(
+  props: SceneMapProps,
+  meta: {
+    night: boolean;
+    margin: number;
+    liveDriver: ReturnType<typeof buildLiveDriver>;
+    dot: ReturnType<typeof buildUserDot>;
+    spokenLabel: string | undefined;
+  },
+) {
+  return {
+    mode: props.mode,
+    ...(props.pinKind && { pinKind: props.pinKind }),
+    ...(props.center && { center: props.center }),
+    ...(Number.isFinite(props.zoom) && { zoom: props.zoom }),
+    ...buildRouteStops(props),
+    driver: meta.liveDriver,
+    road: props.road ?? null,
+    approach: props.approach ?? null,
+    closed: props.closed ?? [],
+    focus: props.focus ?? null,
+    stale: !!props.stale,
+    follow: !!props.follow,
+    journey: !!props.journey,
+    user: meta.dot,
+    insets: props.insets ?? { top: 0, bottom: 0 },
+    labels: props.labels ?? null,
+    eta: props.eta ?? null,
+    ...(meta.spokenLabel && { label: meta.spokenLabel }),
+    cars: mapCars(props.cars),
+    theme: meta.night ? 'night' as const : 'day' as const,
+    padding: meta.margin,
+    tilt: !!props.tilt,
+    tiltHidden: !!props.tiltHidden,
+    aerial: !!props.aerial,
+    creditsHidden: !!props.inert,
+    ...(props.scene !== undefined && { scene: props.scene }),
+  };
+}
+
+function renderLoadingOverlay(ground: string, color: string, label: string | undefined, styles: ReturnType<typeof useStyles>) {
+  return <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
+    accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={aloud(label)}>
+    <ActivityIndicator color={color} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden />
+  </View>;
+}
+
+function resolveNightGround(propNight: boolean | undefined, themeName: string) {
+  const night = propNight ?? themeName === 'night';
+  return { night, ground: night ? MAP_GROUND_NIGHT : MAP_GROUND };
+}
+
+function resolveFailureMessage(mode: SceneMapProps['mode'], onFail: SceneMapProps['onFail'], fallback: string) {
+  return mode === 'pin' && onFail ? undefined : fallback;
+}
+
 export function SceneMapView(props: SceneMapProps) {
   const theme = useTheme(), { palette } = theme;
   const styles = useStyles();
-  const { mode, pinKind, height = 220, fill, center, zoom, pickup, dropoff, driver, road, approach, closed, focus, stale, follow, user, insets, labels, eta, label, cars } = props;
-  const spokenLabel = aloud(label); // the frame title and the map's aria-label are only ever read aloud
+  const { height = 220, fill, mode, driver, user, insets, label } = props;
+  const spokenLabel = aloud(label);
   const { c, language } = useCopy();
   const still = useReducedMotion();
   const [attempt, setAttempt] = useState(0);
   const [drawn, setDrawn] = useState<string | null>(null);
-  // A theme change (sunset, or a new choice in Account) restyles the running page in place; only the language or a Retry boots it again.
-  const night = props.night ?? theme.name === 'night', ground = night ? MAP_GROUND_NIGHT : MAP_GROUND;
+  const { night, ground } = resolveNightGround(props.night, theme.name);
   const run = `${language}:${attempt}`;
-  // A failure belongs to the page that failed: a Retry or a new language boots a new page, which loads before it is ready.
   const [failedRun, setFailedRun] = useState<string | null>(null);
+  const webMounted = useWebMounted();
   const failed = failedRun === run;
+  useMapRecovery(failed, () => setAttempt(n => n + 1));
   const loading = useRef(props.onLoading);
   useEffect(() => { loading.current = props.onLoading; });
   useEffect(() => { loading.current?.(); }, [run]);
-  if (failed) return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    {props.fallback ?? <View style={[StyleSheet.absoluteFill, { backgroundColor: ground }]} />}
-    <View style={[StyleSheet.absoluteFill, styles.cover]} accessibilityLiveRegion="polite">
-      <Pressable onPress={() => setAttempt(n => n + 1)} accessibilityRole="button"
-        accessibilityLabel={aloud(c.mapLoadFailed ? `${c.mapLoadFailed} — ${c.retry}` : c.retry)}
-        style={[styles.retry, { transform: [
-          { translateX: ((insets?.left ?? 0) - (insets?.right ?? 0)) / 2 },
-          { translateY: ((insets?.top ?? 0) - (insets?.bottom ?? 0)) / 2 },
-        ] }]}>
-        {!!c.mapLoadFailed && <Text maxFontSizeMultiplier={maxScale} style={styles.failText}>{c.mapLoadFailed}</Text>}
-        <Text maxFontSizeMultiplier={maxScale} style={styles.retryText}>{c.retry}</Text>
-      </Pressable>
-    </View>
-  </View>;
-  const liveDriver = driver ? { latitude: driver.latitude, longitude: driver.longitude, heading: driver.heading ?? null, accuracy: driver.accuracy ?? null, ...(props.driverVehicle && { vehicle: props.driverVehicle }) } : null;
-  const dot = user ? { latitude: user.latitude, longitude: user.longitude, accuracy: user.accuracy ?? null } : null;
-  const margin = props.padding ?? (fill ? 56 : Math.round(Math.min(56, height / 5))); // markers clear of the edges without zooming a short map out
-  const config = { mode, ...(pinKind && { pinKind }), fullScreen: !!fill, language, still, center, zoom, pickup, dropoff, driver: liveDriver, user: dot, insets, recenter: c.recenter,
-    tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, aerial: !!props.aerial, controlsSide: props.controlsSide, creditsHidden: !!props.inert, buildings: c.map3d, flat: c.map2d,
-    // the frame's name on the web, in the reader's language
-    accessibleTitle: mode === 'pin' ? c.setOnMap : spokenLabel ?? c.routeOnMap, ...(night && { theme: 'night' as const }),
-    padding: margin };
-  const update = { mode, ...(pinKind && { pinKind }), ...(center && { center }), ...(Number.isFinite(zoom) && { zoom }), ...(mode === 'route' && pickup && dropoff ? { pickup, dropoff } : {}), driver: liveDriver, road: road ?? null, approach: approach ?? null,
-    // Cleared fields cross as cleared: the next screen on a shared page never keeps the last one's focus or insets.
-    closed: closed ?? [], focus: focus ?? null, stale: !!stale, follow: !!follow, user: dot, insets: insets ?? { top: 0, bottom: 0 }, labels: labels ?? null, eta: eta ?? null, ...(spokenLabel && { label: spokenLabel }),
-    // Always send the collection so a later empty response removes markers from the page.
-    cars: mapCars(cars),
-    theme: night ? 'night' as const : 'day' as const, padding: margin, tilt: !!props.tilt, tiltHidden: !!props.tiltHidden, aerial: !!props.aerial, creditsHidden: !!props.inert, ...(props.scene !== undefined && { scene: props.scene }) };
+  if (failed) {
+    return renderSceneMapFailure({
+      fill, height, ground, fallback: props.fallback, insets: resolveFailureInsets(insets),
+      failure: resolveFailureMessage(mode, props.onFail, c.mapLoadFailed),
+      c, onRetry: () => setAttempt(n => n + 1), styles,
+    });
+  }
+  const liveDriver = buildLiveDriver(driver, props.driverVehicle);
+  const dot = buildUserDot(user);
+  const margin = resolveMapMargin(props, height);
+  const config = buildMapConfig(props, { language, still, night, margin, liveDriver, dot, spokenLabel, c });
+  const update = buildMapUpdate(props, { night, margin, liveDriver, dot, spokenLabel });
   return <View style={fill ? StyleSheet.absoluteFill : { height, width: '100%' }}>
-    {/* Never a blank box while the page loads over a slow connection. */}
-    {drawn !== run && <View style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: ground }]} pointerEvents="none"
-      accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite" accessibilityLabel={aloud(c.loadingState)}>
-      <ActivityIndicator color={palette.olive} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden />
-    </View>}
-    <MapPage key={run} config={config} update={update} height={height} fill onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving} onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
-      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />
+    {drawn !== run && renderLoadingOverlay(ground, palette.forest, c.loadingState, styles)}
+    {webMounted && <MapPage key={run} config={config} update={update} height={height} fill
+      onCenter={props.onCenter} onZoom={props.onZoom} onGesture={props.onGesture} onMoving={props.onMoving}
+      onPoi={props.onPoi} onCredits={props.onCredits} onAerialFallback={props.onAerialFallback}
+      onReady={() => { setDrawn(run); props.onReady?.(); }} onFail={() => { setFailedRun(run); props.onFail?.(); }} />}
   </View>;
 }
 
@@ -148,7 +302,7 @@ export function BaselineRoute(props: RouteMapProps) {
   const { c } = useCopy();
   const { pickup, dropoff, driver } = props;
   return <SceneMap mode="route" pickup={pickup} dropoff={dropoff} driver={driver} driverVehicle={props.driverVehicle} road={props.road} approach={props.approach} closed={props.closed} focus={props.focus}
-    stale={props.stale} follow={props.follow} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
+    stale={props.stale} follow={props.follow} journey={props.journey} height={props.height} fill={props.fill} insets={props.insets} user={props.user} eta={props.eta} labels={props.stopLabels} padding={props.padding}
     shared={props.shared} tilt={props.tilt} tiltHidden={props.tiltHidden}
     label={`${c.routeOnMap}: ${fillIn(c.routeFromTo, { from: props.pickupTitle, to: props.dropoffTitle })}${driver ? ` · ${props.driverTitle ?? ''}` : ''}`} onFail={props.onFail}
     fallback={<RoutePreview {...props} insets={props.fallbackInsets ?? props.insets} />} />;
@@ -162,7 +316,8 @@ export function BaselinePin({ center, onChange, onGesture, onMoving, onLoading, 
 
 const useStyles = themedStyles(palette => StyleSheet.create({
   cover: { alignItems: 'center', justifyContent: 'center' },
-  retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: 12 },
+  slot: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  retry: { minWidth: 48, minHeight: 48, maxWidth: '100%', flexShrink: 0, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.card, borderWidth: 1, borderColor: palette.field, borderRadius: 12 },
   failText: { fontFamily: face.regular, fontSize: 13, lineHeight: 23, color: palette.secondary, textAlign: 'center' },
   retryText: { fontFamily: face.medium, fontSize: 15, lineHeight: 26, color: palette.ink, textAlign: 'center' },
 }));

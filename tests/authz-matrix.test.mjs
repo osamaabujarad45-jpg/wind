@@ -73,9 +73,15 @@ try {
   const controlCash = (token, headers) => proxyRequest('/admin/cash', { ...headers, Authorization: 'Bearer ' + token });
   process.env.WIND_CONTROL_OWNER_ID = ownerId;
   try {
-    assert.equal((await controlLogin('0599810001', {})).status, 403);
+    const knownKey = `login-known:${createHash('sha256').update('0599810001').digest('hex')}:%`;
+    db.prepare('DELETE FROM request_limits WHERE key LIKE ?').run(knownKey);
+    const used = () => db.prepare("SELECT COALESCE(SUM(count),0) n FROM request_limits WHERE key LIKE '/api/auth/login:%'").get().n;
+    const before = used();
+    assert.deepEqual(await controlLogin('0599810001', {}), { status: 401, data: { error: 'wrong_credentials' } });
+    assert.equal(used(), before + 1, 'a refused sign-in still uses the address allowance');
+    assert.equal(db.prepare('SELECT 1 FROM request_limits WHERE key LIKE ?').get(knownKey), undefined);
     assert.equal((await controlLogin('0599810001', privateHeaders)).status, 200);
-    assert.equal((await controlLogin('0599810008', privateHeaders)).status, 403);
+    assert.equal((await controlLogin('0599810008', privateHeaders)).status, 401);
     assert.equal((await controlCash(admin.token, {})).status, 401);
     assert.equal((await controlCash(admin.token, { Host: privateHeaders.Host })).status, 401);
     assert.equal((await controlCash(admin.token, { 'X-Wind-Control': 'owner-pc' })).status, 401);
@@ -86,34 +92,35 @@ try {
     assert.equal(stats.data.adminPushAvailable, false);
     db.prepare("UPDATE users SET status='pending' WHERE id=?").run(admin.user.id);
     try {
-      assert.equal((await controlLogin('0599810001', privateHeaders)).status, 403);
+      assert.equal((await controlLogin('0599810001', privateHeaders)).status, 401);
       assert.equal((await controlCash(admin.token, privateHeaders)).status, 401);
     } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
     assert.equal((await call('/me', { token: customer.token })).user.id, customer.user.id);
     // Private owner-device token gate (ps.wind.app.control): fail-closed unless hash + active owner match.
     const deviceSecret = 'owner-device-secret-token-20261213-high-entropy-value';
     const deviceHash = createHash('sha256').update(deviceSecret).digest('hex');
-    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 401);
     assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
     process.env.WIND_CONTROL_DEVICE_TOKEN_HASH = 'not-a-valid-sha256';
-    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+    assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 401);
+    assert.equal((await controlLogin('0599810001', privateHeaders)).status, 200);
     process.env.WIND_CONTROL_DEVICE_TOKEN_HASH = deviceHash;
     try {
-      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': 'wrong-token-value-with-enough-length-for-check' })).status, 403);
-      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': [deviceSecret, deviceSecret] })).status, 403);
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': 'wrong-token-value-with-enough-length-for-check' })).status, 401);
+      assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': [deviceSecret, deviceSecret] })).status, 401);
       assert.equal(adminRequestAllowed(admin.user.id, 'admin', {
         socket: { remoteAddress: '198.51.100.10' },
         headers: { host: 'windapp-ps.israelcentral.cloudapp.azure.com', 'x-wind-control-device': `${deviceSecret}, ${deviceSecret}` },
         headersDistinct: { 'x-wind-control-device': [deviceSecret, deviceSecret] },
       }, 'active'), false, 'duplicate X-Wind-Control-Device headers must be rejected');
-      assert.equal((await controlLogin('0599810008', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+      assert.equal((await controlLogin('0599810008', { 'X-Wind-Control-Device': deviceSecret })).status, 401);
       assert.equal((await controlCash(demotedAdmin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
       assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 200);
       assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 200);
       for (const badStatus of ['pending', 'blocked']) {
         db.prepare('UPDATE users SET status=? WHERE id=?').run(badStatus, admin.user.id);
         try {
-          assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 403);
+          assert.equal((await controlLogin('0599810001', { 'X-Wind-Control-Device': deviceSecret })).status, 401);
           assert.equal((await controlCash(admin.token, { 'X-Wind-Control-Device': deviceSecret })).status, 401);
         } finally { db.prepare("UPDATE users SET status='active' WHERE id=?").run(admin.user.id); }
       }
@@ -258,10 +265,10 @@ try {
   const ids = { orderId: order.id };
   const bodyFor = method => (['POST', 'PATCH', 'PUT'].includes(method) ? { body: {} } : {});
 
-  // 2. Every admin/opencode route across installed + additive inventories refuses customer, driver, pending-driver, demoted-admin, and blocked tokens.
+  // 2. Every admin route across installed + additive inventories refuses customer, driver, pending-driver, demoted-admin, and blocked tokens.
   const installedAdmin = installed.endpoints.filter(e => e.roles === 'admin' || e.path.startsWith('/api/admin/')).map(e => ({ ...e, additive: false }));
   const additiveAdmin = additions.modules.flatMap(m => m.endpoints)
-    .filter(e => e.path.startsWith('/api/admin/') || e.path.startsWith('/api/opencode'))
+    .filter(e => e.path.startsWith('/api/admin/'))
     .map(e => ({ ...e, additive: true }));
   assert.ok(additiveAdmin.some(e => e.method === 'POST' && e.path === '/api/admin/orders/:id/pickup-pay-review'));
   const adminEndpoints = [...installedAdmin, ...additiveAdmin];
