@@ -16,6 +16,7 @@ import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.t
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
 import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
+import { checkRefundCustody } from './support/shop-refund.mjs';
 import { checkCancellationRequests } from './support/shop-cancellation.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
@@ -28,6 +29,7 @@ delete process.env.OSRM_URL;
 const { persistence, shutdown, server, promote, shopSweep, remindOfficeJobs, recoverBlockReviews } = await import('../server/main.ts');
 // One reader for both backends: tests/pg-shop.mjs runs this same file on PostgreSQL.
 const one = (sql, ...args) => persistence.atomic({ purpose: 'test' }, () => persistence.one(sql, ...args));
+export let refundCases;
 await new Promise(resolve => server.listen(0, resolve));
 const realFetch = globalThis.fetch;
 const sends = [];
@@ -701,6 +703,10 @@ try {
   const payable = async () => (await call('/merchant/statement', { token: owner.token })).payableAgorot;
   const cleared = await payable();
   assert.ok(cleared > 0);
+  // Keep one agora outstanding even after all paid goods are refunded, so
+  // the earlier trip credits cannot settle this shop during the hold test.
+  const startDebt = (await call('/driver/cash', { token: captain.token })).owedCents;
+  if (startDebt <= 0) await owe(1 - startDebt);
   const short = await soldFor(value => value - 1000, 'PARTIAL_PAYMENT', 'wind');
   assert.equal(await payable(), cleared, 'a new unpaid delivery holds only its net merchant contribution');
   await err(...refundOf(short.id, short.value - 999), 400, 'invalid_amount');
@@ -750,6 +756,8 @@ try {
   };
   const reverseSynthetic = id => call(`/admin/cash/${id}/reverse`, { token: admin.token, body: { reason: 'MER-07 cleanup', requestId: randomUUID() } });
 
+  refundCases = await checkRefundCustody({ call, err, db: persistence, one, admin, owner, captain,
+    soldFor, captainCash, zeroCaptainBalance, owe });
   // A newer cash job must not release goods until the last agora of this order is handed over.
   await zeroCaptainBalance();
   const fifo = await finishHeldShop();
@@ -972,8 +980,16 @@ try {
 
   if (persistence.backend === 'sqlite') {
     assert.notEqual((await assertShiftMatchesApp(call, admin.token, process.env.DB_PATH)).totals.shiftShopCents, 0);
+    const refundedSale = refundCases.merchant;
     const sold = (await one("SELECT order_id FROM shop_ledger WHERE book = 'wind' AND kind = 'commission' ORDER BY id LIMIT 1")).order_id;
     assertDamageCaught(process.env.DB_PATH, [
+      ['shop_refund_transfer', refundedSale, "DELETE FROM shop_ledger WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET amount_agorot = 999 WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET driver_id = actor_id WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET reference = 'other' WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET order_id = NULL WHERE kind = 'refund_relief' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "DELETE FROM security_events WHERE action = 'SHOP_REFUND' AND order_id = ?"],
+      ['shop_refund_transfer', refundedSale, "UPDATE shop_ledger SET driver_id = actor_id WHERE kind = 'refund' AND order_id = ?"],
       ['shop_commission', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'wind' AND kind = 'commission' AND order_id = ?"],
       ['shop_goods', sold, "UPDATE shop_ledger SET amount_agorot = amount_agorot + 1 WHERE book = 'merchant' AND kind = 'goods' AND order_id = ?"],
       ['shop_service_fee', sold, 'UPDATE shop_orders SET service_fee_agorot = service_fee_agorot + 1 WHERE order_id = ?'],

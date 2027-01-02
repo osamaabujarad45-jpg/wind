@@ -1,5 +1,7 @@
 import { needStaff, staffActor } from './ops.ts';
 import { shopCollection } from './money.ts';
+import { captainTripPaySql, refundBooksSql, verifiedRefund } from './shop-refund-books.ts';
+import type { FundedRefund } from './shop-refund-custody.ts';
 import { randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
 
@@ -115,9 +117,47 @@ export class Ledger {
         : [{ accountId: other.id, debitMinor: n }, { accountId: receivable.id, creditMinor: n }],
     };
   }
+  private async refundJournal(refund: FundedRefund): Promise<Journal> {
+    const { orderId, driverId, payer, source, amount, actorId, businessRef, reason } = refund;
+    const debit = payer === 'merchant'
+      ? await this.ensureAccount('platform:shop_goods_payable', 'merchant_cod_payable', null)
+      : await this.ensureAccount('platform:operating_expense', 'operating_expense', null);
+    const credit = source === 'captain'
+      ? await this.ensureAccount(`driver:${driverId}:receivable`, 'driver_receivable', driverId)
+      : await this.ensureAccount('platform:provider_clearing', 'provider_clearing', null);
+    return { businessRef, kind: 'refund', orderId, actorId, reason,
+      entries: [{ accountId: debit.id, debitMinor: amount }, { accountId: credit.id, creditMinor: amount }] };
+  }
+  async postShopRefund(refund: FundedRefund) {
+    if (await ledgerAvailable(this.db)) await this.postJournal(await this.refundJournal(refund));
+  }
+  private async importCollections(post: (journal: Journal) => Promise<void>) {
+    for (const s of await this.db.all(`SELECT s.*, o.driver_id, o.collected_cents FROM shop_orders s JOIN orders o ON o.id=s.order_id
+      WHERE o.status='completed' AND o.driver_id IS NOT NULL ORDER BY s.order_id`)) {
+      const amounts = shopCollection(Number(s.collected_cents ?? 0), Number(s.delivery_fee_agorot),
+        Number(s.goods_agorot ?? 0), Number(s.service_fee_agorot));
+      const journal = await this.shopJournal(Number(s.order_id), Number(s.driver_id), 'collection', amounts);
+      if (journal) await post(journal);
+    }
+  }
+  private async importShop(post: (journal: Journal) => Promise<void>) {
+    if (!(await this.db.one("SELECT to_regclass('shop_orders') AS t"))?.t) return;
+    await this.importCollections(post);
+    // Include cancellations, block reviews and paid retries, even when the order never reached delivery.
+    for (const trip of await this.db.all(`SELECT order_id, driver_id, amount_agorot FROM shop_ledger WHERE ${captainTripPaySql} ORDER BY id`)) {
+      const journal = await this.shopJournal(Number(trip.order_id), Number(trip.driver_id), 'trip', { trip: Number(trip.amount_agorot) });
+      if (journal) await post(journal);
+    }
+    for (const row of await this.db.all(refundBooksSql('postgres'))) {
+      const refund = verifiedRefund(row) ?? this.fail(409, 'idempotency_conflict');
+      await post(await this.refundJournal(refund));
+    }
+  }
   async importLegacy(actor: Actor) {
     await this.gate(); needStaff(await staffActor(this.db, actor), this.fail, 'finance');
-    return this.tx(async () => {
+    // The HTTP envelope commits handled refusals. A damaged receipt must
+    // roll back even the valid journals imported before it in this batch.
+    return this.tx(() => this.db.savepoint(async () => {
       needStaff(await staffActor(this.db, actor, true), this.fail, 'finance');
       const revenue = await this.ensureAccount('platform:revenue', 'platform_revenue', null);
       const promo = await this.ensureAccount('platform:promo_expense', 'promo_expense', null);
@@ -132,20 +172,7 @@ export class Ledger {
         if (commission > 0) await post({ businessRef: `order:${order.id}:commission`, kind: 'commission_accrual', orderId: Number(order.id), entries: [{ accountId: receivable.id, debitMinor: commission }, { accountId: revenue.id, creditMinor: commission }] });
         if (discount > 0 && !(order.status === 'returned' && noFare.has(Number(order.id)))) await post({ businessRef: `order:${order.id}:discount`, kind: 'discount_funding', orderId: Number(order.id), entries: [{ accountId: promo.id, debitMinor: discount }, { accountId: receivable.id, creditMinor: discount }] });
       }
-      if ((await this.db.one("SELECT to_regclass('shop_orders') AS t"))?.t) {
-        for (const s of await this.db.all(`SELECT s.*, o.driver_id, o.collected_cents FROM shop_orders s JOIN orders o ON o.id=s.order_id
-          WHERE o.status='completed' AND o.driver_id IS NOT NULL ORDER BY s.order_id`)) {
-          const amounts = shopCollection(Number(s.collected_cents ?? 0), Number(s.delivery_fee_agorot),
-            Number(s.goods_agorot ?? 0), Number(s.service_fee_agorot));
-          const journal = await this.shopJournal(Number(s.order_id), Number(s.driver_id), 'collection', amounts);
-          if (journal) await post(journal);
-        }
-        // Include cancellations, block reviews and paid retries, even when the order never reached delivery.
-        for (const trip of await this.db.all("SELECT order_id, driver_id, amount_agorot FROM shop_ledger WHERE book='captain' AND kind='trip_pay' ORDER BY id")) {
-          const journal = await this.shopJournal(Number(trip.order_id), Number(trip.driver_id), 'trip', { trip: Number(trip.amount_agorot) });
-          if (journal) await post(journal);
-        }
-      }
+      await this.importShop(post);
       const cash = await this.db.all("SELECT * FROM cash_entries WHERE kind='adjustment' OR (kind='remittance' AND status='confirmed') ORDER BY id");
       for (const entry of cash) {
         // Pre-release postings are immutable. Unposted legacy rows follow the original kind and sign.
@@ -154,7 +181,7 @@ export class Ledger {
         if (journal) await post(journal);
       }
       return { journals, orders: orders.length, cashEntries: cash.length };
-    });
+    }));
   }
   async driverBalance(driverId: number) {
     await this.gate();

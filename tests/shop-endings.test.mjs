@@ -163,7 +163,8 @@ try {
     assert.equal(Math.round(Number(o.price) * 100), fee, `${why}: the fee on the order and in the shop part are one fee`);
     assert.ok(goods + fee + service <= 100_000, `${why}: never above the ceiling`);
     assert.equal(at('merchant', 'commission') + at('wind', 'commission'), 0, `${why}: what the shop is charged is what Wind earns`);
-    assert.equal(at('captain') + at('wind', 'opex_trip'), 0, `${why}: captain pay comes from Wind`);
+    assert.equal(at('captain', 'trip_pay') + at('wind', 'opex_trip'), 0, `${why}: captain pay comes from Wind`);
+    assert.equal(at('captain'), at('captain', 'trip_pay', 'refund_relief'), `${why}: all captain entries explained`);
     assert.equal(at('merchant', 'unsellable') + at('wind', 'opex_unsellable'), 0, `${why}: spoiled goods are paid by Wind`);
     const shown = [];
     for (const who of [shops.find(x => x.id === Number(s.merchant_id)).owner, buyers.find(b => b.id === o.customer_id), drivers.find(d => d.id === o.driver_id), admin]) {
@@ -181,7 +182,7 @@ try {
       const charged = Math.round(goods * rate / 10_000);
       assert.equal(at('merchant', 'commission') + charged - Math.round(refunded * charged / goods), 0, `${why}: commission is on goods kept`);
       assert.equal(o.commission, commissionOn(fee / 100, defaultSettings.commission), `${why}: the captain's commission is on the delivery fee`);
-      assert.equal(sum(book, r => r.book === 'captain' && !/reattempt/.test(r.business_ref)), 0, `${why}: a delivered trip is paid at the door`);
+      assert.equal(sum(book, r => r.kind === 'trip_pay' && !/reattempt/.test(r.business_ref)), 0, `${why}: a delivered trip is paid at the door`);
     } else {
       assert.equal(o.collected_cents, null, `${why}: nobody paid`);
       assert.ok(!Number(o.commission), `${why}: no commission without a sale`);

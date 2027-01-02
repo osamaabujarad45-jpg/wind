@@ -170,6 +170,9 @@ async function refunds(ctx, orderId) {
   const draft = refundDraft(orderId, { amountAgorot: 1000, detail: 'Missing sealed goods', refundedAgorot: 0 });
   const { path, body } = await lostReply(ctx, draft);
   const refundReceipt = await call(`${path}/${body.moneyRequestId}`, { token: admin.token });
+  const decision = await one("SELECT detail FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND'", orderId);
+  assert.equal(JSON.parse(decision.detail).source, 'office');
+  assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund_relief'", orderId), undefined);
   assert.deepEqual(refundReceipt.entry, { targetId: orderId, actorId: admin.user.id, amountAgorot: 1000, detail: 'Missing sealed goods' });
   assert.equal((await call(`${path}/${randomUUID()}`, { token: admin.token })).entry, null);
   await err(path, { token: admin.token, body: { ...body, reason: 'A different reason' } }, 409, 'idempotency_conflict');

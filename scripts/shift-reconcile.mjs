@@ -8,6 +8,7 @@
 // stranded_sender_cash_cents == 0 (a return that RETURN_CASH settled is not stranded), and (when --drawer-delta-cents is provided) physical drawer matches expected delta.
 import { DatabaseSync } from 'node:sqlite';
 import { commissionOn, varianceAllowed } from '../src/model.ts';
+import { captainBookSql, refundBooksSql, verifiedRefund } from '../server/domain/shop-refund-books.ts';
 
 function parseArgs(argv) {
   const out = { db: process.env.DB_PATH || 'wind.db', from: 0, to: Date.now(), drawerDeltaCents: null, json: false };
@@ -34,7 +35,7 @@ shop_moves AS (
   SELECT o.driver_id, o.completed_at AS at, MAX(COALESCE(o.collected_cents, 0) - s.delivery_fee_agorot, 0) AS cents
   FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE o.driver_id IS NOT NULL AND o.status = 'completed'
   UNION ALL
-  SELECT driver_id, created_at, -amount_agorot FROM shop_ledger WHERE book = 'captain' AND driver_id IS NOT NULL
+  SELECT driver_id, created_at, -amount_agorot FROM shop_ledger WHERE ${captainBookSql} AND driver_id IS NOT NULL
 ),`;
 const NO_SHOP_CTE = `
 shop_moves AS (SELECT NULL AS driver_id, 0 AS at, 0 AS cents WHERE 0),`;
@@ -156,6 +157,22 @@ ORDER BY d.driver_id;
 
 const cents = shekels => Math.round(Number(shekels ?? 0) * 100);
 
+// Equal totals alone cannot detect a transfer to the wrong captain or a
+// swapped reference between two equal partial refunds.
+function shopExceptions(db, hasShop) {
+  const found = [];
+  if (!hasShop) return found;
+  for (const row of db.prepare(refundBooksSql('sqlite')).all()) {
+    if (verifiedRefund(row)) continue;
+    found.push({ rule: 'shop_refund_transfer', orderId: row.order_id, driverId: row.driver_id,
+      expectedCents: JSON.parse(row.detail)?.amount ?? 0, actualCents: row.relief ?? 0 });
+  }
+  for (const row of db.prepare(`SELECT g.order_id, MAX(g.driver_id) AS driver_id, SUM(ABS(g.amount_agorot)) AS n FROM shop_ledger g
+      LEFT JOIN shop_orders s ON s.order_id = g.order_id WHERE g.order_id IS NOT NULL AND s.order_id IS NULL GROUP BY g.order_id`).all())
+    found.push({ orderId: row.order_id, driverId: row.driver_id, rule: 'shop_order_missing', expectedCents: 0, actualCents: Number(row.n) });
+  return found;
+}
+
 // The captain's totals above add up whatever each order says. These rules compare the amounts saved on one finished order with each other,
 // so a wrong commission, door amount, held fare or shop entry is named instead of being carried into the balance.
 function orderExceptions(db, hasShop, toMs) {
@@ -175,10 +192,7 @@ function orderExceptions(db, hasShop, toMs) {
     FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND' AND json_valid(detail) GROUP BY 1`);
   const creditOf = hasShop && db.prepare(`SELECT COALESCE(SUM(COALESCE(final_agorot, estimate_agorot)), 0) AS n FROM shop_lines l WHERE order_id = ?
     AND EXISTS (SELECT 1 FROM shop_ledger g WHERE g.business_ref IN ('shop-unsellable-m-' || l.order_id || '-' || l.id, 'shop-unsellable-w-' || l.order_id || '-' || l.id))`);
-  const found = [];
-  if (hasShop) for (const row of db.prepare(`SELECT g.order_id, MAX(g.driver_id) AS driver_id, SUM(ABS(g.amount_agorot)) AS n FROM shop_ledger g
-      LEFT JOIN shop_orders s ON s.order_id = g.order_id WHERE g.order_id IS NOT NULL AND s.order_id IS NULL GROUP BY g.order_id`).all())
-    found.push({ orderId: row.order_id, driverId: row.driver_id, rule: 'shop_order_missing', expectedCents: 0, actualCents: Number(row.n) });
+  const found = shopExceptions(db, hasShop);
   for (const o of orders) {
     const check = (rule, expectedCents, actualCents) => {
       if (expectedCents !== actualCents) found.push({ orderId: o.id, driverId: o.driver_id, rule, expectedCents, actualCents });
