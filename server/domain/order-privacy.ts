@@ -38,25 +38,27 @@ function access(r: Row, viewer: Viewer, context: Context) {
 
 const nonEmptyPhone = (value: string | null | undefined) => value || null;
 
-function ridePickupPhone(r: Row, duringJob: boolean, lostItem: boolean) {
+type PickupWindow = { duringJob: boolean; lostItem: boolean };
+
+function ridePickupPhone(r: Row, window: PickupWindow) {
   // A third-party rider's number expires even for staff.
-  return duringJob || lostItem ? r.pickup_contact ?? r.contact : null;
+  return window.duringJob || window.lostItem ? r.pickup_contact ?? r.contact : null;
 }
 
-function shopPickupPhone(r: Row, viewer: Viewer, duringJob: boolean, lostItem: boolean) {
-  if (viewer.admin || duringJob) return nonEmptyPhone(r.pickup_contact);
-  return viewer.personal && lostItem ? nonEmptyPhone(r.pickup_contact) : null;
+function shopPickupPhone(r: Row, viewer: Viewer, window: PickupWindow) {
+  if (viewer.admin || window.duringJob) return nonEmptyPhone(r.pickup_contact);
+  return viewer.personal && window.lostItem ? nonEmptyPhone(r.pickup_contact) : null;
 }
 
-function parcelPickupPhone(r: Row, viewer: Viewer, duringJob: boolean) {
+function parcelPickupPhone(r: Row, viewer: Viewer, window: PickupWindow) {
   // A parcel pickup number is not a lost-item contact.
-  return viewer.admin || duringJob ? r.pickup_contact ?? r.contact : null;
+  return viewer.admin || window.duringJob ? r.pickup_contact ?? r.contact : null;
 }
 
-function pickupPhone(r: Row, viewer: Viewer, duringJob: boolean, lostItem: boolean) {
-  if (r.service === 'ride') return ridePickupPhone(r, duringJob, lostItem);
-  if (r.service === 'shop') return shopPickupPhone(r, viewer, duringJob, lostItem);
-  return parcelPickupPhone(r, viewer, duringJob);
+function pickupPhone(r: Row, viewer: Viewer, window: PickupWindow) {
+  if (r.service === 'ride') return ridePickupPhone(r, window);
+  if (r.service === 'shop') return shopPickupPhone(r, viewer, window);
+  return parcelPickupPhone(r, viewer, window);
 }
 
 function phoneWindow(viewer: Viewer, scope: ReturnType<typeof access>) {
@@ -67,12 +69,12 @@ function phoneWindow(viewer: Viewer, scope: ReturnType<typeof access>) {
 }
 
 function phones(r: Row, viewer: Viewer, scope: ReturnType<typeof access>) {
-  const { duringJob, lostItem, contact, recipient } = phoneWindow(viewer, scope);
+  const window = phoneWindow(viewer, scope);
   return {
-    contact: contact || viewer.shopCustomerWindow ? r.contact : null,
-    driverPhone: contact ? r.driver_phone ?? undefined : undefined,
-    pickupContact: pickupPhone(r, viewer, duringJob, lostItem),
-    recipientPhone: recipient ? r.recipient_phone ?? null : null,
+    contact: window.contact || viewer.shopCustomerWindow ? r.contact : null,
+    driverPhone: window.contact ? r.driver_phone ?? undefined : undefined,
+    pickupContact: pickupPhone(r, viewer, window),
+    recipientPhone: window.recipient ? r.recipient_phone ?? null : null,
   };
 }
 
