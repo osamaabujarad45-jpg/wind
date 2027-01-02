@@ -164,13 +164,24 @@ try {
       /Synthetic or fixture PMTiles metadata/);
   }
 
-  // Unsupported compression, out-of-bounds sections, and corrupt root directories fail closed; Brotli passes.
-  await assertRejected(temp, 'bad-comp', makeArchive({ metadata: fullMetadata, internalCompression: 4 }),
-    /Unsupported PMTiles metadata compression/);
+  // Only browser-supported compressions {1=identity, 2=gzip} pass; Brotli (3) and Zstd (4) fail closed.
+  const identityDir = join(temp, 'identity-comp');
+  await writeRelease(identityDir, { archiveBytes: makeArchive({ metadata: fullMetadata, internalCompression: 1, tileCompression: 1 }) });
+  await verifyMapRelease(identityDir);
+  await assertRejected(temp, 'bad-internal-brotli', makeArchive({ metadata: fullMetadata, internalCompression: 3 }),
+    /Unsupported PMTiles metadata compression: 3/);
+  await assertRejected(temp, 'bad-internal-zstd', makeArchive({ metadata: fullMetadata, internalCompression: 4 }),
+    /Unsupported PMTiles metadata compression: 4/);
   await assertRejected(temp, 'bad-tile-comp-0', makeArchive({ metadata: fullMetadata, tileCompression: 0 }),
     /Unsupported PMTiles tile compression: 0/);
+  await assertRejected(temp, 'bad-tile-comp-3', makeArchive({ metadata: fullMetadata, tileCompression: 3 }),
+    /Unsupported PMTiles tile compression: 3/);
+  await assertRejected(temp, 'bad-tile-comp-4', makeArchive({ metadata: fullMetadata, tileCompression: 4 }),
+    /Unsupported PMTiles tile compression: 4/);
   await assertRejected(temp, 'bad-tile-comp-9', makeArchive({ metadata: fullMetadata, tileCompression: 9 }),
     /Unsupported PMTiles tile compression: 9/);
+
+  // Out-of-bounds sections and malformed/truncated/out-of-bounds root directories fail closed.
   await assertRejected(temp, 'bad-meta-bounds', mutatedHeader(validBytes, b => b.writeBigUInt64LE(BigInt(b.length + 100), 32)),
     /Invalid PMTiles metadata bounds/);
   await assertRejected(temp, 'bad-root-bounds', mutatedHeader(validBytes, b => b.writeBigUInt64LE(BigInt(b.length + 10), 8)),
@@ -183,11 +194,18 @@ try {
   }), /Invalid PMTiles leaf directory bounds/);
   await assertRejected(temp, 'empty-root-dir', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([0]) }),
     /Invalid or empty PMTiles root directory/);
+  await assertRejected(temp, 'truncated-root-dir', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([1]) }),
+    /Truncated PMTiles root directory/);
+  await assertRejected(temp, 'trailing-root-dir', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([1, 0, 1, 1, 1, 0]) }),
+    /Trailing bytes in PMTiles root directory/);
+  await assertRejected(temp, 'oob-root-entry', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([1, 0, 1, 2, 1]) }),
+    /PMTiles root directory entry out of bounds/);
+  await assertRejected(temp, 'oob-leaf-entry', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([1, 0, 0, 1, 1]) }),
+    /PMTiles root directory entry out of bounds/);
+  await assertRejected(temp, 'bad-root-offset', makeArchive({ metadata: fullMetadata, rootRaw: Buffer.from([1, 0, 1, 1, 0]) }),
+    /Invalid PMTiles root directory offset/);
   await assertRejected(temp, 'corrupt-root-dir', mutatedHeader(validBytes, b => { b[127] = 0xff; b[128] = 0xff; }),
     /incorrect header check|unexpected end|invalid/i);
-  const brotliDir = join(temp, 'brotli');
-  await writeRelease(brotliDir, { archiveBytes: makeArchive({ metadata: fullMetadata, internalCompression: 3 }) });
-  await verifyMapRelease(brotliDir);
 
   // Sprite atlas checks (required + every non-required icon) and SHA-256 tamper rejections.
   const spriteDir = join(temp, 'bad-sprite');

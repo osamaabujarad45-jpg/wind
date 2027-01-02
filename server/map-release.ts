@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, createReadStream, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 
 const assets: Record<string, string> = JSON.parse(readFileSync(new URL('./map-assets.json', import.meta.url), 'utf8'));
 
@@ -23,7 +23,7 @@ const minGlyphBytes = 256;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const fixtureNamePattern = /(?:^|[^a-z0-9])(fixture|synthetic|ci)(?:$|[^a-z0-9])/i;
 const fixtureTypes = new Set(['fixture', 'synthetic', 'ci']);
-const validTileCompressions = new Set([1, 2, 3, 4]);
+const supportedCompressions = new Set([1, 2]);
 const styleKeys = ['dayStyle', 'nightStyle', 'dayStyleEn', 'nightStyleEn'] as const;
 
 type StyleKey = typeof styleKeys[number];
@@ -40,6 +40,13 @@ type MetadataHeader = { header: Buffer; size: number };
 type SectionRange = { offset: bigint; length: bigint };
 type SectionRef = { header: Buffer; position: number };
 type BoundsSpec = { label: string; range: SectionRange; size: bigint; optional?: boolean; maxLength?: bigint };
+type DirectoryLimits = { tileLength: number; leafLength: number };
+type VarintCursor = { buffer: Buffer; position: number };
+type VarintArraySpec = { cursor: VarintCursor; count: number };
+type OffsetSpec = { index: number; rawOffset: number; prevEnd: number };
+type DirEntryCheck = { runLength: number; length: number; offset: number; limits: DirectoryLimits };
+type DirFields = { runLengths: number[]; lengths: number[]; rawOffsets: number[]; limits: DirectoryLimits };
+type RootDirectorySpec = { block: CompressedBlock; limits: DirectoryLimits };
 type StyleCheck = { release: Release; key: StyleKey };
 type SpriteSize = { width: number; height: number };
 type SpriteRect = SpriteSize & { x: number; y: number };
@@ -84,7 +91,6 @@ function readExact({ fd, position, length, message }: FileRead) {
 function decompressMetadata({ raw, compression }: CompressedBlock) {
   if (compression === 1) return raw;
   if (compression === 2) return gunzipSync(raw, { maxOutputLength: maxMetadataBytes });
-  if (compression === 3) return brotliDecompressSync(raw, { maxOutputLength: maxMetadataBytes });
   throw new Error(`Unsupported PMTiles metadata compression: ${compression}`);
 }
 
@@ -132,7 +138,7 @@ function verifyCounts(header: Buffer) {
 function verifyCoverage(header: Buffer) {
   assert.equal(header.toString('ascii', 0, 7), 'PMTiles', 'Expected PMTiles');
   assert.equal(header[7], 3, 'Expected PMTiles v3');
-  assert.ok(validTileCompressions.has(header[98]), `Unsupported PMTiles tile compression: ${header[98]}`);
+  assert.ok(supportedCompressions.has(header[98]), `Unsupported PMTiles tile compression: ${header[98]}`);
   assert.equal(header[99], 1, 'Expected MVT');
   // The camera cut has only a few hundred entries. A full build covers
   // thousands of z14 tiles in addition to every lower zoom.
@@ -161,27 +167,69 @@ function verifyArchiveSections({ header, size }: MetadataHeader) {
   const sizeBig = BigInt(size);
   const root = validateSection({ label: 'root directory', range: readSectionRange({ header, position: 8 }), size: sizeBig, maxLength: limit });
   const metadata = validateSection({ label: 'metadata', range: readSectionRange({ header, position: 24 }), size: sizeBig, maxLength: limit });
-  validateSection({ label: 'leaf directory', range: readSectionRange({ header, position: 40 }), size: sizeBig, optional: true });
-  validateSection({ label: 'tile data', range: readSectionRange({ header, position: 56 }), size: sizeBig });
-  return { root, metadata };
+  const leaf = validateSection({ label: 'leaf directory', range: readSectionRange({ header, position: 40 }), size: sizeBig, optional: true });
+  const tile = validateSection({ label: 'tile data', range: readSectionRange({ header, position: 56 }), size: sizeBig });
+  return { root, metadata, limits: { tileLength: tile.length, leafLength: leaf.length } };
 }
 
-function readLeadingVarint(buffer: Buffer): number | null {
-  if (!buffer.length) return null;
+function readVarint(cursor: VarintCursor): number {
+  assert.ok(cursor.position < cursor.buffer.length, 'Truncated PMTiles root directory');
   let value = 0, shift = 0;
-  for (const byte of buffer) {
-    if (shift > 49) return null;
+  while (cursor.position < cursor.buffer.length) {
+    if (shift > 49) throw new Error('Invalid PMTiles root directory varint');
+    const byte = cursor.buffer[cursor.position++];
     value += (byte & 0x7f) * 2 ** shift;
     if ((byte & 0x80) === 0) return value;
     shift += 7;
   }
-  return null;
+  throw new Error('Truncated PMTiles root directory');
 }
 
-function verifyRootDirectory(block: CompressedBlock) {
-  const decompressed = decompressMetadata(block);
-  const count = readLeadingVarint(decompressed);
-  assert.ok((count ?? 0) >= 1, 'Invalid or empty PMTiles root directory');
+function readVarintArray({ cursor, count }: VarintArraySpec): number[] {
+  const values: number[] = [];
+  for (let i = 0; i < count; i++) values.push(readVarint(cursor));
+  return values;
+}
+
+function resolveEntryOffset({ index, rawOffset, prevEnd }: OffsetSpec) {
+  if (rawOffset === 0) {
+    assert.ok(index > 0, 'Invalid PMTiles root directory offset');
+    return prevEnd;
+  }
+  return rawOffset - 1;
+}
+
+function assertDirectoryEntry({ runLength, length, offset, limits }: DirEntryCheck) {
+  assert.ok(length >= 1, 'Invalid PMTiles root directory entry length');
+  assert.ok(offset >= 0, 'Invalid PMTiles root directory offset');
+  const bound = runLength === 0 ? limits.leafLength : limits.tileLength;
+  assert.ok(length <= bound, 'PMTiles root directory entry out of bounds');
+  assert.ok(offset <= bound - length, 'PMTiles root directory entry out of bounds');
+}
+
+function verifyDirectoryEntries({ runLengths, lengths, rawOffsets, limits }: DirFields) {
+  let prevEnd = 0;
+  for (let i = 0; i < runLengths.length; i++) {
+    const offset = resolveEntryOffset({ index: i, rawOffset: rawOffsets[i], prevEnd });
+    assertDirectoryEntry({ runLength: runLengths[i], length: lengths[i], offset, limits });
+    prevEnd = offset + lengths[i];
+  }
+}
+
+function verifyRootDirectory({ block, limits }: RootDirectorySpec) {
+  const buffer = decompressMetadata(block);
+  const cursor: VarintCursor = { buffer, position: 0 };
+  const count = readVarint(cursor);
+  assert.ok(count >= 1, 'Invalid or empty PMTiles root directory');
+  const remaining = buffer.length - cursor.position;
+  assert.ok(count * 4 <= remaining, 'Truncated PMTiles root directory');
+  // Parse tileId deltas, runLengths, lengths, and rawOffsets in PMTiles v3 order.
+  readVarintArray({ cursor, count });
+  const runLengths = readVarintArray({ cursor, count });
+  const lengths = readVarintArray({ cursor, count });
+  const rawOffsets = readVarintArray({ cursor, count });
+  assert.equal(cursor.position, buffer.length, 'Trailing bytes in PMTiles root directory');
+  verifyDirectoryEntries({ runLengths, lengths, rawOffsets, limits });
 }
 
 function verifyArchiveContent({ path, size }: ArchiveFile) {
@@ -191,7 +239,7 @@ function verifyArchiveContent({ path, size }: ArchiveFile) {
     verifyCoverage(header);
     const sections = verifyArchiveSections({ header, size });
     const rawRoot = readExact({ fd, ...sections.root, message: 'Truncated PMTiles root directory' });
-    verifyRootDirectory({ raw: rawRoot, compression: header[97] });
+    verifyRootDirectory({ block: { raw: rawRoot, compression: header[97] }, limits: sections.limits });
     const rawMeta = readExact({ fd, ...sections.metadata, message: 'Truncated PMTiles metadata' });
     const metadata = JSON.parse(decompressMetadata({ raw: rawMeta, compression: header[97] }).toString('utf8'));
     verifyOpenMapTilesMetadata(metadata);
