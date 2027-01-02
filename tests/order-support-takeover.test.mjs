@@ -77,7 +77,7 @@ test('incident takeover shares synchronous in-flight guard across rapid same-row
   const calls = [], busyTrace = [], errors = [];
   let releaseFirst, doneCount = 0, clearedCount = 0;
   const send = (path, body) => {
-    calls.push({ path, body });
+    calls.push({ path, body: { ...body } });
     return new Promise(resolve => { releaseFirst = resolve; });
   };
   const base = {
