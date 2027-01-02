@@ -339,27 +339,49 @@ function assertCutover(host, before, after) {
   assertPublished(host, live.versionCode === after.code ? after : before);
 }
 
-function interruptApkRenames(mode, when) {
+function assertGenerations(host) {
+  const dirs = readdirSync(join(host.download, '..')).filter(name => /^\.apk-(stage|release)\./.test(name));
+  assert.deepEqual(dirs, [readlinkSync(join(host.download, '.current')).slice(3)]);
+}
+
+function checkPartialMigration() {
+  const mixed = prepareCutover('legacy');
+  writeFileSync(join(mixed.download, 'wind.apk'), nextApk.bytes);
+  assert.match(mixed.publish(nextApk).stderr, /inconsistent live APK/);
+  assert.equal(existsSync(join(mixed.download, '.current')), false);
+  for (const missing of ['wind.apk', 'latest.json']) {
+    const host = prepareCutover('legacy');
+    unlinkSync(join(host.download, missing));
+    assert.equal(host.publish(nextApk).status, 1, 'repair requires the original build');
+    assert.equal(existsSync(join(host.download, missing)), false);
+    publishOk(host, previousApk);
+    assertGenerations(host);
+    publishOk(host, nextApk);
+  }
+}
+
+function interruptApkCutover(mode, when) {
   const before = { first: null, legacy: previousApk, update: previousApk, rollback: nextApk }[mode];
   const after = mode === 'rollback' ? previousApk : nextApk;
   const options = mode === 'rollback' ? { WIND_APK_ROLLBACK: '1' } : {};
-  for (let index = 1; index <= 12; index++) {
+  for (let index = 1; index <= 20; index++) {
     const host = prepareCutover(mode);
-    host.tool('mv', `echo x >> "$TRACE"
+    for (const op of ['ln', 'mv']) host.tool(op, `echo x >> "$TRACE"
 stop() { if [[ "$1" == "$WHEN" && $(wc -l < "$TRACE") == "$INDEX" ]]; then kill -KILL "$PPID"; exit 99; fi; }
 stop before
-/bin/mv "$@"
+/bin/${op} "$@"
 stop after`);
     const result = host.publish(after, { ...options, WHEN: when, INDEX: String(index), TRACE: join(host.download, 'trace') });
     if (result.status === 0) {
-      assert.ok(index > 1, 'the interruption probe must have observed a rename');
+      assert.ok(index > 1, 'the probe must have observed a link or rename');
       assertPublished(host, after);
       return;
     }
     assert.equal(result.signal, 'SIGKILL', result.stderr);
     assertCutover(host, before, after);
-    host.tool('mv', 'exec /bin/mv "$@"');
+    for (const op of ['ln', 'mv']) host.tool(op, `exec /bin/${op} "$@"`);
     publishOk(host, after, options);
+    assertGenerations(host);
   }
   assert.fail('rename rehearsal did not reach a complete publish');
 }
@@ -385,14 +407,18 @@ function checkApkRollback() {
 async function openPackagedGuide(source, info) {
   const nodes = {};
   const getElementById = id => nodes[id] ??= { addEventListener() {}, setAttribute() {}, textContent: '' };
-  getElementById('apk').href = '/download/wind.apk';
+  getElementById('apk').href = '/download/stale.apk';
+  getElementById('apk').download = 'stale.apk';
+  getElementById('apk-meta').textContent = 'stale';
+  getElementById('apk-sha').textContent = 'stale';
   const requests = [];
   runInNewContext(source, {
     navigator: { language: 'en' }, window: { matchMedia: () => ({ matches: false }) },
     document: { documentElement: {}, getElementById, querySelector: () => ({}), querySelectorAll: () => [] },
     fetch: async (url, options) => {
       requests.push([url, options.cache]);
-      return { ok: true, json: async () => info };
+      if (info instanceof Error) throw info;
+      return { ok: info !== null, json: async () => info };
     },
   });
   await new Promise(resolve => setImmediate(resolve));
@@ -404,7 +430,16 @@ function assertDownload(host, nodes, apk) {
   assert.ok(nodes['apk-meta'].textContent.includes(`${apk.version} (${apk.code})`));
   assert.equal(nodes['apk-sha'].textContent, 'SHA-256 ' + apkHash(apk.bytes));
   assert.equal(nodes.apk.href, `/download/wind-${apk.version}-vc${apk.code}.apk`);
+  assert.equal(nodes.apk.download, `wind-${apk.version}-vc${apk.code}.apk`);
   assert.equal(host.read(nodes.apk.href.slice('/download/'.length)), apk.bytes);
+}
+
+function checkDockerGuide(workspace, build) {
+  const source = readFileSync(join(workspace, 'install.js'), 'utf8');
+  const result = spawnSync('bash', [build, '--stage-guide', 'dist'], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(workspace, 'dist/install.js'), 'utf8'), source);
+  assert.ok(readFileSync(join(workspace, 'dist/install.html'), 'utf8').includes('/install.js?v=' + apkHash(source)));
 }
 
 async function checkPackagedDownloads(archive) {
@@ -414,6 +449,7 @@ async function checkPackagedDownloads(archive) {
     return result.stdout;
   };
   const source = entry('install.js');
+  assert.equal(source, readFileSync(new URL('../public/install.js', import.meta.url), 'utf8'));
   assert.ok(entry('install.html').includes('/install.js?v=' + apkHash(source)), 'bust the immutable script cache');
   const host = prepareCutover('update');
   const reload = () => openPackagedGuide(source, JSON.parse(host.read('latest.json')));
@@ -425,8 +461,21 @@ async function checkPackagedDownloads(archive) {
   publishOk(host, previousApk, { WIND_APK_ROLLBACK: '1' });
   assertDownload(host, refreshed, nextApk);
   assertDownload(host, await reload(), previousApk);
-  for (const invalid of [{ file: 'wind.apk' }, { versionCode: 82 }, { signerSha256: '0'.repeat(64) }, { sha256: '' }]) {
-    const guide = await openPackagedGuide(source, { ...JSON.parse(host.read('latest.json')), ...invalid });
+  await checkInvalidGuides(source, JSON.parse(host.read('latest.json')));
+}
+
+async function checkInvalidGuides(source, release) {
+  const invalid = [
+    { file: 'wind.apk' }, { file: '../' + release.file }, { versionCode: 82 }, { versionCode: '80' },
+    { versionCode: 2100000001, file: 'wind-1.1.20-vc2100000001.apk' },
+    { version: 'a', file: 'wind-a-vc80.apk' }, { version: [release.version] },
+    { signerSha256: '0'.repeat(64) }, { signerSha256: undefined }, { sha256: '' }, { sha256: [release.sha256] },
+    { bytes: 0 }, { bytes: 1.5 }, { bytes: '10' }, { bytes: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const info of [null, new Error('offline'), ...invalid.map(fields => ({ ...release, ...fields }))]) {
+    const guide = await openPackagedGuide(source, info);
+    assert.equal(guide.apk.href, '/download/wind.apk');
+    assert.equal(guide.apk.download, 'wind.apk');
     assert.equal(guide['apk-meta'].textContent, '');
     assert.equal(guide['apk-sha'].textContent, '');
   }
@@ -440,9 +489,10 @@ try {
   }
   checkApkIdentity();
   checkApkRollback();
+  checkPartialMigration();
   for (const mode of ['first', 'legacy', 'update', 'rollback']) {
-    interruptApkRenames(mode, 'before');
-    interruptApkRenames(mode, 'after');
+    interruptApkCutover(mode, 'before');
+    interruptApkCutover(mode, 'after');
   }
   // Exercise the full-provision preflight up to its first package operation in a temporary host layout.
   const aptBoundary = provisionText.indexOf('\napt-get update -q');
@@ -1422,6 +1472,15 @@ esac`);
       encoding: 'utf8',
       env: { PATH: `${bBin}:${process.env.PATH}`, WIND_API_HOST: 'wind.example.org', ...extra },
     });
+
+    const publisherPath = join(bWs, 'infra', 'vm-israel', 'publish-apk.sh');
+    writeFileSync(publisherPath, publishText.replace(apkSigner, '0'.repeat(64)));
+    const drift = runBuild({ FAKE_READY: '1' });
+    assert.equal(drift.status, 1, drift.stderr);
+    assert.match(drift.stderr, /APK signer pin mismatch/);
+    assert.deepEqual(readdirSync(bTmp), []);
+    writeFileSync(publisherPath, publishText);
+    checkDockerGuide(bWs, buildCopy);
 
     const failedExport = runBuild({ FAKE_EXPORT_FAIL: '1' });
     assert.equal(failedExport.status, 1, failedExport.stderr + failedExport.stdout);

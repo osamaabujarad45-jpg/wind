@@ -50,6 +50,7 @@ NAME="wind-$VERSION-vc$CODE.apk"
 # One versionCode is one file for good: phones that hold it never see a second build under the same number.
 KNOWN=
 for OLD in "$DIR"/wind-*-vc"$CODE".apk; do
+  [ ! -L "$OLD" ] || { echo "refusing mutable APK link" >&2; exit 1; }
   [ -f "$OLD" ] || continue
   [ "$OLD" = "$DIR/$NAME" ] && echo "$SHA  $OLD" | sha256sum -c - >/dev/null 2>&1 || { echo "versionCode $CODE was already published as ${OLD##*/} with other content" >&2; exit 1; }
   KNOWN=1
@@ -64,10 +65,20 @@ if [ -z "$KNOWN" ]; then
 fi
 # Android refuses a lower versionCode over a higher one, so an older build is
 # published only as a deliberate rollback for new installs: sudo WIND_APK_ROLLBACK=1 bash publish-apk.sh …
-if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
+# Repair a lone legacy alias only with the original verified artifact. Otherwise
+# a missing manifest could silently allow a downgrade, or mask a mixed pair.
+if [ -f "$DIR/latest.json" ]; then
   LIVE=$(sed -n 's/.*"versionCode":\([0-9]*\),.*/\1/p' "$DIR/latest.json"); LIVE_SHA=$(sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p' "$DIR/latest.json")
   [[ "$LIVE" =~ ^[1-9][0-9]{0,9}$ && "$LIVE" -le 2100000000 && "$LIVE_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "unreadable $DIR/latest.json" >&2; exit 1; }
-  if ((CODE < 10#$LIVE)) || { ((CODE == 10#$LIVE)) && [ "$SHA" != "$LIVE_SHA" ]; }; then echo "versionCode $CODE is not newer than the published $LIVE" >&2; exit 1; fi
+  if [ -f "$DIR/wind.apk" ]; then
+    echo "$LIVE_SHA  $DIR/wind.apk" | sha256sum -c - >/dev/null || { echo "inconsistent live APK" >&2; exit 1; }
+  elif [[ "$SHA" != "$LIVE_SHA" || "$CODE" != "$LIVE" ]]; then
+    echo "restore missing APK with the original build first" >&2; exit 1
+  fi
+  if [[ "${WIND_APK_ROLLBACK:-}" != 1 ]] && ((CODE < 10#$LIVE)); then echo "versionCode $CODE is not newer than the published $LIVE" >&2; exit 1; fi
+  if [[ "$CODE" == "$LIVE" && "$SHA" != "$LIVE_SHA" ]]; then echo "conflicting live versionCode" >&2; exit 1; fi
+elif [ -f "$DIR/wind.apk" ]; then
+  echo "$SHA  $DIR/wind.apk" | sha256sum -c - >/dev/null || { echo "restore missing metadata with the original build first" >&2; exit 1; }
 fi
 # Both public aliases follow one pointer. During the one-time migration each alias
 # still resolves to the old inode, even if interrupted after just one replacement.
@@ -77,8 +88,9 @@ point_to() {
 }
 if [ ! -L "$DIR/.current" ] && { [ -f "$DIR/wind.apk" ] || [ -f "$DIR/latest.json" ]; }; then
   PRIOR=$(mktemp -d "$ROOT/.apk-release.XXXXXXXX")
-  ln "$DIR/wind.apk" "$PRIOR/wind.apk"
-  ln "$DIR/latest.json" "$PRIOR/latest.json"
+  for FILE in wind.apk latest.json; do
+    if [ -f "$DIR/$FILE" ]; then ln -L -- "$DIR/$FILE" "$PRIOR/$FILE"; fi
+  done
   chmod 755 "$PRIOR"
   point_to "../${PRIOR##*/}" .current
 fi
@@ -107,4 +119,11 @@ done
 chmod 644 "$RELEASE/latest.json"
 chmod 755 "$RELEASE"
 point_to "../${RELEASE##*/}" .current
+# The lock is still held. A retry after SIGKILL also collects incomplete
+# generations. Never follow links or remove retained versioned downloads.
+for OLD in "$ROOT"/.apk-release.???????? "$ROOT"/.apk-stage.????????; do
+  [[ -d "$OLD" && ! -L "$OLD" && "$OLD" != "$RELEASE" && "$OLD" != "$STAGE" ]] || continue
+  rm -f -- "$OLD/wind.apk" "$OLD/latest.json" "$OLD/link"
+  rmdir --ignore-fail-on-non-empty -- "$OLD"
+done
 echo "published $NAME ($BYTES bytes)"

@@ -4,6 +4,32 @@
 # Usage: WIND_API_HOST=<public host> bash -s <workspace> <label> < release-remote.sh
 # Output: /home/agent/releases/wind-<label>.tar.gz plus its .sha256 file. It never touches the workspace's node_modules.
 set -euo pipefail
+# Docker and the VM package identical script bytes. Only the HTML URL changes.
+stage_guide() {
+  node --input-type=module - "$1" <<'NODE'
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+const web = process.argv[2];
+const source = readFileSync(web + '/install.js');
+const publisher = readFileSync('infra/vm-israel/publish-apk.sh', 'utf8');
+const pins = publisher.match(/^SIGNER=.*$/gm);
+const signer = pins?.length === 1 && pins[0].match(/^SIGNER=([0-9a-f]{64})$/)?.[1];
+if (!signer || !source.toString().split(/\r?\n/).includes(`const APK_SIGNER = '${signer}';`)) {
+  throw new Error('APK signer pin mismatch');
+}
+const html = web + '/install.html';
+const page = readFileSync(html, 'utf8');
+const urls = page.match(/\/install\.js\?v=[\w.-]+/g);
+if (urls?.length !== 1) throw new Error('Unexpected install guide script URL');
+const hash = createHash('sha256').update(source).digest('hex');
+writeFileSync(html, page.replace(urls[0], '/install.js?v=' + hash));
+NODE
+}
+if [[ ${1:-} == --stage-guide ]]; then
+  stage_guide "${2:?web export directory}"
+  exit 0
+fi
+
 WS=${1:?workspace}; LABEL=${2:-candidate}
 API_HOST=${WIND_API_HOST:?public API host name, e.g. windapp-ps.israelcentral.cloudapp.azure.com}
 export PATH=/home/agent/node24/bin:$PATH
@@ -50,36 +76,7 @@ cp -a server "$T/server"
 cp -a api-runtime/src "$T/src"
 cp -a api-runtime/node_modules "$T/node_modules"
 cp -a dist "$T/web"
-# Bind the VM's packaged guide to the immutable file it describes. Fail closed
-# if the exported guide or publisher changes this contract. Only the staged
-# files change, and a new script URL bypasses the seven-day immutable JS cache.
-node --input-type=module - "$T/web" <<'NODE'
-import { readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-const web = process.argv[2];
-const js = web + '/install.js', html = web + '/install.html';
-const publisher = readFileSync('infra/vm-israel/publish-apk.sh', 'utf8');
-const signer = publisher.match(/^SIGNER=([0-9a-f]{64})$/m)?.[1];
-if (!signer) throw new Error('Missing APK signing certificate pin');
-function replaceOnce(source, pattern, replacement) {
-  if (source.match(pattern)?.length !== 1) throw new Error('Unexpected install guide: ' + pattern);
-  return source.replace(pattern, () => replacement);
-}
-const binding = String.raw`if (!meta || !apk) return;
-  if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(apk.version) ||
-      !Number.isSafeInteger(apk.versionCode) || apk.versionCode < 1 || apk.versionCode > 2100000000 ||
-      !Number.isSafeInteger(apk.bytes) || apk.bytes < 1 ||
-      !/^[0-9a-f]{64}$/.test(apk.sha256) || apk.signerSha256 !== '${signer}' ||
-      apk.file !== 'wind-' + apk.version + '-vc' + apk.versionCode + '.apk') return;
-  document.getElementById('apk').href = '/download/' + apk.file;`;
-const guide = replaceOnce(readFileSync(js, 'utf8'), /if \(!meta \|\| !apk\) return;/g, binding);
-const source = replaceOnce(guide, /fetch\('\/download\/latest\.json', \{ cache: 'no-cache' \}\)/g,
-  "fetch('/download/latest.json', { cache: 'no-store' })");
-const hash = createHash('sha256').update(source).digest('hex');
-const page = replaceOnce(readFileSync(html, 'utf8'), /\/install\.js\?v=[\w.-]+/g, '/install.js?v=' + hash);
-writeFileSync(js, source);
-writeFileSync(html, page);
-NODE
+stage_guide "$T/web"
 cp assets/icon.png "$T/web/wind-icon.png"
 install -m 755 infra/vm-israel/backup.sh "$T/backup.sh" # run by the unprivileged service user; writes the API's last-ok marker
 install -m 755 infra/vm-israel/restore.sh "$T/restore.sh" # shipped with each release: sudo bash /opt/windapi/restore.sh <file>

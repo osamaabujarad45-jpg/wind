@@ -1,6 +1,12 @@
 # Build the API and the small Expo web bundle; never upload local databases, keys or native output.
 *
 !Dockerfile
+!infra/
+infra/*
+!infra/vm-israel/
+infra/vm-israel/*
+!infra/vm-israel/build-release.sh
+!infra/vm-israel/publish-apk.sh
 !railway.json
 !package.json
 !package-lock.json
