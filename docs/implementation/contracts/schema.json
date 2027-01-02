@@ -834,7 +834,7 @@
       "type": "table",
       "name": "shop_ledger",
       "tableName": "shop_ledger",
-      "sql": "CREATE TABLE shop_ledger (\n  id INTEGER PRIMARY KEY, book TEXT NOT NULL CHECK (book IN ('merchant','captain','wind')),\n  merchant_id INTEGER REFERENCES merchants(id), driver_id INTEGER REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  kind TEXT NOT NULL, amount_agorot INTEGER NOT NULL CHECK (amount_agorot <> 0), note TEXT NOT NULL, reference TEXT,\n  actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, payout_channel TEXT)"
+      "sql": "CREATE TABLE shop_ledger (\n  id INTEGER PRIMARY KEY, book TEXT NOT NULL CHECK (book IN ('merchant','captain','wind')),\n  merchant_id INTEGER REFERENCES merchants(id), driver_id INTEGER REFERENCES users(id), order_id INTEGER REFERENCES orders(id),\n  kind TEXT NOT NULL, amount_agorot INTEGER NOT NULL CHECK (amount_agorot <> 0), note TEXT NOT NULL, reference TEXT,\n  actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, payout_channel TEXT, settlement_method TEXT CHECK (settlement_method IS NULL OR settlement_method IN ('cash','account_credit')))"
     },
     {
       "type": "table",
@@ -7372,6 +7372,14 @@
         {
           "cid": 12,
           "name": "payout_channel",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 13,
+          "name": "settlement_method",
           "type": "TEXT",
           "notnull": 0,
           "dflt_value": null,

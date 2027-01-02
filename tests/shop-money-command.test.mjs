@@ -6,15 +6,19 @@ import { moneyDetailKey } from '../src/shop-money-rules.ts';
 
 const actor = 7;
 const payout = { kind: 'payout', targetId: 24, amountAgorot: 1000, detail: 'P-101', shopName: 'المخبز' };
-const refund = refundDraft(24, { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0 });
+const refund = refundDraft(24, { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0, settlementMethod: 'cash' });
 const failure = (message, status) => Object.assign(new Error(message), { status });
 const lost = async () => { throw failure('network'); };
+const reqIdOf = body => body.refundRequestId ?? body.moneyRequestId;
 function receipt(path, body) {
   const draft = path.endsWith('/payout') ? payout : refund;
-  return lookup({ ...draft, requestId: body.moneyRequestId }, entryFor(draft), Date.now());
+  return lookup({ ...draft, requestId: reqIdOf(body) }, entryFor(draft), Date.now());
 }
 const client = (store, send = lost, lookup = lost) => ({ store, send, receipt: lookup, alive: () => true });
-const entryFor = ({ targetId, amountAgorot, detail }) => ({ targetId, amountAgorot, detail, actorId: actor });
+const entryFor = ({ kind, targetId, amountAgorot, detail, settlementMethod }) => ({
+  targetId, amountAgorot, detail, actorId: actor,
+  ...(kind === 'refund' && settlementMethod !== undefined ? { settlementMethod } : {}),
+});
 const lookup = ({ kind, targetId, requestId, acceptUntil, refundedAgorot }, entry, checkedAt = acceptUntil) => ({
   kind, targetId, requestId, entry, checkedAt,
   refundAgorot: kind === 'refund' && entry ? refundedAgorot + entry.amountAgorot : undefined,
@@ -33,8 +37,9 @@ for (const draft of [payout, refund]) {
     const restored = deviceStore(bytes);
     const [saved] = await pendingShopMoney(restored, actor, kind);
     assert.deepEqual(sent[0].saved, [saved]);
-    assert.equal(saved.requestId, sent[0].body.moneyRequestId);
+    assert.equal(saved.requestId, reqIdOf(sent[0].body));
     assert.equal(Object.hasOwn(sent[0].body, 'requestId'), false, 'pre-protocol servers require this field to debit');
+    if (kind === 'refund') assert.equal(Object.hasOwn(sent[0].body, 'moneyRequestId'), false, 'settlement refunds use refundRequestId');
     assert.deepEqual(await pendingShopMoney(restored, actor + 1, kind), []);
     const reads = [];
     const second = client(restored, async (path, body) => { sent.push({ path, body }); return receipt(path, body); },
@@ -200,18 +205,18 @@ test('two concurrent screens never overwrite an unanswered payout or an unrelate
   for (const draft of [payout, refund]) {
     const [saved] = await pendingShopMoney(deviceStore(bytes), actor, draft.kind);
     assert.equal(saved.amountAgorot, 1000);
-    assert.ok(posted.some(body => body.moneyRequestId === saved.requestId));
+    assert.ok(posted.some(body => reqIdOf(body) === saved.requestId));
   }
 });
 
 test('a repeat refund needs an exact warning and cannot inherit confirmation for another amount, reason, order or total', async () => {
-  const fields = { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 1000 };
+  const fields = { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 1000, settlementMethod: 'cash' };
   const io = client(deviceStore(), async () => { throw failure('refund_already_recorded', 409); });
   const warning = await sendShopMoney(io, actor, refundDraft(24, fields));
   assert.equal(warning.state, 'refused');
   assert.equal(refundDraft(24, fields, warning).additional, true);
   assert.equal(refundDraft(25, fields, warning).additional, undefined);
-  for (const edit of [{ amountAgorot: 750 }, { detail: 'Different bag' }, { refundedAgorot: 2000 }]) {
+  for (const edit of [{ amountAgorot: 750 }, { detail: 'Different bag' }, { refundedAgorot: 2000 }, { settlementMethod: 'account_credit' }]) {
     assert.equal(refundDraft(24, { ...fields, ...edit }, warning).additional, undefined);
   }
 });
@@ -384,4 +389,84 @@ test('versioned payouts require verified channel and reference in receipts and r
   assert.equal(ok.state, 'recorded');
   assert.equal(ok.payoutChannel, 'bank_transfer');
   assert.equal(ok.reference, versioned.detail);
+});
+
+test('refund settlementMethod validates drafts, surfaces cash receipts, releases unavailable credit refusals and preserves historical recovery', async () => {
+  await assert.rejects(sendShopMoney(client(deviceStore(), receipt), actor,
+    refundDraft(24, { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0 })), /invalid_input/);
+  await assert.rejects(sendShopMoney(client(deviceStore(), receipt), actor,
+    refundDraft(24, { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0, settlementMethod: 'wire' })), /invalid_input/);
+
+  const credit = refundDraft(24, { amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0, settlementMethod: 'account_credit' });
+  const creditStore = deviceStore();
+  const denied = await sendShopMoney(client(creditStore, async (_, body) => {
+    assert.equal(body.settlementMethod, 'account_credit');
+    throw failure('settlement_method_unavailable', 409);
+  }), actor, credit);
+  assert.equal(denied.state, 'refused');
+  assert.equal(denied.error.message, 'settlement_method_unavailable');
+  assert.deepEqual(await pendingShopMoney(creditStore, actor, 'refund'), []);
+
+  const cashStore = deviceStore();
+  const first = await sendShopMoney(client(cashStore, async (_, body) => {
+    assert.equal(body.settlementMethod, 'cash');
+    return lost();
+  }), actor, refund);
+  assert.equal(first.state, 'pending');
+  const [saved] = await pendingShopMoney(cashStore, actor, 'refund');
+  for (const mismatch of [
+    lookup(saved, { ...entryFor(saved), settlementMethod: null }),
+    lookup(saved, { ...entryFor(saved), settlementMethod: 'account_credit' }),
+    lookup(saved, { ...entryFor(saved), settlementMethod: 'wire' }),
+  ]) {
+    const res = await sendShopMoney(client(cashStore, lost, async () => mismatch), actor, saved);
+    assert.equal(res.state, 'pending');
+    assert.equal(res.error.message, 'idempotency_conflict');
+  }
+  const recovered = await sendShopMoney(client(cashStore, lost, async () => lookup(saved, entryFor(saved))), actor, saved);
+  assert.equal(recovered.state, 'recorded');
+  assert.equal(recovered.settlementMethod, 'cash');
+
+  // Old servers reject refundRequestId with 400 invalid_input before moving money; client releases cleanly.
+  const oldServerStore = deviceStore();
+  const rejected = await sendShopMoney(client(oldServerStore, async (_, body) => {
+    assert.equal(Object.hasOwn(body, 'moneyRequestId'), false);
+    assert.ok(body.refundRequestId);
+    throw failure('invalid_input', 400);
+  }), actor, refund);
+  assert.equal(rejected.state, 'refused');
+  assert.equal(rejected.error.message, 'invalid_input');
+  assert.deepEqual(await pendingShopMoney(oldServerStore, actor, 'refund'), []);
+
+  // Historical saved command without settlementMethod recovers a NULL receipt and rejects unsupported methods.
+  const oldStore = deviceStore();
+  const old = { kind: 'refund', targetId: 24, amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0,
+    actorId: actor, requestId: '11223344-1234-1234-1234-112233445599' };
+  await oldStore.set('adminShopMoney.v1.7.refund', JSON.stringify([old]), true);
+  for (const badMethod of ['account_credit', 'wire']) {
+    const mismatch = await sendShopMoney(client(oldStore, assert.fail, async () =>
+      lookup(old, { targetId: 24, actorId: actor, amountAgorot: 1000, detail: 'Missing bread', settlementMethod: badMethod }, Date.now())), actor, old);
+    assert.equal(mismatch.state, 'pending');
+    assert.equal(mismatch.error.message, 'idempotency_conflict');
+  }
+  const oldOk = await sendShopMoney(client(oldStore, assert.fail, async () =>
+    lookup(old, { targetId: 24, actorId: actor, amountAgorot: 1000, detail: 'Missing bread', settlementMethod: null }, Date.now())), actor, old);
+  assert.equal(oldOk.state, 'recorded');
+  assert.equal(oldOk.settlementMethod, undefined);
+
+  // Pre-#07 guarded command that lost its reply against a #07+ server (which defaulted to 'cash') recovers GET-only.
+  const upgradedStore = deviceStore();
+  const pre07Saved = { kind: 'refund', targetId: 24, amountAgorot: 1000, detail: 'Missing bread', refundedAgorot: 0,
+    actorId: actor, requestId: '11223344-1234-1234-1234-112233445588', guarded: true, acceptUntil: Date.now() + 30_000 };
+  await upgradedStore.set('adminShopMoney.v1.7.refund', JSON.stringify([pre07Saved]), true);
+  const upgradedReads = [];
+  const upgradedOk = await sendShopMoney(client(upgradedStore, assert.fail, async path => {
+    upgradedReads.push(path);
+    return lookup(pre07Saved, { targetId: 24, actorId: actor, amountAgorot: 1000, detail: 'Missing bread', settlementMethod: 'cash' }, Date.now());
+  }), actor, pre07Saved);
+  assert.deepEqual(upgradedReads, [`/admin/orders/24/shop/refund/${pre07Saved.requestId}`]);
+  assert.equal(upgradedOk.state, 'recorded');
+  assert.equal(upgradedOk.settlementMethod, 'cash');
+  await seen(upgradedStore, pre07Saved);
+  assert.deepEqual(await pendingShopMoney(upgradedStore, actor, 'refund'), []);
 });

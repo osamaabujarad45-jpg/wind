@@ -1,5 +1,18 @@
 import { aloud } from './model.ts';
 
+export const refundSettlementMethods = ['cash', 'account_credit'] as const;
+export type RefundSettlementMethod = (typeof refundSettlementMethods)[number];
+
+export function isRefundSettlementMethod(value: unknown): value is RefundSettlementMethod {
+  return typeof value === 'string' && (refundSettlementMethods as readonly string[]).includes(value);
+}
+
+/** Legacy callers omitting settlementMethod default to cash; guarded callers must supply a valid choice. */
+export function parseRefundSettlementMethod(value: unknown, guarded: boolean): RefundSettlementMethod | null {
+  if (value === undefined) return guarded ? null : 'cash';
+  return isRefundSettlementMethod(value) ? value : null;
+}
+
 // A pasted bank reference may carry bidi controls or invisible separators.
 // Canonicalize before measuring, displaying, persisting or comparing the intent.
 export function moneyDetail(value: string) {

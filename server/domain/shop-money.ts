@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Row } from '../db/persistence.ts';
-import { moneyDetailKey, validMoneyDetail } from '../../src/shop-money-rules.ts';
+import { moneyDetailKey, validMoneyDetail, type RefundSettlementMethod } from '../../src/shop-money-rules.ts';
 import { confirmedChannel, parseExpectedTermsVersion, payoutTermsReady, requirePayoutTermsReady } from './merchant-payout-terms.ts';
 import type { ShopDeps } from './shop.ts';
 
@@ -39,11 +39,28 @@ function guardedId(body: Row, kind: 'payout' | 'refund', fail: ShopDeps['fail'])
   return body.moneyRequestId;
 }
 
+// Settlement-aware refunds use refundRequestId so pre-#07 servers (which accept
+// moneyRequestId and ignore settlementMethod) reject them with 400 before writing.
+function refundGuardedId(body: Row, fail: ShopDeps['fail']) {
+  if (body.moneyRequestId !== undefined || body.requestId !== undefined) fail(400, 'invalid_input');
+  if (!Number.isSafeInteger(body.acceptUntil) || !Number.isSafeInteger(body.expectedActorId)) fail(400, 'invalid_input');
+  if (!Number.isSafeInteger(body.expectedRefundAgorot)) fail(400, 'invalid_input');
+  return body.refundRequestId;
+}
+
+function moneyIdFromBody(body: Row, kind: 'payout' | 'refund', fail: ShopDeps['fail']) {
+  if (body.refundRequestId !== undefined) {
+    if (kind !== 'refund') fail(400, 'invalid_input');
+    return refundGuardedId(body, fail);
+  }
+  return body.moneyRequestId === undefined ? body.requestId : guardedId(body, kind, fail);
+}
+
 // Both callers hold the target lock (merchant for payouts, order for refunds).
 // Request IDs are normalized to lowercase so case variants share one ledger identity.
 export function shopMoneyId(body: Row, actorId: number, kind: 'payout' | 'refund', fail: ShopDeps['fail']): string {
   if (body.expectedActorId !== undefined && body.expectedActorId !== actorId) fail(403, 'forbidden');
-  const id = body.moneyRequestId === undefined ? body.requestId : guardedId(body, kind, fail);
+  const id = moneyIdFromBody(body, kind, fail);
   if (typeof id !== 'string' || !uuidPattern.test(id)) {
     fail(400, kind === 'payout' ? 'invalid_request_id' : 'invalid_input');
   }
@@ -55,24 +72,37 @@ function assertReceiptKey(key: ReceiptKey, error: string, fail: ShopDeps['fail']
   if (!uuidPattern.test(key.requestId)) fail(400, error);
 }
 
+// On SQLite the additive column exists from startup; on PostgreSQL migration 78 adds it.
+export async function refundSettlementReady(db: Context['db']): Promise<boolean> {
+  if (db.backend !== 'postgres') return true;
+  return db.memo('refundSettlementReady', async () => !!(await db.one('SELECT version FROM schema_migrations WHERE version = 78')));
+}
+
+export async function requireRefundSettlementReady({ db, fail }: Context) {
+  if (!await refundSettlementReady(db)) fail(503, 'service_unavailable');
+}
+
 // An installed client can automatically retry a lost response. These decisions
 // depend on mutable state, so the next attempt must see the original refusal.
 const durableRefusals = new Set(['insufficient_balance', 'terms_missing', 'terms_stale', 'payout_under_minimum', 'not_due', 'fault_required', 'shop_state', 'order_changed',
-  'refund_already_recorded', 'payout_already_recorded']);
+  'refund_already_recorded', 'payout_already_recorded', 'settlement_method_unavailable']);
 
 function terminalRefusal(error: unknown): error is Error {
   return error instanceof Error && 'status' in error && error.status === 409 && durableRefusals.has(error.message);
 }
 
-function intentHash({ amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund, expectedTermsVersion }: Row) {
+function intentHash({ amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund, expectedTermsVersion, settlementMethod }: Row) {
   const fields = [amountAgorot, reference, reason, expectedRefundAgorot, additionalRefund];
-  // Preserve hashes of installed commands that predate versioned payout terms.
+  // Preserve hashes of installed commands that predate versioned payout terms or refund settlement choices.
   if (expectedTermsVersion !== undefined) fields.push(expectedTermsVersion);
+  if (settlementMethod !== undefined) fields.push(settlementMethod);
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 
+const hasGuardedId = (body: Row) => body.moneyRequestId !== undefined || body.refundRequestId !== undefined;
+
 function legacyAdminCommand({ actor, targetId, body }: MoneyTarget<unknown>) {
-  if (actor.role !== 'admin' || body.moneyRequestId !== undefined) return false;
+  if (actor.role !== 'admin' || hasGuardedId(body)) return false;
   if (!Number.isSafeInteger(targetId) || targetId <= 0) return false;
   return typeof body.requestId === 'string' && uuidPattern.test(body.requestId);
 }
@@ -170,9 +200,11 @@ async function payoutEntry(db: Context['db'], key: ReceiptKey) {
 }
 
 async function refundEntry(db: Context['db'], key: ReceiptKey) {
-  const done = await db.one("SELECT order_id AS target, actor_id, amount_agorot, note AS detail FROM shop_ledger WHERE kind = 'refund' AND business_ref = ? AND order_id = ?",
+  const method = await refundSettlementReady(db) ? 'settlement_method' : 'NULL AS settlement_method';
+  const done = await db.one(`SELECT order_id AS target, actor_id, amount_agorot, ${method}, note AS detail FROM shop_ledger WHERE kind = 'refund' AND business_ref = ? AND order_id = ?`,
     `shop-refund-${refundKey(key.targetId, key.requestId)}`, key.targetId);
-  return receiptEntry(done);
+  const base = receiptEntry(done);
+  return base ? { ...base, settlementMethod: done!.settlement_method ?? null } : null;
 }
 
 function receiptEntry(done: Row | undefined) {
@@ -223,13 +255,29 @@ export async function recordPayout(ctx: Context, body: Row, payout: PayoutExpect
   return true;
 }
 
-type Refund = { orderId: number; actorId: number; amount: number; reason: string };
+type Refund = { orderId: number; actorId: number; amount: number; reason: string; settlementMethod: RefundSettlementMethod };
 
-async function refundReplay({ db, fail }: Context, key: string, { actorId, amount, reason }: Refund) {
-  const prior = await db.one('SELECT actor_id, amount_agorot, note FROM shop_ledger WHERE business_ref = ?', `shop-refund-${key}`);
+function sameRefundMethod(persisted: unknown, requested: RefundSettlementMethod, unspecifiedLegacy: boolean) {
+  if (persisted == null) return unspecifiedLegacy && requested === 'cash';
+  return persisted === requested;
+}
+
+function assertRefundReadyToPost(fail: ShopDeps['fail'], refund: Refund) {
+  if (refund.amount < 1 || !validMoneyDetail(refund.reason, 'refund')) fail(400, 'invalid_input');
+  if (refund.settlementMethod === 'account_credit') fail(409, 'settlement_method_unavailable');
+}
+
+function isLegacyRefund(body: Row) {
+  return body.refundRequestId === undefined && body.settlementMethod === undefined;
+}
+
+async function refundReplay({ db, fail }: Context, key: string, refund: Refund, unspecifiedLegacy: boolean) {
+  const { actorId, amount, reason, settlementMethod } = refund;
+  const prior = await db.one('SELECT actor_id, amount_agorot, note, settlement_method FROM shop_ledger WHERE business_ref = ?', `shop-refund-${key}`);
   if (!prior) return false;
   if (Number(prior.actor_id) !== actorId) fail(409, 'idempotency_conflict');
   if (-Number(prior.amount_agorot) !== amount || prior.note !== reason) fail(409, 'idempotency_conflict');
+  if (!sameRefundMethod(prior.settlement_method, settlementMethod, unspecifiedLegacy)) fail(409, 'idempotency_conflict');
   return true;
 }
 
@@ -248,11 +296,10 @@ export async function checkNewRefund({ db, fail }: Context, body: Row, { orderId
 
 /** Replay must precede the running-total guard, even after subsequent refunds. */
 export async function prepareRefund(ctx: Context, body: Row, refund: Refund) {
-  const { orderId, actorId, amount, reason } = refund;
-  const key = refundKey(orderId, shopMoneyId(body, actorId, 'refund', ctx.fail));
-  if (await refundReplay(ctx, key, refund)) return null;
+  const key = refundKey(refund.orderId, shopMoneyId(body, refund.actorId, 'refund', ctx.fail));
+  if (await refundReplay(ctx, key, refund, isLegacyRefund(body))) return null;
   await checkDeadline(ctx, body);
-  if (amount < 1 || !validMoneyDetail(reason, 'refund')) ctx.fail(400, 'invalid_input');
-  const refunded = await refundTotal(ctx.db, orderId);
+  assertRefundReadyToPost(ctx.fail, refund);
+  const refunded = await refundTotal(ctx.db, refund.orderId);
   return { key, refunded };
 }

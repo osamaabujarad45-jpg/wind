@@ -56,7 +56,16 @@ for (const language of ['en','ar']) for (const [action,status,fault] of cases) f
     const pending=job.find('Button',action).onPress(); await turn(); job.render();
     assert.equal(job.asked.length,1,'the action asks before it is sent');
     assert.ok(job.asked[0].message.startsWith(copy[language][action]) && job.asked[0].message.includes(orderCode(45)),'the question names the action and the order');
-    if (action === 'adminShopRecordRefund') assert.ok(job.asked[0].message.includes('₪5'),'a refund names its amount');
+    if (action === 'adminShopRecordRefund') {
+      const c = copy[language];
+      assert.ok(job.asked[0].message.includes('₪5'), 'a refund names its amount');
+      assert.ok(job.asked[0].message.includes(fill(c.adminShopFaultIs, { f: c.adminFault_merchant })), 'a refund names its payer');
+      assert.ok(job.asked[0].message.includes(c.refundCash), 'a refund names its settlement method');
+      const settlement = job.find('Choices', 'refundSettlement');
+      assert.equal(settlement.value, 'cash');
+      assert.equal(settlement.items.find(item => item.key === 'account_credit')?.disabled, true);
+      assert.ok(job.values.some(el => el.type === 'Txt' && el.children.join('').includes(`${c.refundCredit}: ${c.refundCreditOff}`)));
+    }
     assert.equal(job.asked[0].no,copy[language].cancel);
     assert.equal(job.requests.length,1); assert.equal(job.find('Button',action).loading,true);
     if (action === 'adminShopRecordFault') assert.equal(job.requests[0].body.result, 'merchant');
@@ -267,7 +276,9 @@ for (const language of ['en', 'ar']) {
     assert.ok(job.asked[1].message.includes(`${copy[language].total}: ₪10`));
     assert.equal(job.asked[1].label, copy[language].shopAdditionalRefund);
     assert.equal(job.requests[1].body.additionalRefund, true);
-    assert.notEqual(job.requests[1].body.moneyRequestId, job.requests[0].body.moneyRequestId);
+    assert.equal(job.requests[0].body.moneyRequestId, undefined);
+    assert.equal(job.requests[1].body.moneyRequestId, undefined);
+    assert.notEqual(job.requests[1].body.refundRequestId, job.requests[0].body.refundRequestId);
     job.succeed();
     await next;
     assert.equal(job.changed(), 1);
@@ -495,7 +506,8 @@ function checkReceiptText(list, body, c) {
 }
 
 function assertRecoveredChannel(list, body, c) {
-  if (body.reference) assert.ok(list.values.some(el => el.type === 'Txt' && el.children.join('').includes(c.merchantPayoutOffice)));
+  const expected = body.reference ? c.merchantPayoutOffice : body.settlementMethod === 'cash' ? c.refundCash : body.settlementMethod === 'account_credit' ? c.refundCredit : undefined;
+  if (expected) assert.ok(list.values.some(el => el.type === 'Txt' && el.children.join('').includes(expected)));
 }
 
 async function checkRecovery(list, original, language, details) {
@@ -509,11 +521,12 @@ async function checkRecovery(list, original, language, details) {
   await turn();
   assert.equal(original.length, 1);
   const [{ url, body }] = original;
-  assert.deepEqual(list.requests, [{ url: url + '/' + body.moneyRequestId, body: undefined }]);
+  const requestId = body.refundRequestId ?? body.moneyRequestId;
+  assert.deepEqual(list.requests, [{ url: url + '/' + requestId, body: undefined }]);
   const targetId = body.reference ? 24 : 45;
   list.succeed({ targetId, kind: body.reference ? 'payout' : 'refund', refundAgorot: body.reference ? undefined : body.amountAgorot,
-    requestId: body.moneyRequestId, checkedAt: Date.now(), entry: { targetId, actorId: body.expectedActorId,
-    ...(body.reference && { payoutChannel: 'office_cash', reference: body.reference }),
+    requestId, checkedAt: Date.now(), entry: { targetId, actorId: body.expectedActorId,
+    ...(body.reference ? { payoutChannel: 'office_cash', reference: body.reference } : { settlementMethod: body.settlementMethod }),
     amountAgorot: body.amountAgorot, detail: body.reference ?? body.reason } });
   await checking;
   list.render();

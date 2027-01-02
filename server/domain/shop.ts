@@ -29,10 +29,10 @@ import { attentionRows, cancellationRecipients, cancellationView, withAttention 
 import { eventsMatchConsent, hasUniqueLineIds, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
 import { shopCollection } from './money.ts';
 import { shopRatingFields, submitShopRating, toMerchantRating } from './ratings.ts';
-import { moneyDecision, readShopMoneyReceipt, recordPayout } from './shop-money.ts';
+import { moneyDecision, readShopMoneyReceipt, recordPayout, requireRefundSettlementReady } from './shop-money.ts';
 import { cashSnapshotOf } from './shop-refund-books.ts';
 import { recordShopRefund, refundCredits, type FundedRefund } from './shop-refund-custody.ts';
-import { moneyDetail } from '../../src/shop-money-rules.ts';
+import { moneyDetail, parseRefundSettlementMethod, type RefundSettlementMethod } from '../../src/shop-money-rules.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
 import { merchantCommission } from '../../src/merchant-order-state.ts';
@@ -2078,12 +2078,17 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await releaseSettledGoodsForDriver(r.driver_id, actor, { tripOrderId: r.id });
     }
   }
-  async function ledger(book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number | null; order?: number | null }, kind: string, amount: number,
+  async function ledger(book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number | null; order?: number | null; settlementMethod?: RefundSettlementMethod | null }, kind: string, amount: number,
     note: string, actor: number, ref: string, reference: string | null = null) {
     if (!amount) return;
     if (await db.one('SELECT 1 FROM shop_ledger WHERE business_ref = ?', ref)) return; // posted once per business event
-    await db.run(`INSERT INTO shop_ledger (book, merchant_id, driver_id, order_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, book, who.merchant ?? null, who.driver ?? null, who.order ?? null, kind, amount, note, reference, actor, ref, Date.now());
+    if (who.settlementMethod === undefined) {
+      await db.run(`INSERT INTO shop_ledger (book, merchant_id, driver_id, order_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, book, who.merchant ?? null, who.driver ?? null, who.order ?? null, kind, amount, note, reference, actor, ref, Date.now());
+      return;
+    }
+    await db.run(`INSERT INTO shop_ledger (book, merchant_id, driver_id, order_id, kind, amount_agorot, note, reference, settlement_method, actor_id, business_ref, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, book, who.merchant ?? null, who.driver ?? null, who.order ?? null, kind, amount, note, reference, who.settlementMethod, actor, ref, Date.now());
   }
   route('POST', '/api/orders/:id/shop/handover', async ({ user, params, body }) => {
     need(user, 'driver'); needActive(user);
@@ -2387,18 +2392,22 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // DLV-22: a refund of goods found wrong, missing or damaged, paid by whoever the fault result names.
   route('POST', '/api/admin/orders/:id/shop/refund', ({ req, user, params, body }) => moneyDecision(deps, inTx,
     { kind: 'refund', actor: user, targetId: Number(params[0]), body,
-      confirmSession: () => deps.lockMoneySession(req, user.id), lock: () => refundTarget(user, Number(params[0])) },
+      confirmSession: () => deps.lockMoneySession(req, user.id),
+      ready: () => requireRefundSettlementReady(deps),
+      lock: () => refundTarget(user, Number(params[0])) },
     async ({ r, s }) => {
+      const settlementMethod = parseRefundSettlementMethod(body.settlementMethod, body.refundRequestId !== undefined) ?? fail(400, 'invalid_input');
       const refund = await recordShopRefund(deps, { order: r, shop: s, post: ledger }, body, {
-        orderId: r.id, actorId: user.id, amount: agorot(body.amountAgorot, 10_000_000), reason: text(body.reason, 500),
+        orderId: r.id, actorId: user.id, amount: agorot(body.amountAgorot, 10_000_000), reason: text(body.reason, 500), settlementMethod,
       });
       if (refund) {
         await audit(user.id, r.id, 'SHOP_REFUND', refund);
         if (refund.source === 'captain') await releaseSettledGoodsForDriver(refund.driverId, user.id, { refund: refund.businessRef });
         await push([r.customer_id], 'shop_update', r.id);
       }
-      return body.moneyRequestId === undefined ? getOrder(r.id, user)
-        : readShopMoneyReceipt(deps, { targetId: r.id, requestId: body.moneyRequestId }, 'refund');
+      const receiptId = body.refundRequestId ?? body.moneyRequestId;
+      return receiptId === undefined ? getOrder(r.id, user)
+        : readShopMoneyReceipt(deps, { targetId: r.id, requestId: receiptId }, 'refund');
     }));
   route('POST', '/api/admin/orders/:id/shop/reset-pickup', async ({ user, params, body }) => inTx(async () => {
     const { r, s } = await adminOrder(user, Number(params[0]), 'support');

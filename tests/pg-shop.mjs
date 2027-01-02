@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Ledger } from '../server/domain/ledger.ts';
 import { closeAndDropSchema, freshPostgres, selectRuntime } from './pg-support.mjs';
+import { checkImportSettlementMismatches } from './support/shop-refund.mjs';
 
 const office = 'platform:provider_clearing';
 const expense = 'platform:operating_expense';
@@ -70,6 +71,7 @@ async function checkImport(db, cases) {
   }), /discard damaged fixture/);
   assert.equal((await ledger.importLegacy(actor)).journals, 1);
   assert.equal((await ledger.importLegacy(actor)).journals, 0);
+  await checkImportSettlementMismatches(db, cases, ledger, actor);
   await checkPostings(db, cases, true);
   assert.equal(await ledger.driverBalance(cases.driverId), before, 'office imports leave captain debt unchanged');
 }

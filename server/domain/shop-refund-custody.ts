@@ -1,19 +1,20 @@
 import type { Persistence, Row } from '../db/persistence.ts';
+import type { RefundSettlementMethod } from '../../src/shop-money-rules.ts';
 import { shopCollection } from './money.ts';
-import { checkNewRefund, prepareRefund } from './shop-money.ts';
+import { checkNewRefund, prepareRefund, refundSettlementReady } from './shop-money.ts';
 import { captainReliefSql, cashSnapshotOf, refundBooksSql, verifiedRefund } from './shop-refund-books.ts';
 import type { ShopDeps } from './shop.ts';
 
 type Context = Pick<ShopDeps, 'db' | 'fail' | 'refundJournal'>;
-type Refund = { orderId: number; actorId: number; amount: number; reason: string };
+type Refund = { orderId: number; actorId: number; amount: number; reason: string; settlementMethod: RefundSettlementMethod };
 export type FundedRefund = Refund & {
   businessRef: string;
   driverId: number;
   payer: 'merchant' | 'wind';
   source: 'captain' | 'office';
 };
-type Post = (book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number; order: number },
-  kind: string, amount: number, note: string, actor: number, ref: string, reference?: string) => Promise<void>;
+type Post = (book: 'merchant' | 'captain' | 'wind', who: { merchant?: number; driver?: number; order: number; settlementMethod?: RefundSettlementMethod | null },
+  kind: string, amount: number, note: string, actor: number, ref: string, reference?: string | null) => Promise<void>;
 type Sale = { order: Row; shop: Row; post: Post };
 
 // Called under the order and captain locks. A later job's debt says nothing
@@ -45,7 +46,7 @@ function verifiedCredits(rows: Row[], balance: number) {
 export async function refundCredits(db: Persistence, driverId: number, balance: number) {
   // Use the captain index before looking up audit references across orders.
   const relief = await db.one(`SELECT 1 FROM shop_ledger WHERE ${captainReliefSql} AND driver_id = ? LIMIT 1`, driverId);
-  const rows = relief ? await db.all(refundBooksSql(db.backend, 'captain'), driverId) : [];
+  const rows = relief ? await db.all(refundBooksSql(db.backend, 'captain', await refundSettlementReady(db)), driverId) : [];
   const { owed, credits } = verifiedCredits(rows, balance);
   const creditAt = (snapshot: number) => credits.reduce((total, row) =>
     row.held_at <= snapshot && snapshot < row.refund_id ? total + row.relief : total, 0);
@@ -87,7 +88,7 @@ async function postTransfer(ctx: Context, post: Post, merchant: number, refund: 
   if (await ctx.db.one('SELECT 1 FROM shop_ledger WHERE business_ref = ?', relief)) ctx.fail(409, 'shop_state');
   // The single payer debit funds either the captain's replenishment or
   // office clearing. The original gross goods and door rows never change.
-  await post(payer, { merchant, order, driver }, 'refund', -amount, reason, actorId, businessRef);
+  await post(payer, { merchant, order, driver, settlementMethod: refund.settlementMethod }, 'refund', -amount, reason, actorId, businessRef);
   if (source === 'captain') {
     await post('captain', { order, driver }, 'refund_relief', amount, 'Goods cash replenished', actorId, relief, businessRef);
   }

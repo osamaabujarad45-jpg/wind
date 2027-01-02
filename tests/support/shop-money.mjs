@@ -19,6 +19,21 @@ export function deviceStore(bytes = new Map()) {
   };
 }
 
+function assertEntryPayload(draft, response, body) {
+  if (draft.kind === 'payout') {
+    assert.equal(response.payoutChannel, 'bank_transfer');
+    assert.equal(response.reference, draft.detail);
+    assert.equal(body.expectedTermsVersion, 2);
+    return;
+  }
+  assert.equal(response.settlementMethod, 'cash');
+}
+
+function expectedReceiptEntry(draft, actorId) {
+  const extra = draft.kind === 'payout' ? { payoutChannel: 'bank_transfer', reference: draft.detail } : { settlementMethod: 'cash' };
+  return { actorId, amountAgorot: draft.amountAgorot, targetId: draft.targetId, detail: draft.detail, ...extra };
+}
+
 // The HTTP response is dropped only after the server has committed. Recreate the
 // client with just the stored bytes, as on app restart, and use the real retry path.
 async function lostReply({ admin, reviewer, customer, call, err }, draft) {
@@ -44,7 +59,9 @@ async function lostReply({ admin, reviewer, customer, call, err }, draft) {
   assert.deepEqual(await pendingShopMoney(deviceStore(bytes), reviewer.user.id, draft.kind), []);
   const restarted = client();
   const [saved] = await pendingShopMoney(restarted.store, actorId, draft.kind);
-  assert.equal(saved.requestId, writes[0].body.moneyRequestId);
+  const reqKey = draft.kind === 'refund' ? 'refundRequestId' : 'moneyRequestId';
+  assert.equal(saved.requestId, writes[0].body[reqKey]);
+  assert.equal(Object.hasOwn(writes[0].body, draft.kind === 'refund' ? 'moneyRequestId' : 'refundRequestId'), false);
   for (const fresh of [draft, { ...draft, amountAgorot: draft.amountAgorot + 1 }]) {
     assert.equal((await sendShopMoney(restarted, actorId, fresh)).state, 'pending');
   }
@@ -55,7 +72,7 @@ async function lostReply({ admin, reviewer, customer, call, err }, draft) {
   const { path, body } = writes[0];
   assert.equal(Object.hasOwn(body, 'requestId'), false, 'both installed handlers reject writes without requestId');
   assert.ok(Number.isSafeInteger(body.acceptUntil));
-  const lookup = path + '/' + body.moneyRequestId;
+  const lookup = path + '/' + body[reqKey];
   assert.deepEqual(reads, [lookup]);
   assert.equal(bytes.size, 1);
   await acknowledgeShopMoney(restarted.store, saved, restarted.alive);
@@ -65,37 +82,31 @@ async function lostReply({ admin, reviewer, customer, call, err }, draft) {
   const invalid = draft.kind === 'payout' ? 'invalid_request_id' : 'invalid_input';
   const malformed = '-'.repeat(36);
   await err(path + '/' + malformed, { token: admin.token }, 400, invalid);
-  await err(path, { token: admin.token, body: { ...body, moneyRequestId: malformed } }, 400, invalid);
+  await err(path, { token: admin.token, body: { ...body, [reqKey]: malformed } }, 400, invalid);
   const wrong = lookup.replace('/' + draft.targetId + '/', '/9999999/');
   assert.equal((await call(wrong, { token: admin.token })).entry, null);
-  const upper = body.moneyRequestId.toUpperCase();
-  assert.deepEqual((await call(path + '/' + upper, { token: admin.token })).entry,
-    { actorId, amountAgorot: draft.amountAgorot, targetId: draft.targetId, detail: draft.detail,
-      ...(draft.kind === 'payout' && { payoutChannel: 'bank_transfer', reference: draft.detail }) });
-  if (draft.kind === 'payout') {
-    assert.equal(response.payoutChannel, 'bank_transfer');
-    assert.equal(response.reference, draft.detail);
-    assert.equal(body.expectedTermsVersion, 2);
-  }
-  const replay = await call(path, { token: admin.token, body: { ...body, moneyRequestId: upper } });
+  const upper = body[reqKey].toUpperCase();
+  assert.deepEqual((await call(path + '/' + upper, { token: admin.token })).entry, expectedReceiptEntry(draft, actorId));
+  assertEntryPayload(draft, response, body);
+  const replay = await call(path, { token: admin.token, body: { ...body, [reqKey]: upper } });
   assert.equal(replay.requestId, upper);
   assert.equal(replay.kind, draft.kind);
   assert.equal(replay.entry.actorId, actorId);
   assert.equal(replay.refundAgorot, response.refundAgorot);
   await call(path, { token: admin.token, body: { ...body, acceptUntil: 1 } });
-  const late = { ...body, moneyRequestId: randomUUID() };
+  const late = { ...body, [reqKey]: randomUUID() };
   for (const missing of ['expectedActorId', 'acceptUntil']) {
     await err(path, { token: admin.token, body: { ...late, [missing]: undefined } }, 400, 'invalid_input');
   }
   await err(path, { token: admin.token, body: { ...late, requestId: randomUUID() } }, 400, 'invalid_input');
-  const empty = await call(path + '/' + late.moneyRequestId, { token: admin.token });
+  const empty = await call(path + '/' + late[reqKey], { token: admin.token });
   assert.equal(empty.entry, null);
-  assert.equal(empty.requestId, late.moneyRequestId);
+  assert.equal(empty.requestId, late[reqKey]);
   assert.equal(empty.targetId, draft.targetId);
   assert.ok(Number.isSafeInteger(empty.checkedAt) && empty.checkedAt > 0);
   await err(path, { token: admin.token, body: { ...late, acceptUntil: empty.checkedAt } }, 409, 'command_expired');
   await err(path, { token: admin.token, body: { ...late, acceptUntil: '1' } }, 400, 'invalid_input');
-  assert.equal((await call(path + '/' + late.moneyRequestId, { token: admin.token })).entry, null);
+  assert.equal((await call(path + '/' + late[reqKey], { token: admin.token })).entry, null);
   assert.equal(body.expectedActorId, actorId);
   await err(path, { token: admin.token, body: { ...body, amountAgorot: draft.amountAgorot + 1 } }, 409, 'idempotency_conflict');
   await err(path, { token: reviewer.token, body }, 403, 'forbidden');
@@ -142,6 +153,7 @@ async function payouts(ctx, merchantId) {
   await err(path, { token: admin.token, body: { ...body, reference: 'CHANGED' } }, 409, 'idempotency_conflict');
   await err(path, { token: admin.token, body: { ...body, moneyRequestId: body.moneyRequestId.toUpperCase(), reference: 'OTHER' } }, 409, 'idempotency_conflict');
   await err(path, { token: admin.token, body: { ...body, moneyRequestId: randomUUID(), reference: '\u200f\u2066\u2069' } }, 400, 'invalid_input');
+  await err(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { ...body, refundRequestId: randomUUID() } }, 400, 'invalid_input');
   const receipt = await call(`${path}/${body.moneyRequestId}`, { token: admin.token });
   assert.deepEqual(receipt.entry, { targetId: merchantId, actorId: admin.user.id, amountAgorot: 100, detail: 'RECEIPT-A', payoutChannel: 'bank_transfer', reference: 'RECEIPT-A' });
   assert.equal((await call(`${path}/${randomUUID()}`, { token: admin.token })).entry, null);
@@ -186,16 +198,31 @@ async function refunds(ctx, orderId) {
   await err(`/admin/orders/${orderId}/shop/refund`, beforeFault, 409, 'fault_required');
   await call(`/admin/orders/${orderId}/shop/fault`, { token: admin.token, body: { result: 'merchant', note: 'Missing sealed goods' } });
   await err(`/admin/orders/${orderId}/shop/refund`, beforeFault, 409, 'fault_required');
-  const draft = refundDraft(orderId, { amountAgorot: 1000, detail: 'Missing sealed goods', refundedAgorot: 0 });
+  const creditBody = {
+    refundRequestId: randomUUID(), acceptUntil: Date.now() + 30_000, expectedActorId: admin.user.id,
+    expectedRefundAgorot: 0, amountAgorot: 1000, reason: 'Missing sealed goods', settlementMethod: 'account_credit',
+  };
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: creditBody }, 409, 'settlement_method_unavailable');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: creditBody }, 409, 'settlement_method_unavailable');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: { ...creditBody, settlementMethod: 'cash' } }, 409, 'idempotency_conflict');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: { ...creditBody, refundRequestId: randomUUID(), settlementMethod: undefined } }, 400, 'invalid_input');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: { ...creditBody, refundRequestId: randomUUID(), settlementMethod: 'wire' } }, 400, 'invalid_input');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: { ...creditBody, moneyRequestId: randomUUID() } }, 400, 'invalid_input');
+  await err(`/admin/orders/${orderId}/shop/refund`, { token: admin.token, body: { ...creditBody, requestId: randomUUID() } }, 400, 'invalid_input');
+  assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", orderId), undefined);
+
+  const draft = refundDraft(orderId, { amountAgorot: 1000, detail: 'Missing sealed goods', refundedAgorot: 0, settlementMethod: 'cash' });
   const { path, body } = await lostReply(ctx, draft);
-  const refundReceipt = await call(`${path}/${body.moneyRequestId}`, { token: admin.token });
+  const refundReceipt = await call(`${path}/${body.refundRequestId}`, { token: admin.token });
   const decision = await one("SELECT detail FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND'", orderId);
   assert.equal(JSON.parse(decision.detail).source, 'office');
+  assert.equal(JSON.parse(decision.detail).settlementMethod, 'cash');
   assert.equal(await one("SELECT 1 FROM shop_ledger WHERE order_id = ? AND kind = 'refund_relief'", orderId), undefined);
-  assert.deepEqual(refundReceipt.entry, { targetId: orderId, actorId: admin.user.id, amountAgorot: 1000, detail: 'Missing sealed goods' });
+  assert.deepEqual(refundReceipt.entry, { targetId: orderId, actorId: admin.user.id, amountAgorot: 1000, detail: 'Missing sealed goods', settlementMethod: 'cash' });
   assert.equal((await call(`${path}/${randomUUID()}`, { token: admin.token })).entry, null);
   await err(path, { token: admin.token, body: { ...body, reason: 'A different reason' } }, 409, 'idempotency_conflict');
-  await err(path, { token: admin.token, body: { ...body, moneyRequestId: randomUUID() } }, 409, 'order_changed');
+  await err(path, { token: admin.token, body: { ...body, settlementMethod: 'account_credit' } }, 409, 'idempotency_conflict');
+  await err(path, { token: admin.token, body: { ...body, refundRequestId: randomUUID() } }, 409, 'order_changed');
   const oldBody = { amountAgorot: 1000, reason: draft.detail, requestId: randomUUID() };
   await err(path, { token: admin.token, body: oldBody }, 409, 'refund_already_recorded');
   await err(path, { token: admin.token, body: { ...oldBody, expectedRefundAgorot: 1000, additionalRefund: true } }, 409, 'idempotency_conflict');
@@ -215,17 +242,18 @@ async function refunds(ctx, orderId) {
   assert.deepEqual([rows.n, rows.debit, rows.credit, rows.reversal].map(Number), [3, -1000, 100, -100]);
   assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND'", orderId)).n), 1);
   assert.ok(Number((await one('SELECT goods_agorot FROM shop_orders WHERE order_id = ?', orderId)).goods_agorot) > 3000);
-  const confirmed = refundDraft(orderId, { amountAgorot: draft.amountAgorot, detail: draft.detail, refundedAgorot: 1000 }, warning);
+  const confirmed = refundDraft(orderId, { amountAgorot: draft.amountAgorot, detail: draft.detail, refundedAgorot: 1000, settlementMethod: 'cash' }, warning);
   assert.equal(confirmed.additional, true);
   await lostReply(ctx, confirmed);
   return { path, body };
 }
 
 async function race(ctx, path, body, conflict) {
+  const reqKey = body.refundRequestId ? 'refundRequestId' : 'moneyRequestId';
   const post = async actor => {
     const response = await ctx.fetch(ctx.base + path, { method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${actor.token}` },
-      body: JSON.stringify({ ...body, moneyRequestId: randomUUID(), acceptUntil: Date.now() + 30_000, expectedActorId: actor.user.id }) });
+      body: JSON.stringify({ ...body, [reqKey]: randomUUID(), acceptUntil: Date.now() + 30_000, expectedActorId: actor.user.id }) });
     const reply = await response.json();
     if (response.status === 409) assert.equal(reply.error, conflict, 'the duplicate guard, even with sufficient balance');
     return response.status;
@@ -304,12 +332,20 @@ export async function checkShopMoney(ctx, merchantId, orderId) {
   await withSkewedClock(-payoutWeekMs * 2, () => installedPayout(ctx, merchantId, realBefore));
   const { path, body } = await refunds(ctx, orderId);
   await race(ctx, path, { ...body, expectedRefundAgorot: 2000, reason: 'Another damaged item' }, 'order_changed');
+  // Pre-#07 guarded client sending moneyRequestId without settlementMethod still posts 'cash'.
+  const pre07Id = randomUUID();
+  const pre07 = await ctx.call(path, { token: ctx.admin.token, body: {
+    moneyRequestId: pre07Id, acceptUntil: Date.now() + 30_000, expectedActorId: ctx.admin.user.id,
+    expectedRefundAgorot: 3000, amountAgorot: 100, reason: 'Pre-07 guarded cash refund',
+  } });
+  assert.equal(pre07.entry.settlementMethod, 'cash');
+  assert.equal((await ctx.one('SELECT settlement_method FROM shop_ledger WHERE business_ref = ?', `shop-refund-${orderId}-${pre07Id}`)).settlement_method, 'cash');
   await backdatePayouts(ctx.db, merchantId);
   await race(ctx, `/admin/merchants/${merchantId}/payout`, { reference: 'RECEIPT-RACE', amountAgorot: 100 }, 'payout_already_recorded');
   const payoutsPosted = await ctx.one("SELECT COUNT(*) n FROM shop_ledger WHERE merchant_id = ? AND kind = 'payout' AND reference = 'RECEIPT-RACE'", merchantId);
   assert.equal(Number(payoutsPosted.n), 1);
   const total = await ctx.one("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", orderId);
-  assert.equal(Number(total.n), -3000);
+  assert.equal(Number(total.n), -3100);
   await refusal(ctx, { kind: 'payout', targetId: merchantId, shopName: 'Bakery', amountAgorot: 10_000_000,
     detail: 'ABOVE-BALANCE' }, 409, 'insufficient_balance');
 }

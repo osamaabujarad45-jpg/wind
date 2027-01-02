@@ -27,11 +27,12 @@ function refundReferenceSql(backend: 'sqlite' | 'postgres') {
 
 // Both checks read a single snapshot. Imported receipts predating the explicit
 // funding record have no businessRef in the audit and stay receipt-only.
-export function refundBooksSql(backend: 'sqlite' | 'postgres', scope: 'all' | 'captain' = 'all') {
+export function refundBooksSql(backend: 'sqlite' | 'postgres', scope: 'all' | 'captain' = 'all', hasSettlementMethod = true) {
   // Scope by relief reference, never by audit order or date: a second audit
   // with the same reference anywhere in the books invalidates the credit.
   const live = scope === 'captain';
   const refs = 'IN (SELECT reference FROM relief)';
+  const method = hasSettlementMethod ? 'd.settlement_method' : 'NULL AS settlement_method';
   // A driver on the payer debit distinguishes funded refunds from old
   // receipts. Keep unmatched rows visible even if the audit was removed.
   return `WITH relief AS (
@@ -51,7 +52,7 @@ export function refundBooksSql(backend: 'sqlite' | 'postgres', scope: 'all' | 'c
         AND a.action = 'SHOP_GOODS_CASH_CLEARED' AND a.id < e.id) AS cleared,
       h.id AS held_at, h.detail AS held,
       d.book, d.kind, d.order_id AS debit_order, d.driver_id AS debit_driver, d.actor_id AS debit_actor,
-      d.merchant_id AS debit_merchant, d.amount_agorot AS debit, d.note,
+      d.merchant_id AS debit_merchant, d.amount_agorot AS debit, d.note, ${method},
       r.book AS relief_book, r.kind AS relief_kind, r.order_id AS relief_order, r.driver_id AS relief_driver,
       r.actor_id AS relief_actor, r.amount_agorot AS relief, r.reference
     FROM funded e FULL JOIN debits d ON d.business_ref = e.ref
@@ -100,10 +101,18 @@ function validFunding(refund: FundedRefund) {
     && refund.amount > 0 && typeof refund.businessRef === 'string';
 }
 
+function matchesSettlementMethod(row: Row, refund: FundedRefund) {
+  const debit = row.settlement_method ?? null;
+  const audit = refund.settlementMethod ?? null;
+  if (debit === null && audit === null) return true;
+  return debit === 'cash' && audit === 'cash';
+}
+
 export function verifiedRefund(row: Row): FundedRefund | null {
   if (row.copies !== 1) return null;
   const refund: FundedRefund = JSON.parse(row.detail);
   if (!validFunding(refund) || !matchesOrder(row, refund)) return null;
   if (!matchesDebit(row, refund) || !matchesSource(row, refund)) return null;
+  if (!matchesSettlementMethod(row, refund)) return null;
   return refund;
 }

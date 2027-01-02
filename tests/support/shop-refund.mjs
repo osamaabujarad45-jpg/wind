@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Persistence } from '../../server/db/persistence.ts';
 import { registerShop } from '../../server/domain/shop.ts';
-import { captainTripPaySql } from '../../server/domain/shop-refund-books.ts';
+import { captainTripPaySql, refundBooksSql, verifiedRefund } from '../../server/domain/shop-refund-books.ts';
 import { assertDamageCaught } from './api.mjs';
 
 const path = id => `/admin/orders/${id}/shop/refund`;
@@ -174,6 +174,7 @@ async function checkHistoricalReceipt(ctx) {
   });
   const replay = await call(path(id), { token: admin.token, body: legacy });
   assert.equal(replay.shop.refundAgorot, 100);
+  await err(path(id), { token: admin.token, body: { ...legacy, settlementMethod: 'cash' } }, 409, 'idempotency_conflict');
   const reject = () => err(path(id), { token: admin.token, body: fresh }, 409, 'shop_state');
   await reject();
   await ctx.zeroCaptainBalance();
@@ -243,6 +244,82 @@ async function checkRace(ctx) {
   return id;
 }
 
+export const settlementMismatchCases = [
+  ['debit account_credit vs audit cash', 'account_credit', 'cash'],
+  ['both account_credit', 'account_credit', 'account_credit'],
+  ['null debit vs cash audit', null, 'cash'],
+  ['cash debit vs null audit', 'cash', null],
+];
+
+async function insertUnclearedOrder(db, { merchantId, customerId, driverId, actorId }) {
+  const now = Date.now();
+  const orderId = Number((await db.run(
+    `INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,completed_at)
+     VALUES(?,?,'shop',0,'ramallah','ramallah','Shop','Home','0599510003','Fixture','shop',0,10,0,'completed',?,?,?)`,
+    customerId, driverId, now, now, now,
+  )).lastInsertRowid);
+  await db.run(
+    `INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+     VALUES(?,?,'handed_over',?,1000,1000,1000,1000,0,0.1,'1234')`,
+    orderId, merchantId, now,
+  );
+  await db.run("INSERT INTO shop_faults(order_id,result,actor_id,note,created_at) VALUES(?,'wind',?,'Fixture fault',?)", orderId, actorId, now);
+  await db.run("INSERT INTO security_events(order_id,actor_id,action,detail,created_at) VALUES(?,?,'SHOP_GOODS_CASH_OWED',?,?)",
+    orderId, actorId, JSON.stringify({ owedCents: 1000, settledCents: 0, cashSeq: 0 }), now);
+  return orderId;
+}
+
+async function insertSyntheticRefund(db, { orderId, driverId, actorId, debitMethod, auditMethod, source = 'captain', amount = 17 }) {
+  const businessRef = `shop-refund-${orderId}-${randomUUID()}`;
+  const reason = 'Settlement verification fixture';
+  const detail = { orderId, actorId, driverId, reason, businessRef, amount, source, payer: 'wind',
+    ...(auditMethod !== null ? { settlementMethod: auditMethod } : {}) };
+  await db.run(`INSERT INTO shop_ledger (order_id, merchant_id, driver_id, book, kind, amount_agorot, note, settlement_method, actor_id, business_ref, created_at)
+    SELECT order_id, merchant_id, ?, 'wind', 'refund', ?, ?, ?, ?, ?, ? FROM shop_orders WHERE order_id = ?`,
+  driverId, -amount, reason, debitMethod, actorId, businessRef, Date.now(), orderId);
+  if (source === 'captain') {
+    await db.run(`INSERT INTO shop_ledger (order_id, driver_id, book, kind, amount_agorot, note, actor_id, business_ref, reference, created_at)
+      VALUES (?, ?, 'captain', 'refund_relief', ?, 'Goods cash replenished', ?, ?, ?, ?)`,
+    orderId, driverId, amount, actorId, `${businessRef}-relief`, businessRef, Date.now());
+  }
+  await db.run("INSERT INTO security_events (order_id, actor_id, action, detail, created_at) VALUES (?, ?, 'SHOP_REFUND', ?, ?)",
+    orderId, actorId, JSON.stringify(detail), Date.now());
+  return businessRef;
+}
+
+async function checkSettlementReconciliation(db, cases) {
+  const { wind: sourceOrderId, driverId, actorId } = cases;
+  for (const [label, debitMethod, auditMethod, allowed] of [
+    ...settlementMismatchCases.map(item => [...item, false]),
+    ['genuine historical null pair', null, null, true],
+    ['matching cash pair', 'cash', 'cash', true],
+  ]) {
+    await assert.rejects(db.atomic({ purpose: 'test' }, async () => {
+      const base = await db.one('SELECT o.customer_id, s.merchant_id FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE o.id = ?', sourceOrderId);
+      const orderId = await insertUnclearedOrder(db, { merchantId: Number(base.merchant_id), customerId: Number(base.customer_id), driverId, actorId });
+      const ref = await insertSyntheticRefund(db, { orderId, driverId, actorId, debitMethod, auditMethod, source: 'captain' });
+      for (const [scope, args] of [['captain', [driverId]], ['all', []]]) {
+        const rows = await db.all(refundBooksSql(db.backend, scope, true), ...args);
+        const match = rows.find(row => row.reference === ref);
+        assert.ok(match, `${label} appears in ${scope} refundBooksSql`);
+        assert.equal(verifiedRefund(match) !== null, allowed, `${label} (${scope})`);
+      }
+      throw new Error('rollback_synthetic_refund');
+    }), /rollback_synthetic_refund/);
+  }
+}
+
+export async function checkImportSettlementMismatches(db, cases, ledger, actor) {
+  const { wind: orderId, driverId, actorId } = cases;
+  for (const [label, debitMethod, auditMethod] of settlementMismatchCases) {
+    await assert.rejects(db.atomic({ purpose: 'test' }, async () => {
+      await insertSyntheticRefund(db, { orderId, driverId, actorId, debitMethod, auditMethod, source: 'office' });
+      await assert.rejects(ledger.importLegacy(actor), /idempotency_conflict/, `${label} must reject importLegacy`);
+      throw new Error('rollback_mismatch');
+    }), /rollback_mismatch/);
+  }
+}
+
 export async function checkRefundCustody(ctx) {
   await ctx.zeroCaptainBalance();
   const merchant = await checkLiability(ctx, 'merchant');
@@ -251,5 +328,7 @@ export async function checkRefundCustody(ctx) {
   await checkSeparateOrders(ctx);
   const race = await checkRace(ctx);
   const historical = await checkHistoricalReceipt(ctx);
-  return { merchant, wind, none, race, historical, driverId: ctx.captain.user.id, actorId: ctx.admin.user.id };
+  const cases = { merchant, wind, none, race, historical, driverId: ctx.captain.user.id, actorId: ctx.admin.user.id };
+  await checkSettlementReconciliation(ctx.db, cases);
+  return cases;
 }

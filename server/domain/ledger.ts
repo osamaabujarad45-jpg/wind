@@ -1,6 +1,7 @@
 import { needStaff, staffActor } from './ops.ts';
 import { shopCollection } from './money.ts';
 import { captainTripPaySql, refundBooksSql, verifiedRefund } from './shop-refund-books.ts';
+import { refundSettlementReady } from './shop-money.ts';
 import type { FundedRefund } from './shop-refund-custody.ts';
 import { randomUUID } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
@@ -148,7 +149,7 @@ export class Ledger {
       const journal = await this.shopJournal(Number(trip.order_id), Number(trip.driver_id), 'trip', { trip: Number(trip.amount_agorot) });
       if (journal) await post(journal);
     }
-    for (const row of await this.db.all(refundBooksSql('postgres'))) {
+    for (const row of await this.db.all(refundBooksSql('postgres', 'all', await refundSettlementReady(this.db)))) {
       const refund = verifiedRefund(row) ?? this.fail(409, 'idempotency_conflict');
       await post(await this.refundJournal(refund));
     }

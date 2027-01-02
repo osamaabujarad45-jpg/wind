@@ -737,7 +737,10 @@ try {
   assert.ok(await net(full.id, 'wind', ['commission']) > 0);
   assert.equal(await payable(), cleared);
   const part = Math.floor(full.value / 3) + 4; // each piece alone rounds its commission down
-  await call(...refundOf(full.id, part));
+  const [firstPartPath, firstPart] = refundOf(full.id, part);
+  await call(firstPartPath, firstPart);
+  assert.equal((await one('SELECT settlement_method FROM shop_ledger WHERE business_ref = ?',
+    `shop-refund-${full.id}-${firstPart.body.requestId}`)).settlement_method, 'cash', 'legacy refund defaults to cash');
   await err(...refundOf(full.id, part), 409, 'refund_already_recorded');
   const [repeatPath, repeat] = refundOf(full.id, part);
   await call(repeatPath, { ...repeat, body: { ...repeat.body, expectedRefundAgorot: part, additionalRefund: true } });

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { initializeSqliteAccountProfiles } from './account-profiles.ts';
-import { migrateMerchantOps, migrateShopItemDescriptions, rebuildMerchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
+import { migrateMerchantOps, migrateRefundSettlement, migrateShopItemDescriptions, rebuildMerchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
 type Row = Record<string, any>;
 
 const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejections (
@@ -625,6 +625,7 @@ if (!merchantColumns.includes('cover')) db.exec('ALTER TABLE merchants ADD COLUM
 if (!merchantItemCols.includes('photo')) db.exec('ALTER TABLE merchant_items ADD COLUMN photo TEXT');
 migrateShopItemDescriptions(db); // W1A migration 72, additive and user_version remains 3
 migrateMerchantOps(db); // W1B-1 migration 73, additive and user_version remains 3
+migrateRefundSettlement(db); // DLV-22 migration 78, additive and user_version remains 3
 db.exec(`CREATE TABLE IF NOT EXISTS merchant_media (
   merchant_id INTEGER NOT NULL REFERENCES merchants(id) ON DELETE CASCADE, sha256 TEXT NOT NULL,
   extension TEXT NOT NULL CHECK (extension IN ('jpg','webp')), byte_length INTEGER NOT NULL CHECK (byte_length > 0),

@@ -140,17 +140,21 @@ export async function fixture(language, status, fault, { bytes, actor = 7, scree
     fail: (message, status) => reject(Object.assign(new Error(message), { status })),
     succeed(payload) {
       if (payload !== undefined) complete(payload);
-      else if (requests.at(-1).body?.moneyRequestId) complete(successReceipt(requests.at(-1).body, actor));
+      else if (requests.at(-1).body?.moneyRequestId || requests.at(-1).body?.refundRequestId) complete(successReceipt(requests.at(-1).body, actor));
       else complete(order);
     },
   };
 }
 
 function successReceipt(body, actorId) {
-  const targetId = body.reference ? 24 : 45;
+  const isRefund = !body.reference;
+  const targetId = isRefund ? 45 : 24;
   return {
-    kind: body.reference ? 'payout' : 'refund', targetId, requestId: body.moneyRequestId, checkedAt: Date.now(),
-    refundAgorot: body.reference ? undefined : body.expectedRefundAgorot + body.amountAgorot,
-    entry: { targetId, actorId, ...(body.reference && { payoutChannel: 'office_cash', reference: body.reference }), detail: body.reference ?? body.reason, amountAgorot: body.amountAgorot },
+    kind: isRefund ? 'refund' : 'payout', targetId, requestId: body.refundRequestId ?? body.moneyRequestId, checkedAt: Date.now(),
+    refundAgorot: isRefund ? body.expectedRefundAgorot + body.amountAgorot : undefined,
+    entry: {
+      targetId, actorId, detail: body.reference ?? body.reason, amountAgorot: body.amountAgorot,
+      ...(isRefund ? { settlementMethod: body.settlementMethod } : { payoutChannel: 'office_cash', reference: body.reference }),
+    },
   };
 }

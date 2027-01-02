@@ -35,7 +35,7 @@ assert.match(shop, /repeated\.city === r\.dropoff_city/);
 const sqlite = readFileSync(new URL('../server/db/sqlite-shop.ts', import.meta.url), 'utf8');
 assert.match(sqlite, /PRAGMA table_info\(merchant_items\)/);
 const postgresMigrations = readFileSync(new URL('../server/db/postgres-schema.ts', import.meta.url), 'utf8');
-assert.match(postgresMigrations, /POSTGRES_SCHEMA_VERSION = 77/);
+assert.match(postgresMigrations, /POSTGRES_SCHEMA_VERSION = 78/);
 assert.match(postgresMigrations, /INSERT INTO schema_migrations\(version,applied_at\) VALUES\(74,\?\)/);
 const cart = readFileSync(new URL('../src/app/shop/cart.tsx', import.meta.url), 'utf8');
 assert.match(cart, /detail: shopNote\.trim\(\)/);

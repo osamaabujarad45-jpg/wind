@@ -24,7 +24,7 @@ try {
   const ready = await call('/ready');
   assert.equal(ready.ok, true);
   assert.equal(ready.backend, 'postgres');
-  assert.equal(ready.schema, 77);
+  assert.equal(ready.schema, 78);
 
   const admin = await call('/auth/register', { body: { phone: '0599640001', name: 'Admin V64', password: 'synthetic-v64-password' } });
   await promote('0599640001');
@@ -275,7 +275,80 @@ try {
   } });
   assert.equal(retriedDispatch.balanceAgorot, 300);
 
-  console.log('PG v64 migration: merchant_kds_state, user_pair_blocks, staff payout privacy, pre-77 guard, and account erasure passed');
+  // 6. Pre-migration 78 (PG77) guard: refund receipts read NULL settlementMethod and refund writes fail closed with 503.
+  const pre78Req = randomUUID();
+  const pre78ReceiptId = randomUUID();
+  const pre78Now = Date.now();
+  const pre78OrderId = Number((await persistence.run(
+    `INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,completed_at)
+     VALUES(?,?,'shop',0,'ramallah','ramallah','Shop','Home','0599640010','Basket','shop',0,10,0,'completed',?,?,?)`,
+    pre77Owner.user.id, driver.user.id, pre78Now, pre78Now, pre78Now,
+  )).lastInsertRowid);
+  await persistence.run(
+    `INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+     VALUES(?,?,'handed_over',?,1000,1000,1000,1000,0,0.1,'1234')`,
+    pre78OrderId, pre77ShopId, Date.now(),
+  );
+  await persistence.run(
+    `INSERT INTO shop_ledger(book,merchant_id,order_id,kind,amount_agorot,note,actor_id,business_ref,created_at)
+     VALUES('merchant',?,?,'refund',-100,'Pre-78 refund',?,?,?)`,
+    pre77ShopId, pre78OrderId, admin.user.id, `shop-refund-${pre78OrderId}-${pre78ReceiptId}`, Date.now(),
+  );
+  const pre78ReturnedOrderId = Number((await persistence.run(
+    `INSERT INTO orders(customer_id,driver_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,commission,status,created_at,updated_at,completed_at)
+     VALUES(?,?,'shop',0,'ramallah','ramallah','Shop','Home','0599640010','Returned basket','shop',0,10,0,'returned',?,?,?)`,
+    pre77Owner.user.id, driver.user.id, pre78Now, pre78Now, pre78Now,
+  )).lastInsertRowid);
+  await persistence.run(
+    `INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,goods_estimate_agorot,goods_cap_agorot,goods_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+     VALUES(?,?,'handed_over',?,500,500,500,1000,0,0.1,'1234')`,
+    pre78ReturnedOrderId, pre77ShopId, pre78Now,
+  );
+  const pre78LineId = Number((await persistence.run(
+    `INSERT INTO shop_lines(order_id,name_ar,name_en,policy,by_weight,qty_milli,unit_agorot,estimate_agorot,removed)
+     VALUES(?,'خبز','Bread','remove',0,1000,500,500,0)`,
+    pre78ReturnedOrderId,
+  )).lastInsertRowid);
+  await persistence.run(
+    `INSERT INTO shop_faults(order_id,result,actor_id,note,created_at) VALUES(?,'wind',?,'Wind fault',?)`,
+    pre78ReturnedOrderId, admin.user.id, pre78Now,
+  );
+  try {
+    await persistence.run('DELETE FROM schema_migrations WHERE version = 78');
+    await persistence.run('ALTER TABLE shop_ledger DROP COLUMN IF EXISTS settlement_method');
+
+    const pre78Receipt = await call(`/admin/orders/${pre78OrderId}/shop/refund/${pre78ReceiptId}`, { token: admin.token });
+    assert.equal(pre78Receipt.entry.settlementMethod, null);
+    assert.equal(pre78Receipt.entry.detail, 'Pre-78 refund');
+
+    // Ordinary non-refund shop writes omit settlement_method and succeed on PG v77.
+    await call(`/admin/orders/${pre78ReturnedOrderId}/shop/unsellable`, { token: admin.token, body: {
+      lineId: pre78LineId, note: 'Pre-78 unsellable credit',
+    } });
+    assert.equal(Number((await persistence.one(
+      "SELECT COUNT(*) AS n FROM shop_ledger WHERE order_id = ? AND kind IN ('unsellable','opex_unsellable')",
+      pre78ReturnedOrderId,
+    )).n), 2, 'non-refund shop ledger write succeeds on PG v77');
+
+    const refundErr = await call(`/admin/orders/${pre78OrderId}/shop/refund`, { token: admin.token, expect: 503, body: {
+      refundRequestId: pre78Req, acceptUntil: Date.now() + 60_000, expectedActorId: admin.user.id,
+      expectedRefundAgorot: 100, amountAgorot: 100, reason: 'Pre-78 blocked', settlementMethod: 'cash',
+    } });
+    assert.equal(refundErr.error, 'service_unavailable');
+    assert.equal(await persistence.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', pre78Req.toLowerCase()), undefined, 'PG77 refund 503 must not persist a refusal');
+
+    await persistence.run("UPDATE users SET staff_role = 'support' WHERE id = ?", staff.user.id);
+    const supportErr = await call(`/admin/orders/${pre78OrderId}/shop/refund`, { token: staff.token, expect: 503, body: {
+      requestId: pre78Req, amountAgorot: 100, reason: 'Pre-78 support',
+    } });
+    assert.equal(supportErr.error, 'service_unavailable');
+    assert.equal(await persistence.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', pre78Req.toLowerCase()), undefined, 'PG77 non-finance refund must not poison shop_money_refusals');
+    assert.equal((await call(`/admin/orders/${pre78OrderId}/shop/refund`, { token: pre77Applicant.token, expect: 403, body: {} })).error, 'forbidden');
+  } finally {
+    await initializePostgres(persistence, target.schema);
+  }
+
+  console.log('PG v64 migration: merchant_kds_state, user_pair_blocks, staff payout privacy, pre-77/78 guards, and account erasure passed');
 } finally {
   await shutdown();
 }

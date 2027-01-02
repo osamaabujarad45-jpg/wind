@@ -185,3 +185,11 @@ export function migrateMerchantOps(db: SqliteLike) {
     updated_at INTEGER NOT NULL
   )`);
 }
+
+/** DLV-22 migration 78. Additive only, preserving SQLite user_version 3 and leaving legacy rows NULL. */
+export function migrateRefundSettlement(db: SqliteLike) {
+  const columns = new Set(db.prepare('PRAGMA table_info(shop_ledger)').all().map(row => String(row.name)));
+  if (!columns.has('settlement_method')) {
+    db.exec("ALTER TABLE shop_ledger ADD COLUMN settlement_method TEXT CHECK (settlement_method IS NULL OR settlement_method IN ('cash','account_credit'))");
+  }
+}

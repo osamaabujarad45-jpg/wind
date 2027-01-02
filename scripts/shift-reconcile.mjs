@@ -177,8 +177,9 @@ ORDER BY d.driver_id;
 const cents = shekels => Math.round(Number(shekels ?? 0) * 100);
 
 function refundTransferExceptions(db) {
+  const hasSettlementMethod = db.prepare("SELECT 1 FROM pragma_table_info('shop_ledger') WHERE name = 'settlement_method'").get() != null;
   const found = [];
-  for (const row of db.prepare(refundBooksSql('sqlite')).all()) {
+  for (const row of db.prepare(refundBooksSql('sqlite', 'all', hasSettlementMethod)).all()) {
     if (verifiedRefund(row)) continue;
     found.push({
       rule: 'shop_refund_transfer', orderId: row.order_id, driverId: row.driver_id,

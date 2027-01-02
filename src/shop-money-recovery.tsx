@@ -3,10 +3,27 @@ import { payoutLabel } from './merchant-payout-fields';
 import { errorCode } from './api';
 import { isolate, ltr, orderCode } from './model';
 import type { ShopMoneyCommand, ShopMoneyResult } from './shop-money-command';
+import type { RefundSettlementMethod } from './shop-money-rules';
 import { useShopMoney, type ShopMoneyBook } from './use-shop-money';
 import { Button, ErrorText, Txt, useCopy } from './ui';
 
 type Props = { book: ShopMoneyBook; targetId?: number; onRecorded?: (refundAgorot?: number) => void };
+
+export function refundSettlementLabel(method: RefundSettlementMethod | null | undefined, c: Record<string, string>) {
+  if (!method) return undefined;
+  return method === 'cash' ? c.refundCash : c.refundCredit;
+}
+
+function receiptChannel(command: ShopMoneyCommand, result: ShopMoneyResult | undefined, c: Record<string, string>) {
+  const paid = result?.state === 'recorded' ? result : undefined;
+  if (paid?.payoutChannel) return payoutLabel(paid.payoutChannel, c);
+  const method = paid?.settlementMethod ?? (command.kind === 'refund' ? command.settlementMethod : undefined);
+  return refundSettlementLabel(method, c);
+}
+
+function receiptDetail(command: ShopMoneyCommand, result?: ShopMoneyResult) {
+  return isolate(result?.state === 'recorded' ? result.reference ?? command.detail : command.detail);
+}
 
 function useReceiptDetails(command: ShopMoneyCommand, result?: ShopMoneyResult) {
   const { c, money } = useCopy();
@@ -14,10 +31,9 @@ function useReceiptDetails(command: ShopMoneyCommand, result?: ShopMoneyResult) 
   const target = command.kind === 'payout'
     ? `${isolate(command.shopName)} · ${ltr('#' + command.targetId)}` : ltr(orderCode(command.targetId));
   const amount = money(command.amountAgorot / 100);
-  const paid = result?.state === 'recorded' ? result : undefined;
-  const channel = paid?.payoutChannel ? payoutLabel(paid.payoutChannel, c) : undefined;
-  const detail = isolate(paid?.reference ?? command.detail);
-  return { heading: [title, amount, channel].filter(Boolean).join(' · '), target, detail, label: [title, target, amount, detail].join(' · ') };
+  const channel = receiptChannel(command, result, c);
+  const detail = receiptDetail(command, result);
+  return { heading: [title, amount, channel].filter(Boolean).join(' · '), target, detail, label: [title, target, amount, channel, detail].filter(Boolean).join(' · ') };
 }
 
 function ReceiptDetails({ summary, saved }: { summary: ReturnType<typeof useReceiptDetails>; saved?: string }) {
@@ -85,6 +101,7 @@ function Receipt({ result, book }: Props & { result: Exclude<ShopMoneyResult, { 
     shop_money_no_record: c.err_shop_money_no_record,
     idempotency_conflict: c.err_idempotency_conflict,
     refund_already_recorded: c.err_refund_already_recorded,
+    settlement_method_unavailable: c.err_settlement_method_unavailable,
   };
   return <ErrorText>{`${summary.label}\n${special[code] ?? err(result.error)}`}</ErrorText>;
 }

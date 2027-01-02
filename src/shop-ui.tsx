@@ -13,10 +13,10 @@ import { currentCart, replaceCart } from './shop-cart';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftNote, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
 import { ShopDriverLoweredCard } from './shop-pricing-views';
-import { ShopMoneyRecovery } from './shop-money-recovery';
+import { refundSettlementLabel, ShopMoneyRecovery } from './shop-money-recovery';
 import { useShopMoney } from './use-shop-money';
 import { refundDraft } from './shop-money-command';
-import { moneyDetail, validMoneyDetail } from './shop-money-rules';
+import { moneyDetail, validMoneyDetail, type RefundSettlementMethod } from './shop-money-rules';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
@@ -561,12 +561,13 @@ export const sealsReady = (order: Order, value: Record<number, boolean>) => (ord
 
 type ShopFault = 'merchant' | 'wind' | 'none';
 
-function ShopFaultFields({ order, busy, waits, onRecord }: {
-  order: Order; busy: string; waits?: string; onRecord: (fault: ShopFault) => void;
+function ShopFaultFields({ order, busy, waits, hidden, onRecord }: {
+  order: Order; busy: string; waits?: string; hidden?: boolean; onRecord: (fault: ShopFault) => void;
 }) {
   const { c, rtl } = useCopy();
   const [fault, setFault] = useState<ShopFault | ''>('');
   const recorded = order.shop!.fault;
+  if (hidden) return null;
   if (recorded) return <Txt variant="label">{fill(c.adminShopFaultIs, { f: c[`adminFault_${recorded}`] })}</Txt>;
   const blocked = waits ?? (fault ? undefined : c.adminShopFault);
   function record() {
@@ -640,7 +641,7 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       </>}
     </>}
     {after && <>
-      <ShopFaultFields key={order.id} order={order} busy={busy} waits={waits}
+      <ShopFaultFields key={order.id} order={order} busy={busy} waits={waits} hidden={!!refundable}
         onRecord={result => act('fault', `/admin/orders/${order.id}/shop/fault`, { result, note: note.trim() })} />
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
         <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
@@ -698,38 +699,48 @@ function useRefundFields(order: Order, onChange: (o: Order) => void) {
   const book = useShopMoney('refund');
   const [note, setNote] = useState('');
   const [refund, setRefund] = useState('');
+  const [settlementMethod, setSettlementMethod] = useState<RefundSettlementMethod>('cash');
   const updateTotal = useRefundTotal(order, onChange);
   const recorded = (total?: number) => {
     updateTotal(total);
-    setRefund(''); setNote('');
+    setRefund(''); setNote(''); setSettlementMethod('cash');
   };
   const amount = minorFromText(refund);
   const detail = moneyDetail(note);
   const noteNeeded = validMoneyDetail(detail, 'refund') ? undefined : c.adminNoteNeeded;
   const needed = noteNeeded ?? (!refund ? c.adminShopRefund : amount > 0 ? undefined : c.err_invalid_amount);
   const prior = book.refunded(order.id, order.shop!.refundAgorot);
-  const draft = refundDraft(order.id, { amountAgorot: amount, detail, refundedAgorot: prior }, book.result);
+  const draft = refundDraft(order.id, { amountAgorot: amount, detail, refundedAgorot: prior, settlementMethod }, book.result);
   const submit = async () => {
     const result = await book.submit(draft);
     if (result?.state === 'recorded') recorded(result.refundAgorot);
   };
+  const payer = fill(c.adminShopFaultIs, { f: c[`adminFault_${order.shop!.fault!}`] });
   const ask = () => {
     const action = draft.additional ? c.shopAdditionalRefund : c.adminShopRecordRefund;
+    const settlement = `${c.refundSettlement}: ${refundSettlementLabel(settlementMethod, c) ?? ''}`;
     const title = `${action}: ${money(amount / 100)} · ${ltr(orderCode(order.id))}`;
     const previous = fill(c.shopRefundRecorded, { r: money(prior / 100) });
-    const question = `${title}\n${isolate(detail)}\n${previous}\n${c.total}: ${money((prior + amount) / 100)}`;
+    const question = `${title}\n${payer}\n${settlement}\n${isolate(detail)}\n${previous}\n${c.total}: ${money((prior + amount) / 100)}`;
     return confirm(question + (rtl ? '\u061F' : '?'), submit, action, c.cancel, false);
   };
-  return { book, note, setNote, refund, setRefund, needed, recorded, ask };
+  const chooseMethod = (next: RefundSettlementMethod) => { if (next === 'cash') setSettlementMethod(next); };
+  return { book, payer, note, setNote, refund, setRefund, settlementMethod, chooseMethod, needed, recorded, ask };
 }
 
 function ShopRefundForm({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
   const { c } = useCopy();
-  const { book, note, setNote, refund, setRefund, needed, recorded, ask } = useRefundFields(order, onChange);
+  const { book, payer, note, setNote, refund, setRefund, settlementMethod, chooseMethod, needed, recorded, ask } = useRefundFields(order, onChange);
+  const payerLine = <Txt variant="label">{payer}</Txt>;
   const receipt = <ShopMoneyRecovery book={book} targetId={order.id} onRecorded={recorded} />;
-  if (book.needsRecovery(order.id)) return receipt;
+  if (book.needsRecovery(order.id)) return <>{payerLine}{receipt}</>;
   return <>
+    {payerLine}
     {receipt}
+    <Txt variant="label">{c.refundSettlement}</Txt>
+    <Choices disabled={!!book.busy} label={c.refundSettlement} value={settlementMethod} onChange={chooseMethod}
+      items={[{ key: 'cash', label: c.refundCash }, { key: 'account_credit', label: c.refundCredit, disabled: true }]} />
+    <Txt variant="caption">{`${c.refundCredit}: ${c.refundCreditOff}`}</Txt>
     <Field disabled={!!book.busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
     <Field disabled={!!book.busy} label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
     <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!book.ready || !!book.busy || !!needed}
