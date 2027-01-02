@@ -3377,14 +3377,48 @@ async function guardCaptainBooking(userId: number, service: Service, scheduledFo
   }
 }
 
-type QuoteRouteHint = { from: Point; to: Point; line: [number, number][] | null; estimated: boolean };
+class QuoteRouteStale extends Error {}
+type QuoteRouteHint = { from: Point; to: Point; checkpointsKey: string; line: [number, number][] | null; estimated: boolean; final?: boolean };
 type OrderRouting = { price?: number; km?: number; quoteRoute?: QuoteRouteHint };
 const sameRoutePoint = (a: Point, b: Point) => a.latitude === b.latitude && a.longitude === b.longitude;
 const pointsMoved = (a: Point, b: Point) => Math.abs(a.latitude - b.latitude) > 1e-4 || Math.abs(a.longitude - b.longitude) > 1e-4;
 
-function matchesQuoteRoute(hint: QuoteRouteHint | undefined, from: Point, to: Point) {
+function checkpointRouteKey({ closed, slow }: { closed: { id: number; point: Point }[]; slow: { id: number; point: Point }[] }) {
+  const fmt = (prefix: string, list: { id: number; point: Point }[]) => list.map(c => `${prefix}${c.id}@${c.point.longitude},${c.point.latitude}`).join(',');
+  return `${fmt('c', closed)}|${fmt('s', slow)}`;
+}
+
+function matchesQuoteRoute(hint: QuoteRouteHint | undefined, from: Point, to: Point, checkpointsKey: string) {
   if (!hint) return false;
+  if (hint.checkpointsKey !== checkpointsKey) return false;
   return sameRoutePoint(hint.from, from) && sameRoutePoint(hint.to, to);
+}
+
+function quoteMatchesItinerary(quoted: Row, body: Row) {
+  const checks: [unknown, () => boolean][] = [
+    [body.service, () => body.service === quoted.service],
+    [body.pickupCity, () => body.pickupCity === quoted.pickup_city],
+    [body.dropoffCity, () => body.dropoffCity === quoted.dropoff_city],
+    [body.option, () => String(body.option) === String(quoted.option)],
+    [body.shared, () => !!body.shared === !!Number(quoted.shared)],
+    [body.loadingHelp, () => !!body.loadingHelp === !!Number(quoted.loading_help)],
+    [body.scheduledFor, () => body.scheduledFor === quoted.scheduled_for],
+  ];
+  return checks.every(([value, ok]) => value === undefined || ok());
+}
+
+function parcelAreaUnchanged(quoted: Row, stops: { pickupCity: CityId; dropoffCity: CityId; pickupPoint: Point | null; dropoffPoint: Point | null; effPoint: Point | null; effDropoffPoint: Point | null }) {
+  if (quoted.service !== 'parcel') return true;
+  // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
+  // the category was recorded (no parcelArea) keeps the old boolean rule, so in-flight quotes still book.
+  const recordedArea = quoted.tariff_snapshot.parcelArea as { category?: unknown } | undefined;
+  if (recordedArea?.category != null) {
+    const effectiveArea = classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.effPoint, dropoffPoint: stops.effDropoffPoint });
+    return effectiveArea.category === recordedArea.category;
+  }
+  if (!quoted.tariff_snapshot.localParcel) return true;
+  return isLocalParcel({ pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.pickupPoint, dropoffPoint: stops.dropoffPoint })
+    === isLocalParcel({ pickupCity: stops.pickupCity, dropoffCity: stops.dropoffCity, pickupPoint: stops.effPoint, dropoffPoint: stops.effDropoffPoint });
 }
 
 function fillQuotePin(pinned: Point | null, bodyValue: unknown, cityId: CityId, parcel: boolean) {
@@ -3422,26 +3456,30 @@ function quoteReadyForRoute(quoted: Row | undefined, customerId: number) {
 
 function tryResolveQuotePoints(quoted: Row, input: Row) {
   try {
-    const points = resolveQuotePoints(quoted, input, quoted.pickup_city as CityId, quoted.dropoff_city as CityId);
+    const pickupCity = quoted.pickup_city as CityId, dropoffCity = quoted.dropoff_city as CityId;
+    const points = resolveQuotePoints(quoted, input, pickupCity, dropoffCity);
     apartPins(points.effPoint, points.effDropoffPoint);
+    if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, ...points })) return undefined;
     return points;
   } catch { return undefined; }
 }
 
-async function precomputeQuoteRoute(user: User, input: Row): Promise<OrderRouting | undefined> {
+async function precomputeQuoteRoute(user: User, input: Row, final = false): Promise<OrderRouting | undefined> {
   if (!osrmUrl || input.quoteId == null) return undefined;
   if (input.service === 'shop') return undefined;
   const quoted = await fetchQuote(persistence, String(input.quoteId));
   if (!quoteReadyForRoute(quoted, user.id)) return undefined;
+  if (!quoteMatchesItinerary(quoted!, input)) return undefined;
   const points = tryResolveQuotePoints(quoted!, input);
   if (!points) return undefined;
+  const checkpoints = await readCheckpointsForRouting();
   let line: [number, number][] | null = null, estimated = true;
   try {
-    const trip = await roadRoute(points.effFrom, points.effTo, null, await readCheckpointsForRouting());
+    const trip = await roadRoute(points.effFrom, points.effTo, null, checkpoints);
     line = trip.line;
     estimated = false;
   } catch { /* chord fallback below */ }
-  return { quoteRoute: { from: points.effFrom, to: points.effTo, line, estimated } };
+  return { quoteRoute: { from: points.effFrom, to: points.effTo, checkpointsKey: checkpointRouteKey(checkpoints), line, estimated, final } };
 }
 
 async function createOrder(user: User, body: Row, smart?: OrderRouting, authorize?: () => Promise<User>, allowUnpinnedLocal = false) {
@@ -3501,15 +3539,8 @@ async function createOrder(user: User, body: Row, smart?: OrderRouting, authoriz
       if (quoted && supplied !== quoted) fail(409, 'itinerary_changed');
       return quoted || supplied;
     };
-    const parcel = quoted.service === 'parcel';
     // For fields that are optional in the price request, only check when the booking body provides them.
-    if (body.service !== undefined && body.service !== quoted.service) fail(409, 'itinerary_changed');
-    if (body.pickupCity !== undefined && body.pickupCity !== quoted.pickup_city) fail(409, 'itinerary_changed');
-    if (body.dropoffCity !== undefined && body.dropoffCity !== quoted.dropoff_city) fail(409, 'itinerary_changed');
-    if (body.option !== undefined && String(body.option) !== String(quoted.option)) fail(409, 'itinerary_changed');
-    if (body.shared !== undefined && !!body.shared !== !!Number(quoted.shared)) fail(409, 'itinerary_changed');
-    if (body.loadingHelp !== undefined && !!body.loadingHelp !== !!Number(quoted.loading_help)) fail(409, 'itinerary_changed');
-    if (body.scheduledFor !== undefined && body.scheduledFor !== quoted.scheduled_for) fail(409, 'itinerary_changed');
+    if (!quoteMatchesItinerary(quoted, body)) fail(409, 'itinerary_changed');
     const effPickupNote = fillText(quoted.pickup_note, body.pickupNote, 200);
     const effDropoffNote = fillText(quoted.dropoff_note, body.dropoffNote, 200);
     const effDetail = fillText(quoted.detail, body.detail, 500, quoted.service !== 'ride');
@@ -3521,16 +3552,7 @@ async function createOrder(user: User, body: Row, smart?: OrderRouting, authoriz
     // Added parcel pins can keep the immutable quote only within the same tariff category.
     const { pickupPoint, dropoffPoint, effPoint, effDropoffPoint, effFrom, effTo } = resolveQuotePoints(quoted, body, pickupCity, dropoffCity);
     apartPins(effPoint, effDropoffPoint);
-    if (parcel) {
-      // Ticket 11: compare the quote's recorded pricing category with the effective stops. A quote issued before
-      // the category was recorded (no parcelArea) keeps the old boolean rule, so in-flight quotes still book.
-      const recordedArea = quoted.tariff_snapshot.parcelArea as { category?: unknown } | undefined;
-      if (recordedArea?.category != null) {
-        const effectiveArea = classifyParcelForPricing(PRICING_AREAS_V1, { pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint });
-        if (effectiveArea.category !== recordedArea.category) fail(409, 'itinerary_changed');
-      } else if (quoted.tariff_snapshot.localParcel && isLocalParcel({ pickupCity, dropoffCity, pickupPoint, dropoffPoint })
-        !== isLocalParcel({ pickupCity, dropoffCity, pickupPoint: effPoint, dropoffPoint: effDropoffPoint })) fail(409, 'itinerary_changed');
-    }
+    if (!parcelAreaUnchanged(quoted, { pickupCity, dropoffCity, pickupPoint, dropoffPoint, effPoint, effDropoffPoint })) fail(409, 'itinerary_changed');
     if (quoted.service === 'ride' && body.recipientPhone != null && body.recipientPhone !== '') fail(400, 'invalid_input');
     const effRecipientPhone = fillPhone(quoted.recipient_phone, body.recipientPhone);
     const effRecipientName = effRecipientPhone ? fillText(quoted.recipient_name, body.recipientName, 60, false) : '';
@@ -3538,15 +3560,21 @@ async function createOrder(user: User, body: Row, smart?: OrderRouting, authoriz
     // The straight chord cuts corners the road bends around (and vice versa).
     const precomputed = smart?.quoteRoute;
     let bookingLine: [number, number][] | null = null, bookingEstimated = true;
-    if (matchesQuoteRoute(precomputed, effFrom, effTo)) {
-      bookingLine = precomputed!.line;
-      bookingEstimated = precomputed!.estimated;
-    } else if (osrmUrl) {
-      try {
-        const trip = await roadRoute(effFrom, effTo, null, await readCheckpointsForRouting());
-        bookingLine = trip.line;
-        bookingEstimated = false;
-      } catch { /* chord fallback below */ }
+    if (osrmUrl) {
+      const checkpoints = await readCheckpointsForRouting();
+      const checkpointsKey = checkpointRouteKey(checkpoints);
+      if (matchesQuoteRoute(precomputed, effFrom, effTo, checkpointsKey)) {
+        bookingLine = precomputed!.line;
+        bookingEstimated = precomputed!.estimated;
+      } else if (precomputed && !precomputed.final) {
+        throw new QuoteRouteStale();
+      } else {
+        try {
+          const trip = await roadRoute(effFrom, effTo, null, checkpoints);
+          bookingLine = trip.line;
+          bookingEstimated = false;
+        } catch { /* chord fallback below */ }
+      }
     }
     const currentFeasibility = (await evaluateQuoteFeasibility(persistence, { service: quoted.service, routeLine: bookingLine, estimated: bookingEstimated, pickup: effFrom, dropoff: effTo }));
     // Current uncertain evidence does not block a valid uncertain quote.
@@ -3691,8 +3719,8 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (body.promoCode != null) (await limit(identityKey('promo', user.id), 20, 60 * 60_000)); // no unlimited code guessing through booking
   const { requestId, commandExpiresAt, ...input } = body;
   // Routing is async, so both smart recommendations and quote road geometry run before any write locks (SPEC-driver-offers.md).
-  const routeHint = async (): Promise<OrderRouting | undefined> => input.quoteId != null
-    ? await precomputeQuoteRoute(user, input)
+  const routeHint = async (final = false): Promise<OrderRouting | undefined> => input.quoteId != null
+    ? await precomputeQuoteRoute(user, input, final)
     : input.pricing === 'smart' ? await recommend(user, input) : undefined;
   // Quote-bound clients cannot supply an authoritative total; legacy quotedPrice remains supported.
   const validateQuote = async () => {
@@ -3718,13 +3746,19 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
   if (requestId == null) {
     if (await intake.isPaused()) fail(503, 'intake_paused');
     await validateQuote();
-    const recommended = await routeHint();
-    user = (await authorize());
-    (await persistence.exec('BEGIN IMMEDIATE'));
-    try {
-      if (await intake.isPaused()) fail(503, 'intake_paused');
-      const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
-    } catch (error) { (await persistence.exec('ROLLBACK')); throw error; }
+    let recommended = await routeHint();
+    for (let retry = 0; ; retry++) {
+      user = (await authorize());
+      (await persistence.exec('BEGIN IMMEDIATE'));
+      try {
+        if (await intake.isPaused()) fail(503, 'intake_paused');
+        const order = (await createOrder(user, input, recommended, () => authorize(true))); (await persistence.exec('COMMIT')); return order;
+      } catch (error) {
+        (await persistence.exec('ROLLBACK'));
+        if (error instanceof QuoteRouteStale && retry === 0) { recommended = await routeHint(true); continue; }
+        throw error;
+      }
+    }
   }
   if (typeof requestId !== 'string' || !uuid.test(requestId)) fail(400, 'invalid_request_id');
   // A command can commit only until its own deadline, so a missing receipt after it is a real absence.
@@ -3776,28 +3810,31 @@ route('POST', '/api/orders', async ({ user, body, req }) => {
     if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
     throw error;
   }
-  user = (await authorize());
-  (await persistence.exec('BEGIN IMMEDIATE'));
-  let order: Order;
-  try {
-    await lockCustomerDemand(user.id);
-    const raced = (await replay()); // the same command may have committed while routing was awaited
-    if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
-    if (expired()) fail(409, 'booking_command_expired');
-    if (await intake.isPaused()) fail(503, 'intake_paused');
-    order = (await createOrder(user, input, recommended, () => authorize(true)));
-    (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
-  } catch (error) {
-    (await persistence.exec('ROLLBACK'));
-    // A terminal refusal is recorded only after the attempted mutation rolls back and the command is checked again.
-    if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
-    const won = await replay();
-    if (won) return won;
-    throw error;
+  for (let retry = 0; ; retry++) {
+    user = (await authorize());
+    (await persistence.exec('BEGIN IMMEDIATE'));
+    let order: Order;
+    try {
+      await lockCustomerDemand(user.id);
+      const raced = (await replay()); // the same command may have committed while routing was awaited
+      if (raced) { (await persistence.exec('ROLLBACK')); return raced; }
+      if (expired()) fail(409, 'booking_command_expired');
+      if (await intake.isPaused()) fail(503, 'intake_paused');
+      order = (await createOrder(user, input, recommended, () => authorize(true)));
+      (await run('INSERT INTO order_commands (user_id, request_id, payload_hash, order_id) VALUES (?, ?, ?, ?)', user.id, requestId, hash, order.id));
+    } catch (error) {
+      (await persistence.exec('ROLLBACK'));
+      if (error instanceof QuoteRouteStale && retry === 0) { recommended = await routeHint(true); continue; }
+      // A terminal refusal is recorded only after the attempted mutation rolls back and the command is checked again.
+      if (error instanceof HttpError && isBookingRejection(error.message)) return recordRejection(error);
+      const won = await replay();
+      if (won) return won;
+      throw error;
+    }
+    // Commit uncertainty is never an idempotent replay: preserve the unexpected-500 support reference.
+    (await persistence.exec('COMMIT'));
+    return order;
   }
-  // Commit uncertainty is never an idempotent replay: preserve the unexpected-500 support reference.
-  (await persistence.exec('COMMIT'));
-  return order;
 });
 
 registerBookingReceiptRoutes(route, { need, fail, uuid, one });
