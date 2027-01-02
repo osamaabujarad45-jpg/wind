@@ -388,6 +388,12 @@
     },
     {
       "type": "index",
+      "name": "shop_payout_request",
+      "tableName": "shop_ledger",
+      "sql": "CREATE UNIQUE INDEX shop_payout_request ON shop_ledger(LOWER(business_ref)) WHERE kind = 'payout'"
+    },
+    {
+      "type": "index",
       "name": "shop_snapshots_order",
       "tableName": "shop_snapshots",
       "sql": "CREATE INDEX shop_snapshots_order ON shop_snapshots(order_id, id)"
@@ -397,6 +403,12 @@
       "name": "subscriptions_pending",
       "tableName": "subscriptions",
       "sql": "CREATE UNIQUE INDEX subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'"
+    },
+    {
+      "type": "index",
+      "name": "subscriptions_user_request",
+      "tableName": "subscriptions",
+      "sql": "CREATE UNIQUE INDEX subscriptions_user_request ON subscriptions(user_id, request_id) WHERE request_id IS NOT NULL"
     },
     {
       "type": "index",
@@ -832,6 +844,12 @@
     },
     {
       "type": "table",
+      "name": "shop_money_refusals",
+      "tableName": "shop_money_refusals",
+      "sql": "CREATE TABLE shop_money_refusals (\n  actor_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('payout','refund')),\n  target_id INTEGER NOT NULL, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, error TEXT NOT NULL, created_at INTEGER NOT NULL,\n  PRIMARY KEY (actor_id, kind, target_id, request_id))"
+    },
+    {
+      "type": "table",
       "name": "shop_orders",
       "tableName": "shop_orders",
       "sql": "CREATE TABLE shop_orders (\n  order_id INTEGER PRIMARY KEY REFERENCES orders(id), merchant_id INTEGER NOT NULL REFERENCES merchants(id),\n  merchant_state TEXT CHECK (merchant_state IN ('accepted','preparing','awaiting_approval','ready','handed_over')),\n  accept_deadline INTEGER NOT NULL, accept_extended INTEGER NOT NULL DEFAULT 0, accepted_at INTEGER, preparing_at INTEGER, ready_at INTEGER,\n  handed_over_at INTEGER, prep_minutes INTEGER, dispatch_at INTEGER, paused_at INTEGER, paused_ms INTEGER NOT NULL DEFAULT 0, no_captain_alerted_at INTEGER,\n  goods_estimate_agorot INTEGER NOT NULL CHECK (goods_estimate_agorot >= 0), goods_cap_agorot INTEGER NOT NULL CHECK (goods_cap_agorot >= 0),\n  goods_agorot INTEGER, delivery_fee_agorot INTEGER NOT NULL CHECK (delivery_fee_agorot >= 0), service_fee_agorot INTEGER NOT NULL CHECK (service_fee_agorot >= 0),\n  agree_limit REAL NOT NULL, pickup_code TEXT NOT NULL, pickup_failures INTEGER NOT NULL DEFAULT 0, packing TEXT,\n  handover_exception TEXT CHECK (handover_exception IN ('missing_item','wrong_item','damaged','package_count')), cancel_reason TEXT,\n  merchant_rating INTEGER CHECK (merchant_rating BETWEEN 1 AND 5), customer_rating_by_merchant INTEGER CHECK (customer_rating_by_merchant BETWEEN 1 AND 5), commission_bps INTEGER CHECK (commission_bps BETWEEN 0 AND 5000), min_order_agorot INTEGER CHECK (min_order_agorot >= 0), cancel_requested_at INTEGER, cancel_request_reason TEXT)"
@@ -858,7 +876,7 @@
       "type": "table",
       "name": "subscriptions",
       "tableName": "subscriptions",
-      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL)"
+      "sql": "CREATE TABLE subscriptions (\n  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('pending','active','rejected')), price REAL NOT NULL,\n  activated_at INTEGER, ends_at INTEGER, created_at INTEGER NOT NULL, request_id TEXT)"
     },
     {
       "type": "table",
@@ -997,6 +1015,12 @@
       "name": "shop_ledger_append_only_u",
       "tableName": "shop_ledger",
       "sql": "CREATE TRIGGER shop_ledger_append_only_u BEFORE UPDATE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "shop_ledger_refused",
+      "tableName": "shop_ledger",
+      "sql": "CREATE TRIGGER shop_ledger_refused BEFORE INSERT ON shop_ledger\nWHEN NEW.kind IN ('payout','refund') AND EXISTS (\n  SELECT 1 FROM shop_money_refusals r\n  WHERE r.actor_id = NEW.actor_id AND r.kind = NEW.kind\n    AND r.target_id = CASE NEW.kind WHEN 'payout' THEN NEW.merchant_id ELSE NEW.order_id END\n    AND r.request_id = LOWER(substr(NEW.business_ref, -36))\n    AND LOWER(NEW.business_ref) = CASE NEW.kind\n      WHEN 'payout' THEN 'shop-payout-' || r.request_id\n      ELSE 'shop-refund-' || NEW.order_id || '-' || r.request_id END)\nBEGIN SELECT RAISE(ABORT, 'refused shop money command'); END"
     },
     {
       "type": "trigger",
@@ -7465,6 +7489,79 @@
       ]
     },
     {
+      "name": "shop_money_refusals",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "actor_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "kind",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "target_id",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 3
+        },
+        {
+          "cid": 3,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 4
+        },
+        {
+          "cid": 4,
+          "name": "payload_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "error",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "actor_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ]
+    },
+    {
       "name": "shop_orders",
       "columns": [
         {
@@ -8000,6 +8097,14 @@
           "name": "created_at",
           "type": "INTEGER",
           "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "request_id",
+          "type": "TEXT",
+          "notnull": 0,
           "dflt_value": null,
           "pk": 0
         }

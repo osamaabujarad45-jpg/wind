@@ -519,6 +519,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // A token event cannot distinguish chosen sign-out from forced expiry or a replacement same-account session.
       // Chosen sign-out already purges the durable key in forget(true); this event only retires this tab's memory.
       if (endedUser) void dropAccountOutboxStore(endedUser).catch(() => {});
+      if (endedUser && event.newValue === null) void clearHomePlacesCache(endedUser).catch(() => {});
       invalidateApiSessionActions(); configureRecoveryActor(null); resetRuntime(); retryMapProviders(); clientDiagnostics.clear();
       accountLoaded.current = false;
       appliedProfile.current = null;
@@ -658,7 +659,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
     if (previousUser !== null && (previousCredential !== token || previousUser !== data.user.id)) {
       await dropAccountOutboxStore(previousUser).catch(() => {});
+      await clearHomePlacesCache(previousUser).catch(() => {});
     }
+    takeAuthNotice(); // a completed sign-in never leaves an older session-ended notice pending
     // A confirmed replacement can wait on the old captain's native cleanup. Never expose that captain's
     // state or let new cache writes inherit the old actor while the API already uses the new credential.
     if (apiSessionCredential() && (apiSessionCredential() !== token || (signedInUser.current !== null && signedInUser.current !== data.user.id))) {

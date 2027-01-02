@@ -1,8 +1,7 @@
 #!/bin/bash
 # Publish a signed Android APK on the install page (/install.html → /download/wind.apk). Run on the VM as root:
 #   sudo bash publish-apk.sh /tmp/wind-1.1.6-vc43.apk <sha256> 1.1.6 43
-# The SHA-256 is checked before anything moves. The versioned file is kept; wind.apk and latest.json are replaced
-# atomically (a download in progress keeps reading the old file). Caddy serves /srv/wind-public (provision.sh).
+# Caddy serves /srv/wind-public/download. Validate a private snapshot, never the mutable upload.
 set -euo pipefail
 APK=${1:?apk file}
 SHA=${2:?sha256 of the apk}
@@ -12,16 +11,30 @@ CODE=${4:?versionCode, e.g. 43}
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid version" >&2; exit 1; }
 [[ "$CODE" =~ ^[1-9][0-9]{0,9}$ ]] && ((CODE <= 2100000000)) || { echo "invalid versionCode" >&2; exit 1; }
 [ -f "$APK" ] || { echo "no such file: $APK" >&2; exit 1; }
+ROOT=/srv/wind-public
+DIR="$ROOT/download"
+install -d -m 755 "$ROOT"
+exec 9<"$ROOT"
+flock -n 9 || { echo "APK publication in progress" >&2; exit 1; }
+STAGE=$(mktemp -d "$ROOT/.apk-stage.XXXXXXXX")
+trap 'rm -rf -- "$STAGE"' EXIT
+install -m 644 -- "$APK" "$STAGE/wind.apk"
+APK="$STAGE/wind.apk"
 echo "$SHA  $APK" | sha256sum -c - >/dev/null || { echo "sha256 mismatch" >&2; exit 1; }
 # An APK is a zip: refuse anything else before it reaches phones.
 [ "$(head -c 2 "$APK")" = "PK" ] || { echo "not an APK" >&2; exit 1; }
+APKSIGNER_COMMAND=${APKSIGNER_COMMAND:-apksigner}
+SIGNER=5947bab05b2173ee99fc29a817e94070e71e15f93ae2c6681fcdce5e08403a2c
+CERTS=$("$APKSIGNER_COMMAND" verify --verbose --print-certs "$APK") || { echo "APK signature verification failed" >&2; exit 1; }
+grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$CERTS" || { echo "missing APK v2 signature" >&2; exit 1; }
+FINGERPRINTS=$(sed -n '/^Signer #[0-9][0-9]* certificate SHA-256 digest: /p' <<< "$CERTS")
+[[ "$FINGERPRINTS" == "Signer #1 certificate SHA-256 digest: $SIGNER" ]] || { echo "unexpected APK signer" >&2; exit 1; }
 # Verify the metadata in the signed APK instead of trusting command-line labels. The VM must provide the same
 # Android build-tools used by the release gate, or set AAPT_COMMAND to its pinned `aapt` binary.
 AAPT_COMMAND=${AAPT_COMMAND:-aapt}
 command -v "$AAPT_COMMAND" >/dev/null 2>&1 || { echo "missing aapt; set AAPT_COMMAND to the pinned Android build-tools binary" >&2; exit 1; }
 BADGING=$("$AAPT_COMMAND" dump badging "$APK") || { echo "aapt could not inspect APK metadata" >&2; exit 1; }
-PACKAGE=${WIND_APK_PACKAGE:-ps.wind.app}
-[[ "$PACKAGE" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || { echo "invalid Android package" >&2; exit 1; }
+PACKAGE=ps.wind.app
 MANIFEST_LINE=${BADGING%%$'\n'*}
 MANIFEST_RE="^package: name='([^']+)' versionCode='([1-9][0-9]{0,9})' versionName='([^']*)'"
 [[ "$MANIFEST_LINE" =~ $MANIFEST_RE ]] || { echo "APK package metadata is unreadable" >&2; exit 1; }
@@ -32,8 +45,7 @@ MANIFEST_VERSION=${BASH_REMATCH[3]}
 [[ "$MANIFEST_CODE" == "$CODE" && "$MANIFEST_VERSION" == "$VERSION" ]] || {
   echo "APK metadata $MANIFEST_VERSION/vc$MANIFEST_CODE does not match requested $VERSION/vc$CODE" >&2; exit 1;
 }
-DIR=/srv/wind-public/download
-install -d -m 755 /srv/wind-public "$DIR"
+install -d -m 755 "$DIR"
 NAME="wind-$VERSION-vc$CODE.apk"
 # One versionCode is one file for good: phones that hold it never see a second build under the same number.
 KNOWN=
@@ -57,10 +69,42 @@ if [ "${WIND_APK_ROLLBACK:-}" != 1 ] && [ -f "$DIR/latest.json" ]; then
   [[ "$LIVE" =~ ^[1-9][0-9]{0,9}$ && "$LIVE" -le 2100000000 && "$LIVE_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "unreadable $DIR/latest.json" >&2; exit 1; }
   if ((CODE < 10#$LIVE)) || { ((CODE == 10#$LIVE)) && [ "$SHA" != "$LIVE_SHA" ]; }; then echo "versionCode $CODE is not newer than the published $LIVE" >&2; exit 1; fi
 fi
-install -m 644 "$APK" "$DIR/.$NAME.new" && mv -f "$DIR/.$NAME.new" "$DIR/$NAME"
-cp -f "$DIR/$NAME" "$DIR/.wind.apk.new" && chmod 644 "$DIR/.wind.apk.new" && mv -f "$DIR/.wind.apk.new" "$DIR/wind.apk"
-BYTES=$(stat -c %s "$DIR/wind.apk")
-printf '{"version":"%s","versionCode":%s,"bytes":%s,"sha256":"%s","file":"%s","publishedAt":%s}\n' \
-  "$VERSION" "$CODE" "$BYTES" "$SHA" "$NAME" "$(date +%s)000" > "$DIR/.latest.json.new"
-chmod 644 "$DIR/.latest.json.new" && mv -f "$DIR/.latest.json.new" "$DIR/latest.json"
+# Both public aliases follow one pointer. During the one-time migration each alias
+# still resolves to the old inode, even if interrupted after just one replacement.
+point_to() {
+  ln -s -- "$1" "$STAGE/link"
+  mv -Tf -- "$STAGE/link" "$DIR/$2"
+}
+if [ ! -L "$DIR/.current" ] && { [ -f "$DIR/wind.apk" ] || [ -f "$DIR/latest.json" ]; }; then
+  PRIOR=$(mktemp -d "$ROOT/.apk-release.XXXXXXXX")
+  ln "$DIR/wind.apk" "$PRIOR/wind.apk"
+  ln "$DIR/latest.json" "$PRIOR/latest.json"
+  chmod 755 "$PRIOR"
+  point_to "../${PRIOR##*/}" .current
+fi
+for FILE in wind.apk latest.json; do
+  if [ "$(readlink "$DIR/$FILE" || true)" != ".current/$FILE" ]; then
+    point_to ".current/$FILE" "$FILE"
+  fi
+done
+
+# The retained filename is immutable. Once exposed it reserves the code even
+# if this process dies before promotion. A retry must supply identical bytes.
+if [ -z "$KNOWN" ]; then ln "$APK" "$DIR/$NAME"; fi
+RELEASE=$(mktemp -d "$ROOT/.apk-release.XXXXXXXX")
+ln "$DIR/$NAME" "$RELEASE/wind.apk"
+BYTES=$(stat -c %s "$RELEASE/wind.apk")
+printf '{"version":"%s","versionCode":%s,"bytes":%s,"sha256":"%s","signerSha256":"%s","file":"%s","publishedAt":%s}\n' \
+  "$VERSION" "$CODE" "$BYTES" "$SHA" "$SIGNER" "$NAME" "$(date +%s)000" > "$RELEASE/latest.json"
+# Caddy revalidates by mtime. Rollback and same-second publishes must advance
+# Last-Modified even when the two builds have the same size.
+for FILE in wind.apk latest.json; do
+  if [ -f "$DIR/$FILE" ]; then
+    LAST=$(stat -L -c %Y "$DIR/$FILE")
+    if (( $(stat -L -c %Y "$RELEASE/$FILE") <= LAST )); then touch -d "@$((LAST + 1))" "$RELEASE/$FILE"; fi
+  fi
+done
+chmod 644 "$RELEASE/latest.json"
+chmod 755 "$RELEASE"
+point_to "../${RELEASE##*/}" .current
 echo "published $NAME ($BYTES bytes)"

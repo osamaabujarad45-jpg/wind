@@ -1,10 +1,11 @@
 // Wind 4 Captain sign-up views (Group 7): Q-CaptainCar and Q-CaptainPapers.
 // Rebuilt with src/ui.tsx and src/wind-kit.tsx from tasks/WIND-DESIGN-HANDOFF-2026-12-07/screens/.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Modal, Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { aloud, latinDigits, ltr, type Vehicle } from './model';
 import { useReducedMotion } from './motion';
+import { useModalA11y } from './use-modal-a11y';
 import {
   CAPTAIN_PAPERS_AT_SIGNUP,
   CAPTAIN_VEHICLE_ORDER,
@@ -202,12 +203,7 @@ export function PaperNumberModal({ docKey, docTitle, onDone, onClose }: {
   const still = useReducedMotion();
   const open = !!docKey;
   const close = () => { setText(''); onClose(); };
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !open) return;
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { setText(''); onClose(); } };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onClose, open]);
+  useModalA11y(open, close);
   if (!docKey) return null;
   return <Modal visible transparent animationType={still ? 'none' : 'fade'} onRequestClose={close}>
     <View accessibilityViewIsModal aria-modal style={[styles.camBackdrop, { backgroundColor: night.paper }]}>

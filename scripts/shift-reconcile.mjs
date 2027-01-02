@@ -158,6 +158,14 @@ const cents = shekels => Math.round(Number(shekels ?? 0) * 100);
 
 // The captain's totals above add up whatever each order says. These rules compare the amounts saved on one finished order with each other,
 // so a wrong commission, door amount, held fare or shop entry is named instead of being carried into the balance.
+function checkCommission(o, check) {
+  if (o.fare_unpaid) return check('unpaid_commission', 0, cents(o.commission)); // Wind takes no cut of a fare nobody paid
+  if (o.commission_rate == null) return;
+  // Orders finished before commissions rounded midpoints up may be one agora lower. Both are the rule of their day.
+  const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
+  if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
+}
+
 function orderExceptions(db, hasShop, toMs) {
   const orders = db.prepare(`SELECT o.id, o.driver_id, o.service, o.status, o.price, o.discount, o.commission, o.commission_rate, o.cash_payer,
       o.collected_cents, o.door_expected_cents, o.variance_reason,
@@ -187,12 +195,7 @@ function orderExceptions(db, hasShop, toMs) {
     };
     const completed = o.status === 'completed';
     const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
-    if (completed && o.fare_unpaid) check('unpaid_commission', 0, cents(o.commission)); // Wind takes no cut of a fare nobody paid
-    else if (completed && o.commission_rate != null) {
-      // Orders finished before commissions rounded midpoints up may be one agora lower. Both are the rule of their day.
-      const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
-      if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
-    }
+    if (completed) checkCommission(o, check);
     if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
     if (o.collected_cents != null) {
       const due = o.service !== 'shop' ? cents(o.price - (o.discount ?? 0))

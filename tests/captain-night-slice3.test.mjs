@@ -16,7 +16,7 @@ import { themeModules } from './theme-mock.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile, backgroundEnabled = true, platform = 'android' } = {}) {
+function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharing', presenceState = 'online', language = 'ar', accountProfile, backgroundEnabled = true, platform = 'android', cash } = {}) {
   let states = [], effects = [], cursor = 0, changed = false;
   const jsx = (type, props) => ({ type, props });
   const c = copy[language];
@@ -42,10 +42,11 @@ function harness({ carrying = [], jobs = [], vehicle = 'car', tracking = 'sharin
     '@expo/vector-icons': { Ionicons: 'Ionicons' }, '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-router': { router: { push() {} }, useFocusEffect() {} },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path === '/driver/earnings' ? { data: { today: { net: 0, earnedNet: 0, jobs: 0 } }, reload: async () => {} } : path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },
+    '../../api': { api: async () => ({}), ApiError: Error, apiSessionRevision: () => 1, SUPPORT_URL: '', useApi: path => path === '/driver/earnings' ? { data: { today: { net: 0, earnedNet: 0, jobs: 0 } }, reload: async () => {} } : path === '/driver/cash' && cash ? { data: cash, reload: async () => {} } : path?.startsWith('/jobs') ? { data: { version: 1, jobs, nextCursor: null }, reload: async () => {} } : { data: { eligibleForMatching: true }, reload: async () => {} } },
     '../../model': model,
     '../../map-sheet': { MapSheet: 'MapSheet', SIDE_SHEET: 340, useSideSheet: () => false },
     '../../driver-map': { DriverMap: 'DriverMap' },
+     '../../art-scene': { EmptyScene: 'EmptyScene' },
     '../../pickup-location': { pickupLocation: async () => { throw new Error('unused'); } },
     '../../driver-work': { acceptPosition: async () => null, useDriverWork: () => ({ orders: carrying, known: true, tracking, presenceState, presenceConsentAccepted: true, presencePending: false, presenceError: null, permission: { granted: true, canAskAgain: true }, diagnostics: {}, reload: async () => {}, update() {}, prepareTracking: async () => true, enablePresence: async () => {}, disablePresence: async () => {}, requestBackgroundTracking: async () => 'granted' }) },
     '../../background-location': { backgroundLocationEnabled: () => backgroundEnabled },
@@ -106,6 +107,59 @@ test('The captain profile reports account availability, independent of device pr
     if (!captainOnline) assert.ok(state.some(n => n.type === 'View' && n.props.style.backgroundColor));
   }
   assert.ok(!walk(harness().render()).some(n => n.type === 'Pulse'), 'no readiness pulse on the legacy board');
+});
+
+// D-4 captain board: what the screen says and leads with must be what the server will do.
+const buttons = tree => walk(tree).filter(n => n.type === 'Button').map(n => n.props.title);
+test('Refused papers never read as receiving jobs, because the server sends that captain none', () => {
+  for (const language of ['ar', 'en']) for (const captainOnline of [true, false]) {
+    const c = copy[language], tree = harness({ language, accountProfile: { captainOnline, captain: { state: 'approved' }, papersRefusal: 'driver_document_invalid' } }).render();
+    assert.equal(walk(tree).find(n => n.type === 'AvailabilitySign').props.on, false);
+    assert.ok(walk(tree).find(n => n.type === 'ProfileChip').props.label.includes(c.captainOffline));
+    assert.ok(!walk(tree).some(n => n.type === 'CaptainOnlineGuide' || n.props.children === c.nearbyVisible), 'nothing says customers see this captain');
+    assert.ok(!buttons(tree).includes(c.captainGoOnline), 'the switch could not bring a job');
+    assert.equal(buttons(tree).includes(c.captainGoOffline), captainOnline);
+    assert.ok(walk(tree).some(n => n.type === 'Banner' && n.props.action === c.support));
+  }
+});
+test('A captain with a job in hand is led to it, online or not', () => {
+  const accountProfile = { captainOnline: false, captain: { state: 'approved' } };
+  const h = harness({ language: 'en', carrying: [makeOrder(1, 'parcel', { status: 'in_transit' })], accountProfile });
+  const footer = walk(walk(h.render()).find(n => n.type === 'MapSheet').props.footer).filter(n => n.type === 'Button');
+  assert.deepEqual(footer.map(n => n.props.title), [copy.en.activeOrder]);
+  assert.equal(walk(h.render()).find(n => n.type === 'Button' && n.props.title === copy.en.captainGoOnline).props.variant, 'outline', 'going online stays one tap away');
+  const idle = walk(walk(harness({ language: 'en', accountProfile }).render()).find(n => n.type === 'MapSheet').props.footer);
+  assert.equal(idle.find(n => n.type === 'Button').props.title, copy.en.captainGoOnline, 'without a job it still leads');
+});
+test('Accept says when the job would pass the cash limit, before the server refuses it', () => {
+  const job = makeOrder(1, 'parcel', { dispatch: undefined }), accountProfile = { captainOnline: true, captain: { state: 'approved' } }; // 40 at 15%: 6.00 to Wind
+  for (const [exposureCents, held] of [[99_399, false], [99_400, false], [99_401, true], [100_000, true]]) {
+    const h = harness({ language: 'en', jobs: [job], accountProfile, cash: { owedCents: 0, capCents: 100_000, exposureCents } });
+    walk(h.render()).find(n => n.props.testID === 'captain-job-choice-1').props.children[0].props.onPress();
+    const accept = walk(h.render()).find(n => n.type === 'Button' && n.props.title === copy.en.accept);
+    assert.deepEqual([accept.props.disabled, accept.props.hint], [held, held ? copy.en.err_cash_cap_exceeded : undefined], String(exposureCents));
+  }
+  const shop = { goodsCapAgorot: 5_500, serviceFeeAgorot: 200 }; // a shop order also holds the most its door can collect
+  assert.deepEqual([model.overCashCap(5_850, { shop }, 10, 0.15), model.overCashCap(5_849, { shop }, 10, 0.15), model.overCashCap(undefined, { shop }, 10, 0.15)], [false, true, false]);
+});
+test('Counteroffer cash cap checks the proposed price, not the posted fare', () => {
+  const job = makeOrder(1, 'parcel', { dispatch: undefined, price: 40, recommendedPrice: 40 }); // 15% commission: 40 -> 600, 35 -> 525, 45 -> 675
+  const accountProfile = { captainOnline: true, captain: { state: 'approved' } };
+  const check = (exposureCents, proposed, acceptHeld, offerHeld) => {
+    const h = harness({ language: 'en', jobs: [job], accountProfile, cash: { owedCents: 0, capCents: 100_000, exposureCents } });
+    walk(h.render()).find(n => n.props.testID === 'captain-job-choice-1').props.children[0].props.onPress();
+    const initial = walk(h.render());
+    const accept = initial.find(n => n.type === 'Button' && n.props.title === copy.en.accept);
+    assert.deepEqual([accept.props.disabled, accept.props.hint], [acceptHeld, acceptHeld ? copy.en.err_cash_cap_exceeded : undefined]);
+    const openOffer = initial.find(n => n.type === 'Button' && n.props.title === copy.en.offerPrice);
+    assert.equal(openOffer.props.disabled, false, 'opening counteroffer is never blocked by posted fare cash cap');
+    openOffer.props.onPress();
+    walk(h.render()).find(n => n.type === 'Field').props.onChangeText(String(proposed));
+    const send = walk(h.render()).find(n => n.type === 'Button' && n.props.title === copy.en.sendOffer.replace('{p}', `₪ ${proposed}`));
+    assert.deepEqual([send.props.disabled, send.props.hint], [offerHeld, offerHeld ? copy.en.err_cash_cap_exceeded : undefined], `${exposureCents}:${proposed}`);
+  };
+  check(99_450, 35, true, false); // 550 left: 40 posted blocked, 35 counteroffer allowed (525 <= 550)
+  check(99_400, 45, false, true); // 600 left: 40 posted allowed, 45 counteroffer blocked (675 > 600)
 });
 
 const makeOrder = (id, service, extra = {}) => ({
@@ -342,7 +396,7 @@ test('Slice 3 Night surfaces, offline offer guard, and long-text wrap rules in J
   assert.match(jobs, /styles\.earnSign, assigned \? styles\.earnPlain : \{ backgroundColor: colors\.sign \}[\s\S]*?<Plate style=\{styles\.plate\}>/,
     'the opened job is a sign with its pay over a plate with its facts, by day and by night');
   assert.match(jobs, /disabled=\{busy !== null \|\| blocked\(selected\) \|\| !work\.known \|\| offline \|\| counterBlocked\}/,
-    'Offer your price button respects offline and cash-ceiling guards');
+    'Offer your price button respects offline and cash-ceiling guards without blocking lower counteroffers');
   assert.doesNotMatch(jobs.split('header={<View style={styles.summary}>')[1].split('</View>}>')[0], /c\.noChangeDriver/,
     'c.noChangeDriver moved out of sticky sheet header into decision card');
   assert.match(jobs, /offlineNotice: \{ marginBottom: space\[6\] \}/,

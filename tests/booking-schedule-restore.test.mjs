@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { newBooking, readBooking, scheduleSlots } from '../src/booking.ts';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../src/booking-submit.ts';
+import { deadlineMilliseconds } from '../src/api-clock.ts';
 
 // Regression tests for the scheduled-booking screen (src/app/book.tsx):
 //
@@ -90,7 +92,7 @@ function createScreen({ slotBucketAt, saved = null, params = {} } = {}) {
   let derived = { slots: [], chosen: null, scheduledFor: null };
 
   const context = {
-    Date: ScreenDate, scheduleSlots, readBooking,
+    Date: ScreenDate, scheduleSlots, readBooking, bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired, deadlineMilliseconds,
     useMemo: hooks.useMemo, useEffect: hooks.useEffect,
     // the screen state the real derivations read
     get when() { return screen.when; },

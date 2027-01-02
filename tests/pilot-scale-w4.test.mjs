@@ -137,6 +137,18 @@ async function counted(path, viewer) {
   } finally { persistence.all = original; }
 }
 
+function checkOrderDetailParity({ order, detail, viewer, merchant, driver }) {
+  if (order.driverId && viewer === driver) {
+    assert.ok(!Object.hasOwn(detail, 'driverRating'), 'assigned captain never receives per-service driverRating on order detail');
+    delete detail.pairBlocked;
+  } else if (order.driverId && viewer !== merchant) {
+    assert.ok(Object.hasOwn(detail, 'driverRating') && !Object.hasOwn(order, 'driverRating'));
+    delete detail.driverRating; // only detail and the negotiated journey response carry this field
+    delete detail.pairBlocked; // the viewer's own choice, read for one completed order
+  }
+  assert.deepEqual(order, detail, `${viewer.role} order ${order.id}`);
+}
+
 test('history stays bounded as mixed work grows and matches each authorized detail', async () => {
   assert.deepEqual(await call('/orders', customer), []);
   seedGroup();
@@ -157,12 +169,7 @@ test('history stays bounded as mixed work grows and matches each authorized deta
     assert.deepEqual(orders.map(o => o.id), orders.map(o => o.id).sort((a, b) => b - a));
     for (const order of orders) {
       const detail = await call('/orders/' + order.id, viewer);
-      if (order.driverId && viewer !== merchant) {
-        assert.ok(Object.hasOwn(detail, 'driverRating') && !Object.hasOwn(order, 'driverRating'));
-        delete detail.driverRating; // only detail and the negotiated journey response carry this field
-        delete detail.pairBlocked; // the viewer's own choice, read for one completed order
-      }
-      assert.deepEqual(order, detail, `${viewer.role} order ${order.id}`);
+      checkOrderDetailParity({ order, detail, viewer, merchant, driver });
     }
     if (viewer === merchant) {
       assert.ok(orders.some(o => o.shop.office?.perishable));
@@ -177,7 +184,7 @@ test('history stays bounded as mixed work grows and matches each authorized deta
       delete rest.pairBlocked;
       assert.ok(journey.serverTime >= now);
       assert.equal(journey.lastFareChange?.after.dueMinor, order.status === 'completed' ? 1900 : undefined);
-      if (order.driverId) assert.equal(driverRating, null);
+      if (order.driverId) assert.equal(driverRating, viewer === driver ? undefined : null);
       assert.deepEqual(rest, orders[index]);
     }
     const find = (status, service = 'parcel') => orders.find(o => o.status === status && o.service === service);
@@ -227,7 +234,10 @@ test('SQLite read windows enforce the wire contract without persisting polls, wh
   for (let i = 0; i < 12; ++i) await call(path, customer);
   const response = await fetch(origin + '/api' + path, { headers: { Authorization: 'Bearer ' + customer.token } });
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get('retry-after'), '60');
+  const retryAfter = response.headers.get('retry-after');
+  assert.match(retryAfter ?? '', /^\d+$/);
+  const retrySeconds = Number(retryAfter);
+  assert.ok(retrySeconds >= 55 && retrySeconds <= 60, `unexpected Retry-After for 60s read window: ${retryAfter}`);
   assert.deepEqual(await response.json(), { error: 'too_many_attempts' });
   await call(path, merchant); // separate user window
   await call('/me/recipients', customer);

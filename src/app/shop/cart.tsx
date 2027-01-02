@@ -356,13 +356,13 @@ export default function ShopCart() {
             <View style={{ width: 48, height: 48, borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: palette.muted }}>
               {l.photo ? <MediaPhoto photo={l.photo} /> : <Ionicons name="bag-outline" size={18} color={palette.secondary} />}
             </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Txt variant="title">{isolate(baseName)}</Txt>
-              {!!variantLabel && <Txt variant="caption">{isolate(variantLabel)}</Txt>}
-            </View>
-            <View>
+            <Row gap={space[2]} style={{ flex: 1, flexWrap: 'wrap', alignItems: 'flex-start', rowGap: 0 }}>
+              <View style={{ flexBasis: 148, flexGrow: 1, flexShrink: 1 }}>
+                <Txt variant="title">{isolate(baseName)}</Txt>
+                {!!variantLabel && <Txt variant="caption">{isolate(variantLabel)}</Txt>}
+              </View>
               <Txt variant="title" style={figure}>{money(lineAgorot(l.unitAgorot, l.qtyMilli) / 100)}</Txt>
-            </View>
+            </Row>
           </Row>
           <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
             {/* A placement in flight freezes the basket: no quantity edits until the order lands or fails (F-05). */}

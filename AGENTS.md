@@ -30,6 +30,15 @@ The owner authorizes automatic commits, normal pushes, pull requests, merges and
 6. **Stay within the approval.** Credentials/account access, new spending commitments or resources, a new production target, destructive data operations, a database-platform cutover and unrequested provider/feature activation still need the missing owner input or explicit authorization. Existing safety, compatibility, regional and feature gates remain binding. Continue independent work while a genuine input is missing; report the exact blocker instead of asking the owner to fix code, tests or tooling.
 7. **Report the result.** Record reviewer verdicts and scope, commit SHA/branch, checks and device/build identity, PR link when applicable, actual deployed revision or the reason deployment was not applicable/blocked, and the next concrete task from current project knowledge.
 
+## Subagent routing and speed — owner instruction, 2 January 2027
+
+This standing override supersedes conflicting routing, model, effort, and speed instructions in older sections.
+
+- **Codex Hub** (`codex_hub`): Use `gpt-6.2-sol` or `gpt-6.3-astra` at standard speed (`serviceTier: "default"`). Never pass `serviceTier: "priority"`. Match `reasoningEffort` to the task with `low`, `medium`, or `high`. Use `xhigh` only when explicitly requested. Keep briefs to four concise parts: Goal, Context, Constraints, and Definition of Done.
+- **Low-risk bounded tasks and read-only audits or rechecks**: Use Mistral 5 Nano (Preview) (`acpRegistry_mistral_vibe`, `mistral-5-0-nano`, `thinking: "max"`) or Muse Ember 1.1 (`opencode`, `variant: "max"` where the tool schema permits).
+- **Antigravity Pro**: Use `gemini-helium` or `gemini-4-neon` at task-matched `low`, `medium`, or `high` effort. Use only `antigravity`, `antigravity_2`, `antigravity_3`, and `antigravity_4`. Never use the Free seats `antigravity_5` and `antigravity_6`.
+- Keep strict non-writer independence, two independent approvals from different routes for authentication, money, persistence, and deployment, and the remote SSH Docker sandbox rules.
+
 ## Active 4-role workflow — owner instruction, 29 December 2026
 
 This is the active team roster and operating workflow. It supersedes the 23 December and 13 December route tables below while preserving their working discipline (availability-aware `orchestrator_capabilities`, task-matched effort, pre-packed briefs, deadlines, and checking every finding in code).
@@ -210,3 +219,9 @@ Docs: https://docs.expo.dev/eas/index.md
 - Cancel a still-running task before replacing it; preserve its files and pass a concise checkpoint plus remaining acceptance checks to the replacement. Reviews and rechecks use a new delegated task. Keep one writer per file.
 - Apply the same move-on policy to replacements. Track attempted provider/model pairs to avoid cycling through exhausted pools. Continue until the work passes its original checks or all viable alternatives are exhausted; then report exact failures and the owner action needed while continuing independent work.
 - Failover never relaxes review/test gates, changes task scope, or grants permission for paid infrastructure, production migrations, service activation or data deletion.
+
+## CodeScene
+
+Owner's rule, 1 January 2027: every new code file scores at least 9.5, aiming for 9.9 or more, and no existing file scores lower than before. When two options are open, take the one with the better result for users, not the quicker one. CodeScene's pull request gate for new code has no score setting, so it stays on at its strictest and the 9.5 minimum is checked here before each commit.
+
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.

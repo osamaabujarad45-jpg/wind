@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { newBooking, orderRequest, pendingKey, pendingOutcome } from '../src/booking.ts';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../src/booking-submit.ts';
 import { ApiError, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions, request } from '../src/api-client.ts';
 import { isValidPhone } from '../src/model.ts';
+import { deadlineMilliseconds } from '../src/api-clock.ts';
 
 // Real Booking callbacks and API credential fencing; only storage/transport are paused.
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -44,7 +46,8 @@ function screen(pending = null) {
   const context = {
     useRef: value => ({ current: value }), useCallback: fn => fn, apiSessionRevision,
     alive: { current: true }, reading: { current: false }, sending: { current: false }, settled: { current: false }, latest: { current: pending }, scrollRef: { current: null }, fixMarked: { current: false },
-    savedKey: pendingKey(101), pendingOutcome, newBooking, orderRequest, isValidPhone, ApiError, errorCode,
+    savedKey: pendingKey(101), pendingOutcome, newBooking, orderRequest, bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired, deadlineMilliseconds,
+    isValidPhone, ApiError, errorCode,
     api: (path, body) => {
       const running = request('https://booking-race.invalid/callback?path=' + encodeURIComponent(path), body);
       state.requests.push(running); return running;
@@ -55,7 +58,8 @@ function screen(pending = null) {
       if (state.storageGate?.at === at) { state.storageArrived.resolve(); await state.storageGate.promise; }
     } },
     get pending() { return state.pending; },
-    submitBlocked: false, scopeIncomplete: false, routeChosen: true, scheduledFor: null, service: 'parcel', priority: 'standard', cashPayer: 'sender', sameDayOpen: true,
+    submitBlocked: false, scopeIncomplete: false, routeChosen: true, scheduledFor: null, service: 'parcel', priority: 'standard', sameDayAllowed: true,
+    askCaptainOffline: false, cashPayer: 'sender', sameDayOpen: true,
     payCash: true, selectedRail: 'cash', // Horizon 2 Pillar 4: Palestine books cash
     pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null, dropoffPoint: null, pickupNote: 'Gate', dropoffNote: 'Door',
     contact: '0599123456', detail: 'Box', option: 'small', pieceCount: 1, loadingHelp: false, sharedSeats: false, price: 20, declaredScope: null,

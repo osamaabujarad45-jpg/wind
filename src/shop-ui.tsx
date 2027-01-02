@@ -8,11 +8,15 @@ import { router, useFocusEffect } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api, ApiError, apiSessionRevision } from './api';
 import { serverNow } from './api-clock';
-import { city, handoverExceptions, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, orderCode, servedCity, type Merchant, type MerchantItem, type Order, type Point, type ShopLine, aloud } from './model';
+import { city, handoverExceptions, merchantRequestAllowed, hhmm, isolate, latinDigits, listSep, ltr, minorFromText, orderCode, servedCity, type Merchant, type MerchantItem, type Order, type Point, type ShopLine, aloud } from './model';
 import { currentCart, replaceCart } from './shop-cart';
 import { answerShopNote, canEditShopLines, canEditShopNote, draftQty, newShopEditDraft, refreshShopEditDraft, setDraftNote, setDraftQty, shopEditBody, type ShopEditDraft } from './shop-edit';
 import { fetchReorder, reorderChanges } from './shop-reorder';
 import { ShopDriverLoweredCard } from './shop-pricing-views';
+import { ShopMoneyRecovery } from './shop-money-recovery';
+import { useShopMoney } from './use-shop-money';
+import { refundDraft } from './shop-money-command';
+import { moneyDetail, validMoneyDetail } from './shop-money-rules';
 import { newRequestId } from './booking';
 import { recoverDriverAction } from './driver-recovery';
 import { statusText } from './copy';
@@ -113,6 +117,14 @@ export function useCountdown(until: number | null, label: string, expired?: stri
 
 export const shopAcceptDeadline = (order: Order | undefined) =>
   order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null;
+
+/** Inbox and detail use the same warning for the visible deadline and live announcement. */
+export function useMerchantAcceptClock(until: number | null, refreshAt?: number) {
+  const { c } = useCopy();
+  const warning = c.merchantAcceptTimeout;
+  const clock = useCountdown(until, c.merchantAcceptLeft, c.shopAcceptExpired, warning, refreshAt);
+  return { ...clock, warning };
+}
 
 export function shopAcceptable(order: Order, now: number) {
   const deadline = shopAcceptDeadline(order);
@@ -449,6 +461,22 @@ function AcceptClock({ until }: { until: number }) {
   return <Txt variant="caption">{t.left === 0 ? c.shopAcceptExpired : `${fill(c.shopAcceptTimer, { t: ltr(t.text) })}. ${c.merchantAcceptTimeout}`}</Txt>;
 }
 
+function ShopPickupCall({ order }: { order: Order }) {
+  const { c, openLink } = useCopy();
+  const phone = order.pickupContact;
+  if (!phone || phone === order.contact) return null;
+  return <Button title={`${c.call} · ${isolate(order.shop!.merchantName)}`} icon="call-outline" variant="outline" onPress={() => openLink(`tel:${phone}`)} />;
+}
+
+function ShopHandoverWait({ order }: { order: Order }) {
+  const { c } = useCopy();
+  const problem = order.shop!.handoverException;
+  return <Card tone="muted">
+    <Txt>{problem ? fill(c.shopWaitFix, { problem: c[`handover_${problem}`] }) : c.shopWaitReady}</Txt>
+    <ShopPickupCall order={order} />
+  </Card>;
+}
+
 /** The captain at the shop (DLV-13): check the packages and bags, then enter the shop's code, or report what is wrong. */
 export function ShopHandover({ order, onChange, onReload }: { order: Order; onChange: (o: Order) => void; onReload: () => Promise<unknown> }) {
   const { c, language, err } = useCopy();
@@ -492,17 +520,18 @@ export function ShopHandover({ order, onChange, onReload }: { order: Order; onCh
     } catch (e) { setError(err(e)); if (e instanceof ApiError && e.status === 409) await onReload(); }
     finally { setBusy(''); }
   }
-  if (s.state !== 'ready') return <Card tone="muted"><Txt>{s.handoverException ? fill(c.shopWaitFix, { problem: c[`handover_${s.handoverException}`] }) : c.shopWaitReady}</Txt></Card>;
+  if (s.state !== 'ready') return <ShopHandoverWait order={order} />;
   const packages = s.packages ?? [];
   return <Card>
     <Section title={c.shopCollectTitle} />
     <Txt>{fill(c.shopPackages, { n: packages.length, sealed: packages.filter(p => p.sealed).length })}</Txt>
     {packages.filter(p => !p.sealed).map(p => <Txt key={p.no} variant="caption" style={{ marginTop: 2 }}>{fill(c.shopOpenBag, { n: p.no,
       items: s.lines.filter(l => p.lineIds.includes(l.id)).map(l => `${isolate(lineName(l, language))} ${qtyLabel(l.qtyMilli, l.byWeight, c)}`).join(listSep(language)) })}</Txt>)}
-    <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); if (error) setError(''); }}
+    <Field label={c.shopPickupCode} value={code} onChangeText={t => { setCode(latinDigits(t).replace(/\D/g, '').slice(0, 4)); setError(''); }}
       keyboardType="number-pad" maxLength={4} error={!reporting ? error || undefined : undefined} />
     <Button title={c.shopCollected} icon="checkmark" loading={busy === 'ok'} disabled={code.length !== 4} reason={code.length !== 4 ? c.shopCodeNeeded : undefined}
       onPress={() => send({ result: 'ok' })} />
+    <ShopPickupCall order={order} />
     {reporting ? <>
       <Choices label={c.shopProblem} value={problem} onChange={setProblem} items={handoverExceptions.map(k => ({ key: k, label: c[`handover_${k}`] }))} />
       <Button title={c.shopReportProblem} variant="outline" loading={busy === 'exception'} disabled={!problem} hint={problem ? undefined : c.shopProblem} onPress={() => { if (problem) send({ result: 'exception', exception: problem }); }} />
@@ -530,17 +559,37 @@ export const sealsBody = (order: Order, value: Record<number, boolean>) =>
 /** Every sealed package has been marked intact or broken by the captain. */
 export const sealsReady = (order: Order, value: Record<number, boolean>) => (order.shop?.packages ?? []).filter(p => p.sealed).every(p => typeof value[p.no] === 'boolean');
 
+type ShopFault = 'merchant' | 'wind' | 'none';
+
+function ShopFaultFields({ order, busy, waits, onRecord }: {
+  order: Order; busy: string; waits?: string; onRecord: (fault: ShopFault) => void;
+}) {
+  const { c, rtl } = useCopy();
+  const [fault, setFault] = useState<ShopFault | ''>('');
+  const recorded = order.shop!.fault;
+  if (recorded) return <Txt variant="label">{fill(c.adminShopFaultIs, { f: c[`adminFault_${recorded}`] })}</Txt>;
+  const blocked = waits ?? (fault ? undefined : c.adminShopFault);
+  function record() {
+    if (blocked || !fault) return;
+    const code = ltr(orderCode(order.id)), qm = rtl ? '\u061F' : '?';
+    return confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => onRecord(fault), c.adminShopRecordFault, c.cancel);
+  }
+  return <>
+    <Txt variant="label">{c.adminShopFault}</Txt>
+    <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
+    <Button title={c.adminShopRecordFault} size="sm" disabled={!!blocked} hint={blocked} loading={busy === 'fault'} onPress={record} />
+  </>;
+}
+
 /** Support's shop actions on one order (DLV-13, DLV-22, DLV-23, DLV-25): a typed cancel with a note, the fault result,
  * unsellable credit, a refund, and the audited pickup-code reset. The server enforces when each is allowed. */
 export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
-  const { c, language, money, rtl, err } = useCopy();
+  const { c, language, rtl, err } = useCopy();
   const s = order.shop!;
-  const [cancel, setCancel] = useState<{ orderId: number; reason: string; exceptionAt?: number | null }>();
+  const [cancel, setCancel] = useState<CancelSelection>();
   const [note, setNote] = useState('');
-  const [fault, setFault] = useState<'merchant' | 'wind' | 'none'>('wind');
   const [line, setLine] = useState<string>(String(s.lines.find(l => !l.removed)?.id ?? ''));
-  const [refund, setRefund] = useState('');
-  const [refundId, setRefundId] = useState(newRequestId); // one id per refund, so a retry after a lost response pays once
+  const refundable = s.fault && s.fault !== 'none' && order.status === 'completed';
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const once = useOnce();
@@ -548,37 +597,30 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
     if (busy) return;
     return once(async () => {
       setBusy(key); setError('');
-      try { onChange(await api<Order>(path, body)); setNote(''); if (key === 'refund') { setRefund(''); setRefundId(newRequestId()); } }
+      try { onChange(await api<Order>(path, body)); setNote(''); }
       catch (e) { setError(err(e)); }
       finally { setBusy(''); }
     });
   }
   const noteOk = note.trim().length >= 5;
-  // The note rule shows once, under the note itself; each action that waits for it says it too.
+  // The field label states the minimum. Disabled actions expose it where it applies.
   const noteNeeded = noteOk ? undefined : c.adminNoteNeeded;
   const waits = busy ? c.wait_busy : noteNeeded;
   const code = ltr(orderCode(order.id)), qm = rtl ? '\u061F' : '?';
   const chosen = s.lines.find(l => String(l.id) === line);
   const chosenName = chosen ? isolate(lineName(chosen, language)) : '';
-  const refundMinor = minorFromText(refund), refundOk = refundMinor > 0;
-  // The reasons the server allows at this stage (DLV-23), so support is never offered a cancel it will refuse.
-  const cancels = (['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'] as const).filter(k =>
-    k === 'customer_via_support_accepted' ? s.state === 'accepted'
-    : k === 'no_captain' ? ['accepted', 'preparing', 'ready', 'awaiting_approval'].includes(s.state ?? '') && ['requested', 'searching'].includes(order.status)
-    : k === 'handover_exception_unresolved' ? !!s.handoverOverdue
-    : k === 'merchant_request' ? ['preparing', 'awaiting_approval', 'ready'].includes(s.state ?? '')
-    : true);
+  const cancels = shopCancelChoices(order);
+  const cancelReason = selectedShopCancel(order, cancel, cancels);
   const before = ['requested', 'searching', 'assigned', 'at_pickup'].includes(order.status) && s.state !== 'handed_over';
   const after = ['returned', 'cancelled', 'completed', 'on_hold'].includes(order.status);
-  const cancelReason = cancel?.orderId === order.id && (cancel.reason !== 'handover_exception_unresolved'
-    || cancel.exceptionAt === s.handoverExceptionAt) ? cancels.find(k => k === cancel.reason) : undefined;
   return <Card>
     <Section title={c.adminShopActions} />
     <Txt variant="caption">{`${c.shopPickupCode}: ${s.pickupCode ?? '—'}`}</Txt>
-    <Field disabled={!!busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} hint={noteNeeded} />
+    {before && <ShopCancellationRequest order={order} />}
+    {!refundable && <Field disabled={!!busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />}
     {before && <>
       <Txt variant="label">{c.adminShopCancelWhy}</Txt>
-      <Choices label={c.adminShopCancelWhy} value={cancelReason ?? ''} disabled={!!busy}
+      <Choices columns={2} label={c.adminShopCancelWhy} value={cancelReason ?? ''} disabled={!!busy}
         onChange={reason => setCancel({ orderId: order.id, reason, exceptionAt: s.handoverExceptionAt })}
         items={cancels.map(k => ({ key: k, label: c[`adminCancel_${k}`] }))} />
       <Button title={c.adminShopCancel} variant="danger" size="sm" disabled={!!busy || !noteOk || !cancelReason}
@@ -598,24 +640,100 @@ export function ShopAdminPanel({ order, onChange }: { order: Order; onChange: (o
       </>}
     </>}
     {after && <>
-      <Txt variant="label">{s.fault ? fill(c.adminShopFaultIs, { f: c[`adminFault_${s.fault}`] }) : c.adminShopFault}</Txt>
-      {!s.fault && <>
-        <Choices disabled={!!busy} label={c.adminShopFault} value={fault} onChange={setFault} items={(['merchant', 'wind', 'none'] as const).map(k => ({ key: k, label: c[`adminFault_${k}`] }))} />
-        <Button title={c.adminShopRecordFault} size="sm" disabled={!!busy || !noteOk} hint={waits} loading={busy === 'fault'}
-          onPress={() => confirm(`${c.adminShopRecordFault}: ${c[`adminFault_${fault}`]} · ${code}${qm}`, () => act('fault', `/admin/orders/${order.id}/shop/fault`, { result: fault, note: note.trim() }), c.adminShopRecordFault, c.cancel)} />
-      </>}
+      <ShopFaultFields key={order.id} order={order} busy={busy} waits={waits}
+        onRecord={result => act('fault', `/admin/orders/${order.id}/shop/fault`, { result, note: note.trim() })} />
       {s.fault && s.fault !== 'merchant' && order.status !== 'completed' && <>
         <Choices disabled={!!busy} label={c.adminShopUnsellable} value={line} onChange={setLine} items={s.lines.filter(l => !l.removed).map(l => ({ key: String(l.id), label: lineName(l, language) }))} />
         <Button title={c.adminShopUnsellable} size="sm" variant="outline" disabled={!!busy || !noteOk || !line} hint={waits} loading={busy === 'unsellable'}
           onPress={() => confirm(`${c.adminShopUnsellable}: ${chosenName} · ${code}${qm}`, () => act('unsellable', `/admin/orders/${order.id}/shop/unsellable`, { lineId: Number(line), note: note.trim() }), c.adminShopUnsellable, c.cancel)} />
       </>}
-      {s.fault && s.fault !== 'none' && order.status === 'completed' && <>
-        <Field disabled={!!busy} label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
-        <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!!busy || !noteOk || !refundOk}
-          reason={!noteOk ? noteNeeded : !refund ? c.adminShopRefund : refundOk ? undefined : c.err_invalid_amount} loading={busy === 'refund'}
-          onPress={() => confirm(`${c.adminShopRecordRefund}: ${money(refundMinor / 100)} · ${code}${qm}`, () => act('refund', `/admin/orders/${order.id}/shop/refund`, { amountAgorot: refundMinor, reason: note.trim(), requestId: refundId }), c.adminShopRecordRefund, c.cancel, false)} />
-      </>}
+      {refundable && <ShopRefundForm key={`refund-${order.id}-${apiSessionRevision()}`} order={order} onChange={onChange} />}
     </>}
     <ErrorText>{error}</ErrorText>
   </Card>;
+}
+
+type CancelSelection = { orderId: number; reason: string; exceptionAt?: number | null };
+
+function shopCancelChoices(order: Order) {
+  const s = order.shop!;
+  // The reasons the server allows at this stage (DLV-23), so support is never offered a cancel it will refuse.
+  return (['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'] as const).filter(k =>
+    k === 'customer_via_support_accepted' ? s.state === 'accepted'
+    : k === 'no_captain' ? ['accepted', 'preparing', 'ready', 'awaiting_approval'].includes(s.state ?? '') && ['requested', 'searching'].includes(order.status)
+    : k === 'handover_exception_unresolved' ? !!s.handoverOverdue
+    : k === 'merchant_request' ? merchantRequestAllowed(s.state, s.cancelRequestedAt)
+    : true);
+}
+
+function selectedShopCancel(order: Order, choice: CancelSelection | undefined, options: ReturnType<typeof shopCancelChoices>) {
+  if (choice?.orderId !== order.id) return;
+  // A new handover incident on the same order requires a fresh choice.
+  if (choice.reason === 'handover_exception_unresolved' && choice.exceptionAt !== order.shop!.handoverExceptionAt) return;
+  return options.find(k => k === choice.reason);
+}
+
+function ShopCancellationRequest({ order }: { order: Order }) {
+  const { c } = useCopy();
+  const shop = order.shop;
+  if (shop?.cancelRequestedAt == null) return null;
+  return <>
+    <Txt variant="label">{c.adminAttn_request}</Txt>
+    {!!shop.cancelRequestReason && <Txt selectable>{isolate(shop.cancelRequestReason)}</Txt>}
+  </>;
+}
+
+function useRefundTotal(order: Order, onChange: (o: Order) => void) {
+  // A poll may have delivered a newer order while we waited for the receipt.
+  const latest = useRef(order);
+  useLayoutEffect(() => { latest.current = order; }, [order]);
+  return (total?: number) => {
+    const current = latest.current, shop = current.shop!;
+    if (total !== undefined && total > shop.refundAgorot) onChange({ ...current, shop: { ...shop, refundAgorot: total } });
+  };
+}
+
+function useRefundFields(order: Order, onChange: (o: Order) => void) {
+  const { c, money, rtl } = useCopy();
+  const book = useShopMoney('refund');
+  const [note, setNote] = useState('');
+  const [refund, setRefund] = useState('');
+  const updateTotal = useRefundTotal(order, onChange);
+  const recorded = (total?: number) => {
+    updateTotal(total);
+    setRefund(''); setNote('');
+  };
+  const amount = minorFromText(refund);
+  const detail = moneyDetail(note);
+  const noteNeeded = validMoneyDetail(detail, 'refund') ? undefined : c.adminNoteNeeded;
+  const needed = noteNeeded ?? (!refund ? c.adminShopRefund : amount > 0 ? undefined : c.err_invalid_amount);
+  const prior = book.refunded(order.id, order.shop!.refundAgorot);
+  const draft = refundDraft(order.id, { amountAgorot: amount, detail, refundedAgorot: prior }, book.result);
+  const submit = async () => {
+    const result = await book.submit(draft);
+    if (result?.state === 'recorded') recorded(result.refundAgorot);
+  };
+  const ask = () => {
+    const action = draft.additional ? c.shopAdditionalRefund : c.adminShopRecordRefund;
+    const title = `${action}: ${money(amount / 100)} · ${ltr(orderCode(order.id))}`;
+    const previous = fill(c.shopRefundRecorded, { r: money(prior / 100) });
+    const question = `${title}\n${isolate(detail)}\n${previous}\n${c.total}: ${money((prior + amount) / 100)}`;
+    return confirm(question + (rtl ? '\u061F' : '?'), submit, action, c.cancel, false);
+  };
+  return { book, note, setNote, refund, setRefund, needed, recorded, ask };
+}
+
+function ShopRefundForm({ order, onChange }: { order: Order; onChange: (o: Order) => void }) {
+  const { c } = useCopy();
+  const { book, note, setNote, refund, setRefund, needed, recorded, ask } = useRefundFields(order, onChange);
+  const receipt = <ShopMoneyRecovery book={book} targetId={order.id} onRecorded={recorded} />;
+  if (book.needsRecovery(order.id)) return receipt;
+  return <>
+    {receipt}
+    <Field disabled={!!book.busy} label={c.adminNote} value={note} onChangeText={setNote} multiline maxLength={500} />
+    <Field disabled={!!book.busy} label={c.adminShopRefund} value={refund} onChangeText={setRefund} keyboardType="decimal-pad" />
+    <Button title={c.adminShopRecordRefund} size="sm" variant="outline" disabled={!book.ready || !!book.busy || !!needed}
+      reason={book.ready ? needed : c.loadingState} loading={!!book.busy}
+      onPress={ask} />
+  </>;
 }

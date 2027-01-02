@@ -56,6 +56,19 @@ CREATE TRIGGER quotes_consumed_once BEFORE UPDATE ON quotes FOR EACH ROW WHEN
   OLD.consumed_at IS NOT NULL AND (NEW.consumed_at IS NOT OLD.consumed_at OR NEW.consumed_order_id IS NOT OLD.consumed_order_id)
 BEGIN SELECT RAISE(ABORT, 'quote already consumed'); END;`;
 
+function migrateSubscriptionsSchema(db: DatabaseSync) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`UPDATE subscriptions SET status = 'rejected'
+      WHERE status = 'pending' AND id NOT IN (SELECT MAX(id) FROM subscriptions WHERE status = 'pending' GROUP BY user_id, plan)`);
+    db.exec("CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'");
+    if (!(db.prepare('PRAGMA table_info(subscriptions)').all() as Row[]).some(r => r.name === 'request_id'))
+      db.exec('ALTER TABLE subscriptions ADD COLUMN request_id TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_user_request ON subscriptions(user_id, request_id) WHERE request_id IS NOT NULL');
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
 export function initializeSqlite(db: DatabaseSync) {
 // A write that cannot take the lock waits a quarter of a second, then fails with a retryable 503. A long wait would
 // block the event loop (one connection, synchronous SQLite) and freeze every other request behind it.
@@ -451,13 +464,7 @@ db.exec('BEGIN IMMEDIATE; PRAGMA user_version = 3; COMMIT');
 // T22, additive and idempotent (user_version stays 3 so an older build can still open the database):
 // pending subscriptions that predate the constraint collapse to the newest per user and plan — paid
 // history (active and rejected rows) is untouched — before the unique index is built.
-db.exec('BEGIN IMMEDIATE');
-try {
-  db.exec(`UPDATE subscriptions SET status = 'rejected'
-    WHERE status = 'pending' AND id NOT IN (SELECT MAX(id) FROM subscriptions WHERE status = 'pending' GROUP BY user_id, plan)`);
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_pending ON subscriptions(user_id, plan) WHERE status = 'pending'");
-  db.exec('COMMIT');
-} catch (error) { db.exec('ROLLBACK'); throw error; }
+migrateSubscriptionsSchema(db);
 // T25, additive: an administrator who resolves a pending handover leaves an actor and a reason on the row.
 for (const column of ['resolved_by INTEGER', "resolution_note TEXT"])
   if (!(db.prepare('PRAGMA table_info(cash_entries)').all() as Row[]).some(r => r.name === column.split(' ')[0])) db.exec(`ALTER TABLE cash_entries ADD COLUMN ${column}`);

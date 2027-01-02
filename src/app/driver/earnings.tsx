@@ -120,7 +120,7 @@ export default function Earnings() {
       {!balance ? (cash.error ? <Loading failed onRetry={cash.reload} error={cash.error} /> : <SkeletonList rows={3} />) : <>
         {remaining !== undefined && remaining <= 0 && <View style={styles.capAlert}><Banner icon="alert-circle-outline" tone="attention" role="alert" text={c.cashCapReached} action={c.help} onAction={() => router.push('/help')} /></View>}
         <Plate style={styles.plate}>
-          <LedgerLine strong label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} />
+           <LedgerLine strong size="h2" label={balance.owedCents < 0 ? c.windOwesYou : c.earningsHandInOffice} amount={money(Math.abs(balance.owedCents) / 100)} />
           {meter?.warn && limitRow}
         </Plate>
         {!handover && <ErrorText>{failure || (cash.error && err(cash.error))}</ErrorText>}
@@ -186,12 +186,12 @@ function CapMeter({ meter }: { meter: NonNullable<ReturnType<typeof cashMeter>> 
 }
 
 /** One line of the account book: what it is, how much, and under it what explains the figure. */
-function LedgerLine({ label, amount, detail, status, strong, children }: { label: string; amount: string; detail?: string; status?: { label: string; color: string }; strong?: boolean; children?: React.ReactNode }) {
+function LedgerLine({ label, amount, detail, status, strong, size, children }: { label: string; amount: string; detail?: string; status?: { label: string; color: string }; strong?: boolean; size?: 'h1' | 'h2'; children?: React.ReactNode }) {
   const styles = useStyles();
   return <PlateRow pad style={styles.line}>
     <Row gap={space[2]} style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: strong ? 'center' : 'flex-start' }}>
       <Txt variant={strong ? 'title' : 'label'} style={{ flex: 1, minWidth: 110 }}>{label}</Txt>
-      <Txt variant={strong ? 'h1' : 'title'} style={styles.amount}>{amount}</Txt>
+       <Txt variant={strong ? (size ?? 'h1') : 'title'} style={styles.amount}>{amount}</Txt>
     </Row>
     {!!detail && <Txt variant="caption">{detail}</Txt>}
     {status && <Row gap={space[2]}>

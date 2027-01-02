@@ -3,18 +3,18 @@
 import { useTextScale } from './use-text-scale';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { aloud, isolate, ltr } from './model';
+import { aloud, isolate, ltr, type Vehicle } from './model';
 import { wrapAbove } from './text-scale';
 import { palettes, radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
-import { Avatar, fill, type IconName, iconSize, Press, Txt, useCopy } from './ui';
+import { fill, type IconName, iconSize, Press, Txt, useCopy } from './ui';
 
 /** Rows that belong together on one surface. The hairlines are the gaps between the rows that are really drawn, so a row that
  *  renders nothing leaves no line behind. Every direct child is a PlateRow (or renders one). */
 export function Plate({ children, style, label }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; label?: string }) {
   const { shadow } = useTheme();
   const styles = useStyles();
-  return <View accessibilityLabel={aloud(label)} style={[styles.plate, shadow, style]}>{children}</View>;
+  return <View accessibilityLabel={aloud(label)} style={[styles.plateOuter, shadow, style]}><View style={styles.plate}>{children}</View></View>;
 }
 
 /** One row of a plate. `pad` is for plain content; a ListRow brings its own padding. */
@@ -37,10 +37,10 @@ export function FactRow({ icon, children, color, tone, strong }: { icon: IconNam
 
 /** A rating: one drawn star and the figure. The font has no star, so a typed one falls back to another face. */
 export function Stars({ value, variant = 'caption' }: { value: number; variant?: 'caption' | 'label' | 'title' }) {
-  const { name, palette } = useTheme();
+  const { palette } = useTheme();
   const { row } = useCopy();
   return <View accessible accessibilityLabel={aloud(`${value} / 5`)} style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
-    <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={name === 'night' ? palette.clay : palette.warn} />
+    <Ionicons name="star" size={variant === 'title' ? iconSize.md : iconSize.xs} color={palette.warn} />
     <Txt variant={variant} style={{ color: palette.ink, fontVariant: ['tabular-nums'] }}>{String(value)}</Txt>
   </View>;
 }
@@ -48,12 +48,21 @@ export function Stars({ value, variant = 'caption' }: { value: number; variant?:
 /** A vehicle's number plate: white with a black edge by day and by night, as it is on the car. Read left to right. */
 export function NumberPlate({ value }: { value: string }) {
   const styles = useStyles();
-  return <View style={styles.numberPlate}><Txt variant="title" clamp={1} style={styles.numberPlateText}>{ltr(value)}</Txt></View>;
+  return <View testID="number-plate" style={styles.numberPlate}><Txt variant="label" style={styles.numberPlateText}>{ltr(value)}</Txt></View>;
+}
+
+function CaptainBadge({ approved, label }: { approved?: boolean; label: string }) {
+  const { palette } = useTheme();
+  const { rtl } = useCopy();
+  return <View accessible accessibilityRole="image" style={[stylesStatic.captainBadge, { backgroundColor: palette.muted, borderColor: palette.line }]} accessibilityLabel={aloud(approved ? label : '')}>
+    <Ionicons name="person" size={26} color={palette.ink} />
+    {approved && <View style={[stylesStatic.approvalMark, rtl ? { left: -4 } : { right: -4 }, { backgroundColor: palette.card }]}><Ionicons name="shield-checkmark" size={12} color={palette.blue} /></View>}
+  </View>;
 }
 
 /** Who is driving: name and approval, rating and vehicle, the plate to look for, then Message and Call. */
-export function CaptainCard({ title, name, rating, vehicle, plate, approved, onMessage, newMessages, onCall }: {
-  title?: string; name: string; rating?: number | null; vehicle?: string; plate?: string; approved?: boolean; onMessage?: () => void; newMessages?: number; onCall?: () => void;
+export function CaptainCard({ title, name, rating, vehicle, vehicleKind, plate, approved, onMessage, newMessages, onCall }: {
+  title?: string; name: string; rating?: number | null; vehicle?: string; vehicleKind?: Vehicle | null; plate?: string; approved?: boolean; onMessage?: () => void; newMessages?: number; onCall?: () => void;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -65,16 +74,15 @@ export function CaptainCard({ title, name, rating, vehicle, plate, approved, onM
   </View> : null;
   return <View style={[styles.captain, { flexDirection: row }]}>
     <View style={[styles.captainMain, { flexDirection: row }]}>
-      <Avatar name={name} size={sizes.control} />
+      <CaptainBadge approved={approved} label={c.driverApproved} />
       <View style={styles.captainText}>
         {!!title && <Txt variant="caption">{title}</Txt>}
-        <View style={{ flexDirection: row, alignItems: 'center', gap: space[1] }}>
+        <View style={{ flexDirection: row, alignItems: 'center', gap: space[1], flex: 1, justifyContent: 'space-between' }}>
           <Txt variant="title" numberOfLines={2} style={{ flexShrink: 1 }}>{isolate(name)}</Txt>
-          {approved && <Ionicons name="shield-checkmark" size={iconSize.sm} color={palette.blue} accessibilityLabel={aloud(c.driverApproved)} accessibilityRole="image" />}
+          {rating != null && <Stars value={rating} />}
         </View>
         <View style={[styles.captainFacts, { flexDirection: row }]}>
-          {!!plate && <NumberPlate value={plate} />}
-          {rating != null && <Stars value={rating} />}
+          {!!plate ? <NumberPlate value={plate} /> : (vehicleKind ?? vehicle) !== 'bicycle' && <Txt variant="label" style={{ color: palette.warn }}>{`${c.plate}: —`}</Txt>}
           {!!vehicle && <Txt variant="caption">{vehicle}</Txt>}
         </View>
       </View>
@@ -135,14 +143,15 @@ export function MoneyRow({ label, amount, detail, strong, color }: { label: stri
 }
 
 const useStyles = themedStyles(palette => StyleSheet.create({
-  plate: { backgroundColor: palette.hair, borderRadius: radius.xl, overflow: 'hidden', marginBottom: space[3], gap: 1 },
+  plateOuter: { borderRadius: radius.xl, overflow: 'visible', marginBottom: space[3] },
+  plate: { backgroundColor: palette.hair, borderRadius: radius.xl, overflow: 'hidden', gap: 1 },
   row: { backgroundColor: palette.card },
   pad: { paddingHorizontal: space[4], paddingVertical: space[3] },
   fact: { alignItems: 'flex-start', gap: space[3], paddingHorizontal: space[4], paddingVertical: space[3], minHeight: sizes.control },
   factIcon: { width: space[8], height: space[6], alignItems: 'center', justifyContent: 'center' },
   factText: { flex: 1 },
   numberPlate: { minHeight: 30, maxWidth: '100%', borderRadius: 6, borderWidth: 2, borderColor: palettes.day.ink, backgroundColor: palettes.day.card, paddingHorizontal: space[2], justifyContent: 'center' },
-  numberPlateText: { writingDirection: 'ltr', letterSpacing: 1.5, fontVariant: ['tabular-nums'], color: palettes.day.ink },
+  numberPlateText: { writingDirection: 'ltr', letterSpacing: 1, fontVariant: ['tabular-nums'], color: palettes.day.ink },
   captain: { minHeight: sizes.rowTall, alignItems: 'center', flexWrap: 'wrap', rowGap: space[2], columnGap: space[3] },
   captainMain: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, alignItems: 'center', gap: space[3] },
   captainTools: { alignItems: 'center', gap: space[2], flexShrink: 0 },
@@ -162,3 +171,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   moneyLabel: { flex: 1, minWidth: 0 },
   moneyLabelStacked: { flex: 0 },
 }));
+
+const stylesStatic = StyleSheet.create({
+  captainBadge: { width: sizes.control, height: sizes.control, borderRadius: radius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  approvalMark: { position: 'absolute', top: -4, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+});

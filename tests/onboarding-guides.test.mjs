@@ -316,6 +316,7 @@ test('guide screens: the pin pill leaves on the first drag, the captain line has
     './api': { API_URL: 'https://wind.example' },
     './guides': { useGuide: id => { const show = !seen.has(id); return { show, dismiss: () => seen.add(id) }; } },
     './motion': { useReducedMotion: () => true },
+    './use-modal-a11y': { useModalA11y: () => {} },
   });
   const draw = (fn, props) => { h.reset(); return fn(props); };
   const pill = draw(coach.PinDragCoach, { moving: false });

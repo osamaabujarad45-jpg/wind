@@ -40,7 +40,8 @@ if (process.argv[1] && (process.platform === 'win32' ? modulePath.toLowerCase() 
       console.log(`D12 routing arrivals=${metrics.d12_routing.arrivalDistanceMeters.samples}`);
       console.log(`D13 merchant available=${metrics.d13_merchant.available} placed=${metrics.d13_merchant.placed}`);
       console.log(`D14 cash pending=${metrics.d14_cash.remittancesPending} proofLocked=${metrics.d14_cash.proofLockedOrders}`);
-      console.log(`D15 network push=${metrics.d15_network.pushOutboxAvailable} delivered=${metrics.d15_network.pushDeliveryRatePct}%`);
+      const pushRate = metrics.d15_network.pushDeliveryRatePct == null ? 'unobserved' : `${metrics.d15_network.pushDeliveryRatePct}%`;
+      console.log(`D15 network push=${metrics.d15_network.pushOutboxAvailable} delivered=${pushRate}`);
       console.log(`D16 support unanswered=${metrics.d16_support.openUnansweredThreads}`);
     }
   } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; }

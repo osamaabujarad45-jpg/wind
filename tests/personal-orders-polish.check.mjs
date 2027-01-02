@@ -73,6 +73,7 @@ function ordersScreen(lang) {
       ['usePullRefresh', onRefresh => ({ type: 'RefreshControl', props: { refreshing: false, onRefresh } })],
       ['useCopy', () => ({ c, rtl: lang === 'ar', err: String })],
     ]),
+    '../../art-scene': { EmptyScene: 'EmptyScene' },
     '../../wind-kit': { SkeletonList: 'SkeletonList' }, '../../light-filter': { LightFilter: 'LightFilter' },
   };
   function require(name) {

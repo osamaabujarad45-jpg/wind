@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Persistence, Row } from '../db/persistence.ts';
+import { staffActor, staffRoleOf } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
 type Actor = { id: number; role: string; status: string };
@@ -24,6 +25,8 @@ const sha256 = (value: string | Buffer) => createHash('sha256').update(value).di
 export interface ObjectStore {
   put(key: string, bytes: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<Buffer | null>;
+  /** Idempotent delete: removing an already-missing key must resolve without error. */
+  delete(key: string): Promise<void>;
 }
 export interface ObjectScanner {
   scan(bytes: Buffer, contentType: string): Promise<'clean' | 'rejected'>;
@@ -32,6 +35,7 @@ export class InMemoryObjectStore implements ObjectStore {
   private objects = new Map<string, Buffer>();
   async put(key: string, bytes: Buffer) { this.objects.set(key, Buffer.from(bytes)); }
   async get(key: string) { const found = this.objects.get(key); return found ? Buffer.from(found) : null; }
+  async delete(key: string) { this.objects.delete(key); }
 }
 /** Deterministic test scanner: only an explicit marker is rejected. */
 export const fakeObjectScanner: ObjectScanner = {
@@ -54,6 +58,16 @@ const serializeObject = (row: Row): Row => ({ id: row.id, orderId: Number(row.or
   contentType: row.content_type, sizeBytes: Number(row.size_bytes), sha256: row.sha256, scanState: row.scan_state,
   retentionUntil: Number(row.retention_until), createdAt: Number(row.created_at) });
 
+const isExpiredObject = (object: Row, now: number) => Number(object.retention_until) <= now;
+const isOrderMember = (order: Row, actor: Actor) =>
+  actor.id === Number(order.customer_id) || actor.id === Number(order.driver_id);
+
+async function canReviewDocuments(db: Persistence, actor: Actor): Promise<boolean> {
+  if (actor.role !== 'admin') return false;
+  const role = staffRoleOf(await staffActor(db, actor));
+  return role === 'platform_admin' || role === 'driver_reviewer';
+}
+
 export class PrivateObjects {
   private db: Persistence;
   private fail: Fail;
@@ -71,19 +85,21 @@ export class PrivateObjects {
   private async orderFor(orderId: number): Promise<Row> {
     return (await this.db.one('SELECT * FROM orders WHERE id=?', orderId)) ?? this.fail(404, 'not_found');
   }
-  private participant(order: Row, actor: Actor) {
-    if (actor.role !== 'admin' && actor.id !== Number(order.customer_id) && actor.id !== Number(order.driver_id))
-      this.fail(403, 'forbidden');
+  private async assertAccess(order: Row, actor: Actor, purpose?: string) {
+    if (isOrderMember(order, actor)) return;
+    if (actor.role !== 'admin') this.fail(403, 'forbidden');
+    if (purpose === 'document' && !(await canReviewDocuments(this.db, actor))) this.fail(403, 'forbidden');
   }
 
   async upload(actor: Actor, orderId: number, body: Row) {
     await this.gate();
     const order = await this.orderFor(orderId);
-    this.participant(order, actor);
+    await this.assertAccess(order, actor);
     if (!body || typeof body !== 'object' || Array.isArray(body)
       || Object.keys(body).some(k => !['purpose', 'contentType', 'sizeBytes', 'sha256', 'contentBase64'].includes(k))) this.fail(400, 'invalid_input');
     const purpose = String(body.purpose ?? '');
     if (!PRIVATE_OBJECT_PURPOSES.includes(purpose as never)) this.fail(400, 'invalid_input');
+    await this.assertAccess(order, actor, purpose);
     const contentType = String(body.contentType ?? '');
     if (!PRIVATE_OBJECT_CONTENT_TYPES[purpose]!.includes(contentType)) this.fail(400, 'invalid_content_type');
     if (!Number.isSafeInteger(body.sizeBytes) || (body.sizeBytes as number) < 1) this.fail(400, 'invalid_input');
@@ -114,19 +130,24 @@ export class PrivateObjects {
   async list(actor: Actor, orderId: number) {
     await this.gate();
     const order = await this.orderFor(orderId);
-    this.participant(order, actor);
-    const rows = await this.db.all('SELECT * FROM private_objects WHERE order_id=? ORDER BY created_at,id', orderId);
-    return rows.map(serializeObject);
+    await this.assertAccess(order, actor);
+    const now = Date.now();
+    const rows = await this.db.all('SELECT * FROM private_objects WHERE order_id=? AND retention_until>? ORDER BY created_at,id', orderId, now);
+    const hideDocuments = !isOrderMember(order, actor) && !(await canReviewDocuments(this.db, actor));
+    return (hideDocuments ? rows.filter(row => row.purpose !== 'document') : rows).map(serializeObject);
   }
 
   async mintRead(actor: Actor, orderId: number, objectId: string) {
     await this.gate();
     const order = await this.orderFor(orderId);
-    this.participant(order, actor);
+    await this.assertAccess(order, actor);
     const object = (await this.db.one('SELECT * FROM private_objects WHERE id=?::uuid AND order_id=?', objectId, orderId)) ?? this.fail(404, 'not_found');
+    const now = Date.now();
+    if (isExpiredObject(object!, now)) this.fail(404, 'not_found');
+    await this.assertAccess(order, actor, String(object!.purpose));
     if (object!.scan_state === 'pending') this.fail(409, 'object_scan_pending');
     if (object!.scan_state !== 'clean') this.fail(409, 'object_rejected');
-    const token = randomBytes(32).toString('hex'), now = Date.now(), expiresAt = now + OBJECT_READ_TTL_MS;
+    const token = randomBytes(32).toString('hex'), expiresAt = now + OBJECT_READ_TTL_MS;
     await this.db.run('INSERT INTO private_object_reads(token_hash,object_id,order_id,subject_id,expires_at,created_at) VALUES(?,?::uuid,?,?,?,?)',
       sha256(token), objectId, orderId, actor.id, expiresAt, now);
     return { token, expiresAt, url: `/api/orders/${orderId}/objects/${objectId}/content?readToken=${token}` };
@@ -137,15 +158,40 @@ export class PrivateObjects {
     if (!readToken) this.fail(401, 'read_invalid');
     const grant = await this.db.one('SELECT * FROM private_object_reads WHERE token_hash=?', sha256(readToken!));
     if (!grant || String(grant.object_id) !== objectId || Number(grant.order_id) !== orderId) this.fail(401, 'read_invalid');
-    if (Number(grant!.expires_at) <= Date.now()) this.fail(401, 'read_expired');
+    const now = Date.now();
+    if (Number(grant!.expires_at) <= now) this.fail(401, 'read_expired');
     if (Number(grant!.subject_id) !== actor.id) this.fail(403, 'forbidden');
     const order = await this.orderFor(orderId);
-    this.participant(order, actor);
+    await this.assertAccess(order, actor);
     const object = (await this.db.one('SELECT * FROM private_objects WHERE id=?::uuid AND order_id=?', objectId, orderId)) ?? this.fail(404, 'not_found');
+    if (isExpiredObject(object!, now)) this.fail(404, 'not_found');
+    await this.assertAccess(order, actor, String(object!.purpose));
     if (object!.scan_state !== 'clean') this.fail(409, 'object_rejected');
     const bytes = await this.store!.get(String(object!.storage_key));
     if (!bytes) this.fail(503, 'object_missing'); // stored bytes gone for a clean object: a fault, not the switched-off gate
     return { contentBase64: bytes!.toString('base64'), contentType: object!.content_type, sizeBytes: Number(object!.size_bytes), sha256: object!.sha256 };
+  }
+
+  /** Removes expired read grants and expired object bytes/rows from both storage and DB.
+   *  Each object is purged in isolation so one storage fault never blocks the rest of the batch. */
+  async purgeExpired(now = Date.now()): Promise<{ purgedObjects: number; purgedGrants: number; failedObjects: number }> {
+    if (!(await privateObjectsAvailable(this.db)) || !this.store) return { purgedObjects: 0, purgedGrants: 0, failedObjects: 0 };
+    const grantResult = await this.db.run(
+      'DELETE FROM private_object_reads WHERE expires_at<=? OR object_id IN (SELECT id FROM private_objects WHERE retention_until<=?)',
+      now, now,
+    );
+    const expired = await this.db.all('SELECT id, storage_key FROM private_objects WHERE retention_until<=?', now);
+    let purgedObjects = 0, failedObjects = 0;
+    for (const row of expired) {
+      try {
+        await this.store.delete(String(row.storage_key));
+        await this.db.run('DELETE FROM private_objects WHERE id=?::uuid', row.id);
+        purgedObjects++;
+      } catch {
+        failedObjects++;
+      }
+    }
+    return { purgedObjects, purgedGrants: Number(grantResult.changes ?? 0), failedObjects };
   }
 }
 

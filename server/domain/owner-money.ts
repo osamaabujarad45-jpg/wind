@@ -30,6 +30,9 @@ function minor(value: unknown): number {
   return Math.round(n * 100);
 }
 
+/** Nobody paid an unpaid fare: only what Wind's promo covered moved. */
+const fareMovedMinor = (order: OrderRow) => minor(order.fare_unpaid ? order.discount : order.price);
+
 /** `captainPayMinor` is the signed captain pay on this order: zero or negative. A stopped order moves no value but keeps its costs. */
 export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[] = [], noFareReturn = false, captainPayMinor = 0): OwnerMoneyContribution {
   const settledAt = Number(order.settled_at ?? 0);
@@ -37,8 +40,7 @@ export function ownerMoneyForOrder(order: OrderRow, ledger: readonly LedgerRow[]
   const finished = completed || order.status === 'returned';
   const paid = completed || finished && !noFareReturn;
   const service = String(order.service ?? 'parcel');
-  // Nobody paid this fare: only what Wind's promo covered moved.
-  let valueMovedMinor = !paid ? 0 : minor(order.fare_unpaid ? order.discount : order.price);
+  let valueMovedMinor = paid ? fareMovedMinor(order) : 0;
   let incomeMinor = sumMinor(paid ? minor(order.commission) : 0, captainPayMinor);
   if (service === 'shop') {
     let goods = 0, serviceFee = 0, refunds = 0, windIncome = 0;

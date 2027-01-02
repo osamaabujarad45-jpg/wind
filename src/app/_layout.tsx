@@ -8,10 +8,9 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { SUPPORT_URL, UPDATE_URL } from '../api';
-import { clientUpdateRequired, recheckClientUpdate, subscribeClientUpdate } from '../api-client';
+import { apiSessionCredential, apiSessionRevision, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
-import { Button, Card, Empty, ErrorText, fill, Txt, useCopy } from '../ui';
+import { Button, Card, Empty, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
 import { city, orderCode } from '../model';
 import { statusText } from '../copy';
@@ -21,9 +20,14 @@ import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
 import { ProfileDock } from '../profile-dock';
 import { CrashGuard } from '../crash-guard';
+import { UpdateRequiredScreen } from '../update-help-panel';
 
 SplashScreen.preventAutoHideAsync();
 // Native faces are embedded by expo-font. The web shell declares the same four families.
+
+function canRegisterServiceWorker() {
+  return Platform.OS === 'web' && typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+}
 
 export default function RootLayout() {
   useEffect(() => {
@@ -32,7 +36,7 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (!canRegisterServiceWorker()) return;
     // Keep push registered when disabling the shell cache for troubleshooting.
     const disabled = new URLSearchParams(window.location.search).get('sw') === 'off';
     void navigator.serviceWorker.register(disabled ? '/sw.js?off' : '/sw.js', { scope: '/' }).catch(() => { /* offline shell is an enhancement, never a startup gate */ });
@@ -64,7 +68,8 @@ function IntroOverlay() {
     const timer = setTimeout(() => setGone(true), FADE_MS);
     return () => clearTimeout(timer);
   }, [leaving]);
-  if (gone || (ready && laidOut && reduced)) return null;
+  const hidden = gone || (ready && laidOut && reduced);
+  if (hidden) return null;
   // A CSS fade rather than an exit animation, so the web build (no Reanimated, see motion.tsx) fades too.
   return <Animated.View pointerEvents={ready ? 'none' : 'auto'} aria-hidden={ready} style={[StyleSheet.absoluteFill, leaving && {
     animationName: { from: { opacity: 1 }, to: { opacity: 0 } }, animationDuration: `${FADE_MS}ms`, animationFillMode: 'forwards',
@@ -89,67 +94,50 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
   </Card>;
 }
 
-function Routes() {
-  const { palette } = useTheme();
-  const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, onboarded, refresh, language } = useSession();
-  useEffect(() => {
-    if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
-  }, [language]);
-  const { c, err, openLink } = useCopy();
-  const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateError, setUpdateError] = useState('');
-  const recheckUpdate = async () => {
-    if (checkingUpdate) return;
-    setCheckingUpdate(true); setUpdateError('');
-    try {
-      if (await recheckClientUpdate()) void refresh();
-      else setUpdateError(c.err_client_update_required);
-    } catch (e) { setUpdateError(err(e)); }
-    finally { setCheckingUpdate(false); }
-  };
-  const rootKey = useRootNavigationState()?.key;
-  const canOpenNotification = ready && !offline && !locationCleanupRequired && !recoveryGate && !mustUpdate && !!rootKey;
-  useEffect(() => {
-    syncNativePushNavigation(canOpenNotification, me);
-    return () => syncNativePushNavigation(false, null);
-  }, [canOpenNotification, me]);
-  // The server refused this build (426): nothing else works, so nothing else is shown.
-  if (mustUpdate) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
-    <Empty icon="cloud-download-outline" title={c.updateRequired} body={c.updateRequiredDesc} action={Platform.OS === 'web'
-      ? <Button title={c.updateRequiredWeb} onPress={() => window.location.reload()} />
-      : <View style={{ gap: 10, alignSelf: 'stretch' }}>
-        {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => openLink(UPDATE_URL!)} />}
-        {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => openLink(SUPPORT_URL!)} />}
-        {!UPDATE_URL && !SUPPORT_URL && <>
-          <ErrorText>{updateError}</ErrorText>
-          <Button title={c.retry} variant="outline" loading={checkingUpdate} onPress={() => { void recheckUpdate(); }} />
-        </>}
-      </View>} />
-  </ScrollView>;
-  if (!ready) return null;
-  if (recoveryGate) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
+function renderRecoveryGate(paper: string, recoveryGate: 'checking' | 'blocked', c: ReturnType<typeof useCopy>['c'], refresh: () => Promise<void>) {
+  const blocked = recoveryGate === 'blocked';
+  return <ScrollView style={{ flex: 1, backgroundColor: paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
     <View accessibilityLiveRegion="polite">
-      <Empty icon={recoveryGate === 'blocked' ? 'alert-circle-outline' : 'sync-outline'} title={recoveryGate === 'blocked' ? c.err_offline_scope_not_saved : c.loadingState}
-        action={recoveryGate === 'blocked' ? <Button title={c.retry} onPress={refresh} /> : undefined} />
+      <Empty icon={blocked ? 'alert-circle-outline' : 'sync-outline'} title={blocked ? c.err_offline_scope_not_saved : c.loadingState}
+        action={blocked ? <Button title={c.retry} onPress={refresh} /> : undefined} />
     </View>
   </ScrollView>;
-  if (locationCleanupRequired) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
-    <Empty icon="location-outline" title={c.profileLocationCleanup} action={<Button title={c.retry} onPress={refresh} />} />
-  </View>;
-  const summary = !me || (offlineSummary && me.user.status === 'active' && me.accountProfile?.mode !== 'shop' && me.user.id === offlineSummary.actorId && me.user.role === offlineSummary.role)
-    ? offlineSummary : null;
-  if (offline) return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
+}
+
+function renderOfflineGate(paper: string, c: ReturnType<typeof useCopy>['c'], refresh: () => Promise<void>, summary: OfflineSummary | null) {
+  return <ScrollView style={{ flex: 1, backgroundColor: paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
     <Empty icon="cloud-offline-outline" title={c.offline} body={c.offlineDesc} action={<Button title={c.retry} onPress={refresh} />} />
     {!!summary?.orders.length && <OfflineOrders summary={summary} />}
   </ScrollView>;
+}
+
+function visibleOfflineSummary(me: ReturnType<typeof useSession>['me'], offlineSummary: OfflineSummary | null) {
+  if (!me) return offlineSummary;
+  if (!offlineSummary || me.user.status !== 'active') return null;
+  if (me.accountProfile?.mode === 'shop') return null;
+  return me.user.id === offlineSummary.actorId && me.user.role === offlineSummary.role ? offlineSummary : null;
+}
+
+function canMountMerchant(role: string | undefined, profile: NonNullable<ReturnType<typeof useSession>['me']>['accountProfile'], shopEnabled: boolean) {
+  if (role !== 'customer' || !shopEnabled) return false;
+  if (!profile || profile.mode === 'shop') return true;
+  return profile.mode === 'personal' && !profile.shop;
+}
+
+function renderProtectedStack(
+  paper: string,
+  me: ReturnType<typeof useSession>['me'],
+  onboarded: boolean,
+  signingOut: boolean,
+) {
   const role = me?.user.role;
   const profile = me?.accountProfile;
+  const shopEnabled = !!me?.capabilities?.enabledServices?.includes('shop');
   // Each role only has its own screens; landing on another role's route redirects to the first allowed one.
   // FLOWS D7: Android shares one page under Home, Book and a live order. The Metro wrapper replacement lets empty map
   // space pass through; iOS and web keep their per-screen maps and opaque ground.
   const onMap = mapHostSupported() ? { contentStyle: { backgroundColor: 'transparent', pointerEvents: 'box-none' as const } } : undefined;
-  return <><NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+  return <><NavigationThemed><MapHostProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: paper } }}>
     <Stack.Protected guard={!me && !onboarded}>
       <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
     </Stack.Protected>
@@ -168,7 +156,7 @@ function Routes() {
       <Stack.Screen name="shop/[id]" />
       <Stack.Screen name="shop/cart" />
     </Stack.Protected>
-    <Stack.Protected guard={role === 'customer' && (!profile || profile.mode === 'shop' || (profile.mode === 'personal' && !profile.shop))}>
+    <Stack.Protected guard={canMountMerchant(role, profile, shopEnabled)}>
       <Stack.Screen name="merchant" />
     </Stack.Protected>
     <Stack.Protected guard={role === 'driver'}>
@@ -198,6 +186,46 @@ function Routes() {
         and never carry one person's pending switch into another person's session. */}
     {!signingOut && me?.user.status === 'active' && <ProfileDock key={me.user.id} />}
   </>;
+}
+
+function renderUpdateGate(
+  summary: OfflineSummary | null,
+  me: ReturnType<typeof useSession>['me'],
+  signingOut: boolean,
+  refresh: () => Promise<void>,
+) {
+  return <UpdateRequiredScreen
+    key={`${apiSessionRevision()}:${me?.user.id ?? 'anon'}`}
+    activeOrderId={summary?.orders[0]?.id}
+    orders={summary?.orders.length ? <OfflineOrders summary={summary} /> : null}
+    canReadThread={!signingOut && (me ? me.user.status !== 'blocked' : Boolean(apiSessionCredential()))}
+    onRecovered={() => { void refresh(); }} />;
+}
+
+function Routes() {
+  const { palette } = useTheme();
+  const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, onboarded, refresh, language } = useSession();
+  useEffect(() => {
+    if (Platform.OS === 'web') document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+  }, [language]);
+  const { c } = useCopy();
+  const mustUpdate = useSyncExternalStore(subscribeClientUpdate, clientUpdateRequired);
+  const rootKey = useRootNavigationState()?.key;
+  const canOpenNotification = ready && !signingOut && !offline && !locationCleanupRequired && !recoveryGate && !mustUpdate && !!rootKey;
+  useEffect(() => {
+    syncNativePushNavigation(canOpenNotification, signingOut ? null : me);
+    return () => syncNativePushNavigation(false, null);
+  }, [canOpenNotification, signingOut, me]);
+  const summary = visibleOfflineSummary(me, offlineSummary);
+  // The server refused this build (426): nothing else works, but help and read-only re-check remain reachable.
+  if (mustUpdate) return renderUpdateGate(summary, me, signingOut, refresh);
+  if (!ready) return null;
+  if (recoveryGate) return renderRecoveryGate(palette.paper, recoveryGate, c, refresh);
+  if (locationCleanupRequired) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
+    <Empty icon="location-outline" title={c.profileLocationCleanup} action={<Button title={c.retry} onPress={refresh} />} />
+  </View>;
+  if (offline) return renderOfflineGate(palette.paper, c, refresh, summary);
+  return renderProtectedStack(palette.paper, me, onboarded, signingOut);
 }
 
 // The navigators paint their own ground (tab scenes, transitions) from the navigation theme: without it a Night screen showed

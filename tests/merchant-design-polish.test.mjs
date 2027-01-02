@@ -5,10 +5,40 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assessWeight, licenceExpiryError, licenceExpiryText, MAX_WEIGHT_GRAMS } from '../src/merchant-input.ts';
+import { shiftMinute, readWeek, toDays } from '../src/merchant-hours-draft.ts';
 import { copy } from '../src/copy.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+test('Merchant hours accept a number pad or pasted local times without silently reusing a previous shift', () => {
+  for (const input of ['08:30', '8:30', '0830', '٠٨:٣٠', '٠٨٣٠', '۰۸۳۰']) {
+    assert.equal(shiftMinute(input, 'open'), 510, input);
+  }
+  assert.equal(shiftMinute('۰۰۰۰', 'open'), 0);
+  assert.equal(shiftMinute('٢٤٠٠', 'close'), 1440);
+  assert.equal(shiftMinute('24:00', 'close'), 1440);
+  for (const input of ['', '8', '08:', '08:3', '830', '8x30', '12:60', '12345', '24:01', '٢٥٠٠']) {
+    assert.ok(Number.isNaN(shiftMinute(input, 'close')), input);
+  }
+  assert.ok(Number.isNaN(shiftMinute('٢٤:٠٠', 'open')));
+});
+
+test('Split and overnight shifts keep their clock order across the end of the week', () => {
+  const hours = [
+    { weekday: 0, openMinute: 60, closeMinute: 120 },
+    { weekday: 5, openMinute: 420, closeMinute: 720 },
+    { weekday: 5, openMinute: 900, closeMinute: 1140 },
+    { weekday: 6, openMinute: 1380, closeMinute: 60 },
+  ];
+  const days = toDays(hours);
+  assert.deepEqual(readWeek(days), { hours, issue: undefined });
+  days[0][0].open = '٠٠٥٩';
+  assert.equal(readWeek(days).issue, 'merchantOverlap');
+  days[0][0].open = '00:';
+  assert.equal(readWeek(days).issue, 'merchantHoursBad');
+  assert.equal(readWeek(toDays([])).issue, 'merchantHoursBad');
+});
 
 test('K7: licenceExpiryText formats Latin and Arabic-Indic digits as YYYY-MM-DD and backspaces cleanly', () => {
   assert.equal(licenceExpiryText(''), '');
@@ -74,7 +104,7 @@ test('K7/K8/K12 source wiring & Arabic/English copy parity', () => {
   }
 
   // K7: Apply licence expiry uses licenceExpiryText + inline Field error
-  const merchantIndex = read('src/app/merchant/index.tsx');
+  const merchantIndex = read('src/merchant-application.tsx');
   assert.match(merchantIndex, /licenceExpiryText\(v\)/);
   assert.match(merchantIndex, /licenceExpiryError\(expiry,\s*today,\s*expiryTouched\)/);
   assert.match(merchantIndex, /<Field label=\{c\.merchantExpiry\}[\s\S]*?error=\{expiryError\}/);

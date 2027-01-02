@@ -65,8 +65,8 @@ if (postgres) {
   assert.match(book, /payCash \? fill\(c\.parcelRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.parcelRequestPay, \{ p: money\(pay\), m: railName \}\)/);
   assert.match(book, /payCash \? fill\(c\.rideRequestCash, \{ p: money\(pay\) \}\) : fill\(c\.rideRequestPay, \{ p: money\(pay\), m: railName \}\)/);
   assert.match(book, /\(payCash \? <>\s*<Txt variant="label" style=\{onSign\}>\{service === 'parcel' \? parcelCashLine : c\.bookingCashTerms\}<\/Txt>\s*<Txt variant="caption" style=\{onSignSoft\}>\{c\.noChangeBook\}<\/Txt>\s*<\/> : <Txt variant="label" style=\{onSign\}>\{fill\(c\.payByRail, \{ m: railName \}\)\}<\/Txt>\)\}/);
-  assert.match(book, /\.\.\.\(service === 'parcel' && payCash && \{ cashPayer \}\)/, 'a non-cash parcel sends no cash payer');
-  assert.match(book, /\.\.\.\(!payCash && \{ paymentMethod: selectedRail \}\)/);
+  // The screen hands its rail to the shared builder; tests/booking-submit.test.mjs checks what each rail sends.
+  assert.match(book, /buildBookingCommand\(\{[^}]*\bpayCash, cashPayer, selectedRail\b[^}]*\}\)/, 'the booking command is built from the chosen rail');
   assert.equal(book.match(/cashPayment=\{payCash\}/g)?.length, 2, 'the parcel who-pays chips and the ride cash rule follow the rail');
   const ride = readFileSync(new URL('../src/ride-pricing-views.tsx', import.meta.url), 'utf8');
   assert.match(ride, /cashPayment \? fill\(c\.rideReviewRule, \{ lo: money\(lo\), hi: money\(hi\), p: money\(payAmount\) \}\) : fill\(c\.rideRuleRail,/);

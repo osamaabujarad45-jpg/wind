@@ -11,7 +11,7 @@ import type { TelemetrySnapshot } from './telemetry.ts';
 /** Every migration the explicit PostgreSQL runner records (server/db/postgres-schema.ts, POSTGRES_SCHEMA_VERSION); 24 was never
  *  issued. A capability is schema-compatible only when every migration up to its own is applied, so a gap below it is reported. */
 export const schemaMigrations: readonly number[] = Object.freeze([3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,25,26,27,28,29,
-  30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73]);
+  30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75]);
 /** The migration that completes each capability's schema. Payments and operations name their repair migrations (25: COD
  *  remittance columns, 23: approval and cash-resolution columns) because the code writes those columns; their runtime gates
  *  (payments.ts 17, ops.ts 18) only prove the tables exist. */
@@ -26,18 +26,32 @@ type RuntimeTelemetry = { snapshot: (now?: number) => TelemetrySnapshot };
 type BackupStatus = { configured: boolean; markerFresh: boolean | null; clockSkew?: boolean; lastBackupAt: number | null; ageSeconds: number | null; maxAgeSeconds: number };
 type DispatchTelemetry = Record<string, unknown>;
 let diagnosticSamples = 0;
+let diagnosticDuplicates = 0;
+const MAX_SEEN_DIAGNOSTIC_IDS = 1024;
+const seenDiagnosticIds = new Set<string>();
+const seenDiagnosticOrder: string[] = [];
+function rememberDiagnosticId(id: string): boolean {
+  if (seenDiagnosticIds.has(id)) return false;
+  seenDiagnosticIds.add(id);
+  seenDiagnosticOrder.push(id);
+  if (seenDiagnosticOrder.length > MAX_SEEN_DIAGNOSTIC_IDS) {
+    const oldest = seenDiagnosticOrder.shift();
+    if (oldest) seenDiagnosticIds.delete(oldest);
+  }
+  return true;
+}
 type DiagnosticCategorySummary = { total: number; ok: number; error: number };
 const diagnosticByCategory: Record<string, DiagnosticCategorySummary> = {};
 const mapReadyDurations: number[] = [];
-const percentile = (values: readonly number[], fraction: number) => {
-  if (!values.length) return 0;
+const percentile = (values: readonly number[], fraction: number): number | null => {
+  if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1))]!;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1))] ?? null;
 };
 export function diagnosticsSummary() {
   const byCategory: Record<string, DiagnosticCategorySummary> = {};
   for (const [category, summary] of Object.entries(diagnosticByCategory)) byCategory[category] = { ...summary };
-  return { byCategory, mapReadyMs: { count: mapReadyDurations.length, p50: percentile(mapReadyDurations, 0.5), p95: percentile(mapReadyDurations, 0.95) } };
+  return { byCategory, duplicatesDropped: diagnosticDuplicates, mapReadyMs: { count: mapReadyDurations.length, p50: percentile(mapReadyDurations, 0.5), p95: percentile(mapReadyDurations, 0.95) } };
 }
 
 export function capabilityState(applied: readonly number[], env: NodeJS.ProcessEnv = process.env, postgres = true) {
@@ -69,6 +83,17 @@ export function clientUpdateRequired(sent: string | string[] | undefined, env: N
   // A repeated header arrives joined ("10012, 10013"); the first value is what the client sent. Empty or 0 is below any minimum.
   const min = Number(env.WIND_MIN_CLIENT_BUILD || 0), build = Number(typeof sent === 'string' ? sent.split(',')[0].trim() : NaN);
   return Number.isSafeInteger(min) && min > 0 && Number.isSafeInteger(build) && build < min;
+}
+
+const CLIENT_UPDATE_EXEMPT_GETS = new Set(['/api/health', '/api/auth/options', '/api/support/thread']);
+
+/** Safe read-only endpoints kept reachable while a client build is below WIND_MIN_CLIENT_BUILD.
+ *  All mutations (new jobs, accepts, advances, cash, support posts) stay strictly blocked with 426.
+ *  /api/health?clientCheck=... opts back into the gate so clients can probe whether the floor dropped. */
+export function clientUpdateExempt(method: string | undefined, pathname: string, query?: URLSearchParams): boolean {
+  if (method !== 'GET') return false;
+  if (pathname === '/api/health') return !query?.has('clientCheck');
+  return CLIENT_UPDATE_EXEMPT_GETS.has(pathname);
 }
 
 /** Cashier protocol (Sol R10-H2, Haiku r9 M2): from client build 10105 a pending cash command lives in its own slot and
@@ -165,8 +190,13 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
       || Object.keys(body).some(key => !['schemaVersion','batchId','events'].includes(key))) deps.fail(400, 'invalid_diagnostics');
     let events;
     try { events = readDiagnostics(body.events); } catch { deps.fail(400, 'invalid_diagnostics'); }
-    diagnosticSamples += events!.length;
-    for (const event of events!) {
+    const uniqueEvents = events!.filter(event => {
+      if (rememberDiagnosticId(event.id)) return true;
+      diagnosticDuplicates++;
+      return false;
+    });
+    diagnosticSamples += uniqueEvents.length;
+    for (const event of uniqueEvents) {
       const summary = diagnosticByCategory[event.category] ?? (diagnosticByCategory[event.category] = { total: 0, ok: 0, error: 0 });
       summary.total++;
       if (event.outcome === 'ok') summary.ok++;
@@ -176,8 +206,9 @@ export function registerRuntimeRoutes(route: Register, deps: { db: Persistence; 
         mapReadyDurations.push(event.durationMs!);
       }
     }
-    console.info(JSON.stringify({ category: 'client_diagnostic_sample', events }));
-    return { accepted: events!.length };
+    if (uniqueEvents.length) console.info(JSON.stringify({ category: 'client_diagnostic_sample', events: uniqueEvents }));
+    // Acknowledge all valid events (including deduped replays) so clients drain their buffer after a lost reply.
+    return { accepted: events!.length, counted: uniqueEvents.length };
   });
   route('GET', '/api/admin/runtime', async ({ user }) => {
     deps.need(user, 'admin');

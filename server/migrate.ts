@@ -222,7 +222,7 @@ export async function importSnapshot(snapshot: Snapshot, database: Persistence, 
       // A snapshot taken before A12 has no order_command_rejections; present rows import and reconcile normally (Fable CAND6).
       // Shop delivery tables (migration 33) are absent from a snapshot taken before the shop line; present rows import normally.
       const optionalLegacy = new Set(['order_command_rejections', 'merchants', 'merchant_hours', 'merchant_items', 'merchant_media', 'merchant_item_batches', 'shop_orders', 'shop_lines', 'shop_snapshots', 'shop_towns',
-        'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
+        'shop_changes', 'shop_handover_checks', 'shop_seals', 'shop_faults', 'shop_ledger', 'shop_money_refusals', 'courier_block_reviews', 'support_threads', 'support_messages', 'recovery_email_proofs',
         'captain_profiles', 'place_suggestions', 'place_suggestion_audit', 'place_withdrawals', 'place_withdrawal_audit', 'hidden_recipients',
         'place_code_shares', 'merchant_kds_state', 'user_pair_blocks', 'checkpoint_confirmations']);
       for (const name of new Set(legacyTables)) if (!optionalLegacy.has(name) && !snapshot.tables.some(t => t.name === name)) errors.push({ table: name, reason: 'required legacy table missing from snapshot' });

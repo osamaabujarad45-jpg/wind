@@ -210,7 +210,7 @@ function merchantScreen(h, language = 'en') {
     return findSaved(tree)?.map(row => row.id) ?? null;
   }
   async function settle() { for (let i = 0; i < 4; i++) { await tick(); render(); } return render(); }
-  return { render, settle, signOut() { me = null; }, signIn() { me = actor; },
+  return { render, settle, changeActor() { me = { ...actor, user: { id: 6 } }; }, changeShop() { merchant.id = 13; }, signOut() { me = null; }, signIn() { me = actor; },
     unmount() { for (const slot of slots) slot?.cleanup?.(); } };
 }
 async function openOffline(language = 'en') {
@@ -221,6 +221,16 @@ async function openOffline(language = 'en') {
   return { h, screen, start };
 }
 for (const language of ['en', 'ar']) {
+  test(`${language}: an identity change hides saved orders on the very first render`, async () => {
+    for (const change of ['changeActor', 'changeShop', 'revision']) {
+      const { h, screen } = await openOffline(language);
+      assert.deepEqual(plain(screen.render()), [7]);
+      if (change === 'revision') h.revision = 2;
+      else screen[change]();
+      assert.equal(screen.render(), null, change);
+      screen.unmount();
+    }
+  });
   test(`${language}: open offline merchant snapshot disappears at its exact lifetime without another read`, async () => {
     const { h, screen, start } = await openOffline(language);
     const reads = h.reads, timers = h.timerCount;

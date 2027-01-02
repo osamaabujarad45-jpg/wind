@@ -69,6 +69,7 @@ export function ItemForm({ item, starter, available, existingSections, kind, onR
         if (keepOpen && !item) {
           requestId.current = null;
           setNameAr(''); setNameEn(''); setPrice(''); setPhoto(null); setOptions([]); setMore(false); setSaved(true);
+          setByWeight(false); setDescriptionAr(''); setDescriptionEn('');
           void onAdded();
         } else onDone();
       } catch (e) { setError(e instanceof ApiError && e.message === 'item_in_open_order' ? c.merchantItemBusy : err(e)); }

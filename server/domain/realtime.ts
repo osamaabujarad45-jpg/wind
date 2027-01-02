@@ -17,6 +17,11 @@ const SHARE_GRACE_MS = 86_400_000;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 // Same open set as trackView() in server/main.ts: a link stays live from booking until the trip ends.
 const shareOpen = (status: unknown) => status === 'requested' || status === 'searching' || activeStatuses.includes(status as never);
+const shareWindowStart = (order: Row) => {
+  const updated = Number(order.updated_at);
+  const completed = order.completed_at == null ? updated : Number(order.completed_at);
+  return Math.min(updated, completed);
+};
 let processSecret: Buffer | undefined;
 function signingKey(): Buffer {
   const configured = process.env.WIND_REALTIME_SECRET?.trim();
@@ -93,9 +98,9 @@ export class Realtime {
     await this.options.beforeShareLookup?.(ctx.req); // before any database read: made-up tokens cannot flood lookups
     await this.available();
     const shareHash = sha256(shareToken);
-    const order = await this.db.one('SELECT id,customer_id,driver_id,version,assignment_epoch,status,updated_at FROM orders WHERE share_token_hash=?', shareHash);
+    const order = await this.db.one('SELECT id,customer_id,driver_id,version,assignment_epoch,status,updated_at,completed_at FROM orders WHERE share_token_hash=?', shareHash);
     if (!order) this.fail(404, 'not_found');
-    if (!shareOpen(order!.status) && Date.now() - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(404, 'not_found');
+    if (!shareOpen(order!.status) && Date.now() - shareWindowStart(order!) > SHARE_GRACE_MS) this.fail(404, 'not_found');
     const now = Date.now();
     // Scoped to the public tracking allowlist: the credential names only the
     // order group and cursor, never a participant identity.
@@ -115,7 +120,7 @@ export class Realtime {
     if (payload!.v !== 1 || !Number.isSafeInteger(payload!.orderId) || payload!.group !== `order-${payload!.orderId}`) this.fail(401, 'realtime_invalid');
     if (!Number.isSafeInteger(payload!.exp)) this.fail(401, 'realtime_invalid');
     if (payload!.exp <= now) this.fail(401, 'realtime_expired');
-    const order = await this.db.one('SELECT id,customer_id,driver_id,version,assignment_epoch,status,updated_at,share_token_hash FROM orders WHERE id=?', payload!.orderId);
+    const order = await this.db.one('SELECT id,customer_id,driver_id,version,assignment_epoch,status,updated_at,completed_at,share_token_hash FROM orders WHERE id=?', payload!.orderId);
     if (!order) this.fail(401, 'realtime_revoked');
     if (payload!.subjectType === 'user') {
       if (!payload!.sessionHash || !Number.isSafeInteger(payload!.subjectId)) this.fail(401, 'realtime_invalid');
@@ -127,7 +132,7 @@ export class Realtime {
         this.fail(401, 'realtime_revoked');
     } else if (payload!.subjectType === 'share') {
       if (!payload!.shareHash || order!.share_token_hash !== payload!.shareHash) this.fail(401, 'realtime_revoked');
-      if (!shareOpen(order!.status) && now - Number(order!.updated_at) > SHARE_GRACE_MS) this.fail(401, 'realtime_revoked');
+      if (!shareOpen(order!.status) && now - shareWindowStart(order!) > SHARE_GRACE_MS) this.fail(401, 'realtime_revoked');
     } else this.fail(401, 'realtime_invalid');
     return {
       orderId: payload!.orderId, group: payload!.group, subjectType: payload!.subjectType, subjectId: payload!.subjectId,

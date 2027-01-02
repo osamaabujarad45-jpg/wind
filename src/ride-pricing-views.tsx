@@ -122,9 +122,10 @@ export function ReceiptTipNote() {
   return <View style={{ marginBottom: space[3] }}><SafetyRow tone="muted" icon="information-circle-outline">{c.receiptTipNote}</SafetyRow></View>;
 }
 
-/** R-ReceiptCash inline 1–5 rating picker for customers on completed orders. */
-export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }: {
-  driverName?: string; rating: number | null; busy: boolean; error: string; onSubmit: (stars: number) => void;
+/** R-ReceiptCash inline 1–5 rating picker for customers on completed orders (ride, delivery, or shop). */
+export function ReceiptRatingCard({ driverName, service, prompt: customPrompt, thanksLabel, rating, busy, error, buttonVariant = 'primary', onSubmit }: {
+  driverName?: string; service?: Order['service']; prompt?: string; thanksLabel?: string; rating: number | null;
+  busy: boolean; error: string; buttonVariant?: 'primary' | 'outline' | 'soft'; onSubmit: (stars: number) => void;
 }) {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -134,19 +135,20 @@ export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }:
   if (rating) {
     return <Card style={styles.rateCard}>
       <Row gap={8} style={styles.headRow}>
-        <Txt variant="label">{c.thanksDriver}</Txt>
+        <Txt variant="label">{thanksLabel ?? c.thanksDriver}</Txt>
         <StarText variant="title" style={styles.num}>{`★ ${rating} / 5`}</StarText>
       </Row>
     </Card>;
   }
-  const prompt = driverName ? fill(c.receiptRatePrompt, { name: isolate(driverName) }) : c.rateDriver;
+  const captainTemplate = service && service !== 'ride' ? c.receiptRateDelivery : c.receiptRatePrompt;
+  const prompt = customPrompt ?? (driverName ? fill(captainTemplate, { name: isolate(driverName) }) : c.rateDriver);
   return <View style={styles.rateWrap}>
     <Txt variant="title">{prompt}</Txt>
     <View accessibilityRole="radiogroup" accessibilityLabel={aloud(prompt)}>
       <Row gap={8} style={styles.chipsRow}>
         {[1, 2, 3, 4, 5].map(n => {
           const on = selected === n;
-          return <Press key={n} accessibilityRole="radio" accessibilityLabel={aloud(`${prompt} ${n}`)}
+          return <Press key={n} accessibilityRole="radio" accessibilityLabel={aloud(`${prompt} ${n} / 5`)}
             accessibilityState={{ checked: on }}
             style={[styles.rateChip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}
             disabled={busy} onPress={() => setSelected(n)}>
@@ -156,7 +158,7 @@ export function ReceiptRatingCard({ driverName, rating, busy, error, onSubmit }:
       </Row>
     </View>
     <ErrorText>{error}</ErrorText>
-    <Button title={c.receiptSendRating} loading={busy} disabled={busy} onPress={() => onSubmit(selected)} />
+    <Button title={c.receiptSendRating} variant={buttonVariant} loading={busy} disabled={busy} onPress={() => onSubmit(selected)} />
   </View>;
 }
 

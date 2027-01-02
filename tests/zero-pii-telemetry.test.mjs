@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { resolveDbMode, runtimePersistence } from '../server/db/runtime.ts';
-import { registerRuntimeRoutes, runtimeFlagsSnapshot } from '../server/domain/runtime-readiness.ts';
+import { diagnosticsSummary, registerRuntimeRoutes, runtimeFlagsSnapshot } from '../server/domain/runtime-readiness.ts';
 import { normalizeRouteGroup, OperationalTelemetry } from '../server/domain/telemetry.ts';
+import { logServerError } from '../server/domain/diagnostics.ts';
+import { createDiagnosticBuffer, readDiagnostics } from '../src/client-diagnostics.ts';
+import { randomUUID } from 'node:crypto';
 
 // 1. Phase 4: WIND_DB_MODE isolation boundary.
 {
@@ -58,6 +61,8 @@ import { normalizeRouteGroup, OperationalTelemetry } from '../server/domain/tele
     ['/api/shop/merchants/12', '/api/shop'],
     ['/api/merchant/orders/7', '/api/merchant'],
     ['/api/partner/orders/ext-99', '/api/partner'],
+    ['/api/partner/orders/by-reference?externalRef=ext-0599123456', '/api/partner'],
+    ['/api/partner/orders/42/cancel', '/api/partner'],
     ['/api/roads/checkpoints', '/api/roads'],
     ['/api/earnings/summary', '/api/earnings'],
     ['/api/cash/handovers', '/api/cash'],
@@ -99,6 +104,62 @@ import { normalizeRouteGroup, OperationalTelemetry } from '../server/domain/tele
   const serialized = JSON.stringify(telemetry.snapshot());
   for (const needle of piiTokens) {
     assert.ok(!serialized.includes(needle), `PII token ${needle} leaked into telemetry snapshot`);
+  }
+}
+
+// 2b. Ticket #44: client-diagnostics & logServerError zero-PII + timeline replay checks.
+{
+  const baseNow = 1_700_000_000_000;
+  const id1 = randomUUID();
+  const valid = readDiagnostics([{ id: id1, category: 'map_ready', at: baseNow, durationMs: 250, provider: 'maplibre', outcome: 'ok' }], baseNow);
+  assert.equal(valid.length, 1);
+
+  // Reject non-UUID strings, arrays, PII fields, stale (>30m) and future (>+5s) timestamps.
+  assert.throws(() => readDiagnostics([{ id: '-'.repeat(36), category: 'api_result', at: baseNow }], baseNow));
+  assert.throws(() => readDiagnostics([[]], baseNow));
+  for (const bad of [
+    { phone: '0599887766' }, { name: 'SecretRider' }, { note: 'Door code 44' },
+    { latitude: 31.9 }, { longitude: 35.2 }, { token: 'bearer-secret' },
+  ]) {
+    assert.throws(() => readDiagnostics([{ ...valid[0], ...bad }], baseNow));
+  }
+  assert.throws(() => readDiagnostics([{ ...valid[0], at: baseNow - 30 * 60_000 - 1 }], baseNow));
+  assert.throws(() => readDiagnostics([{ ...valid[0], at: baseNow + 5_001 }], baseNow));
+
+  // Deduplicate duplicate IDs on hydrate.
+  const buf = createDiagnosticBuffer(() => baseNow);
+  buf.hydrate([valid[0], { ...valid[0] }]);
+  assert.equal(buf.snapshot().length, 1);
+
+  // Empty server diagnostics summary reports null percentiles instead of 0.
+  const emptyDiag = diagnosticsSummary();
+  assert.equal(emptyDiag.mapReadyMs.count, 0);
+  assert.equal(emptyDiag.mapReadyMs.p50, null);
+  assert.equal(emptyDiag.mapReadyMs.p95, null);
+
+  // logServerError strips all untrusted error details and invalid context IDs.
+  const logged = [];
+  const origError = console.error;
+  console.error = line => logged.push(String(line));
+  try {
+    logServerError('http_request_failed', {
+      code: '23505',
+      message: 'duplicate phone 0599887766 SecretRider',
+      detail: 'Key (phone)=(0599887766) token=secretToken987 lat=31.9038',
+      where: 'SecretNoteText',
+    }, { correlationId: '-'.repeat(36), orderId: -1, driverId: 0, httpStatus: 500 });
+  } finally {
+    console.error = origError;
+  }
+  assert.equal(logged.length, 1);
+  const parsed = JSON.parse(logged[0]);
+  assert.equal(parsed.sqlstate, '23505');
+  assert.equal(parsed.httpStatus, 500);
+  assert.equal(parsed.correlationId, undefined);
+  assert.equal(parsed.orderId, undefined);
+  assert.equal(parsed.driverId, undefined);
+  for (const needle of ['0599887766', 'SecretRider', 'secretToken987', '31.9038', 'SecretNoteText']) {
+    assert.ok(!logged[0].includes(needle), `PII leaked into logServerError: ${needle}`);
   }
 }
 

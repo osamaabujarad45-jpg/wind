@@ -100,6 +100,118 @@ await collectPilotMetrics(pg, { from, to, now });
 assert.ok(pgQueries.every(sql => !sql.includes("table_schema = 'public'")));
 assert.ok(pgQueries.some(sql => sql.includes('table_schema = current_schema()')));
 
+// Ticket #44: unobserved / empty tables & denominators across D11-D16 must report null (never false 0% or 100%).
+{
+  const emptyDb = { backend: 'sqlite', async one() { return undefined; }, async all() { return []; } };
+  const empty = await collectPilotMetrics(emptyDb, { from, to, now });
+  assert.equal(empty.d11_dispatch.byService.ride.acceptRatePct, null);
+  assert.equal(empty.d11_dispatch.byService.ride.timeToAcceptMs.p50, null);
+  assert.equal(empty.d11_dispatch.byService.ride.timeToAcceptMs.p95, null);
+  assert.equal(empty.d11_dispatch.expiredCount, null);
+  assert.equal(empty.d11_dispatch.customerCancels, null);
+  assert.equal(empty.d11_dispatch.customerCancelRatePct, null);
+  assert.equal(empty.d11_dispatch.driverReleases, null);
+  assert.equal(empty.d11_dispatch.driverReleaseRatePct, null);
+  assert.equal(empty.d11_dispatch.captainSnapshot.onlineNow, null);
+  assert.equal(empty.d11_dispatch.captainSnapshot.ratio, null);
+  assert.equal(empty.d12_routing.quotesAvailable, false);
+  assert.equal(empty.d12_routing.arrivalDistanceMeters.min, null);
+  assert.equal(empty.d12_routing.arrivalDistanceMeters.avg, null);
+  assert.equal(empty.d12_routing.arrivalDistanceMeters.max, null);
+  assert.equal(empty.d12_routing.arrivalDistanceMeters.within300mPct, null);
+  assert.equal(empty.d12_routing.mapReadyMs.p50, null);
+  assert.equal(empty.d12_routing.mapReadyMs.p95, null);
+  assert.equal(empty.d13_merchant.available, false);
+  assert.equal(empty.d13_merchant.acceptRatePct, null);
+  assert.equal(empty.d13_merchant.prepAccuracy.onTimePct, null);
+  assert.equal(empty.d13_merchant.prepAccuracy.meanDeltaMs, null);
+  assert.equal(empty.d13_merchant.refundedAgorot, null);
+  assert.equal(empty.d13_merchant.faultOverdueCount, null);
+  assert.equal(empty.d14_cash.remittancesPending, null);
+  assert.equal(empty.d14_cash.remittancesDisputed, null);
+  assert.equal(empty.d14_cash.oldestPendingRemittanceAt, null);
+  assert.equal(empty.d14_cash.proofLockedOrders, null);
+  assert.equal(empty.d14_cash.proofFailedEvents, null);
+  assert.equal(empty.d14_cash.proofResets, null);
+  assert.equal(empty.d14_cash.ridesEndedWithoutCode, null);
+  assert.equal(empty.d15_network.pushOutboxAvailable, false);
+  assert.equal(empty.d15_network.pushDeliveryRatePct, null);
+  assert.equal(empty.d15_network.locationSilenceNotices, null);
+  assert.equal(empty.d16_support.firstResponseMs.p50, null);
+  assert.equal(empty.d16_support.firstResponseMs.p95, null);
+  assert.equal(empty.d16_support.openUnansweredThreads, null);
+  assert.equal(empty.d16_support.oldestWaitingSince, null);
+  assert.equal(empty.d16_support.disputeMeanResolveMs, null);
+  assert.equal(empty.d16_support.safetyOpenOver15m, null);
+  assert.equal(empty.d16_support.repeatRetention.repeatD7Pct, null);
+  assert.equal(empty.d16_support.repeatRetention.repeatD30Pct, null);
+}
+
+// Ticket #44: synthetic timeline replay — dedupe late/duplicate/out-of-window events & enforce freshness bounds.
+{
+  const seenLocationSql = [];
+  const seenSecurityBounds = [];
+  const replayFrom = Date.UTC(2026, 0, 15, 22, 30); // 2026-01-16 00:30 Asia/Hebron (UTC+2)
+  const replayTo = Date.UTC(2026, 6, 15, 21, 30);   // 2026-07-16 00:30 Asia/Hebron (UTC+3)
+  const replayNow = replayFrom + 3_600_000;
+  const replayOrders = [
+    { id: 501, customer_id: 90, driver_id: 30, service: 'ride', status: 'cancelled', created_at: replayFrom + 1_000, assigned_at: replayFrom + 2_000 },
+  ];
+  const replayEvents = [
+    // Duplicate cancel for cohort order 501 + out-of-window cancel for order 499
+    { order_id: 501, action: 'ORDER_CANCELLED_BY_CUSTOMER', detail: '{}', created_at: replayFrom + 5_000 },
+    { order_id: 501, action: 'ORDER_CANCELLED_BY_CUSTOMER', detail: '{}', created_at: replayFrom + 6_000 },
+    { order_id: 499, action: 'ORDER_CANCELLED_BY_CUSTOMER', detail: '{}', created_at: replayFrom + 7_000 },
+    // Duplicate expired event
+    { order_id: 501, action: 'ORDER_EXPIRED', detail: '{}', created_at: replayFrom + 8_000 },
+    { order_id: 501, action: 'ORDER_EXPIRED', detail: '{}', created_at: replayFrom + 9_000 },
+    // Duplicate driver release at exact same timestamp
+    { order_id: 501, action: 'ORDER_RELEASED_BY_DRIVER', detail: '{}', created_at: replayFrom + 4_000 },
+    { order_id: 501, action: 'ORDER_RELEASED_BY_DRIVER', detail: '{}', created_at: replayFrom + 4_000 },
+    // Earliest arrival was 450m; later duplicate 50m must NOT improve within300mPct
+    { order_id: 501, action: 'RIDE_ARRIVED', detail: JSON.stringify({ distanceMeters: 450 }), created_at: replayFrom + 10_000 },
+    { order_id: 501, action: 'RIDE_ARRIVED', detail: JSON.stringify({ distanceMeters: 50 }), created_at: replayFrom + 11_000 },
+    // Duplicate no-code event
+    { order_id: 501, action: 'RIDE_ENDED_WITHOUT_CODE', detail: '{}', created_at: replayFrom + 12_000 },
+    { order_id: 501, action: 'RIDE_ENDED_WITHOUT_CODE', detail: '{}', created_at: replayFrom + 13_000 },
+  ];
+  const replayDb = {
+    backend: 'sqlite',
+    async one(sql, name) { return sql.includes('sqlite_master') ? { name } : undefined; },
+    async all(sql, ...params) {
+      if (sql.includes('FROM orders WHERE created_at')) return replayOrders;
+      if (sql.includes("status = 'searching'")) return [{ id: 502, service: 'ride', created_at: 0, scheduled_for: null, job_alerted_at: null, dispatch_at: null }];
+      if (sql.includes('FROM security_events')) { seenSecurityBounds.push(params[1]); return replayEvents; }
+      if (sql.includes('FROM driver_locations')) { seenLocationSql.push(sql); return [{ count: 0 }]; }
+      if (sql.includes('FROM order_disputes')) return [{ status: 'resolved', created_at: replayFrom + 100, resolved_at: replayNow + 60_000 }];
+      if (sql.includes('FROM push_outbox')) return [
+        { kind: 'receipt', status: 'delivered', occurred_at: replayFrom + 100, delivered_at: replayFrom + 200 },
+        { kind: 'receipt', status: 'delivered', occurred_at: replayFrom + 100, delivered_at: replayNow + 60_000 }, // future-dated
+        { kind: 'receipt', status: 'delivered', occurred_at: replayFrom + 200, delivered_at: replayFrom + 100 },  // negative latency
+      ];
+      return [];
+    },
+  };
+  const replay = await collectPilotMetrics(replayDb, { from: replayFrom, to: replayTo, now: replayNow });
+  assert.equal(replay.window.timeZone, 'Asia/Hebron');
+  assert.equal(replay.window.fromDate, '2026-01-16');
+  assert.equal(replay.window.toDate, '2026-07-16');
+  assert.deepEqual(seenSecurityBounds, [replayNow]);
+  assert.equal(replay.d16_support.disputeMeanResolveMs, null);
+  assert.equal(replay.d11_dispatch.stuckSearchingOver10m, 0);
+  assert.equal(replay.d11_dispatch.customerCancels, 1);
+  assert.equal(replay.d11_dispatch.customerCancelRatePct, 100);
+  assert.equal(replay.d11_dispatch.expiredCount, 1);
+  assert.equal(replay.d11_dispatch.driverReleases, 1);
+  assert.equal(replay.d11_dispatch.captainSnapshot.ratio, null);
+  assert.ok(seenLocationSql.some(sql => sql.includes('updated_at <= ?')));
+  assert.equal(replay.d12_routing.arrivalDistanceMeters.samples, 1);
+  assert.equal(replay.d12_routing.arrivalDistanceMeters.min, 450);
+  assert.equal(replay.d12_routing.arrivalDistanceMeters.within300mPct, 0);
+  assert.equal(replay.d14_cash.ridesEndedWithoutCode, 1);
+  assert.equal(replay.d15_network.pushDeliveryRatePct, 33.33);
+}
+
 // Small end-to-end slice against the real HTTP server and a loopback OSRM. The broader aggregate assertions above stay
 // independent of migrations, while this verifies route pricing, counters, diagnostics, authz, validation, and the CLI path.
 const osrm = createServer((req, res) => {
@@ -152,13 +264,16 @@ try {
   const unpositioned = await call('/price', { token: customer.token, body: { scheduledFor: dayAt, service: 'ride', option: '1', pickupCity: 'tulkarm', dropoffCity: 'nablus' } });
   assert.equal(unpositioned.pricingMinutes, undefined); assert.equal(unpositioned.delayMinutes, 15);
   parity(unpositioned, { service: 'ride', option: '1', pickupCity: 'tulkarm', dropoffCity: 'nablus', shared: false });
-  await call('/runtime/diagnostics', { token: customer.token, body: { schemaVersion: 1, batchId: randomUUID(), events: [
-    { id: randomUUID(), category: 'map_ready', at: Date.now(), durationMs: 420, provider: 'maplibre', outcome: 'ok' },
+  const mapOkId = randomUUID();
+  const diagResp = await call('/runtime/diagnostics', { token: customer.token, body: { schemaVersion: 1, batchId: randomUUID(), events: [
+    { id: mapOkId, category: 'map_ready', at: Date.now(), durationMs: 420, provider: 'maplibre', outcome: 'ok' },
+    { id: mapOkId, category: 'map_ready', at: Date.now(), durationMs: 420, provider: 'maplibre', outcome: 'ok' },
     { id: randomUUID(), category: 'map_ready', at: Date.now(), durationMs: 9999, provider: 'maplibre', outcome: 'error' },
     { id: randomUUID(), category: 'map_failed', at: Date.now(), durationMs: 9999, provider: 'maplibre', outcome: 'error' },
   ] } });
+  assert.equal(diagResp.accepted, 4); assert.equal(diagResp.counted, 3);
   const runtime = await call('/admin/runtime', { token: admin.token });
-  assert.equal(runtime.diagnostics.byCategory.map_ready.total, 2); assert.equal(runtime.diagnostics.mapReadyMs.count, 1); assert.equal(runtime.diagnostics.mapReadyMs.p50, 420);
+  assert.equal(runtime.diagnostics.byCategory.map_ready.total, 2); assert.equal(runtime.diagnostics.duplicatesDropped, 1); assert.equal(runtime.diagnostics.mapReadyMs.count, 1); assert.equal(runtime.diagnostics.mapReadyMs.p50, 420);
   const counters = (await call('/admin/routing', { token: admin.token })).counters;
   assert.ok(counters.routeRequests >= 2 && counters.osrmOk >= 1 && counters.cacheHits >= 1);
   const liveMetrics = await call('/admin/pilot-metrics', { token: admin.token });

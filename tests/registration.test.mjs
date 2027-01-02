@@ -127,6 +127,8 @@ try {
   db.prepare('UPDATE subscriptions SET ends_at=? WHERE id=?').run(Date.now() + 86400000, plus.id);
   assert.equal((await call('/me', switched.token)).plan, null);
   assert.equal((await call('/me', switched.token)).subscription, null);
+  assert.equal((await call('/subscriptions', switched.token, {}, 403)).error, 'pending_approval');
+  await call(`/admin/users/${switching.user.id}/approve`, admin.token, {});
   assert.equal((await call('/subscriptions', switched.token, {})).subscription.plan, 'pro');
   assert.equal(db.prepare('SELECT SUM(price) value FROM subscriptions WHERE activated_at IS NOT NULL').get().value, revenue);
   await call(`/admin/users/${switching.user.id}`, admin.token, { role: 'customer', status: 'active' });

@@ -11,6 +11,7 @@ import { MediaPhoto } from './shop-pictures';
 import { missingGroup, openingSelections, openSelections, priceItemWithVariants, toggleOption, unitRange, type ItemVariantGroup, type VariantSelection } from './shop-variants';
 import { QtyControl } from './shop-ui';
 import { useReducedMotion } from './motion';
+import { useModalA11y } from './use-modal-a11y';
 import { radius, sizes, space } from './theme';
 import { themedStyles, useTheme } from './theme-context';
 import { Button, fill, IconButton, iconSize, Press, Row, Txt, useCopy, useViewportHeight } from './ui';
@@ -23,6 +24,7 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
   const { colors, palette } = useTheme();
   const styles = useStyles();
   const still = useReducedMotion();
+  useModalA11y(true, onClose);
   const height = useViewportHeight();
   const groups = item.variantGroups ?? [];
   const [chosen, setPicked] = useState<VariantSelection[]>(() => openingSelections(groups));
@@ -56,7 +58,7 @@ export function ShopItemSheet({ item, kind, canAdd, initialQtyMilli = 1000, acti
   </Row>;
   const amount = <QtyControl item={item} qtyMilli={qty} name={name} canIncrease={canAdd} removable={false} onChange={setQty} />;
   return <Modal visible transparent animationType={still ? 'none' : 'slide'} onRequestClose={onClose}>
-    <View style={styles.frame} accessibilityViewIsModal>
+    <View style={styles.frame} accessibilityViewIsModal aria-modal>
       <Pressable style={styles.shade} onPress={onClose} accessible={false} importantForAccessibility="no" tabIndex={-1} />
       <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.sheet, { maxHeight: height * 0.92 }]}>
         {!compact && <>{hero}{head}</>}

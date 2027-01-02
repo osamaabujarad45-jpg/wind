@@ -2,7 +2,7 @@ import { orderPairBlocked } from './pair-blocks.ts';
 import { needAdmin, needStaff, staffActor } from './ops.ts';
 import { randomInt } from 'node:crypto';
 import type { Persistence, Row } from '../db/persistence.ts';
-import { offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
+import { isServiceCity, offerRange, poolable, rideSeatDemand, seatsFor, seatsOf, vehicleServices, type Service, type Vehicle } from '../../src/model.ts';
 import { declaredScopeRow } from './resource-scope.ts';
 import { returnCustody } from './office.ts';
 
@@ -213,16 +213,77 @@ export async function expiredDriverIds(db: Persistence, driverIds: readonly numb
   return expired;
 }
 
+export const TOWN_PAUSE_PREFIX = 'townPaused:';
+const townPauseKey = (city: string) => `${TOWN_PAUSE_PREFIX}${city}`;
+
+/** Cities paused for new releases, browsing, offers and acceptance. In-transit custody stays finishable. */
+export async function pausedTowns(db: Persistence): Promise<Set<string>> {
+  const rows = await db.all('SELECT key FROM settings WHERE key LIKE ? AND value = 1', `${TOWN_PAUSE_PREFIX}%`);
+  return new Set(rows.map(row => String(row.key).slice(TOWN_PAUSE_PREFIX.length)).filter(isServiceCity));
+}
+
+export async function orderTownPaused(db: Persistence, order: { pickup_city?: unknown; dropoff_city?: unknown; pickupCity?: unknown; dropoffCity?: unknown }): Promise<boolean> {
+  const pickup = String(order.pickup_city ?? order.pickupCity ?? '');
+  const dropoff = String(order.dropoff_city ?? order.dropoffCity ?? '');
+  const keys = [...new Set([pickup, dropoff].filter(Boolean).map(townPauseKey))];
+  if (!keys.length) return false;
+  return !!(await db.one(`SELECT 1 FROM settings WHERE value = 1 AND key IN (${keys.map(() => '?').join(',')}) LIMIT 1`, ...keys));
+}
+
+export async function openTownSql(db: Persistence, alias: 'o' | 'orders' = 'orders'): Promise<string> {
+  const paused = [...await pausedTowns(db)];
+  if (!paused.length) return '';
+  const list = paused.map(city => `'${city}'`).join(','); // allowlisted by isServiceCity
+  return `AND ${alias}.pickup_city NOT IN (${list}) AND ${alias}.dropoff_city NOT IN (${list})`;
+}
+
+/** Idempotently pauses or reopens one town without affecting neighbouring towns or active custody. */
+export async function setTownPaused(db: Persistence, city: string, paused: boolean, actorId: number, reason: string, now = Date.now()) {
+  if (!isServiceCity(city)) throw new Error('invalid_city');
+  const key = townPauseKey(city);
+  const current = Number((await db.one('SELECT value FROM settings WHERE key = ?', key))?.value ?? 0) === 1;
+  if (current === paused) return { city, paused, changed: false };
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, paused ? 1 : 0);
+  await db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, ?, ?, ?)',
+    actorId, paused ? 'TOWN_PAUSED' : 'TOWN_RESUMED', JSON.stringify({ city, paused, reason }), now);
+  return { city, paused, changed: true };
+}
+
+function isOpenPoolActor(driver: { role: string; status?: string }, order: Row): boolean {
+  if (driver.role !== 'driver') return false;
+  if (driver.status !== 'active') return false;
+  return order.status === 'searching';
+}
+
+function driverFitsOrderService(vehicle: string | null | undefined, order: Row): boolean {
+  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
+  if (!services.includes(order.service)) return false;
+  if (!enabled.includes(order.service)) return false;
+  const carried = vehicleServices[vehicle as Vehicle] ?? [];
+  return carried.includes(order.service);
+}
+
+function driverFitsRideSeats(vehicle: string | null | undefined, order: Row): boolean {
+  if (order.service !== 'ride') return true;
+  if (order.option == null) return true;
+  return rideSeatDemand(String(order.option)) <= seatsFor(vehicle as Vehicle);
+}
+
+function orderReleasedForPool(order: Row, now: number): boolean {
+  if (order.scheduled_for == null) return true;
+  return Number(order.scheduled_for) <= now + eligibilityDefaults.scheduleReleaseMinutes * 60_000;
+}
+
 /** The open pool is browsable only by an active driver whose own vehicle may carry the
  *  service, once a scheduled order is released, and never by a driver who released it
  *  or an enrolled captain whose papers lapsed (P63.3). Parties read their orders without it. */
 export async function openToDriver(db: Persistence, driver: { id: number; role: string; status?: string; vehicle?: string | null },
   order: Row, now = Date.now()): Promise<boolean> {
-  if (driver.role !== 'driver' || driver.status !== 'active' || order.status !== 'searching') return false;
-  const enabled = (process.env.WIND_ENABLED_SERVICES ?? 'parcel').split(',').map(service => service.trim());
-  if (!services.includes(order.service) || !enabled.includes(order.service)) return false;
-  if (!(vehicleServices[driver.vehicle as Vehicle] ?? []).includes(order.service)) return false;
-  if (order.scheduled_for != null && Number(order.scheduled_for) > now + eligibilityDefaults.scheduleReleaseMinutes * 60_000) return false;
+  if (!isOpenPoolActor(driver, order)) return false;
+  if (!driverFitsOrderService(driver.vehicle, order)) return false;
+  if (!driverFitsRideSeats(driver.vehicle, order)) return false;
+  if (!orderReleasedForPool(order, now)) return false;
+  if (await orderTownPaused(db, order)) return false;
   if (await driverDocumentRefusal(db, driver.id, now)) return false;
   if (await orderPairBlocked(db, Number(order.id), driver.id)) return false;
   return !(await db.one('SELECT 1 FROM order_releases WHERE order_id=? AND driver_id=?', order.id, driver.id));
@@ -426,6 +487,8 @@ export class Eligibility {
     // so a partially upgraded schema cannot skip it. Customer offer_accept returns privacy-safe offer_expired.
     const lapsed=await this.documentRefusal(driverId);
     if (lapsed) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : lapsed);
+    const targetOrder=await this.db.one('SELECT pickup_city, dropoff_city FROM orders WHERE id=?',orderId);
+    if (targetOrder && await orderTownPaused(this.db,targetOrder)) this.fail(409, kind === 'offer_accept' ? 'offer_expired' : 'route_not_permitted');
     if (!(await measuredCapability(this.db))) {
       if (requested!==undefined) this.fail(409,'measured_protocol_unavailable');
       // A partially upgraded PostgreSQL schema may already contain enrolled drivers or
@@ -640,10 +703,14 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     const key=e.str(body.key,64),state=e.choice(body.state,['approved','suspended']),ss=e.list(body.services,services),vc=e.list(body.vehicleClasses,classes),permits=e.list(body.requiredPermits);
     if (!ss.length || !vc.length) fail(400,'invalid_input');
     const {from,until}=e.validity(body),geometry=await e.geometry(body.geometry),reason=e.reason(body),ref=e.ref(body);
-    const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM service_areas WHERE area_key=?',key))!.n;
+    const prior=await db.one('SELECT version,state FROM service_areas WHERE area_key=? ORDER BY version DESC LIMIT 1',key);
+    const version=(prior ? Number(prior.version) : 0)+1;
     const r=await db.one(`INSERT INTO service_areas(area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,geometry,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
-    await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1'); await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
+    const reopeningArea=state==='approved' && prior?.state==='suspended';
+    if (!reopeningArea && state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    if (isServiceCity(key)) await setTownPaused(db, key, state === 'suspended', user.id, reason);
+    await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
   }));
   route('POST','/api/admin/eligibility/routes',mutation([],async({user,body})=>{
     admin(user); e.fields(body,[...areaFields.filter(x=>x!=='geometry'),'fromAreaId','toAreaId','corridor']); await e.lockPolicy();
@@ -654,7 +721,8 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     const version=(await db.one('SELECT COALESCE(MAX(version),0)+1 n FROM route_permissions WHERE route_key=?',key))!.n;
     const r=await db.one(`INSERT INTO route_permissions(route_key,version,from_area_id,to_area_id,state,services,vehicle_classes,required_permits,valid_from,valid_until,corridor,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,fromId,toId,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,corridor,user.id,ref,reason,Date.now());
-    await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1'); await e.audit(user.id,'route_version_created',r!.id,reason,ref); return r;
+    if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    await e.audit(user.id,'route_version_created',r!.id,reason,ref); return r;
   }));
   const vehicleFields=['plate','class','state','seats','usableGrams','usableCm3','lengthMm','widthMm','heightMm','maxPieces','equipment','validUntil','reason','evidenceRef','expectedRevision'];
   const vehicleValues=(body:Row)=>[e.str(body.plate,24),e.choice(body.class,classes),e.choice(body.state,states),e.int(body.seats,0,100),e.int(body.usableGrams),e.int(body.usableCm3),

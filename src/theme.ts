@@ -20,7 +20,7 @@ export const colors = {
     ground: '#F5F6F8', surface: '#FFFFFF', surfaceSunken: '#ECEEF2', surfaceHover: '#F8F9FB',
     inverse: '#111318', onInverse: '#FFFFFF',
     ink: '#111318', inkSecondary: '#4A505C', inkFaint: '#5C6370',
-    line: '#D5D9E2', hairline: '#E6E8ED', lineStrong: '#767D8A', cardEdge: 'rgba(17,19,24,0)', focus: '#0A5F9E',
+    line: '#D5D9E2', hairline: '#E6E8ED', lineStrong: '#767D8A', cardEdge: '#D5D9E2', focus: '#0A5F9E',
     action: brand.forest, onAction: '#FFFFFF', actionAccent: brand.lime, actionPressed: '#2B2F38',
     actionSoft: '#ECEEF2', onActionSoft: '#111318', accent: brand.lime, onAccent: '#111318',
     danger: '#BE1E2D', dangerTint: '#FCE4E5',
@@ -33,12 +33,12 @@ export const colors = {
     ground: '#0C0E12', surface: '#16191F', surfaceSunken: '#23272F', surfaceHover: '#1C2027',
     inverse: '#F4F6FA', onInverse: '#0C0E12',
     ink: '#F4F6FA', inkSecondary: '#B4BAC6', inkFaint: '#9DA4B1',
-    line: '#2B303A', hairline: '#23272F', lineStrong: '#7B8290', cardEdge: '#23272F', focus: '#7CC4F5',
+    line: '#2B303A', hairline: '#23272F', lineStrong: '#7B8290', cardEdge: '#2B303A', focus: '#7CC4F5',
     action: '#F4F6FA', onAction: '#0C0E12', actionAccent: '#0C0E12', actionPressed: '#D5D9E2',
     actionSoft: '#2B303A', onActionSoft: '#F4F6FA', accent: brand.lime, onAccent: '#0C0E12',
     danger: '#FF8E8E', dangerTint: '#401A20',
     route: '#F4F6FA', routeCasing: '#0C0E12', routeAlt: '#7B8290', markerMe: '#7CC4F5',
-    sign: '#16191F', signDeep: '#23272F', onSign: '#F4F6FA', onSignSoft: '#B4BAC6',
+    sign: '#1C2027', signDeep: '#23272F', onSign: '#F4F6FA', onSignSoft: '#B4BAC6',
     banner: '#23272F', onBanner: '#F4F6FA',
   },
 } as const;
@@ -154,9 +154,9 @@ export type Palette = { [K in keyof typeof palettes.day]: string };
 // `float` lifts what floats over the map (44 px controls, coach pills): a tighter contact shadow under a wide soft one by day,
 // and at night the same 1 px edge as a card plus a deep shadow that still reads on the dark map.
 export const shadows = {
-  day: { card: '0px 1px 2px rgba(17,19,24,0.06)', sheet: '0px -1px 0px rgba(17,19,24,0.06), 0px -6px 24px rgba(17,19,24,0.14)',
+  day: { card: '0 0 0 1px #D5D9E2', hero: '0 0 0 1px rgba(17,19,24,.10), 0 2px 4px rgba(17,19,24,.06), 0 10px 24px -8px rgba(17,19,24,.18)', sheet: '0px -1px 0px rgba(17,19,24,0.06), 0px -6px 24px rgba(17,19,24,0.14)',
     float: '0px 0px 0px 1px rgba(17,19,24,0.08), 0px 3px 10px rgba(17,19,24,0.16)' },
-  night: { card: `0px 0px 0px 1px ${colors.night.cardEdge}`, sheet: `0px -1px 0px 0px ${colors.night.line}, 0px -2px 16px rgba(0,0,0,0.5)`,
+  night: { card: '0 0 0 1px #2B303A', hero: '0 0 0 1px #3E4451, 0 10px 28px rgba(0,0,0,.6)', sheet: `0px -1px 0px 0px ${colors.night.line}, 0px -2px 16px rgba(0,0,0,0.5)`,
     float: `0px 0px 0px 1px ${colors.night.line}, 0px 8px 24px rgba(0,0,0,0.55)` },
 } as const;
 

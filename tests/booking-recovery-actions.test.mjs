@@ -4,12 +4,13 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { againForm, newBooking, orderRequest, pendingOutcome, pendingReleasable, pendingSettlesAt, pickupForm, readBooking } from '../src/booking.ts';
-import { noteServerDate } from '../src/api-clock.ts';
+import { deadlineMilliseconds, noteServerDate } from '../src/api-clock.ts';
 import { copy, fill } from '../src/copy.ts';
 import { offlineSummary, readOfflineSummary } from '../src/offline-summary.ts';
 import { receiptActions } from '../src/receipt-actions.ts';
 import { doorCashStep, receiptPaymentSummary, receiptTotal } from '../src/receipt-payment.ts';
 import { clampParcelPieceCount, isServiceStop, isValidPhone, sameDayBookingOpen } from '../src/model.ts';
+import { bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired } from '../src/booking-submit.ts';
 
 const source = readFileSync(new URL('../src/app/book.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const slice = (from, to) => {
@@ -59,7 +60,8 @@ function screen(saved = null, params = { again: '42' }, homeDestination = null) 
   let cachedPlaces = null;
   const context = {
     takeFormDraft: async () => null, readBookingDraft: () => null, servicesNow: () => ['ride', 'parcel'],
-    readBooking, newBooking, pendingOutcome, orderRequest, clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
+    readBooking, newBooking, pendingOutcome, orderRequest, bookingProblems, buildBookingCommand, classifyBookingApiError, quoteHoldExpired, deadlineMilliseconds,
+    clampParcelPieceCount, isServiceStop, isValidPhone, ApiError, errorCode: error => error.message,
     scopeIncomplete: false, routeChosen: true, scheduledFor: null, sameDayOpen: true, sameDayAllowed: true,
     sharedSeats: false, price: 22, declaredScope: null, askCaptainOffline: false, applied: null, smart: null,
     readHomeDestination: () => null, loadHomePlacesCache: async () => cachedPlaces, accountId: 1, savedKey: 'booking.1', params, homeDestination,

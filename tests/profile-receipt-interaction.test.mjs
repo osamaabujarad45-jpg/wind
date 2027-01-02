@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as model from '../src/model.ts';
+import { copy, fill } from '../src/copy.ts';
 
 const jsx = (type, props) => ({ type, props });
 function renderModule(path, modules, globals = {}) {
@@ -102,5 +103,93 @@ for (const language of ['en', 'ar']) {
       const m = receipt(language, 'ios', { native, share: 'resolved', clipboard: 'resolved' });
       await m.press(); assert.deepEqual(m.calls.map(c => c[0]), ['native']);
     }
+  });
+}
+
+function renderReceiptRatings(language, order) {
+  const c = copy[language], apiCalls = [], reloaded = [];
+  const { default: Screen } = renderModule('../src/app/receipt/[id].tsx', {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    react: { useState: v => [v, () => {}], useRef: current => ({ current }), useEffect() {} },
+    'react-native': { View: 'View', Platform: { OS: 'web' }, StyleSheet: { create: x => x }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => ({}) } },
+    'expo-router': { Redirect: 'Redirect', router: {}, useLocalSearchParams: () => ({ id: String(order.id) }) },
+    '../../api': { useApi: () => ({ data: order, reload: async () => { reloaded.push(order.id); } }), api: async (path, body) => { apiCalls.push([path, body]); } },
+    '../../model': model, '../../parts': { statusText: () => 'complete', useFormat: () => ({ time: v => String(v) }) },
+    '../../receipt-payment': { fareLines: () => [['fare', '21']], receiptPaymentSummary: () => ({ line: 'cash', subtitle: 'cash', totalLabel: 'total' }), receiptTotal: o => o.price },
+    '../../receipt-actions': { receiptActions: () => ({ again: null }) },
+    '../../ride-pricing-views': controls('ReceiptCashHeader ReceiptRatingCard ReceiptTipNote'),
+    '../../shop-ui': { qtyLabel: String, reorderShop() {} },
+    '../../session': { useSession: () => ({ me: { user: { id: 1, role: 'customer' }, settings: { commission: 0 } } }) },
+    '../../use-once': { useOnce: () => fn => fn() }, '../../use-text-scale': { useTextScale: () => 1 },
+    '../../theme': theme, '../../theme-context': themeContext, '../../wind-kit': controls('SkeletonCard SkeletonList'),
+    '../../ui': { ...controls('Appear Badge Button ErrorText Header Loading Logo Row Screen Txt'), fill, haptic: { success() {}, error() {} }, useCopy: () => ({ c, language, money: n => `₪${n}`, err: String, rtl: language === 'ar' }) },
+  });
+  return { cards: all(Screen(), 'ReceiptRatingCard'), apiCalls, reloaded };
+}
+
+function renderRatingCard(language, props) {
+  const c = copy[language];
+  const { ReceiptRatingCard } = renderModule('../src/ride-pricing-views.tsx', {
+    'react/jsx-runtime': { jsx, jsxs: jsx }, react: { useState: v => [v, () => {}] },
+    'react-native': { View: 'View', StyleSheet: { create: x => x, hairlineWidth: 1 } },
+    './model': model, './theme': theme, './theme-context': themeContext,
+    './parts': { StarText: 'StarText' }, './wind-kit': controls('OptionRow SafetyRow'),
+    './ui': { ...controls('Badge Button Card ErrorText Press Row Stepper Txt'), fill, useCopy: () => ({ c, language, money: n => `₪${n}`, rtl: language === 'ar' }) },
+  });
+  return ReceiptRatingCard(props);
+}
+
+const shopReceiptOrder = (extra = {}) => ({
+  id: 19, customerId: 1, status: 'completed', service: 'shop', option: 'shop',
+  pickupCity: 'tulkarm', dropoffCity: 'tulkarm', price: 15, discount: 0, completedAt: 10, updatedAt: 11,
+  driverName: 'Sami', rating: null,
+  shop: { merchantName: 'Fresh Bakery', merchantRating: null, lines: [], goodsAgorot: 500, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, role: 'customer' },
+  ...extra,
+});
+
+for (const language of ['en', 'ar']) {
+  test(`${language}: ReceiptRatingCard uses delivery wording for parcel/shop and explicit /5 denominator`, () => {
+    const rideCard = renderRatingCard(language, { driverName: 'Sami', service: 'ride', rating: null, busy: false, error: '', onSubmit() {} });
+    const ridePrompt = all(rideCard, 'Txt')[0].children;
+    assert.equal(ridePrompt, fill(copy[language].receiptRatePrompt, { name: model.isolate('Sami') }));
+
+    for (const service of ['parcel', 'shop']) {
+      const deliveryCard = renderRatingCard(language, { driverName: 'Sami', service, rating: null, busy: false, error: '', onSubmit() {} });
+      const deliveryPrompt = all(deliveryCard, 'Txt')[0].children;
+      assert.equal(deliveryPrompt, fill(copy[language].receiptRateDelivery, { name: model.isolate('Sami') }));
+      assert.doesNotMatch(model.aloud(deliveryPrompt), /ride|المشوار/i, `${service} receipt must not call a delivery a ride`);
+      const radios = all(deliveryCard, 'Press').filter(p => p.accessibilityRole === 'radio');
+      assert.equal(radios.length, 5);
+      assert.match(radios[4].accessibilityLabel, /5 \/ 5$/);
+    }
+
+    const savedShop = renderRatingCard(language, { thanksLabel: `${copy[language].thanks} · Fresh Bakery`, rating: 4, busy: false, error: '', onSubmit() {} });
+    assert.equal(all(savedShop, 'StarText')[0].children, '★ 4 / 5');
+  });
+
+  test(`${language}: shop receipt separates captain and shop ratings and hides both from the merchant`, async () => {
+    const open = renderReceiptRatings(language, shopReceiptOrder());
+    assert.equal(open.cards.length, 2, 'shop receipt exposes both captain and shop rating cards');
+    assert.equal(open.cards[0].service, 'shop');
+    assert.equal(open.cards[1].prompt, fill(copy[language].shopRateMerchant, { shop: model.isolate('Fresh Bakery') }));
+    assert.equal(open.cards[1].buttonVariant, 'outline', 'only one primary CTA while captain rating is open');
+    open.cards[0].onSubmit(5);
+    open.cards[1].onSubmit(4);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(open.apiCalls, [['/orders/19/rate', { rating: 5 }], ['/orders/19/shop/rate', { rating: 4 }]]);
+    assert.deepEqual(open.reloaded, [19, 19]);
+
+    const parcel = renderReceiptRatings(language, { ...shopReceiptOrder({ id: 18, service: 'parcel', option: 'small' }), shop: undefined });
+    assert.equal(parcel.cards.length, 1, 'parcel receipt shows only the captain rating card');
+    assert.equal(parcel.cards[0].service, 'parcel');
+    parcel.cards[0].onSubmit(4);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(parcel.apiCalls, [['/orders/18/rate', { rating: 4 }]]);
+
+    const afterCaptain = renderReceiptRatings(language, shopReceiptOrder({ rating: 5 }));
+    assert.equal(afterCaptain.cards[1].buttonVariant, 'primary', 'shop rating promotes to primary once captain is rated');
+
+    const merchantView = renderReceiptRatings(language, shopReceiptOrder({ customerId: null, shop: { ...shopReceiptOrder().shop, role: 'merchant' } }));
+    assert.equal(merchantView.cards.length, 0, 'merchant never receives shopper rating controls on the receipt');
   });
 }

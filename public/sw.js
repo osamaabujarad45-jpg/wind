@@ -30,9 +30,67 @@ const words = {
     merchant_order: 'New shop order: open to accept', shop_consent: 'Shop order change: open to reply', shop_update: 'Shop order updated' },
 };
 const code = id => `W-${String(id).padStart(5, '0')}`;
-const sameOrigin = value => {
-  try { const url = new URL(String(value), self.location.origin); return url.origin === self.location.origin ? url.href : '/'; } catch { return '/'; }
+const PUSH_ROUTES = [
+  /^\/$/,
+  /^\/(?:support|account|orders)$/,
+  /^\/profiles(?:\?notice=[A-Za-z0-9_-]{24})?$/,
+  /^\/(?:order|receipt)\/[1-9]\d*$/,
+  /^\/driver(?:\/(?:trips|earnings|account))?$/,
+  /^\/merchant(?:\/order\/[1-9]\d*)?$/,
+  /^\/admin(?:\/(?:orders|approvals|users|cash|subscriptions|merchants|support))?$/,
+];
+const NEUTRAL_KINDS = new Set(['job', 'account_update', 'profile_update', 'captain_profile_update', 'shop_profile_update']);
+const isAllowedOriginInput = value => {
+  if (typeof value !== 'string' || value !== value.trim()) return false;
+  if (value.startsWith('/')) return !value.startsWith('//') && !value.includes('\\');
+  return value === self.location.origin || value.startsWith(`${self.location.origin}/`);
 };
+const safePushPath = value => {
+  if (!isAllowedOriginInput(value)) return '/';
+  try {
+    const parsed = new URL(value, self.location.origin);
+    if (parsed.origin !== self.location.origin || parsed.hash) return '/';
+    const raw = `${parsed.pathname}${parsed.search}`;
+    const normalized = raw === '/admin/shop/attention' ? '/admin/orders' : raw;
+    return PUSH_ROUTES.some(pattern => pattern.test(normalized)) ? normalized : '/';
+  } catch { return '/'; }
+};
+const safePushUrl = value => new URL(safePushPath(value), self.location.origin).href;
+const positiveOrderId = value => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0);
+const hasWordKey = (dict, kind) => kind !== 'title' && Object.prototype.hasOwnProperty.call(dict, kind);
+const resolvePushKind = data => {
+  const rawKind = data.kind === 'return_complete' ? 'returned' : data.kind;
+  return typeof rawKind === 'string' ? rawKind : '';
+};
+const resolvePushTag = (kind, known, orderId) => {
+  if (kind === 'job') return 'jobs';
+  if (orderId) return `order-${orderId}`;
+  return known ? kind : 'account_update';
+};
+const notificationData = (data, kind, known) => {
+  const recipient = positiveOrderId(data.recipient);
+  const resolvedKind = known ? kind : 'account_update';
+  return recipient ? { url: safePushUrl(data.url), kind: resolvedKind, recipient } : { url: safePushUrl(data.url), kind: resolvedKind };
+};
+function pushNotificationPayload(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const lang = data.lang === 'en' ? 'en' : 'ar';
+  const t = words[lang];
+  const kind = resolvePushKind(data);
+  const known = hasWordKey(t, kind);
+  const line = known ? t[kind] : t.account_update;
+  const orderId = known && !NEUTRAL_KINDS.has(kind) ? positiveOrderId(data.order) : 0;
+  return {
+    title: t.title,
+    options: {
+      body: orderId ? `${line} · ${code(orderId)}` : line,
+      lang, dir: lang === 'en' ? 'ltr' : 'rtl',
+      icon: '/icons/icon-192.png?v=mark6', badge: '/icons/icon-192.png?v=mark6',
+      tag: resolvePushTag(kind, known, orderId), renotify: true,
+      data: notificationData(data, kind, known),
+    },
+  };
+}
 // Only the two public entry URLs get an offline document. Never persist a URL
 // with query parameters (tokens, search terms), a data response or a redirect.
 const STATIC_CACHE = 'wind-static-v3';
@@ -127,22 +185,114 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { /* unreadable payload: show the generic line */ }
-  const t = words[data.lang === 'en' ? 'en' : 'ar'];
-  const kind = data.kind === 'return_complete' ? 'returned' : data.kind;
-  const body = `${t[kind] ?? t.message}${data.order && kind !== 'job' ? ` · ${code(data.order)}` : ''}`;
-  event.waitUntil(self.registration.showNotification(t.title, {
-    body, lang: data.lang === 'en' ? 'en' : 'ar', dir: data.lang === 'en' ? 'ltr' : 'rtl',
-    icon: '/icons/icon-192.png?v=mark6', badge: '/icons/icon-192.png?v=mark6',
-    tag: data.kind === 'job' ? 'jobs' : data.order ? `order-${data.order}` : data.kind, renotify: true,
-    data: { url: sameOrigin(data.url) },
-  }));
+  const { title, options } = pushNotificationPayload(data);
+  event.waitUntil(self.registration.showNotification(title, options));
 });
+
+const PUSH_CLICK_CACHE = 'wind-push-click-v1';
+const PENDING_CLICK_KEY = '/__wind_pending_click__';
+const PENDING_CLICK_TTL_MS = 60_000;
+let pendingClick = null;
+let clickQueue = Promise.resolve();
+const runClickOp = fn => {
+  const next = clickQueue.then(fn, fn);
+  clickQueue = next.catch(() => {});
+  return next;
+};
+const activeRecipients = new Map();
+const consumedClicks = new Set();
+const asObject = value => (value && typeof value === 'object' ? value : null);
+const knownClientUser = open => (open.id && activeRecipients.has(open.id) ? activeRecipients.get(open.id) : null);
+const canMessage = client => typeof client?.postMessage === 'function';
+const clientStillMatches = (source, userId) => !source?.id || activeRecipients.get(source.id) === userId;
+const clickKey = click => `${click.at}:${click.recipient}:${click.url}`;
+function markConsumed(click) {
+  const key = clickKey(click);
+  if (consumedClicks.has(key)) return false;
+  if (consumedClicks.size >= 32) consumedClicks.delete(consumedClicks.values().next().value);
+  consumedClicks.add(key);
+  return true;
+}
+const hasCacheStorage = () => typeof caches !== 'undefined' && typeof caches.open === 'function';
+const pendingClickUrl = () => new URL(PENDING_CLICK_KEY, self.location.origin).href;
+async function savePendingClick(entry) {
+  pendingClick = entry;
+  if (!hasCacheStorage() || typeof Response !== 'function') return;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    await cache.put(pendingClickUrl(), new Response(JSON.stringify(entry), { headers: { 'content-type': 'application/json' } }));
+  } catch { /* fallback to in-memory pendingClick */ }
+}
+async function clearPendingClick() {
+  pendingClick = null;
+  if (!hasCacheStorage()) return true;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    await cache.delete(pendingClickUrl());
+    return true;
+  } catch { return false; }
+}
+async function loadPendingClick() {
+  if (pendingClick) return pendingClick;
+  if (!hasCacheStorage()) return null;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    const res = await cache.match(pendingClickUrl());
+    return res ? asObject(await res.json()) : null;
+  } catch { return null; }
+}
+const canDeliverClick = (click, source, userId) => userId === click.recipient && clientStillMatches(source, userId) && canMessage(source);
+async function deliverPendingClick(source, userId) {
+  const click = await loadPendingClick();
+  if (!click) return;
+  if (Date.now() - click.at > PENDING_CLICK_TTL_MS) { await clearPendingClick(); return; }
+  if (userId === null) return;
+  const cleared = await clearPendingClick();
+  if (!markConsumed(click) || !cleared) return;
+  if (canDeliverClick(click, source, userId)) {
+    source.postMessage({ type: 'wind:push-click', url: click.url, recipient: click.recipient, kind: click.kind });
+  }
+}
+function recordSessionMessage(event) {
+  const data = asObject(event.data);
+  if (!data || data.type !== 'wind:session') return;
+  const userId = positiveOrderId(data.userId) || null;
+  const sourceId = event.source ? event.source.id : '';
+  if (sourceId) activeRecipients.set(sourceId, userId ?? 0);
+  const work = runClickOp(() => deliverPendingClick(event.source, userId));
+  if (typeof event.waitUntil === 'function') event.waitUntil(work);
+}
+function focusAndDeliver(open, payload) {
+  if (typeof open.postMessage === 'function') {
+    return open.focus().then(client => { (client || open).postMessage({ type: 'wind:push-click', ...payload }); }).catch(() => undefined);
+  }
+  const rootUrl = new URL('/', self.location.origin).href;
+  return open.focus().then(client => (client || open).navigate(rootUrl)).catch(() => undefined);
+}
+function routeBoundClient(open, payload) {
+  const knownUser = knownClientUser(open);
+  if (knownUser !== null && knownUser !== payload.recipient) return open.focus().catch(() => undefined);
+  return focusAndDeliver(open, payload);
+}
+function routeClickedNotification(list, payload) {
+  const open = list.find(c => new URL(c.url).origin === self.location.origin);
+  if (!open) {
+    if (!payload.recipient) return self.clients.openWindow(payload.url);
+    return runClickOp(() => savePendingClick({ ...payload, at: Date.now() }))
+      .then(() => self.clients.openWindow(new URL('/', self.location.origin).href));
+  }
+  if (payload.recipient) return routeBoundClient(open, payload);
+  return open.focus().then(client => (client || open).navigate(payload.url)).catch(() => self.clients.openWindow(payload.url));
+}
+self.addEventListener('message', recordSessionMessage);
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const url = sameOrigin(event.notification.data?.url ?? '/');
-  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    const open = list.find(c => new URL(c.url).origin === self.location.origin);
-    return open ? open.focus().then(c => c.navigate(url)).catch(() => self.clients.openWindow(url)) : self.clients.openWindow(url);
-  }));
+  const data = asObject(event.notification.data) || {};
+  const payload = {
+    url: safePushUrl(data.url),
+    recipient: positiveOrderId(data.recipient),
+    kind: typeof data.kind === 'string' ? data.kind : undefined,
+  };
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => routeClickedNotification(list, payload)));
 });

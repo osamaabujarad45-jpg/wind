@@ -1,4 +1,4 @@
-// Use SVG-derived objects in lists and Wind 4's pre-rendered models for large service choices.
+// Use the flat geometric object family in lists and the 480 px hero exports for large service choices.
 // They mark a service line, a kind of shop, an item without its own photo, or a finished moment; they never carry a fact alone,
 // so they are hidden from screen readers and the words beside them stay visible.
 import { Image, type ImageStyle, type StyleProp } from 'react-native';
@@ -58,14 +58,6 @@ export const artSources = {
 export type ArtName = keyof typeof artSources;
 export const isArt = (name: string): name is ArtName => Object.hasOwn(artSources, name);
 
-const serviceSources = {
-  car: require('../assets/art/service/car.webp'),
-  parcel: require('../assets/art/service/parcel.webp'),
-  bag: require('../assets/art/service/bag.webp'),
-} as const;
-export type ServiceArtName = keyof typeof serviceSources;
-export const isServiceArt = (name: ArtName): name is ServiceArtName => Object.hasOwn(serviceSources, name);
-
 /** The few objects that stand big on a screen, at 480 px. */
 export const heroSources = {
   car: require('../assets/art/hero/car.webp'),
@@ -80,20 +72,25 @@ export const heroSources = {
   basket: require('../assets/art/hero/basket.webp'),
 } as const;
 export type HeroName = keyof typeof heroSources;
+const isHero = (name: string): name is HeroName => Object.hasOwn(heroSources, name);
+export const hillsSources = {
+  day: require('../assets/art/hills-day.webp'),
+  night: require('../assets/art/hills-night.webp'),
+} as const;
 
 // Vehicles are drawn facing right; in Arabic the road runs the other way.
 const facing = new Set<string>(['car', 'van', 'truck', 'scooter']);
 
-/** A square object. `size` is the drawn box in dp; the files are 256 px, so stay at 96 dp or below on dense phones and pass
- *  `hero` above that. `rtl` turns a vehicle to face the way the page reads. */
+/** A square object. `size` is the drawn box in dp. Pass `hero` for the 480 px exports used above 52 dp. `rtl` turns a vehicle
+ *  to face the way the page reads. */
 type ArtProps = { size: number; style?: StyleProp<ImageStyle>; rtl?: boolean } & (
-  | { name: ArtName; hero?: false; service?: false }
-  | { name: HeroName; hero: true; service?: false }
-  | { name: ServiceArtName; hero?: false; service: boolean }
+  | { name: ArtName; hero?: false }
+  | { name: HeroName; hero: true }
 );
 
-export function Art({ name, size, style, rtl, hero, service }: ArtProps) {
-  const source = hero ? heroSources[name] : service ? serviceSources[name] : artSources[name];
+export function Art({ name, size, style, rtl, hero }: ArtProps) {
+  const useHero = hero === true || (size > 52 && isHero(name));
+  const source = useHero ? heroSources[name as HeroName] : artSources[name];
   return <Image source={source} resizeMode="contain" accessible={false} alt="" aria-hidden importantForAccessibility="no-hide-descendants"
     fadeDuration={0} style={[{ width: size, height: size }, rtl && facing.has(name) && { transform: [{ scaleX: -1 }] }, style]} />;
 }

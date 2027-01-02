@@ -85,7 +85,8 @@ assert.match(copy.en.presence_bg_not_on, /Job sharing works while Wind is open/)
 const screen = readFileSync(new URL('../src/app/driver/index.tsx', import.meta.url), 'utf8');
 assert.doesNotMatch(screen, /c\.online\b|c\.onlineNote/, 'the false ready strip is gone');
 assert.equal(screen.match(/<Pulse\b/g)?.length, 1, 'no second pulse may imply requests are available');
-assert.match(screen, /<ProfileChip\b[^]*?state=\{<Row[^>]*>\s*\{profile\.captainOnline\s*\? <Pulse\b/, 'only an online profile has a live dot');
+assert.match(screen, /const receiving = !!profile\?\.captainOnline && !profile\.papersRefusal;/, 'online with papers Wind accepts');
+assert.match(screen, /<ProfileChip\b[^]*?state=\{<Row[^>]*>\s*\{receiving\s*\? <Pulse\b/, 'only an online profile has a live dot');
 assert.ok(/useDriverPresencePanel\(\{/.test(screen) && /requestsOn: work.presenceState === 'online' && matching.data\?\.eligibleForMatching === true/.test(screen),
   'requests require an online state and explicit server eligibility; unknown capability stays off');
 assert.ok(!/useEffect/.test(screen), 'the driver screen runs nothing on mount');

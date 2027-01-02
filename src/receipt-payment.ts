@@ -52,7 +52,8 @@ type SummaryOrder = Paying & { service: Service; driverName?: string; collected?
 export function receiptPaymentSummary(c: SummaryWords, role: Role | undefined, order: SummaryOrder, money: (shekels: number) => string,
   fill: Fill, language: 'ar' | 'en'): { line: string; subtitle: string; totalLabel: string } {
   if (isCashOrder(order)) {
-    const line = paymentLine(c, role, order.collected, money, fill);
+    // A ride never records door cash (DRV-09), so "not recorded yet" would wait for ever: everyone reads who the cash goes to.
+    const line = paymentLine(c, order.service === 'ride' ? undefined : role, order.collected, money, fill);
     return {
       line,
       subtitle: role === 'customer' && order.driverName ? fill(c.receiptPaidCashTo, { name: isolate(order.driverName) }) : line,

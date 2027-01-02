@@ -20,7 +20,7 @@ import {
 import { themeChoices, themedStyles, useTheme } from './theme-context';
 import { face, journeyState, lineOf, radius, sizes, space } from './theme';
 import { formatMoney } from './format-money';
-import { StopMark } from './wind-kit';
+import { SignPanel, StopMark } from './wind-kit';
 import type { WalletBalanceSummary } from './wallet-contract';
 
 // Each service wears its line's accent (theme.ts lines): Ride blue, Send (parcel and freight) olive, Shop berry. ONE-12: the accent stays on the icon and badge.
@@ -216,10 +216,10 @@ export function tripTitle(order: TripPlaces, language: 'ar' | 'en', rtl: boolean
   return `${rtl ? '\u200f' : '\u200e'}${from} ${rtl ? '←' : '→'} ${to}`;
 }
 
-export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false }: {
-  order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean;
+export const OrderRow = memo(function OrderRow({ order, index = 0, status = true, compact = false, grounded = false, hero = false }: {
+  order: Order; index?: number; status?: boolean; compact?: boolean; grounded?: boolean; hero?: boolean;
 }) {
-  const { lines, palette, shadow, stateLook } = useTheme();
+  const { lines, palette, shadow, heroShadow, stateLook } = useTheme();
   const styles = useStyles();
   const { c, language, money, rtl } = useCopy();
   const { time, stamp } = useFormat();
@@ -255,7 +255,7 @@ export const OrderRow = memo(function OrderRow({ order, index = 0, status = true
     if (isOpen(order)) {
       const [from, to] = tripEnds(order, language);
       const waitsOnYou = yourTurn || journeyState[order.status] === 'attention';
-      return <Press accessibilityLabel={label} onPress={open} style={[styles.livePlate, shadow, waitsOnYou && { borderColor: palette.warn }]}>
+      return <Press accessibilityLabel={label} onPress={open} style={[styles.livePlate, hero && !waitsOnYou ? heroShadow : !waitsOnYou ? shadow : undefined, waitsOnYou && { borderColor: palette.warn }]}>
         <Row gap={space[3]} style={{ justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <View style={{ flexShrink: 1, minHeight: 29, justifyContent: 'center' }}>{badge}</View>
           <Txt variant="title" style={styles.figure}>{money(total)}</Txt>
@@ -636,7 +636,7 @@ function ThemeRow({ captain }: { captain: boolean }) {
 }
 
 export function AccountScreen() {
-  const { palette, shadow } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
   const { me, signOut, forget, language, setLanguage } = useSession();
   const { c, err, openLink, rtl } = useCopy();
@@ -691,7 +691,7 @@ export function AccountScreen() {
   const sign = [styles.idSign, (customer || facts.length > 0) && { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }];
   return <Screen>
     <Header title={c.account} />
-    <View style={[styles.idPlate, shadow]}>
+    <SignPanel style={styles.idPlate}>
       {profile ? <Press accessibilityLabel={[profilesLabel(c, updates), user.name, mode, user.phone, details].filter(Boolean).join(comma(language))}
         onPress={openProfiles} style={sign}>
         {identity}
@@ -704,13 +704,13 @@ export function AccountScreen() {
       {facts.length > 0 && <Row gap={0} style={styles.idFacts}>
         {facts.map((fact, i) => <View key={fact} style={[styles.idFact, i > 0 && (rtl ? styles.idFactRtl : styles.idFactLtr)]}><StarText variant="label">{fact}</StarText></View>)}
       </Row>}
-      {customer && <View style={{ paddingVertical: space[2] }}>
-        <WalletRow />
-        <PlanCard disclosure />
-        <InviteRow />
-      </View>}
-    </View>
-    <ListGroup bare>
+    </SignPanel>
+    {customer && <ListGroup>
+      <WalletRow />
+      <PlanCard disclosure />
+      <InviteRow />
+    </ListGroup>}
+    <ListGroup>
       <ListRow icon="create-outline" label={c.editProfile} onPress={() => router.push('/profile')} />
       <View>
         <ListRow icon="mail-outline" label={c.email} value={user.email ? user.emailVerifiedAt ? c.verified : c.unverified : c.emailNotAdded}
@@ -719,13 +719,13 @@ export function AccountScreen() {
       </View>
       <PasswordCard inline />
     </ListGroup>
-    <ListGroup bare>
+    <ListGroup>
       {user.role === 'customer' && profile?.mode !== 'shop' && <ListRow icon="bookmark-outline" label={c.savedPlaces} onPress={() => router.push('/places')} />}
       <ListRow icon="language-outline" label={c.languageTitle} value={copy[language === 'ar' ? 'en' : 'ar'].language} action onPress={() => setLanguage(language === 'ar' ? 'en' : 'ar')} />
       <ThemeRow captain={user.role === 'driver'} />
       {pushSupported() ? <PushRow /> : Platform.OS !== 'web' && <NativePushRow />}
     </ListGroup>
-    <ListGroup bare>
+    <ListGroup>
       {user.role === 'customer'
         ? <ListRow icon="shield-checkmark-outline" label={c.promoSafe} tone="muted" onPress={() => router.push({ pathname: '/help', params: { topic: 'code' } })} />
         : <ListRow icon="trail-sign-outline" label={c.roads} tone="muted" onPress={() => router.push('/roads')} />}
@@ -737,12 +737,12 @@ export function AccountScreen() {
       <ListRow icon="shield-checkmark-outline" label={c.privacy} tone="muted" onPress={() => openLink(privacyUrl(language))} />
     </ListGroup>
     <ErrorText>{deleteError}</ErrorText>
-    <ListGroup bare>
+    <ListGroup>
       {/* Signing out is undone by signing in, so it is neutral; deleting the account cannot be undone, so it carries the danger tone. */}
       <ListRow icon="log-out-outline" label={c.logout} tone="muted" action onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setDeleteError(err(e))); }, c.logout, c.no)} />
     </ListGroup>
     {/* Apart from everything else, and last: the one row here that cannot be undone. */}
-    <ListGroup bare>
+    <ListGroup>
       {!deleteOpen ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setDeleteOpen(true)} />
         : <View style={{ padding: 16, gap: 8 }}>
           <Txt>{reauth}</Txt>
@@ -765,8 +765,8 @@ const useStyles = themedStyles(palette => StyleSheet.create({
   spine: { flex: 1, width: 3, backgroundColor: palette.forest, marginTop: 2, marginBottom: -4 },
   etaHero: { fontVariant: ['tabular-nums'] },
   figure: { fontVariant: ['tabular-nums'] },
-  idPlate: { backgroundColor: palette.card, borderRadius: radius.xl, marginBottom: space[4] },
-  idSign: { borderRadius: radius.xl, padding: space[4], gap: space[3] },
+  idPlate: { borderRadius: radius.xl, marginBottom: space[4] },
+  idSign: { borderRadius: radius.xl, gap: space[3] },
   idMode: { minHeight: sizes.touchMin, borderTopWidth: 1, borderTopColor: palette.hair, paddingTop: space[2] },
   idFacts: { flexWrap: 'wrap', paddingVertical: space[2] },
   factRow: { minHeight: sizes.row, paddingHorizontal: space[4], paddingVertical: space[2] },

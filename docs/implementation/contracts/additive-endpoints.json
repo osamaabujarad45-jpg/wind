@@ -725,10 +725,12 @@
         { "method": "POST", "path": "/api/admin/shop/towns", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/photos/remove", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/merchants/:id/payout/([^/]+)", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/merchants/:id/payout", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/cancel", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/fault", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/unsellable", "anonymousStatus": 401 },
+        { "method": "GET", "path": "/api/admin/orders/:id/shop/refund/([^/]+)", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/refund", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/orders/:id/shop/reset-pickup", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/users/:id/shop-review", "anonymousStatus": 401 },
@@ -920,6 +922,7 @@
       "source": "server/domain/captain-review.ts",
       "registrar": "registerCaptainReviewRoutes",
       "endpoints": [
+        { "method": "GET", "path": "/api/captain/application", "anonymousStatus": 401 },
         { "method": "POST", "path": "/api/admin/users/:id/decline", "anonymousStatus": 401 }
       ]
     },
@@ -973,6 +976,18 @@
       "registrar": "registerRoadConfirmRoutes",
       "endpoints": [
         { "method": "POST", "path": "/api/roads/:id/confirm", "anonymousStatus": 401 }
+      ]
+    },
+    {
+      "packet": "ticket-49-safety-escalation",
+      "source": "server/domain/safety.ts",
+      "registrar": "registerSafetyRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/incidents/:id/timeline", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/acknowledge", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/takeover", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/escalate", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/reopen", "anonymousStatus": 401 }
       ]
     }
     ,{

@@ -24,6 +24,7 @@ export interface ThemeKit {
   /** Badge pairs that are not journey states (roles, promos, shop open). */
   tones: ReturnType<typeof tonesFor>;
   shadow: ViewStyle;
+  heroShadow: ViewStyle;
   sheetShadow: ViewStyle;
   /** What floats over the map or a scene: map controls, coach pills (design system 3, `shadow-float`). */
   floatShadow: ViewStyle;
@@ -47,7 +48,7 @@ const kit = (name: ThemeName): ThemeKit => ({
   statusTone: Object.fromEntries((Object.entries(journeyState) as [OrderStatus, JourneyState][])
     .map(([status, state]) => [status, stateLook[name][state]])) as Record<OrderStatus, StateLook>,
   tones: tonesFor(palettes[name]),
-  shadow: { boxShadow: shadows[name].card }, sheetShadow: { boxShadow: shadows[name].sheet }, floatShadow: { boxShadow: shadows[name].float },
+  shadow: { boxShadow: shadows[name].card }, heroShadow: { boxShadow: shadows[name].hero }, sheetShadow: { boxShadow: shadows[name].sheet }, floatShadow: { boxShadow: shadows[name].float },
 });
 export const themeKits: Record<ThemeName, ThemeKit> = { day: kit('day'), night: kit('night') };
 

@@ -89,6 +89,7 @@ function harness(file = 'google-map.web.tsx', deniedStorage = false, preferences
     './runtime-config': { mapReadyMs: () => 20_000, effectiveRuntime: () => ({ values: { mapReadyTimeoutMs: 20_000 }, mapProviders: { initialMapProvider: 'baseline' } }), subscribeRuntime: () => () => {} },
     './client-diagnostics.ts': { clientDiagnostics: { record() {}, clear() {} } },
     './map-failures': require('../src/map-failures.ts'), './use-text-scale': { useTextScale: () => 1 },
+    './use-modal-a11y': { useModalA11y: () => {} },
   };
   Object.assign(modules, preferences.modules);
   const context = { exports: {}, require: name => modules[name] ?? require(name), process: { env: {} }, AbortController, Error,
@@ -369,12 +370,13 @@ console.log('Pickup sheet: fresh fix, visible camera agreement, gesture/close ca
   h.unmount();
 }
 function savedPlacesScreen(language, data, calls, confirm = () => { throw new Error('unexpected confirmation'); }) {
-  const ui = Object.fromEntries('Button Choices ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
+  const ui = Object.fromEntries('Button Choices Empty ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(name => [name, name]));
   return harness('app/places.tsx', false, { modules: {
     'react-native': { BackHandler: { addEventListener: () => ({ remove() {} }) }, View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
-    'expo-router': { Redirect: 'Redirect' },
+    'expo-router': { Redirect: 'Redirect', router: { setParams() {}, canGoBack: () => false, back() {}, replace() {} }, useLocalSearchParams: () => ({}) },
     '../model': model, '../pin-sheet': { __esModule: true, default: 'PinSheet' },
     '../api': { api: async (...args) => { calls.push(args); return data; }, useApi: () => ({ data, setData() {}, reload() {} }) },
+    '../pickup-location': { pickupLocation: async () => ({ ok: false }), rememberedHere: () => null },
     '../ui': { ...ui, useCopy: () => ({ c: copy[language], language }), haptic: { success() {} }, fill, confirm },
     '../session': { useSession: () => ({ me: { user: { role: 'customer' } } }) },
     '../wind-kit': { SkeletonList: 'SkeletonList' }, '../theme': { space: {} },

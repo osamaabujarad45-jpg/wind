@@ -537,6 +537,13 @@ export function quote(s: Settings, o: {
   return Math.max(1, roundHalfUp(total));
 }
 
+/** Whether the server would refuse this job for the captain's cash limit (`guardCashCap`): its commission, and for a shop order the
+ *  most cash its door can collect, must fit in what is left. Unknown room never holds a job back. */
+export function overCashCap(leftCents: number | undefined, order: Pick<Order, 'shop'>, fare: number, rate: number): boolean {
+  if (leftCents === undefined) return false;
+  return Math.round(commissionOn(fare, rate) * 100) + (order.shop ? order.shop.goodsCapAgorot + order.shop.serviceFeeAgorot : 0) > leftCents;
+}
+
 // Smart recommended price (SPEC-driver-offers.md + cash pricing 7 Dec 2026): private ride ₪8 + ₪1.10/km (min ₪10),
 // shared seat 30% of private (min ₪5), no time/night/checkpoint extras in the pilot. Drivers may accept or offer within OFFER_BAND.
 export const SLOW_MINUTES = 15, CLOSED_MINUTES = 30; // ponytail: per slow / crossed-closed checkpoint; tune with driver reports
@@ -832,7 +839,7 @@ export function isolate(text: string): string {
 export function aloud(text: string): string;
 export function aloud(text: string | undefined): string | undefined;
 export function aloud(text: string | undefined) {
-  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\s+/g, ' ').trim();
+  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** The list comma of the reading language: Arabic "\u060c ", English ", ". */
@@ -874,6 +881,12 @@ export const merchantRejects: MerchantReject[] = ['merchant_closed', 'out_of_sto
 export type ShopCancelReason = 'customer_before_accept' | 'customer_via_support_accepted' | 'accept_expired' | 'below_minimum' | 'no_captain'
   | 'operational' | MerchantReject | 'merchant_request' | 'handover_exception_unresolved';
 /** The reasons an operator may give (DLV-23); accept_expired and below_minimum are set by the server alone. */
+// At acceptance only the shop's recorded request permits this reason.
+// Later support can also take the request directly from the shop.
+export function merchantRequestAllowed(state: MerchantState | null, requestedAt?: number | null) {
+  if (state === 'accepted') return requestedAt != null;
+  return state === 'preparing' || state === 'awaiting_approval' || state === 'ready';
+}
 export const adminShopCancels: ShopCancelReason[] = ['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'];
 export type HandoverException = 'missing_item' | 'wrong_item' | 'damaged' | 'package_count';
 export const handoverExceptions: HandoverException[] = ['missing_item', 'wrong_item', 'damaged', 'package_count'];
@@ -893,7 +906,8 @@ export type Merchant = {
   hours: { weekday: number; openMinute: number; closeMinute: number }[];
   dayOff?: true; // closed all of today, whatever the hours say
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
-  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
+  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; updatedAt?: number; // operator and owner only
+  ownerPhone?: string; // operator only
   rating?: number | null; ratingCount?: number | null; rejectedAt?: number | null; rejectReason?: string | null; autoPublish?: boolean; publishedAt?: number | null;
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;
@@ -931,5 +945,6 @@ export type ShopView = {
   fault: ShopFault | null;
   shopNote?: string; landmark?: string | null; customerPhone?: string | null; prepDueAt?: number | null; prepPaused?: boolean; captainEtaMinutes?: number;
   cancelRequestedAt?: number | null; cancelRequestReason?: string | null;
+  attention?: ('no_captain' | 'late' | 'handover' | 'locked' | 'fault')[]; // admin attention list only
   canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };

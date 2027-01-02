@@ -144,8 +144,10 @@ try {
       const result = pick(['merchant', 'wind']);
       await send(`/admin/orders/${order.id}/shop/fault`, admin, { result, note: 'Synthetic review' });
       let left = Math.min(order.shop.goodsAgorot, Math.max(0, collectedCents - order.shop.deliveryFeeAgorot));
+      const paidGoods = left;
       while (left > 0 && chance(0.6)) { const amountAgorot = between(1, left); left -= amountAgorot; note(`refund by ${result}`);
-        await send(`/admin/orders/${order.id}/shop/refund`, admin, { amountAgorot, reason: 'Synthetic refund', requestId: randomUUID() }); }
+        await send(`/admin/orders/${order.id}/shop/refund`, admin, { amountAgorot, reason: 'Synthetic refund', requestId: randomUUID(),
+          expectedRefundAgorot: paidGoods - left - amountAgorot, additionalRefund: true }); }
     }
     return order;
   }
@@ -202,13 +204,14 @@ try {
     assert.equal(await owedBy(driver), 0);
   }
   const settled = new Map(), paidOut = new Map();
+  let payoutSeq = 0;
   /** A shop is never paid with cash a captain still holds, and never less than what is ready for it. */
   async function payShop(shop) {
     const { balanceAgorot, payableAgorot } = await call('/merchant/statement', shop.owner);
     assert.ok(payableAgorot >= 0 && payableAgorot <= Math.max(0, balanceAgorot));
-    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot + 1, reference: 'BANK', requestId: randomUUID() }, { expect: 409, error: 'insufficient_balance' });
+    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot + 1, reference: `BANK-${payoutSeq + 1}`, requestId: randomUUID() }, { expect: 409, error: 'insufficient_balance' });
     if (!payableAgorot) return;
-    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot, reference: 'BANK', requestId: randomUUID() });
+    await call(`/admin/merchants/${shop.id}/payout`, admin, { amountAgorot: payableAgorot, reference: `BANK-${++payoutSeq}`, requestId: randomUUID() });
     paidOut.set(shop.id, (paidOut.get(shop.id) ?? 0) + payableAgorot);
   }
 

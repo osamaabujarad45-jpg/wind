@@ -7,7 +7,7 @@ import { copy, fill } from '../src/copy.ts';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const track = read('../src/app/track/[token].tsx');
 const merchant = read('../src/app/merchant/order/[id].tsx');
-const merchantHome = read('../src/app/merchant/index.tsx');
+const merchantHome = read('../src/merchant-application.tsx');
 const driver = read('../src/app/driver/index.tsx');
 const driverMap = read('../src/driver-map.tsx');
 const driverWork = read('../src/driver-work.tsx');
@@ -217,8 +217,9 @@ assert.match(order, /accessibilityState=\{\{ selected: on, disabled \}\}[^\n]*on
 assert.match(auth, /accessibilityLiveRegion="polite"><Txt variant="caption" center[^\n]*\{notice\}/);
 assert.match(auth, /if \(busy\) return;\s*setNotice\(''\);/);
 const book = read('../src/app/book.tsx');
-assert.equal((book.match(/\(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/g) ?? []).length, 2, 'a recipient name without a phone blocks both the field error and the sheet');
-assert.match(book, /recipientPhone: !pending && service !== 'ride'/, 'a replayed booking is never blocked by its own disabled recipient field');
+// tests/booking-submit.test.mjs checks the field rule itself, including that a replayed booking is never blocked by it.
+assert.match(book, /bookingProblems\(\{ pending: !!pending, service,[^}]*\brecipientPhone, recipientName\b[^}]*\}\)/, 'the field errors use the shared recipient rule');
+assert.match(book, /!pending && service !== 'ride' && \(!!recipientPhone\.trim\(\) \|\| !!recipientName\.trim\(\)\) && !isValidPhone\(recipientPhone\)/, 'a recipient name without a phone also blocks the sheet');
 assert.match(order, /disabled=\{!!value \|\| busy\} onPress=\{\(\) => onRate\(n\)\}/, 'stars wait while another action runs');
 assert.match(read('../src/app/(customer)/index.tsx'), /<View accessibilityLiveRegion="polite"[^>]*><Banner icon="refresh-outline" text=\{c\.updatesPaused\} tone="attention" action=\{c\.retry\} onAction=\{\(\) => \{ void reload\(\); \}\} \/><\/View>/, 'the paused-updates banner is announced');
 // 17. Web keyboard focus is visible on every Press; a failed load says why next to its Retry.

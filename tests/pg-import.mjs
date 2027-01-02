@@ -148,6 +148,7 @@ sqlite.prepare('UPDATE orders SET commission=NULL,discount=1 WHERE id=?').run(nu
 const priorityOrder = sqlite.prepare("SELECT id FROM orders WHERE service='parcel' ORDER BY id LIMIT 1").get().id;
 sqlite.prepare("UPDATE orders SET priority='same_day' WHERE id=?").run(priorityOrder);
 sqlite.prepare("INSERT INTO order_command_rejections(user_id,request_id,payload_hash,error,created_at) VALUES(?,'00000000-0000-4000-8000-000000000001','synthetic-rejection','priority_cutoff',?)").run(user, now);
+sqlite.prepare("INSERT INTO shop_money_refusals VALUES(?,'payout',?,'00000000-0000-4000-8000-000000000002','synthetic-digest','insufficient_balance',?)").run(user, merchant, now);
 sqlite.close();
 const snapshot = await snapshotSqlite(source,join(dir,'snapshot.sqlite'),true);
 const {schema,database}=await freshPostgres('import');
@@ -155,7 +156,8 @@ let restored, sqliteApi, pgApi, restoredApi;
 try {
   // A pre-A12 SQLite v3 snapshot has no priority column and no rejection table: it imports, and every order reads as standard.
   const legacySnapshot=structuredClone(snapshot);
-  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches','checkpoint_confirmations','shop_towns'].includes(table.name));
+  legacySnapshot.tables=legacySnapshot.tables.filter(table=>!['order_command_rejections','place_code_shares','merchant_kds_state','user_pair_blocks','merchant_media','merchant_item_batches','checkpoint_confirmations','shop_towns','shop_money_refusals'].includes(table.name));
+  delete legacySnapshot.rows.shop_money_refusals;
   delete legacySnapshot.rows.order_command_rejections;
   delete legacySnapshot.rows.place_code_shares;
   delete legacySnapshot.rows.merchant_kds_state;
@@ -240,6 +242,7 @@ try {
   assert.equal(await database.one('SELECT id FROM ledger_journals WHERE business_ref=?', `order:${trip.order_id}:discount`), undefined);
   assert.equal((await database.one('SELECT priority FROM orders WHERE id=?',priorityOrder)).priority,'same_day','current snapshot retains parcel priority');
   assert.equal((await database.one("SELECT error FROM order_command_rejections WHERE request_id='00000000-0000-4000-8000-000000000001'")).error,'priority_cutoff','terminal refusal survives import');
+  assert.equal((await database.one("SELECT error FROM shop_money_refusals WHERE request_id='00000000-0000-4000-8000-000000000002'")).error,'insufficient_balance','shop refusal survives import');
   await assertMediaImported(database);
   assert.deepEqual(await database.one('SELECT deleted_at, unavailable_until FROM merchant_items WHERE id=?', item), { deleted_at: now - 1000, unavailable_until: now + 3600000 });
   assert.deepEqual(await database.one('SELECT rejected_at, reject_reason, auto_publish FROM merchants WHERE id=?', merchant), { rejected_at: now, reject_reason: 'legacy review', auto_publish: 0 });

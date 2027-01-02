@@ -319,6 +319,9 @@ const useStyles = themedStyles((palette, { name, sheetShadow }) => StyleSheet.cr
   grab: { cursor: 'grab', touchAction: 'none' } as object,
   gripArea: { height: GRIP, minHeight: sheet.grip.touch, justifyContent: 'center', alignItems: 'center' },
   grip: { width: sheet.grip.width, height: sheet.grip.height, borderRadius: 3, backgroundColor: palette.field },
+  // Chromium can cull the top of the WebGL map by the height of this opaque footer.
+  // Paint up to the divider. React Native Web only forwards unprefixed backgroundClip for text.
   footer: { position: 'absolute', bottom: 0, width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center', paddingHorizontal: space[4], backgroundColor: palette.paper,
+    ...(Platform.OS === 'web' && { WebkitBackgroundClip: 'padding-box' }),
     borderTopWidth: 1, borderTopColor: palette.hair },
 }));

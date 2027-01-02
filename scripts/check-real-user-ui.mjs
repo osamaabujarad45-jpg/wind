@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { copy } from '../src/copy.ts';
+import { aloud } from '../src/model.ts';
 import { apiCaller } from '../tests/support/api.mjs';
-import { applyFontScale200, auditPage, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
+import { applyFontScale200, auditPage, checkWholeWords, checkInstallIcons, checkPasswordAfterHelp } from './lib/ui-geometry-audit.mjs';
 import { actionFullyReachable, followParcelOrderAgain } from './lib/parcel-acceptance.mjs';
 
 import { exportSources, forgetExport, savedExportMatches, startRunReport } from './lib/run-report.mjs';
@@ -117,6 +118,30 @@ async function waitForHomeMap(page) {
     return host?.windBaseTile && !host.windTileFailed && host.windMap?.areTilesLoaded();
   });
 }
+// Probe the composited page. On Chromium the WebGL buffer and feature query can
+// both contain streets while an opaque sheet leaves the *opposite* edge blank.
+// This band is specific to the populated Ramallah fixture, clear of all controls.
+async function checkHomeStreets(page, stage) {
+  await waitForHomeMap(page);
+  const shot = await page.screenshot({ path: join(outDir, 'shots', stage + '.png'), scale: 'css' });
+  const bands = await page.evaluate(async encoded => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + encoded;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return [90, 110, 130].map(top => {
+      const rgba = ctx.getImageData(60, top, img.width - 120, 20).data;
+      return new Set(new Uint32Array(rgba.buffer)).size;
+    });
+  }, shot.toString('base64'));
+  assert.ok(bands.every(count => count > 1), stage + ' has a blank map band: ' + bands.join(', '));
+  console.log('Home street colours', stage, bands);
+}
+
 async function modeCall(path, { who, token, body, revision, expect = 200 } = {}) {
   const authToken = token ?? who?.token;
   const rev = revision ?? who?.accountProfile?.revision ?? who?.user?.accountProfile?.revision ?? 0;
@@ -244,21 +269,10 @@ async function withSession(lang, token, { viewport = { width: 390, height: 844 }
     permissions: ['geolocation'],
     geolocation: { latitude: 31.9038, longitude: 35.2034, accuracy: 12 },
   });
-  await ctx.addInitScript(({ lang, token, theme, freshGuide, onboarded }) => {
-    if (sessionStorage.getItem('qa_seeded')) return;
-    sessionStorage.setItem('qa_seeded', '1');
-    localStorage.clear();
-    localStorage.setItem('language', lang);
-    localStorage.setItem('theme', theme);
-    if (onboarded) localStorage.setItem('onboarded', '1');
-    if (token) localStorage.setItem('token', token);
-    if (!freshGuide) localStorage.setItem('wind.guides.v1', JSON.stringify({ pin_drag: Date.now() }));
-  }, { lang, token, theme, freshGuide, onboarded });
+  await ctx.addInitScript(seedBrowserSession, { lang, token, theme, freshGuide, onboarded });
   const page = await ctx.newPage();
   page.setDefaultTimeout(12_000);
-  page.on('pageerror', e => runtimeErrors.push({ lang, url: page.url(), type: 'pageerror', msg: e.message }));
-  page.on('console', m => { if (m.type() === 'error') runtimeErrors.push({ lang, url: page.url(), type: 'console.error', msg: m.text() }); });
-  page.on('response', r => { if (r.status() >= 500) runtimeErrors.push({ lang, url: page.url(), type: 'http5xx', msg: `${r.status()} ${r.url()}` }); });
+  watchPageErrors(page, lang);
   try {
     await fn(page, copy[lang]);
   } catch (error) {
@@ -270,8 +284,108 @@ async function withSession(lang, token, { viewport = { width: 390, height: 844 }
   }
 }
 
+function seedBrowserSession({ lang, token, theme, freshGuide, onboarded }) {
+  if (sessionStorage.getItem('qa_seeded')) return;
+  sessionStorage.setItem('qa_seeded', '1');
+  localStorage.clear();
+  localStorage.setItem('language', lang);
+  localStorage.setItem('theme', theme);
+  if (onboarded) localStorage.setItem('onboarded', '1');
+  if (token) localStorage.setItem('token', token);
+  if (!freshGuide) localStorage.setItem('wind.guides.v1', JSON.stringify({ pin_drag: Date.now() }));
+}
+
+function watchPageErrors(page, lang) {
+  const report = (type, msg) => runtimeErrors.push({ lang, url: page.url(), type, msg });
+  page.on('pageerror', error => report('pageerror', error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') report('console.error', message.text());
+  });
+  page.on('response', response => {
+    if (response.status() >= 500) report('http5xx', `${response.status()} ${response.url()}`);
+  });
+}
+
+// Wind 6 ServiceTiles. Measure the untransformed box so selection and entrance motion
+// cannot change the result. The 480 px objects are reserved for the tall layout.
+async function checkServiceArt(tiles, { height, dp, pixels }) {
+  const page = tiles.page();
+  await page.setViewportSize({ width: 390, height });
+  const images = tiles.locator('img');
+  await images.nth(2).waitFor({ state: 'attached' });
+  const tile = await tiles.first().elementHandle();
+  await page.waitForFunction(({ tile, dp }) => tile.querySelector('img')?.parentElement.offsetWidth === dp, { tile, dp });
+  const sizes = await images.evaluateAll(nodes => Promise.all(nodes.map(async img => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight, img.parentElement.offsetWidth, img.parentElement.offsetHeight];
+  })));
+  assert.deepEqual(sizes, Array(3).fill([pixels, pixels, dp, dp]), `Service artwork at 390×${height}`);
+}
+
+// A hit-test on a tall order can pass even if part of its countdown stays under
+// the pinned action. Bring each message into view and check every rendered line.
+async function checkMerchantDeadline(page, c) {
+  const order = page.getByRole('button', { name: /W-\d+/ }).first();
+  const timer = order.getByText(c.merchantAcceptTimer.split('{t}')[0].trim());
+  const warning = page.getByText(c.merchantAcceptTimeout);
+  for (const message of [timer, warning]) {
+    assert.equal(await message.count(), 1, 'The merchant needs one live clock and one cancellation warning');
+    const covered = await message.evaluate(el => {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const row = el.closest('[role="button"]') ?? el;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return [...range.getClientRects()].filter(r => r.width > 1 && [r.top + 1, r.bottom - 1]
+        .some(y => !row.contains(document.elementFromPoint(r.left + r.width / 2, y)))).length;
+    });
+    assert.equal(covered, 0, 'The full merchant deadline and warning must clear the footer');
+  }
+  assert.ok(await page.getByRole('button', { name: c.merchantNewOrder, exact: true }).evaluate(actionFullyReachable));
+}
+
+// At double text size the four tabs may flow onto two rows. A word must stay intact.
+async function checkMerchantTabs(page, c, lang) {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const bar = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: c.shopItems, exact: true }) });
+  await bar.waitFor();
+  const filters = page.getByRole('radiogroup', { name: c.merchantInbox, exact: true });
+  const radios = filters.getByRole('radio');
+  await radios.nth(3).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const labels = await radios.allTextContents();
+  assert.deepEqual(labels.map(text => aloud(text).match(/^(.+) \d+$/)?.[1]),
+    [c.merchantFilter_new, c.merchantFilter_preparing, c.merchantFilter_ready, c.merchantFilter_done]);
+  assert.equal(await filters.getByRole('radio', { checked: true }).count(), 1);
+  const intact = () => checkWholeWords(filters, 'Merchant order filters must keep each word intact');
+  await intact();
+  await applyFontScale200(page);
+  await intact();
+  assert.equal(await bar.getByRole('tab').count(), 4);
+  for (const label of [c.orders, c.shopItems, c.merchantMode, c.account]) {
+    const tab = bar.getByRole('tab', { name: label, exact: true });
+    const word = tab.getByText(label, { exact: true });
+    const lines = await word.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].filter(r => r.width > 1).map(r => r.top)).size;
+    });
+    assert.equal(lines, 1, lang + ' merchant tab splits ' + label);
+    assert.ok(await tab.evaluate(actionFullyReachable), lang + ' merchant tab unreachable ' + label);
+  }
+  allReports.push(await auditPage(page, '15a-merchant-tabs-200pct', lang, { outDir, alwaysShot: true }));
+}
+
 let finished = false;
 try {
+  // Exercise the live acceptance clock before the longer journeys use up its five minutes.
+  for (const lang of ['ar', 'en']) {
+    await withSession(lang, baker.token, { viewport: { width: 320, height: 568 } }, async (page, c) => {
+      await page.goto(webBase + '/merchant');
+      await checkMerchantTabs(page, c, lang);
+      await checkMerchantDeadline(page, c);
+    });
+  }
+
   for (const lang of ['ar', 'en']) {
     const c = copy[lang];
 
@@ -316,8 +430,14 @@ try {
     await withSession(lang, null, { onboarded: true }, async (page) => {
       await page.goto(webBase + '/auth', { waitUntil: 'domcontentloaded' });
       await checkInstallIcons(page);
-      await page.getByRole('button', { name: c.signIn, exact: true }).waitFor();
-      await page.getByLabel(c.identifier, { exact: true }).waitFor();
+      const signInBtn = page.getByRole('button', { name: c.signIn, exact: true });
+      const identifierInput = page.getByLabel(c.identifier, { exact: true });
+      await signInBtn.waitFor();
+      await identifierInput.waitFor();
+      assert.ok(await page.locator('[aria-live="polite"]').count() >= 1, `${lang} auth mounts polite AnnouncementRegion`);
+      assert.notEqual(await identifierInput.getAttribute('aria-invalid'), 'true', `${lang} valid auth input is not aria-invalid`);
+      const signInBox = await signInBtn.boundingBox();
+      assert.ok(signInBox && signInBox.width >= 44 && signInBox.height >= 44, `${lang} sign-in touch target >= 44px`);
       allReports.push(await auditPage(page, '00d-auth-signin', lang, { outDir, alwaysShot: true }));
       await page.getByRole('button', { name: c.signUp, exact: true }).click();
       await page.getByRole('button', { name: c.createAccount, exact: true }).waitFor();
@@ -392,18 +512,20 @@ try {
       const group = page.getByRole('radiogroup', { name: c.personalServices });
       const tiles = group.getByRole('radio');
       await tiles.nth(2).waitFor();
+      await checkHomeStreets(page, lang + '-fresh-home');
       for (const label of [c.personalRide, c.personalSend, c.personalShop]) {
         const tile = group.getByRole('radio', { name: label, exact: true });
         await tile.click();
         assert.equal(await tile.getAttribute('aria-checked'), 'true');
         assert.equal(await group.getByRole('radio', { checked: true }).count(), 1);
       }
-      const images = tiles.locator('img');
-      await images.evaluateAll(nodes => Promise.all(nodes.map(img => img.decode())));
-      assert.deepEqual(await images.evaluateAll(nodes => nodes.map(img => img.naturalWidth)), [256, 256, 256]);
-      await waitForHomeMap(page);
+      await checkServiceArt(tiles, { height: 700, dp: 44, pixels: 256 });
+      await checkServiceArt(tiles, { height: 568, dp: 36, pixels: 256 });
+      await checkServiceArt(tiles, { height: 844, dp: 76, pixels: 480 });
+      await checkHomeStreets(page, lang + '-resized-home');
       allReports.push(await auditPage(page, '01-new-home', lang, { outDir, minMapPct: 38, alwaysShot: true }));
       await applyFontScale200(page);
+      await checkHomeStreets(page, lang + '-large-home');
       allReports.push(await auditPage(page, '01-new-home-200pct', lang, { outDir, minMapPct: 28, alwaysShot: true }));
     });
     // FLOW 1: Home peek (minMapPct >= 38%) + Expanded sheet (topBar & locate unobstructed!)

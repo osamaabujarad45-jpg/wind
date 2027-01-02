@@ -185,8 +185,28 @@ try {
   await call(`/jobs/${parcelOrder.id}/accept`, { token: ahmad.token, body: {} });
   assert.equal((await call(`/jobs/${third.id}/accept`, { token: ahmad.token, body: {}, expect: 409 })).error, 'vehicle_busy', 'three seats taken, two asked');
   assert.equal((await call(`/jobs/${lone.id}/accept`, { token: ahmad.token, body: {}, expect: 409 })).error, 'vehicle_busy', 'a private ride needs an empty car');
+  // Admin assignment enforces the exact same exclusivity and shared-seat limits (CON-01, CON-02).
+  assert.equal((await call(`/admin/orders/${third.id}/assign`, { token: admin.token, body: { driverId: ahmad.user.id, reason: 'Overfill shared car' }, expect: 409 })).error, 'vehicle_busy');
+  assert.equal((await call(`/admin/orders/${lone.id}/assign`, { token: admin.token, body: { driverId: ahmad.user.id, reason: 'Private ride on shared car' }, expect: 409 })).error, 'vehicle_busy');
   const spare = await driver('0599300012', 'Spare', 'car');
   assert.equal((await call(`/jobs/${lone.id}/accept`, { token: spare.token, body: {} })).status, 'assigned', 'an empty car can take the whole party');
+  const parcelBesidePrivate = await book(sara, { service: 'parcel', pickupCity: 'tulkarm', dropoffCity: 'nablus', option: 'small', shared: false,
+    pickupNote: 'Synthetic shop', dropoffNote: 'Synthetic door', detail: 'Box beside private' });
+  assert.equal((await call(`/jobs/${parcelBesidePrivate.id}/accept`, { token: spare.token, body: {}, expect: 409 })).error, 'vehicle_busy', 'a parcel cannot join a private ride');
+  assert.equal((await call(`/admin/orders/${parcelBesidePrivate.id}/assign`, { token: admin.token, body: { driverId: spare.user.id, reason: 'Parcel on private ride' }, expect: 409 })).error, 'vehicle_busy');
+  // Concurrent accept of two shared rides that exceed 4 seats together lets exactly one win (CON-02).
+  const racer = await driver('0599300013', 'Racer', 'car');
+  const raceA = await book(lina, ride(T, N, { option: '3' }));
+  const raceB = await book(omar, ride(T, N, { option: '2' }));
+  const acceptRaw = (orderId, token) => fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${orderId}/accept`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}',
+  }).then(async r => ({ status: r.status, body: await r.json() }));
+  const raceResults = await Promise.all([
+    acceptRaw(raceA.id, racer.token),
+    acceptRaw(raceB.id, racer.token),
+  ]);
+  assert.equal(raceResults.filter(r => r.status === 200 && r.body.status === 'assigned').length, 1, 'exactly one overflowing shared ride wins');
+  assert.deepEqual(raceResults.filter(r => r.status !== 200).map(r => [r.status, r.body.error]), [[409, 'vehicle_busy']]);
   // The shared riders see that the car carries others.
   assert.equal((await call(`/orders/${first.id}`, { token: lina.token })).sharedRun, true);
   // With one seat left the car still shows to riders; full, it would not.

@@ -5,6 +5,7 @@ import { BackHandler, KeyboardAvoidingView, Platform, View } from 'react-native'
 import { Redirect, router } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from '../api';
+import { useDeclinedCaptainApplication } from '../captain-application-status';
 import {
   CAPTAIN_PAPERS_AT_SIGNUP,
   carStepReady,
@@ -20,7 +21,13 @@ import { useOnce } from '../use-once';
 import { Button, Header, Row, Screen, Txt, useCopy } from '../ui';
 import { useTheme } from '../theme-context';
 import { space } from '../theme';
-import { SignPanel } from '../wind-kit';
+import { Banner, SignPanel } from '../wind-kit';
+
+const shouldCheckDeclined = (profile: { captain?: unknown } | null | undefined, step: string) =>
+  !!profile && !profile.captain && step === 'car';
+
+const captainDocTitle = (openPaper: CaptainPaperKey | null, c: { captainPaperLicence: string; captainPaperRegistration: string }) =>
+  openPaper === 'licence' ? c.captainPaperLicence : openPaper === 'registration' ? c.captainPaperRegistration : '';
 
 export default function CaptainApply() {
   const { colors, palette } = useTheme();
@@ -43,6 +50,7 @@ export default function CaptainApply() {
   const [openPaper, setOpenPaper] = useState<CaptainPaperKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const declined = useDeclinedCaptainApplication(shouldCheckDeclined(profile, step));
 
   // Android hardware Back closes the open paper or returns from papers to the car step instead of discarding what was typed.
   useEffect(() => {
@@ -57,8 +65,7 @@ export default function CaptainApply() {
   if (!profile) return <Redirect href="/" />;
   if (profile.mode !== 'personal' && !profile.captain) return <Redirect href="/profiles" />;
 
-  const docTitle = openPaper === 'licence' ? c.captainPaperLicence
-    : openPaper === 'registration' ? c.captainPaperRegistration : '';
+  const docTitle = captainDocTitle(openPaper, c);
 
   async function submitApplication() {
     if (busy || !carStepReady(car) || (CAPTAIN_PAPERS_AT_SIGNUP && missingCaptainPapers(papers).length > 0)) return;
@@ -95,6 +102,7 @@ export default function CaptainApply() {
     <Screen>
       <Header title={c.captainSignupTitle} back />
       <CaptainSignupSteps active={step} />
+      <DeclinedApplicationBanner declined={step === 'car' && declined} text={c.profileState_rejected} action={c.support} />
       {step === 'car' && <CaptainCarStep value={car} onChange={setCar} busy={busy} error={error}
         onNext={() => {
           if (!CAPTAIN_PAPERS_AT_SIGNUP) { void submitApplication(); return; }
@@ -123,4 +131,11 @@ export default function CaptainApply() {
         onClose={() => setOpenPaper(null)} />
     </Screen>
   </KeyboardAvoidingView>;
+}
+
+function DeclinedApplicationBanner({ declined, text, action }: { declined: boolean; text: string; action: string }) {
+  if (!declined) return null;
+  return <View style={{ marginBottom: space[4] }}>
+    <Banner icon="chatbubble-ellipses-outline" text={text} action={action} onAction={() => router.push('/support')} />
+  </View>;
 }

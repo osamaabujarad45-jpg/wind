@@ -71,6 +71,8 @@ const stripOptionalArticles = (terms: readonly string[]): string[] => {
 };
 const ROUNDABOUT_SYNS = ['دوار', 'ميدان', 'ساحه'] as const;
 const ROUNDABOUT_SET = new Set<string>(ROUNDABOUT_SYNS);
+const HOSPITAL_SYNS = ['مستشفي', 'مشفي'] as const;
+const HOSPITAL_SET = new Set<string>(HOSPITAL_SYNS);
 // Short or irregular Palestinian Latin toponym prefixes/spellings that vary across GeoNames, OCHA, and OSM.
 const LATIN_TOPONYM_CANON: Record<string, string> = {
   khirbat: 'khirbat', khirbet: 'khirbat', khirbit: 'khirbat', kh: 'khirbat',
@@ -268,6 +270,7 @@ function describeFolded(foldedList: string[]) {
       const bare = stripLatinAl(stripAl(token));
       if (bare !== token) pushUnique(tokens, bare);
       if (ROUNDABOUT_SET.has(bare)) for (let s = 0; s < ROUNDABOUT_SYNS.length; s++) pushUnique(extra, ROUNDABOUT_SYNS[s]!);
+      if (HOSPITAL_SET.has(bare)) for (let s = 0; s < HOSPITAL_SYNS.length; s++) pushUnique(extra, HOSPITAL_SYNS[s]!);
       if (token.length >= 2 && token.charCodeAt(0) <= 122) {
         const vs = foldLatinVariants(token);
         for (let k = 0; k < vs.length; k++) pushUnique(extra, vs[k]!);
@@ -308,10 +311,18 @@ function describeFolded(foldedList: string[]) {
   return { tokens, literalCount, keys, latinKeys, squashed, latinSquashed };
 }
 
+const CITY_EXTRA_ALIASES: Partial<Record<CityId, readonly string[]>> = {
+  hebron: ['al khalil', 'khalil'],
+  jericho: ['ariha', 'areeha'],
+  jerusalem: ['al quds', 'quds'],
+  bethlehem: ['beitlahm', 'baytlahm'],
+  tulkarm: ['tulkarem', 'tulkerm'],
+  bireh: ['albireh', 'elbireh'],
+};
 const CITY_TOKENS = new Map<CityId, string[]>();
 const ALL_AREA_PREFIXES = new Set<string>();
 for (const c of serviceCities) {
-  const desc = describeFolded([foldPlace(c.ar), foldPlace(c.en)]);
+  const desc = describeFolded([c.ar, c.en, ...(CITY_EXTRA_ALIASES[c.id] ?? [])].map(foldPlace).filter(Boolean));
   CITY_TOKENS.set(c.id, desc.tokens);
   for (const t of desc.tokens) {
     if (t.length >= 2) ALL_AREA_PREFIXES.add(t.slice(0, 2));
@@ -588,23 +599,67 @@ function rowRecordWithdrawn(row: Row, point: Point, withdrawals: readonly PlaceW
   }));
 }
 
+type CompoundQuery = {
+  typed: string;
+  wholeKey: string;
+  typedLatin: readonly string[];
+  wholeKeyLatin: readonly string[];
+};
+
+function termVariants(term: string): string[] {
+  const stripped = stripLatinAl(term);
+  return [...new Set([
+    term,
+    ...(stripped !== term ? [stripped] : []),
+    ...foldLatinVariants(term),
+    ...(stripped !== term ? foldLatinVariants(stripped) : []),
+  ])];
+}
+
+const hasPrefixVariant = (list: readonly string[], variants: readonly string[]) =>
+  list.some(item => variants.some(v => item.startsWith(v)));
+
+function matchesCompoundDesc(
+  desc: Pick<Row, 'squashed' | 'keys' | 'latinSquashed' | 'latinKeys'>,
+  query: CompoundQuery,
+): boolean {
+  if (desc.squashed.some(s => s.startsWith(query.typed)) || desc.keys.some(k => k.startsWith(query.wholeKey))) return true;
+  if (query.typedLatin.length && (hasPrefixVariant(desc.squashed, query.typedLatin) || hasPrefixVariant(desc.latinSquashed, query.typedLatin))) return true;
+  return query.wholeKeyLatin.length > 0 && (hasPrefixVariant(desc.keys, query.wholeKeyLatin) || hasPrefixVariant(desc.latinKeys, query.wholeKeyLatin));
+}
+
+function matchSuggestionTerms(required: readonly string[], nameTokens: readonly string[], areaTokens: readonly string[]): boolean {
+  let primaryMatched = 0;
+  for (const term of required) {
+    const variants = termVariants(term);
+    if (hasPrefixVariant(nameTokens, variants)) { primaryMatched++; continue; }
+    if (!hasPrefixVariant(areaTokens, variants)) return false;
+  }
+  return primaryMatched > 0;
+}
+
 function suggestionMatchesQuery(row: { nameAr: string; nameEn: string; city: CityId }, query: string): boolean {
   const whole = foldPlace(query);
   const terms = whole.split(' ').filter(Boolean).map(stripAl);
-  const words = terms.filter(t => !ARTICLES.has(t));
-  const required = words.length ? words : terms;
-  if (!required.length) return false;
-  const cityLabel = city(row.city);
-  const desc = describeFolded([row.nameAr, row.nameEn, cityLabel.ar, cityLabel.en].map(foldPlace).filter(Boolean));
-  return required.every(term => desc.tokens.some(tok => tok.startsWith(term)) || desc.squashed.some(sq => sq.startsWith(term)));
+  if (!terms.length) return false;
+  const required = stripOptionalArticles(terms);
+  const nameDesc = describeFolded([row.nameAr, row.nameEn].map(foldPlace).filter(Boolean));
+  if (matchSuggestionTerms(required, nameDesc.tokens, CITY_TOKENS.get(row.city) ?? [])) return true;
+  const typed = whole.replace(/ /g, '');
+  if (required.length <= 1 || typed.length < 3) return false;
+  const wholeKey = nameKey(whole);
+  return matchesCompoundDesc(nameDesc, { typed, wholeKey, typedLatin: foldLatinVariants(typed), wholeKeyLatin: foldLatinVariants(wholeKey) });
 }
 
+const isAreaVisible = (row: Row, served: CityId, lang: Lang, withdrawals: readonly PlaceWithdrawal[]) =>
+  servedCity(row) === served && (lang !== 'ar' || ARABIC_SCRIPT.test(row.ar)) && !rowRecordWithdrawn(row, row, withdrawals);
+
 /** The neighbourhood or village around a point and the served town, for the second line of a result. */
-function areaLine(point: Point, lang: Lang, except: string) {
+function areaLine(point: Point, lang: Lang, except: string, withdrawals: readonly PlaceWithdrawal[] = []) {
   const served = servedCity(point);
-  const area = served ? closest(nearby(index().areas, point, 3).filter(row => servedCity(row) === served), point) : null;
-  const town = served ? city(served)[lang] : '';
-  const parts = [area && area.km < 3 ? label(area.item, lang) : '', town].filter(part => part && part !== except);
+  if (!served) return '';
+  const area = closest(nearby(index().areas, point, 3).filter(row => isAreaVisible(row, served, lang, withdrawals)), point);
+  const parts = [area && area.km < 3 ? label(area.item, lang) : '', city(served)[lang]].filter(part => part && part !== except);
   return [...new Set(parts)].join(lang === 'ar' ? '، ' : ', ');
 }
 
@@ -661,8 +716,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
   const data = index();
 
   const termInfo = required.map(term => {
-    const stripped = stripLatinAl(term);
-    const variants = [...new Set([term, ...(stripped !== term ? [stripped] : []), ...foldLatinVariants(term), ...(stripped !== term ? foldLatinVariants(stripped) : [])])];
+    const variants = termVariants(term);
     const prefixes = [...new Set(variants.filter(v => v.length >= 2).map(prefixOf))];
     const mayBeArea = prefixes.some(p => ALL_AREA_PREFIXES.has(p));
     return { term, variants, prefixes, mayBeArea };
@@ -763,9 +817,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
     if (!ok || primaryMatched === 0) {
       // Space-insensitive compound match: "Bir Zeit" finds "Birzeit" and "Al Bireh" finds "Albireh".
       if (required.length > 1 && typed.length >= 3) {
-        compoundMatch = row.squashed.some(s => s.startsWith(typed)) || row.keys.some(k => k.startsWith(wholeKey))
-          || (typedLatin.length > 0 && (row.squashed.some(s => typedLatin.some(v => s.startsWith(v))) || row.latinSquashed.some(s => typedLatin.some(v => s.startsWith(v)))))
-          || (wholeKeyLatin.length > 0 && (row.keys.some(k => wholeKeyLatin.some(v => k.startsWith(v))) || row.latinKeys.some(k => wholeKeyLatin.some(v => k.startsWith(v)))));
+        compoundMatch = matchesCompoundDesc(row, { typed, wholeKey, typedLatin, wholeKeyLatin });
       }
       if (!compoundMatch) continue;
     }
@@ -818,7 +870,7 @@ function searchPlaces(query: string, lang: Lang, near: Point | null, limit: numb
     const supersedesStreet = isLoc(row.kind) && emittedStreets > 0 && emitted.some(e => sameLocalityStreet(e, fk, lk, point));
     if (hits.length >= limit && !supersedesStreet) continue;
     const altNames = [row.ar, row.en, ...row.aliases].filter(Boolean);
-    const rawHit: SuggestHit = { name, detail: row.governorate?.[lang] ?? areaLine(point, lang, name), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
+    const rawHit: SuggestHit = { name, detail: row.governorate?.[lang] ?? areaLine(point, lang, name, withdrawals), latitude: point.latitude, longitude: point.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
       ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}),
       ...rowMeta(row, point) };
@@ -868,14 +920,14 @@ export function pinLabel(point: Point, lang: Lang, withdrawals: readonly PlaceWi
   const selectedPoint = selected ? (selected.samples ? point : selected) : point;
   const name = selected ? label(selected, lang) : city(served)[lang];
   const rawHit: PinLabel & Point = {
-    name, detail: areaLine(point, lang, name), latitude: selectedPoint.latitude, longitude: selectedPoint.longitude,
+    name, detail: areaLine(point, lang, name, withdrawals), latitude: selectedPoint.latitude, longitude: selectedPoint.longitude,
     ...(selected?.phone ? { phone: selected.phone } : {}), ...(selected?.website ? { website: selected.website } : {}),
     ...(selected?.hours ? { hours: selected.hours } : {}), ...(selected?.category ? { category: selected.category } : {}),
     ...(selected ? rowMeta(selected, selectedPoint) : {}),
   };
   const altNames = selected ? [selected.ar, selected.en, ...selected.aliases].filter(Boolean) : undefined;
   const filtered = selected && withdrawals.length ? applyPlaceWithdrawals(rawHit, withdrawals, altNames) : rawHit;
-  if (!filtered) return { name: city(served)[lang], detail: areaLine(point, lang, city(served)[lang]) };
+  if (!filtered) return { name: city(served)[lang], detail: areaLine(point, lang, city(served)[lang], withdrawals) };
   const { latitude: _lat, longitude: _lng, ...pin } = filtered;
   return pin;
 }
@@ -908,7 +960,7 @@ export function nearbyPlaces(point: Point, lang: Lang, limit = 6, withdrawals: r
   for (const { row } of candidates) {
     const name = label(row, lang), key = `${foldPlace(name)}:${row.latitude.toFixed(3)}:${row.longitude.toFixed(3)}`;
     if (!name || seen.has(key)) continue;
-    const rawHit: SuggestHit = { name, detail: areaLine(row, lang, name), latitude: row.latitude, longitude: row.longitude, kind: row.kind,
+    const rawHit: SuggestHit = { name, detail: areaLine(row, lang, name, withdrawals), latitude: row.latitude, longitude: row.longitude, kind: row.kind,
       ...(row.phone ? { phone: row.phone } : {}), ...(row.website ? { website: row.website } : {}),
       ...(row.hours ? { hours: row.hours } : {}), ...(row.category ? { category: row.category } : {}),
       ...rowMeta(row, row) };
@@ -924,20 +976,37 @@ export function nearbyPlaces(point: Point, lang: Lang, limit = 6, withdrawals: r
   return hits;
 }
 
+function decorateContribution(row: Awaited<ReturnType<typeof approvedPlaceSuggestions>>[number], lang: Lang): SuggestHit {
+  const base = contributionDetail(row, lang);
+  const hasContact = !!(base.phone || base.website || base.hours);
+  return {
+    ...base,
+    kind: 'poi' as const,
+    placeKey: placeWithdrawalKey({ kind: 'poi', ar: row.nameAr, en: row.nameEn, latitude: row.latitude, longitude: row.longitude }),
+    source: 'wind_verified',
+    ...(hasContact ? { contactStatus: 'verified_public' as const } : {}),
+  };
+}
+
+async function nearestApprovedOverlay(
+  all: NonNullable<Guards['all']>,
+  params: { at: Point; served: CityId; lang: Lang; withdrawals: readonly PlaceWithdrawal[] },
+): Promise<SuggestHit | null> {
+  const { at, served, lang, withdrawals } = params;
+  const nearest = (await approvedPlaceSuggestions({ all }))
+    .filter(row => servedCity(row) === served)
+    .map(row => ({ hit: applyPlaceWithdrawals(decorateContribution(row, lang), withdrawals, [row.nameAr, row.nameEn]), km: crowKm(at, row) }))
+    .filter((item): item is { hit: SuggestHit; km: number } => item.hit !== null && item.km < 0.04)
+    .sort((a, b) => a.km - b.km)[0];
+  if (!nearest) return null;
+  const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === served
+    && (lang !== 'ar' || ARABIC_SCRIPT.test(row.ar)) && !rowRecordWithdrawn(row, row, withdrawals)), at);
+  return !osm || nearest.km <= osm.km ? nearest.hit : null;
+}
+
 export function registerPlaceIndexRoutes(route: Register, guards: Guards): void {
   const language = (query: URLSearchParams): Lang => query.get('lang') === 'en' ? 'en' : 'ar';
   const loadWithdrawals = async () => guards.withdrawals ? await guards.withdrawals() : [];
-  const decorateContribution = (row: Awaited<ReturnType<typeof approvedPlaceSuggestions>>[number], lang: Lang): SuggestHit => {
-    const base = contributionDetail(row, lang);
-    const hasContact = !!(base.phone || base.website || base.hours);
-    return {
-      ...base,
-      kind: 'poi' as const,
-      placeKey: placeWithdrawalKey({ kind: 'poi', ar: row.nameAr, en: row.nameEn, latitude: row.latitude, longitude: row.longitude }),
-      source: 'wind_verified',
-      ...(hasContact ? { contactStatus: 'verified_public' as const } : {}),
-    };
-  };
   route('GET', '/api/places/suggest', async ({ user, query }) => {
     const q = (query.get('q') ?? '').trim();
     if (!q || q.length > 100) return guards.fail(400, 'invalid_input');
@@ -995,22 +1064,15 @@ export function registerPlaceIndexRoutes(route: Register, guards: Guards): void 
     const lang = language(query);
     const activeW = await loadWithdrawals();
     const base = pinLabel(at, lang, activeW);
-    if (guards.all) {
-      // Only a place the pin is practically on (40 m) names it, and then without the OSM neighbour's category or contacts;
-      // the booked point stays where the pin is, never moved to the suggestion's coordinates.
-      const nearest = (await approvedPlaceSuggestions({ all: guards.all }))
-        .filter(row => servedCity(row) === servedCity(at))
-        .map(row => ({ row, hit: applyPlaceWithdrawals(decorateContribution(row, lang), activeW, [row.nameAr, row.nameEn]), km: crowKm(at, row) }))
-        .filter((item): item is { row: typeof item.row; hit: SuggestHit; km: number } => item.hit !== null && item.km < 0.04)
-        .sort((a, b) => a.km - b.km)[0];
-      // A mapped OSM place nearer to the pin keeps its name: the suggestion wins only when it is at least as close.
-      const osm = closest(nearby(index().pois, at, 1).filter(row => servedCity(row) === servedCity(at)
-        && (lang !== 'ar' || ARABIC_SCRIPT.test(row.ar)) && !rowRecordWithdrawn(row, row, activeW)), at);
-      if (nearest && (!osm || nearest.km <= osm.km)) {
-        const { category: _category, phone: _phone, website: _website, hours: _hours, contactStatus: _cs, dataBuilt: _db, ...plain } = base;
-        const { kind: _kind, ...hitRest } = nearest.hit;
-        return { ...plain, ...hitRest, latitude: at.latitude, longitude: at.longitude };
-      }
+    const served = servedCity(at);
+    // Only a place the pin is practically on (40 m) names it, without the OSM neighbour's category or contacts;
+    // the booked point stays where the pin is, never moved to the suggestion's coordinates.
+    const overlay = served && guards.all
+      ? await nearestApprovedOverlay(guards.all, { at, served, lang, withdrawals: activeW }) : null;
+    if (overlay) {
+      const { category: _category, phone: _phone, website: _website, hours: _hours, contactStatus: _cs, dataBuilt: _db, ...plain } = base;
+      const { kind: _kind, ...hitRest } = overlay;
+      return { ...plain, ...hitRest, latitude: at.latitude, longitude: at.longitude };
     }
     return { ...base, latitude: at.latitude, longitude: at.longitude };
   });

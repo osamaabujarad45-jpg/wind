@@ -306,3 +306,167 @@ import test from 'node:test';
     assert.ok(rows[0].includes(copy.ar.placeSuggestPending), 'newer submission receipt wins over the stale same-id list row');
   });
 }
+
+// Ticket #48: place-suggest.tsx draft guard (inactive city, out-of-area point, wrong-town alignment, bidi cleanup)
+// and places.tsx add/denied-GPS/out-of-area/offline recovery without silent wrong-town pins.
+{
+  const [model, rules, { copy, fill }] = await Promise.all([
+    import('../src/model.ts'), import('../src/place-rules.ts'), import('../src/copy.ts'),
+  ]);
+  const compile = rel => ts.transpileModule(readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const walk = (node, out = []) => {
+    if (Array.isArray(node)) { for (const child of node) walk(child, out); return out; }
+    if (!node || typeof node !== 'object') return out;
+    out.push(node); walk(node.props?.children, out); return out;
+  };
+  const element = (type, props) => ({ type, props });
+
+  const suggestMod = { exports: {} };
+  runInNewContext(compile('app/place-suggest.tsx'), {
+    module: suggestMod, exports: suggestMod.exports,
+    require(id) {
+      if (id === 'react/jsx-runtime') return { jsx: element, jsxs: element, Fragment: 'Fragment' };
+      if (id === 'expo-router') return { useLocalSearchParams: () => ({}) };
+      if (id === '../model') return model;
+      if (id === '../place-rules') return rules;
+      if (id === '../place-suggestion') return { PlaceSuggestionForm: 'PlaceSuggestionForm' };
+      throw new Error(`unexpected place-suggest require: ${id}`);
+    },
+  });
+  const { buildPlaceSuggestionDraft } = suggestMod.exports;
+
+  test('place-suggest rejects inactive cities and out-of-area points and aligns city with served pin', () => {
+    const tulkarmEntrance = { latitude: 32.31462, longitude: 35.03005 };
+    const aligned = buildPlaceSuggestionDraft({
+      city: 'ramallah',
+      latitude: String(tulkarmEntrance.latitude),
+      longitude: String(tulkarmEntrance.longitude),
+      name: ' \u200Fمدخل المستشفى\u202E ',
+    });
+    assert.deepEqual(aligned, { city: 'tulkarm', point: tulkarmEntrance, nameAr: 'مدخل المستشفى' },
+      'valid served pin aligns city to its actual town and strips invisible bidi marks');
+
+    const inactive = buildPlaceSuggestionDraft({ city: 'gaza', latitude: '31.5017', longitude: '34.4668', name: 'Old Gate' });
+    assert.deepEqual(inactive, { city: 'ramallah', point: null, nameEn: 'Old Gate' },
+      'inactive city and Gaza coordinates are rejected instead of opening outside the served area');
+
+    const outside = buildPlaceSuggestionDraft({ city: 'nablus', latitude: '32.0853', longitude: '34.7818', name: ['Al-Najah Gate', 'Ignored'] });
+    assert.deepEqual(outside, { city: 'nablus', point: null, nameEn: 'Al-Najah Gate' },
+      'out-of-area Tel Aviv coordinates drop the pin while keeping the valid served city and first param');
+
+    const emptyCoords = buildPlaceSuggestionDraft({ city: 'hebron', latitude: '', longitude: '', name: '' });
+    assert.deepEqual(emptyCoords, { city: 'hebron', point: null, nameEn: '' },
+      'empty coordinate strings do not parse to 0,0');
+  });
+
+  const depsChanged = (prev, deps) => !prev || !deps || deps.some((v, idx) => !Object.is(v, prev.deps?.[idx]));
+
+  function mountSavedPlaces({ language = 'ar', add, data, error, remembered = null } = {}) {
+    const states = [], effects = [], timers = [], calls = [];
+    let cursor = 0, currentData = data;
+    const setParams = [];
+    const ui = Object.fromEntries('Button Choices Empty ErrorText Field Header ListGroup ListRow Loading Screen Txt'.split(' ').map(k => [k, k]));
+    const mod = { exports: {} };
+    const mocks = {
+      react: {
+        useState(init) {
+          const i = cursor++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+          return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }];
+        },
+        useEffect(fn, deps) {
+          const i = cursor++, prev = effects[i];
+          if (depsChanged(prev, deps)) {
+            prev?.cleanup?.();
+            effects[i] = { deps, cleanup: fn() };
+          }
+        },
+      },
+      'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
+      'react-native': { BackHandler: { addEventListener: () => ({ remove() {} }) }, View: 'View', AccessibilityInfo: { announceForAccessibility() {} } },
+      'expo-router': { Redirect: 'Redirect', router: { setParams: p => setParams.push(p), replace() {} }, useLocalSearchParams: () => (add ? { add } : {}) },
+      '../model': model,
+      '../pin-sheet': { __esModule: true, default: 'PinSheet' },
+      '../api': {
+        api: async (...args) => { calls.push(args); return currentData ?? { saved: [], recent: [] }; },
+        useApi: () => ({ data: currentData, error, reload() {}, setData: next => { currentData = next; } }),
+      },
+      '../pickup-location': { pickupLocation: async () => { throw new Error('permission'); }, rememberedHere: () => remembered },
+      '../ui': { ...ui, useCopy: () => ({ c: copy[language], language, err: code => `err:${code}` }), haptic: { success() {}, error() {} }, fill, confirm: () => {} },
+      '../session': { useSession: () => ({ me: { user: { id: 7, role: 'customer' } } }) },
+      '../wind-kit': { SkeletonList: 'SkeletonList' },
+      '../theme': { space: [0, 4, 8, 12, 16] },
+    };
+    runInNewContext(compile('app/places.tsx'), {
+      module: mod, exports: mod.exports, setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
+      require(id) {
+        assert.ok(id in mocks, `unexpected places.tsx require: ${id}`);
+        return mocks[id];
+      },
+    });
+    const render = () => { cursor = 0; return mod.exports.default(); };
+    const flushTimers = () => { while (timers.length) timers.shift()(); };
+    return { render, flushTimers, calls, setParams };
+  }
+
+  test('places.tsx add flow with denied GPS never fabricates a Ramallah pin and blocks out-of-area points', async () => {
+    const tulkarmEntrance = { latitude: 32.31462, longitude: 35.03005 };
+    const h = mountSavedPlaces({ language: 'ar', add: 'home', data: { saved: [], recent: [] }, remembered: null });
+    h.render();
+    h.flushTimers();
+    let tree = h.render();
+    let pinSheet = walk(tree).find(n => n.type === 'PinSheet');
+    assert.ok(pinSheet, 'add=home opens the map pin sheet');
+    // Closing the map sheet without confirming (e.g. after denied GPS) must NOT leave an unconfirmed Ramallah pin.
+    pinSheet.props.onClose();
+    tree = h.render();
+    const field = walk(tree).find(n => n.type === 'Field');
+    field.props.onChangeText('باب مستشفى ثابت ثابت');
+    tree = h.render();
+    const saveBtn = walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.save);
+    assert.equal(saveBtn.props.disabled, true, 'Save stays disabled until a real pin is confirmed on the map');
+    assert.equal(saveBtn.props.hint, copy.ar.placeSuggestLocation, 'disabled Save states the pin requirement');
+    saveBtn.props.onPress();
+    assert.equal(h.calls.length, 0, 'cancelled pin never submits a silent Ramallah city-centre pin');
+
+    // Reopen map, reject an out-of-area point, then confirm the real Tulkarm entrance pin.
+    walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.setOnMap).props.onPress();
+    tree = h.render();
+    pinSheet = walk(tree).find(n => n.type === 'PinSheet');
+    assert.equal(pinSheet.props.pointIssue({ latitude: 32.0853, longitude: 34.7818 }), copy.ar.placeOutsideArea);
+    pinSheet.props.onConfirm({ latitude: 32.0853, longitude: 34.7818 });
+    tree = h.render();
+    assert.ok(walk(tree).find(n => n.type === 'PinSheet'), 'out-of-area point is refused and keeps PinSheet open');
+    assert.equal(walk(tree).find(n => n.type === 'ErrorText').props.children, copy.ar.placeOutsideArea);
+
+    pinSheet.props.onConfirm(tulkarmEntrance);
+    tree = h.render();
+    assert.equal(walk(tree).find(n => n.type === 'PinSheet'), undefined);
+    const enabledSave = walk(tree).find(n => n.type === 'Button' && n.props.title === copy.ar.save);
+    assert.equal(enabledSave.props.disabled, false);
+    enabledSave.props.onPress();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(h.calls.length, 1);
+    assert.deepEqual(h.calls[0], ['/me/places', { label: 'home', city: 'tulkarm', note: 'باب مستشفى ثابت ثابت', point: tulkarmEntrance }]);
+  });
+
+  test('places.tsx uses an existing served saved place as camera start under denied GPS and preserves list on offline error', () => {
+    const tulkarmWork = { id: 9, label: 'work', city: 'tulkarm', note: 'دوار السلام', point: { latitude: 32.30378, longitude: 35.02958 }, pinSaved: true };
+    const withSaved = mountSavedPlaces({ language: 'en', add: 'home', data: { saved: [tulkarmWork], recent: [] }, remembered: null });
+    withSaved.render();
+    withSaved.flushTimers();
+    const pinSheet = walk(withSaved.render()).find(n => n.type === 'PinSheet');
+    assert.deepEqual(pinSheet.props.start, tulkarmWork.point, 'denied GPS centers map on an existing served saved place instead of wrong town');
+
+    const offlineInitial = mountSavedPlaces({ language: 'en', data: undefined, error: 'network' });
+    const loading = walk(offlineInitial.render()).find(n => n.type === 'Loading');
+    assert.equal(loading?.props.failed, true, 'offline initial load shows retryable failure state');
+
+    const offlineStale = mountSavedPlaces({ language: 'en', data: { saved: [tulkarmWork], recent: [] }, error: 'network' });
+    const staleTree = offlineStale.render();
+    assert.ok(walk(staleTree).find(n => n.type === 'ListRow'), 'offline refresh error keeps previously loaded saved places visible');
+    assert.equal(walk(staleTree).find(n => n.type === 'ErrorText').props.children, 'err:network');
+  });
+}

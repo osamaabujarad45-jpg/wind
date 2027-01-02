@@ -11,8 +11,8 @@ const parts = read('../src/parts.tsx');
 const sheet = read('../src/map-sheet.tsx');
 
 // 1. Customer Home: LTR locate clears MapLibre (i) attribution, and collapsed peek suppresses extra saved place when an active order leads.
-assert.match(home, /const peekPlaces = primary \|\| fontScale > wrapAbove \|\| height < 740 \? 0 : 1;/,
-  'Home hides the extra quick place from collapsed peek when an active order leads');
+assert.match(home, /const quickChips = service && service !== 'shop' && !primary && fontScale <= wrapAbove \?/,
+  'Home hides saved-place chips when an active order leads');
 assert.match(read('../public/map.html'), /\.maplibregl-ctrl-attrib-button \{ width: 44px; height: 44px;/,
   'Map credits keep a full 44px touch target');
 assert.match(home, /<MapControls bottom=\{side \? 0 : peek\} sideInset=\{side \? SIDE_SHEET : 0\}>/, 'Home locate stands on the sheet, through the shared control strip');
@@ -28,8 +28,8 @@ assert.match(home, /\.sort\(\(a, b\) => urgency\(b\) - urgency\(a\) \|\| liveRid
   'attention before live before waiting; among equals a live ride leads');
 assert.match(home, /\{more > 0 && <Press accessibilityRole="link" accessibilityLabel=\{moreLabel\} onPress=\{\(\) => router\.push\('\/orders'\)\}/,
   'Home sends the remaining live orders to Orders with a labelled link');
-assert.match(home, /const MORE_LINK = 44;[\s\S]*more: \{ minHeight: MORE_LINK,/,
-  'Home more-orders link meets the 44pt touch target');
+assert.match(home, /const MORE_LINK = 48;[\s\S]*more: \{ minHeight: MORE_LINK,/,
+  'Home more-orders link meets the 48pt touch target');
 
 // 2. Shared OrderRow & EtaLine: route-vs-price gap and optional hero display ETA for live tracking.
 assert.match(parts, /<Row gap=\{8\} style=\{\{ justifyContent: 'space-between' \}\}>/,

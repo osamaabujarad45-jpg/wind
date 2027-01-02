@@ -8,6 +8,7 @@ import { driverDocumentRefusal } from './eligibility.ts';
 import { isUrgentPushKind, nativeSuppression, PUSH_KINDS } from './native-push.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { suppressAdminPush } from './owner-control.ts';
+import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 
 type PushKind = (typeof PUSH_KINDS)[number];
 
@@ -62,6 +63,51 @@ export type SqliteOutboxDeps = {
 
 const REPEATABLE_KINDS = new Set<string>(['message', 'chat', 'support', 'support_reply', 'cash', 'plan', 'attention', 'admin_unassigned', 'office']);
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+type OutboxTarget = { userId: number; transport: 'webpush' | 'native'; destination: string };
+type OutboxContext = { changeId?: number; shopStep?: string | null; eventRef?: string };
+type FreshnessResult<T> = { value?: T; reason: string | null };
+
+const buildOutboxSlot = ({ kind, order, context, orderRow }: {
+  kind: PushKind;
+  order: number;
+  context: OutboxContext;
+  orderRow: Row | undefined;
+}): { assignmentEpoch: number; slot: string } => {
+  const assignmentEpoch = Number(orderRow?.assignment_epoch ?? 0);
+  // A second ring for an unchanged request is a new notice, not a repeat of the first.
+  const orderUpdatedAt = Math.max(Number(orderRow?.updated_at ?? 0), kind === 'job' ? Number(orderRow?.job_alerted_at ?? 0) : 0);
+  if (context.eventRef != null) return { assignmentEpoch, slot: context.eventRef };
+  if (order === 0) return { assignmentEpoch, slot: randomUUID() };
+  if (REPEATABLE_KINDS.has(kind) && context.changeId == null) return { assignmentEpoch, slot: randomUUID() };
+  return { assignmentEpoch, slot: `${orderUpdatedAt}:${context.changeId ?? 0}:${context.shopStep ?? ''}` };
+};
+
+const insertOutboxTarget = async ({ run, target, order, assignmentEpoch, kind, path, context, now, expiresAt, slot }: {
+  run: SqliteOutboxDeps['run'];
+  target: OutboxTarget;
+  order: number;
+  assignmentEpoch: number;
+  kind: PushKind;
+  path: string | undefined;
+  context: OutboxContext;
+  now: number;
+  expiresAt: number;
+  slot: string;
+}): Promise<boolean> => {
+  const destKey = target.transport === 'webpush' ? `wp:${sha256(target.destination)}` : `nt:${target.destination}`;
+  const dedupKey = `${order}:${assignmentEpoch}:${kind}:${target.userId}:${destKey}:${slot}`;
+  const res = await run(
+    `INSERT OR IGNORE INTO push_outbox (
+            dedup_key, order_id, assignment_epoch, user_id, transport, destination,
+            kind, path, change_id, shop_step, occurred_at, expires_at, attempts, next_attempt_at, status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending')`,
+    dedupKey, order, assignmentEpoch, target.userId, target.transport, target.destination,
+    kind, path ?? null, context.changeId ?? null, context.shopStep ?? null, now, expiresAt, now,
+  );
+  return Number(res.changes ?? 0) > 0;
+};
+
 const SAFE_REASON = new Set<string>([
   'attempts_exhausted', 'expired_ttl', 'invalid_kind', 'user_ineligible', 'role_revoked',
   'order_missing', 'superseded_epoch', 'superseded_state', 'superseded_shop_step',
@@ -125,8 +171,9 @@ export class SqlitePushOutbox {
     const uniqueIds = [...new Set(userIds)];
     const loadTargets = async () => {
       const ids = uniqueIds.map(() => '?').join(',');
+      const now = Date.now(), createdFloor = now - SESSION_DAYS * SESSION_DAY_MS, idleFloor = now - SESSION_IDLE_DAYS * SESSION_DAY_MS;
       const [webSubs, nativeTokens] = await Promise.all([
-        all(`SELECT user_id, endpoint FROM push_subscriptions WHERE user_id IN (${ids})`, ...uniqueIds),
+        all(`SELECT p.user_id, p.endpoint FROM push_subscriptions p WHERE p.user_id IN (${ids}) AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = p.user_id AND (p.auth_session_hash IS NULL OR s.token_hash = p.auth_session_hash) AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?)`, ...uniqueIds, createdFloor, idleFloor),
         all(`SELECT user_id, token_hash, prefs_json, disabled_at FROM native_push_tokens WHERE user_id IN (${ids}) AND disabled_at IS NULL`, ...uniqueIds),
       ]);
       const targets: { userId: number; transport: 'webpush' | 'native'; destination: string }[] = [];
@@ -146,24 +193,10 @@ export class SqlitePushOutbox {
       const ttlMs = outboxTtlSeconds(kind, offerTtlMs) * 1000;
       const expiresAt = now + ttlMs;
       const orderRow = order > 0 ? await one('SELECT assignment_epoch, updated_at, job_alerted_at FROM orders WHERE id = ?', order) : undefined;
-      const assignmentEpoch = Number(orderRow?.assignment_epoch ?? 0);
-      // A second ring for an unchanged request is a new notice, not a repeat of the first.
-      const orderUpdatedAt = Math.max(Number(orderRow?.updated_at ?? 0), kind === 'job' ? Number(orderRow?.job_alerted_at ?? 0) : 0);
-      const nonDeterministic = order === 0 || (REPEATABLE_KINDS.has(kind) && context.changeId == null);
-      const slot = context.eventRef ?? (nonDeterministic ? randomUUID() : `${orderUpdatedAt}:${context.changeId ?? 0}:${context.shopStep ?? ''}`);
+      const { assignmentEpoch, slot } = buildOutboxSlot({ kind, order, context, orderRow });
       let inserted = 0;
       for (const target of targets) {
-        const destKey = target.transport === 'webpush' ? `wp:${sha256(target.destination)}` : `nt:${target.destination}`;
-        const dedupKey = `${order}:${assignmentEpoch}:${kind}:${target.userId}:${destKey}:${slot}`;
-        const res = await run(
-          `INSERT OR IGNORE INTO push_outbox (
-            dedup_key, order_id, assignment_epoch, user_id, transport, destination,
-            kind, path, change_id, shop_step, occurred_at, expires_at, attempts, next_attempt_at, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending')`,
-          dedupKey, order, assignmentEpoch, target.userId, target.transport, target.destination,
-          kind, path ?? null, context.changeId ?? null, context.shopStep ?? null, now, expiresAt, now,
-        );
-        if (Number(res.changes ?? 0) > 0) inserted++;
+        if (await insertOutboxTarget({ run, target, order, assignmentEpoch, kind, path, context, now, expiresAt, slot })) inserted++;
       }
       return inserted;
     };
@@ -289,54 +322,112 @@ export class SqlitePushOutbox {
   private async freshnessReason(row: SqliteOutboxRow, now: number): Promise<string | null> {
     if (!PUSH_KINDS.includes(row.kind)) return 'invalid_kind';
     if (row.expires_at <= now) return 'expired_ttl';
-    const { db, one, releaseBeforeMs } = this.deps;
+    const userCheck = await this.checkUserFreshness(row);
+    if (userCheck.reason) return userCheck.reason;
+    const orderCheck = await this.checkOrderFreshness(row, userCheck.value!, now);
+    if (orderCheck.reason) return orderCheck.reason;
+    if (!orderCheck.value) return null;
+    const shopReason = await this.checkShopStepFreshness(row, orderCheck.value);
+    if (shopReason) return shopReason;
+    return null;
+  }
+
+  private async checkUserFreshness(row: SqliteOutboxRow): Promise<FreshnessResult<Row>> {
+    const { one } = this.deps;
     const user = await one(
       `SELECT id, role, status FROM users WHERE id = ? AND (status = 'active'
          OR (status = 'pending' AND role = 'driver' AND ? = 'support_reply' AND ? = '/support'))`,
       row.user_id, row.kind, row.path,
     );
-    if (!user || suppressAdminPush(user.role)) return 'user_ineligible';
-    if (row.path?.startsWith('/admin') && user.role !== 'admin') return 'role_revoked';
-    if (row.path?.startsWith('/driver') && user.role !== 'driver') return 'role_revoked';
-    if (row.order_id > 0) {
-      const order = await one('SELECT id, service, status, customer_id, driver_id, scheduled_for, job_alerted_at, assignment_epoch FROM orders WHERE id = ?', row.order_id);
-      if (!order) return 'order_missing';
-      if (Number(order.assignment_epoch ?? 0) !== row.assignment_epoch) return 'superseded_epoch';
-      if (row.kind === 'job' || row.kind === 'offer') {
-        if (order.status !== 'searching') return 'superseded_state';
-        if (order.scheduled_for != null && (Number(order.scheduled_for) <= now || (order.job_alerted_at == null && Number(order.scheduled_for) > now + releaseBeforeMs)))
-          return 'schedule_window_closed';
-        if (row.kind === 'job') {
-          if (user.role !== 'driver') return 'role_revoked';
-          if (await driverDocumentRefusal(db, row.user_id, now)) return 'document_invalid';
-        }
-      } else if (row.kind === 'unaccepted' || row.kind === 'released') {
-        if (order.status !== 'searching') return 'superseded_state';
-      } else if (row.kind === 'location_silent') {
-        if (!['assigned', 'at_pickup', 'in_transit'].includes(String(order.status)) || Number(order.driver_id) !== row.user_id
-          || await one('SELECT 1 FROM driver_locations WHERE driver_id = ? AND updated_at > ?', row.user_id, row.occurred_at)) return 'superseded_state';
-      } else if (row.kind === 'offer_accepted') {
-        if (order.status !== 'assigned' || Number(order.driver_id) !== row.user_id) return 'superseded_state';
-      } else {
-        if (order.status === 'cancelled' && row.kind !== 'cancelled' && !(order.service === 'shop' && row.kind === 'shop_update')) {
-          return 'order_cancelled';
-        }
-        if (user.role !== 'admin' && row.user_id !== Number(order.customer_id) && row.user_id !== Number(order.driver_id)) {
-          // Dual-role accounts (driver + merchant owner) own shops while users.role is 'driver': authorize by ownership.
-          const merchantOwner = order.service === 'shop'
-            && await one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = ? AND m.owner_user_id = ?', order.id, row.user_id);
-          if (!merchantOwner) return 'party_revoked';
-        }
-      }
-      if (row.shop_step !== null) {
-        const shopOrder = await one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order.id);
-        const liveState = shopOrder ? String(shopOrder.merchant_state ?? '') : '';
-        // Suppress delayed notices whose shop step moved on (except merchant_order edits reaching a just-accepted order unless terminal).
-        if (!shopOrder || (liveState !== row.shop_step && (row.kind !== 'merchant_order' || ['rejected', 'expired', 'handed_over'].includes(liveState)))) {
-          return 'superseded_shop_step';
-        }
-      }
+    if (!user) return { reason: 'user_ineligible' };
+    if (suppressAdminPush(user.role)) return { reason: 'user_ineligible' };
+    if (row.path?.startsWith('/admin') && user.role !== 'admin') return { reason: 'role_revoked' };
+    if (row.path?.startsWith('/driver') && user.role !== 'driver') return { reason: 'role_revoked' };
+    return { value: user, reason: null };
+  }
+
+  private async checkOrderFreshness(row: SqliteOutboxRow, user: Row, now: number): Promise<FreshnessResult<Row>> {
+    if (!(row.order_id > 0)) return { reason: null };
+    const order = await this.deps.one('SELECT id, service, status, customer_id, driver_id, scheduled_for, job_alerted_at, assignment_epoch FROM orders WHERE id = ?', row.order_id);
+    if (!order) return { reason: 'order_missing' };
+    if (Number(order.assignment_epoch ?? 0) !== row.assignment_epoch) return { reason: 'superseded_epoch' };
+    if (row.kind === 'job' || row.kind === 'offer') {
+      const reason = await this.checkJobOrOfferFreshness(row, order, user, now);
+      if (reason) return { reason };
+      return { value: order, reason: null };
     }
+    const reason = await this.checkOrderPartyFreshness(row, order, user);
+    if (reason) return { reason };
+    return { value: order, reason: null };
+  }
+
+  private async checkJobOrOfferFreshness(row: SqliteOutboxRow, order: Row, user: Row, now: number): Promise<string | null> {
+    const { db, releaseBeforeMs } = this.deps;
+    if (order.status !== 'searching') return 'superseded_state';
+    if (order.scheduled_for != null) {
+      if (Number(order.scheduled_for) <= now) return 'schedule_window_closed';
+      if (order.job_alerted_at == null && Number(order.scheduled_for) > now + releaseBeforeMs) return 'schedule_window_closed';
+    }
+    if (row.kind !== 'job') return null;
+    if (user.role !== 'driver') return 'role_revoked';
+    if (await driverDocumentRefusal(db, row.user_id, now)) return 'document_invalid';
+    return null;
+  }
+
+  private checkSearchingOrderFreshness(order: Row): string | null {
+    if (order.status !== 'searching') return 'superseded_state';
+    return null;
+  }
+
+  private checkOfferAcceptedFreshness(row: SqliteOutboxRow, order: Row): string | null {
+    if (order.status !== 'assigned') return 'superseded_state';
+    if (Number(order.driver_id) !== row.user_id) return 'superseded_state';
+    return null;
+  }
+
+  private async checkOrderPartyFreshness(row: SqliteOutboxRow, order: Row, user: Row): Promise<string | null> {
+    if (row.kind === 'unaccepted' || row.kind === 'released') return this.checkSearchingOrderFreshness(order);
+    if (row.kind === 'location_silent') return this.checkLocationFreshness(row, order);
+    if (row.kind === 'offer_accepted') return this.checkOfferAcceptedFreshness(row, order);
+    return this.checkGeneralOrderFreshness(row, order, user);
+  }
+
+  private async checkLocationFreshness(row: SqliteOutboxRow, order: Row): Promise<string | null> {
+    if (!['assigned', 'at_pickup', 'in_transit'].includes(String(order.status))) return 'superseded_state';
+    if (Number(order.driver_id) !== row.user_id) return 'superseded_state';
+    if (await this.deps.one('SELECT 1 FROM driver_locations WHERE driver_id = ? AND updated_at > ?', row.user_id, row.occurred_at)) return 'superseded_state';
+    return null;
+  }
+
+  private checkCancelledOrderFreshness(row: SqliteOutboxRow, order: Row): string | null {
+    if (order.status !== 'cancelled') return null;
+    if (row.kind === 'cancelled') return null;
+    if (order.service === 'shop' && row.kind === 'shop_update') return null;
+    return 'order_cancelled';
+  }
+
+  private async checkGeneralOrderFreshness(row: SqliteOutboxRow, order: Row, user: Row): Promise<string | null> {
+    const cancelledReason = this.checkCancelledOrderFreshness(row, order);
+    if (cancelledReason) return cancelledReason;
+    if (user.role === 'admin') return null;
+    if (row.user_id === Number(order.customer_id)) return null;
+    if (row.user_id === Number(order.driver_id)) return null;
+    // Dual-role accounts (driver + merchant owner) own shops while users.role is 'driver': authorize by ownership.
+    const merchantOwner = order.service === 'shop'
+      && await this.deps.one('SELECT 1 FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE s.order_id = ? AND m.owner_user_id = ?', order.id, row.user_id);
+    if (!merchantOwner) return 'party_revoked';
+    return null;
+  }
+
+  private async checkShopStepFreshness(row: SqliteOutboxRow, order: Row): Promise<string | null> {
+    if (row.shop_step === null) return null;
+    const shopOrder = await this.deps.one('SELECT merchant_state FROM shop_orders WHERE order_id = ?', order.id);
+    const liveState = shopOrder ? String(shopOrder.merchant_state ?? '') : '';
+    // Suppress delayed notices whose shop step moved on (except merchant_order edits reaching a just-accepted order unless terminal).
+    if (!shopOrder) return 'superseded_shop_step';
+    if (liveState === row.shop_step) return null;
+    if (row.kind !== 'merchant_order') return 'superseded_shop_step';
+    if (['rejected', 'expired', 'handed_over'].includes(liveState)) return 'superseded_shop_step';
     return null;
   }
 

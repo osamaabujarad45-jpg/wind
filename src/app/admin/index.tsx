@@ -14,7 +14,7 @@ import { isolate, ltr, orderCode, type Order, type OrderStatus, aloud } from '..
 import { useOnce } from '../../use-once';
 import { Badge, Button, confirm, Empty, ErrorText, Field, haptic, Header, IconButton, Loading, Press, Row, Screen, Txt, useCopy } from '../../ui';
 import { fill } from '../../copy';
-import { brandInk, face, radius, sizes, space } from '../../theme';
+import { face, radius, sizes, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Banner, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
 
@@ -240,13 +240,13 @@ export default function Dashboard() {
       {!!data.alertProblem && <View style={{ marginBottom: space[2] }}>
         <Banner icon="notifications-off-outline" tone="attention" text={c.alertPhoneMissing} action={c.alertPhoneSet} onAction={() => router.navigate('/admin/settings')} />
       </View>}
-      {data.openIncidents > 0 && <Shortcut label={c.safetyIncidents} count={data.openIncidents}
+      {data.openIncidents > 0 && <Shortcut tone="attention" label={c.safetyIncidents} count={data.openIncidents}
         onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'safety' } })} />}
       {/* What waits for a decision leads, above the money: an ops screen opens on "needs you" (UI review, 23 Nov). */}
       {/* A failed delivery waits for a decision, and so does a report: production sends no admin push about either. */}
-      {!!data.statuses.on_hold && <Shortcut label={c.on_hold} count={data.statuses.on_hold} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'on_hold' } })} />}
-      {!!data.openDisputes && <Shortcut label={c.disputes} count={data.openDisputes} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'disputes' } })} />}
-      {!!data.shopAttention && shopOn && <Shortcut label={c.adminShopAttention} count={data.shopAttention} onPress={() => router.navigate('/admin/merchants')} />}
+      {!!data.statuses.on_hold && <Shortcut tone="attention" label={c.on_hold} count={data.statuses.on_hold} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'on_hold' } })} />}
+      {!!data.openDisputes && <Shortcut tone="attention" label={c.disputes} count={data.openDisputes} onPress={() => router.navigate({ pathname: '/admin/orders', params: { filter: 'disputes' } })} />}
+      {!!data.shopAttention && shopOn && <Shortcut tone="attention" label={c.adminShopAttention} count={data.shopAttention} onPress={() => router.navigate('/admin/merchants')} />}
       {(data.pendingDrivers > 0 || data.pendingSubscriptions > 0 || !!data.pendingShops || !!data.pendingPlaceSuggestions || !!data.openSupport) && <>
         {!!data.openSupport && <Shortcut label={c.supportOpenCount} count={data.openSupport} onPress={() => router.navigate('/admin/support')} />}
         {/* every approval opens the one Approvals queue */}
@@ -321,14 +321,16 @@ function ReviewLink({ href, label, children }: { href: Href; label: string; chil
   </Press>;
 }
 
-function Shortcut({ label, count, onPress }: { label: string; count: number; onPress: () => void }) {
+function Shortcut({ label, count, onPress, tone = 'neutral' }: { label: string; count: number; onPress: () => void; tone?: 'attention' | 'neutral' }) {
   const { palette } = useTheme();
   const { rtl } = useCopy();
+  const fillTone = tone === 'attention' ? { backgroundColor: palette.warnPale } : { backgroundColor: palette.muted };
+  const ink = tone === 'attention' ? palette.warn : palette.ink;
   return <Press accessibilityLabel={`${label}: ${count}`} onPress={onPress}>
     <AdminLine style={{ paddingVertical: 0 }}>
       <Row style={{ minHeight: sizes.control }}>
-        <View style={{ minWidth: 32, minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.sm, backgroundColor: palette.clay, alignItems: 'center', justifyContent: 'center' }}>
-          <Txt variant="title" style={{ color: brandInk, fontVariant: ['tabular-nums'] }}>{count}</Txt>
+        <View style={{ minWidth: 32, minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', ...fillTone }}>
+          <Txt variant="title" style={{ color: ink, fontVariant: ['tabular-nums'] }}>{count}</Txt>
         </View>
         <Txt variant="label" style={{ flex: 1 }}>{label}</Txt>
         <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={18} color={palette.secondary} />

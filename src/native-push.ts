@@ -5,12 +5,25 @@ import { Platform } from 'react-native';
 import { api, apiSessionRevision, storage } from './api';
 import { apiSessionCredential, errorCode } from './api-client';
 import { router } from 'expo-router';
-import type { User } from './model';
 import { DEFAULT_PUSH_CHANNEL, PUSH_CHANNEL_SET, PUSH_CHANNELS } from './push-channels.ts';
 import { setNativePushRegistered } from './push-state.ts';
+import {
+  accountHasProfiles,
+  canAccountOpenTap,
+  extractOrderId,
+  modesAligned,
+  parsePushTap,
+  profileFallbackRoute,
+  resolvePushRoute,
+  tapIdentifier,
+  type NotificationResponseLike,
+  type PushAccount,
+  type PushTap,
+} from './push-route.ts';
 
-type NavigationAccount = { user: Pick<User, 'id' | 'role' | 'status' | 'accountMode' | 'modeRevision'> } | null;
+type NavigationAccount = PushAccount | null;
 let syncNavigation: (ready: boolean, me: NavigationAccount) => void = () => {};
+let clearPendingNavigation: () => void = () => {};
 export function syncNativePushNavigation(sessionReady: boolean, me: NavigationAccount) { syncNavigation(sessionReady, me); }
 
 // Foreground pushes must still surface, and a tap must land on the linked
@@ -21,12 +34,11 @@ if (Platform.OS !== 'web') {
   });
   // T37: a tap that LAUNCHED the app never reaches the listener — the response is waiting in
   // getLastNotificationResponseAsync. Hold every tap until the session and its route guards are ready.
-  type Tap = { identifier: string; url: string; kind?: string; recipient?: number };
-  type PendingTarget = Tap & { credential: string | null };
+  type PendingTarget = PushTap & { credential: string | null };
   let readyRevision: number | undefined, account: NavigationAccount = null, pending: PendingTarget | null = null;
   let received = 0;
   const recentTaps = new Set<string>();
-  const remember = (tap: Tap) => {
+  const remember = (tap: PushTap) => {
     if (recentTaps.has(tap.identifier)) return false;
     if (recentTaps.size >= 64) recentTaps.delete(recentTaps.values().next().value!);
     recentTaps.add(tap.identifier);
@@ -35,19 +47,6 @@ if (Platform.OS !== 'web') {
   const startupRevision = apiSessionRevision();
   // Start this read before either Expo response path can resume after a new sign-in.
   const startupCredential = storage.get('token').catch(() => null);
-  const allowed = (url: string, role: User['role']) => {
-    if (url === '/support' || /^\/profiles(?:\?notice=[A-Za-z0-9_-]{24})?$/.test(url) || /^\/(?:order|receipt)\/[1-9]\d*$/.test(url)) return true;
-    if (role === 'driver') return /^\/driver(?:\/(?:earnings|account))?$/.test(url);
-    if (role === 'admin') return /^\/admin(?:\/(?:users|orders|cash|subscriptions|merchants|support))?$/.test(url);
-    return url === '/account' || url === '/merchant' || /^\/merchant\/order\/[1-9]\d*$/.test(url);
-  };
-  const tapFrom = (response: Notifications.NotificationResponse | null): Tap | null => {
-    const request = response?.notification.request;
-    const { url, kind, recipient } = request?.content.data ?? {};
-    if (!request?.identifier || typeof url !== 'string' || url !== url.trim() || !/^\/(?!\/)[^\\]*$/.test(url)) return null;
-    if (recipient !== undefined && (typeof recipient !== 'number' || !Number.isSafeInteger(recipient) || recipient < 1)) return null;
-    return { identifier: request.identifier, url, kind: typeof kind === 'string' ? kind : undefined, recipient };
-  };
   const consume = (identifier: string) => {
     // Expo keeps the last response until it is cleared. Leave a later notification intact.
     try {
@@ -55,47 +54,71 @@ if (Platform.OS !== 'web') {
         Notifications.clearLastNotificationResponse();
     } catch { /* A notification is only a hint. */ }
   };
+  const clearAllLastResponse = () => {
+    try { Notifications.clearLastNotificationResponse?.(); } catch { /* A notification is only a hint. */ }
+  };
+  const verifyOrderRoute = async (url: string, current: PushAccount): Promise<string | null> => {
+    const orderId = extractOrderId(url);
+    if (!orderId) return url;
+    try {
+      const order = await api<{ service?: string } | undefined>(`/orders/${orderId}`);
+      if (url.startsWith('/merchant') && order?.service && order.service !== 'shop') {
+        return accountHasProfiles(current) ? '/profiles' : null;
+      }
+      return url;
+    } catch (error) {
+      if (!['forbidden', 'not_found', 'mode_changed'].includes(errorCode(error))) return null;
+      return accountHasProfiles(current) ? '/profiles' : null;
+    }
+  };
+  const canCommitNavigation = (target: PendingTarget, current: PushAccount, revision: number, arrival: number): boolean =>
+    arrival === received
+    && readyRevision === revision
+    && revision === apiSessionRevision()
+    && target.credential === apiSessionCredential()
+    && account !== null
+    && account.user.id === current.user.id
+    && canAccountOpenTap(target, account);
+  const resolveProfileTap = async (target: PendingTarget, expectedUser: PushAccount['user'], revision: number, arrival: number) => {
+    const current = await api<PushAccount>('/me');
+    if (current.user.id !== expectedUser.id || !canAccountOpenTap(target, current)) return;
+    const candidate = resolvePushRoute(target.url, current) ?? profileFallbackRoute(target.url, current);
+    if (!candidate) return;
+    const verified = await verifyOrderRoute(candidate, current);
+    if (!verified || !canCommitNavigation(target, current, revision, arrival)) return;
+    const finalUrl = !modesAligned(account!, current) && !verified.startsWith('/profiles')
+      ? (accountHasProfiles(current) ? '/profiles' : null)
+      : verified;
+    if (finalUrl) router.replace(finalUrl as never);
+  };
   const flush = () => {
     if (readyRevision !== apiSessionRevision() || !pending) return;
     const target = pending;
     pending = null; // a stale or refused tap is never retried under another account
     consume(target.identifier);
-    if (!target.credential || target.credential !== apiSessionCredential()
-      || !account || (target.recipient !== undefined && target.recipient !== account.user.id)) return;
-    const user = account.user;
-    // An approval tap can arrive before the foreground session refresh. The driver screen has its own pending gate.
-    const pendingDriverTap = user.status === 'pending' && user.role === 'driver' && target.recipient === user.id
-      && ((target.kind === 'support_reply' && target.url === '/support') || (target.kind === 'approved' && target.url === '/driver'));
-    if (user.status !== 'active' && !pendingDriverTap) return;
-    if (user.accountMode) {
-      const revision = apiSessionRevision();
-      const arrival = received;
-      void (async () => {
-        const current = (await api<{ user: NonNullable<NavigationAccount>['user'] }>('/me')).user;
-        if (current.id !== user.id || current.status !== 'active') return;
-        let url = allowed(target.url, current.role) ? target.url : '/profiles';
-        const detail = /^\/(?:order|receipt|merchant\/order)\/([1-9]\d*)$/.exec(url);
-        if (detail) {
-          if (url.startsWith('/merchant') && current.accountMode !== 'shop') url = '/profiles';
-          else try { await api(`/orders/${detail[1]}`); }
-          catch (error) { if (!['forbidden','not_found','mode_changed'].includes(errorCode(error))) return; url = '/profiles'; }
-        }
-        if (arrival !== received || readyRevision !== revision || revision !== apiSessionRevision()
-            || target.credential !== apiSessionCredential() || account?.user.id !== current.id || account.user.status !== 'active') return;
-        router.replace(url as never);
-      })().catch(() => {});
+    if (!target.credential || target.credential !== apiSessionCredential() || !account) return;
+    if (!canAccountOpenTap(target, account)) return;
+    if (accountHasProfiles(account)) {
+      void resolveProfileTap(target, account.user, apiSessionRevision(), received).catch(() => {});
       return;
     }
-    if (!allowed(target.url, user.role)) return;
-    router.replace(target.url as never);
+    const url = resolvePushRoute(target.url, account);
+    if (url) router.replace(url as never);
   };
-  const queue = (tap: Tap, credential: string | null) => {
+  const queue = (tap: PushTap, credential: string | null) => {
     pending = { ...tap, credential };
     flush();
   };
+  const readTapOrConsume = (response: NotificationResponseLike): PushTap | null => {
+    const tap = parsePushTap(response);
+    if (tap) return tap;
+    const id = tapIdentifier(response);
+    if (id) consume(id);
+    return null;
+  };
   const initialArrival = received;
   Notifications.addNotificationResponseReceivedListener(response => {
-    const tap = tapFrom(response);
+    const tap = readTapOrConsume(response);
     if (!tap || !remember(tap)) return;
     const arrival = ++received;
     const credential = apiSessionCredential();
@@ -107,13 +130,67 @@ if (Platform.OS !== 'web') {
     void startupCredential.then(saved => { if (arrival === received) queue(tap, saved); });
   });
   void Promise.all([startupCredential, Notifications.getLastNotificationResponseAsync()]).then(([credential, response]) => {
-    const tap = tapFrom(response);
+    const tap = readTapOrConsume(response);
     if (tap && initialArrival === received && remember(tap)) queue(tap, credential);
   }).catch(() => { /* No cold-start tap. */ });
   syncNavigation = (sessionReady, me) => {
     readyRevision = sessionReady ? apiSessionRevision() : undefined;
     account = me;
     flush();
+  };
+  clearPendingNavigation = () => {
+    received++;
+    if (pending) consume(pending.identifier);
+    pending = null;
+    readyRevision = undefined;
+    account = null;
+    clearAllLastResponse();
+  };
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let webReady = false;
+  let webAccount: NavigationAccount = null;
+  const toLocalPushPath = (rawUrl: unknown): string | null => {
+    if (typeof rawUrl !== 'string') return null;
+    if (!/^https?:\/\//.test(rawUrl)) return rawUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      if (typeof window !== 'undefined' && parsed.origin !== window.location.origin) return null;
+      return `${parsed.pathname}${parsed.search}`;
+    } catch { return null; }
+  };
+  const currentWebUserId = () => (webReady && webAccount?.user.status === 'active' ? webAccount.user.id : null);
+  const postSession = () => {
+    const userId = currentWebUserId();
+    try {
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'wind:session', userId });
+        return;
+      }
+      void navigator.serviceWorker.ready?.then(reg => {
+        if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'wind:session', userId: currentWebUserId() });
+      }).catch(() => {});
+    } catch { /* sw optional */ }
+  };
+  const parseWebPushEvent = (event: MessageEvent): PushTap | null => {
+    const data = event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : null;
+    if (!data || data.type !== 'wind:push-click') return null;
+    const localPath = toLocalPushPath(data.url);
+    if (!localPath) return null;
+    return parsePushTap({ notification: { request: { identifier: `web:${Date.now()}`, content: { data: { url: localPath, recipient: data.recipient, kind: data.kind } } } } });
+  };
+  const handleWebPushMessage = (event: MessageEvent) => {
+    if (!webReady || !webAccount) return;
+    const tap = parseWebPushEvent(event);
+    if (!tap || !canAccountOpenTap(tap, webAccount)) return;
+    const target = resolvePushRoute(tap.url, webAccount) ?? profileFallbackRoute(tap.url, webAccount);
+    if (target) router.replace(target as never);
+  };
+  navigator.serviceWorker.addEventListener('message', handleWebPushMessage);
+  navigator.serviceWorker.addEventListener('controllerchange', postSession);
+  syncNavigation = (sessionReady, me) => {
+    webReady = sessionReady;
+    webAccount = me;
+    postSession();
   };
 }
 
@@ -210,6 +287,7 @@ export async function nativePushState(): Promise<'on' | 'off' | 'denied' | 'unsu
 export async function unregisterNativePush(): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
+    clearPendingNavigation();
     setNativePushRegistered(null);
     const deviceId = await storage.get('pushDeviceId');
     if (deviceId) await api('/push/native/unregister', { deviceId });

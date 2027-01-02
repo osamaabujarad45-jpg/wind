@@ -15,6 +15,7 @@ export function parseRetryAfterMs(header: string | null | undefined, now = Date.
     const seconds = Number(trimmed);
     return Number.isFinite(seconds) ? seconds * 1000 : undefined;
   }
+  if (/^[-+]?\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
   const at = Date.parse(trimmed);
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
@@ -35,23 +36,58 @@ export class ApiError extends Error {
 
 /** app.json version as major·10000 + minor·100 + patch; tests keep the two equal. The server gates on it (426). */
 export const CLIENT_BUILD = 10122;
+const UPDATE_CHECK_PATH = '/api/health?clientCheck=1';
 let updateRequired = false;
 let updateRefusal: string | null = null; // the request the server refused, METHOD and address
 let updateRefusals = 0;
+let lastApiOrigin: string | null = null;
 const updateListeners = new Set<() => void>();
 export const clientUpdateRequired = () => updateRequired;
+function originOf(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null;
+  } catch { return null; }
+}
+function clientUpdateProbeUrl(refused: string | null, fallbackProbeUrl?: string): string | null {
+  if (!refused) return null;
+  if (refused.startsWith('GET ')) return refused.slice(4);
+  const space = refused.indexOf(' ');
+  const origin = space >= 0 ? originOf(refused.slice(space + 1)) : null;
+  if (origin) return `${origin}${UPDATE_CHECK_PATH}`;
+  if (fallbackProbeUrl && originOf(fallbackProbeUrl)) return fallbackProbeUrl;
+  return lastApiOrigin ? `${lastApiOrigin}${UPDATE_CHECK_PATH}` : null;
+}
+function passedVersionGate(error: unknown) {
+  if (!(error instanceof ApiError) || error.message === 'session_changed') return false;
+  const status = error.status;
+  return status !== undefined && status !== 426 && status >= 400 && status < 500;
+}
+function updateErrorCode(error: unknown): unknown {
+  if (typeof error === 'string') return error;
+  if (error instanceof ApiError) return error.message;
+  if (error && typeof error === 'object' && 'error' in error) return (error as { error?: unknown }).error;
+  return undefined;
+}
+function shouldReplaceRefusal(current: string | null, next: string) {
+  if (!current) return true;
+  if (next.startsWith('GET ')) return false;
+  return next.includes(' ') || !current.includes(' ');
+}
 /**
- * Asks again only what is safe to repeat: a refused read. A refused write is not repeated, and another address answering says
- * nothing about it, so that requirement stays until the app is updated. True once the server accepts this build again.
+ * Re-checks whether the server accepts this build without replaying a refused write.
+ * Repeats a refused read directly; for a refused write, probes GET /api/health?clientCheck=1.
+ * Returns true once the server accepts this build again.
  */
-export async function recheckClientUpdate() {
+export async function recheckClientUpdate(fallbackProbeUrl?: string) {
   const refused = updateRefusal, count = updateRefusals;
-  if (!updateRequired || !refused?.startsWith('GET ')) return !updateRequired;
-  try { await request(refused.slice(4)); }
+  if (!updateRequired) return true;
+  const probeUrl = clientUpdateProbeUrl(refused, fallbackProbeUrl);
+  if (!probeUrl) return false;
+  try { await request(probeUrl); }
   catch (error) {
     // Any other refusal (a signed-out session, say) came from past the version gate.
-    const status = error instanceof ApiError && error.message !== 'session_changed' ? error.status : undefined;
-    if (status === undefined || status === 426 || status < 400 || status >= 500) throw error;
+    if (!passedVersionGate(error)) throw error;
   }
   if (updateRefusals !== count) return false; // refused again meanwhile
   updateRequired = false; updateRefusal = null;
@@ -61,16 +97,10 @@ export async function recheckClientUpdate() {
 export function subscribeClientUpdate(listener: () => void) { updateListeners.add(listener); return () => { updateListeners.delete(listener); }; }
 /** `refused` is the request the server refused. A native upload names none: it is a write, so nothing repeats it. */
 export function noteClientUpdateRequired(error: unknown = 'client_update_required', refused = 'POST') {
-  const code = typeof error === 'string'
-    ? error
-    : error instanceof ApiError
-      ? error.message
-      : error && typeof error === 'object' && 'error' in error
-        ? (error as { error?: unknown }).error
-        : undefined;
-  if (code !== 'client_update_required') return;
+  if (updateErrorCode(error) !== 'client_update_required') return;
   updateRefusals++;
-  if (!updateRefusal || !refused.startsWith('GET ')) updateRefusal = refused; // a refused write outranks a refused read
+  // A refused write outranks a refused read, without discarding a known origin for a bare verb.
+  if (shouldReplaceRefusal(updateRefusal, refused)) updateRefusal = refused;
   if (updateRequired) return;
   updateRequired = true;
   for (const listener of [...updateListeners]) listener();
@@ -153,20 +183,56 @@ export class JpegUpload {
   }
 }
 
-// A read, a write that carries its own request id, and a safety report (one open report per person) are answered by the server
-// the same way however often they arrive. Only these are repeated after a dropped connection.
-const repeatable = (url: string, verb: string, body?: object) => verb === 'GET' ? !body
-  : typeof (body as { requestId?: unknown } | undefined)?.requestId === 'string' || /\/orders\/\d+\/sos(?:\?|$)/.test(url);
+// A payout or refund records successes, but a refusal may be lost. Retrying
+// after the balance changes could turn that refusal into a new debit.
+function repeatable(url: string, verb: string, body?: object) {
+  if (verb === 'GET') return !body;
+  if (/\/admin\/(?:merchants\/\d+\/payout|orders\/\d+\/shop\/refund)\/?(?:\?|$)/.test(url)) return false;
+  return typeof (body as { requestId?: unknown } | undefined)?.requestId === 'string' || /\/orders\/\d+\/sos(?:\?|$)/.test(url);
+}
 // Every Wind refusal names its error. A page from whatever stands in between (a proxy, a host without the app) decides nothing,
 // so its "403" or "404" must not read as the server's own refusal and clear a saved command.
 const foreignStatus = (res: Response) => res.status >= 500 || res.status === 408 || res.status === 429 ? res.status : 502;
 // A live answer may be held for 12 s by the server, and a photo is up to 700 KB on a slow uplink; everything else is a few KB.
 const budgetMs = (url: string, body?: object) => body instanceof JpegUpload ? 60_000 : /\/live\?/.test(url) ? 30_000 : 20_000;
 
+function sessionChangedError(res: Response, data: unknown) {
+  const errCode = (data as { error?: unknown } | null)?.error;
+  return Object.assign(new ApiError('session_changed', 401), {
+    servedStatus: res.status,
+    ...(typeof errCode === 'string' && { servedError: errCode }),
+  });
+}
+
+const OFFER_VERBS = new Set(['accept', 'decline']);
+const OFFER_CATEGORIES = new Set(['invalid', 'authentication', 'unavailable', 'conflict', 'transient']);
+const OFFER_RECOVERIES = new Set(['review', 'sign_in', 'stop', 'refresh', 'reconcile']);
+
+function validOfferFailure(data: { error?: unknown; offerFailure?: import('./journey-contracts.ts').OfferFailure }) {
+  const failure = data?.offerFailure;
+  if (!failure || failure.schemaVersion !== 1) return undefined;
+  if (failure.code !== data.error) return undefined;
+  if (!OFFER_VERBS.has(failure.verb) || !OFFER_CATEGORIES.has(failure.category)) return undefined;
+  return OFFER_RECOVERIES.has(failure.recovery) ? failure : undefined;
+}
+
+function retryAfterReferenceMs(res: Response, receivedAt: number): number {
+  const dateHeader = res.headers?.get?.('date');
+  const parsed = dateHeader ? Date.parse(dateHeader) : NaN;
+  return Number.isFinite(parsed) ? parsed : receivedAt;
+}
+
+function responseApiError(res: Response, data: { error?: unknown; offerFailure?: import('./journey-contracts.ts').OfferFailure; reference?: unknown }, retryAfterMs: number | undefined) {
+  if (typeof data?.error !== 'string') return new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
+  return new ApiError(data.error, res.status, validOfferFailure(data), data?.reference, retryAfterMs);
+}
+
 export async function request<T>(url: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
   const requestToken = token, requestRevision = sessionRevision, unauthorized = onUnauthorized;
   const requestMode = modeRevision;
   const verb = method ?? (body ? 'POST' : 'GET');
+  const origin = originOf(url);
+  if (origin) lastApiOrigin = origin;
   const startedAt = Date.now(), startedMonotonic = performance.now();
   let responseStatus: number | undefined, succeeded = false;
   const controller = new AbortController();
@@ -216,27 +282,19 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     }
     const { res, receivedAt, rawText } = reply;
     responseStatus = res.status;
-    const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), receivedAt) : undefined;
+    const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), retryAfterReferenceMs(res, receivedAt)) : undefined;
     let data;
     try { data = rawText === undefined ? await res.json() : JSON.parse(rawText); }
     catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
     if (res.status === 426) noteClientUpdateRequired(data?.error, `${verb} ${url}`);
-    // The reply belongs to a session that is gone. Its status is kept (servedStatus) for a caller that must settle its own
-    // device state, as a cash command refused for good (Sol R16-M1); nothing else reads it.
-    if (requestToken !== token || requestRevision !== sessionRevision)
-      throw Object.assign(new ApiError('session_changed', 401), { servedStatus: res.status });
+    // The reply belongs to a session that is gone. Its status and Wind error code are kept for a caller that must settle
+    // its own device state, such as a cash or shop-money command refused for good (Sol R16-M1); nothing else reads them.
+    if (requestToken !== token || requestRevision !== sessionRevision) throw sessionChangedError(res, data);
     noteServerDate(res.headers.get('date'), receivedAt, Math.max(0, receivedAt - startedAt));
     if (res.status === 401 && requestToken && data?.error === 'unauthorized') unauthorized();
-    if (!res.ok) {
-      if (typeof data?.error !== 'string') throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
-      const failure = data?.offerFailure;
-      const valid = failure?.schemaVersion === 1 && ['accept','decline'].includes(failure.verb)
-        && failure.code === data?.error && ['invalid','authentication','unavailable','conflict','transient'].includes(failure.category)
-        && ['review','sign_in','stop','refresh','reconcile'].includes(failure.recovery);
-      throw new ApiError(data.error, res.status, valid ? failure : undefined, data?.reference, retryAfterMs);
-    }
+    if (!res.ok) throw responseApiError(res, data, retryAfterMs);
     try { validateApiResponse(url, data, verb, receivedAt + serverOffset()); }
     catch { throw new ApiError('invalid_response', 502); }
     noteResponseClock(data, Math.max(0, performance.now() - startedMonotonic));

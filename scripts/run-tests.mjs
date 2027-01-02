@@ -8,6 +8,7 @@ const suites = [
   "shop-options-w7.test.mjs",
   "shop-editor-ordering.test.mjs",
   "shop-admin-pending-reachability.test.mjs",
+  "shop-money-command.test.mjs",
   "shop-consent-batch-w7.test.mjs",
   "restriction-geometry.test.mjs",
   "journey-contracts.test.mjs",
@@ -38,6 +39,7 @@ const suites = [
   "deadline-recovery.test.mjs",
   "driver-location-diagnostics.test.mjs",
   "captain-earnings-layout.test.mjs",
+  "captain-declined-ui.test.mjs",
   "captain-night-slice3.test.mjs",
   "driver-multi-recipient.test.mjs",
   "recovery-storage.test.mjs",
@@ -80,6 +82,7 @@ const suites = [
   "ui-scale-ux-w4.test.mjs",
   "privacy-location.test.mjs",
   "policy-version.test.mjs",
+  "service-availability.test.mjs",
   "admin-settings.test.mjs",
   "admin-review.test.mjs",
   "admin-audit.test.mjs",
@@ -102,6 +105,7 @@ const suites = [
   "exceptions.test.mjs",
   "pickup.test.mjs",
   "custody.test.mjs",
+  "partner-reconciliation.test.mjs",
   "parcel-pickup-far.test.mjs",
   "parcel-lifecycle-gate.test.mjs",
   "courier-block.test.mjs",
@@ -158,6 +162,7 @@ const suites = [
   "booking-auth.test.mjs",
   "booking-gps-gesture.test.mjs",
   "booking-submit-guards.test.mjs",
+  "booking-submit.test.mjs",
   "booking-confirm-reentry.test.mjs",
   "booking-session-actions.test.mjs",
   "booking-retry-receipt.test.mjs",
@@ -174,6 +179,7 @@ const suites = [
   "map-sheet-closed-web.test.mjs",
   "remake-route-compact.test.mjs",
   "home-tracking-slice2.test.mjs",
+  "wave2-visual-craft.test.mjs",
   "booking-map-feedback.test.mjs",
   "driver-scope.test.mjs",
   "sqlite-review.test.mjs",
@@ -193,6 +199,7 @@ const suites = [
   "shop-w1a.test.mjs",
   "merchant-w1b.test.mjs",
   "merchant-w1b2.test.mjs",
+  "merchant-application.test.mjs",
   "shop-media.test.mjs",
   "shop-recovery.test.mjs",
   "shop-rules.test.mjs",
@@ -325,6 +332,7 @@ const suites = [
   "treasury-cm1-w3.test.mjs",
   "merchant-day.test.mjs",
   "pair-blocks.test.mjs",
+  "order-privacy.test.mjs",
   "corridor-reliability-w4.test.mjs",
   "shop-variants-batch-w5.test.mjs",
   "geo-sheet-w5.test.mjs",
@@ -338,7 +346,8 @@ const suites = [
   "shop-reorder-choice.test.mjs",
   "profile-receipt-interaction.test.mjs",
   "drill-owner.test.mjs",
-  "destination-change-draft.test.mjs"
+  "destination-change-draft.test.mjs",
+  "captain-active-poll.test.mjs"
 ];
 // Exempt with the reason it cannot run here. A new .test.mjs or .check.mjs must be listed above or
 // exempted here; the guard below fails the gate if one is silently orphaned.

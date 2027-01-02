@@ -84,6 +84,15 @@ export async function recordMedia(db: Persistence, merchantId: number, parsed: P
   return { photo, url: `/media/${photo}` };
 }
 
+// The catalogue write will overwrite the only record of this attachment.
+// Renew its upload grace under the same merchant lock, including on a clear.
+export async function retainReplacedPhoto(db: Persistence, merchantId: number, previous: string | null, next?: string | null) {
+  if (!previous || previous === next) return;
+  const [hash, extension] = previous.split('.');
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ? AND extension = ?',
+    Date.now(), merchantId, hash, extension);
+}
+
 async function unlinkUnowned(db: Persistence, hash: string, extension: string) {
   return db.transaction(async () => {
     await lockFile(db, hash);
@@ -108,23 +117,46 @@ export async function deleteShopMedia(db: Persistence, ownerId: number) {
     await removeShopPhoto(db, shop.id, row.sha256, row.extension);
 }
 
-const unreferenced = `created_at < ? AND NOT EXISTS (SELECT 1 FROM merchants m WHERE m.id = mm.merchant_id AND m.cover = mm.sha256 || '.' || mm.extension)
-  AND NOT EXISTS (SELECT 1 FROM merchant_items i WHERE i.merchant_id = mm.merchant_id AND i.photo = mm.sha256 || '.' || mm.extension)`;
-const nextDiskScan = new WeakMap<Persistence, number>();
-export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
-  const cutoff = now - 86_400_000;
-  const rows = await db.all(`SELECT merchant_id, sha256, extension FROM merchant_media mm WHERE ${unreferenced} LIMIT 100`, cutoff);
+// Order reads still join soft-deleted items for their photos. Otherwise the
+// last deletion starts a fresh grace period, even for a years-old upload.
+const unusedByCatalogue = `mm.created_at < ?
+  AND NOT EXISTS (SELECT 1 FROM merchants m WHERE m.id = mm.merchant_id AND m.cover = mm.sha256 || '.' || mm.extension)
+  AND NOT EXISTS (SELECT 1 FROM merchant_items i WHERE i.merchant_id = mm.merchant_id AND i.photo = mm.sha256 || '.' || mm.extension
+    AND (i.deleted_at IS NULL OR i.deleted_at >= ? OR EXISTS (
+      SELECT 1 FROM shop_orders o JOIN shop_lines l ON l.order_id = o.order_id
+      WHERE o.merchant_id = i.merchant_id AND l.item_id = i.id)))`;
+
+// Replacing an item changes the live join but not earlier basket snapshots.
+// Restrict the search to this shop and only expand baskets containing the hash.
+function unusedByOrders(db: Persistence) {
+  const lines = db.backend === 'postgres' ? "json_array_elements(s.body::json -> 'lines') AS line(value)" : "json_each(s.body, '$.lines') AS line";
+  return `NOT EXISTS (SELECT 1 FROM shop_orders o JOIN shop_snapshots s ON s.order_id = o.order_id
+    CROSS JOIN ${lines}
+    WHERE o.merchant_id = mm.merchant_id AND s.body LIKE '%' || mm.sha256 || '%'
+      AND line.value ->> 'photo' = '/media/' || mm.sha256 || '.' || mm.extension)`;
+}
+
+async function expireUnusedClaims(db: Persistence, cutoff: number) {
+  const unreferenced = `${unusedByCatalogue} AND ${unusedByOrders(db)}`;
+  const rows = await db.all(`SELECT merchant_id, sha256, extension FROM merchant_media mm WHERE ${unreferenced} LIMIT 100`, cutoff, cutoff);
   let removed = 0;
   for (const row of rows) {
     await db.transaction(async () => {
       if (db.backend === 'postgres') await db.one('SELECT id FROM merchants WHERE id = ? FOR UPDATE', row.merchant_id);
       const stillUnused = await db.one(`SELECT 1 FROM merchant_media mm WHERE merchant_id = ? AND sha256 = ? AND ${unreferenced}`,
-        row.merchant_id, row.sha256, cutoff);
+        row.merchant_id, row.sha256, cutoff, cutoff);
       if (!stillUnused) return;
       await removeShopPhoto(db, row.merchant_id, row.sha256, row.extension);
       removed++;
     }, { commandId: 'media-expiry' });
   }
+  return removed;
+}
+
+const nextDiskScan = new WeakMap<Persistence, number>();
+export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
+  const cutoff = now - 86_400_000;
+  const removed = await expireUnusedClaims(db, cutoff);
   // Recover a crash between rename and database commit, or during a temp write.
   if ((nextDiskScan.get(db) ?? 0) > now) return removed;
   nextDiskScan.set(db, now + 3_600_000);

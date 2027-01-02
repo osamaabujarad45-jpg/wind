@@ -3,6 +3,24 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
+// Measure words, not whole lines. A name or filter may wrap between words.
+export async function checkWholeWords(locator, description) {
+  const splits = await locator.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const words = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (const match of node.textContent.matchAll(/[\p{L}\p{M}]+/gu)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        if (new Set([...range.getClientRects()].map(r => r.top)).size !== 1) words.push(match[0]);
+      }
+    }
+    return words;
+  });
+  assert.deepEqual(splits, [], description);
+}
+
 // Help leaves the form mounted. Back must preserve typing without revealing the password.
 export async function checkPasswordAfterHelp(page, c) {
   const input = page.getByLabel(c.password, { exact: true });

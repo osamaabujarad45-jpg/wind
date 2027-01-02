@@ -14,7 +14,7 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, bookedAhead, pickupPayCents, canTake, city, captainShareOf, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
+import { activeStatuses, isOpen, bookedAhead, pickupPayCents, canTake, city, captainShareOf, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
@@ -97,6 +97,52 @@ export default function OrderScreen() {
   return <OrderDetail key={`${me?.user.id}:${me?.user.role}:${me?.accountProfile?.revision ?? ''}:${id ?? ''}`} me={me} />;
 }
 
+function liveOrderPath(id: string, order?: Order) {
+  if (!order || !isLiveWatchableStatus(order.status)) return null;
+  const path = `/orders/${id}/live?privacy=1`;
+  if (!order.driverId || !tracksAssignment(order)) return path;
+  const epoch = order.assignmentEpoch == null ? '' : `&assignment=${order.assignmentEpoch}`;
+  return `${path}&driver=${order.driverId}${epoch}`;
+}
+
+function tracksAssignment(order: Order) {
+  return !order.driverTrackingEnded && activeStatuses.includes(order.status);
+}
+
+function trackingKey(order?: Order) {
+  if (!order || !tracksAssignment(order)) return null;
+  return `${order.id}:${order.driverId}:${order.assignmentEpoch ?? order.assignedAt ?? ''}`;
+}
+
+// A stale fix is useful only for this assignment. Even an A→B→A reassignment starts with an empty map.
+function useAssignmentFix(order: Order | undefined, pushed: Order['driverLocation'] | undefined) {
+  const assignment = trackingKey(order);
+  const fresh = pushed === undefined ? order?.driverLocation : newerFix(pushed, order?.driverLocation);
+  const [kept, setKept] = useState<{ assignment: string | null; fix: Order['driverLocation'] }>({ assignment: null, fix: null });
+  const fix = fresh ?? (kept.assignment === assignment ? kept.fix : null);
+  const visible = assignment ? fix : null;
+  if (kept.assignment !== assignment || kept.fix !== visible) setKept({ assignment, fix: visible });
+  return visible;
+}
+
+function useMatchedOrder(id: string, captain: boolean) {
+  const { data: polled, error, reload, setData, invalidateOrder } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
+  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(liveOrderPath(id, polled), polled ? orderLiveStateTag(polled) : undefined);
+  const revoked = pushed.matchEnded || (pushed.driverChanged && captain);
+  const shown = useAssignmentFix(revoked || pushed.driverChanged ? undefined : polled, pushed.value);
+  const order = useMemo(() => {
+    if (revoked || !polled) return undefined;
+    if (pushed.driverChanged) return { ...polled, driverName: undefined, driverPhone: undefined, driverLocation: null };
+    return { ...polled, driverLocation: shown };
+  }, [polled, shown, pushed.driverChanged, revoked]);
+  const needsRefresh = revoked || pushed.driverChanged || pushed.orderChangeSeq > 0;
+  useEffect(() => {
+    if (revoked) invalidateOrder();
+    if (needsRefresh) void reload();
+  }, [pushed.orderChangeSeq, needsRefresh, revoked, invalidateOrder, reload]);
+  return { order, pushed, error, reload, setData };
+}
+
 function OrderDetail({ me }: { me: Me | null }) {
   const { palette, colors, stateLook } = useTheme();
   const textScale = useTextScale(), largeText = textScale > wrapAbove;
@@ -110,28 +156,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     return label ? `${title}: ${label}` : title;
   };
   const { time } = useFormat();
-  const { data: polled, error, reload, setData } = useApi<Order>(orderDetailPath(id), effectiveRuntime().values.orderRefreshMs);
-  // The driver's position comes over the live push as soon as it is stored; the 4 s poll carries everything else.
-  const livePath = polled && isLiveWatchableStatus(polled.status)
-    ? polled.driverId && !polled.driverTrackingEnded && activeStatuses.includes(polled.status)
-      ? `/orders/${id}/live?driver=${polled.driverId}${polled.assignmentEpoch == null ? '' : `&assignment=${polled.assignmentEpoch}`}`
-      : `/orders/${id}/live`
-    : null;
-  const pushed = useLiveFix<NonNullable<Order['driverLocation']>>(livePath, polled ? orderLiveStateTag(polled) : undefined); // A→B→A restarts the watch (Sol R3-M3)
-  // The server stops sending a fix after 120 s; keep the last one seen for this order and assignment so the map shows
-  // it faded as "last known" instead of dropping the car (a reload, another order or another driver starts without it).
-  const fresh = polled && pushed.value !== undefined ? newerFix(pushed.value, polled.driverLocation) : polled?.driverLocation;
-  const assignment = polled && `${polled.id}:${polled.driverId}:${polled.assignmentEpoch ?? polled.assignedAt ?? ''}`; // A→B→A is a new assignment (Sol M5)
-  const [kept, setKept] = useState<{ assignment: string; fix?: NonNullable<Order['driverLocation']> }>();
-  if (assignment && (kept?.assignment !== assignment || (fresh && fresh !== kept?.fix))) {
-    setKept({ assignment, fix: fresh ?? undefined });
-  }
-  const shown = polled?.driverTrackingEnded ? null : fresh ?? (polled && kept?.assignment === assignment && activeStatuses.includes(polled.status) ? kept?.fix : null) ?? null;
-  // A reassignment invalidates the snapshot's driver: hide the old car and name
-  // even while the refresh that brings the new driver is failing.
-  const order = useMemo(() => polled && { ...polled, ...(pushed.driverChanged
-    ? { driverName: undefined, driverPhone: undefined, driverLocation: null }
-    : { driverLocation: shown }) }, [polled, shown, pushed.driverChanged]);
+  const { order, pushed, error, reload, setData } = useMatchedOrder(id, me?.user.role === 'driver');
   // Destination editing appears in the order details and above the chat composer. Keep the draft in this stable
   // order screen so moving the card between those parents cannot discard a landmark, pin or quoted preview.
   const [destinationDraft, setDestinationDraft] = useState<DestinationChangeDraft>(() => emptyDestinationDraft(order));
@@ -151,7 +176,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   }, [destinationSeed]);
   // The server's attempt ceiling wins over the reason's suggestion (SHIP-08, Sol R2-M6): one recommendation, one primary action.
   const suggested = order?.reattemptAllowed === false ? 'return' : suggestedNextAction(order ? order.exceptionReason : null);
-  useOrderAnnouncements(polled, me?.user, c);
+  useOrderAnnouncements(order, me?.user, c);
   const [busy, setBusy] = useState<string | null>(null);
   const acting = useRef(false); // two taps before a re-render both saw busy === null; accept, cancel and arrive carry no request id
   const focusRevision = useRef(0);
@@ -160,7 +185,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [actionFailure, setActionError] = useState<string | {
     cancelId: number; customerId: number; service: Order['service']; updatedAt: number; session: number; error: ApiError;
   }>('');
-  const proofContext = `${id}:${me?.user.id}:${polled?.driverId}:${polled?.assignedAt}:${polled?.recovery?.assignmentEpoch}:${polled?.journey?.boarding?.pinRevision}:${polled?.ride?.boardingLocked}:${polled?.status}:${polled?.safetyHold}:${polled?.proofVersion}`;
+  const proofContext = `${id}:${me?.user.id}:${order?.driverId}:${order?.assignedAt}:${order?.recovery?.assignmentEpoch}:${order?.journey?.boarding?.pinRevision}:${order?.ride?.boardingLocked}:${order?.status}:${order?.safetyHold}:${order?.proofVersion}`;
   const [proofInput, setProofInput] = useState({ context: proofContext, value: '' });
   if (proofInput.context !== proofContext) setProofInput({ context: proofContext, value: '' });
   const code = proofInput.context === proofContext ? proofInput.value : '';
@@ -172,7 +197,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [advanceLocked, setAdvanceLocked] = useState<string | null>(null);
   const advanceAttempt = useRef<{ orderId: number; body: AdvanceRequest } | null>(null);
   const [proofReset, setProofReset] = useState({ id, reason: '', done: false });
-  const problemContext = `${id}:${polled?.status}`;
+  const problemContext = `${id}:${order?.status}`;
   const [problemState, setProblemState] = useState<{ context: string; reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }>({ context: problemContext, reason: 'absent', note: '' });
   const problem = problemState.context === problemContext ? problemState : { context: problemContext, reason: 'absent' as const, note: '' };
   const setProblem = (next: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string } | ((prev: { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string }) => { reason: ExceptionReason | 'wrong_or_missing_item' | typeof pickupRefusal; detail?: PickupRefusalDetail; note: string })) =>
@@ -184,7 +209,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const seals = sealProof.context === proofContext ? sealProof.checks : {};
   const setSeals = (checks: Record<number, boolean>) => setSealProof({ context: proofContext, checks });
   const problemAttempt = useRef<{ orderId: number; status: string; proofVersion?: number; requestId: string } | null>(null);
-  const driverRecovery = useDriverRecovery(polled, me?.user.id, !error && me?.user.role === 'driver' && !busy,
+  const driverRecovery = useDriverRecovery(order, me?.user.id, !error && me?.user.role === 'driver' && !busy,
     reload, next => { setData(next); work.update(next); }, () => { setAdvanceLocked(null); setActionError(''); advanceAttempt.current = null; problemAttempt.current = null; });
   const [decision, setDecision] = useState({ id, reason: '' });
   const [dispute, setDispute] = useState({ id, reason: '' });
@@ -225,7 +250,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
-  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | null>(null); // the last decision that could open the sheet by itself
+  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | 'on_hold' | 'returning' | null>(null); // the last decision that could open the sheet by itself
   const [sheetBeforePanel, setSheetBeforePanel] = useState<{ open: boolean | null } | null>(null);
   const focused = useIsFocused();
   const sheetScroll = useRef<ScrollView>(null);
@@ -235,7 +260,13 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
   const { road, approach, onRoute, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
-  useEffect(() => { if (pushed.driverChanged || pushed.orderChangeSeq > 0) void reload(); }, [pushed.driverChanged, pushed.orderChangeSeq, reload]);
+  useEffect(() => {
+    if (order && isOpen(order)) return;
+    setCallTarget(null);
+    setRecipientOpen(false);
+    setRecipientName('');
+    setRecipientPhone('');
+  }, [order]);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
@@ -448,7 +479,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const offlineIdle = me?.capabilities?.driverPresence !== false && !work.orders.length && work.presenceState !== 'online';
   const atPickup = order.status === 'at_pickup';
   const canDispute = isCustomer && windows?.disputable;
-  const contactVisible = activeStatuses.includes(order.status) || windows?.recent;
+  const contactVisible = !order.pairBlocked && (activeStatuses.includes(order.status) || (finishedStatuses.includes(order.status) && windows?.recent));
 
   async function act(key: string, path: string, body: object = {}, after?: () => void) {
     if (!order || busy || acting.current || key === 'accept' && (!work.known || !canTake(work.orders, order.service, order, me?.user.vehicle ?? null))) return;
@@ -572,8 +603,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     : null;
   // Something the customer must act on opens the sheet by itself when the closed one would cut it: an offer whose Accept would sit
   // under Cancel (or a reassigned higher-offer card), or the code and the captain at the parcel's door. A sheet closed before it
-  // arrived opens once; closed after, it stays.
-  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup' : null;
+  // arrived opens once; closed after, it stays. Support opens a held or returning order to decide it, so theirs opens too.
+  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup'
+    : isAdmin && (order.status === 'on_hold' || order.status === 'returning') ? order.status : null;
   const decided = openForDecision(decisionSeen, customerDecision, sheetOpen, focusedPanel || restoringSheet);
   if (decided) {
     setDecisionSeen(customerDecision);
@@ -678,6 +710,28 @@ function OrderDetail({ me }: { me: Me | null }) {
     : '';
   const hasMessageTool = live && canChat && activeStatuses.includes(order.status) && (mine || (isCustomer && !!order.driverName));
   const parcelManageable = isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
+  // Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
+  // admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open.
+  const goodsDecision = isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
+    <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
+    {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
+    {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
+    <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+      onChangeText={reason => setDecision({ id, reason })} />
+    {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
+      {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
+    <View style={{ gap: 8 }}>
+      {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
+        const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
+        return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
+          icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
+          loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
+          reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
+            { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
+      })}
+    </View>
+  </Card>;
   const showCancelRow = ((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding);
   // The vehicle as the customer looks for it at the kerb: its kind, then the car itself when the captain gave it.
   const vehicleLine = [order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar)].filter(Boolean).join(' · ') || undefined;
@@ -860,7 +914,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!safetyOpen && problemOpen && problemSheet?.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
-        canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
+        canNoShow={!!rideNoShow} busy={!!busy}
         onCantFind={() => {
           // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
           // The chat opens first, so the sheet state saved before Problem is still the one it returns to.
@@ -885,7 +939,7 @@ function OrderDetail({ me }: { me: Me | null }) {
       <CancelOrderCard key={`cancel-${order.id}`} order={order} busy={busy === 'cancel'}
         onKeep={() => closePanel('cancel', () => setCancelSheet({ id, open: false }))}
         onConfirmCancel={reason => { void act('cancel', `/orders/${order.id}/cancel`, reason ? { reason } : {}, () => { setSheetBeforePanel(null); setCancelSheet({ id, open: false }); }); }} />}
-    {callTarget?.id === id && (isAdmin || contactVisible) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
+    {callTarget?.id === id && (isAdmin || contactVisible) && (callTarget.phone === order.contact || callTarget.phone === order.driverPhone) && <TripCallModal visible name={callTarget.name} phone={callTarget.phone}
       onDial={() => {
         const p = callTarget.phone;
         setCallAttempts(prev => ({ id, count: (prev.id === id ? prev.count : 0) + 1 }));
@@ -963,7 +1017,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {order.driverName && (isAdmin || (isCustomer && !live && contactVisible)) ? <Appear index={3}>
       <Plate><PlateRow pad>
         <CaptainCard title={isAdmin ? c.driver : c.yourDriver} name={order.driverName} rating={order.driverRating}
-          vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved={isCustomer}
+          vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved={isCustomer}
           onCall={order.driverPhone ? () => openLink(`tel:${order.driverPhone}`) : undefined} />
       </PlateRow></Plate>
     </Appear> : null}
@@ -1004,6 +1058,34 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {!focusedPanel && <>
     {destinationCard}
+    {/* What only support can settle comes right after the people to call, before the order's record. */}
+    {order.status === 'on_hold' && goodsDecision}
+    {isAdmin && order.status === 'returning' && <Card tone="warn">
+      <Txt variant="title">{c.confirmReturnTitle}</Txt>
+      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
+        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
+      </Txt>}
+      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+        onChangeText={reason => setDecision({ id, reason })} />
+      <View style={{ gap: 8 }}>
+        {([
+          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
+          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
+          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
+          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
+          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
+          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
+          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
+        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
+          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
+          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
+            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
+            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
+            () => setDecision({ id, reason: '' })), title, c.no)} />)}
+      </View>
+    </Card>}
+
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
@@ -1104,54 +1186,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {isAdmin && ['searching', 'assigned', 'at_pickup'].includes(order.status) && <AdminAssign order={order} busy={!!busy} act={act} />}
 
-    {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
-        admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
-    {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
-      <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
-      {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
-      {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
-        {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
-      <View style={{ gap: 8 }}>
-        {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
-          const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
-          return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
-            icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
-            loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
-            reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
-            onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
-              { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
-        })}
-      </View>
-    </Card>}
-
-    {isAdmin && order.status === 'returning' && <Card tone="warn">
-      <Txt variant="title">{c.confirmReturnTitle}</Txt>
-      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
-        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
-      </Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      <View style={{ gap: 8 }}>
-        {([
-          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
-          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
-          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
-          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
-          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
-          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
-          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
-        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
-          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
-          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
-          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
-            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
-            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
-            () => setDecision({ id, reason: '' })), title, c.no)} />)}
-      </View>
-    </Card>}
+    {order.status !== 'on_hold' && goodsDecision}
 
     {/* Rides and parcel pickup/delivery codes lock after five wrong tries; "the rider has no code" respects the lock (SHIP-04/05, D-7). */}
     {canReopenProof && <Card>
@@ -1169,7 +1204,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Card>}
 
     {order.shop && isAdmin && <ShopAdminPanel order={order} onChange={setData} />}
-    {isAdmin && order.fareUnpaid && <UnpaidFareCard key={`fare-${order.id}`} order={order} commissionCents={order.fareUnpaid.commissionCents} onDone={reload} />}
+    <UnpaidFareCard key={`fare-${order.id}`} order={order} admin={isAdmin} onDone={reload} />
     {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={`pickup-pay-${order.id}`} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
     {isAdmin && order.status === 'returned' && order.service !== 'ride' && <OfficePanel orderId={order.id} shop={order.service === 'shop'} />}
@@ -1211,6 +1246,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
       {isCustomer && order.dispute && !(order.shop?.review === 'open' && order.dispute.status === 'open' && !order.dispute.credit) && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
         <Txt variant="title">{order.dispute.status === 'open' ? c.disputeOpen : c.disputeResolved}</Txt>
+        {!!order.dispute.resolution && <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.reason}</Txt>}
         <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.resolution ?? order.dispute.reason}</Txt>
         {order.dispute.credit && <Txt variant="label" selectable style={{ marginTop: 6 }}>{fill(c.disputeCredit, { r: money(order.dispute.credit.amount), code: order.dispute.credit.code })}</Txt>}
       </Card>}
@@ -1310,7 +1346,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
           {holdLines}
           {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
-            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+            person={order.service === 'shop' && order.status !== 'in_transit' ? undefined : order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}
@@ -1342,7 +1378,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           {!showParcelPickupCard && waitingClock}
           {codeSoon && <View>{codes}</View>}
           {isCustomer && order.driverName && <CaptainCard name={order.driverName} rating={order.driverRating}
-            vehicle={vehicleLine} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
+            vehicle={vehicleLine} vehicleKind={order.driverVehicle} plate={order.driverPlate ?? undefined} approved onMessage={openChat} newMessages={newMessages}
             onCall={!hearingMode && order.driverPhone ? () => openCall(order.driverName!, order.driverPhone!) : undefined} />}
         </>)}
       </View>}
@@ -1775,11 +1811,11 @@ function PairBlock({ blocked, captain, busy, disabled, onChange }: { blocked: bo
 
 const starTarget = { flex: 1, minWidth: 48, height: 56, alignItems: 'center', justifyContent: 'center' } as const;
 function IconStar({ n, label, on, disabled, onPress }: { n: number; label: string; on: boolean; disabled: boolean; onPress: () => void }) {
-  const { name, palette } = useTheme();
+  const { palette } = useTheme();
   const { c } = useCopy();
   // A rating is sent once and cannot be changed: ask before it goes.
   return <Pressable accessibilityRole="button" accessibilityLabel={aloud(`${label} ${n}/5`)} accessibilityState={{ selected: on, disabled }} disabled={disabled} aria-disabled={disabled} onPress={() => confirm(`${label} ${n}/5`, onPress, c.send, c.no, false)} style={starTarget}>
-    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? (name === 'night' ? palette.clay : palette.warn) : palette.field} />{/* amber-gold by day (7.1:1 on white) and yellow by night (10.8:1 on dark card); empty keeps a control edge */}
+    <Ionicons name={on ? 'star' : 'star-outline'} size={34} color={on ? palette.warn : palette.field} />{/* amber rating stars keep the same attention tone in both themes */}
   </Pressable>;
 }
 

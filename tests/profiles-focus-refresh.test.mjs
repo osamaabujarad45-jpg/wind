@@ -12,6 +12,7 @@ import { copy } from '../src/copy.ts';
 import * as marketPack from '../src/market-pack.ts';
 import * as paymentRails from '../src/payment-rails.ts';
 import * as model from '../src/model.ts';
+import { baseProfileModules } from './support/profile-screen-stubs.mjs';
 
 class FakeApiError extends Error {
   status;
@@ -117,31 +118,26 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
       Platform: { OS: 'android' },
       View: 'View',
     },
-    '../api': {
-      api: (path, body) => apiHandler(path, body),
-      ApiError: FakeApiError,
-      SUPPORT_URL: '',
-    },
-    '../model': model,
-    '../session': {
-      useSession: () => ({
-        me: currentMe,
-        refresh,
-        refreshAccount,
-        switchMode: async mode => {
-          switchCalls.push(mode);
-          currentMe = { ...currentMe, accountProfile: { ...currentMe.accountProfile, mode, revision: currentMe.accountProfile.revision + 1 } };
-        },
-      }),
-    },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },
-    '../profile-row': { ProfileRow: 'ProfileRow' }, '../theme': { radius: {}, sizes: {}, space: [] },
-    '../ui': {
-      Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
-      Field: 'Field', fill: (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
-      ListGroup: 'ListGroup', ListRow: 'ListRow', Row: 'Row', Screen: 'Screen', Txt: 'Txt',
-      useCopy: () => ({ c, err: e => e?.message ?? String(e) }),
-    },
+    ...baseProfileModules(c, {
+      '../api': {
+        api: (path, body) => apiHandler(path, body),
+        ApiError: FakeApiError,
+        apiSessionRevision: () => 1,
+        errorCode: e => e instanceof FakeApiError ? e.message : 'server_error',
+        SUPPORT_URL: '',
+      },
+      '../session': {
+        useSession: () => ({
+          me: currentMe,
+          refresh,
+          refreshAccount,
+          switchMode: async mode => {
+            switchCalls.push(mode);
+            currentMe = { ...currentMe, accountProfile: { ...currentMe.accountProfile, mode, revision: currentMe.accountProfile.revision + 1 } };
+          },
+        }),
+      },
+    }),
   };
 
   const loadModule = rel => {
@@ -163,6 +159,7 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
   };
 
   modules['../profile-switch'] = loadModule('../src/profile-switch.tsx');
+  modules['../profile-notice'] = loadModule('../src/profile-notice.ts');
   const Profiles = loadModule('../src/app/profiles.tsx').default;
 
   let activeFocusFn = null;
@@ -590,17 +587,10 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
       useFocusEffect: cb => focusCallbacks.push(cb),
     },
     'react-native': { KeyboardAvoidingView: 'KeyboardAvoidingView', Linking: { openURL: noop }, Platform: { OS: 'android' }, View: 'View' },
-    '../api': s.sharedApi,
-    '../model': model,
-    '../session': { useSession: () => s.sessionValue },
-    '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },
-    '../profile-row': { ProfileRow: 'ProfileRow' }, '../theme': { radius: {}, sizes: {}, space: [] },
-    '../ui': {
-      Avatar: 'Avatar', BoundedFooter: 'BoundedFooter', Button: 'Button', Choices: 'Choices', ErrorText: 'ErrorText',
-      Field: 'Field', fill: (str, v) => str.replace(/\{(\w+)\}/g, (_, k) => String(v[k])), Header: 'Header', IconButton: 'IconButton',
-      ListGroup: 'ListGroup', ListRow: 'ListRow', Row: 'Row', Screen: 'Screen', Txt: 'Txt',
-      useCopy: () => ({ c: copy.en, err: e => e?.message ?? String(e) }),
-    },
+    ...baseProfileModules(copy.en, {
+      '../api': s.sharedApi,
+      '../session': { useSession: () => s.sessionValue },
+    }),
   };
   const loadProfileMod = rel => {
     const mod = { exports: {} };
@@ -613,6 +603,7 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     return mod.exports;
   };
   profileMods['../profile-switch'] = loadProfileMod('../src/profile-switch.tsx');
+  profileMods['../profile-notice'] = loadProfileMod('../src/profile-notice.ts');
   const Profiles = loadProfileMod('../src/app/profiles.tsx').default;
 
   const blurProfiles = () => { for (const clean of focusCleanups.splice(0)) clean?.(); activeFocusFn = null; };

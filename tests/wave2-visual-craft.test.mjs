@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const home = read('src/app/(customer)/index.tsx');
+const kit = read('src/wind-kit.tsx');
+const plates = read('src/order-plates.tsx');
+const driver = read('src/app/driver/index.tsx');
+const theme = read('src/theme.ts');
+const art = read('src/art.tsx');
+const scene = read('src/art-scene.tsx');
+const screens = read('scripts/screens.mjs');
+const order = read('src/app/order/[id].tsx');
+const places = read('src/app/places.tsx');
+const roads = read('src/app/roads.tsx');
+const tokens = read('design/tokens.json');
+
+assert.match(home, /<QuickChips[\s\S]*savePlace/);
+assert.match(home, /ServiceTiles size=\{tileSize\}/);
+assert.match(home, /sheetRoom >= 670 \+ scaleRoom[\s\S]*sheetRoom >= 605 \+ scaleRoom/);
+assert.match(home, /insets\.top/);
+assert.match(home, /const MORE_LINK = 48/);
+assert.match(home, /const sheetRoom = \(sceneHeight \|\| height - sizes\.tabbar - insets\.bottom\) - insets\.top/);
+const tileSizeFor = (height, top, bottom, fontScale = 1, active = false) => {
+  const room = height - 64 - bottom - top;
+  const scaleRoom = 65 * Math.max(0, fontScale - 1);
+  return active || fontScale > 1.3 ? 'flat' : room >= 670 + scaleRoom ? 'tall' : room >= 605 + scaleRoom ? 'medium' : 'flat';
+};
+assert.equal(tileSizeFor(711, 0, 0), 'medium');
+assert.equal(tileSizeFor(711, 24, 0), 'medium');
+assert.equal(tileSizeFor(711, 36, 0), 'medium');
+assert.equal(tileSizeFor(711, 36, 0, 2), 'flat');
+for (const [height, top, bottom] of [[711, 0, 0], [711, 24, 0], [711, 36, 0]])
+  assert.ok(height - top - bottom >= 605, 'closed room leaves the medium tile geometry reachable');
+assert.match(kit, /export function QuickChips/);
+assert.match(kit, /item\.key === 'other' \? sizes\.control/);
+assert.match(kit, /item\.key !== 'other' && <Txt/);
+assert.match(home, /service && service !== 'shop' && !primary/);
+assert.match(home, /fontScale <= wrapAbove/);
+assert.match(home, /icon: quickSaved\.has\('home'\) \? 'home-outline' : 'add'/);
+assert.match(kit, /containerStyle=\{item\.key === 'other' \? \{ width: sizes\.control \} : \{ flex: 1 \}\}/);
+assert.match(home, /quickSaved\.has\('home'\)/);
+assert.match(home, /active\.length > 0 \|\| fontScale > wrapAbove \? 'flat'/);
+assert.match(kit, /useTextScale\(\) > wrapAbove/);
+assert.match(plates, /CaptainBadge/);
+assert.match(plates, /vehicleKind \?\? vehicle\) !== 'bicycle'/);
+assert.match(order, /vehicleKind=\{order\.driverVehicle\}/);
+assert.match(plates, /letterSpacing: 1/);
+assert.match(plates, /palette\.warn/);
+assert.match(plates, /export function CaptainCard/);
+assert.match(plates, /function CaptainBadge/);
+assert.match(plates, /\{!!plate \? <NumberPlate value=\{plate\} \/> : \(vehicleKind \?\? vehicle\) !== 'bicycle'/);
+assert.match(driver, /idleOffline \? c\.jobs/);
+assert.match(driver, /idleOffline \? <View[\s\S]*EmptyScene art="car"/);
+assert.match(theme, /hero: '0 0 0 1px/);
+assert.match(theme, /cardEdge: '#2B303A'/);
+assert.match(tokens, /\"cardEdge\": \"#2B303A\"/);
+assert.match(places, /router\.setParams\(\{ add: undefined \}\)/);
+assert.match(roads, /<Empty hideArt icon=\"trail-sign-outline\"/);
+assert.match(read('src/ui.tsx'), /hideArt = false/);
+assert.match(scene, /export function EmptyScene/);
+assert.match(scene, /height: 128/);
+assert.match(scene, /accessibilityElementsHidden/);
+assert.doesNotMatch(screens, /getByText\('7-3158-T', \{ exact: true \}\)/);
+assert.match(screens, /getByText\(\/7-3158-T\/\)\.first\(\)/);
+assert.match(screens, /idleSaved = await register\('0599000041'/);
+assert.match(screens, /idleNew = await register\('0599000042'/);
+assert.match(screens, /idleSaved: idleSaved\.token/);
+assert.match(screens, /home-idle'[\s\S]*role: 'idleSaved'/);
+assert.match(screens, /home-idle-new'[\s\S]*role: 'idleNew'/);
+assert.match(screens, /orders-empty'[\s\S]*role: 'idleNew'/);
+assert.match(screens, /roads-empty'[\s\S]*role: 'idleNew'/);
+assert.match(screens, /screen\.id === 'roads-empty' \|\| screen\.id === 'roads-empty-night'/);
+assert.match(read('src/copy-en.ts'), /roadAgreeing: 'Matching reports: \{n\}'/);
+assert.match(art, /hillsSources/);
+assert.ok(fs.statSync(path.join(root, 'assets/art/hills-day.webp')).size <= 14 * 1024);
+assert.ok(fs.statSync(path.join(root, 'assets/art/hills-night.webp')).size <= 14 * 1024);
+const hills = read('scripts/art/hills.mjs');
+assert.match(hills, /width="1024" height="256" viewBox="0 0 1024 256"/);
+assert.match(hills, /spline\(points\)/);
+assert.match(hills, /#EEF0F4/);
+assert.match(hills, /#141820/);
+for (const file of fs.readdirSync(path.join(root, 'src'), { recursive: true })) {
+  if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue;
+  const source = read(path.join('src', file));
+  const retired = [['is', 'ServiceArt'].join(''), ['Service', 'ArtName'].join(''), ['assets', 'art', 'service'].join('/')];
+  assert.ok(!retired.some(token => source.includes(token)), `${file} keeps retired service art`);
+}
+const yellowAllowlist = new Set(['src/theme.ts', 'src/ui.tsx', 'src/wind-kit.tsx', 'src/google-map.web.tsx', 'src/map-page.tsx', 'src/map-page.native.tsx', 'src/route-map.native.tsx', 'src/app/order/[id].tsx']);
+for (const file of fs.readdirSync(path.join(root, 'src'), { recursive: true })) {
+  if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue;
+  const rel = path.join('src', file).replaceAll('\\', '/');
+  if (!yellowAllowlist.has(rel)) assert.doesNotMatch(read(rel), /palette\.clay|onMap\.clay/, `${rel} uses taxi yellow outside its live allowlist`);
+}
+console.log('wave2 visual craft ok');

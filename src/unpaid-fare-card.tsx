@@ -5,8 +5,13 @@ import { space } from './theme';
 import { useOnce } from './use-once';
 import { Button, Card, confirm, ErrorText, Field, fill, Row, Txt, useCopy } from './ui';
 
-// The captain recorded that the customer paid nothing, so Wind took no commission. When the customer pays later, it comes back once.
-export function UnpaidFareCard({ order, commissionCents, onDone }: { order: Order; commissionCents: number; onDone: () => unknown }) {
+/** The captain recorded that the customer paid nothing, so Wind took no commission. When the customer pays later, it comes back once. */
+export function UnpaidFareCard({ order, admin, onDone }: { order: Order; admin: boolean; onDone: () => unknown }) {
+  if (!admin || !order.fareUnpaid) return null;
+  return <PaidLaterCard order={order} commissionCents={order.fareUnpaid.commissionCents} onDone={onDone} />;
+}
+
+function PaidLaterCard({ order, commissionCents, onDone }: { order: Order; commissionCents: number; onDone: () => unknown }) {
   const { c, money, err } = useCopy();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
