@@ -536,6 +536,13 @@ export function quote(s: Settings, o: {
   return Math.max(1, roundHalfUp(total));
 }
 
+/** Whether the server would refuse this job for the captain's cash limit (`guardCashCap`): its commission, and for a shop order the
+ *  most cash its door can collect, must fit in what is left. Unknown room never holds a job back. */
+export function overCashCap(leftCents: number | undefined, order: Pick<Order, 'shop'>, fare: number, rate: number): boolean {
+  if (leftCents === undefined) return false;
+  return Math.round(commissionOn(fare, rate) * 100) + (order.shop ? order.shop.goodsCapAgorot + order.shop.serviceFeeAgorot : 0) > leftCents;
+}
+
 // Smart recommended price (SPEC-driver-offers.md + cash pricing 7 Dec 2026): private ride ₪8 + ₪1.10/km (min ₪10),
 // shared seat 30% of private (min ₪5), no time/night/checkpoint extras in the pilot. Drivers may accept or offer within OFFER_BAND.
 export const SLOW_MINUTES = 15, CLOSED_MINUTES = 30; // ponytail: per slow / crossed-closed checkpoint; tune with driver reports

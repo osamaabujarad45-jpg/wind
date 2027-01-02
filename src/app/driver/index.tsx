@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View, type ScrollView } from 'react-nati
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { api, ApiError, apiSessionRevision, SUPPORT_URL, useApi } from '../../api';
-import { canTake, cashMeter, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, parcelPieceCountText, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
+import { canTake, cashMeter, cities, city, commissionOn, counterOfferBounds, counterPresets, distanceKm, freeSeats, isolate, latinDigits, ltr, offerRangeChips, overCashCap, parcelPieceCountText, poolable, seatsOf, shopDeliveryFeeChips, type CityId, type Order, type Point } from '../../model';
 import { CaptainOfferBreakdown } from '../../offer-pricing-views';
 import { CaptainSharedJobCard } from '../../ride-pricing-views';
 import { CaptainShopFeePanel } from '../../shop-pricing-views';
@@ -144,10 +144,13 @@ export default function Jobs() {
   // Parcels and shared riders share the vehicle while it has room; a private ride, a load or a shop order is exclusive (RIDE-13).
   const vehicle = me?.user.vehicle ?? null;
   const blocked = (order: Order) => !canTake(carrying, order.service, order, vehicle);
+  const cashFull = (order: Order, fare = shopFeeChoice?.id === order.id ? shopFeeChoice.fee : order.price) => overCashCap(cashRemainingCents, order, fare, rate);
   const seatsReason = fill(c.accept_blocked_seats, { n: freeSeats(carrying, vehicle) });
   const pooledLoad = carrying.every(poolable); // a shared run: a refusal is about seats, not about finishing first
   // With presence on, an offline idle captain takes no work from any surface: accept, offer or detail (H-02, Sol R2-M5).
-  const offline = profile ? !profile.captainOnline : presenceOn && !assigned && work.presenceState !== 'online';
+  // Refused papers do the same: the server sends that captain no job, whatever the switch says.
+  const receiving = !!profile?.captainOnline && !profile.papersRefusal;
+  const offline = profile ? !receiving : presenceOn && !assigned && work.presenceState !== 'online';
   // C-Offline (design system 3, G1): an offline captain with nothing in hand sees no job cards, only Heading to, Today and
   // Go online; the jobs near them show as the count on the map chip. Accept and Offer appear once they are online.
   const idleOffline = offline && !assigned;
@@ -164,9 +167,10 @@ export default function Jobs() {
     });
   }
   // Null exactly when Accept can be pressed. The reason belongs to the selected job or the whole board.
-  const acceptReason = (order: Order) => busy !== null ? c.accept_busy : order.dispatch?.myOffer && !clock.current ? c.accept_wait_status
+  const acceptReason = (order: Order, fare?: number) => busy !== null ? c.accept_busy : order.dispatch?.myOffer && !clock.current ? c.accept_wait_status
     : dispatchAcceptance(order, now) === null ? c.dispatchExpired : !work.known ? c.accept_wait_status
     : offline ? c.accept_go_online
+    : cashFull(order, fare) ? c.err_cash_cap_exceeded
     : blocked(order) ? (order.service === 'parcel' && carrying.every(o => o.service === 'parcel') ? c.accept_blocked_parcels
       : order.service === 'ride' && order.shared && pooledLoad ? seatsReason : c.accept_blocked_exclusive) : null;
   // After an answer that never came, or a refusal because things moved on: the order itself says whose job it is.
@@ -213,7 +217,7 @@ export default function Jobs() {
 
   // Driver offers (SPEC-driver-offers.md): any whole price in the band around the recommendation; the customer chooses.
   async function offerJob(order: Order, price: number) {
-    if (busy !== null || blocked(order) || !work.known || order.dispatch || offline) return;
+    if (busy !== null || blocked(order) || !work.known || order.dispatch || offline || cashFull(order, price)) return;
     setBusy(order.id);
     setActionError('');
     const session = apiSessionRevision(), focus = focusRevision.current;
@@ -389,8 +393,8 @@ export default function Jobs() {
       <Txt variant="label" style={{ flex: 1, color: located ? palette.secondary : palette.warn }}>{located && foregroundOnly ? c.keepWindOpen : trackingLabel}</Txt>
     </Row>;
   const changeAvailability = profile?.captain?.state === 'approved' && <Button title={profile.captainOnline ? c.captainGoOffline : c.captainGoOnline}
-    variant={profile.captainOnline ? 'ghost' : needsTracking ? 'outline' : 'primary'} loading={availabilityPending} onPress={toggleAvailability} />;
-  const connect = profile ? !profile.captainOnline && changeAvailability : showPresence && presence.connect;
+    variant={profile.captainOnline ? 'ghost' : assigned ? 'outline' : 'primary'} loading={availabilityPending} onPress={toggleAvailability} />;
+  const connect = profile ? !profile.captainOnline && !profile.papersRefusal && changeAvailability : showPresence && presence.connect;
   const disconnect = profile ? profile.captainOnline && changeAvailability : showPresence && presence.disconnect;
   const resumeFirst = assigned && !selectedOnPage?.chosen;
   const acceptTitle = selected?.service === 'ride' && selected.shared
@@ -402,16 +406,18 @@ export default function Jobs() {
     hint={waiting ?? undefined}
     onPress={() => accept(selected)} loading={busy === selected.id && !priceForm} variant={priceForm || needsTracking || resumeFirst ? 'outline' : 'primary'} />;
   const sendIsPrimary = !needsTracking && !consentOpen && !(connect && offline);
-  const offerHint = counterBlocked ? c.err_over_cash_ceiling : waiting ?? (!priceOK ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined);
+  const offerWaiting = selected && acceptReason(selected, priceOK ? proposed : 0);
+  const shownReason = priceForm ? offerWaiting : waiting;
+  const offerHint = counterBlocked ? c.err_over_cash_ceiling : offerWaiting ?? (!priceOK ? fill(c.offerRange, { lo: money(lo), hi: money(hi) }) : undefined);
   const sendOfferButton = priceForm && <Button title={fill(c.sendOffer, { p: priceOK ? money(proposed) : '' }).trim()} icon="paper-plane-outline"
-    onPress={() => offer(priceForm.order, proposed)} loading={busy === selected?.id} disabled={!priceOK || busy !== null || !!waiting}
+    onPress={() => offer(priceForm.order, proposed)} loading={busy === selected?.id} disabled={!priceOK || busy !== null || !!offerWaiting}
     hint={offerHint}
     variant={sendIsPrimary ? 'primary' : 'outline'} />;
   // A blocked board points to the action that clears the block. An active job remains reachable during a location failure.
   const primary = consentOpen ? null
     : needsTracking ? <Button title={permission?.canAskAgain === false && !permission.granted ? c.presence_open_settings : c.locationTurnOn}
         icon="location-outline" onPress={() => { void enableTracking(); }} />
-    : connect && (offline || !assigned && !selected) ? connect
+    : connect && !assigned && (offline || !selected) ? connect
     : waiting === c.dispatchExpired && !resumeFirst && !priceForm ? <Button title={c.retry} icon="refresh-outline" onPress={reload} />
     : selected && !resumeFirst && (!waiting || !assigned || priceForm) ? null : resume || disconnect;
 
@@ -453,12 +459,12 @@ export default function Jobs() {
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: space[2] }} pointerEvents="box-none">
         {profile ? <ProfileChip initial={firstName.toUpperCase()} name={isolate(firstName)} dot={profileUpdates > 0} onPress={openProfiles}
           state={<Row gap={space[1]} style={{ flexShrink: 1 }}>
-            {profile.captainOnline
+            {receiving
               ? <Pulse color={stateLook.live.mark} size={space[2]} />
               : <View style={{ width: space[2], height: space[2], borderRadius: radius.pill, backgroundColor: stateLook.wait.mark }} />}
-            <Txt variant="caption" clamp={1} style={{ flexShrink: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+            <Txt variant="caption" clamp={1} style={{ flexShrink: 1 }}>{receiving ? c.captainOnline : c.captainOffline}</Txt>
           </Row>}
-          label={`${firstName ? `${firstName}. ` : ''}${profile.captainOnline ? c.captainOnline : c.captainOffline}. ${profilesLabel(c, profileUpdates)}`} />
+          label={`${firstName ? `${firstName}. ` : ''}${receiving ? c.captainOnline : c.captainOffline}. ${profilesLabel(c, profileUpdates)}`} />
            : <MapChip label={idleOffline ? c.jobs : jobs?.length ? `${c.jobs} (${jobs.length})` : c.jobs} />}
         <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: space[2] }}>
           <MapChip icon="trail-sign-outline" label={c.roads} onPress={() => router.push('/roads')} />
@@ -515,11 +521,11 @@ export default function Jobs() {
           </View>}
           {profile ? <View accessibilityLiveRegion="polite" style={{ gap: space[2] }}>
             {availabilityLeads
-              ? <AvailabilitySign on={profile.captainOnline} title={profile.captainOnline ? c.captainOnline : c.captainOffline}
-                detail={!selected && profile.captainOnline && jobs?.length === 0 ? c.noJobsDesc : undefined} />
+              ? <AvailabilitySign on={receiving} title={receiving ? c.captainOnline : c.captainOffline}
+                detail={!selected && receiving && jobs?.length === 0 ? c.noJobsDesc : undefined} />
               : <Row gap={space[2]}>
-                <View style={[styles.dot, { backgroundColor: profile.captainOnline ? stateLook.live.mark : stateLook.wait.mark }]} />
-                <Txt variant="label" style={{ flex: 1 }}>{profile.captainOnline ? c.captainOnline : c.captainOffline}</Txt>
+                <View style={[styles.dot, { backgroundColor: receiving ? stateLook.live.mark : stateLook.wait.mark }]} />
+                <Txt variant="label" style={{ flex: 1 }}>{receiving ? c.captainOnline : c.captainOffline}</Txt>
               </Row>}
             {!profile.captainOnline && profile.captainOfflineReason && <Txt variant="caption" style={styles.offlineNotice}>
               {profile.captainOfflineReason === 'idle' ? c.captainIdleNotice
@@ -527,8 +533,10 @@ export default function Jobs() {
             </Txt>}
             {profile.captain?.state !== 'approved' && <Txt variant="caption">{c.captainFinishWork}</Txt>}
           </View> : showPresence && presence.status}
-          {here && !assigned && !selected && <Txt variant="caption">{c.nearbyVisible}</Txt>}
-          {profile?.captainOnline && !assigned && !selected && <CaptainOnlineGuide />}
+          {!idleOffline && <>
+            {here && !assigned && !selected && <Txt variant="caption">{c.nearbyVisible}</Txt>}
+            {profile?.captainOnline && !assigned && !selected && <CaptainOnlineGuide />}
+          </>}
           {/* C-Offline (G1): Heading to and Today sit in the peek, above the docked Go online. */}
           {idleOffline && <Plate style={styles.plate}>
             {headingRow}
@@ -585,7 +593,7 @@ export default function Jobs() {
           <FreightDetails order={selected} />
           {selected.myOffer && <Txt variant="label">{fill(c.yourOffer, { p: money(selected.myOffer.price) })}</Txt>}
           {open && offerClock(selected)}
-          {waiting && !(waiting === c.dispatchExpired && selected.dispatch?.myOffer && clock.current) && <Reason>{waiting}</Reason>}
+          {shownReason && !(shownReason === c.dispatchExpired && selected.dispatch?.myOffer && clock.current) && <Reason>{shownReason}</Reason>}
           {/* One decision at a time: while a price is being written, Accept at the fare waits behind Cancel. */}
           {priceForm ? <>
             <View style={styles.section}>

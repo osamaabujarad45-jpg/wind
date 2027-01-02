@@ -57,6 +57,14 @@ export async function saveApplication(db: Persistence, userId: number, vehicle: 
   return false;
 }
 
+/** True while the person's latest application was refused and they have not applied again. */
+export async function applicationDeclined(db: Persistence, userId: number) {
+  if (await db.one('SELECT 1 FROM captain_profiles WHERE user_id = ?', userId)) return false;
+  const last = await db.one(`SELECT action FROM security_events WHERE (action = ? AND detail LIKE ?) OR (action = ? AND actor_id = ?) ORDER BY id DESC LIMIT 1`,
+    DECLINED, `{"targetId":${userId},%`, SUBMITTED, userId);
+  return last?.action === DECLINED;
+}
+
 /** Staff fix a plate or vehicle type on an application that still waits. False when it was decided or changed meanwhile. */
 export async function correctApplication(db: Persistence, userId: number, staffId: number, vehicle: Vehicle, plate: string | null, revision: number) {
   if (!(await db.run("UPDATE captain_profiles SET vehicle = ?, plate = ?, revision = revision + 1 WHERE user_id = ? AND state = 'under_review' AND revision = ?",
@@ -101,6 +109,8 @@ type Deps = {
   writeToPerson: (userId: number, staffId: number, message: string) => Promise<void>;
 };
 export function registerCaptainReviewRoutes(route: Register, { db, fail, text, needReviewer, tx, writeToPerson }: Deps) {
+  // The reason itself is in the support conversation; this only says that there is an answer to read.
+  route('GET', '/api/captain/application', async ({ user }) => ({ declined: await applicationDeclined(db, user.id) }));
   route('POST', '/api/admin/users/:id/decline', async ({ user, params, body }) => {
     await needReviewer(user);
     const id = Number(params[0]);

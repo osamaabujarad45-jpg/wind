@@ -127,6 +127,7 @@ function harness({ initialMe = makeMe(), notice = undefined, apiHandler = async 
     '../push-route': {
       normalizePushUrl: raw => typeof raw === 'string' && /^\/(?!\/)[^\\#\s]*$/.test(raw) ? raw : null,
     },
+    '../captain-application-status': { useDeclinedCaptainApplication: () => false },
     '../model': model,
     '../session': {
       useSession: () => ({
@@ -600,6 +601,7 @@ test('DOT-N6: authenticated phoneTest QA SessionProvider performs zero /auth/log
     '../push-route': {
       normalizePushUrl: raw => typeof raw === 'string' && /^\/(?!\/)[^\\#\s]*$/.test(raw) ? raw : null,
     },
+    '../captain-application-status': { useDeclinedCaptainApplication: () => false },
     '../model': model,
     '../session': { useSession: () => s.sessionValue },
     '../theme-context': { useTheme: () => ({ palette: { warn: '#8A5A00', card: '#FFFFFF' }, colors: {}, shadow: {} }) },

@@ -39,6 +39,7 @@ const suites = [
   "deadline-recovery.test.mjs",
   "driver-location-diagnostics.test.mjs",
   "captain-earnings-layout.test.mjs",
+  "captain-declined-ui.test.mjs",
   "captain-night-slice3.test.mjs",
   "driver-multi-recipient.test.mjs",
   "recovery-storage.test.mjs",

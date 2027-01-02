@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { api, apiSessionRevision, errorCode, SUPPORT_URL } from '../api';
+import { useDeclinedCaptainApplication } from '../captain-application-status';
 import { isolate, type AccountMode } from '../model';
 import { parseNoticeRef, useProfileNoticeRoute } from '../profile-notice';
 import { captainStateLabel, shopStateLabel, useProfileSwitch } from '../profile-switch';
@@ -27,6 +28,7 @@ export default function Profiles() {
   const { c, err, openLink } = useCopy();
   const switcher = useProfileSwitch();
   const profile = me?.accountProfile;
+  const declined = useDeclinedCaptainApplication(profile?.mode === 'personal' && !profile.captain);
   const { notice: noticeRef } = useLocalSearchParams<{ notice?: string }>();
   const { select, confirm, setConfirm, error: switchError, busy: switchBusy, done, setDone } = switcher;
   const [pageError, setPageError] = useState('');
@@ -167,7 +169,7 @@ export default function Profiles() {
         <Button title={c.cancel} variant="ghost" disabled={busy} onPress={() => setConfirm(null)} />
       </View>}
       {profile.mode === 'personal' && (!profile.captain || (!profile.shop && me?.capabilities?.enabledServices.includes('shop'))) && <ListGroup>
-        {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain} disabled={busy}
+        {!profile.captain && <ListRow icon="car-outline" label={c.profileApplyCaptain} value={declined ? c.profileState_rejected : undefined} below disabled={busy}
           onPress={() => router.push('/captain-apply')} />}
         {!profile.shop && me?.capabilities?.enabledServices.includes('shop') &&
           <ListRow icon="add-circle-outline" label={c.merchantApplyTitle} disabled={busy} onPress={() => router.push('/merchant')} />}
