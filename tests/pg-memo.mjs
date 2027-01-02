@@ -9,11 +9,11 @@ for(const backend of ['sqlite','postgres']){
   const database=pg?.database??new Persistence({sqlite});
   try{
     // Temporary tables keep the test independent of API fixture hooks and foreign-key setup.
-    if(backend==='sqlite')sqlite.exec('CREATE TABLE orders(id INTEGER PRIMARY KEY,driver_id INTEGER,status TEXT,rating INTEGER,price_rating INTEGER)');
-    else await database.run('CREATE TABLE memo_orders(id BIGINT PRIMARY KEY,driver_id BIGINT,status TEXT,rating BIGINT,price_rating BIGINT)');
+    if(backend==='sqlite')sqlite.exec('CREATE TABLE orders(id INTEGER PRIMARY KEY,driver_id INTEGER,service TEXT,status TEXT,rating INTEGER,price_rating INTEGER)');
+    else await database.run('CREATE TABLE memo_orders(id BIGINT PRIMARY KEY,driver_id BIGINT,service TEXT,status TEXT,rating BIGINT,price_rating BIGINT)');
     const table=backend==='sqlite'?'orders':'memo_orders';
     const reader={memo:database.memo.bind(database),one:(sql,...p)=>database.one(sql.replaceAll('FROM orders',`FROM ${table}`),...p)};
-    await database.run(`INSERT INTO ${table}(id,driver_id,status,rating,price_rating) VALUES(1,1,'completed',3,4)`);
+    await database.run(`INSERT INTO ${table}(id,driver_id,service,status,rating,price_rating) VALUES(1,1,'parcel','completed',3,4)`);
     const stats=()=>driverStatistics(reader,1,"'completed','returned'");
     const gate=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
     const updated=gate(),release=gate();let outside;

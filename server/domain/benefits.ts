@@ -41,7 +41,7 @@ function discountFor(amount: number, price: number, fail: Fail) {
 async function inviteFor({ db, fail }: PromoContext, request: PromoRequest, code: string): Promise<Benefit> {
   const { customerId, price } = request;
   const ref = await db.one("SELECT r.user_id FROM referral_codes r JOIN users u ON u.id = r.user_id WHERE r.code = ? AND r.active = 1 AND u.status = 'active'", code);
-  if (!ref) fail(400, 'invalid_promo');
+  if (!ref) return fail(400, 'invalid_promo');
   if (Number(ref.user_id) === customerId) fail(400, 'invalid_promo');
   if (await db.one(firstOrder, customerId)) fail(409, 'invite_first_order_only');
   const discount = discountFor(REFERRAL_REWARD, price, fail);

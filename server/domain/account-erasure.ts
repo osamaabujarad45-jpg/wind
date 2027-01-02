@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fchmodSync, fchownSync, fstatSync, fs
 import { dirname, resolve } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
 import type { Persistence, Row } from '../db/persistence.ts';
+import type { ErrorCategory } from './diagnostics.ts';
 import { forgetApplications } from './captain-review.ts';
 import { destinationAvailable } from './destination-change.ts';
 import { measuredCapability } from './eligibility.ts';
@@ -46,9 +47,11 @@ export type LedgerWrite = {
   entry: DeletionEntry;
 };
 
+export type ErrorLogger = (kind: ErrorCategory, error: unknown) => void;
+
 export type LedgerRead = {
   ledgerPath: string;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
   requireExisting?: boolean;
   failOnCorrupt?: boolean;
 };
@@ -65,7 +68,7 @@ export type AccountErasureDeps = {
   db: Persistence;
   activeSql: string;
   ledgerPath: string | null;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
   cashSettlementPending: (userId: number) => Promise<'cash_outstanding' | 'review_pending' | null>;
   forgetLoginThrottle: (phone: string, email: string | undefined) => Promise<void>;
   serializePhoneIdentity: () => Promise<void>;
@@ -109,7 +112,7 @@ function deletionReasonFor(input: { userId: number; actorId: number | null; alre
   return 'self';
 }
 
-function alreadyRecordedAsDeleted(input: { ledgerPath: string | null; current: Row; logServerError: (kind: string, error: unknown) => void }): boolean {
+function alreadyRecordedAsDeleted(input: { ledgerPath: string | null; current: Row; logServerError: ErrorLogger }): boolean {
   if (!input.ledgerPath) return false;
   return readDeletionLedger({ ledgerPath: input.ledgerPath, logServerError: input.logServerError })(input.current);
 }
@@ -118,12 +121,12 @@ function shouldSkipDeletionRecord(input: {
   ledgerPath: string | null;
   current: Row | undefined;
   alreadyDeleted: boolean;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
 }): input is {
   ledgerPath: string | null;
   current: Row;
   alreadyDeleted: boolean;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
 } {
   if (!input.current) return false;
   if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return false;
@@ -137,7 +140,7 @@ export function recordPendingDeletion(input: {
   userId: number;
   actorId: number | null;
   alreadyDeleted: boolean;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
 }): DeletionEntry | undefined {
   if (!input.ledgerPath || !shouldSkipDeletionRecord(input)) return undefined;
   const entry: DeletionEntry = {
@@ -172,7 +175,7 @@ export function recordDeletionIfMissing(input: {
   userId: number;
   actorId: number | null;
   alreadyDeleted: boolean;
-  logServerError: (kind: string, error: unknown) => void;
+  logServerError: ErrorLogger;
 }): DeletionEntry | undefined {
   if (!shouldSkipDeletionRecord(input)) return undefined;
   const entry: DeletionEntry = {
@@ -301,7 +304,7 @@ function shouldIgnoreLedgerTransition(prev: LedgerEntryStatus | undefined, next:
 
 function applyLedgerLine(
   states: Map<string, LedgerEntryStatus>,
-  input: { line: string; logServerError: (kind: string, error: unknown) => void; failOnCorrupt?: boolean },
+  input: { line: string; logServerError: ErrorLogger; failOnCorrupt?: boolean },
 ): void {
   try {
     const parsed = JSON.parse(input.line) as Record<string, unknown>;

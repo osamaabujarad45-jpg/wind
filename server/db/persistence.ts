@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import { Pool, types, type PoolClient, type PoolConfig } from 'pg';
-import { logServerError } from '../domain/diagnostics.ts';
+import { logServerError, type ErrorCategory } from '../domain/diagnostics.ts';
 
 export type Row = Record<string, any>;
 export type WriteResult = { changes: number | bigint; lastInsertRowid: number | bigint };
@@ -192,7 +192,7 @@ export class Persistence {
     if (!owner) throw new Error('Effects require an owned request scope');
     if (owner.active) owner.rollbackEffects.push(effect);
   }
-  private async runEffects(effects: Effect[], kind: string) {
+  private async runEffects(effects: Effect[], kind: ErrorCategory) {
     for (const effect of effects) {
       try { await effect(); } catch (error) { logServerError(kind, error); }
     }

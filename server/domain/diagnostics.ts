@@ -1,5 +1,6 @@
-type Category = 'http_request_failed' | 'postgres_idle_connection_failed' | 'committed_effect_failed'
+export type ErrorCategory = 'http_request_failed' | 'postgres_idle_connection_failed' | 'committed_effect_failed' | 'rollback_effect_failed'
   | 'block_review_driver_departed' | 'outbox_worker_failed' | 'email_provider_failed' | 'account_command_failed' | 'maintenance_failed' | 'firebase_maintenance_failed' | 'presence_maintenance_failed' | 'shutdown_failed' | 'deletion_ledger_failed' | 'deletion_ledger_corrupt_line' | 'ride_nocode_limit_audit_failed';
+type Category = ErrorCategory;
 
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
