@@ -6,26 +6,40 @@ import ts from 'typescript';
 import { themeModules } from './theme-mock.mjs';
 
 const require = createRequire(import.meta.url), model = require('../src/model.ts'), copy = require('../src/copy.ts');
-let language = 'en', mustUpdate = false, navigationReady;
+let language = 'en', mustUpdate = false, navigationReady, apiUrls = { SUPPORT_URL: null, UPDATE_URL: null, API_URL: 'https://test.invalid' };
+let mockApi = async () => ({});
 let session = { ready: true, offline: true, me: null, onboarded: true, refresh() {},
   offlineSummary: { actorId: 7, role: 'driver', savedAt: 1, orders: [{ id: 1, service: 'parcel', status: 'assigned', pickupCity: 'ramallah', dropoffCity: 'nablus' }] } };
-const ui = { Button: 'Button', Card: 'Card', Empty: 'Empty', ErrorText: 'ErrorText', Txt: 'Txt', fill: copy.fill,
-  useCopy: () => ({ c: copy.copy[language], err: String, language, rtl: language === 'ar' }) };
+const ui = { Button: 'Button', Card: 'Card', Empty: 'Empty', ErrorText: 'ErrorText', IconButton: 'IconButton', ListGroup: 'ListGroup', ListRow: 'ListRow', Loading: 'Loading', Row: 'Row', Txt: 'Txt', fill: copy.fill,
+  useCopy: () => ({ c: copy.copy[language], err: String, language, rtl: language === 'ar', openLink() {} }) };
 const modules = {
   react: { useState: initial => [initial, () => {}], useSyncExternalStore: () => mustUpdate, useMemo: fn => fn(), useEffect: effect => effect() }, 'react/jsx-runtime': { Fragment: Symbol('fragment'), jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
   'react-native': { View: 'View', ScrollView: 'ScrollView', Platform: { OS: 'android' }, StyleSheet: { create: x => x, absoluteFill: {} } },
+  'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
   'expo-router': { Stack: { Protected: 'Protected', Screen: 'Route' }, ThemeProvider: 'NavigationTheme', DefaultTheme: { colors: {} }, DarkTheme: { colors: {} }, useRootNavigationState: () => ({ key: 'test-root' }) },
   'expo-status-bar': {}, 'expo-splash-screen': { preventAutoHideAsync() {} }, 'expo-font': { loadAsync: async () => {} },
-  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session }, '../api': {}, '../api-client': {},
+  '../motion': {}, '../intro': {}, '../announcements': { AnnouncementRegion: 'AnnouncementRegion' }, '../driver-work': {}, '../profile-dock': { ProfileDock: 'ProfileDock' }, '../crash-guard': { CrashGuard: 'CrashGuard' }, '../session': { useSession: () => session },
+  '../api': { api: (...args) => mockApi(...args), get API_URL() { return apiUrls.API_URL; }, get SUPPORT_URL() { return apiUrls.SUPPORT_URL; }, get UPDATE_URL() { return apiUrls.UPDATE_URL; }, privacyUrl: lang => `https://test.invalid/privacy${lang === 'ar' ? '#ar' : ''}` },
+  '../api-client': { apiSessionRevision: () => 1 },
   '../native-push': { syncNativePushNavigation: ready => { navigationReady = ready; } },
   '../release-reload': { watchForRelease: () => () => {} },
   '../map-host': { MapHostProvider: 'MapHostProvider', mapHostSupported: () => false },
-  '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
+  '../model': model, '../parts': { useFormat: () => ({ time: () => 'saved-time', stamp: () => 'saved-stamp' }) }, '../copy': copy, '../ui': ui, ...themeModules('../'),
 };
+const helpSource = ts.transpileModule(readFileSync(new URL('../src/update-help-panel.tsx', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+const helpModules = {
+  ...modules,
+  './api': modules['../api'], './api-client': modules['../api-client'], './ui': modules['../ui'],
+  './parts': modules['../parts'], './model': modules['../model'], ...themeModules('./'),
+};
+const helpContext = { exports: {}, require: name => { assert.ok(name in helpModules, name); return helpModules[name]; } };
+runInNewContext(helpSource, helpContext);
+modules['../update-help-panel'] = helpContext.exports;
 const source = ts.transpileModule(readFileSync(new URL('../src/app/_layout.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
 const context = { exports: {}, require: name => { assert.ok(name in modules, name); return modules[name]; } };
-runInNewContext(source + '\nexports.TestRoutes = Routes; exports.TestOfflineOrders = OfflineOrders;', context);
+runInNewContext(source + '\nexports.TestRoutes = Routes; exports.TestOfflineOrders = OfflineOrders; exports.TestUpdateHelpPanel = helpContext.exports.UpdateHelpPanel;', context);
 function hasSummary(node) {
   if (!node || typeof node !== 'object') return false;
   if (node.type === context.exports.TestOfflineOrders) return true;
@@ -75,6 +89,34 @@ for (language of ['en', 'ar']) {
 mustUpdate = true;
 assert.equal(hasSummary(context.exports.TestRoutes()), false, 'a required upgrade takes precedence over offline data');
 session = { ...session, offline: false };
+const updateButtons = node => {
+  if (!node || typeof node !== 'object') return [];
+  if (typeof node.type === 'function') return updateButtons(node.type(node.props));
+  const mine = node.type === 'Button' ? [node.props?.title] : [];
+  return [...mine, ...updateButtons(node.props?.action), ...[node.props?.children].flat(Infinity).flatMap(updateButtons)];
+};
+for (const urls of [{ SUPPORT_URL: null, UPDATE_URL: null }, { SUPPORT_URL: 'https://wa.me/970599000000', UPDATE_URL: 'https://wind.invalid/app.apk' }]) {
+  apiUrls = { ...apiUrls, ...urls };
+  const labels = updateButtons(context.exports.TestRoutes());
+  assert.ok(labels.includes(copy.copy[language].help), 'in-app help stays reachable during forced upgrade');
+  assert.ok(labels.includes(copy.copy[language].retry), 'read-only floor recheck stays reachable during forced upgrade');
+}
+apiUrls = { ...apiUrls, SUPPORT_URL: null, UPDATE_URL: null };
+{
+  const seenApi = [];
+  mockApi = async path => { seenApi.push(path); return {}; };
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function' && node.type !== context.exports.TestOfflineOrders) return expand(node.type(node.props));
+    return { ...node, props: node.props ? { ...node.props, children: expand(node.props.children) } : node.props };
+  };
+  const helpNode = expand(context.exports.TestUpdateHelpPanel({ activeOrderId: session.offlineSummary.orders[0]?.id, orders: { type: context.exports.TestOfflineOrders, props: { summary: session.offlineSummary } }, canReadThread: true, onBack() {} }));
+  assert.equal(hasSummary(helpNode), true, 'active-custody summary is visible inside forced-upgrade help');
+  assert.deepEqual(seenApi, ['/auth/options', '/support/thread'], 'forced-upgrade help only calls exempt read-only endpoints');
+  const helpText = JSON.stringify(helpNode);
+  assert.ok(helpText.includes(copy.copy[language].activeOrder) && helpText.includes(copy.copy[language].privacy));
+}
 context.exports.TestRoutes();
 assert.equal(navigationReady, false, 'an upgrade blocks notification navigation even while online');
 console.log('Offline view warns about staleness and preserves actor and forced-update boundaries');

@@ -71,6 +71,17 @@ export function clientUpdateRequired(sent: string | string[] | undefined, env: N
   return Number.isSafeInteger(min) && min > 0 && Number.isSafeInteger(build) && build < min;
 }
 
+const CLIENT_UPDATE_EXEMPT_GETS = new Set(['/api/health', '/api/auth/options', '/api/support/thread']);
+
+/** Safe read-only endpoints kept reachable while a client build is below WIND_MIN_CLIENT_BUILD.
+ *  All mutations (new jobs, accepts, advances, cash, support posts) stay strictly blocked with 426.
+ *  /api/health?clientCheck=... opts back into the gate so clients can probe whether the floor dropped. */
+export function clientUpdateExempt(method: string | undefined, pathname: string, query?: URLSearchParams): boolean {
+  if (method !== 'GET') return false;
+  if (pathname === '/api/health') return !query?.has('clientCheck');
+  return CLIENT_UPDATE_EXEMPT_GETS.has(pathname);
+}
+
 /** Cashier protocol (Sol R10-H2, Haiku r9 M2): from client build 10105 a pending cash command lives in its own slot and
  *  every positive adjustment says payout or charge. A fresh cash write from an older bundle, or in production from a
  *  bundle that sends no build header at all (builds before the forced-upgrade gate), is refused with 426. Outside

@@ -171,13 +171,59 @@ try {
     await assert.rejects(crossing, /session_changed/);
     assert.equal(client.clientUpdateRequired(), true, 'a session change hides no refusal');
   }
-  // A write refused for its version stays refused: it is never repeated, and a working read does not clear it.
+  // A write refused for its version is never replayed; recheck probes GET /api/health?clientCheck=1 to unlock once accepted.
+  const healthProbe = 'https://test.invalid/api/health?clientCheck=1';
   for (const order of [[write], [read, write], [write, read]]) {
-    const client = await fresh(`write-${order.length}-${order[0] === read}`);
+    const client = await fresh(`write-${order.length}-${order[0] === read}`), seen = [];
     for (const url of order) await (url === write ? refuse(client, url, { amount: 1 }) : refuse(client, url));
-    globalThis.fetch = () => assert.fail('nothing is asked again');
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return update(); };
+    await assert.rejects(client.recheckClientUpdate(), /client_update_required/);
+    assert.deepEqual(seen, [['GET', healthProbe]], 'only the read-only health probe is sent while locked');
+    assert.equal(client.clientUpdateRequired(), true);
+    seen.length = 0;
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Response(JSON.stringify({ error: 'server_error' }), { status: 503 }); };
+    await assert.rejects(client.recheckClientUpdate(), e => e.status === 503);
+    assert.equal(client.clientUpdateRequired(), true);
+    seen.length = 0;
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    assert.equal(await client.recheckClientUpdate(), true);
+    assert.deepEqual([seen, client.clientUpdateRequired()], [[['GET', healthProbe]], false], 'unlocks via health probe without re-POSTing');
+  }
+  {
+    const client = await fresh('write-race'), seen = [];
+    await refuse(client, write, { amount: 1 });
+    let answer;
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Promise(resolve => { answer = resolve; }); };
+    const retry = client.recheckClientUpdate();
+    // A bare non-GET refusal (e.g. background location) must not drop the known origin or let an older probe unlock.
+    client.noteClientUpdateRequired('client_update_required');
+    answer(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    assert.equal(await retry, false);
+    assert.deepEqual(seen, [['GET', healthProbe]]);
+    assert.equal(client.clientUpdateRequired(), true, 'a refusal during the write recovery probe keeps the lock');
+    seen.length = 0;
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    assert.equal(await client.recheckClientUpdate(), true);
+    assert.deepEqual([seen, client.clientUpdateRequired()], [[['GET', healthProbe]], false], 'bare refusal kept the known origin');
+  }
+  {
+    const client = await fresh('bare-write'), seen = [];
+    client.noteClientUpdateRequired('client_update_required');
+    globalThis.fetch = () => assert.fail('no origin known yet');
     assert.equal(await client.recheckClientUpdate(), false);
     assert.equal(client.clientUpdateRequired(), true);
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    assert.equal(await client.recheckClientUpdate(healthProbe), true);
+    assert.deepEqual([seen, client.clientUpdateRequired()], [[['GET', healthProbe]], false], 'fallback probe unlocks bare write refusal');
+  }
+  {
+    const client = await fresh('last-origin'), seen = [];
+    globalThis.fetch = () => new Response('{}', { status: 200 });
+    await client.request(read);
+    client.noteClientUpdateRequired('client_update_required');
+    globalThis.fetch = (url, init) => { seen.push([init?.method ?? 'GET', url]); return new Response(JSON.stringify({ ok: true }), { status: 200 }); };
+    assert.equal(await client.recheckClientUpdate(), true);
+    assert.deepEqual([seen, client.clientUpdateRequired()], [[['GET', healthProbe]], false], 'bare refusal reuses last API origin');
   }
   unsubscribe();
   console.log('API session race, timeout and forced-upgrade checks passed');

@@ -19,8 +19,9 @@ else await main();
 async function serve() {
   const { productionServer } = await import('./support/production.mjs');
   const { privateControlProxy } = await import('./support/control-proxy.mjs');
-  const DB_PATH = process.env.DB_PATH, OWNER = process.env.OWNER;
-  const kit = await productionServer('installed', { DB_PATH, OSRM_URL: 'http://127.0.0.1:1', WIND_SQLITE_QUOTES: '1', ...(OWNER && { WIND_CONTROL_OWNER_ID: OWNER }) });
+  const DB_PATH = process.env.DB_PATH, OWNER = process.env.OWNER, MIN_BUILD = process.env.WIND_MIN_CLIENT_BUILD;
+  const kit = await productionServer('installed', { DB_PATH, OSRM_URL: 'http://127.0.0.1:1', WIND_SQLITE_QUOTES: '1',
+    ...(OWNER && { WIND_CONTROL_OWNER_ID: OWNER }), ...(MIN_BUILD && { WIND_MIN_CLIENT_BUILD: MIN_BUILD }) });
   let people;
   if (!OWNER) {
     const owner = await kit.owner();
@@ -46,9 +47,10 @@ async function main() {
 async function installed({ version, client, requests }, { validateApiResponse }) {
   const directory = mkdtempSync(join(tmpdir(), 'wind-installed-')), DB_PATH = join(directory, 'wind.db');
   let api, people;
-  async function start() {
+  async function start({ minBuild } = {}) {
     const child = fork(fileURLToPath(import.meta.url), ['server'], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'], execArgv: ['--disable-warning=ExperimentalWarning'],
-      env: { PATH: process.env.PATH, HOME: directory, TMPDIR: directory, DB_PATH, ...(people && { OWNER: String(people.owner.id) }) } });
+      env: { PATH: process.env.PATH, HOME: directory, TMPDIR: directory, DB_PATH, ...(people && { OWNER: String(people.owner.id) }),
+        ...(minBuild && { WIND_MIN_CLIENT_BUILD: String(minBuild) }) } });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-4000); });
     api = await new Promise((resolve, reject) => {
@@ -58,7 +60,7 @@ async function installed({ version, client, requests }, { validateApiResponse })
     people ??= api.people;
   }
   const kill = () => new Promise(resolve => { api.child.once('exit', resolve); api.child.kill('SIGKILL'); });
-  const restart = async () => { await kill(); await start(); };
+  const restart = async options => { await kill(); await start(options); };
 
   // ---- the phone ----
   /** The recorded request with its run-time values filled in; a value the server did not give is left out, as the app does. */
@@ -228,6 +230,58 @@ async function installed({ version, client, requests }, { validateApiResponse })
       assert.equal((await ok(who, prepare(requests.bookingReceipt, left))).orderId, own.id);
       assert.ok([403, 404].includes((await send(who, prepare(requests.order, { orderId: other.id }))).status));
       assert.ok([403, 404].includes((await send(who, prepare(requests.cancel, { orderId: other.id }))).status));
+    }
+    // Ticket #14: raise WIND_MIN_CLIENT_BUILD across a GET and a POST, keep help/health reachable while mutations stay 426,
+    // then lower the floor and confirm recheckClientUpdate() unlocks via GET /api/health?clientCheck=1 without re-POSTing.
+    const apiClient = await import(`../src/api-client.ts?floor-${version}`);
+    const highFloor = Math.max(Number(client), apiClient.CLIENT_BUILD) + 1;
+    const beforeGate = rows();
+    const realFetch = globalThis.fetch;
+    const seen = [];
+    const proxyFetch = (url, init) => {
+      const target = new URL(String(url));
+      seen.push([init?.method ?? 'GET', `${target.pathname}${target.search}`]);
+      // Forward to the restarted server's current ephemeral port while preserving the client's logical origin.
+      return realFetch(`${api.origin}${target.pathname}${target.search}`, init);
+    };
+    try {
+      await restart({ minBuild: highFloor });
+      apiClient.configureApi(customer.token, () => {});
+      globalThis.fetch = proxyFetch;
+      await assert.rejects(apiClient.request(`${api.origin}/api/orders`), e => e.status === 426 && e.message === 'client_update_required');
+      assert.equal(apiClient.clientUpdateRequired(), true);
+      const blockedBooking = prepare(requests.parcel.book, { requestId: randomUUID(), deadline: Date.now() + 10 * 60_000, phone: customer.phone, price: parcelPrice }).body;
+      await assert.rejects(apiClient.request(`${api.origin}/api/orders`, blockedBooking, 'POST'), e => e.status === 426 && e.message === 'client_update_required');
+      assert.equal(apiClient.clientUpdateRequired(), true);
+      // Negative controls while floor > client build: health/options/read-only support remain reachable; mutations & unauthed thread do not.
+      globalThis.fetch = realFetch;
+      assert.deepEqual(await ok(customer, { method: 'GET', path: '/health' }), { ok: true });
+      assert.equal((await send(customer, { method: 'GET', path: '/auth/options' }, { newerReply: false })).status, 200);
+      assert.equal((await send(customer, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 200);
+      assert.equal((await send(null, { method: 'GET', path: '/support/thread' }, { newerReply: false })).status, 401);
+      const blockedSupport = await send(customer, { method: 'POST', path: '/support/messages', body: { body: 'blocked', requestId: randomUUID() } });
+      assert.deepEqual([blockedSupport.status, blockedSupport.value.error], [426, 'client_update_required']);
+      const blockedJob = await send(customer, { method: 'POST', path: '/orders', body: blockedBooking });
+      assert.deepEqual([blockedJob.status, blockedJob.value.error], [426, 'client_update_required']);
+      seen.length = 0;
+      globalThis.fetch = proxyFetch;
+      await assert.rejects(apiClient.recheckClientUpdate(), e => e.status === 426 && e.message === 'client_update_required');
+      assert.deepEqual(seen, [['GET', '/api/health?clientCheck=1']]);
+      assert.equal(apiClient.clientUpdateRequired(), true);
+      globalThis.fetch = realFetch;
+      unchanged(beforeGate, rows(), 'forced-upgrade gate wrote nothing');
+
+      await restart({ minBuild: client });
+      seen.length = 0;
+      globalThis.fetch = proxyFetch;
+      assert.equal(await apiClient.recheckClientUpdate(), true);
+      assert.deepEqual([seen, apiClient.clientUpdateRequired()], [[['GET', '/api/health?clientCheck=1']], false], 'recheck unlocks without re-POSTing');
+      globalThis.fetch = realFetch;
+      unchanged(beforeGate, rows(), 'recheckClientUpdate wrote nothing');
+      await ok(customer, { method: 'GET', path: '/orders' });
+    } finally {
+      globalThis.fetch = realFetch;
+      apiClient.configureApi(null, () => {});
     }
   } finally {
     await kill().catch(() => {});

@@ -82,7 +82,7 @@ import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
 import { readDriverCashStatement } from './domain/cash-statement.ts';
-import { cashClientFenced, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld, diagnosticsSummary } from './domain/runtime-readiness.ts';
+import { cashClientFenced, clientUpdateExempt, clientUpdateRequired, registerRuntimeRoutes, tripCodeClientTooOld, diagnosticsSummary } from './domain/runtime-readiness.ts';
 import { registerPilotMetricsRoutes } from './domain/pilot-metrics.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
@@ -6902,7 +6902,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     }
     await persistence.scope(async () => {
     if (draining) fail(503, 'unavailable');
-    if (url.pathname.startsWith('/api/') && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
+    if (url.pathname.startsWith('/api/') && !clientUpdateExempt(req.method, url.pathname, url.searchParams) && clientUpdateRequired(req.headers['x-wind-client'])) fail(426, 'client_update_required');
     if (req.method === 'GET' && url.pathname === '/recovery-email') {
       res.setHeader('Content-Security-Policy', `default-src 'none'; script-src 'sha256-${recoveryPageScriptHash}'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`);
       res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');

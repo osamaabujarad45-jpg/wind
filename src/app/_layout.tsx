@@ -8,10 +8,9 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { SUPPORT_URL, UPDATE_URL } from '../api';
-import { clientUpdateRequired, recheckClientUpdate, subscribeClientUpdate } from '../api-client';
+import { clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
-import { Button, Card, Empty, ErrorText, fill, Txt, useCopy } from '../ui';
+import { Button, Card, Empty, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
 import { city, orderCode } from '../model';
 import { statusText } from '../copy';
@@ -21,6 +20,7 @@ import { AnnouncementRegion } from '../announcements';
 import { MapHostProvider, mapHostSupported } from '../map-host';
 import { ProfileDock } from '../profile-dock';
 import { CrashGuard } from '../crash-guard';
+import { UpdateRequiredScreen } from '../update-help-panel';
 
 SplashScreen.preventAutoHideAsync();
 // Native faces are embedded by expo-font. The web shell declares the same four families.
@@ -92,39 +92,6 @@ function OfflineOrders({ summary }: { summary: OfflineSummary }) {
       <Txt variant="caption">{orderCode(order.id)}, {order.service === 'shop' && order.status === 'requested' ? c.offlineShopOrder : statusText(c, order, summary.role === 'driver')}</Txt>
     </View>)}
   </Card>;
-}
-
-function UpdateGateAction({ checkingUpdate, updateError, onRecheck }: { checkingUpdate: boolean; updateError: string; onRecheck: () => void }) {
-  const { c, openLink } = useCopy();
-  if (Platform.OS === 'web') return <Button title={c.updateRequiredWeb} onPress={() => window.location.reload()} />;
-  return <View style={{ gap: 10, alignSelf: 'stretch' }}>
-    {UPDATE_URL && <Button title={c.updateRequired} icon="cloud-download-outline" onPress={() => openLink(UPDATE_URL!)} />}
-    {SUPPORT_URL && <Button title={c.support} icon="chatbubble-outline" variant="ghost" onPress={() => openLink(SUPPORT_URL!)} />}
-    {!UPDATE_URL && !SUPPORT_URL && <>
-      <ErrorText>{updateError}</ErrorText>
-      <Button title={c.retry} variant="outline" loading={checkingUpdate} onPress={onRecheck} />
-    </>}
-  </View>;
-}
-
-function UpdateGate({ refresh }: { refresh: () => Promise<void> }) {
-  const { palette } = useTheme();
-  const { c, err } = useCopy();
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateError, setUpdateError] = useState('');
-  const recheckUpdate = async () => {
-    if (checkingUpdate) return;
-    setCheckingUpdate(true); setUpdateError('');
-    try {
-      if (await recheckClientUpdate()) void refresh();
-      else setUpdateError(c.err_client_update_required);
-    } catch (e) { setUpdateError(err(e)); }
-    finally { setCheckingUpdate(false); }
-  };
-  return <ScrollView style={{ flex: 1, backgroundColor: palette.paper }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 24 }}>
-    <Empty icon="cloud-download-outline" title={c.updateRequired} body={c.updateRequiredDesc}
-      action={<UpdateGateAction checkingUpdate={checkingUpdate} updateError={updateError} onRecheck={() => { void recheckUpdate(); }} />} />
-  </ScrollView>;
 }
 
 function renderRecoveryGate(paper: string, recoveryGate: 'checking' | 'blocked', c: ReturnType<typeof useCopy>['c'], refresh: () => Promise<void>) {
@@ -235,14 +202,18 @@ function Routes() {
     syncNativePushNavigation(canOpenNotification, signingOut ? null : me);
     return () => syncNativePushNavigation(false, null);
   }, [canOpenNotification, signingOut, me]);
-  // The server refused this build (426): nothing else works, so nothing else is shown.
-  if (mustUpdate) return <UpdateGate refresh={refresh} />;
+  const summary = visibleOfflineSummary(me, offlineSummary);
+  // The server refused this build (426): nothing else works, but help and read-only re-check remain reachable.
+  if (mustUpdate) return <UpdateRequiredScreen activeOrderId={summary?.orders[0]?.id}
+    orders={summary?.orders.length ? <OfflineOrders summary={summary} /> : null}
+    canReadThread={!!me && me.user.status !== 'blocked' && !signingOut}
+    onRecovered={() => { void refresh(); }} />;
   if (!ready) return null;
   if (recoveryGate) return renderRecoveryGate(palette.paper, recoveryGate, c, refresh);
   if (locationCleanupRequired) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
     <Empty icon="location-outline" title={c.profileLocationCleanup} action={<Button title={c.retry} onPress={refresh} />} />
   </View>;
-  if (offline) return renderOfflineGate(palette.paper, c, refresh, visibleOfflineSummary(me, offlineSummary));
+  if (offline) return renderOfflineGate(palette.paper, c, refresh, summary);
   return renderProtectedStack(palette.paper, me, onboarded, signingOut);
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { configureRuntime, effectiveRuntime, mapReadyMs, resetRuntime, runtimeValues } from '../src/runtime-config.ts';
 import { readFileSync } from 'node:fs';
 import { CLIENT_BUILD } from '../src/api-client.ts';
-import { capabilityMigrations, capabilityState, clientConfiguration, cashClientFenced, clientUpdateRequired, schemaMigrations } from '../server/domain/runtime-readiness.ts';
+import { capabilityMigrations, capabilityState, clientConfiguration, cashClientFenced, clientUpdateExempt, clientUpdateRequired, schemaMigrations } from '../server/domain/runtime-readiness.ts';
 const now = Date.now(), config = clientConfiguration({}, now);
 assert.equal(configureRuntime(config, now).values.orderRefreshMs, 4000);
 assert.throws(() => runtimeValues({ enabledServices: ['ride'] }), /invalid_runtime_configuration/);
@@ -42,6 +42,23 @@ assert.equal(clientUpdateRequired('10014', { WIND_MIN_CLIENT_BUILD: '10014' }), 
 for (const [sent, min] of [['junk', '10014'], ['1', 'junk'], ['1', '-5']]) assert.equal(clientUpdateRequired(sent, { WIND_MIN_CLIENT_BUILD: min }), false);
 for (const sent of ['', '0']) assert.equal(clientUpdateRequired(sent, { WIND_MIN_CLIENT_BUILD: '10014' }), true, 'an empty or zero build is gated');
 assert.equal(clientUpdateRequired('10012, 10014', { WIND_MIN_CLIENT_BUILD: '10014' }), true, 'a repeated header cannot slip past with a later value');
+assert.equal(clientUpdateExempt('GET', '/api/health'), true, 'liveness probe remains reachable during forced upgrade');
+assert.equal(clientUpdateExempt('GET', '/api/health', new URLSearchParams('protocol=1')), true);
+assert.equal(clientUpdateExempt('GET', '/api/health', new URLSearchParams('clientCheck=1')), false, 'client build probe stays gated by WIND_MIN_CLIENT_BUILD');
+assert.equal(clientUpdateExempt('GET', '/api/health', new URLSearchParams('clientCheck=0')), false);
+assert.equal(clientUpdateExempt('GET', '/api/auth/options'), true, 'public support contact stays reachable during forced upgrade');
+assert.equal(clientUpdateExempt('GET', '/api/support/thread'), true, 'authenticated read-only support thread stays reachable');
+for (const [method, path] of [
+  ['POST', '/api/health'],
+  ['POST', '/api/orders'],
+  ['POST', '/api/jobs/1/accept'],
+  ['POST', '/api/orders/1/advance'],
+  ['POST', '/api/support/messages'],
+  ['PATCH', '/api/me/places/1'],
+  ['DELETE', '/api/me/places/1'],
+  ['GET', '/api/orders'],
+  ['GET', '/api/me'],
+]) assert.equal(clientUpdateExempt(method, path), false, `${method} ${path} remains gated during forced upgrade`);
 // Cashier protocol (Sol R10-H2, Haiku r9 M2): older or header-less cashier bundles cannot write cash in production.
 assert.equal(cashClientFenced('10104', false), true);
 assert.equal(cashClientFenced(String(CLIENT_BUILD), true), false, 'this build writes');
