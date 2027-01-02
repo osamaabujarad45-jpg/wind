@@ -523,7 +523,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await retainReplacedPhoto(db, m.id, item.photo, photo);
       // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock; omitted variantGroups preserves existing variants.
       const nextVariantGroups = i.variantGroupsJson === undefined ? (item.variant_groups ?? null) : i.variantGroupsJson;
-      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, unavailable_until = NULL, updated_at = ? WHERE id = ?`,
+      await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?`,
         i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, photo,
         i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
     }

@@ -61,6 +61,8 @@ assert.match(catalogueSource, /merchantOut2h/);
 assert.match(catalogueSource, /merchantOutToday/);
 assert.match(formSource, /maxLength=\{160\}/);
 assert.match(formSource, /merchantDeleteItem/);
+assert.match(formSource, /setByWeight\(false\); setDescriptionAr\(''\); setDescriptionEn\(''\)/);
+assert.doesNotMatch(shopSource, /description_en = \?, unavailable_until = NULL, updated_at/);
 assert.match(hoursSource, /merchantAddShift/);
 assert.match(hoursSource, /merchantOverlap/);
 assert.match(offlineSource, /offline copy/);
@@ -128,6 +130,43 @@ const applyBody = { name: 'W1B Bakery', category: 'bakery', city: 'tulkarm', poi
   await shopSweep(Date.now());
   item = db.prepare('SELECT available, unavailable_until FROM merchant_items WHERE id = ?').get(added.id);
   assert.deepEqual({ ...item }, { available: 1, unavailable_until: null });
+
+  // Full edits (price/name/description) must not wipe stock state. A timed restock
+  // and an indefinite stockout both survive a full edit, and the sweep restores
+  // the timed one when its boundary passes.
+  const timedItem = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'كعك', nameEn: 'Cake', priceAgorot: 800, byWeight: true, descriptionAr: 'وصف', descriptionEn: 'desc' } });
+  const indefiniteItem = await call('/merchant/items', { token: owner.token, body: { section: 'Bread', nameAr: 'معجنات', nameEn: 'Pastry', priceAgorot: 900 } });
+  await call(`/merchant/items/${timedItem.id}`, { token: owner.token, body: { available: false, until: '2h' } });
+  await call(`/merchant/items/${indefiniteItem.id}`, { token: owner.token, body: { available: false } });
+  const timedEdit = await call(`/merchant/items/${timedItem.id}`, { token: owner.token, body: { section: 'Bread', nameAr: 'كعك طازج', nameEn: 'Fresh Cake', priceAgorot: 850, byWeight: false, descriptionAr: 'وصف جديد', descriptionEn: 'new desc' } });
+  assert.equal(timedEdit.available, false, 'timed stockout survives full edit');
+  assert.ok(timedEdit.unavailableUntil > Date.now(), 'timed restock boundary preserved after full edit');
+  assert.equal(timedEdit.byWeight, false, 'byWeight updated by full edit');
+  const indefEdit = await call(`/merchant/items/${indefiniteItem.id}`, { token: owner.token, body: { section: 'Bread', nameAr: 'معجنات طازجة', nameEn: 'Fresh Pastry', priceAgorot: 950 } });
+  assert.equal(indefEdit.available, false, 'indefinite stockout survives full edit');
+  assert.equal(indefEdit.unavailableUntil, null, 'indefinite stockout has no boundary');
+  const timedRow = db.prepare('SELECT available, unavailable_until FROM merchant_items WHERE id = ?').get(timedItem.id);
+  assert.equal(timedRow.available, 0);
+  assert.ok(timedRow.unavailable_until > Date.now());
+  const indefRow = db.prepare('SELECT available, unavailable_until FROM merchant_items WHERE id = ?').get(indefiniteItem.id);
+  assert.equal(indefRow.available, 0);
+  assert.equal(indefRow.unavailable_until, null);
+  // Cross the scheduled boundary: the sweep restores only the timed item.
+  db.prepare('UPDATE merchant_items SET unavailable_until = ? WHERE id = ?').run(Date.now() - 1, timedItem.id);
+  await shopSweep(Date.now());
+  const catalogue = await call('/merchant/catalogue', { token: owner.token });
+  const timedAfter = catalogue.items.find(i => i.id === timedItem.id);
+  const indefAfter = catalogue.items.find(i => i.id === indefiniteItem.id);
+  assert.equal(timedAfter.available, true, 'sweep auto-restores timed item');
+  assert.equal(timedAfter.unavailableUntil, null);
+  assert.equal(indefAfter.available, false, 'indefinite stockout untouched by sweep');
+  assert.equal(indefAfter.unavailableUntil, null);
+  // Buyer view reflects the restored state accurately.
+  const shopView = await call(`/shop/${applied.merchant.id}`, { token: customer.token });
+  const buyerTimed = shopView.items.find(i => i.id === timedItem.id);
+  const buyerIndef = shopView.items.find(i => i.id === indefiniteItem.id);
+  assert.equal(buyerTimed.available, true, 'buyer sees restored item as available');
+  assert.equal(buyerIndef.available, false, 'buyer sees indefinite stockout as unavailable');
 
   // Restore stock and place one order with both private notes.
   const orderInput = { service: 'shop', merchantId: applied.merchant.id, lines: [{ itemId: added.id, qtyMilli: 1000, policy: 'remove' }],
