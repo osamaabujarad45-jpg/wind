@@ -81,6 +81,9 @@ function createTripSearchHarness({ apiImpl, AbortControllerCtor, language = 'en'
         if (!states[idx] || deps.some((d, k) => !Object.is(d, states[idx].deps[k]))) states[idx] = { deps, value: fn() };
         return states[idx].value;
       },
+      useCallback(fn, deps) {
+        return mocks.react.useMemo(() => fn, deps);
+      },
       useLayoutEffect(fn, deps) { mocks.react.useEffect(fn, deps); },
       useRef(initial) {
         const idx = refCursor++;

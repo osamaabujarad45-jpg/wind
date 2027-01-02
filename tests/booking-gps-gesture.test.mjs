@@ -181,7 +181,7 @@ const mapRow = search.match(/choice\(c\.setOnMap, <Ionicons [^>]*\/>, (\(\) => \
 assert.ok(pick && mapRow, 'the two ways out of the search step must be present');
 const order = [];
 const leaving = {
-  suggestSeq: { current: 0 }, setAnswer() {},
+  suggestSeqRef: { current: 0 }, setAnswer() {},
   Keyboard: { dismiss() { order.push('dismiss'); } }, haptic: { tap() {} }, field: 'pickup', setQuery() {},
   onPick() { order.push('leave'); }, onMap() { order.push('leave'); },
 };
