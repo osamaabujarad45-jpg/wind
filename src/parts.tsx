@@ -92,6 +92,18 @@ export function ServiceIcon({ service, size = 44 }: { service: Service; size?: n
   </View>;
 }
 
+// The open ring joined to the pin by the road: the route as booking, trip and job screens draw it, and as the map does.
+// The word that names each end comes from the copy dictionary in the reader's language, never a literal.
+export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, compact }: {
+  from: string; to: string; fromNote?: string; toNote?: string; onFrom?: () => void; onTo?: () => void; ride?: boolean; compact?: boolean;
+}) {
+  const { c } = useCopy();
+  return <View style={compact && { gap: 8 }}>
+    <RouteStop label={ride ? c.pickup_ride : c.pickup} place={from} note={fromNote} first onPress={onFrom} compact={compact} />
+    <RouteStop label={ride ? c.dropoff_ride : c.dropoff} place={to} note={toNote} first={false} onPress={onTo} compact={compact} />
+  </View>;
+}
+
 function RouteStopMarker({ first, compact }: { first: boolean; compact?: boolean }) {
   const styles = useStyles();
   return <View style={[styles.rail, compact && { paddingTop: 19 }]}>
@@ -106,14 +118,13 @@ function RouteStopBody({ label, place, note, first, onPress, compact }: {
   const { palette } = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  const clamp = compact && Platform.OS !== 'web' ? 1 : undefined;
   const padBottom = !compact && first ? 12 : 0;
   return <View style={[styles.stop, { flexDirection: row }]}>
     <RouteStopMarker first={first} compact={compact} />
     <View style={{ flex: 1, justifyContent: 'center', paddingBottom: padBottom }}>
       {!compact && <Txt variant="label">{label}</Txt>}
       <Row gap={6}>
-        <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={clamp} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
+        <Txt variant={compact ? 'label' : 'title'} numberOfLines={1} clamp={compact && Platform.OS !== 'web' ? 1 : undefined} style={{ flexShrink: 1 }}>{isolate(place)}</Txt>
         {onPress && <Ionicons name="chevron-down" size={iconSize.sm} color={palette.forest} />}
       </Row>
       {!!note && <Txt variant="caption" numberOfLines={2}>{isolate(note)}</Txt>}
@@ -127,18 +138,6 @@ function RouteStop({ label, place, note, first, onPress, compact }: {
   const body = <RouteStopBody label={label} place={place} note={note} first={first} onPress={onPress} compact={compact} />;
   if (onPress) return <Press accessibilityLabel={`${label}: ${place}`} onPress={onPress}>{body}</Press>;
   return compact ? <View accessible accessibilityLabel={aloud(`${label}: ${place}`)}>{body}</View> : body;
-}
-
-// The open ring joined to the pin by the road: the route as booking, trip and job screens draw it, and as the map does.
-// The word that names each end comes from the copy dictionary in the reader's language, never a literal.
-export function RouteLine({ from, to, fromNote, toNote, onFrom, onTo, ride, compact }: {
-  from: string; to: string; fromNote?: string; toNote?: string; onFrom?: () => void; onTo?: () => void; ride?: boolean; compact?: boolean;
-}) {
-  const { c } = useCopy();
-  return <View style={compact && { gap: 8 }}>
-    <RouteStop label={ride ? c.pickup_ride : c.pickup} place={from} note={fromNote} first onPress={onFrom} compact={compact} />
-    <RouteStop label={ride ? c.dropoff_ride : c.dropoff} place={to} note={toNote} first={false} onPress={onTo} compact={compact} />
-  </View>;
 }
 
 function etaRangeTemplate(c: Copy, toPickup: boolean, slow: boolean) {
@@ -680,11 +679,10 @@ function passwordOutOfRange(value: string) {
   return value.length < 12 || value.length > 100;
 }
 
-function PasswordForm({ inline, current, setCurrent, next, setNext, busy, error, entra, onSave, onCancel }: {
-  inline: boolean; current: string; setCurrent: (v: string) => void; next: string; setNext: (v: string) => void;
+function renderPasswordForm({ c, inline, current, setCurrent, next, setNext, busy, error, entra, onSave, onCancel }: {
+  c: Copy; inline: boolean; current: string; setCurrent: (v: string) => void; next: string; setNext: (v: string) => void;
   busy: boolean; error: string; entra: ReturnType<typeof useEntraReauth>; onSave: (microsoft?: boolean) => void; onCancel: () => void;
 }) {
-  const { c } = useCopy();
   const badNext = passwordOutOfRange(next);
   return <Appear style={{ padding: 16 }}>
     <Field label={c.currentPassword} value={current} onChangeText={setCurrent} secureTextEntry revealable autoComplete="password" />
@@ -732,8 +730,7 @@ export function PasswordCard({ inline = false }: { inline?: boolean } = {}) {
     <ListRow icon="key-outline" label={c.changePassword} tone="muted" onPress={() => { setOpen(true); setMessage(''); }} />
     {!!message && <View accessibilityLiveRegion="polite"><Txt center variant="caption" style={{ color: palette.olive, fontFamily: face.semibold, paddingBottom: 10 }}>{message}</Txt></View>}
   </View>;
-  return <PasswordForm inline={inline} current={current} setCurrent={setCurrent} next={next} setNext={setNext}
-    busy={busy} error={error} entra={entra} onSave={ms => { void save(ms); }} onCancel={() => setOpen(false)} />;
+  return renderPasswordForm({ c, inline, current, setCurrent, next, setNext, busy, error, entra, onSave: ms => { void save(ms); }, onCancel: () => setOpen(false) });
 }
 
 function hasPendingEmailVerification(me: Me | null | undefined): boolean {
@@ -905,11 +902,10 @@ function AccountLinksGroup({ me }: { me: Me }) {
   </ListGroup>;
 }
 
-function AccountDeleteGroup({ open, setOpen, password, setPassword, busy, entra, onDelete, onCancel }: {
-  open: boolean; setOpen: (v: boolean) => void; password: string; setPassword: (v: string) => void; busy: boolean;
+function renderAccountDeleteGroup({ c, open, setOpen, password, setPassword, busy, entra, onDelete, onCancel }: {
+  c: Copy; open: boolean; setOpen: (v: boolean) => void; password: string; setPassword: (v: string) => void; busy: boolean;
   entra: ReturnType<typeof useEntraReauth>; onDelete: (microsoft?: boolean) => void; onCancel: () => void;
 }) {
-  const { c } = useCopy();
   const reauth = c.deleteReauth; // shown over the password, spoken on the button that waits for it
   return <ListGroup>
     {!open ? <ListRow icon="trash-outline" label={c.deleteAccount} danger onPress={() => setOpen(true)} />
@@ -989,7 +985,7 @@ export function AccountScreen() {
       <ListRow icon="log-out-outline" label={c.logout} tone="muted" action onPress={() => confirm(c.logoutConfirm, () => { void signOut().catch(e => setDeleteError(err(e))); }, c.logout, c.no)} />
     </ListGroup>
     {/* Apart from everything else, and last: the one row here that cannot be undone. */}
-    <AccountDeleteGroup open={deleteOpen} setOpen={setDeleteOpen} password={password} setPassword={setPassword} busy={busy} entra={entra} onDelete={ms => { void deleteAccount(ms); }} onCancel={cancelDelete} />
+    {renderAccountDeleteGroup({ c, open: deleteOpen, setOpen: setDeleteOpen, password, setPassword, busy, entra, onDelete: ms => { void deleteAccount(ms); }, onCancel: cancelDelete })}
   </Screen>;
 }
 

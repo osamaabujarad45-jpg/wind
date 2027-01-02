@@ -262,15 +262,15 @@ function iconButtonLook(opts: { tone: IconTone; disabled?: boolean; compact?: bo
   const webPressed = opts.pressed !== undefined && Platform.OS === 'web' ? { 'aria-pressed': opts.pressed } : undefined;
   return { glyphColor: paletteEntry.fg, faceStyle, accessibilityState, webPressed };
 }
-function IconButtonRail({ icon, palette, styles, tone, disabled, ring, common }: {
+function IconButtonRail({ icon, palette, styles, tone, disabled, ring, common, toggleProps }: {
   icon: IconName; palette: ReturnType<typeof useTheme>['palette']; styles: ReturnType<typeof useStyles>;
-  tone: IconTone; disabled?: boolean; ring: boolean; common: object;
+  tone: IconTone; disabled?: boolean; ring: boolean; common: object; toggleProps?: object;
 }) {
   const { colors } = useTheme();
   const railTone = tone === 'forest' && !disabled ? { backgroundColor: palette.forest } : undefined;
   const railGlyphColor = disabled ? palette.dash : tone === 'forest' ? palette.onFill : palette.ink;
   const ringStyle = ring ? focusRing(colors.focus) : undefined;
-  return <Pressable {...common} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.6 }, railTone, ringStyle]}>
+  return <Pressable {...common} accessibilityState={{ disabled: !!disabled }} {...toggleProps} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.6 }, railTone, ringStyle]}>
     <Ionicons name={icon} size={iconSize.lg} color={railGlyphColor} />
   </Pressable>;
 }
@@ -288,20 +288,22 @@ export function IconButton({ icon, label, onPress, tone = 'card', disabled, edge
   const [ring, setRing] = useState(false);
   const inRail = useContext(RailContext);
   const look = iconButtonLook({ tone, disabled, compact, edge, pressed, ring, theme });
+  const toggleProps = pressed !== undefined
+    ? { accessibilityState: look.accessibilityState, ...look.webPressed } as object
+    : undefined;
   const common = {
     accessibilityRole: 'button' as const, accessibilityLabel: aloud(label), onPress, disabled,
-    accessibilityState: look.accessibilityState, ...look.webPressed,
     onFocus: () => setRing(isKeyboardFocus()), onBlur: () => setRing(false), onPressIn: () => { if (!isKeyboardFocus()) setRing(false); },
   };
-  if (inRail) return <IconButtonRail icon={icon} palette={theme.palette} styles={styles} tone={tone} disabled={disabled} ring={ring} common={common} />;
+  if (inRail) return <IconButtonRail icon={icon} palette={theme.palette} styles={styles} tone={tone} disabled={disabled} ring={ring} common={common} toggleProps={toggleProps} />;
   const glyph = <Ionicons name={icon} size={compact ? iconSize.md : iconSize.lg} color={look.glyphColor} />;
   const ringStyle = ring ? focusRing(theme.colors.focus) : undefined;
   if (compact) {
-    return <Pressable {...common} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
+    return <Pressable {...common} accessibilityState={{ disabled: !!disabled }} {...toggleProps} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }]}>
       <View testID="icon-button-face" style={[styles.iconButtonCompactFace, ...look.faceStyle, ringStyle]}>{glyph}</View>
     </Pressable>;
   }
-  return <Pressable {...common} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }, ...look.faceStyle, ringStyle]}>{glyph}</Pressable>;
+  return <Pressable {...common} accessibilityState={{ disabled: !!disabled }} {...toggleProps} style={({ pressed: active }) => [webNoOutline, styles.iconButton, active && { opacity: 0.7 }, ...look.faceStyle, ringStyle]}>{glyph}</Pressable>;
 }
 
 export function Row({ children, style, gap = 10 }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; gap?: number }) {
@@ -457,17 +459,25 @@ export function Press({ children, onPress, style, containerStyle, disabled, acce
   const [ring, setRing] = useState(false);
   const { colors } = useTheme();
   const still = useReducedMotion();
-  const resting = tilt ? motion.tiltable : motion.pressable;
-  const feedback = still ? motion.stillPressed : tilt ? motion.tilted : motion.pressed;
   const lang = Platform.OS === 'web' && accessibilityLanguage ? { lang: accessibilityLanguage } : {}; // react-native-web forwards `lang`
   const outerStyle = () => [Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as ViewStyle), containerStyle];
-  const innerStyle = () => [!still && resting, style, pressed && !disabled && feedback, ring && focusRing(focusColor ?? colors.focus), disabled && dim && { opacity: 0.5 }];
+  const ringStyle = focusColor ? ring && focusRing(focusColor) : ring && focusRing(colors.focus);
+  const innerStyle = () => resolvePressInnerStyle({ still, tilt, pressed, disabled, dim, style, ringStyle });
   return <Pressable style={outerStyle()} onPress={onPress} disabled={!!disabled} accessibilityRole={accessibilityRole} accessibilityLabel={aloud(accessibilityLabel)} accessibilityState={accessibilityState} hitSlop={hitSlop}
     accessibilityHint={aloud(accessibilityHint)} accessibilityLanguage={accessibilityLanguage} {...lang}
     aria-disabled={!!disabled} aria-busy={!!accessibilityState?.busy} aria-checked={accessibilityState?.checked} aria-expanded={accessibilityState?.expanded} onPressIn={() => { setPressed(true); if (!keyboardFocus) setRing(false); }} onPressOut={() => setPressed(false)} pressRetentionOffset={16}
     onFocus={() => setRing(Platform.OS === 'web' && keyboardFocus)} onBlur={() => setRing(false)}>
     <Animated.View style={innerStyle()}>{children}</Animated.View>
   </Pressable>;
+}
+
+function resolvePressInnerStyle(opts: {
+  still: boolean; tilt?: boolean; pressed: boolean; disabled?: boolean; dim: boolean;
+  style?: StyleProp<ViewStyle>; ringStyle: ViewStyle | false;
+}) {
+  const resting = opts.tilt ? motion.tiltable : motion.pressable;
+  const feedback = opts.still ? motion.stillPressed : opts.tilt ? motion.tilted : motion.pressed;
+  return [!opts.still && resting, opts.style, opts.pressed && !opts.disabled && feedback, opts.ringStyle, opts.disabled && opts.dim && { opacity: 0.5 }];
 }
 
 type ButtonVariant = 'primary' | 'secondary' | 'soft' | 'danger' | 'ghost' | 'outline';
@@ -481,25 +491,30 @@ function buttonAppearance(opts: { theme: ReturnType<typeof useTheme>; styles: Re
   const borderMap: Partial<Record<ButtonVariant, ViewStyle>> = { outline: opts.styles.outline, soft: opts.styles.outline, danger: opts.styles.dangerEdge };
   const border = opts.off ? opts.styles.buttonOff : borderMap[opts.variant];
   const sizeMap = { md: undefined, sm: opts.styles.buttonSmall, lg: opts.styles.buttonLarge };
-  const trailingRow = opts.hasTrailing && !opts.stackTrailing ? { justifyContent: 'space-between' as const, flexWrap: 'wrap' as const, alignContent: 'center' as const, rowGap: 2, columnGap: 10, paddingVertical: 8 } : null;
+  const trailingRow: ViewStyle | null = opts.hasTrailing && !opts.stackTrailing ? { justifyContent: 'space-between', flexWrap: 'wrap', alignContent: 'center', rowGap: 2, columnGap: 10, paddingVertical: 8 } : null;
   const flexDir = opts.stackTrailing ? 'column' as const : opts.row;
   const style = [opts.styles.button, sizeMap[opts.size], { backgroundColor: look.bg, flexDirection: flexDir }, opts.stackTrailing && { paddingVertical: 8, gap: 2 }, border, trailingRow];
   return { fg: look.fg, style };
+}
+function buttonLeadIcon(opts: { loading?: boolean; icon?: IconName; size: 'md' | 'sm' | 'lg'; color: string; row: 'row' | 'row-reverse' }) {
+  if (opts.loading) return <ActivityIndicator size="small" color={opts.color} />;
+  if (!opts.icon) return null;
+  const iconPx = { md: 18, sm: 16, lg: 18 }[opts.size];
+  const flip = opts.row === 'row-reverse' && /^(arrow-(forward|back)|send)/.test(opts.icon) ? { transform: [{ scaleX: -1 }] } : undefined;
+  return <Ionicons name={opts.icon} size={iconPx} color={opts.color} style={flip} />;
 }
 function ButtonContent({ title, trailing, icon, loading, size: s, color, row }: {
   title: string; trailing?: string; icon?: IconName; loading?: boolean; size: 'md' | 'sm' | 'lg'; color: string; row: 'row' | 'row-reverse';
 }) {
   const styles = useStyles();
-  const sizeText = { md: undefined, sm: styles.buttonTextSmall, lg: styles.buttonTextLarge }[s];
-  const iconPx = { md: 18, sm: 16, lg: 18 }[s];
-  const flip = row === 'row-reverse' && !!icon && /^(arrow-(forward|back)|send)/.test(icon) ? { transform: [{ scaleX: -1 }] } : undefined;
-  const lead = loading ? <ActivityIndicator size="small" color={color} /> : icon ? <Ionicons name={icon} size={iconPx} color={color} style={flip} /> : null;
+  const small = s === 'sm', large = s === 'lg';
+  const titleAlign = trailing ? undefined : { textAlign: 'center' as const };
   return <>
     <View style={{ flexDirection: row, alignItems: 'center', gap: 7, flexShrink: 1, maxWidth: '100%' }}>
-      {lead}
-      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, sizeText, !trailing && { textAlign: 'center' as const }, { color, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
+      {buttonLeadIcon({ loading, icon, size: s, color, row })}
+      <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, small && styles.buttonTextSmall, large && styles.buttonTextLarge, titleAlign, { color, flexShrink: 1 }]}>{tailRoom(title, inkFit)}</Text>
     </View>
-    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, s === 'lg' && styles.buttonTextLarge, { color, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
+    {trailing && <Text maxFontSizeMultiplier={maxScale} style={[styles.buttonText, large && styles.buttonTextLarge, { color, fontVariant: ['tabular-nums'], flexShrink: 0 }]}>{trailing}</Text>}
   </>;
 }
 
@@ -512,7 +527,8 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const theme = useTheme();
   const styles = useStyles();
   const { row } = useCopy();
-  const stackTrailing = !!trailing && useTextScale() > wrapAbove;
+  const fontScale = useTextScale();
+  const stackTrailing = !!trailing && fontScale > wrapAbove;
   const off = !!disabled && !loading;
   const { fg, style } = buttonAppearance({ theme, styles, variant, size: s, off, row, stackTrailing, hasTrailing: !!trailing });
   const spokenLabel = label ?? (trailing ? `${title} ${trailing}` : title);
@@ -827,11 +843,10 @@ function FieldFooter({ error, hint }: { error?: string; hint?: string }) {
 function FieldRevealButton({ canReveal, disabled, visible, onToggle }: { canReveal?: boolean; disabled?: boolean; visible: boolean; onToggle: () => void }) {
   const { palette } = useTheme();
   const { c } = useCopy();
-  if (!canReveal) return null;
-  return <Press disabled={disabled} accessibilityLabel={visible ? c.hidePassword : c.showPassword}
+  return <>{canReveal && <Press disabled={disabled} accessibilityLabel={visible ? c.hidePassword : c.showPassword}
     onPress={onToggle} containerStyle={touchTarget} style={{ ...touchTarget, alignItems: 'center' }}>
     <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={iconSize.xl} color={palette.secondary} />
-  </Press>;
+  </Press>}</>;
 }
 
 function FieldAndroidTouchShield({ focused, disabled, onPress }: { focused: boolean; disabled?: boolean; onPress: () => void }) {
@@ -878,14 +893,19 @@ function buildFieldInputProps(props: {
   const mappedAutoComplete = autoComplete === 'password' ? 'current-password' : autoComplete;
   return {
     ref: inputRef, accessibilityLabel: aloud(label), accessibilityHint: aloud(error || hint),
-    'aria-disabled': disabled, 'aria-invalid': !!error, editable: !disabled, maxLength, value, onChangeText, placeholder,
-    placeholderTextColor: disabled ? palette.secondary : palette.faint, multiline, numberOfLines: inputLines, keyboardType,
+    'aria-disabled': disabled, editable: !disabled, maxLength, value, onChangeText, placeholder,
+    placeholderTextColor: disabled ? palette.secondary : palette.faint, numberOfLines: inputLines, keyboardType,
     secureTextEntry: secureTextEntry && !visible, autoComplete: mappedAutoComplete as 'current-password' | 'tel' | 'new-password' | 'name' | 'email' | 'username' | 'one-time-code' | undefined,
     autoCorrect: secureTextEntry ? false : autoCorrect, textAlign: inputAlign, onSubmitEditing,
     returnKeyType: returnKeyType ?? (onSubmitEditing ? 'go' : undefined),
     onContentSizeChange: multiline ? (e: { nativeEvent: { contentSize: { height: number } } }) => setTextHeight(Math.ceil(e.nativeEvent.contentSize.height)) : undefined,
     autoCapitalize: 'none' as const,
   };
+}
+
+function fieldLeadIcon(icon: IconName | undefined, error: string | undefined, multiline: boolean | undefined, palette: ReturnType<typeof useTheme>['palette']) {
+  if (!icon) return null;
+  return <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />;
 }
 
 function FieldInputBox(props: {
@@ -902,11 +922,11 @@ function FieldInputBox(props: {
   const { row } = useCopy();
   const { inputRef, value, error, multiline, keyboardType, autoComplete, icon, disabled, bare, beside, focused, setFocused, inputAlign, inputHeight, onBlur, canReveal, visible, onToggleReveal } = props;
   const ltrField = LTR_INPUT_KEYBOARDS.has(keyboardType ?? '') || autoComplete === 'username';
-  const textStyle = fieldTextStyle({ styles, palette, inputAlign, multiline, disabled, ltrField, bare, inputHeight });
+  const extraStyle = fieldTextStyle({ styles, palette, inputAlign, multiline, disabled, ltrField, bare, inputHeight }).slice(3);
   const inputProps = buildFieldInputProps({ ...props, palette });
   return <View style={fieldWrapStyle({ styles, bare, row, focused, disabled, error, multiline, beside })}>
-    {icon && <Ionicons name={icon} size={iconSize.md} color={error ? palette.error : palette.faint} style={multiline ? { marginTop: 13 } : undefined} />}
-    <TextInput {...inputProps} maxFontSizeMultiplier={maxScale} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }} style={textStyle} />
+    {fieldLeadIcon(icon, error, multiline, palette)}
+    <TextInput {...inputProps} multiline={multiline} aria-invalid={!!error} maxFontSizeMultiplier={maxScale} onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }} style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object), multiline && { lineHeight: 28 }, ...extraStyle]} />
     <FieldAndroidTouchShield focused={focused} disabled={disabled} onPress={() => { inputRef.current?.focus(); inputRef.current?.setSelection(value.length, value.length); }} />
     <FieldRevealButton canReveal={canReveal} disabled={disabled} visible={visible} onToggle={onToggleReveal} />
   </View>;
@@ -1206,80 +1226,82 @@ export function TabBar({ state, descriptors, navigation, wrapLabels }: BottomTab
     const focused = state.index === index, here = route.key === marked;
     const label = String(options.title ?? route.name);
     const account = route.name === 'account', holds = account && dockable;
+    const color = here ? palette.forest : palette.secondary;
+    const itemStyle = wrapLabels ? (holds ? styles.barFitInner : styles.barFit) : { flex: 1 };
+    const focusStyle = focusedKey === route.key ? focusRing(colors.focus) : undefined;
     return {
-      options, focused, here, label, account, holds,
-      color: here ? palette.forest : palette.secondary,
-      spoken: aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label),
-      itemStyle: wrapLabels ? (holds ? styles.barFitInner : styles.barFit) : { flex: 1 },
-      focusStyle: focusedKey === route.key ? focusRing(colors.focus) : undefined,
+      options, focused, here, label, account, holds, color,
+      pressStyle: [webNoOutline, styles.barItem, itemStyle, holds && webHold, focusStyle],
+      textStyle: [styles.barText, { color }, here && { fontFamily: face.semibold }],
+      wrapStyle: wrapLabels ? styles.barFit : { flex: 1 },
     };
   };
   const renderTab = (route: BottomTabBarProps['state']['routes'][number], index: number) => {
     if (hidden(route.key)) return null;
-    const m = tabMeta(route, index);
-    const tab = <Pressable key={route.key} ref={m.account ? accountTab : undefined} accessibilityRole="tab" accessibilityLabel={m.spoken} accessibilityState={{ selected: m.here }} aria-selected={m.here}
-      {...tabHandlers(route, m.focused, m.holds)} style={[webNoOutline, styles.barItem, m.itemStyle, m.holds && webHold, m.focusStyle]}>
-      {m.here && <View style={styles.barMark} />}
-      {renderTabPill({ options: m.options, account: m.account, here: m.here, color: m.color })}
-      <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, uncapped on wrapping tabs */ style={[styles.barText, { color: m.color }, m.here && { fontFamily: face.semibold }]} numberOfLines={wrapLabels ? undefined : 2}>{tailRoom(m.label, inkFit)}</Text>
+    const { options, focused, here, label, account, holds, color, pressStyle, textStyle, wrapStyle } = tabMeta(route, index);
+    const tab = <Pressable key={route.key} ref={account ? accountTab : undefined} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: here }} aria-selected={here}
+      {...tabHandlers(route, focused, holds)} style={pressStyle}>
+      {here && <View style={styles.barMark} />}
+      {renderTabPill({ options, account, here, color })}
+      <Text key={language} maxFontSizeMultiplier={maxScale} /* A11Y-03: 200%; two lines in the shared bar, uncapped on wrapping tabs */ style={textStyle} numberOfLines={wrapLabels ? undefined : 2}>{tailRoom(label, inkFit)}</Text>
     </Pressable>;
-    return m.holds ? <View key={route.key} style={wrapLabels ? styles.barFit : { flex: 1 }} {...slide}>{tab}</View> : tab;
+    return holds ? <View key={route.key} style={wrapStyle} {...slide}>{tab}</View> : tab;
   };
   return <SafeAreaView edges={['bottom']} style={styles.bar}><View accessibilityRole="tablist" style={[styles.barRow, { flexDirection: row }, wrapLabels && { flexWrap: 'wrap' }]}>
     {state.routes.map(renderTab)}
   </View></SafeAreaView>;
 }
 
-function SideRailItem({ route, options, focused, isKeyboardFocused, onFocusChange, onPress }: {
-  route: BottomTabBarProps['state']['routes'][number]; options: BottomTabBarProps['descriptors'][string]['options'];
-  focused: boolean; isKeyboardFocused: boolean; onFocusChange: (key: string | null) => void; onPress: () => void;
+function sideRailEdgeStyle(rtl: boolean, hairColor: string) {
+  return rtl ? { borderLeftWidth: 1, borderLeftColor: hairColor } : { borderRightWidth: 1, borderRightColor: hairColor };
+}
+function sideRailRowStyle(opts: {
+  styles: ReturnType<typeof useStyles>; row: 'row' | 'row-reverse'; focused: boolean;
+  isKeyFocused: boolean; palette: ReturnType<typeof useTheme>['palette']; colors: ReturnType<typeof useTheme>['colors'];
 }) {
-  const { palette, colors } = useTheme();
-  const styles = useStyles();
-  const { row, align } = useCopy();
-  const color = focused ? colors.onActionSoft : palette.secondary;
-  const label = String(options.title ?? route.name);
-  const spoken = aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label);
-  const activeBg = focused ? { backgroundColor: colors.actionSoft } : undefined;
-  const focusProps = choiceFocusHandlers(route.key, next => onFocusChange(typeof next === 'function' ? next(route.key) : next));
-  const rowStyle = ({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [
-    webNoOutline, styles.railItem, { flexDirection: row }, activeBg ?? ((hovered || pressed) ? { backgroundColor: palette.paper } : undefined), isKeyboardFocused && focusRing(colors.focus),
+  const activeBg = opts.focused ? { backgroundColor: opts.colors.actionSoft } : undefined;
+  const ringStyle = opts.isKeyFocused ? focusRing(opts.colors.focus) : undefined;
+  return ({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [
+    webNoOutline, opts.styles.railItem, { flexDirection: opts.row },
+    activeBg ?? ((hovered || pressed) ? { backgroundColor: opts.palette.paper } : undefined), ringStyle,
   ];
-  return <Pressable accessibilityRole="tab" accessibilityLabel={spoken} accessibilityState={{ selected: focused }} aria-selected={focused}
-    {...focusProps} onPress={onPress} style={rowStyle}>
-    {options.tabBarIcon?.({ focused, color, size: 20 })}
-    <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} style={[styles.railText, { color, textAlign: align }, focused && { fontFamily: face.semibold }]}>{label}</Text>
-    {!!options.tabBarBadge && <View style={styles.railCount}><Text maxFontSizeMultiplier={maxScale} style={styles.railCountText}>{options.tabBarBadge}</Text></View>}
-  </Pressable>;
+}
+function sideRailNavigate(navigation: BottomTabBarProps['navigation'], route: BottomTabBarProps['state']['routes'][number], focused: boolean) {
+  const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+  if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
 }
 
 // Design system v2 (Wind Control on a desktop): the same tabs as a rail on the reading-start side. Labels beside icons,
 // the current page on action-soft, counts as pills at the end. The navigator places it (tabBarPosition left/right).
 export function SideRail({ state, descriptors, navigation, title }: BottomTabBarProps & { title: string }) {
-  const { palette } = useTheme();
+  const { palette, colors } = useTheme();
   const styles = useStyles();
-  const { row, rtl } = useCopy();
+  const { row, align, rtl } = useCopy();
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const hidden = (key: string) => StyleSheet.flatten(descriptors[key].options.tabBarItemStyle)?.display === 'none';
-  const edgeStyle = rtl ? { borderLeftWidth: 1, borderLeftColor: palette.hair } : { borderRightWidth: 1, borderRightColor: palette.hair };
+  const renderRailItem = (route: BottomTabBarProps['state']['routes'][number], index: number) => {
+    if (hidden(route.key)) return null;
+    const { options } = descriptors[route.key];
+    const focused = state.index === index;
+    const color = focused ? colors.onActionSoft : palette.secondary;
+    const label = String(options.title ?? route.name);
+    const rowStyle = sideRailRowStyle({ styles, row, focused, isKeyFocused: focusedKey === route.key, palette, colors });
+    return <Pressable key={route.key} accessibilityRole="tab" accessibilityLabel={aloud(options.tabBarBadge ? `${label}, ${options.tabBarBadge}` : label)} accessibilityState={{ selected: focused }} aria-selected={focused}
+      {...choiceFocusHandlers(route.key, setFocusedKey)} onPress={() => sideRailNavigate(navigation, route, focused)} style={rowStyle}>
+      {options.tabBarIcon?.({ focused, color, size: 20 })}
+      <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} style={[styles.railText, { color, textAlign: align }, focused && { fontFamily: face.semibold }]}>{label}</Text>
+      {!!options.tabBarBadge && <View style={styles.railCount}><Text maxFontSizeMultiplier={maxScale} style={styles.railCountText}>{options.tabBarBadge}</Text></View>}
+    </Pressable>;
+  };
   // The app does not force RTL, so `end` is the physical right: in Arabic the rail sits right and its edge faces left.
-  return <SafeAreaView edges={['top', 'bottom', rtl ? 'right' : 'left']} style={[styles.rail, edgeStyle]}>
+  return <SafeAreaView edges={['top', 'bottom', rtl ? 'right' : 'left']} style={[styles.rail, sideRailEdgeStyle(rtl, palette.hair)]}>
     <View style={[styles.railBrand, { flexDirection: row }]}>
       <Logo size={32} decorative />
       <Text maxFontSizeMultiplier={maxScale} accessibilityRole="header" style={styles.railTitle}>{title}</Text>
     </View>
     {/* A short window scrolls the pages under the brand; the padding keeps the focus ring inside the clip. */}
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[1] }}><View accessibilityRole="tablist" style={{ gap: 2 }}>
-      {state.routes.map((route, index) => {
-        if (hidden(route.key)) return null;
-        const focused = state.index === index;
-        return <SideRailItem key={route.key} route={route} options={descriptors[route.key].options} focused={focused}
-          isKeyboardFocused={focusedKey === route.key} onFocusChange={next => setFocusedKey(cur => next === null ? (cur === route.key ? null : cur) : next)}
-          onPress={() => {
-            const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-            if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
-          }} />;
-      })}
+      {state.routes.map(renderRailItem)}
     </View></ScrollView>
   </SafeAreaView>;
 }

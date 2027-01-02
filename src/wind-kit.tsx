@@ -246,11 +246,6 @@ function optionRowStyle(opts: { styles: ReturnType<typeof useStyles>; row: 'row'
     borderWidth: edge, paddingHorizontal: 15 - edge, paddingVertical: 11 - edge }];
 }
 
-function OptionAmount({ price }: { price?: string }) {
-  if (!price) return null;
-  return <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
-}
-
 /** A choice with a price (service option, parcel size). Radio semantics; the selected one has a 2 px action-colour edge on its tint. */
 export function OptionRow({ service, icon, art, title, subtitle, price, selected, onPress, disabled, accessibilityLabel }: {
   service?: Service; icon?: IconName; art?: ArtName /* the thing itself, when it says more than its line does */; title: string; subtitle?: string; price?: string; selected: boolean; onPress: () => void; disabled?: boolean; accessibilityLabel?: string;
@@ -260,17 +255,17 @@ export function OptionRow({ service, icon, art, title, subtitle, price, selected
   const { row, rtl } = useCopy();
   const large = useTextScale() > wrapAbove;
   const line = service ? lineOf[service] : null;
-  const spoken = accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ');
   const rowStyle = optionRowStyle({ styles, row, subtitle, selected, palette, colors });
   // Numbers read left to right in Arabic too; at large text the price goes under the title so neither is cut.
-  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={spoken} style={rowStyle}>
+  const amount = !!price && <Txt variant="title" style={{ fontVariant: ['tabular-nums'], writingDirection: 'ltr' }}>{price}</Txt>;
+  return <Press onPress={onPress} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={accessibilityLabel ?? [title, subtitle, price].filter(Boolean).join(', ')} style={rowStyle}>
     <OptionVisual art={art} line={line} service={service} icon={icon} subtitle={subtitle} rtl={rtl} />
     <View style={{ flex: 1, minWidth: 0 }}>
       <Txt variant="title" numberOfLines={1}>{title}</Txt>
       {!!subtitle && <Txt variant="caption">{subtitle}</Txt>}
-      {large && <OptionAmount price={price} />}
+      {large && amount}
     </View>
-    {!large && <OptionAmount price={price} />}
+    {!large && amount}
   </Press>;
 }
 

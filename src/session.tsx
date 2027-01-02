@@ -230,10 +230,12 @@ function startMarketDiscoveryEffect(refs: SessionRefs, setters: SessionSetters):
   return () => { mounted = false; };
 }
 
-function startForegroundPoller(tick: () => void, intervalMs: number, runOnResume?: () => void): () => void {
+function startForegroundPoller(tick: (isActive: () => boolean) => void, intervalMs: number, runOnResume?: (isActive: () => boolean) => void): () => void {
   let active = AppState.currentState == null || AppState.currentState === 'active';
   let timer: ReturnType<typeof setInterval> | undefined;
-  const start = () => { timer ??= setInterval(tick, intervalMs); };
+  const isActive = () => active;
+  const runTick = () => { if (!active) return; tick(isActive); };
+  const start = () => { timer ??= setInterval(runTick, intervalMs); };
   const stop = () => { if (timer !== undefined) { clearInterval(timer); timer = undefined; } };
   if (active) start();
   const sub = AppState.addEventListener('change', state => {
@@ -242,16 +244,15 @@ function startForegroundPoller(tick: () => void, intervalMs: number, runOnResume
     active = next;
     if (!active) { stop(); return; }
     start();
-    runOnResume?.();
+    runOnResume?.(isActive);
   });
   return () => { stop(); sub.remove(); };
 }
 
 function createOfflinePoller(refresh: () => Promise<void>): () => void {
   let reading = false;
-  const poll = () => {
-    if (AppState.currentState != null && AppState.currentState !== 'active') return;
-    if (reading) return;
+  const poll = (isActive: () => boolean) => {
+    if (!isActive() || reading) return;
     reading = true;
     void refresh().finally(() => { reading = false; });
   };
@@ -460,6 +461,24 @@ async function runLaunchSequence(opts: { expired: () => void; refresh: () => Pro
   opts.setters.setReady(true);
 }
 
+function isAppForeground(): boolean {
+  return AppState.currentState == null || AppState.currentState === 'active';
+}
+
+function runQuietAccountSync(opts: {
+  refs: SessionRefs;
+  receiveAccount: (data: Me, reqRev: number, readSeq?: number) => Promise<boolean>;
+  applyRuntimeConfig: (config: unknown, rev: number) => void;
+}) {
+  const credential = apiSessionCredential();
+  if (!isUsableCredential(credential, opts.refs)) return;
+  const revision = apiSessionRevision();
+  opts.refs.syncInFlight.current = null;
+  const seq = ++opts.refs.accountReadSeq.current;
+  void api<Me>('/me').then(data => opts.receiveAccount(data, revision, seq)).catch(() => {});
+  void api<unknown>('/runtime/configuration').then(config => opts.applyRuntimeConfig(config, revision)).catch(() => {});
+}
+
 function startSignedInSyncEffect(opts: {
   language: Language; askAtSignIn: boolean; refs: SessionRefs;
   receiveAccount: (data: Me, reqRev: number, readSeq?: number) => Promise<boolean>;
@@ -468,33 +487,25 @@ function startSignedInSyncEffect(opts: {
   const stopDiagnostics = startDiagnosticDelivery();
   void registerNativePush(opts.language, opts.askAtSignIn ? 'always' : false);
   let pushCheckedAt = Date.now();
-  const quiet = () => {
-    const credential = apiSessionCredential();
-    if (!isUsableCredential(credential, opts.refs)) return;
-    const revision = apiSessionRevision();
-    opts.refs.syncInFlight.current = null;
-    const seq = ++opts.refs.accountReadSeq.current;
-    void api<Me>('/me').then(data => opts.receiveAccount(data, revision, seq)).catch(() => {});
-    void api<unknown>('/runtime/configuration').then(config => opts.applyRuntimeConfig(config, revision)).catch(() => {});
-  };
-  const tick = () => {
+  const quiet = () => runQuietAccountSync(opts);
+  const tick = (isActive: () => boolean) => {
+    if (!isActive()) return;
     quiet();
     if (Date.now() - pushCheckedAt >= 10 * 60_000) { pushCheckedAt = Date.now(); void registerNativePush(opts.language, false); }
   };
-  const activeNow = AppState.currentState == null || AppState.currentState === 'active';
-  if (activeNow && Date.now() - opts.refs.accountReadAt.current > 5_000) quiet();
+  if (isAppForeground() && Date.now() - opts.refs.accountReadAt.current > 5_000) quiet();
   const stopPoller = startForegroundPoller(tick, 60_000, () => { quiet(); pushCheckedAt = Date.now(); void registerNativePush(opts.language, false); });
   return () => { stopDiagnostics(); stopPoller(); };
 }
 
-function isMutationSessionCurrent(opts: { credential: string; revision: number; mutSeq: number; refs: SessionRefs }): boolean {
+function isMutationSessionCurrent(opts: { credential: string | null; revision: number; mutSeq: number; refs: SessionRefs }): boolean {
   if (opts.credential !== apiSessionCredential()) return false;
   if (opts.revision !== apiSessionRevision()) return false;
   return opts.mutSeq >= opts.refs.appliedMutationSeq.current;
 }
 
 async function recoverAmbiguousProfileMutation(opts: {
-  error: unknown; credential: string; mutSeq: number; arrived: (profile: Me['accountProfile']) => boolean;
+  error: unknown; credential: string | null; mutSeq: number; arrived: (profile: Me['accountProfile']) => boolean;
   refs: SessionRefs; receiveAccount: (data: Me, reqRev: number, readSeq?: number, mutSeq?: number) => Promise<boolean>;
 }) {
   if (!isAmbiguousMutationError(opts.error) || opts.credential !== apiSessionCredential()) throw opts.error;
@@ -512,7 +523,7 @@ async function runProfileMutation(opts: {
 }) {
   const activeProfile = opts.refs.meRef.current?.accountProfile;
   if (!activeProfile) throw new ApiError('profile_not_active');
-  const credential = apiSessionCredential() ?? '';
+  const credential = apiSessionCredential();
   const revision = apiSessionRevision();
   const mutSeq = ++opts.refs.mutationSeq.current;
   opts.refs.syncInFlight.current = null;
@@ -524,6 +535,11 @@ async function runProfileMutation(opts: {
   }
   if (!isMutationSessionCurrent({ credential, revision, mutSeq, refs: opts.refs })) throw new ApiError('session_changed');
   if (!await opts.receiveAccount(data, revision, ++opts.refs.accountReadSeq.current, mutSeq)) throw new ApiError('session_changed');
+}
+
+function shouldDropPreviousUserCaches(previousCredential: string | null, token: string, previousUser: number | null, nextUser: number): boolean {
+  if (previousUser === null) return false;
+  return previousCredential !== token || previousUser !== nextUser;
 }
 
 function isReplacingActor(liveCredential: string | null, token: string, currentUser: number | null, nextUser: number): boolean {
@@ -558,7 +574,7 @@ async function runSignIn(opts: {
   const previousCredential = apiSessionCredential();
   const previousUser = opts.refs.signedInUser.current;
   try { await storage.exclusive(() => storage.set('token', token, true)); } catch { throw new ApiError('session_save_failed'); }
-  if (previousUser !== null && isReplacingActor(previousCredential, token, previousUser, data.user.id)) {
+  if (previousUser !== null && shouldDropPreviousUserCaches(previousCredential, token, previousUser, data.user.id)) {
     await dropAccountOutboxStore(previousUser).catch(() => {});
     await clearHomePlacesCache(previousUser).catch(() => {});
   }
@@ -878,7 +894,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const finishLocationCleanup = useCallback(() => runLocationStop(refs, setLocationCleanupRequired), [refs]);
   const endLocally = useCallback(() => {
-    configureApi(null, () => {}); clearVolatileSessionState(refs, setters);
+    clearVolatileSessionState(refs, setters); configureApi(null, () => {});
     setLocationCleanupRequired(locationStopPending.current); accountReadAt.current = 0;
   }, [refs, setters]);
   const forget = useCallback((revoke = false) => runForgetSession({ revoke, refs, setters, finishLocationCleanup, endLocally }), [refs, setters, finishLocationCleanup, endLocally]);
