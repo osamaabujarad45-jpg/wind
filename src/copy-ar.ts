@@ -1268,7 +1268,7 @@ export const ar = {
   payout_monthly: 'كل ٣٠ يوماً',
   payoutMinimum: 'أدنى دفعة (₪)',
   payoutMinimumNeeded: 'أدنى دفعة شيكل واحد',
-  payoutUnderMinimum: 'المبلغ دون أدنى دفعة',
+  err_payout_under_minimum: 'المبلغ دون أدنى دفعة',
   payoutVerify: 'تحقّق من شروط الدفع',
   err_terms_missing: 'شروط الدفع بحاجة للتحقّق',
   err_terms_stale: 'تغيّرت شروط الدفع. حدّث وراجعها',

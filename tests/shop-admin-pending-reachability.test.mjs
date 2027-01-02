@@ -297,7 +297,7 @@ for (const language of ['en', 'ar']) {
     const c = copy[language];
     for (const [fields, message] of [
       [{ payoutChannel: null, payoutTermsVerifiedAt: null, payoutTermsVersion: 0 }, c.err_terms_missing],
-      [{ payoutMinAgorot: 1001 }, c.payoutUnderMinimum],
+      [{ payoutMinAgorot: 1001 }, c.err_payout_under_minimum],
       [{ lastPayoutAt: Date.now() }, c.err_not_due],
     ]) {
       const job = await fixture(language, '', '', { screen: 'AdminMerchants', merchant: fields });

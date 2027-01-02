@@ -63,7 +63,7 @@ export function payoutBlocker({ merchant, expectedTermsVersion, amountAgorot, pa
   const terms = verifiedPayout(merchant);
   if (!terms) return 'terms_missing';
   if (expectedTermsVersion !== undefined && expectedTermsVersion !== merchant.payoutTermsVersion) return 'terms_stale';
-  if (amountAgorot < terms.payoutMinAgorot) return 'below_minimum';
+  if (amountAgorot < terms.payoutMinAgorot) return 'payout_under_minimum';
   if (amountAgorot > payableAgorot) return 'insufficient_balance';
   const interval = intervals[terms.payoutFrequency] * 86_400_000;
   if (merchant.lastPayoutAt != null && now < merchant.lastPayoutAt + interval) return 'not_due';

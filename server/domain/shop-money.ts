@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { Row } from '../db/persistence.ts';
 import { moneyDetailKey, validMoneyDetail } from '../../src/shop-money-rules.ts';
-import { confirmedChannel, payoutTermsReady, requirePayoutTermsReady } from './merchant-payout-terms.ts';
+import { confirmedChannel, parseExpectedTermsVersion, payoutTermsReady, requirePayoutTermsReady } from './merchant-payout-terms.ts';
 import type { ShopDeps } from './shop.ts';
 
 type Context = Pick<ShopDeps, 'db' | 'fail'>;
 type PayoutExpectation = { merchant: Row; actorId: number; merchantId: number; amount: number; reference: string };
 type ReceiptKey = { targetId: number; requestId: string };
-type MoneyTarget<T> = { kind: 'payout' | 'refund'; actor: { id: number; role: string }; targetId: number; body: Row; confirmSession: () => Promise<void>; lock: () => Promise<T> };
+type MoneyTarget<T> = { kind: 'payout' | 'refund'; actor: { id: number; role: string }; targetId: number; body: Row; confirmSession: () => Promise<void>; ready?: () => Promise<void>; lock: () => Promise<T> };
 type Transaction = <T>(work: () => Promise<T>) => Promise<T>;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -57,7 +57,7 @@ function assertReceiptKey(key: ReceiptKey, error: string, fail: ShopDeps['fail']
 
 // An installed client can automatically retry a lost response. These decisions
 // depend on mutable state, so the next attempt must see the original refusal.
-const durableRefusals = new Set(['insufficient_balance', 'terms_missing', 'terms_stale', 'below_minimum', 'not_due', 'fault_required', 'shop_state', 'order_changed',
+const durableRefusals = new Set(['insufficient_balance', 'terms_missing', 'terms_stale', 'payout_under_minimum', 'not_due', 'fault_required', 'shop_state', 'order_changed',
   'refund_already_recorded', 'payout_already_recorded']);
 
 function terminalRefusal(error: unknown): error is Error {
@@ -123,6 +123,8 @@ export async function moneyDecision<T>(ctx: Context, transaction: Transaction, t
     // Logout may have committed while we waited. Pin the original session
     // through the decision, including a replay of an existing receipt or denial.
     await target.confirmSession();
+    // Gate schema readiness before retainDenial, saved-refusal lookup, or pre-migration replay.
+    if (target.ready) await target.ready();
     if ('error' in attempt) {
       await retainDenial(ctx, target);
       return attempt;
@@ -207,11 +209,12 @@ export async function recordPayout(ctx: Context, body: Row, payout: PayoutExpect
   await requirePayoutTermsReady(ctx);
   await checkDeadline(ctx, body);
   if (!validMoneyDetail(reference, 'payout')) fail(400, 'invalid_input');
+  const expectedTermsVersion = parseExpectedTermsVersion(body.expectedTermsVersion, fail);
   await checkPayoutReference(ctx, payout);
   const payableAgorot = await payable();
   const now = await lockedTime(db);
   const channel = await confirmedChannel(ctx, { merchant: payout.merchant, amountAgorot: amount,
-    expectedTermsVersion: body.expectedTermsVersion, payableAgorot, now });
+    expectedTermsVersion, payableAgorot, now });
   const inserted = await db.run(`INSERT INTO shop_ledger
     (book, merchant_id, kind, amount_agorot, note, reference, payout_channel, actor_id, business_ref, created_at)
     VALUES ('merchant', ?, 'payout', ?, 'Payout', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,

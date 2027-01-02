@@ -210,7 +210,7 @@ try {
   const settled = new Map(), paidOut = new Map();
   let payoutSeq = 0;
   function blockedPayment(shop, amount) {
-    if (amount < 100) return 'below_minimum';
+    if (amount < 100) return 'payout_under_minimum';
     if (paidOut.has(shop.id)) return 'not_due';
   }
   /** A shop can only claim cleared cash, at most once during this week's journeys. */

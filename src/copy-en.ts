@@ -1266,7 +1266,7 @@ export const en: Copy = {
   payout_monthly: 'Every 30 days',
   payoutMinimum: 'Minimum payout (₪)',
   payoutMinimumNeeded: 'Minimum payout starts at ₪1',
-  payoutUnderMinimum: 'Below the payout minimum',
+  err_payout_under_minimum: 'Below the payout minimum',
   payoutVerify: 'Verify payout terms',
   err_terms_missing: 'Payout terms need verification',
   err_terms_stale: 'Payout terms changed. Refresh and review',

@@ -71,7 +71,7 @@ export function payoutError(merchant: PrivatePayout & { payableAgorot: number },
   const messages: Record<typeof blocker, string> = {
     terms_missing: c.err_terms_missing,
     terms_stale: c.err_terms_stale,
-    below_minimum: c.payoutUnderMinimum,
+    payout_under_minimum: c.err_payout_under_minimum,
     not_due: c.err_not_due,
     insufficient_balance: c.err_insufficient_balance,
   };

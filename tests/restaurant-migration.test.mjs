@@ -6,7 +6,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApiProcess } from './support/api-process.mjs';
-import { merchantsTable } from '../server/db/sqlite-shop.ts';
+import { merchantsTable, rebuildMerchantsTable } from '../server/db/sqlite-shop.ts';
 
 const path = join(await mkdtemp(join(tmpdir(), 'wind-restaurant-')), 'synthetic.sqlite');
 const merchantsSql = db => String(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'merchants'").get().sql);
@@ -108,4 +108,44 @@ assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_schema WHERE name = 'merc
 assert.throws(() => db.prepare("UPDATE merchants SET payout_channel = 'wire' WHERE id = ?").run(payoutShop), /CHECK/, 'payout_channel check constraint survives rebuild');
 db.prepare("UPDATE merchants SET category = 'restaurant' WHERE id = ?").run(payoutShop);
 db.close();
-console.log('Restaurant migration: old merchants table rebuilt once with rows, ids, payout columns and references kept; second start is a no-op');
+
+// 5. An unknown legacy column with a CHECK constraint preserves both its value and CHECK across the rebuild.
+const customPath = join(await mkdtemp(join(tmpdir(), 'wind-restaurant-custom-')), 'synthetic.sqlite');
+api = await startApiProcess({ DB_PATH: customPath });
+await api.stop();
+db = new DatabaseSync(customPath);
+db.exec('PRAGMA foreign_keys = OFF; BEGIN');
+db.exec(merchantsTable('merchants_old').replace("'goods','restaurant'", "'goods'"));
+db.exec("ALTER TABLE merchants_old ADD COLUMN legacy_tier TEXT CHECK (legacy_tier IN ('gold','silver'))");
+db.exec('DROP TABLE merchants; ALTER TABLE merchants_old RENAME TO merchants; COMMIT; PRAGMA foreign_keys = ON');
+const customNow = Date.now();
+const customOwner = Number(db.prepare("INSERT INTO users(phone,name,password,role,status,created_at) VALUES('0599310003','Custom owner','x','customer','active',?)").run(customNow).lastInsertRowid);
+const customShop = Number(db.prepare(`INSERT INTO merchants (
+  owner_user_id, name, category, city, lat, lng, phone, status, paused_new,
+  min_order_agorot, delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes,
+  licence_no, licence_expires_at, legacy_tier, created_at, updated_at
+) VALUES (?, 'Custom bakery', 'bakery', 'tulkarm', 32.31, 35.03, '0599310003', 'active', 0,
+  3000, 1000, 200, 1000, 20, 'SYN-CUST', ?, 'gold', ?, ?)`).run(customOwner, customNow + 1e10, customNow, customNow).lastInsertRowid);
+db.close();
+
+api = await startApiProcess({ DB_PATH: customPath });
+await api.stop();
+db = new DatabaseSync(customPath);
+assert.equal(db.prepare('SELECT legacy_tier FROM merchants WHERE id = ?').get(customShop).legacy_tier, 'gold');
+assert.throws(() => db.prepare("UPDATE merchants SET legacy_tier = 'bronze' WHERE id = ?").run(customShop), /CHECK/, 'unknown column CHECK constraint survives rebuild');
+db.close();
+
+// 6. A table-level CHECK constraint that cannot be safely preserved fails closed.
+const tableCheckDb = new DatabaseSync(':memory:');
+tableCheckDb.exec(`CREATE TABLE merchants (
+  id INTEGER PRIMARY KEY, owner_user_id INTEGER NOT NULL, name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('grocery','bakery','goods')), city TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','active','paused')), paused_new INTEGER NOT NULL DEFAULT 0,
+  min_order_agorot INTEGER NOT NULL, delivery_fee_agorot INTEGER NOT NULL, service_fee_agorot INTEGER NOT NULL,
+  commission_bps INTEGER NOT NULL, prep_minutes INTEGER NOT NULL, licence_no TEXT NOT NULL, licence_expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  CHECK (min_order_agorot <= 100000)
+)`);
+assert.throws(() => rebuildMerchantsTable(tableCheckDb), /CHECK/, 'table-level CHECK fails closed');
+tableCheckDb.close();
+console.log('Restaurant migration: old merchants table rebuilt once with rows, ids, payout columns, custom CHECKs and references kept; table-level CHECK fails closed; second start is a no-op');

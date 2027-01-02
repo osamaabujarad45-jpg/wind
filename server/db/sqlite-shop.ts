@@ -1,3 +1,5 @@
+import { parseSqliteTableDdl, type TableDdl } from './sqlite-ddl.ts';
+
 // Shop delivery tables (SRS §7, server/domain/shop.ts), additive: user_version stays 3, so an older build still opens
 // the database and simply never reads them. Money is integer agorot. Snapshots, checks, seals, faults and the shop
 // ledger are append-only, like cash_entries. PostgreSQL creates the same tables in postgres-shop.sql (migration 33).
@@ -114,26 +116,33 @@ const merchantAdditiveDefs: ReadonlyArray<readonly [string, string]> = [
 
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-function rebuildColumnDef(col: Record<string, unknown>) {
-  const known = merchantAdditiveDefs.find(([name]) => name === String(col.name));
+function rebuildColumnDef(col: Record<string, unknown>, ddl: TableDdl) {
+  const name = String(col.name);
+  const known = merchantAdditiveDefs.find(([colName]) => colName === name);
   if (known) return known[1];
-  const type = String(col.type ?? '');
-  const notNull = Number(col.notnull) ? ' NOT NULL' : '';
-  const dflt = col.dflt_value != null ? ` DEFAULT ${String(col.dflt_value)}` : '';
-  return `${type}${notNull}${dflt}`.trim() || 'TEXT';
+  const original = ddl.clauses.get(name.toLowerCase());
+  if (original === undefined) {
+    throw new Error(`Cannot safely rebuild merchants table: missing DDL for unknown column "${name}"`);
+  }
+  return original || 'TEXT';
 }
 
 /** Rebuild merchants with the current CHECK constraint while keeping additive columns and all row values. */
 export function rebuildMerchantsTable(db: SqliteLike) {
   const existingCols = db.prepare('PRAGMA table_info(merchants)').all();
   const existingNames = existingCols.map(row => String(row.name));
+  const ddlRow = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'merchants'").all()[0];
+  const ddl = parseSqliteTableDdl(ddlRow);
+  if (ddl.tableConstraints.some(clause => /\bCHECK\b/i.test(clause))) {
+    throw new Error('Cannot safely rebuild merchants table: table-level CHECK constraint cannot be preserved');
+  }
   db.exec('DROP TABLE IF EXISTS merchants_next');
   db.exec(merchantsTable('merchants_next'));
   const nextNames = new Set(db.prepare('PRAGMA table_info(merchants_next)').all().map(row => String(row.name)));
   for (const col of existingCols) {
     const name = String(col.name);
     if (!nextNames.has(name)) {
-      db.exec(`ALTER TABLE merchants_next ADD COLUMN ${quoteIdent(name)} ${rebuildColumnDef(col)}`);
+      db.exec(`ALTER TABLE merchants_next ADD COLUMN ${quoteIdent(name)} ${rebuildColumnDef(col, ddl)}`);
       nextNames.add(name);
     }
   }

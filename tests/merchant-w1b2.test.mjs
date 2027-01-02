@@ -299,27 +299,40 @@ try {
   await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: true } });
 
   const captainOrderId = await verifyFirstPickup({ owner: adminOwner, admin, driver, merchantId: adminCreated.merchant.id, point: correctedPin, phone: shopPhone });
-  const payoutFields = ['payoutAccountRef', 'payoutChannel', 'payoutFrequency', 'payoutMinAgorot', 'payoutTermsVerifiedAt'];
+  insert(`INSERT INTO shop_ledger(book,merchant_id,kind,amount_agorot,note,reference,actor_id,business_ref,created_at)
+    VALUES('merchant',?,'payout',-100,'Payout','W1B2-LAST-PAYOUT',?,?,?)`, adminCreated.merchant.id, admin.user.id, 'w1b2-last-payout', now);
+  const payoutFields = ['payoutAccountRef', 'payoutChannel', 'payoutFrequency', 'payoutMinAgorot', 'payoutTermsVerifiedAt', 'payoutTermsVersion', 'lastPayoutAt'];
   const assertNoPayoutFields = (value, label) => {
     const serialized = JSON.stringify(value);
     for (const key of payoutFields) assert.equal(serialized.includes(`"${key}"`), false, `${label} must omit ${key}`);
     assert.equal(serialized.includes('PRIVATE-W1B2'), false, `${label} must omit payout account ref`);
   };
-  const assertHasPayoutFields = (merchant, label) => {
-    for (const key of payoutFields) assert.equal(Object.hasOwn(merchant, key), true, `${label} must include ${key}`);
+  const assertHasPayoutFields = (merchant, label, expectLastPayout = false) => {
+    for (const key of payoutFields) {
+      if (key === 'lastPayoutAt' && !expectLastPayout) continue;
+      assert.equal(Object.hasOwn(merchant, key), true, `${label} must include ${key}`);
+    }
     assert.equal(merchant.payoutAccountRef, 'PRIVATE-W1B2', label);
     assert.equal(merchant.payoutChannel, 'bank_transfer', label);
     assert.equal(merchant.payoutFrequency, 'monthly', label);
     assert.equal(merchant.payoutMinAgorot, 150, label);
     assert.equal(typeof merchant.payoutTermsVerifiedAt, 'number', label);
+    assert.equal(typeof merchant.payoutTermsVersion, 'number', label);
+    if (expectLastPayout) assert.equal(typeof merchant.lastPayoutAt, 'number', label);
   };
+  const customerShop = await call(`/shop/merchants/${adminCreated.merchant.id}`, { token: customer.token });
   assertNoPayoutFields(await call('/shop/merchants', { token: customer.token }), 'GET /shop/merchants');
-  assertNoPayoutFields(await call(`/shop/merchants/${adminCreated.merchant.id}`, { token: customer.token }), 'GET /shop/merchants/:id');
-  assertNoPayoutFields(await call(`/orders/${captainOrderId}`, { token: driver.token }), 'captain GET /orders/:id');
+  assertNoPayoutFields(customerShop, 'GET /shop/merchants/:id');
+  assert.equal(customerShop.merchant.payoutTermsVersion, undefined, 'customer must not receive payoutTermsVersion');
+  assert.equal(customerShop.merchant.lastPayoutAt, undefined, 'customer must not receive lastPayoutAt');
+  const captainOrder = await call(`/orders/${captainOrderId}`, { token: driver.token });
+  assertNoPayoutFields(captainOrder, 'captain GET /orders/:id');
+  assert.equal(captainOrder.payoutTermsVersion, undefined, 'captain must not receive payoutTermsVersion');
+  assert.equal(captainOrder.lastPayoutAt, undefined, 'captain must not receive lastPayoutAt');
   assertNoPayoutFields(await call('/jobs', { token: driver.token }), 'captain GET /jobs');
   assertHasPayoutFields((await call('/merchant', { token: adminOwner.token })).merchant, 'owner GET /merchant');
   const adminMerchantRow = (await call('/admin/merchants', { token: admin.token })).merchants.find(row => row.id === adminCreated.merchant.id);
-  assertHasPayoutFields(adminMerchantRow, 'platform_admin GET /admin/merchants');
+  assertHasPayoutFields(adminMerchantRow, 'platform_admin GET /admin/merchants', true);
   await expectError('/admin/merchants', { token: customer.token }, 403, 'forbidden');
   await expectError('/admin/merchants', { token: driver.token }, 403, 'forbidden');
   const attention = await call('/admin/shop/attention', { token: admin.token });

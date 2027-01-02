@@ -1043,6 +1043,12 @@ try {
     await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='support' WHERE id=?", reviewer.user.id));
     try {
       noPayoutData(await call('/admin/merchants', { token: reviewer.token }));
+      await err(`/admin/merchants/${merchantId}`, { token: reviewer.token, body: {
+        verifyPayout: true, expectedTermsVersion: 2, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
+      } }, 403, 'forbidden');
+      await err(`/admin/merchants/${merchantId}`, { token: reviewer.token, body: {
+        payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
+      } }, 403, 'forbidden');
       await err(`/admin/merchants/${merchantId}/statement`, { token: reviewer.token }, 403, 'forbidden');
       for (const [path, body] of denied) {
         await err(path + '/' + randomUUID(), { token: reviewer.token }, 403, 'forbidden');
@@ -1054,6 +1060,9 @@ try {
     const payoutPath = `/admin/merchants/${merchantId}`;
     await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='finance' WHERE id=?", reviewer.user.id));
     try {
+      const finRow = (await call('/admin/merchants', { token: reviewer.token })).merchants.find(m => m.id === merchantId);
+      assert.equal(Object.hasOwn(finRow, 'payoutTermsVersion'), true, 'finance must receive payoutTermsVersion');
+      assert.equal(typeof finRow.lastPayoutAt, 'number', 'finance must receive numeric lastPayoutAt');
       const changed = await call(payoutPath, { token: reviewer.token, body: {
         verifyPayout: true, expectedTermsVersion: 2, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
       } });

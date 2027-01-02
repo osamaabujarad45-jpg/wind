@@ -111,11 +111,18 @@ export async function checkLegacyTerms({ call, err, admin, db, merchantId }) {
   assert.equal(verified.payoutTermsVersion, 2);
   assert.equal(verified.payoutAccountRef, bankTerms.payoutAccountRef);
   await err(path + '/payout', { token, body: { ...missing, requestId: missing.requestId.toUpperCase() } }, 409, 'terms_missing');
+  for (const badVersion of ['2', null, -1, 1.5]) {
+    await err(path, { token, body: { ...bankTerms, verifyPayout: true, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+    const badReq = randomUUID();
+    await err(path + '/payout', { token, body: { ...missing, requestId: badReq, expectedTermsVersion: badVersion } }, 400, 'invalid_input');
+    assert.equal(await db.one('SELECT 1 FROM shop_money_refusals WHERE request_id = ?', badReq.toLowerCase()), undefined,
+      `malformed expectedTermsVersion ${String(badVersion)} must not record a refusal`);
+  }
   const stale = { ...missing, requestId: randomUUID(), expectedTermsVersion: 1 };
   await err(path + '/payout', { token, body: stale }, 409, 'terms_stale');
   await err(path + '/payout', { token, body: { ...stale, expectedTermsVersion: 2 } }, 409, 'idempotency_conflict');
   const belowMin = { ...missing, amountAgorot: 99, requestId: randomUUID() };
-  await err(path + '/payout', { token, body: belowMin }, 409, 'below_minimum');
-  await err(path + '/payout', { token, body: { ...belowMin, requestId: belowMin.requestId.toUpperCase() } }, 409, 'below_minimum');
+  await err(path + '/payout', { token, body: belowMin }, 409, 'payout_under_minimum');
+  await err(path + '/payout', { token, body: { ...belowMin, requestId: belowMin.requestId.toUpperCase() } }, 409, 'payout_under_minimum');
   await err(path + '/payout', { token, body: { ...belowMin, amountAgorot: 100 } }, 409, 'idempotency_conflict');
 }

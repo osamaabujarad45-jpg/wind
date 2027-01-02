@@ -172,7 +172,7 @@ function receiptFields(receipt: Receipt) {
 const refusals = new Map([
   [400, ['invalid_input', 'invalid_request_id', 'invalid_amount']],
   [404, ['not_found']],
-  [409, ['terms_missing', 'terms_stale', 'below_minimum', 'not_due', 'command_expired', 'insufficient_balance', 'idempotency_conflict', 'order_changed', 'payout_already_recorded',
+  [409, ['terms_missing', 'terms_stale', 'payout_under_minimum', 'not_due', 'command_expired', 'insufficient_balance', 'idempotency_conflict', 'order_changed', 'payout_already_recorded',
     'refund_already_recorded', 'shop_state', 'fault_required']],
 ]);
 

@@ -65,13 +65,22 @@ export function hasPayoutInput(body: Row) {
   return ['payoutChannel', 'payoutFrequency', 'payoutMinAgorot', 'payoutAccountRef'].some(key => key in body);
 }
 
+export function parseExpectedTermsVersion(value: unknown, fail: ShopDeps['fail']): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number') fail(400, 'invalid_input');
+  if (!Number.isSafeInteger(value)) fail(400, 'invalid_input');
+  if (value < 0) fail(400, 'invalid_input');
+  return value;
+}
+
 export async function verifyMerchantTerms(ctx: Context, change: { merchant: Row; body: Row; status: string; now: number }) {
   const { merchant, body, status, now } = change;
   const submitted = hasPayoutInput(body);
   const approving = merchant.status === 'pending' && status === 'active';
   if (!submitted && !approving) return;
   await requirePayoutTermsReady(ctx);
-  if (body.expectedTermsVersion !== undefined && body.expectedTermsVersion !== Number(merchant.payout_terms_version ?? 0)) {
+  const expectedTermsVersion = parseExpectedTermsVersion(body.expectedTermsVersion, ctx.fail);
+  if (expectedTermsVersion !== undefined && expectedTermsVersion !== Number(merchant.payout_terms_version ?? 0)) {
     ctx.fail(409, 'terms_stale');
   }
   const input = submitted ? body : privatePayout(merchant);

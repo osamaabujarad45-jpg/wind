@@ -77,7 +77,7 @@ function Receipt({ result, book }: Props & { result: Exclude<ShopMoneyResult, { 
   </View>;
   const code = refusalCode(result.error);
   const special: Record<string, string | undefined> = {
-    below_minimum: c.payoutUnderMinimum,
+    payout_under_minimum: c.err_payout_under_minimum,
     terms_missing: c.err_terms_missing,
     terms_stale: c.err_terms_stale,
     not_due: c.err_not_due,

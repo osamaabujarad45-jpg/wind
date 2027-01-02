@@ -362,7 +362,7 @@ test('historical marks between a base letter and accent do not create a differen
 
 test('versioned payouts require verified channel and reference in receipts and release terminal payout refusals', async () => {
   const versioned = { ...payout, expectedTermsVersion: 2 };
-  for (const code of ['terms_missing', 'terms_stale', 'below_minimum', 'not_due']) {
+  for (const code of ['terms_missing', 'terms_stale', 'payout_under_minimum', 'not_due']) {
     const store = deviceStore();
     const res = await sendShopMoney(client(store, async () => { throw failure(code, 409); }), actor, versioned);
     assert.equal(res.state, 'refused');
