@@ -14,6 +14,8 @@ import { copy, statusText } from '../src/copy.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
+import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
+import { checkCancellationRequests } from './support/shop-cancellation.mjs';
 process.env.WIND_PUSH_SUBJECT = 'mailto:wind-push-suite@example.invalid';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-shop-flow-'));
@@ -487,7 +489,8 @@ try {
   let statement = await call('/merchant/statement', { token: owner.token });
   assert.equal(statement.balanceAgorot, goods - 300);
   assert.equal(statement.payableAgorot, 0, 'nothing is payable while the captain still holds the cash');
-  await err(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } }, 409, 'insufficient_balance');
+  const blockedPayout = { token: admin.token, body: { amountAgorot: 100, reference: 'BANK-1', requestId: randomUUID() } };
+  await err(`/admin/merchants/${merchantId}/payout`, blockedPayout, 409, 'insufficient_balance');
   const remit = await call('/admin/cash/remittance', { token: admin.token, body: { driverId: captain.user.id, amountCents: cash.owedCents, requestId: randomUUID() } });
   await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } });
   assert.equal((await call(`/driver/cash/${remit.id}/confirm`, { token: captain.token, body: { decision: 'confirm' } })).status, 'confirmed', 'a resend reads back the saved answer');
@@ -530,6 +533,12 @@ try {
   assert.ok((await call('/driver/cash', { token: captain.token })).owedCents > 0);
   statement = await call('/merchant/statement', { token: owner.token });
   assert.equal(statement.payableAgorot, goods - 300, 'new parcel cash cannot freeze already remitted shop goods');
+  assert.ok(statement.payableAgorot >= 100);
+  await err(`/admin/merchants/${merchantId}/payout`, blockedPayout, 409, 'insufficient_balance');
+  await err(`/admin/merchants/${merchantId}/payout`, { ...blockedPayout, body: { ...blockedPayout.body,
+    amountAgorot: 99 } }, 409, 'idempotency_conflict');
+  await err(`/admin/merchants/${merchantId}/payout`, { ...blockedPayout, body: { ...blockedPayout.body,
+    requestId: blockedPayout.body.requestId.toUpperCase() } }, 409, 'insufficient_balance');
   const payoutId = randomUUID();
   statement = await call(`/admin/merchants/${merchantId}/payout`, { token: admin.token, body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId } });
   assert.equal(statement.balanceAgorot, 0);
@@ -550,8 +559,11 @@ try {
 
   // ---- DLV-13 removal past the minutes: above the minimum the order goes on, a retry replays, below it cancels (Sol R2-H6) ----
   const second = [{ itemId: labneh.id, qtyMilli: 1000, policy: 'remove' }, { itemId: cheese.id, qtyMilli: 1000, policy: 'remove' }, { itemId: bread.id, qtyMilli: 2000, policy: 'remove' }];
+  const placeAnother = () => call('/orders', { token: customer.token, body: { ...placeBody, lines: second,
+    expectedGoodsAgorot: 2000 + 2500 + 1200, requestId: randomUUID(), commandExpiresAt: Date.now() + 60_000 } });
+  await checkCancellationRequests({ admin, owner, customer, captain, db: persistence, call, err, one, place: placeAnother });
   async function stuckAtHandover() {
-    const placed = await call('/orders', { token: customer.token, body: { ...placeBody, lines: second, expectedGoodsAgorot: 2000 + 2500 + 1200, requestId: randomUUID(), commandExpiresAt: Date.now() + 60_000 } });
+    const placed = await placeAnother();
     await call(`/merchant/orders/${placed.id}/accept`, { token: owner.token, body: { prepMinutes: 30 } });
     await call(`/merchant/orders/${placed.id}/preparing`, { token: owner.token, body: {} });
     await call(`/merchant/orders/${placed.id}/ready`, { token: owner.token, body: { packages: [{ sealed: true }] } });
@@ -634,7 +646,11 @@ try {
   assert.ok(await net(full.id, 'wind', ['commission']) > 0);
   assert.equal(await payable(), cleared);
   const part = Math.floor(full.value / 3) + 4; // each piece alone rounds its commission down
-  for (const piece of [part, part, full.value - 2 * part]) await call(...refundOf(full.id, piece));
+  await call(...refundOf(full.id, part));
+  await err(...refundOf(full.id, part), 409, 'refund_already_recorded');
+  const [repeatPath, repeat] = refundOf(full.id, part);
+  await call(repeatPath, { ...repeat, body: { ...repeat.body, expectedRefundAgorot: part, additionalRefund: true } });
+  await call(...refundOf(full.id, full.value - 2 * part));
   await err(...refundOf(full.id, 1), 400, 'invalid_amount');
   assert.equal(await payable(), cleared, 'a refunded delivery cannot hold unrelated settled goods');
   assert.deepEqual([await net(full.id, 'merchant', ['goods', 'refund']), await net(full.id, 'merchant', ['commission']), await net(full.id, 'wind', ['commission'])], [0, 0, 0],
@@ -814,6 +830,56 @@ try {
   assert.equal(approvedPay.paidCents, 1000);
   assert.deepEqual(await call(reviewPath, { token: reviewer.token, body: verdict }), approvedPay);
   assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ? AND kind IN ('trip_pay','opex_trip')", carriedId)).n), 2);
+
+  // A paid, cleared sale with room for several partial refunds and payouts on both backends.
+  await checkShopMoney({ admin, reviewer, customer, call, err, one, fetch: realFetch,
+    base: `http://127.0.0.1:${server.address().port}/api` }, merchantId, fifo.id);
+
+  // A second writer can hold a different merchant lock. Exercise the database
+  // constraint independently of the HTTP handler's case-insensitive lookup.
+  const duplicate = await persistence.atomic({ purpose: 'test' }, () => persistence.run(`
+    INSERT INTO shop_ledger (book, merchant_id, kind, amount_agorot, note, reference, actor_id, business_ref, created_at)
+    SELECT book, merchant_id, kind, amount_agorot, note, reference, actor_id, LOWER(business_ref), created_at
+    FROM shop_ledger WHERE merchant_id = ? AND reference = 'BANK-LEGACY' ON CONFLICT DO NOTHING`, merchantId));
+  assert.equal(duplicate.changes, 0, 'the ledger rejects a second spelling of the same payout request');
+
+  if (persistence.backend === 'postgres') {
+    const denied = [
+      [`/admin/merchants/${merchantId}/payout`, { amountAgorot: 1, reference: 'DUTY-CHANGE', requestId: randomUUID() }],
+      [`/admin/orders/${fifo.id}/shop/refund`, { amountAgorot: 1, reason: 'Duty changed', requestId: randomUUID() }],
+    ];
+    await persistence.atomic({ purpose: 'test' }, () => persistence.run("UPDATE users SET staff_role='support' WHERE id=?", reviewer.user.id));
+    try {
+      for (const [path, body] of denied) {
+        await err(path + '/' + randomUUID(), { token: reviewer.token }, 403, 'forbidden');
+        await err(path, { token: reviewer.token, body }, 403, 'forbidden');
+      }
+    } finally {
+      await persistence.atomic({ purpose: 'test' }, () => persistence.run('UPDATE users SET staff_role=NULL WHERE id=?', reviewer.user.id));
+    }
+    for (const [path, body] of denied) {
+      // A lost 403 can be automatically replayed by an installed client.
+      await err(path, { token: reviewer.token, body }, 403, 'forbidden');
+      assert.equal((await call(path + '/' + body.requestId, { token: reviewer.token })).entry, null);
+      await call(path, { token: reviewer.token, body: { ...body, requestId: randomUUID() } });
+    }
+    await checkMoneyLogout({ db: persistence, call, phone: reviewerPhone, fetch: realFetch, one,
+      base: `http://127.0.0.1:${server.address().port}/api` }, merchantId, fifo.id);
+  }
+
+  // A rollback to the old writer must not turn a lost refusal into a debit.
+  // Reproduce its insert without consulting the new decision handler.
+  const refusedRefund = await one(`SELECT request_id FROM shop_money_refusals
+    WHERE actor_id = ? AND kind = 'refund' AND target_id = ? AND error = 'refund_already_recorded'`, admin.user.id, fifo.id);
+  for (const [kind, orderId, businessRef] of [
+    ['payout', null, `shop-payout-${blockedPayout.body.requestId.toUpperCase()}`],
+    ['refund', fifo.id, `shop-refund-${fifo.id}-${refusedRefund.request_id}`],
+  ]) {
+    await assert.rejects(persistence.atomic({ purpose: 'test' }, () => persistence.run(`
+      INSERT INTO shop_ledger (book, merchant_id, order_id, kind, amount_agorot, note, actor_id, business_ref, created_at)
+      VALUES ('merchant', ?, ?, ?, -100, 'Legacy retry', ?, ?, ?)`,
+      merchantId, orderId, kind, admin.user.id, businessRef, Date.now())), /refused shop money command/);
+  }
 
   if (persistence.backend === 'sqlite') {
     await call(`/admin/users/${captain.user.id}/approve`, { token: admin.token, body: {} });

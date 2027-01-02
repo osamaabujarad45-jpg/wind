@@ -10,21 +10,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { acceptDeadlineTone, merchantSnapshot } from '../src/merchant-orders.ts';
-import { readMerchantSnapshot } from '../src/merchant-orders.ts';
+import { acceptDeadlineTone, filterOrders, merchantFilters, merchantSnapshot, readMerchantSnapshot } from '../src/merchant-orders.ts';
 import { hebronClock, nextDates } from '../src/merchant-schedule.ts';
 import { apiCaller } from './support/api.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 
-assert.deepEqual(['new', 'preparing', 'ready', 'done'], ['new', 'preparing', 'ready', 'done']);
+assert.deepEqual(merchantFilters, ['new', 'preparing', 'ready', 'done']);
+const inbox = [
+  { id: 1, status: 'requested', shop: { state: 'pending' } },
+  { id: 2, status: 'requested', shop: { state: 'accepted' } },
+  { id: 3, status: 'cancelled', shop: { state: 'ready' } },
+  { id: 4, status: 'searching', shop: { state: 'ready' } },
+  { id: 5, status: 'requested', shop: { state: 'awaiting_approval' } },
+  { id: 6, status: 'in_transit', shop: { state: 'handed_over' } },
+  { id: 7, status: 'requested', shop: { state: 'preparing' } },
+];
+assert.deepEqual(merchantFilters.map(tab => filterOrders(inbox, tab).map(order => order.id)),
+  [[1], [2, 5, 7], [4], [3, 6]]);
 assert.equal(acceptDeadlineTone(6 * 60_000), 'ink');
 assert.equal(acceptDeadlineTone(4 * 60_000), 'amber');
 assert.equal(acceptDeadlineTone(90_000), 'red');
 
 const shopSource = read('server/domain/shop.ts');
-const ordersSource = read('src/merchant-orders.ts');
 const offlineSource = read('src/merchant-offline.ts');
 const indexSource = read('src/app/merchant/index.tsx');
 const orderSource = read('src/app/merchant/order/[id].tsx');
@@ -43,7 +52,6 @@ assert.match(shopSource, /publishIfReady/);
 assert.match(shopSource, /auto_publish = 0/);
 assert.match(shopSource, /Asia\/Hebron|hebronClock/);
 assert.match(shopSource, /hoursInput/);
-assert.match(ordersSource, /export const merchantFilters[^\n]*\['new', 'preparing', 'ready', 'done'\]/);
 assert.doesNotMatch(indexSource, /merchantFilter_all/);
 assert.match(indexSource, /Choices/);
 assert.match(orderSource, /merchantAskCancel/);

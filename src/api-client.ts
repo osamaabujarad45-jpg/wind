@@ -153,15 +153,43 @@ export class JpegUpload {
   }
 }
 
-// A read, a write that carries its own request id, and a safety report (one open report per person) are answered by the server
-// the same way however often they arrive. Only these are repeated after a dropped connection.
-const repeatable = (url: string, verb: string, body?: object) => verb === 'GET' ? !body
-  : typeof (body as { requestId?: unknown } | undefined)?.requestId === 'string' || /\/orders\/\d+\/sos(?:\?|$)/.test(url);
+// A payout or refund records successes, but a refusal may be lost. Retrying
+// after the balance changes could turn that refusal into a new debit.
+function repeatable(url: string, verb: string, body?: object) {
+  if (verb === 'GET') return !body;
+  if (/\/admin\/(?:merchants\/\d+\/payout|orders\/\d+\/shop\/refund)\/?(?:\?|$)/.test(url)) return false;
+  return typeof (body as { requestId?: unknown } | undefined)?.requestId === 'string' || /\/orders\/\d+\/sos(?:\?|$)/.test(url);
+}
 // Every Wind refusal names its error. A page from whatever stands in between (a proxy, a host without the app) decides nothing,
 // so its "403" or "404" must not read as the server's own refusal and clear a saved command.
 const foreignStatus = (res: Response) => res.status >= 500 || res.status === 408 || res.status === 429 ? res.status : 502;
 // A live answer may be held for 12 s by the server, and a photo is up to 700 KB on a slow uplink; everything else is a few KB.
 const budgetMs = (url: string, body?: object) => body instanceof JpegUpload ? 60_000 : /\/live\?/.test(url) ? 30_000 : 20_000;
+
+function sessionChangedError(res: Response, data: unknown) {
+  const errCode = (data as { error?: unknown } | null)?.error;
+  return Object.assign(new ApiError('session_changed', 401), {
+    servedStatus: res.status,
+    ...(typeof errCode === 'string' && { servedError: errCode }),
+  });
+}
+
+const OFFER_VERBS = new Set(['accept', 'decline']);
+const OFFER_CATEGORIES = new Set(['invalid', 'authentication', 'unavailable', 'conflict', 'transient']);
+const OFFER_RECOVERIES = new Set(['review', 'sign_in', 'stop', 'refresh', 'reconcile']);
+
+function validOfferFailure(data: { error?: unknown; offerFailure?: import('./journey-contracts.ts').OfferFailure }) {
+  const failure = data?.offerFailure;
+  if (!failure || failure.schemaVersion !== 1) return undefined;
+  if (failure.code !== data.error) return undefined;
+  if (!OFFER_VERBS.has(failure.verb) || !OFFER_CATEGORIES.has(failure.category)) return undefined;
+  return OFFER_RECOVERIES.has(failure.recovery) ? failure : undefined;
+}
+
+function responseApiError(res: Response, data: { error?: unknown; offerFailure?: import('./journey-contracts.ts').OfferFailure; reference?: unknown }, retryAfterMs: number | undefined) {
+  if (typeof data?.error !== 'string') return new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
+  return new ApiError(data.error, res.status, validOfferFailure(data), data?.reference, retryAfterMs);
+}
 
 export async function request<T>(url: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> {
   const requestToken = token, requestRevision = sessionRevision, unauthorized = onUnauthorized;
@@ -223,20 +251,12 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     if (res.ok || typeof data?.error === 'string') noteReached();
     if (res.status === 409 && data?.error === 'mode_changed') noteModeChanged();
     if (res.status === 426) noteClientUpdateRequired(data?.error, `${verb} ${url}`);
-    // The reply belongs to a session that is gone. Its status is kept (servedStatus) for a caller that must settle its own
-    // device state, as a cash command refused for good (Sol R16-M1); nothing else reads it.
-    if (requestToken !== token || requestRevision !== sessionRevision)
-      throw Object.assign(new ApiError('session_changed', 401), { servedStatus: res.status });
+    // The reply belongs to a session that is gone. Its status and Wind error code are kept for a caller that must settle
+    // its own device state, such as a cash or shop-money command refused for good (Sol R16-M1); nothing else reads them.
+    if (requestToken !== token || requestRevision !== sessionRevision) throw sessionChangedError(res, data);
     noteServerDate(res.headers.get('date'), receivedAt, Math.max(0, receivedAt - startedAt));
     if (res.status === 401 && requestToken && data?.error === 'unauthorized') unauthorized();
-    if (!res.ok) {
-      if (typeof data?.error !== 'string') throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
-      const failure = data?.offerFailure;
-      const valid = failure?.schemaVersion === 1 && ['accept','decline'].includes(failure.verb)
-        && failure.code === data?.error && ['invalid','authentication','unavailable','conflict','transient'].includes(failure.category)
-        && ['review','sign_in','stop','refresh','reconcile'].includes(failure.recovery);
-      throw new ApiError(data.error, res.status, valid ? failure : undefined, data?.reference, retryAfterMs);
-    }
+    if (!res.ok) throw responseApiError(res, data, retryAfterMs);
     try { validateApiResponse(url, data, verb, receivedAt + serverOffset()); }
     catch { throw new ApiError('invalid_response', 502); }
     noteResponseClock(data, Math.max(0, performance.now() - startedMonotonic));

@@ -1,12 +1,15 @@
 // Operations for shops (MER-07, MER-08, MER-09, ADM-05): approve an application, set the shop's minimum, fees and commission,
 // renew the licence, pause, read the statement and record a payout with its reference. Payouts never exceed what Wind has
 // received in cash for that shop's orders (the server's payable amount).
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
-import { Switch, View } from 'react-native';
+import { Switch, View, type ScrollView } from 'react-native';
 import { AdminActions, AdminDisclosure, AdminFields, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, errorCode, useApi } from '../../api';
-import { newRequestId } from '../../booking';
+import type { Copy } from '../../copy';
+import { ShopMoneyRecovery } from '../../shop-money-recovery';
+import { moneyDetail, validMoneyDetail } from '../../shop-money-rules';
+import { useShopMoney, type ShopMoneyBook } from '../../use-shop-money';
 import { useOnce } from '../../use-once';
 import { aloud, city, isolate, licenceExpiryFromText, listSep, ltr, minorFromText, orderCode, serviceCities, tariffNumber, type Merchant, type Order } from '../../model';
 import { Button, Choices, confirm, Empty, ErrorText, Field, fill, Header, Loading, Press, Row, Screen, Section, Txt, useCopy } from '../../ui';
@@ -19,9 +22,28 @@ import { useTheme } from '../../theme-context';
 type AdminMerchant = Merchant & { balanceAgorot: number; payableAgorot: number; updatedAt?: number };
 type AdminStatement = { balanceAgorot: number; payableAgorot: number; heldAgorot: number; entries: { id: number; orderId: number | null; kind: string; amountAgorot: number; createdAt: number; reference: string | null }[]; nextBefore?: number | null };
 
+function shopWarnings(order: Order, c: Copy) {
+  const shop = order.shop;
+  const labels = shop?.cancelRequestedAt != null ? [c.adminAttn_request] : [];
+  for (const flag of shop?.attention ?? []) labels.push(c[`adminAttn_${flag}`]);
+  return labels.length ? labels : [legacyShopWarning(order, c)];
+}
+
+// Older servers return the queue without individual warning flags.
+function legacyShopWarning(order: Order, c: Copy) {
+  const shop = order.shop;
+  if (shop?.handoverException && order.status === 'at_pickup') return c.adminAttn_handover;
+  if (['on_hold', 'returned'].includes(order.status)) return c.adminAttn_fault;
+  if (['accepted', 'preparing'].includes(shop?.state ?? '')) return c.adminAttn_late;
+  return order.status === 'searching' ? c.adminAttn_no_captain : c.adminAttn_locked;
+}
+
 export default function AdminMerchants() {
   const { c, language, err } = useCopy();
   const { palette } = useTheme();
+  const payouts = useShopMoney('payout');
+  const list = useRef<ScrollView>(null);
+  const checkRecord = () => list.current?.scrollTo({ y: 0, animated: false });
   const [filter, setFilter] = useState<'all' | 'pending' | 'active' | 'paused' | 'rejected'>('all');
   const { data, error, reload } = useApi<{ merchants: AdminMerchant[] }>(`/admin/merchants${filter === 'all' ? '' : `?status=${filter}`}`, 30_000);
   // DLV-12, DLV-13, DLV-22: the server's attention list (no captain, handover problem, locked pickup code, fault missing after two days).
@@ -41,12 +63,11 @@ export default function AdminMerchants() {
   const createShop = async () => { setNewError(''); try { const center = city(newCity as never); await api('/admin/merchants', { ownerPhone, name: newName, licenceNo: licenceNo.trim(), kind: newKind, city: newCity, point: { latitude: center.latitude, longitude: center.longitude } }); setNewOpen(false); setOwnerPhone(''); setNewName(''); setLicenceNo(''); await reload(); } catch (e) { setNewError(err(e)); } };
   const kindChoices = shopKinds.map(k => ({ key: k.key, label: language === 'ar' ? k.nameAr : k.nameEn }));
   const cityChoices = serviceCities.map(item => ({ key: item.id, label: city(item.id)[language] }));
-  const why = (o: Order) => o.shop?.handoverException && o.status === 'at_pickup' ? c.adminAttn_handover
-    : ['accepted', 'preparing'].includes(o.shop?.state ?? '') && o.status !== 'on_hold' && o.status !== 'returned' ? c.adminAttn_late : o.status === 'searching' ? c.adminAttn_no_captain
-    : o.status === 'on_hold' || o.status === 'returned' ? c.adminAttn_fault : c.adminAttn_locked;
-  if (!data) return <Screen><Header title={c.adminShops} />{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
-  return <Screen onRefresh={reload}>
-    <Header title={c.adminShops} />
+  const header = <><Header title={c.adminShops} /><ShopMoneyRecovery book={payouts} onRecorded={reload} /></>;
+  if (!data) return <Screen>{header}{error ? <Loading failed onRetry={reload} error={error} /> : <SkeletonList rows={4} />}</Screen>;
+  const refresh = async () => { await Promise.all([reload(), attention.reload()]); };
+  return <Screen onRefresh={refresh} scrollRef={list}>
+    {header}
     <AdminTabs label={c.adminShops} value={filter} onChange={setFilter} items={[{ key: 'all', label: c.all }, { key: 'pending', label: c.merchantStatus_pending }, { key: 'active', label: c.merchantStatus_active }, { key: 'paused', label: c.merchantStatus_paused }, { key: 'rejected', label: c.adminShopRejected }]} />
     <AdminLine><AdminDisclosure label={c.adminShopTowns} open={townsOpen} onPress={() => setTownsOpen(value => !value)} />
       {townsOpen && (towns.data?.towns ?? []).map(town => <Row key={town.city} style={{ justifyContent: 'space-between', minHeight: 48 }}><Txt variant="label">{city(town.city as never)[language]}</Txt><Switch value={town.enabled} disabled={townBusy === town.city} accessibilityLabel={aloud(city(town.city as never)[language])} onValueChange={next => { void saveTown(town.city, next); }} trackColor={{ true: palette.forest, false: palette.field }} thumbColor={palette.card} /></Row>)}
@@ -56,25 +77,32 @@ export default function AdminMerchants() {
     <AdminLine><AdminDisclosure label={c.adminShopNew} open={newOpen} onPress={() => setNewOpen(value => !value)} />
       {newOpen && <View style={{ gap: 8 }}><Field label={c.adminShopOwnerPhone} value={ownerPhone} onChangeText={setOwnerPhone} keyboardType="phone-pad" /><Field label={c.merchantLicence} value={licenceNo} onChangeText={setLicenceNo} /><Field label={c.name} value={newName} onChangeText={setNewName} /><Choices label={c.adminShopKind} value={newKind} onChange={value => setNewKind(value as typeof newKind)} items={kindChoices} /><Choices label={c.adminShopCity} value={newCity} onChange={value => setNewCity(value as typeof newCity)} items={cityChoices} /><Button title={c.adminShopNew} disabled={!ownerPhone.trim() || !newName.trim() || !licenceNo.trim()} onPress={() => { void createShop(); }} /><ErrorText>{newError}</ErrorText></View>}
     </AdminLine>
+    {!!attention.error && <Loading failed error={attention.error} onRetry={attention.reload} />}
     {!!attention.data?.orders.length && <>
       <Section title={c.adminShopAttention} />
-      {attention.data.orders.map(o => <Press key={o.id} onPress={() => router.push(`/order/${o.id}`)} accessibilityLabel={[orderCode(o.id), o.shop?.merchantName, why(o)].filter(Boolean).join(listSep(language))}>
-        <AdminLine>
-          <Row gap={8} style={{ flexWrap: 'wrap' }}>
-            <Txt variant="label">{ltr(orderCode(o.id))}</Txt>
-            <Txt variant="caption" style={{ flex: 1, minWidth: 100 }}>{o.shop?.merchantName && isolate(o.shop.merchantName)}</Txt>
-          </Row>
-          <AdminStatus tone="wait">{why(o)}</AdminStatus>
-        </AdminLine>
-      </Press>)}
+      {attention.data.orders.map(o => {
+        const labels = shopWarnings(o, c);
+        const name = [orderCode(o.id), o.shop?.merchantName, ...labels].filter(Boolean).join(listSep(language));
+        return <Press key={o.id} onPress={() => router.push(`/order/${o.id}`)} accessibilityLabel={name}>
+          <AdminLine>
+            <Row gap={8} style={{ flexWrap: 'wrap' }}>
+              <Txt variant="label">{ltr(orderCode(o.id))}</Txt>
+              <Txt variant="caption" style={{ flex: 1, minWidth: 100 }}>{o.shop?.merchantName && isolate(o.shop.merchantName)}</Txt>
+            </Row>
+            {labels.map(label => <AdminStatus key={label} tone="wait">{label}</AdminStatus>)}
+          </AdminLine>
+        </Press>;
+      })}
     </>}
     {!data.merchants.length && <Empty icon="storefront-outline" title={c.adminNoShops} />}
     {[...data.merchants].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
-      .map(m => <MerchantRow key={m.id} merchant={m} onChange={reload} />)}
+      .map(m => <MerchantRow key={`${payouts.key}.${m.id}`} merchant={m} onChange={reload} payouts={payouts} checkRecord={checkRecord} />)}
   </Screen>;
 }
 
-function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onChange: () => void }) {
+type MerchantRowProps = { merchant: AdminMerchant; onChange: () => void; payouts: ShopMoneyBook; checkRecord: () => void };
+
+function MerchantRow({ merchant: m, onChange, payouts, checkRecord }: MerchantRowProps) {
   const columns = useAdminColumns();
   const { c, language, money, err, rtl } = useCopy();
   const { date } = useFormat();
@@ -91,9 +119,8 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const [service, setService] = useState(String(m.serviceFeeAgorot / 100));
   const [commission, setCommission] = useState(String((m.commissionBps ?? 0) / 100));
   const [expiry, setExpiry] = useState(m.licenceExpiresAt ? new Date(m.licenceExpiresAt).toISOString().slice(0, 10) : '');
-  const [payout, setPayout] = useState('');
-  const [reference, setReference] = useState('');
-  const [payoutId, setPayoutId] = useState(newRequestId);
+  useStatementRefresh(payouts.result, m.id, open, statement.reload);
+  const payoutDraft = usePayoutDraft(payouts.result, m.id);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [rejectReason, setRejectReason] = useState('');
@@ -120,10 +147,9 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
   const save = (key: string, body: object) => once(async () => {
     setBusy(key); setError('');
     try {
-      const payload = key === 'payout' ? body : { ...body, ...(baseUpdatedAt !== undefined ? { expectedUpdatedAt: baseUpdatedAt } : {}) };
-      const saved = await api<AdminMerchant>(key === 'payout' ? `/admin/merchants/${m.id}/payout` : `/admin/merchants/${m.id}`, payload);
-      if (key === 'payout') { setPayout(''); setReference(''); setPayoutId(newRequestId()); }
-      else if (saved && typeof saved.minOrderAgorot === 'number') syncFrom(saved);
+      const payload = { ...body, ...(baseUpdatedAt !== undefined ? { expectedUpdatedAt: baseUpdatedAt } : {}) };
+      const saved = await api<AdminMerchant>(`/admin/merchants/${m.id}`, payload);
+      if (saved && typeof saved.minOrderAgorot === 'number') syncFrom(saved);
       onChange();
     } catch (e) { setError(err(e)); if (errorCode(e) === 'settings_changed') setOpen(false); onChange(); }
     finally { setBusy(''); }
@@ -135,10 +161,14 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
     return commission.trim() !== '' && Object.values(values).every(v => Number.isSafeInteger(v) && v >= 0) && expiresAt > today ? { ...values, licenceExpiresAt: expiresAt } : null;
   };
   const termsNeeded = terms() ? undefined : c.adminShopTermsNeeded;
-  const payoutAgorot = minorFromText(payout);
-  // What the payout still lacks; an amount over the payable one already says so under its field.
-  const payoutNeeds = !payout.trim() ? c.amount : !(payoutAgorot >= 1) ? c.err_invalid_amount
-    : payoutAgorot <= m.payableAgorot && reference.trim().length < 2 ? c.adminShopReference : undefined;
+  const recordPayout = (amountAgorot: number, detail: string) => once(async () => {
+    setBusy('payout'); setError('');
+    try {
+      await payouts.submit({ kind: 'payout', targetId: m.id, shopName: m.name, amountAgorot, detail });
+      checkRecord();
+      onChange();
+    } finally { setBusy(''); }
+  });
   const statusTone = m.status === 'active' ? 'good' : m.status === 'pending' ? 'wait' : 'quiet';
   const reject = async () => { setBusy('reject'); setError(''); try { await api(`/admin/merchants/${m.id}/reject`, { reason: rejectReason.trim() }); onChange(); } catch (e) { setError(err(e)); } finally { setBusy(''); } };
   const saveIdentity = async () => { setBusy('identity'); setError(''); try { await api(`/admin/merchants/${m.id}/identity`, { name: identityName, kind: identityKind, city: identityCity, point: { latitude: Number(identityLat), longitude: Number(identityLng) } }); onChange(); } catch (e) { setError(err(e)); } finally { setBusy(''); } };
@@ -185,19 +215,72 @@ function MerchantRow({ merchant: m, onChange }: { merchant: AdminMerchant; onCha
         <Button title={c.save} variant="outline" loading={busy === 'identity'} disabled={!!busy} onPress={() => { void saveIdentity(); }} />
       </>}
       {statement.data && <AdminStatementView key={`${m.id}:${statement.data.entries[0]?.id ?? 'empty'}:${statement.data.balanceAgorot}`} merchantId={m.id} data={statement.data} c={c} money={money} date={date} onError={setError} err={err} />}
-      {m.status !== 'pending' && <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
-        <Txt variant="title" header>{c.adminShopPayout}</Txt>
-        <Txt variant="caption">{fill(c.adminShopPayable, { r: money(m.payableAgorot / 100) })}</Txt>
-        <AdminFields pairs>
-          <Field disabled={!!busy} label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad"
-            error={payoutAgorot > m.payableAgorot && payoutAgorot >= 1 ? c.err_insufficient_balance : undefined} />
-          <Field disabled={!!busy} label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
-        </AdminFields>
-        <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={!(payoutAgorot >= 1) || payoutAgorot > m.payableAgorot || reference.trim().length < 2 || !!busy} reason={busy ? undefined : payoutNeeds}
-          onPress={() => confirm(`${c.adminShopRecordPayout}: ${money(payoutAgorot / 100)} · ${isolate(m.name)}${qm}`, () => void save('payout', { amountAgorot: payoutAgorot, reference: reference.trim(), requestId: payoutId }), c.adminShopRecordPayout, c.cancel, false)} /></AdminActions>
-      </AdminLine>}
+      {payouts.needsRecovery(m.id) ? <Button title={c.cashCheckRecord} onPress={checkRecord} variant="outline" />
+        : m.status !== 'pending' && <PayoutForm merchant={m} payouts={payouts} draft={payoutDraft} busy={busy} record={recordPayout} />}
     </View>}
     <ErrorText>{error}</ErrorText>
+  </AdminLine>;
+}
+
+function useStatementRefresh(result: ShopMoneyBook['result'], merchantId: number, open: boolean, reload: () => void) {
+  useEffect(() => {
+    if (!open || result?.state !== 'recorded') return;
+    if (result.command.targetId === merchantId) void reload();
+  }, [merchantId, open, reload, result]);
+}
+
+function payoutRecorded(result: ShopMoneyBook['result'], draft: { merchantId: number; payout: string; reference: string }) {
+  if (result?.state !== 'recorded') return false;
+  const { command } = result;
+  if (command.targetId !== draft.merchantId) return false;
+  if (command.amountAgorot !== minorFromText(draft.payout)) return false;
+  return command.detail === moneyDetail(draft.reference);
+}
+
+// The merchant row is keyed by session and shop. Its disclosure may unmount
+// the form while a draft, an interrupted submission or its receipt is open.
+function usePayoutDraft(result: ShopMoneyBook['result'], merchantId: number) {
+  const [payout, setPayout] = useState('');
+  const [reference, setReference] = useState('');
+  if (payoutRecorded(result, { merchantId, payout, reference })) {
+    setPayout('');
+    setReference('');
+  }
+  return { payout, setPayout, reference, setReference };
+}
+
+type PayoutProps = Pick<MerchantRowProps, 'merchant' | 'payouts'> & {
+  draft: ReturnType<typeof usePayoutDraft>;
+  busy: string;
+  record: (amountAgorot: number, detail: string) => Promise<void>;
+};
+
+function payoutRequirement(c: Copy, payout: string, amount: number, detail: string) {
+  if (!payout.trim()) return c.amount;
+  if (!(amount >= 1)) return c.err_invalid_amount;
+  if (!validMoneyDetail(detail, 'payout')) return c.adminShopReference;
+}
+
+function PayoutForm({ merchant: m, payouts, draft, busy, record }: PayoutProps) {
+  const { c, money, rtl } = useCopy();
+  const { payout, setPayout, reference, setReference } = draft;
+  const amount = minorFromText(payout);
+  const detail = moneyDetail(reference);
+  const error = amount > Math.max(m.payableAgorot, 0) ? c.err_insufficient_balance : undefined;
+  const needs = payoutRequirement(c, payout, amount, detail);
+  const waiting = !payouts.ready || !!payouts.busy || !!busy;
+  const save = async () => { await record(amount, detail); };
+  const ask = () => confirm(`${c.adminShopRecordPayout}: ${money(amount / 100)} · ${isolate(m.name)} · ${isolate(detail)}${rtl ? '\u061F' : '?'}`,
+    save, c.adminShopRecordPayout, c.cancel, false);
+  return <AdminLine style={{ borderBottomWidth: 0, paddingBottom: 0 }}>
+    <Txt variant="title" header>{c.adminShopPayout}</Txt>
+    <Txt variant="caption">{fill(c.adminShopPayable, { r: money(m.payableAgorot / 100) })}</Txt>
+    <AdminFields pairs>
+      <Field disabled={!!busy} label={c.amount} value={payout} onChangeText={setPayout} keyboardType="decimal-pad" error={error} />
+      <Field disabled={!!busy} label={c.adminShopReference} value={reference} onChangeText={setReference} maxLength={80} />
+    </AdminFields>
+    <AdminActions><Button title={c.adminShopRecordPayout} loading={busy === 'payout'} disabled={waiting || !!needs || !!error}
+      reason={waiting ? c.loadingState : needs} onPress={ask} /></AdminActions>
   </AdminLine>;
 }
 

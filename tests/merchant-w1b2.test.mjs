@@ -2,6 +2,7 @@
 // the same API boundary as the app, while keeping fixture-only clock changes in
 // the database so the Hebron range boundaries remain deterministic.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ const saved = { ...process.env };
 Object.assign(process.env, { NODE_ENV: 'test', DB_PATH: join(dir, 'merchant-w1b2.db'), WIND_ENABLED_SERVICES: 'shop', WIND_PROFILE_SWITCHING: '0' });
 for (const key of ['WIND_SHOP_TOWN', 'WIND_DATABASE_URL', 'WIND_POSTGRES_STAGING', 'WIND_CONTROL_OWNER_ID']) delete process.env[key];
 
-const { db, persistence, server, promote, shutdown } = await import('../server/main.ts');
+const { db, persistence, server, promote, shutdown, sqliteOutbox } = await import('../server/main.ts');
 const { city, serviceCities } = await import('../src/model.ts');
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`);
@@ -23,6 +24,70 @@ const insert = (sql, ...args) => Number(db.prepare(sql).run(...args).lastInsertR
 const expectError = (path, options, status, code) => call(path, { ...options, expect: status }).then(result => assert.equal(result.error, code));
 const register = (phone, name, extra = {}) => call('/auth/register', { body: { phone, name, password: 'W1B2_secret1', ...extra } });
 const login = phone => call('/auth/login', { body: { phone, password: 'W1B2_secret1' } });
+
+// The two-second outbox sweep calls one() even for an empty queue, and one() uses all().
+// Measure on the HTTP handler's async chain, excluding detached jobs and other requests.
+function createGate() {
+  let open = () => {};
+  const ready = new Promise(resolve => { open = resolve; });
+  return { ready, open };
+}
+
+function createOverlap(sweep) {
+  const entered = createGate(), queried = createGate();
+  const request = { queries: 0 }, outbox = { queries: 0 };
+  const tick = async scope => {
+    if (!scope) return;
+    scope.queries++;
+    if (!sweep) return;
+    if (scope !== request) return;
+    if (request.queries !== 1) return;
+    entered.open();
+    await queried.ready;
+  };
+  const finish = scope => { if (sweep && scope === outbox) queried.open(); };
+  return { request, outbox, entered, queried, tick, finish };
+}
+
+async function listingQueries(token, sweep = false) {
+  const listing = new AsyncLocalStorage();
+  const [handle] = server.listeners('request');
+  const { all, detached } = persistence;
+  const overlap = createOverlap(sweep);
+  let timeout;
+  const measure = (req, res) => {
+    const target = req.method === 'GET' && req.url === '/api/admin/merchants';
+    return listing.run(target ? overlap.request : undefined, handle, req, res);
+  };
+  server.off('request', handle).on('request', measure);
+  persistence.detached = work => listing.exit(() => detached.call(persistence, work));
+  persistence.all = async (...args) => {
+    const scope = listing.getStore();
+    await overlap.tick(scope);
+    const rows = await all.apply(persistence, args);
+    overlap.finish(scope);
+    return rows;
+  };
+  try {
+    const drain = () => persistence.detached(() => listing.run(overlap.outbox, () => sqliteOutbox.drainBatch()));
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Timed out waiting for the listing and outbox queries to overlap')), 10_000);
+    });
+    const [page] = await Promise.race([deadline, Promise.all([
+      call('/admin/merchants', { token }),
+      sweep && overlap.entered.ready.then(drain).finally(overlap.queried.open),
+    ])]);
+    assert.ok(overlap.request.queries > 0, 'the listing was measured');
+    if (sweep) assert.ok(overlap.outbox.queries > 0, 'the outbox overlapped while the listing was in flight');
+    return { queries: overlap.request.queries, shops: page.merchants.length };
+  } finally {
+    clearTimeout(timeout);
+    overlap.queried.open();
+    server.off('request', measure).on('request', handle);
+    Object.assign(persistence, { all, detached });
+    listing.disable();
+  }
+}
 
 try {
   const adminUser = await register('0599800001', 'W1B2 Admin');
@@ -166,21 +231,16 @@ try {
   assert.match(source, /kindOf\(m\)/);
   assert.doesNotMatch(source, /shopCat_\$\{m\.category\}/);
   assert.doesNotMatch(source, /bank|iban/i);
-  const originalAll = persistence.all.bind(persistence);
-  let queries = 0;
-  persistence.all = async (...args) => { queries++; return originalAll(...args); };
   await call('/admin/merchants', { token: admin.token });
-  queries = 0;
-  await call('/admin/merchants', { token: admin.token });
-  const five = queries;
+  const before = await listingQueries(admin.token);
   for (let i = 0; i < 45; i++) {
     const user = await register(`059981${String(i).padStart(4, '0')}`, `Seed ${i}`);
     insert(`INSERT INTO merchants(owner_user_id,name,category,kind,city,lat,lng,status,paused_new,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, user.user.id, `Seed ${i}`, 'bakery', 'bakery', 'ramallah', city('ramallah').latitude, city('ramallah').longitude, 'active', 0, 100, 100, 0, 1000, 20, `SEED-${i}`, now + day, now, now);
   }
-  queries = 0;
-  await call('/admin/merchants', { token: admin.token });
-  assert.equal(queries, five, `admin merchants query count changed from ${five} to ${queries}`);
+  const after = await listingQueries(admin.token, true); // deliberately overlap a real detached sweep
+  assert.equal(after.shops, before.shops + 45);
+  assert.equal(after.queries, before.queries, `admin merchants query count changed from ${before.queries} to ${after.queries}`);
   console.log('merchant W1B-2 runtime: summary ranges, prep clamp, statement cursor, admin identity/rejection, town policy, PAY-09, stats parity, and O(1) merchant listing passed');
 } finally {
   await shutdown();

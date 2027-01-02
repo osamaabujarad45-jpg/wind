@@ -38,6 +38,7 @@ try {
   for (const actor of [finance, reviewer]) {
     await denied(actor, cancelPath);
     for (const action of ['return', 'reattempt']) await denied(actor, `/admin/orders/${held.id}/resolve`, { action, reason: 'Synthetic review' });
+    assert.equal((await f.call(reviewPath, { token: actor.token, expect: 403 })).error, 'forbidden');
     await denied(actor, reviewPath, { note: 'Synthetic review' });
     await denied(actor, `/orders/${held.id}/scope/resolve`, { action: 'support', reason: 'Synthetic review' });
     for (const suffix of ['', '/areas', '/routes', `/orders/${held.id}`, `/orders/${held.id}/recovery`])

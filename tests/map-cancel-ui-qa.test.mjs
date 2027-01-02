@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { sheet } from '../src/theme.ts';
 import { themeModules } from './theme-mock.mjs';
 import { aloud } from '../src/model.ts';
+import { recordPayout } from '../server/domain/shop-money.ts';
 import * as mapSheetGeometry from '../src/map-sheet-geometry.ts';
 
 const require = createRequire(import.meta.url);
@@ -305,7 +306,20 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   assert.match(serverSrc, /route\('POST', '\/api\/admin\/promos',[\s\S]{0,160}needStaff\(/, 'Promo creation requires finance/platform staff authority');
 
   const shopSrc = read('server/domain/shop.ts');
-  assert.match(shopSrc, /done\.reference !== reference/, 'Shop payout replay verifies payout reference against idempotency conflicts');
+  // Exercise the replay decision itself, including the stored reference's
+  // normalized equivalent. Neither replay is allowed to check funds or write.
+  const requestId = '00112233-4455-4677-8899-aabbccddeeff';
+  const payout = { actorId: 7, merchantId: 24, amount: 500, reference: 'PAY-43' };
+  const context = {
+    db: { async one(_sql, key) {
+      assert.equal(key, 'shop-payout-' + requestId);
+      return { actor_id: 7, merchant_id: 24, amount_agorot: -500, reference: 'pay-42' };
+    } },
+    fail(status, message) { throw Object.assign(new Error(message), { status }); },
+  };
+  const replay = reference => recordPayout(context, { requestId }, { ...payout, reference }, assert.fail);
+  await assert.rejects(replay(payout.reference), { status: 409, message: 'idempotency_conflict' });
+  assert.equal(await replay('PAY\u200b-42'), false);
   assert.match(shopSrc, /SELECT id FROM users WHERE id = \? FOR UPDATE[\s\S]{0,120}merchantOf\(user\.id\)/, 'Merchant apply rechecks under user lock inside tx to return 409 instead of 500');
 
   const paySrc = read('server/domain/payments.ts');

@@ -11,6 +11,7 @@ import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, typ
 import { MoreOrders, serviceMeta, tripTitle, useFormat, useOrders } from '../../parts';
 import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh, iconSize } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
+import { PendingShopRefunds } from '../../shop-money-recovery';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
 const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 'assigned', 'at_pickup', 'in_transit', 'returning', 'completed', 'returned', 'cancelled'];
@@ -42,6 +43,7 @@ export default function AdminOrders() {
   const refreshControl = usePullRefresh(reload);
   const header = <View>
     <Header title={c.allOrders} />
+    <PendingShopRefunds />
     <AdminTabs label={c.allOrders} items={filters.map(key => ({ key, label: key === 'all' ? c.all : key === 'safety' ? c.safety : c[key] }))} value={status} onChange={filter => router.setParams({ filter })} />
     {status !== 'safety' && status !== 'disputes' && <Row gap={8} style={{ marginTop: 8, alignItems: 'flex-end' }}>
       <View style={{ flex: 1 }}>

@@ -15,6 +15,32 @@ import {
 import { useTheme } from '../../theme-context';
 import { SkeletonList } from '../../wind-kit';
 
+function shopReviewPath(user: User | undefined, profiles?: boolean) {
+  if (!user) return null;
+  const personalCaptain = profiles && user.role === 'driver';
+  if (user.role !== 'customer' && !personalCaptain) return null;
+  return `/admin/users/${user.id}/shop-review`;
+}
+
+type CashReviewProps = {
+  note: string;
+  disabled: boolean;
+  loading: boolean;
+  onChange: (note: string) => void;
+  onReview: (note: string) => void;
+};
+
+function CashReview({ note, disabled, loading, onChange, onReview }: CashReviewProps) {
+  const { c } = useCopy();
+  const trimmed = note.trim();
+  return <Card tone="warn" style={{ marginTop: 12, marginBottom: 4, gap: 8 }}>
+    <Txt variant="title">{c.adminCashPaused}</Txt>
+    <Txt variant="caption">{c.adminCashReview}</Txt>
+    <Field label={c.adminNote} maxLength={500} value={note} onChangeText={onChange} multiline disabled={disabled} />
+    <Button title={c.adminCashLift} disabled={disabled || trimmed.length < 5} loading={loading} onPress={() => onReview(trimmed)} />
+  </Card>;
+}
+
 export default function Users() {
   const { palette } = useTheme();
   const columns = useAdminColumns();
@@ -67,7 +93,8 @@ export default function Users() {
   const resetByEmail = (user: User) => !!(me?.capabilities?.emailVerification && user.email && user.emailVerifiedAt);
   const resetBlocked = (user: User) => resetByEmail(user) ? !(identity?.id === user.id && identity.proof) : noteFor(user).trim().length < 10 || noteFor(user).trim().length > 300;
   const [editing, setEditing] = useState<{ id: number; name: string; email: string; phone: string; role: 'customer' | 'driver'; vehicle: Vehicle; plate: string } | null>(null);
-  const shopReview = useApi<{ paused: boolean; reason: string | null }>(openUser && openUser.role === 'customer' ? `/admin/users/${openUser.id}/shop-review` : null, 30_000);
+  const reviewPath = shopReviewPath(openUser, me?.capabilities?.accountProfiles);
+  const shopReview = useApi<{ paused: boolean; reason: string | null }>(reviewPath, 30_000);
   const [cashNote, setCashNote] = useState({ id: 0, text: '' });
   const cashNoteFor = (user: User) => cashNote.id === user.id ? cashNote.text : '';
 
@@ -167,13 +194,9 @@ export default function Users() {
             {!!user.email && <Txt variant="caption" selectable>{ltr(user.email)} · {user.emailVerifiedAt ? c.verified : c.unverified}</Txt>}
             {!!user.plate && <Txt variant="caption" selectable>{c.plate} · {ltr(user.plate)}</Txt>}
             <CaptainFacts user={user} />
-            {user.role === 'customer' && shopReview.data?.paused && <Card tone="warn" style={{ marginTop: 12, marginBottom: 4, gap: 8 }}>
-              <Txt variant="title">{c.adminCashPaused}</Txt>
-              <Txt variant="caption">{c.err_shop_cash_paused}</Txt>
-              <Field label={c.noteLabel} value={cashNoteFor(user)} onChangeText={text => setCashNote({ id: user.id, text })} multiline disabled={busy !== null} />
-              <Button title={c.adminCashLift} disabled={busy !== null || cashNoteFor(user).trim().length < 5} loading={busy === user.id}
-                onPress={() => { void action(user, '/shop-review', { note: cashNoteFor(user).trim() }); }} />
-            </Card>}
+            {shopReview.data?.paused && <CashReview note={cashNoteFor(user)} disabled={busy !== null} loading={busy === user.id}
+              onChange={text => setCashNote({ id: user.id, text })}
+              onReview={note => { void action(user, '/shop-review', { note }); }} />}
             <Txt variant="micro">{date(user.createdAt)}</Txt>
           </View>}
           {openId === user.id && user.role === 'driver' && user.captainApproval?.state !== 'under_review' && user.vehicle && user.vehicle !== 'bicycle' && <CaptainPapersCard key={`papers-${user.id}`} user={user} />}

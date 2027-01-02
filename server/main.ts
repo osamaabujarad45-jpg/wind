@@ -4843,6 +4843,10 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
   return orders;
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
+  lockMoneySession: async (req, actorId) => {
+    const current = await authenticate(req, false, persistence.backend === 'postgres');
+    if (current?.id !== actorId || current.role !== 'admin') fail(401, 'unauthorized');
+  },
   enabled: () => enabledServices.includes('shop'), queuePush, wakeOrderLive, getOrder, getOrders: getShopOrdersBatch, adminIds,
   dispatch: (orderId, customerId) => dispatchOrBroadcast('shop', orderId, customerId), dispatchPickupEta, limit, readLimit: readRateLimit, identityKey,
   owedCents: async driverId => (await cashBalances('u.id = ?', driverId))[0]?.owedCents ?? 0,
@@ -6186,7 +6190,7 @@ route('GET', '/api/admin/stats', async ({ user }) => {
     pendingPlaceSuggestions: (await one("SELECT COUNT(*) n FROM place_suggestions WHERE status = 'pending'"))!.n,
     // shop applications for the Approvals queue; 0 while the shop service is off or its tables are absent (PostgreSQL before 33)
     pendingShops: enabledServices.includes('shop') && await shopTables(persistence) ? (await one("SELECT COUNT(*) n FROM merchants WHERE status = 'pending'"))!.n : 0,
-    shopAttention: enabledServices.includes('shop') && await shopTables(persistence) ? await shop.attentionCount() : 0,
+    shopAttention: enabledServices.includes('shop') && await shopTables(persistence) ? await shop.attentionCount(user) : 0,
     openIncidents: (await one("SELECT COUNT(*) n FROM safety_incidents WHERE status = 'open'"))!.n,
     openDisputes: (await one("SELECT COUNT(*) n FROM order_disputes WHERE status = 'open'"))!.n,
     backupStale: backupStale(),

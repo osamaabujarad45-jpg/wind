@@ -256,7 +256,12 @@ try {
   // He paid 2500 of the 3000 for goods. Refunding it in pieces returns the commission of 2500, whatever the split.
   const refund = amountAgorot => ({ token: admin.token, body: { amountAgorot, reason: 'Out-of-date rice bag', requestId: randomUUID() } });
   await err(`/admin/orders/${o.id}/shop/refund`, refund(1501), 400, 'invalid_amount');
-  for (const piece of [509, 509, 482]) await call(`/admin/orders/${o.id}/shop/refund`, refund(piece));
+  const path = `/admin/orders/${o.id}/shop/refund`;
+  await call(path, refund(509));
+  await err(path, refund(509), 409, 'refund_already_recorded');
+  const repeat = refund(509);
+  await call(path, { ...repeat, body: { ...repeat.body, expectedRefundAgorot: 1509, additionalRefund: true } });
+  await call(path, refund(482));
   await err(`/admin/orders/${o.id}/shop/refund`, refund(1), 400, 'invalid_amount');
   assert.equal(db.prepare("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE book = 'merchant' AND order_id = ?").get(o.id).n, 3000 - 150 - 2500 + 125);
 

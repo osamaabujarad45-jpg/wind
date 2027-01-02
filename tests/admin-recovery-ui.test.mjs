@@ -139,3 +139,40 @@ assert.deepEqual(scrolled, [0], 'a refused reset brings the error into view');
 assert.equal(all(render(), 'ErrorText', 'children', 'attestation_required').length, 1);
 assert.equal(note().value, written, 'and the note is kept to correct');
 console.log('Admin parcel recovery serializes the confirmation retry; the reset asks for a per-account note or the email check');
+
+// PAY-09 belongs to the buyer even when staff expand the captain row.
+for (const language of ['ar', 'en']) {
+  const c = copy.copy[language];
+  const path = '/admin/users/' + user.id + '/shop-review';
+  const submissions = [];
+  let profiles = false, paused = true;
+  modules['../../ui'].useCopy = () => ({ c, language, err: e => e.message });
+  modules['../../session'].useSession = () => ({ me: { capabilities: { accountProfiles: profiles } } });
+  modules['../../api'].useApi = url => ({
+    data: url?.startsWith('/admin/users?') ? [user, other] : { paused: paused && url === path },
+    reload: async () => {},
+  });
+  modules['../../api'].api = async (url, body) => { submissions.push([url, body.note]); paused = false; };
+  slots.length = 0;
+  const lift = () => find(render(), c.adminCashLift);
+  rows(render())[0].onPress();
+  assert.equal(lift(), undefined);
+  profiles = true;
+  assert.equal(lift()?.disabled, true, 'show the review and require a note for a personal captain');
+  assert.equal(all(render(), 'Txt', 'children', c.err_shop_cash_paused).length, 0);
+  assert.equal(all(render(), 'Txt', 'children', c.adminCashReview).length, 1);
+  const field = () => all(render(), 'Field', 'label', c.adminNote)[0];
+  assert.equal(field().maxLength, 500);
+  field().onChangeText('  ab  ');
+  assert.equal(lift().disabled, true);
+  field().onChangeText('  Reviewed buyer cash outcomes  ');
+  rows(render())[1].onPress();
+  assert.equal(lift(), undefined, 'opening another account hides the previous review');
+  rows(render())[0].onPress();
+  assert.equal(lift().disabled, false);
+  lift().onPress();
+  await flush();
+  assert.deepEqual(submissions, [[path, 'Reviewed buyer cash outcomes']]);
+  assert.equal(lift(), undefined);
+}
+console.log('Personal cash review follows only the selected buyer in Arabic and English');

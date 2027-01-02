@@ -81,6 +81,37 @@ async function call(path, token, input, revision, expected = 200, code) {
   return response.body;
 }
 
+async function reviewPersonalShopping({ admin, application, basket, captain, other }) {
+  const { token, user } = application;
+  const path = '/admin/users/' + user.id + '/shop-review';
+  const actorId = (await call('/me', admin)).user.id;
+  const approved = (await call('/me', captain.token)).accountProfile;
+  assert.equal(approved.mode, 'captain');
+  assert.equal((await persistence.one('SELECT role FROM users WHERE id = ?', user.id)).role, 'driver');
+  await call(path, admin, undefined, undefined, 404, 'not_found');
+  await call(path, admin, { note: 'No personal purchases yet' }, undefined, 404, 'not_found');
+  const place = (expected, code) => call('/orders', token, { ...basket, requestId: randomUUID() }, 0, expected, code);
+  for (const reason of ['refused', 'absent']) {
+    const { id } = await place();
+    const at = now - 86_400_000;
+    await persistence.atomic({ purpose: 'test' }, async () => {
+      await persistence.run("UPDATE orders SET status = 'returned', exception_reason = ?, updated_at = ?, completed_at = ? WHERE id = ?", reason, at, at, id);
+      await persistence.run("INSERT INTO shop_faults(order_id, result, actor_id, note, created_at) VALUES (?, 'none', ?, 'PAY-09', ?)", id, actorId, at);
+    });
+  }
+  await place(409, 'shop_cash_paused');
+  await call(path, other, undefined, undefined, 403, 'forbidden');
+  assert.deepEqual(await call(path, admin), { paused: true, reason: 'cash_review_required' });
+  await call(path, admin, { note: 'no' }, undefined, 400, 'invalid_input');
+  assert.equal((await call(path, admin)).paused, true);
+  await call(path, admin, { note: 'Reviewed buyer cash outcomes' });
+  assert.deepEqual(await call(path, admin), { paused: false, reason: null });
+  const after = (await call('/me', captain.token)).accountProfile;
+  assert.equal(after.mode, approved.mode);
+  assert.deepEqual(after.captain, approved.captain);
+  assert.equal(after.revision, approved.revision);
+}
+
 const password = 'Synthetic-profile-pass-123';
 const register = (suffix, extra) => call('/auth/register', null, { phone: '059969103' + suffix,
   name: 'Synthetic Profile ' + suffix, password, consent: true, ...extra });
@@ -190,6 +221,7 @@ try {
   assert.deepEqual((await switchTo(personalOwner.token, 'shop', 0)).updates, { count: 0, ref: null });
   assert.deepEqual(await call(newShopNotice, personalOwner.token), { mode: 'shop', path: `/merchant/order/${shopOrder.id}` });
   assert.deepEqual((await switchTo(personalOwner.token, 'personal', 1)).updates, updates, 'the unaccepted order still needs attention');
+  await reviewPersonalShopping({ admin, application, basket, captain, other: buyer });
   const ownBasket = await call('/orders', application.token, { ...basket, requestId: randomUUID(),
     lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'ask_first' }] }, 0);
   assert.equal((await profile(personalOwner.token)).updates.count, 2);
@@ -201,7 +233,6 @@ try {
   await call(`/orders/${ownBasket.id}/share`, phone, {}, 1, 403, 'forbidden');
   await call(`/orders/${ownBasket.id}/share/revoke`, phone, {}, 1, 403, 'forbidden');
   await call(`/orders/${ownBasket.id}/dispute`, phone, { reason: 'Please review this order' }, 1, 403, 'forbidden');
-  await call(`/admin/users/${application.user.id}/shop-review`, admin, { note: 'Reviewed buyer cash outcomes' });
   await call(`/merchant/orders/${shopOrder.id}/accept`, phone, { prepMinutes: 20 }, 1);
   assert.equal((await profile(personalOwner.token)).updates.count, 1);
   await call(newShopNotice, personalOwner.token, undefined, undefined, 404, 'not_found');

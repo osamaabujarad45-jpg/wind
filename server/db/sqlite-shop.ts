@@ -68,6 +68,21 @@ CREATE TABLE IF NOT EXISTS shop_ledger (
   actor_id INTEGER NOT NULL REFERENCES users(id), business_ref TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS shop_ledger_merchant ON shop_ledger(book, merchant_id, id);
 CREATE INDEX IF NOT EXISTS shop_ledger_driver ON shop_ledger(book, driver_id);
+CREATE UNIQUE INDEX IF NOT EXISTS shop_payout_request ON shop_ledger(LOWER(business_ref)) WHERE kind = 'payout';
+CREATE TABLE IF NOT EXISTS shop_money_refusals (
+  actor_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK (kind IN ('payout','refund')),
+  target_id INTEGER NOT NULL, request_id TEXT NOT NULL, payload_hash TEXT NOT NULL, error TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (actor_id, kind, target_id, request_id));
+CREATE TRIGGER IF NOT EXISTS shop_ledger_refused BEFORE INSERT ON shop_ledger
+WHEN NEW.kind IN ('payout','refund') AND EXISTS (
+  SELECT 1 FROM shop_money_refusals r
+  WHERE r.actor_id = NEW.actor_id AND r.kind = NEW.kind
+    AND r.target_id = CASE NEW.kind WHEN 'payout' THEN NEW.merchant_id ELSE NEW.order_id END
+    AND r.request_id = LOWER(substr(NEW.business_ref, -36))
+    AND LOWER(NEW.business_ref) = CASE NEW.kind
+      WHEN 'payout' THEN 'shop-payout-' || r.request_id
+      ELSE 'shop-refund-' || NEW.order_id || '-' || r.request_id END)
+BEGIN SELECT RAISE(ABORT, 'refused shop money command'); END;
 CREATE TRIGGER IF NOT EXISTS shop_snapshots_append_only_u BEFORE UPDATE ON shop_snapshots BEGIN SELECT RAISE(ABORT, 'shop snapshots are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS shop_snapshots_append_only_d BEFORE DELETE ON shop_snapshots BEGIN SELECT RAISE(ABORT, 'shop snapshots are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS shop_checks_append_only_u BEFORE UPDATE ON shop_handover_checks BEGIN SELECT RAISE(ABORT, 'handover checks are append-only'); END;

@@ -870,6 +870,12 @@ export const merchantRejects: MerchantReject[] = ['merchant_closed', 'out_of_sto
 export type ShopCancelReason = 'customer_before_accept' | 'customer_via_support_accepted' | 'accept_expired' | 'below_minimum' | 'no_captain'
   | 'operational' | MerchantReject | 'merchant_request' | 'handover_exception_unresolved';
 /** The reasons an operator may give (DLV-23); accept_expired and below_minimum are set by the server alone. */
+// At acceptance only the shop's recorded request permits this reason.
+// Later support can also take the request directly from the shop.
+export function merchantRequestAllowed(state: MerchantState | null, requestedAt?: number | null) {
+  if (state === 'accepted') return requestedAt != null;
+  return state === 'preparing' || state === 'awaiting_approval' || state === 'ready';
+}
 export const adminShopCancels: ShopCancelReason[] = ['customer_via_support_accepted', 'no_captain', 'operational', 'merchant_request', 'handover_exception_unresolved'];
 export type HandoverException = 'missing_item' | 'wrong_item' | 'damaged' | 'package_count';
 export const handoverExceptions: HandoverException[] = ['missing_item', 'wrong_item', 'damaged', 'package_count'];
@@ -927,5 +933,6 @@ export type ShopView = {
   fault: ShopFault | null;
   shopNote?: string; landmark?: string | null; customerPhone?: string | null; prepDueAt?: number | null; prepPaused?: boolean; captainEtaMinutes?: number;
   cancelRequestedAt?: number | null; cancelRequestReason?: string | null;
+  attention?: ('no_captain' | 'late' | 'handover' | 'locked' | 'fault')[]; // admin attention list only
   canCancel: boolean; canEditLines: boolean; /** sent back with an edit; only while the basket is open */ basketRevision?: number; role: 'customer' | 'merchant' | 'driver' | 'admin';
 };
