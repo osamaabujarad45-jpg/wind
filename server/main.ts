@@ -6924,7 +6924,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
 
     const invoke = async () => {
       const target = /^\/api\/(?:orders|jobs|admin\/orders)\/(\d+)(?:\/|$)/.exec(url.pathname);
-      const targetId = target ? positiveId(target[1]) : null;
+      const targetId = target ? positiveId(Number(target[1])) : null;
       // Release checks its saved acknowledgement before it reads the live order.
       if (user?.accountMode && targetId !== null && url.pathname.startsWith('/api/orders/') && !url.pathname.endsWith('/release')
         && ['POST','PATCH','DELETE'].includes(req.method ?? ''))
