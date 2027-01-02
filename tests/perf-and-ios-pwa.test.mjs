@@ -66,7 +66,10 @@ function createSwTestEnv() {
   const state = { claimed: false, fetchCalls: [], nextResponse: null, fetchHandler: null };
   const makeResponse = (body, contentType = 'application/javascript', ok = true, type = 'basic', status = ok ? 200 : 500, extraHeaders = {}) => ({
     body, ok, type, status, redirected: false,
-    headers: { get: name => (name.toLowerCase() === 'content-type' ? contentType : extraHeaders[name.toLowerCase()] ?? null) },
+    headers: {
+      has: name => name.toLowerCase() === 'content-type' || Object.prototype.hasOwnProperty.call(extraHeaders, name.toLowerCase()),
+      get: name => (name.toLowerCase() === 'content-type' ? contentType : extraHeaders[name.toLowerCase()] ?? null),
+    },
     clone() { return makeResponse(body, contentType, ok, type, status, extraHeaders); },
     async text() { return body; },
   });
@@ -226,6 +229,39 @@ test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth res
   assert.equal(store.has('wind-shell-v3'), false, 'sign-out transition clears shell cache');
   assert.equal(store.has('wind-static-v3'), true, 'sign-out retains immutable public assets cache');
   assert.equal(store.has('wind-push-click-v1'), true, 'sign-out preserves push-click cache');
+});
+
+test('public/sw.js evicts legacy Set-Cookie shell entries on cold start/offline read and rejects encoded traversal', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  const rootUrl = 'https://wind.example/';
+  const welcomeUrl = 'https://wind.example/welcome';
+  const traversalPath = '/_expo/static/js/%2e%2e/%2e%2e/%2e%2e/private-0123456789abcdef0123456789abcdef.js';
+  state.fetchHandler = async req => {
+    state.fetchCalls.push(req.url);
+    if (req.url === rootUrl || req.url === welcomeUrl) {
+      return makeResponse(`<script defer src="${traversalPath}"></script>`, 'text/html; charset=utf-8');
+    }
+    return makeResponse('should-not-fetch', 'application/javascript');
+  };
+  await dispatchWait('install');
+  assert.equal(state.fetchCalls.some(url => url.includes('private-0123456789abcdef0123456789abcdef')), false, 'encoded %2e%2e traversal is never fetched');
+
+  store.get('wind-shell-v3').set(rootUrl, makeResponse('<html>legacy-cookie</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': 'sid=legacy' }));
+  state.fetchHandler = async () => { throw new Error('offline'); };
+  await assert.rejects(() => dispatchFetch({ method: 'GET', url: rootUrl, mode: 'navigate', destination: 'document' }), /offline/);
+  assert.equal(store.get('wind-shell-v3').has(rootUrl), false, 'offline read deletes legacy Set-Cookie shell instead of serving it');
+
+  store.get('wind-shell-v3').set(rootUrl, makeResponse('<html>empty-cookie</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': '' }));
+  store.get('wind-shell-v3').set(welcomeUrl, makeResponse('<html>private</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'cache-control': 'private' }));
+  await dispatchWait('message', { source: { id: 'cold-tab' }, data: { type: 'wind:session', userId: null } });
+  assert.equal(store.get('wind-shell-v3').has(rootUrl), false, 'cold-start null evicts empty Set-Cookie root shell');
+  assert.equal(store.get('wind-shell-v3').has(welcomeUrl), false, 'cold-start null evicts private welcome shell');
+
+  const poisonedAsset = 'https://wind.example/_expo/static/js/web/poison-1234567890abcdef1234567890abcdef.js';
+  store.get('wind-static-v3').set(poisonedAsset, makeResponse('bad()', 'application/javascript', true, 'basic', 200, { 'set-cookie': '' }));
+  state.fetchHandler = async () => makeResponse('clean()', 'application/javascript');
+  const refreshed = await dispatchFetch({ method: 'GET', url: poisonedAsset, mode: 'cors', destination: 'script' });
+  assert.equal(refreshed.body, 'clean()', 'poisoned static asset is deleted and refetched instead of served');
 });
 
 test('src/release-reload.ts prevents offline and cooldown reload loops and blocks reload on revoked/deep-link routes', () => {

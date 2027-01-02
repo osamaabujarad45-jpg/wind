@@ -97,11 +97,42 @@ const STATIC_CACHE = 'wind-static-v3';
 const SHELL_CACHE = 'wind-shell-v3';
 const CACHE_ENABLED = !new URL(self.location.href).searchParams.has('off');
 const immutable = /^\/(?:_expo\/static\/(?:js|css)\/[^?]+-[a-f0-9]{32}\.(?:js|css)|assets\/[^?]+\.[a-f0-9]{32}\.(?:woff2|png|jpg)|vendor\/maplibre-[\d.]+\/[\w.-]+\.(?:m?js|css))$/;
-const isPublic = response => response.status === 200 && response.type === 'basic' && !response.redirected
-  && !/\b(?:private|no-store)\b/i.test(response.headers.get('cache-control') || '')
-  && !response.headers.get('set-cookie');
-const isHtmlContentType = response => /^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') || '');
-const isSafeAssetPath = path => immutable.test(path) && !path.includes('..');
+const hasSetCookie = headers => {
+  if (headers?.has?.('set-cookie')) return true;
+  return headers?.get?.('set-cookie') != null;
+};
+const isPublic = response => {
+  if (response.status !== 200) return false;
+  if (response.type !== 'basic') return false;
+  if (response.redirected) return false;
+  if (hasSetCookie(response.headers)) return false;
+  return !/\b(?:private|no-store)\b/i.test(response.headers?.get?.('cache-control') || '');
+};
+const isHtmlContentType = response => /^text\/html(?:\s*;|$)/i.test(response.headers?.get?.('content-type') || '');
+const isPublicShellResponse = response => isPublic(response) && isHtmlContentType(response);
+const isPublicAssetResponse = response =>
+  isPublic(response) && /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(response.headers?.get?.('content-type') || '');
+const isSafeAssetPath = path => {
+  if (path.includes('..')) return false;
+  if (/%2e/i.test(path)) return false;
+  return immutable.test(path);
+};
+const resolveSafeAssetUrl = path => {
+  try {
+    const target = new URL(path, self.location.origin);
+    if (target.origin !== self.location.origin) return null;
+    if (target.search) return null;
+    if (target.href.includes('?')) return null;
+    return isSafeAssetPath(target.pathname) ? target : null;
+  } catch { return null; }
+};
+async function readValidCached(cache, request, validate) {
+  const cached = await cache?.match(request).catch(() => null);
+  if (!cached) return null;
+  if (validate(cached)) return cached;
+  await cache?.delete?.(request).catch(() => {});
+  return null;
+}
 
 function save(event, cache, request, response) {
   const write = cache.put(request, response.clone()).catch(() => {});
@@ -116,11 +147,11 @@ async function documentResponse(event, request) {
   try {
     response = await fetch(request, { cache: 'no-cache' });
   } catch (error) {
-    const cached = await cache?.match(request).catch(() => null);
+    const cached = await readValidCached(cache, request, isPublicShellResponse);
     if (cached) return cached;
     throw error;
   }
-  if (cache && isPublic(response) && isHtmlContentType(response)) {
+  if (cache && isPublicShellResponse(response)) {
     save(event, cache, request, response);
   }
   return response;
@@ -128,10 +159,10 @@ async function documentResponse(event, request) {
 
 async function assetResponse(event, request) {
   const cache = await caches.open(STATIC_CACHE).catch(() => null);
-  const cached = await cache?.match(request).catch(() => null);
+  const cached = await readValidCached(cache, request, isPublicAssetResponse);
   if (cached) return cached;
   const response = await fetch(request);
-  if (cache && isPublic(response) && /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(response.headers.get('content-type'))) {
+  if (cache && isPublicAssetResponse(response)) {
     save(event, cache, request, response);
   }
   return response;
@@ -142,11 +173,12 @@ async function assetResponse(event, request) {
 async function keepScripts(page, link) {
   const named = [...page.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi), ...link.matchAll(/<([^>]+)>; rel=preload/g)].map(match => match[1]);
   const cache = await caches.open(STATIC_CACHE);
-  await Promise.all([...new Set(named)].filter(isSafeAssetPath).map(async path => {
-    const request = new Request(new URL(path, self.location.origin), { credentials: 'omit' });
-    if (await cache.match(request)) return;
+  const targets = [...new Set(named)].map(resolveSafeAssetUrl).filter(Boolean);
+  await Promise.all(targets.map(async target => {
+    const request = new Request(target, { credentials: 'omit' });
+    if (await readValidCached(cache, request, isPublicAssetResponse)) return;
     const response = await fetch(request);
-    if (isPublic(response) && /javascript/i.test(response.headers.get('content-type') || '')) await cache.put(request, response);
+    if (isPublic(response) && /javascript/i.test(response.headers?.get?.('content-type') || '')) await cache.put(request, response);
   }));
 }
 
@@ -273,6 +305,14 @@ const isPublicShellKey = keyUrl => {
       && (parsed.pathname === '/' || parsed.pathname === '/welcome');
   } catch { return false; }
 };
+async function pruneShellEntry(cache, req) {
+  if (!isPublicShellKey(req.url)) {
+    await cache.delete(req);
+    return;
+  }
+  const matched = await cache.match(req).catch(() => null);
+  if (matched && !isPublicShellResponse(matched)) await cache.delete(req);
+}
 async function clearPrivateNavigationCache(signedOutFromUser) {
   if (!hasCacheStorage()) return;
   try {
@@ -283,7 +323,7 @@ async function clearPrivateNavigationCache(signedOutFromUser) {
     const cache = await caches.open(SHELL_CACHE);
     if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
     const requests = await cache.keys();
-    await Promise.all(requests.filter(req => !isPublicShellKey(req.url)).map(req => cache.delete(req)));
+    await Promise.all(requests.map(req => pruneShellEntry(cache, req)));
   } catch { /* cache cleanup is best-effort */ }
 }
 const updateActiveRecipient = (sourceId, userId) => {
