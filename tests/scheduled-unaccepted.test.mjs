@@ -198,6 +198,13 @@ try {
     auth: Buffer.alloc(16, 11).toString('base64url'),
     bindSession: true,
   } });
+  // A bound web push subscription whose session is expired/revoked must NOT enqueue or stamp job_alerted_at.
+  await persistence.run('UPDATE sessions SET last_seen_at = ? WHERE user_id = ?', Date.now() - 31 * 86_400_000, driver15.user.id);
+  await alertReleasedJobs(t30Base + 500);
+  await settle();
+  assert.equal(await jobAlertedAt(scheduled15), null, 'expired web push session leaves job_alerted_at NULL');
+  assert.equal(await jobAlerts(scheduled15), 0, 'expired web push session queues 0 alerts');
+  await persistence.run('UPDATE sessions SET last_seen_at = ? WHERE user_id = ?', Date.now(), driver15.user.id);
   await alertReleasedJobs(t30Base + 1_000);
   await settle();
   assert.equal(await jobAlertedAt(scheduled15), t30Base + 1_000, 'first eligible captain online stamps job_alerted_at');
@@ -259,6 +266,31 @@ try {
     const fakeDispatch = new Dispatch(fakeDb, new Eligibility(fakeDb, fail), fail);
     assert.equal(await fakeDispatch.startRound(orderRow.id, t30Base), null, 'startRound returns null when 0 eligible offers exist');
     assert.equal(roundState?.state, 'exhausted', 'round without requirements or supply is exhausted, not left open');
+
+    // Reused open offer matches only its own offerId in outbox so prior rounds never stamp job_alerted_at.
+    let notifiedOfferId = randomUUID();
+    const openRound = { id: randomUUID(), order_id: 99, round_number: 2, state: 'open', deadline_at: t30Base + 90_000, offers_issued: 1 };
+    const openOffer = {
+      id: randomUUID(), round_id: openRound.id, order_id: 99, driver_id: 77, vehicle_id: 88, selected_vehicle_id: 88,
+      state: 'open', order_revision: 1, assignment_epoch: 0, driver_vehicle: 'car', vehicle_class: 'car', approved_seats: 4, assessed_seats: 1,
+    };
+    const reusedOrderRow = { ...orderRow, option: '1', shared: 0 };
+    const reusedDb = {
+      ...fakeDb,
+      async one(sql, ...args) {
+        if (sql.includes('FROM orders WHERE id=?')) return reusedOrderRow;
+        if (sql.includes("FROM dispatch_rounds WHERE order_id=? AND state='open'")) return openRound;
+        if (sql.includes('FROM dispatch_offers o')) return openOffer;
+        if (sql.includes('FROM outbox o JOIN domain_events e')) return args[1] === notifiedOfferId ? { '?column?': 1 } : undefined;
+        return fakeDb.one(sql);
+      },
+    };
+    const reusedDispatch = new Dispatch(reusedDb, new Eligibility(reusedDb, fail), fail);
+    const silentStart = await reusedDispatch.startRound(reusedOrderRow.id, t30Base);
+    assert.equal(silentStart?.notified, false, 'open offer without its own offerId in outbox reports notified=false');
+    notifiedOfferId = openOffer.id;
+    const alertedStart = await reusedDispatch.startRound(reusedOrderRow.id, t30Base);
+    assert.equal(alertedStart?.notified, true, 'open offer with its own offerId in outbox reports notified=true');
   } finally {
     if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
     if (prevFlag === undefined) delete process.env.WIND_DISPATCH_TEST_ONLY; else process.env.WIND_DISPATCH_TEST_ONLY = prevFlag;

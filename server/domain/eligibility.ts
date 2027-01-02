@@ -684,8 +684,7 @@ export function registerEligibilityRoutes(route: Register, e: Eligibility, custo
     const r=await db.one(`INSERT INTO service_areas(area_key,version,state,services,vehicle_classes,required_permits,valid_from,valid_until,geometry,reviewer_id,evidence_ref,reason,created_at)
       VALUES(?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(?),4326)),?,?,?,?) RETURNING id,version`,key,version,state,JSON.stringify(ss),JSON.stringify(vc),JSON.stringify(permits),from,until,geometry,user.id,ref,reason,Date.now());
     const reopeningArea=state==='approved' && prior?.state==='suspended';
-    if (reopeningArea) await db.run('UPDATE eligibility_policy SET revision=revision+1 WHERE id=1');
-    else if (state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
+    if (!reopeningArea && state !== 'suspended') await db.run('UPDATE eligibility_policy SET revision=revision+1,activated=0 WHERE id=1');
     if (isServiceCity(key)) await setTownPaused(db, key, state === 'suspended', user.id, reason);
     await e.audit(user.id,'area_version_created',r!.id,reason,ref); return r;
   }));

@@ -158,9 +158,18 @@ if (Platform.OS !== 'web') {
       return `${parsed.pathname}${parsed.search}`;
     } catch { return null; }
   };
+  const currentWebUserId = () => (webReady && webAccount?.user.status === 'active' ? webAccount.user.id : null);
   const postSession = () => {
-    const userId = webReady && webAccount?.user.status === 'active' ? webAccount.user.id : null;
-    try { navigator.serviceWorker.controller?.postMessage({ type: 'wind:session', userId }); } catch { /* sw optional */ }
+    const userId = currentWebUserId();
+    try {
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'wind:session', userId });
+        return;
+      }
+      void navigator.serviceWorker.ready?.then(reg => {
+        if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'wind:session', userId: currentWebUserId() });
+      }).catch(() => {});
+    } catch { /* sw optional */ }
   };
   const parseWebPushEvent = (event: MessageEvent): PushTap | null => {
     const data = event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : null;

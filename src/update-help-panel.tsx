@@ -52,11 +52,13 @@ function useReadOnlySupportThread(enabled: boolean) {
   const { err } = useCopy();
   const [thread, setThread] = useState<UpdateSupportThread | null>(null);
   const [threadError, setThreadError] = useState('');
+  const sessionRev = apiSessionRevision();
   useEffect(() => {
+    setThread(null);
+    setThreadError('');
     if (!enabled) return;
     let active = true;
-    const rev = apiSessionRevision();
-    const isCurrent = () => active && rev === apiSessionRevision();
+    const isCurrent = () => active && sessionRev === apiSessionRevision();
     void api<UpdateSupportThread>('/support/thread')
       .then(data => { if (isCurrent()) { setThread(data); setThreadError(''); } })
       .catch(e => {
@@ -69,7 +71,7 @@ function useReadOnlySupportThread(enabled: boolean) {
         }
       });
     return () => { active = false; };
-  }, [enabled, err]);
+  }, [enabled, sessionRev, err]);
   return { thread, threadError };
 }
 

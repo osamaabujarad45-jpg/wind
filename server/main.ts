@@ -762,6 +762,9 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
   };
 }
 
+const canSeeJourneyDriverRating = (viewer: User, customerId: unknown) =>
+  viewer.role === 'admin' || ((!viewer.accountMode || viewer.accountMode === 'personal') && customerId === viewer.id);
+
 async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Order[]> {
   const orders: Order[] = [];
   // Keep IN lists below SQLite's parameter limit even for unpaged open work.
@@ -777,7 +780,7 @@ async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Ord
         const order = await toOrder(row, viewer, undefined, load);
         if (!journey) return order;
         const { reader, ride } = await load();
-        if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id))
+        if (order.driverId && canSeeJourneyDriverRating(viewer, row.customer_id))
           order.driverRating = ratings?.get(serviceStatKey(order.driverId, order.service))?.rating ?? null;
         return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
       })));
@@ -3137,7 +3140,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
 const canDispatchRide = async (service: Service) => service === 'ride' && dispatch.enabled() && await dispatch.available();
 /** WP10: a ride starts a deterministic dispatch round when enabled; otherwise the legacy broadcast is unchanged. */
 async function dispatchOrBroadcast(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
-  if (await canDispatchRide(service)) return Boolean(await dispatch.startRound(orderId));
+  if (await canDispatchRide(service)) return Boolean((await dispatch.startRound(orderId))?.notified);
   return newJobPush(service, orderId, customerId, { exceptDriver });
 }
 /** An order back in the pool after a driver left it, by release or block. That driver is excluded; a ride needs a new round, since the old one closed as matched. */
@@ -4221,6 +4224,10 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     needStaff(await staffActor(persistence, user, true), fail, ...(credit ? ['finance'] : ['support', 'finance']));
+    // Lock customer before updating order_disputes (matches deleteAccount users -> order_disputes lock order).
+    const customer = credit
+      ? await one(`SELECT status FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, dispute.customer_id)
+      : undefined;
     if (!(await run("UPDATE order_disputes SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
       resolution, user.id, Date.now(), dispute.id)).changes) {
       // The same decision from the same person again: its first answer was lost. Nothing is credited or sent twice.
@@ -4229,8 +4236,8 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
       await persistence.exec('COMMIT');
       return { ok: true };
     }
-    // A blocked or deleted customer could never redeem it; lock the customer row so a concurrent block serializes cleanly.
-    if (credit && (await one(`SELECT status FROM users WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
+    // A blocked or deleted customer could never redeem it.
+    if (credit && customer?.status !== 'active') fail(409, 'customer_inactive');
     if (credit) (await run('UPDATE order_disputes SET credit_promo_id = ? WHERE id = ?', (await ownedCode('C', dispute.customer_id, credit, user.id, Date.now())), dispute.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DISPUTE_RESOLVED', ?, ?)`,
       user.id, dispute.order_id, JSON.stringify({ resolution, credit }), Date.now()));

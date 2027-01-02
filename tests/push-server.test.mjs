@@ -384,7 +384,22 @@ try {
   globalThis.fetch = realFetch;
 }
 
-function createSwHarness(swSource, openWindows = []) {
+function createMemoryCaches() {
+  const buckets = new Map();
+  return {
+    async open(name) {
+      if (!buckets.has(name)) buckets.set(name, new Map());
+      const store = buckets.get(name);
+      return {
+        async put(key, res) { store.set(String(key), res); },
+        async match(key) { return store.get(String(key))?.clone(); },
+        async delete(key) { return store.delete(String(key)); },
+      };
+    },
+  };
+}
+
+function createSwHarness(swSource, openWindows = [], cachesDouble = {}) {
   const origin = 'https://wind.example';
   const listeners = {};
   const shown = [];
@@ -398,7 +413,7 @@ function createSwHarness(swSource, openWindows = []) {
       openWindow(url) { opened.push(url); return Promise.resolve(); },
     },
   };
-  runInNewContext(swSource, { self, URL, caches: {}, Request: class {}, fetch: async () => ({}) });
+  runInNewContext(swSource, { self, URL, Response, caches: cachesDouble, Request: class {}, fetch: async () => ({}) });
   const dispatch = async (type, event) => {
     const waits = [];
     listeners[type]({ ...event, waitUntil(p) { waits.push(p); } });
@@ -482,7 +497,7 @@ async function verifyWebPushWorkerPrivacyAndRouting(swSource) {
     url: `${origin}/`,
     focus: async () => { focused++; return undefined; },
     navigate: async url => { crossNav.push(url); },
-    postMessage: msg => { posted.push(msg); },
+    postMessage: msg => { posted.push(structuredClone(msg)); },
   };
   const bound = createSwHarness(swSource, [boundWin]);
   await bound.dispatch('message', { source: { id: 'win-1' }, data: { type: 'wind:session', userId: 202 } });
@@ -492,4 +507,98 @@ async function verifyWebPushWorkerPrivacyAndRouting(swSource) {
   assert.deepEqual(posted, [], 'cross-account click does not forward another account route');
   await bound.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 202, kind: 'assigned' } } });
   assert.deepEqual(posted, [{ type: 'wind:push-click', url: `${origin}/order/42`, recipient: 202, kind: 'assigned' }]);
+
+  await verifyClosedBrowserClickRouting(swSource, origin);
+}
+
+async function verifyClosedBrowserClickRouting(swSource, origin) {
+  // Closed-browser recipient-bound click persists across SW restart via Cache Storage until cold-start session confirms recipient.
+  const sharedCachesA = createMemoryCaches();
+  const coldA = createSwHarness(swSource, [], sharedCachesA);
+  await coldA.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  assert.deepEqual(coldA.opened, [`${origin}/`], 'closed-browser bound click opens root instead of deep-linking directly');
+  const restartedA = createSwHarness(swSource, [], sharedCachesA);
+  const coldAPosted = [];
+  const coldASource = { id: 'cold-a', postMessage: msg => coldAPosted.push(structuredClone(msg)) };
+  await restartedA.dispatch('message', { source: coldASource, data: { type: 'wind:session', userId: null } });
+  assert.deepEqual(coldAPosted, [], 'null cold-start session waits for auth before delivering pending click');
+  await restartedA.dispatch('message', { source: coldASource, data: { type: 'wind:session', userId: 101 } });
+  assert.deepEqual(coldAPosted, [{ type: 'wind:push-click', url: `${origin}/order/42`, recipient: 101, kind: 'assigned' }], 'matching cold-start account receives persisted pending click after SW restart');
+  await restartedA.dispatch('message', { source: coldASource, data: { type: 'wind:session', userId: 101 } });
+  assert.equal(coldAPosted.length, 1, 'persisted pending click is deleted after delivery and never replayed');
+
+  const sharedCachesB = createMemoryCaches();
+  const coldB = createSwHarness(swSource, [], sharedCachesB);
+  await coldB.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  assert.deepEqual(coldB.opened, [`${origin}/`]);
+  const restartedB = createSwHarness(swSource, [], sharedCachesB);
+  const coldBPosted = [];
+  const coldBSource = { id: 'cold-b', postMessage: msg => coldBPosted.push(structuredClone(msg)) };
+  await restartedB.dispatch('message', { source: coldBSource, data: { type: 'wind:session', userId: 202 } });
+  assert.deepEqual(coldBPosted, [], 'wrong cold-start account never receives former account click after SW restart');
+  await restartedB.dispatch('message', { source: coldBSource, data: { type: 'wind:session', userId: 101 } });
+  assert.deepEqual(coldBPosted, [], 'mismatch clears persisted pending click immediately so later sign-in cannot replay it');
+
+  // Overlapping concurrent wind:session messages serialize through clickQueue so pendingClick is strictly single-use.
+  const raceCaches1 = createMemoryCaches();
+  const raceClick1 = createSwHarness(swSource, [], raceCaches1);
+  await raceClick1.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  const raceSw1 = createSwHarness(swSource, [], raceCaches1);
+  const racePosted1 = [];
+  const raceSrc1 = { id: 'race-1', postMessage: msg => racePosted1.push(structuredClone(msg)) };
+  await Promise.all([
+    raceSw1.dispatch('message', { source: raceSrc1, data: { type: 'wind:session', userId: 101 } }),
+    raceSw1.dispatch('message', { source: raceSrc1, data: { type: 'wind:session', userId: 101 } }),
+  ]);
+  assert.deepEqual(racePosted1, [{ type: 'wind:push-click', url: `${origin}/order/42`, recipient: 101, kind: 'assigned' }], 'concurrent matching wind:session messages deliver only once');
+
+  const raceCaches2 = createMemoryCaches();
+  const raceClick2 = createSwHarness(swSource, [], raceCaches2);
+  await raceClick2.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  const raceSw2 = createSwHarness(swSource, [], raceCaches2);
+  const racePosted2 = [];
+  const raceSrc2 = { id: 'race-2', postMessage: msg => racePosted2.push(structuredClone(msg)) };
+  await Promise.all([
+    raceSw2.dispatch('message', { source: raceSrc2, data: { type: 'wind:session', userId: 202 } }),
+    raceSw2.dispatch('message', { source: raceSrc2, data: { type: 'wind:session', userId: 101 } }),
+  ]);
+  assert.deepEqual(racePosted2, [], 'concurrent wrong+matching wind:session messages consume pendingClick on mismatch and deliver nothing');
+
+  await verifyPendingClickEdgeCases(swSource, origin);
+}
+
+async function verifyPendingClickEdgeCases(swSource, origin) {
+  // (a) Same client switching A -> B while A's async cache consumption is in flight posts zero messages to B.
+  const switchCaches = createMemoryCaches();
+  const switchClick = createSwHarness(swSource, [], switchCaches);
+  await switchClick.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  const switchSw = createSwHarness(swSource, [], switchCaches);
+  const switchPosted = [];
+  const switchSrc = { id: 'switch-tab', postMessage: msg => switchPosted.push(structuredClone(msg)) };
+  await Promise.all([
+    switchSw.dispatch('message', { source: switchSrc, data: { type: 'wind:session', userId: 101 } }),
+    switchSw.dispatch('message', { source: switchSrc, data: { type: 'wind:session', userId: 202 } }),
+  ]);
+  assert.deepEqual(switchPosted, [], 'same-client switch A -> B mid-consumption never posts A payload to B');
+
+  // (b) A throwing cache.delete fails closed and prevents a subsequent session from double-delivering.
+  const baseCaches = createMemoryCaches();
+  const failingCaches = {
+    async open(name) {
+      const inner = await baseCaches.open(name);
+      return {
+        put: (k, v) => inner.put(k, v),
+        match: k => inner.match(k),
+        delete: async () => { throw new Error('quota_delete_failed'); },
+      };
+    },
+  };
+  const failClick = createSwHarness(swSource, [], failingCaches);
+  await failClick.dispatch('notificationclick', { notification: { close() {}, data: { url: '/order/42', recipient: 101, kind: 'assigned' } } });
+  const failSw = createSwHarness(swSource, [], failingCaches);
+  const failPosted = [];
+  const failSrc = { id: 'fail-del', postMessage: msg => failPosted.push(structuredClone(msg)) };
+  await failSw.dispatch('message', { source: failSrc, data: { type: 'wind:session', userId: 101 } });
+  await failSw.dispatch('message', { source: failSrc, data: { type: 'wind:session', userId: 101 } });
+  assert.deepEqual(failPosted, [], 'throwing cache.delete fails closed and never allows duplicate delivery');
 }

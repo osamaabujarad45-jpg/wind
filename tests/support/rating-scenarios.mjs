@@ -189,6 +189,7 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
   assert.equal(driverShopView.rating, null);
   assert.equal(driverShopView.driverRating, undefined, 'captain shop order detail never exposes driverRating');
   const driverJourney = await call('/orders?journeyProtocol=1', { token: sami.token });
+  assert.ok(driverJourney.orders.length > 0, 'captain journey list is non-empty so driverRating masking is not vacuous');
   assert.ok(driverJourney.orders.every(o => o.driverRating === undefined), 'captain journey list omits driverRating');
 }
 

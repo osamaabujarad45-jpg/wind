@@ -189,14 +189,78 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+const PUSH_CLICK_CACHE = 'wind-push-click-v1';
+const PENDING_CLICK_KEY = '/__wind_pending_click__';
+const PENDING_CLICK_TTL_MS = 60_000;
+let pendingClick = null;
+let clickQueue = Promise.resolve();
+const runClickOp = fn => {
+  const next = clickQueue.then(fn, fn);
+  clickQueue = next.catch(() => {});
+  return next;
+};
 const activeRecipients = new Map();
+const consumedClicks = new Set();
 const asObject = value => (value && typeof value === 'object' ? value : null);
 const knownClientUser = open => (open.id && activeRecipients.has(open.id) ? activeRecipients.get(open.id) : null);
+const canMessage = client => typeof client?.postMessage === 'function';
+const clientStillMatches = (source, userId) => !source?.id || activeRecipients.get(source.id) === userId;
+const clickKey = click => `${click.at}:${click.recipient}:${click.url}`;
+function markConsumed(click) {
+  const key = clickKey(click);
+  if (consumedClicks.has(key)) return false;
+  if (consumedClicks.size >= 32) consumedClicks.delete(consumedClicks.values().next().value);
+  consumedClicks.add(key);
+  return true;
+}
+const hasCacheStorage = () => typeof caches !== 'undefined' && typeof caches.open === 'function';
+const pendingClickUrl = () => new URL(PENDING_CLICK_KEY, self.location.origin).href;
+async function savePendingClick(entry) {
+  pendingClick = entry;
+  if (!hasCacheStorage() || typeof Response !== 'function') return;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    await cache.put(pendingClickUrl(), new Response(JSON.stringify(entry), { headers: { 'content-type': 'application/json' } }));
+  } catch { /* fallback to in-memory pendingClick */ }
+}
+async function clearPendingClick() {
+  pendingClick = null;
+  if (!hasCacheStorage()) return true;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    await cache.delete(pendingClickUrl());
+    return true;
+  } catch { return false; }
+}
+async function loadPendingClick() {
+  if (pendingClick) return pendingClick;
+  if (!hasCacheStorage()) return null;
+  try {
+    const cache = await caches.open(PUSH_CLICK_CACHE);
+    const res = await cache.match(pendingClickUrl());
+    return res ? asObject(await res.json()) : null;
+  } catch { return null; }
+}
+const canDeliverClick = (click, source, userId) => userId === click.recipient && clientStillMatches(source, userId) && canMessage(source);
+async function deliverPendingClick(source, userId) {
+  const click = await loadPendingClick();
+  if (!click) return;
+  if (Date.now() - click.at > PENDING_CLICK_TTL_MS) { await clearPendingClick(); return; }
+  if (userId === null) return;
+  const cleared = await clearPendingClick();
+  if (!markConsumed(click) || !cleared) return;
+  if (canDeliverClick(click, source, userId)) {
+    source.postMessage({ type: 'wind:push-click', url: click.url, recipient: click.recipient, kind: click.kind });
+  }
+}
 function recordSessionMessage(event) {
   const data = asObject(event.data);
   if (!data || data.type !== 'wind:session') return;
+  const userId = positiveOrderId(data.userId) || null;
   const sourceId = event.source ? event.source.id : '';
-  if (sourceId) activeRecipients.set(sourceId, positiveOrderId(data.userId));
+  if (sourceId) activeRecipients.set(sourceId, userId ?? 0);
+  const work = runClickOp(() => deliverPendingClick(event.source, userId));
+  if (typeof event.waitUntil === 'function') event.waitUntil(work);
 }
 function focusAndDeliver(open, payload) {
   if (typeof open.postMessage === 'function') {
@@ -212,7 +276,11 @@ function routeBoundClient(open, payload) {
 }
 function routeClickedNotification(list, payload) {
   const open = list.find(c => new URL(c.url).origin === self.location.origin);
-  if (!open) return self.clients.openWindow(payload.url);
+  if (!open) {
+    if (!payload.recipient) return self.clients.openWindow(payload.url);
+    return runClickOp(() => savePendingClick({ ...payload, at: Date.now() }))
+      .then(() => self.clients.openWindow(new URL('/', self.location.origin).href));
+  }
   if (payload.recipient) return routeBoundClient(open, payload);
   return open.focus().then(client => (client || open).navigate(payload.url)).catch(() => self.clients.openWindow(payload.url));
 }

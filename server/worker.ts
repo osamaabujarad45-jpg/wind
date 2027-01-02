@@ -25,7 +25,7 @@ const sessionFloor = (now = Date.now()) => [now - SESSION_DAYS * SESSION_DAY_MS,
 const liveSubscriptions = `SELECT p.* FROM push_subscriptions p WHERE p.user_id=? AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id=p.user_id
   AND (p.auth_session_hash IS NULL OR s.token_hash=p.auth_session_hash) AND ${liveSession})`;
 /** Separate process; PostgreSQL leases, not API timers, own durable delivery. */
-const payloadUrl = (p: OutboxWork['payload']) => p.path ?? (p.kind === 'job' ? '/driver' : `/order/${p.order}`);
+const payloadUrl = (p: Work['payload']) => p.path ?? (p.kind === 'job' ? '/driver' : `/order/${p.order}`);
 export class DurableWorker {
   private readonly leaseMs: number;
   private readonly maxAttempts: number;
@@ -152,7 +152,7 @@ export class DurableWorker {
   async processRefundReconciliation(): Promise<number> {
     return this.payments.reconcileRefunds(this.refundSweepLimit, this.refundStaleMs);
   }
-  private deliveryMessage(work: OutboxWork, target: { token?: Row; subscription?: Row }, isExpo: boolean) {
+  private deliveryMessage(work: Work, target: { token?: Row; subscription?: Row }, isExpo: boolean) {
     const p = work.payload;
     const owner = target.token ?? target.subscription;
     const lang = owner?.lang as string;

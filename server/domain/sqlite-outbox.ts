@@ -8,6 +8,7 @@ import { driverDocumentRefusal } from './eligibility.ts';
 import { isUrgentPushKind, nativeSuppression, PUSH_KINDS } from './native-push.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { suppressAdminPush } from './owner-control.ts';
+import { SESSION_DAY_MS, SESSION_DAYS, SESSION_IDLE_DAYS } from './session-policy.ts';
 
 type PushKind = (typeof PUSH_KINDS)[number];
 
@@ -125,8 +126,9 @@ export class SqlitePushOutbox {
     const uniqueIds = [...new Set(userIds)];
     const loadTargets = async () => {
       const ids = uniqueIds.map(() => '?').join(',');
+      const now = Date.now(), createdFloor = now - SESSION_DAYS * SESSION_DAY_MS, idleFloor = now - SESSION_IDLE_DAYS * SESSION_DAY_MS;
       const [webSubs, nativeTokens] = await Promise.all([
-        all(`SELECT user_id, endpoint FROM push_subscriptions WHERE user_id IN (${ids})`, ...uniqueIds),
+        all(`SELECT p.user_id, p.endpoint FROM push_subscriptions p WHERE p.user_id IN (${ids}) AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = p.user_id AND (p.auth_session_hash IS NULL OR s.token_hash = p.auth_session_hash) AND s.created_at > ? AND COALESCE(s.last_seen_at, s.created_at) > ?)`, ...uniqueIds, createdFloor, idleFloor),
         all(`SELECT user_id, token_hash, prefs_json, disabled_at FROM native_push_tokens WHERE user_id IN (${ids}) AND disabled_at IS NULL`, ...uniqueIds),
       ]);
       const targets: { userId: number; transport: 'webpush' | 'native'; destination: string }[] = [];

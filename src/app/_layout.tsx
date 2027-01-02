@@ -8,7 +8,7 @@ import Animated, { useReducedMotion } from '../motion';
 import { Intro } from '../intro';
 import { DriverWorkProvider } from '../driver-work';
 import { SessionProvider, useSession } from '../session';
-import { apiSessionCredential, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
+import { apiSessionCredential, apiSessionRevision, clientUpdateRequired, subscribeClientUpdate } from '../api-client';
 import { syncNativePushNavigation } from '../native-push';
 import { Button, Card, Empty, fill, Txt, useCopy } from '../ui';
 import { useFormat } from '../parts';
@@ -188,6 +188,20 @@ function renderProtectedStack(
   </>;
 }
 
+function renderUpdateGate(
+  summary: OfflineSummary | null,
+  me: ReturnType<typeof useSession>['me'],
+  signingOut: boolean,
+  refresh: () => Promise<void>,
+) {
+  return <UpdateRequiredScreen
+    key={`${apiSessionRevision()}:${me?.user.id ?? 'anon'}`}
+    activeOrderId={summary?.orders[0]?.id}
+    orders={summary?.orders.length ? <OfflineOrders summary={summary} /> : null}
+    canReadThread={!signingOut && (me ? me.user.status !== 'blocked' : Boolean(apiSessionCredential()))}
+    onRecovered={() => { void refresh(); }} />;
+}
+
 function Routes() {
   const { palette } = useTheme();
   const { ready, signingOut, offline, locationCleanupRequired, recoveryGate, offlineSummary, me, onboarded, refresh, language } = useSession();
@@ -204,10 +218,7 @@ function Routes() {
   }, [canOpenNotification, signingOut, me]);
   const summary = visibleOfflineSummary(me, offlineSummary);
   // The server refused this build (426): nothing else works, but help and read-only re-check remain reachable.
-  if (mustUpdate) return <UpdateRequiredScreen activeOrderId={summary?.orders[0]?.id}
-    orders={summary?.orders.length ? <OfflineOrders summary={summary} /> : null}
-    canReadThread={!signingOut && (me ? me.user.status !== 'blocked' : Boolean(apiSessionCredential()))}
-    onRecovered={() => { void refresh(); }} />;
+  if (mustUpdate) return renderUpdateGate(summary, me, signingOut, refresh);
   if (!ready) return null;
   if (recoveryGate) return renderRecoveryGate(palette.paper, recoveryGate, c, refresh);
   if (locationCleanupRequired) return <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: palette.paper }}>
