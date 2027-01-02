@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { createExpression, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { PbfReader } from 'pbf';
+import { mergeMapStyle } from '../public/map-style-v1.mjs';
 import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
 import { labelField } from '../src/map-math.ts';
 import assets from '../server/map-assets.json' with { type: 'json' };
@@ -44,6 +45,48 @@ function oldLayers(theme, language) {
     if (JSON.stringify(layer.layout?.['text-field']) === JSON.stringify(oldField)) layer.layout['text-field'] = current;
   }
   return layers.filter(layer => layer.id !== 'natural_earth');
+}
+
+function testMergeMapStyle() {
+  const origin = 'https://wind.example';
+  const own = new Set(['wind-aerial', 'wind-route', 'wind-route-casing']);
+  const hiddenPois = new Set(['poi_r1']);
+  const colors = { route: '#111318', routeCasing: '#FFFFFF' };
+  const previous = {
+    sources: { 'wind-route': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }, 'wind-aerial': { type: 'raster' } },
+    layers: [
+      { id: 'wind-aerial', type: 'raster', paint: { 'raster-opacity': 0.9 } },
+      { id: 'wind-route-casing', type: 'line', paint: { 'line-color': '#000000', 'line-width': 8 } },
+      { id: 'wind-route', type: 'line', paint: { 'line-color': '#000000', 'line-width': 4 } },
+    ],
+  };
+  const next = {
+    sources: { openmaptiles: { type: 'vector', url: 'pmtiles:///tiles/west-bank-abc.pmtiles' } },
+    sprite: '/tiles/sprites/ofm_f384',
+    glyphs: '/tiles/fonts/{fontstack}/{range}.pbf',
+    layers: [
+      { id: 'background', type: 'background' },
+      { id: 'poi_r1', type: 'symbol', layout: { visibility: 'visible' } },
+      { id: 'road_primary', type: 'line' },
+    ],
+  };
+  const merged = mergeMapStyle(previous, next, {
+    origin, own, aboveAerial: layer => layer.id === 'road_primary', hiddenPois, colors,
+  });
+  assert.equal(merged.sources.openmaptiles.url, 'pmtiles://https://wind.example/tiles/west-bank-abc.pmtiles');
+  assert.equal(merged.sprite, 'https://wind.example/tiles/sprites/ofm_f384');
+  assert.equal(merged.glyphs, 'https://wind.example/tiles/fonts/{fontstack}/{range}.pbf');
+  assert.deepEqual(merged.sources['wind-route'], previous.sources['wind-route']);
+  assert.deepEqual(merged.sources['wind-aerial'], previous.sources['wind-aerial']);
+  assert.deepEqual(merged.layers.map(layer => layer.id), ['background', 'poi_r1', 'wind-aerial', 'road_primary', 'wind-route-casing', 'wind-route']);
+  assert.equal(merged.layers.find(layer => layer.id === 'poi_r1').layout.visibility, 'none');
+  assert.equal(merged.layers.find(layer => layer.id === 'wind-route').paint['line-color'], colors.route);
+  assert.equal(merged.layers.find(layer => layer.id === 'wind-route-casing').paint['line-color'], colors.routeCasing);
+  assert.deepEqual(merged.transition, { duration: 0, delay: 0 });
+  const arraySprite = mergeMapStyle(null, { ...next, sprite: [{ id: 'default', url: '/tiles/sprites/ofm_f384' }] }, {
+    origin, own, aboveAerial: () => false, hiddenPois, colors,
+  });
+  assert.deepEqual(arraySprite.sprite, [{ id: 'default', url: 'https://wind.example/tiles/sprites/ofm_f384' }]);
 }
 
 assert.equal(liberty.layers.length, 111);
@@ -101,11 +144,16 @@ for (const face of faces) {
 for (const suffix of ['', '@2x']) {
   const file = 'public/tiles/sprites/ofm_f384' + suffix;
   const png = read(file + '.png'), index = JSON.parse(read(file + '.json'));
+  const expectedRatio = suffix ? 2 : 1;
+  const sheetW = png.readUInt32BE(16), sheetH = png.readUInt32BE(20);
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   for (const key of ['arrow', 'airport_11', 'circle_11_black', 'pedestrian_polygon', 'wetland_bg_11']) {
-    const { x, y, width, height, pixelRatio } = index[key];
-    assert.ok(width > 1 && height > 1 && x + width <= png.readUInt32BE(16) && y + height <= png.readUInt32BE(20), key);
-    assert.equal(pixelRatio, suffix ? 2 : 1);
+    assert.ok(index[key], key);
+  }
+  for (const [key, { x, y, width, height, pixelRatio }] of Object.entries(index)) {
+    assert.ok(x >= 0 && y >= 0 && width > 1 && height > 1 && x + width <= sheetW && y + height <= sheetH, key);
+    assert.equal(pixelRatio, expectedRatio, key);
   }
 }
-console.log('Liberty parity, MapLibre validation, localized labels, real glyphs and both sprite scales passed');
+testMergeMapStyle();
+console.log('Liberty parity, MapLibre validation, localized labels, real glyphs, all sprite entries and mergeMapStyle passed');

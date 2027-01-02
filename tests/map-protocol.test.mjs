@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { brotliDecompressSync, gzipSync } from 'node:zlib';
 import { FetchSource, PMTiles, Protocol, tileIdToZxy, zxyToTileId } from '../public/vendor/pmtiles-4.5.0/pmtiles.mjs';
 import { tileAt } from '../scripts/map-assets/archive.mjs';
+import { mapTiles } from '../server/http/map-tiles.ts';
 
 function varint(value) {
   const out = [];
@@ -29,6 +33,88 @@ function makeOverviewArchive(xyz) {
   fields.forEach((field, index) => header.writeBigUInt64LE(BigInt(field), (index + 1) * 8));
   header.set([1, 2, 2, 1, xyz[0], xyz[0]], 96);
   return Buffer.concat([header, root, metadata, tile]);
+}
+
+function sendHttp({ port, path, method = 'GET', headers = {} }) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path, method, headers }, res => {
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function invokeHandler(handler, name) {
+  return new Promise(resolve => {
+    const headers = {};
+    let status = 200;
+    const res = {
+      setHeader(k, v) { headers[k.toLowerCase()] = v; },
+      writeHead(code, extra = {}) { status = code; for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = v; return res; },
+      end() { resolve({ status, headers }); },
+    };
+    handler(name, { method: 'GET', headers: {} }, res);
+  });
+}
+
+async function testMapTilesHandler() {
+  const temp = mkdtempSync(join(tmpdir(), 'wind-map-http-'));
+  const tilesDir = join(temp, 'tiles');
+  mkdirSync(tilesDir);
+  const sampleJson = Buffer.from(JSON.stringify({ ok: true, label: 'Ramallah'.repeat(16) }));
+  const samplePbf = Buffer.alloc(512, 10);
+  writeFileSync(join(tilesDir, 'sample.json'), sampleJson);
+  writeFileSync(join(tilesDir, 'sample.pbf'), samplePbf);
+  writeFileSync(join(temp, 'secret.txt'), 'secret');
+
+  const handler = await mapTiles({ webRoot: null, production: false, external: tilesDir });
+  const server = createServer((req, res) => handler(req.url.slice(1), req, res));
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const getRes = await sendHttp({ port, path: '/sample.json' });
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers['content-type'], 'application/json');
+    assert.equal(getRes.headers['accept-ranges'], 'bytes');
+    assert.equal(getRes.headers['x-content-type-options'], 'nosniff');
+    assert.deepEqual(getRes.body, sampleJson);
+
+    const headRes = await sendHttp({ port, path: '/sample.json', method: 'HEAD' });
+    assert.equal(headRes.status, 200);
+    assert.equal(Number(headRes.headers['content-length']), sampleJson.length);
+    assert.equal(headRes.body.length, 0);
+
+    const partialRes = await sendHttp({ port, path: '/sample.json', headers: { range: 'bytes=0-15', 'accept-encoding': 'br' } });
+    assert.equal(partialRes.status, 206);
+    assert.equal(partialRes.headers['content-encoding'], undefined, '206 range must stay identity encoded');
+    assert.equal(partialRes.headers['content-range'], `bytes 0-15/${sampleJson.length}`);
+    assert.deepEqual(partialRes.body, sampleJson.subarray(0, 16));
+
+    for (const badRange of ['bytes=abc-def', 'bytes=99999-100000', 'bytes=0-1,2-3']) {
+      const res = await sendHttp({ port, path: '/sample.json', headers: { range: badRange } });
+      assert.equal(res.status, 416, badRange);
+    }
+
+    for (const [name, expected] of [['sample.json', sampleJson], ['sample.pbf', samplePbf]]) {
+      const brRes = await sendHttp({ port, path: '/' + name, headers: { 'accept-encoding': 'br' } });
+      assert.equal(brRes.status, 200);
+      assert.equal(brRes.headers['content-encoding'], 'br');
+      assert.equal(brRes.headers.vary, 'Accept-Encoding');
+      assert.deepEqual(brotliDecompressSync(brRes.body), expected);
+    }
+
+    for (const badPath of ['../secret.txt', '%2e%2e/secret.txt', '..\\secret.txt', 'sample.json\0.txt']) {
+      const res = await invokeHandler(handler, badPath);
+      assert.equal(res.status, 404, `traversal refused: ${badPath}`);
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 const vendor = readFileSync(new URL('../public/vendor/pmtiles-4.5.0/pmtiles.mjs', import.meta.url), 'utf8');
@@ -110,4 +196,5 @@ try {
   await assert.rejects(new FetchSource(url).getBytes(2, 5), /Byte Serving/, 'do not buffer an entire 200 response for a range');
 } finally { globalThis.fetch = original; }
 
-console.log('Published PMTiles browser package, protocol, cache and cancellation checks passed');
+await testMapTilesHandler();
+console.log('Published PMTiles browser package, protocol, cache, cancellation and mapTiles HTTP checks passed');

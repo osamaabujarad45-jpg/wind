@@ -20,6 +20,8 @@ function keepOverlay(layers, layer, aboveAerial, colors) {
 
 // The renderer asks for a new style on theme changes. Keep application
 // sources, feature state and overlays while replacing only the base map.
+// Callers must re-snapshot aerialSaved via styleAerialOverlays() on style.load
+// when aerial mode is active so the new theme's original paints are restored cleanly.
 export function mergeMapStyle(previous, next, { origin, own, aboveAerial, hiddenPois, colors }) {
   // Keep glyph placeholders intact when resolving URLs for the worker.
   const { sources, sprite, glyphs } = resolveAssets(next, origin);

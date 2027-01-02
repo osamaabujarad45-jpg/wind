@@ -21,7 +21,9 @@ const requiredSpriteIcons = ['arrow', 'airport_11', 'circle_11_black', 'pedestri
 const maxMetadataBytes = 4 * 1024 * 1024;
 const minGlyphBytes = 256;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const fixtureNamePattern = /\b(fixture|synthetic|ci)\b/i;
+const fixtureNamePattern = /(?:^|[^a-z0-9])(fixture|synthetic|ci)(?:$|[^a-z0-9])/i;
+const fixtureTypes = new Set(['fixture', 'synthetic', 'ci']);
+const validTileCompressions = new Set([1, 2, 3, 4]);
 const styleKeys = ['dayStyle', 'nightStyle', 'dayStyleEn', 'nightStyleEn'] as const;
 
 type StyleKey = typeof styleKeys[number];
@@ -35,6 +37,9 @@ type FileRead = { fd: number; position: number; length: number; message: string 
 type CompressedBlock = { raw: Buffer; compression: number };
 type ArchiveFile = { path: string; size: number };
 type MetadataHeader = { header: Buffer; size: number };
+type SectionRange = { offset: bigint; length: bigint };
+type SectionRef = { header: Buffer; position: number };
+type BoundsSpec = { label: string; range: SectionRange; size: bigint; optional?: boolean; maxLength?: bigint };
 type StyleCheck = { release: Release; key: StyleKey };
 type SpriteSize = { width: number; height: number };
 type SpriteRect = SpriteSize & { x: number; y: number };
@@ -85,14 +90,19 @@ function decompressMetadata({ raw, compression }: CompressedBlock) {
 
 function hasFixtureFlag(record: Record<string, unknown>) {
   if (record.windFixture) return true;
-  if (record.fixture === true) return true;
-  return record.synthetic === true;
+  if (record.fixture) return true;
+  return Boolean(record.synthetic);
+}
+
+function isFixtureType(value: unknown) {
+  if (value === undefined) return false;
+  if (typeof value !== 'string') return true;
+  return fixtureTypes.has(value.toLowerCase());
 }
 
 function isFixtureMetadata(record: Record<string, unknown>) {
   if (hasFixtureFlag(record)) return true;
-  if (record.type === 'fixture') return true;
-  if (record.type === 'synthetic') return true;
+  if (isFixtureType(record.type)) return true;
   if (typeof record.name !== 'string') return false;
   return fixtureNamePattern.test(record.name);
 }
@@ -112,24 +122,66 @@ export function verifyOpenMapTilesMetadata(metadata: unknown) {
   assert.equal(missing.length, 0, `Missing required OpenMapTiles layers: ${missing.join(', ')}`);
 }
 
+function verifyCounts(header: Buffer) {
+  const incomplete = 'Incomplete West Bank tile coverage';
+  assert.ok(header.readBigUInt64LE(72) >= 1000n, incomplete);
+  assert.ok(header.readBigUInt64LE(80) >= 1n, incomplete);
+  assert.ok(header.readBigUInt64LE(88) >= 1n, incomplete);
+}
+
 function verifyCoverage(header: Buffer) {
   assert.equal(header.toString('ascii', 0, 7), 'PMTiles', 'Expected PMTiles');
   assert.equal(header[7], 3, 'Expected PMTiles v3');
+  assert.ok(validTileCompressions.has(header[98]), `Unsupported PMTiles tile compression: ${header[98]}`);
   assert.equal(header[99], 1, 'Expected MVT');
   // The camera cut has only a few hundred entries. A full build covers
   // thousands of z14 tiles in addition to every lower zoom.
   const incomplete = 'Incomplete West Bank tile coverage';
   assert.equal(header[100], 0, incomplete);
   assert.equal(header[101], 14, incomplete);
-  assert.ok(header.readBigUInt64LE(72) >= 1000n, incomplete);
+  verifyCounts(header);
 }
 
-function readMetadataBounds({ header, size }: MetadataHeader) {
-  const offset = header.readBigUInt64LE(24);
-  const length = header.readBigUInt64LE(32);
-  const valid = [offset >= 127n, length > 0n, length <= BigInt(maxMetadataBytes), offset + length <= BigInt(size)];
-  assert.ok(valid.every(Boolean), 'Invalid PMTiles metadata bounds');
+function readSectionRange({ header, position }: SectionRef): SectionRange {
+  return { offset: header.readBigUInt64LE(position), length: header.readBigUInt64LE(position + 8) };
+}
+
+function validateSection({ label, range: { offset, length }, size, optional, maxLength }: BoundsSpec) {
+  if (optional) {
+    if (length === 0n) return { offset: 0, length: 0 };
+  }
+  const checks = [offset >= 127n, length > 0n, offset + length <= size];
+  if (maxLength !== undefined) checks.push(length <= maxLength);
+  assert.ok(checks.every(Boolean), `Invalid PMTiles ${label} bounds`);
   return { offset: Number(offset), length: Number(length) };
+}
+
+function verifyArchiveSections({ header, size }: MetadataHeader) {
+  const limit = BigInt(maxMetadataBytes);
+  const sizeBig = BigInt(size);
+  const root = validateSection({ label: 'root directory', range: readSectionRange({ header, position: 8 }), size: sizeBig, maxLength: limit });
+  const metadata = validateSection({ label: 'metadata', range: readSectionRange({ header, position: 24 }), size: sizeBig, maxLength: limit });
+  validateSection({ label: 'leaf directory', range: readSectionRange({ header, position: 40 }), size: sizeBig, optional: true });
+  validateSection({ label: 'tile data', range: readSectionRange({ header, position: 56 }), size: sizeBig });
+  return { root, metadata };
+}
+
+function readLeadingVarint(buffer: Buffer): number | null {
+  if (!buffer.length) return null;
+  let value = 0, shift = 0;
+  for (const byte of buffer) {
+    if (shift > 49) return null;
+    value += (byte & 0x7f) * 2 ** shift;
+    if ((byte & 0x80) === 0) return value;
+    shift += 7;
+  }
+  return null;
+}
+
+function verifyRootDirectory(block: CompressedBlock) {
+  const decompressed = decompressMetadata(block);
+  const count = readLeadingVarint(decompressed);
+  assert.ok((count ?? 0) >= 1, 'Invalid or empty PMTiles root directory');
 }
 
 function verifyArchiveContent({ path, size }: ArchiveFile) {
@@ -137,9 +189,11 @@ function verifyArchiveContent({ path, size }: ArchiveFile) {
   try {
     const header = readExact({ fd, position: 0, length: 127, message: 'Truncated PMTiles header' });
     verifyCoverage(header);
-    const { offset, length } = readMetadataBounds({ header, size });
-    const raw = readExact({ fd, position: offset, length, message: 'Truncated PMTiles metadata' });
-    const metadata = JSON.parse(decompressMetadata({ raw, compression: header[97] }).toString('utf8'));
+    const sections = verifyArchiveSections({ header, size });
+    const rawRoot = readExact({ fd, ...sections.root, message: 'Truncated PMTiles root directory' });
+    verifyRootDirectory({ raw: rawRoot, compression: header[97] });
+    const rawMeta = readExact({ fd, ...sections.metadata, message: 'Truncated PMTiles metadata' });
+    const metadata = JSON.parse(decompressMetadata({ raw: rawMeta, compression: header[97] }).toString('utf8'));
     verifyOpenMapTilesMetadata(metadata);
   } finally { closeSync(fd); }
 }
@@ -230,12 +284,19 @@ function readSpriteIndex({ root, suffix }: SpriteSheetSpec): Record<string, unkn
   return index;
 }
 
+function assertSpriteEntry(check: SpriteCheck) {
+  const error = spriteDimensionError(check);
+  if (error) throw new Error(error);
+}
+
 function verifySpriteScale(spec: SpriteSheetSpec) {
   const sheet = readSpriteSheet(spec);
   const index = readSpriteIndex(spec);
   for (const name of requiredSpriteIcons) {
-    const error = spriteDimensionError({ name, entry: index[name], sheet, expectedRatio: spec.expectedRatio });
-    if (error) throw new Error(error);
+    assertSpriteEntry({ name, entry: index[name], sheet, expectedRatio: spec.expectedRatio });
+  }
+  for (const [name, entry] of Object.entries(index)) {
+    assertSpriteEntry({ name, entry, sheet, expectedRatio: spec.expectedRatio });
   }
 }
 
