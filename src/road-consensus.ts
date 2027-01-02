@@ -20,10 +20,35 @@ export type RoadSummary = {
 const rank: Record<RoadReport['status'], number> = { open: 1, slow: 2, closed: 3 };
 const decay = (now: number, at: number) => 0.5 ** (Math.max(0, now - at) / HALF_LIFE_MS);
 
+/** A one-way report says nothing about the other way: when the two ways differ, the more restrictive one is shown with its direction. */
 export function summarizeRoadReports(
   reports: readonly RoadReport[], confirmations: readonly RoadConfirmation[], now: number, viewerId?: number,
 ): RoadSummary {
   const active = reports.filter(r => r.createdAt >= now - REPORT_WINDOW_MS);
+  if (!active.some(r => r.direction === 'inbound' || r.direction === 'outbound')) {
+    return summarizeReports(active, confirmations, now, viewerId);
+  }
+  const side = (way: 'inbound' | 'outbound') =>
+    summarizeReports(active.filter(r => (r.direction ?? 'both') === 'both' || r.direction === way), confirmations, now, viewerId);
+  const inbound = side('inbound');
+  const outbound = side('outbound');
+  const winner = moreRestrictive(inbound, outbound);
+  // A two-way report may now apply to only one side. The viewer's cooldown still spans both.
+  const direction = inbound.status === outbound.status ? winner.direction : winner === inbound ? 'inbound' : 'outbound';
+  const reportAgainAt = Math.max(inbound.reportAgainAt ?? 0, outbound.reportAgainAt ?? 0) || null;
+  return { ...winner, direction, reportAgainAt };
+}
+
+function moreRestrictive(inbound: RoadSummary, outbound: RoadSummary) {
+  if (!inbound.status) return outbound;
+  if (!outbound.status) return inbound;
+  if (inbound.status !== outbound.status) return rank[inbound.status] > rank[outbound.status] ? inbound : outbound;
+  return (inbound.reportedAt ?? 0) >= (outbound.reportedAt ?? 0) ? inbound : outbound;
+}
+
+function summarizeReports(
+  active: readonly RoadReport[], confirmations: readonly RoadConfirmation[], now: number, viewerId?: number,
+): RoadSummary {
   if (!active.length) return { status: null, note: '', reportedAt: null, agreeing: 0, reportId: null, level: '', direction: 'both', confidence: 'none', uncertain: false, youReported: false, youConfirmed: false, reportAgainAt: null };
 
   const latestReports: RoadReport[] = [];

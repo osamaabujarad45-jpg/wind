@@ -106,3 +106,47 @@ test('a confirmation is not counted after that user posts a newer report', () =>
   assert.equal(result.status, 'closed');
   assert.equal(result.agreeing, 1);
 });
+
+test('an opening one way never hides a closure the other way', () => {
+  const minutes = 60_000;
+  for (const age of [5, 20, 45, 100]) {
+    const result = summarizeRoadReports([
+      report(30, 'closed', now - age * minutes, { reporterRole: 'driver', direction: 'inbound' }),
+      report(31, 'open', now - minutes, { reporterRole: 'driver', direction: 'outbound' }),
+    ], [], now);
+    assert.deepEqual([result.status, result.direction, result.uncertain], ['closed', 'inbound', false], `closure ${age} minutes old`);
+  }
+});
+
+test('one captain can report each way without losing the first report', () => {
+  const result = summarizeRoadReports([
+    report(32, 'closed', now - 20 * 60_000, { reporterRole: 'driver', reporterId: 32, direction: 'outbound' }),
+    report(33, 'open', now - 1_000, { reporterRole: 'driver', reporterId: 32, direction: 'inbound' }),
+  ], [], now, 32);
+  assert.deepEqual([result.status, result.direction, result.youReported], ['closed', 'outbound', true]);
+  assert.equal(result.reportAgainAt, now - 1_000 + COOLDOWN_MS, 'the wait still counts from the newest report');
+});
+
+test('a partial reopening narrows a two-way closure to the remaining side', () => {
+  const result = summarizeRoadReports([
+    report(36, 'closed', now - 60_000),
+    report(37, 'open', now, { reporterRole: 'driver', direction: 'outbound' }),
+  ], [], now);
+  assert.deepEqual([result.status, result.direction, result.reportId], ['closed', 'inbound', 36]);
+});
+
+test('matching one-way reports do not share votes, notes or confirmations', () => {
+  const result = summarizeRoadReports([
+    report(38, 'slow', now - 60_000, { direction: 'inbound', note: 'queue', level: 'heavy' }),
+    report(39, 'slow', now, { direction: 'outbound', level: 'light' }),
+  ], [{ reportId: 38, userId: 40, still: true, createdAt: now }], now, 40);
+  assert.deepEqual([result.direction, result.agreeing, result.note, result.level, result.youConfirmed], ['outbound', 1, '', 'light', false]);
+});
+
+test('a newer opening of both ways still clears a one-way closure', () => {
+  const result = summarizeRoadReports([
+    report(34, 'closed', now - 60 * 60_000, { reporterRole: 'driver', direction: 'inbound' }),
+    report(35, 'open', now - 1_000, { reporterRole: 'driver' }),
+  ], [], now);
+  assert.deepEqual([result.status, result.direction, result.uncertain], ['open', 'both', false]);
+});
