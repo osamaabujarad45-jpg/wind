@@ -10,23 +10,37 @@ import { DatabaseSync } from 'node:sqlite';
 import { commissionOn, varianceAllowed } from '../src/model.ts';
 import { captainBookSql, refundBooksSql, verifiedRefund } from '../server/domain/shop-refund-books.ts';
 
-function parseArgs(argv) {
-  const out = { db: process.env.DB_PATH || 'wind.db', from: 0, to: Date.now(), drawerDeltaCents: null, json: false };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--json') { out.json = true; continue; }
-    const next = argv[i + 1];
-    if (arg === '--db' && next) { out.db = next; i++; continue; }
-    if (arg === '--from' && next) { out.from = Number(next); i++; continue; }
-    if (arg === '--to' && next) { out.to = Number(next); i++; continue; }
-    if (arg === '--drawer-delta-cents' && next !== undefined) { out.drawerDeltaCents = Number(next); i++; continue; }
-    throw new Error(`Unknown or incomplete argument: ${arg}`);
-  }
-  if (!Number.isSafeInteger(out.from) || !Number.isSafeInteger(out.to) || out.to <= out.from)
+const VALUE_FLAGS = {
+  '--db': (out, value) => { out.db = value; },
+  '--from': (out, value) => { out.from = Number(value); },
+  '--to': (out, value) => { out.to = Number(value); },
+};
+
+function readArg(out, argv, index) {
+  const arg = argv[index], next = argv[index + 1];
+  if (arg === '--json') { out.json = true; return 0; }
+  if (arg === '--drawer-delta-cents' && next !== undefined) { out.drawerDeltaCents = Number(next); return 1; }
+  const apply = Object.hasOwn(VALUE_FLAGS, arg) ? VALUE_FLAGS[arg] : null;
+  if (apply && next) { apply(out, next); return 1; }
+  throw new Error(`Unknown or incomplete argument: ${arg}`);
+}
+
+const validEpoch = value => Number.isSafeInteger(value);
+
+function validateArgs(out) {
+  if (!validEpoch(out.from) || !validEpoch(out.to))
+    throw new Error('--from and --to must be valid epoch ms with --to > --from');
+  if (out.to <= out.from)
     throw new Error('--from and --to must be valid epoch ms with --to > --from');
   if (out.drawerDeltaCents !== null && !Number.isSafeInteger(out.drawerDeltaCents))
     throw new Error('--drawer-delta-cents must be an integer (agorot)');
   return out;
+}
+
+function parseArgs(argv) {
+  const out = { db: process.env.DB_PATH || 'wind.db', from: 0, to: Date.now(), drawerDeltaCents: null, json: false };
+  for (let i = 0; i < argv.length; i++) i += readArg(out, argv, i);
+  return validateArgs(out);
 }
 
 // The same amounts as shopDue in server/main.ts: goods cash a captain took at the door, less what the captain's book paid out.
@@ -162,20 +176,31 @@ ORDER BY d.driver_id;
 
 const cents = shekels => Math.round(Number(shekels ?? 0) * 100);
 
+function refundTransferExceptions(db) {
+  const found = [];
+  for (const row of db.prepare(refundBooksSql('sqlite')).all()) {
+    if (verifiedRefund(row)) continue;
+    found.push({
+      rule: 'shop_refund_transfer', orderId: row.order_id, driverId: row.driver_id,
+      expectedCents: JSON.parse(row.detail)?.amount ?? 0, actualCents: row.relief ?? 0,
+    });
+  }
+  return found;
+}
+
+function missingShopOrderExceptions(db) {
+  const rows = db.prepare(`SELECT g.order_id, MAX(g.driver_id) AS driver_id, SUM(ABS(g.amount_agorot)) AS n FROM shop_ledger g
+      LEFT JOIN shop_orders s ON s.order_id = g.order_id WHERE g.order_id IS NOT NULL AND s.order_id IS NULL GROUP BY g.order_id`).all();
+  return rows.map(row => ({
+    orderId: row.order_id, driverId: row.driver_id, rule: 'shop_order_missing', expectedCents: 0, actualCents: Number(row.n),
+  }));
+}
+
 // Equal totals alone cannot detect a transfer to the wrong captain or a
 // swapped reference between two equal partial refunds.
 function shopExceptions(db, hasShop) {
-  const found = [];
-  if (!hasShop) return found;
-  for (const row of db.prepare(refundBooksSql('sqlite')).all()) {
-    if (verifiedRefund(row)) continue;
-    found.push({ rule: 'shop_refund_transfer', orderId: row.order_id, driverId: row.driver_id,
-      expectedCents: JSON.parse(row.detail)?.amount ?? 0, actualCents: row.relief ?? 0 });
-  }
-  for (const row of db.prepare(`SELECT g.order_id, MAX(g.driver_id) AS driver_id, SUM(ABS(g.amount_agorot)) AS n FROM shop_ledger g
-      LEFT JOIN shop_orders s ON s.order_id = g.order_id WHERE g.order_id IS NOT NULL AND s.order_id IS NULL GROUP BY g.order_id`).all())
-    found.push({ orderId: row.order_id, driverId: row.driver_id, rule: 'shop_order_missing', expectedCents: 0, actualCents: Number(row.n) });
-  return found;
+  if (!hasShop) return [];
+  return [...refundTransferExceptions(db), ...missingShopOrderExceptions(db)];
 }
 
 // The captain's totals above add up whatever each order says. These rules compare the amounts saved on one finished order with each other,
@@ -188,67 +213,135 @@ function checkCommission(o, check) {
   if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
 }
 
-function orderExceptions(db, hasShop, toMs) {
-  const orders = db.prepare(`SELECT o.id, o.driver_id, o.service, o.status, o.price, o.discount, o.commission, o.commission_rate, o.cash_payer,
-      o.collected_cents, o.door_expected_cents, o.variance_reason,
-      EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_NO_FARE') AS no_fare,
-      (EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_UNPAID')
-        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_PAID_LATER')) AS fare_unpaid,
-      (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_CASH' ORDER BY e.id DESC LIMIT 1) AS return_cash,
-      (SELECT COALESCE(SUM(c.amount_cents), 0) FROM cash_entries c WHERE c.order_id = o.id AND c.driver_id = o.driver_id
-        AND c.kind = 'adjustment' AND c.source IS NULL AND c.note = 'Sender fare held order ' || o.id) AS held_cents
-    FROM orders o WHERE ((o.driver_id IS NOT NULL AND o.status IN ('completed', 'returned')) OR (o.service = 'shop' AND o.status = 'cancelled'))
-      AND (o.completed_at IS NULL OR o.completed_at < ?)
-    ORDER BY o.id`).all(toMs);
-  const shopOf = hasShop && db.prepare('SELECT goods_agorot, delivery_fee_agorot, service_fee_agorot FROM shop_orders WHERE order_id = ?');
-  const booksOf = hasShop && db.prepare('SELECT book, kind, SUM(amount_agorot) AS n FROM shop_ledger WHERE order_id = ? GROUP BY book, kind');
+function expectedDoorCents(o, shop) {
+  if (o.service !== 'shop') return cents(o.price - (o.discount ?? 0));
+  if (!shop) return null;
+  return Number(shop.goods_agorot ?? 0) + shop.delivery_fee_agorot + shop.service_fee_agorot;
+}
+
+function checkDoorCash(o, shop, check, found) {
+  if (o.collected_cents == null) return;
+  const due = expectedDoorCents(o, shop);
+  if (due !== null) check('door_expected', due, o.door_expected_cents);
+  // The same rule the app applies at the door: a difference carries a reason that fits it, and an exact amount carries none.
+  if (!varianceAllowed(o.collected_cents, o.door_expected_cents, o.variance_reason))
+    found.push({ orderId: o.id, driverId: o.driver_id, rule: 'door_reason', expectedCents: o.door_expected_cents, actualCents: o.collected_cents });
+}
+
+function parseJsonObject(raw) {
+  try { return JSON.parse(raw) ?? {}; }
+  catch { return {}; /* reported below as an amount that is not there */ }
+}
+
+function checkReturnCash(o, check) {
+  if (o.return_cash == null) return;
+  const detail = parseJsonObject(o.return_cash);
+  check('return_cash', o.collected_cents, Number.isSafeInteger(detail.cents) ? detail.cents : null);
+  check('return_cash_held', detail.from === 'office' ? o.collected_cents : 0, o.held_cents);
+}
+
+function checkCompletedShopDoor(o, shop, at, check) {
+  check('shop_service_fee', shop.service_fee_agorot, at('wind:service_fee'));
+  const expectedDoor = Math.max(0, (o.collected_cents ?? 0) - shop.delivery_fee_agorot) - Number(shop.goods_agorot ?? 0) - shop.service_fee_agorot;
+  check('shop_door', expectedDoor, at('wind:door_short') + at('wind:door_over'));
+}
+
+function checkShopOrder({ o, shop, completed, queries, check }) {
+  const books = new Map(queries.booksOf.all(o.id).map(row => [`${row.book}:${row.kind}`, Number(row.n)]));
+  const at = key => books.get(key) ?? 0;
+  check('shop_commission', -at('merchant:commission'), at('wind:commission'));
+  check('shop_goods', completed ? Number(shop.goods_agorot ?? 0) : 0, at('merchant:goods'));
+  const refunds = new Map(queries.refundsOf.all(o.id).map(row => [row.book, Number(row.n)]));
+  for (const book of ['merchant', 'wind']) check('shop_refund', refunds.get(book) ?? 0, -at(`${book}:refund`));
+  const credit = Number(queries.creditOf.get(o.id).n);
+  check('shop_unsellable', credit, at('merchant:unsellable'));
+  check('shop_unsellable', credit, -at('wind:opex_unsellable'));
+  check('shop_trip_pay', at('captain:trip_pay'), -at('wind:opex_trip'));
+  if (completed) checkCompletedShopDoor(o, shop, at, check);
+}
+
+function prepareShopQueries(db, hasShop) {
+  if (!hasShop) return null;
   // What the office approved for each refund, and what each credited line cost, kept apart from the shop's books.
-  const refundsOf = hasShop && db.prepare(`SELECT CASE json_extract(detail, '$.payer') WHEN 'merchant' THEN 'merchant' ELSE 'wind' END AS book, SUM(json_extract(detail, '$.amount')) AS n
-    FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND' AND json_valid(detail) GROUP BY 1`);
-  const creditOf = hasShop && db.prepare(`SELECT COALESCE(SUM(COALESCE(final_agorot, estimate_agorot)), 0) AS n FROM shop_lines l WHERE order_id = ?
-    AND EXISTS (SELECT 1 FROM shop_ledger g WHERE g.business_ref IN ('shop-unsellable-m-' || l.order_id || '-' || l.id, 'shop-unsellable-w-' || l.order_id || '-' || l.id))`);
+  return {
+    shopOf: db.prepare('SELECT goods_agorot, delivery_fee_agorot, service_fee_agorot FROM shop_orders WHERE order_id = ?'),
+    booksOf: db.prepare('SELECT book, kind, SUM(amount_agorot) AS n FROM shop_ledger WHERE order_id = ? GROUP BY book, kind'),
+    refundsOf: db.prepare(`SELECT CASE json_extract(detail, '$.payer') WHEN 'merchant' THEN 'merchant' ELSE 'wind' END AS book, SUM(json_extract(detail, '$.amount')) AS n
+      FROM security_events WHERE order_id = ? AND action = 'SHOP_REFUND' AND json_valid(detail) GROUP BY 1`),
+    creditOf: db.prepare(`SELECT COALESCE(SUM(COALESCE(final_agorot, estimate_agorot)), 0) AS n FROM shop_lines l WHERE order_id = ?
+      AND EXISTS (SELECT 1 FROM shop_ledger g WHERE g.business_ref IN ('shop-unsellable-m-' || l.order_id || '-' || l.id, 'shop-unsellable-w-' || l.order_id || '-' || l.id))`),
+  };
+}
+
+function checkOrder(o, queries, found) {
+  const check = (rule, expectedCents, actualCents) => {
+    if (expectedCents !== actualCents) found.push({ orderId: o.id, driverId: o.driver_id, rule, expectedCents, actualCents });
+  };
+  const completed = o.status === 'completed';
+  const shop = o.service === 'shop' && queries ? queries.shopOf.get(o.id) : undefined;
+  if (completed) checkCommission(o, check);
+  if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
+  checkDoorCash(o, shop, check, found);
+  checkReturnCash(o, check);
+  if (shop) checkShopOrder({ o, shop, completed, queries, check });
+}
+
+const FINISHED_ORDERS_SQL = `SELECT o.id, o.driver_id, o.service, o.status, o.price, o.discount, o.commission, o.commission_rate, o.cash_payer,
+    o.collected_cents, o.door_expected_cents, o.variance_reason,
+    EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_NO_FARE') AS no_fare,
+    (EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_UNPAID')
+      AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_PAID_LATER')) AS fare_unpaid,
+    (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_CASH' ORDER BY e.id DESC LIMIT 1) AS return_cash,
+    (SELECT COALESCE(SUM(c.amount_cents), 0) FROM cash_entries c WHERE c.order_id = o.id AND c.driver_id = o.driver_id
+      AND c.kind = 'adjustment' AND c.source IS NULL AND c.note = 'Sender fare held order ' || o.id) AS held_cents
+  FROM orders o WHERE ((o.driver_id IS NOT NULL AND o.status IN ('completed', 'returned')) OR (o.service = 'shop' AND o.status = 'cancelled'))
+    AND (o.completed_at IS NULL OR o.completed_at < ?)
+  ORDER BY o.id`;
+
+function orderExceptions(db, hasShop, toMs) {
+  const orders = db.prepare(FINISHED_ORDERS_SQL).all(toMs);
+  const queries = prepareShopQueries(db, hasShop);
   const found = shopExceptions(db, hasShop);
-  for (const o of orders) {
-    const check = (rule, expectedCents, actualCents) => {
-      if (expectedCents !== actualCents) found.push({ orderId: o.id, driverId: o.driver_id, rule, expectedCents, actualCents });
-    };
-    const completed = o.status === 'completed';
-    const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
-    if (completed) checkCommission(o, check);
-    if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
-    if (o.collected_cents != null) {
-      const due = o.service !== 'shop' ? cents(o.price - (o.discount ?? 0))
-        : shop ? Number(shop.goods_agorot ?? 0) + shop.delivery_fee_agorot + shop.service_fee_agorot : null;
-      if (due !== null) check('door_expected', due, o.door_expected_cents);
-      // The same rule the app applies at the door: a difference carries a reason that fits it, and an exact amount carries none.
-      if (!varianceAllowed(o.collected_cents, o.door_expected_cents, o.variance_reason)) found.push({ orderId: o.id, driverId: o.driver_id,
-        rule: 'door_reason', expectedCents: o.door_expected_cents, actualCents: o.collected_cents });
-    }
-    if (o.return_cash != null) {
-      let detail = {};
-      try { detail = JSON.parse(o.return_cash) ?? {}; } catch { /* reported below as an amount that is not there */ }
-      check('return_cash', o.collected_cents, Number.isSafeInteger(detail.cents) ? detail.cents : null);
-      check('return_cash_held', detail.from === 'office' ? o.collected_cents : 0, o.held_cents);
-    }
-    if (shop) {
-      const books = new Map(booksOf.all(o.id).map(row => [`${row.book}:${row.kind}`, Number(row.n)]));
-      const at = key => books.get(key) ?? 0;
-      check('shop_commission', -at('merchant:commission'), at('wind:commission'));
-      check('shop_goods', completed ? Number(shop.goods_agorot ?? 0) : 0, at('merchant:goods'));
-      const refunds = new Map(refundsOf.all(o.id).map(row => [row.book, Number(row.n)]));
-      for (const book of ['merchant', 'wind']) check('shop_refund', refunds.get(book) ?? 0, -at(`${book}:refund`));
-      const credit = Number(creditOf.get(o.id).n);
-      check('shop_unsellable', credit, at('merchant:unsellable'));
-      check('shop_unsellable', credit, -at('wind:opex_unsellable'));
-      check('shop_trip_pay', at('captain:trip_pay'), -at('wind:opex_trip'));
-      if (completed) {
-        check('shop_service_fee', shop.service_fee_agorot, at('wind:service_fee'));
-        check('shop_door', Math.max(0, (o.collected_cents ?? 0) - shop.delivery_fee_agorot) - Number(shop.goods_agorot ?? 0) - shop.service_fee_agorot,
-          at('wind:door_short') + at('wind:door_over'));
-      }
-    }
-  }
+  for (const o of orders) checkOrder(o, queries, found);
   return found;
+}
+
+const EMPTY_TOTALS = {
+  openingOwedCents: 0, shiftCommCents: 0, shiftDiscCents: 0, shiftShopCents: 0, shiftCaptainPayCents: 0,
+  shiftManualAdjCents: 0, shiftPayoutsCents: 0, shiftRemConfirmedCents: 0, closingOwedCents: 0,
+  ledgerUnexplainedAgorot: 0, pendingRemCents: 0, disputedRemCents: 0, doorCollectedCents: 0,
+  doorVarianceCents: 0, strandedSenderCashCents: 0, floatCommAnomalies: 0, missingDoorCashRows: 0, undatedFinishedOrders: 0,
+};
+
+function accumulateDriverRow(acc, r) {
+  return {
+    openingOwedCents: acc.openingOwedCents + Number(r.opening_owed_cents),
+    shiftCommCents: acc.shiftCommCents + Number(r.shift_comm_cents),
+    shiftDiscCents: acc.shiftDiscCents + Number(r.shift_disc_cents),
+    shiftShopCents: acc.shiftShopCents + Number(r.shift_shop_cents),
+    shiftCaptainPayCents: acc.shiftCaptainPayCents + Number(r.shift_captain_pay_cents),
+    shiftManualAdjCents: acc.shiftManualAdjCents + Number(r.shift_manual_adj_cents),
+    shiftPayoutsCents: acc.shiftPayoutsCents + Number(r.shift_payouts_cents),
+    shiftRemConfirmedCents: acc.shiftRemConfirmedCents + Number(r.shift_rem_confirmed_cents),
+    closingOwedCents: acc.closingOwedCents + Number(r.closing_owed_cents),
+    ledgerUnexplainedAgorot: acc.ledgerUnexplainedAgorot + Math.abs(Number(r.ledger_unexplained_agorot)),
+    pendingRemCents: acc.pendingRemCents + Number(r.pending_rem_cents),
+    disputedRemCents: acc.disputedRemCents + Number(r.disputed_rem_cents),
+    doorCollectedCents: acc.doorCollectedCents + Number(r.door_collected_cents),
+    doorVarianceCents: acc.doorVarianceCents + Number(r.door_variance_cents),
+    strandedSenderCashCents: acc.strandedSenderCashCents + Number(r.stranded_sender_cash_cents),
+    floatCommAnomalies: acc.floatCommAnomalies + Number(r.float_comm_anomalies),
+    missingDoorCashRows: acc.missingDoorCashRows + Number(r.missing_door_cash_rows),
+    undatedFinishedOrders: acc.undatedFinishedOrders + Number(r.undated_finished_orders),
+  };
+}
+
+function isShiftHealthy(totals, exceptions, drawerVarianceCents) {
+  const counts = [
+    totals.ledgerUnexplainedAgorot, totals.floatCommAnomalies, totals.missingDoorCashRows,
+    totals.undatedFinishedOrders, totals.strandedSenderCashCents, exceptions.length,
+  ];
+  return counts.every(n => n === 0) && (drawerVarianceCents === null || drawerVarianceCents === 0);
 }
 
 export function reconcileShift(dbPath, fromMs, toMs, drawerDeltaCents = null) {
@@ -259,46 +352,25 @@ export function reconcileShift(dbPath, fromMs, toMs, drawerDeltaCents = null) {
     if (shopTables === 1) throw new Error('Only one of shop_orders and shop_ledger exists');
     const hasShop = shopTables === 2;
     const rows = db.prepare(shiftReconcileSql(hasShop)).all({ T0: fromMs, T1: toMs });
-    const totals = rows.reduce((acc, r) => ({
-      openingOwedCents: acc.openingOwedCents + Number(r.opening_owed_cents),
-      shiftCommCents: acc.shiftCommCents + Number(r.shift_comm_cents),
-      shiftDiscCents: acc.shiftDiscCents + Number(r.shift_disc_cents),
-      shiftShopCents: acc.shiftShopCents + Number(r.shift_shop_cents),
-      shiftCaptainPayCents: acc.shiftCaptainPayCents + Number(r.shift_captain_pay_cents),
-      shiftManualAdjCents: acc.shiftManualAdjCents + Number(r.shift_manual_adj_cents),
-      shiftPayoutsCents: acc.shiftPayoutsCents + Number(r.shift_payouts_cents),
-      shiftRemConfirmedCents: acc.shiftRemConfirmedCents + Number(r.shift_rem_confirmed_cents),
-      closingOwedCents: acc.closingOwedCents + Number(r.closing_owed_cents),
-      ledgerUnexplainedAgorot: acc.ledgerUnexplainedAgorot + Math.abs(Number(r.ledger_unexplained_agorot)),
-      pendingRemCents: acc.pendingRemCents + Number(r.pending_rem_cents),
-      disputedRemCents: acc.disputedRemCents + Number(r.disputed_rem_cents),
-      doorCollectedCents: acc.doorCollectedCents + Number(r.door_collected_cents),
-      doorVarianceCents: acc.doorVarianceCents + Number(r.door_variance_cents),
-      strandedSenderCashCents: acc.strandedSenderCashCents + Number(r.stranded_sender_cash_cents),
-      floatCommAnomalies: acc.floatCommAnomalies + Number(r.float_comm_anomalies),
-      missingDoorCashRows: acc.missingDoorCashRows + Number(r.missing_door_cash_rows),
-      undatedFinishedOrders: acc.undatedFinishedOrders + Number(r.undated_finished_orders),
-    }), {
-      openingOwedCents: 0, shiftCommCents: 0, shiftDiscCents: 0, shiftShopCents: 0, shiftCaptainPayCents: 0,
-      shiftManualAdjCents: 0, shiftPayoutsCents: 0, shiftRemConfirmedCents: 0, closingOwedCents: 0,
-      ledgerUnexplainedAgorot: 0, pendingRemCents: 0, disputedRemCents: 0, doorCollectedCents: 0,
-      doorVarianceCents: 0, strandedSenderCashCents: 0, floatCommAnomalies: 0, missingDoorCashRows: 0, undatedFinishedOrders: 0,
-    });
+    const totals = rows.reduce(accumulateDriverRow, { ...EMPTY_TOTALS });
     const exceptions = orderExceptions(db, hasShop, toMs);
     totals.orderExceptions = exceptions.length;
     const expectedDrawerDeltaCents = totals.shiftRemConfirmedCents - totals.shiftPayoutsCents;
     const drawerVarianceCents = drawerDeltaCents === null ? null : drawerDeltaCents - expectedDrawerDeltaCents;
-    const ok = totals.ledgerUnexplainedAgorot === 0
-      && totals.floatCommAnomalies === 0
-      && totals.missingDoorCashRows === 0
-      && totals.undatedFinishedOrders === 0
-      && totals.strandedSenderCashCents === 0
-      && exceptions.length === 0
-      && (drawerVarianceCents === null || drawerVarianceCents === 0);
+    const ok = isShiftHealthy(totals, exceptions, drawerVarianceCents);
     return { ok, window: { fromMs, toMs }, expectedDrawerDeltaCents, drawerVarianceCents, totals, exceptions, drivers: rows };
   } finally {
     db.close();
   }
+}
+
+function printTextReport(report, args) {
+  console.log(`Wind shift reconciliation: ${report.ok ? 'OK (0 unexplained agorot)' : 'FAILED'}`);
+  console.log(`Window: ${args.from}..${args.to} | Drivers: ${report.drivers.length}`);
+  const drawerNote = report.drawerVarianceCents !== null ? ` | Drawer variance: ${report.drawerVarianceCents} agorot` : '';
+  console.log(`Expected drawer delta: ${report.expectedDrawerDeltaCents} agorot${drawerNote}`);
+  console.log(JSON.stringify(report.totals));
+  for (const e of report.exceptions) console.log(`Order ${e.orderId} (captain ${e.driverId}): ${e.rule} should be ${e.expectedCents}, is ${e.actualCents}`);
 }
 
 if (import.meta.main) {
@@ -306,13 +378,7 @@ if (import.meta.main) {
     const args = parseArgs(process.argv.slice(2));
     const report = reconcileShift(args.db, args.from, args.to, args.drawerDeltaCents);
     if (args.json) console.log(JSON.stringify(report, null, 2));
-    else {
-      console.log(`Wind shift reconciliation: ${report.ok ? 'OK (0 unexplained agorot)' : 'FAILED'}`);
-      console.log(`Window: ${args.from}..${args.to} | Drivers: ${report.drivers.length}`);
-      console.log(`Expected drawer delta: ${report.expectedDrawerDeltaCents} agorot${report.drawerVarianceCents !== null ? ` | Drawer variance: ${report.drawerVarianceCents} agorot` : ''}`);
-      console.log(JSON.stringify(report.totals));
-      for (const e of report.exceptions) console.log(`Order ${e.orderId} (captain ${e.driverId}): ${e.rule} should be ${e.expectedCents}, is ${e.actualCents}`);
-    }
+    else printTextReport(report, args);
     if (!report.ok) process.exitCode = 1;
   } catch (error) {
     console.error(`shift-reconcile: ${error instanceof Error ? error.message : String(error)}`);

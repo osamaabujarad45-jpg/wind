@@ -1588,8 +1588,7 @@
         "customerStats": {
           "rating": null,
           "trips": 0
-        },
-        "driverRating": null
+        }
       }
     },
     {
@@ -1741,8 +1740,7 @@
         "customerStats": {
           "rating": null,
           "trips": 0
-        },
-        "driverRating": null
+        }
       }
     },
     {
@@ -1813,8 +1811,7 @@
         "customerStats": {
           "rating": null,
           "trips": 0
-        },
-        "driverRating": null
+        }
       }
     },
     {
@@ -1900,8 +1897,7 @@
         "customerStats": {
           "rating": null,
           "trips": 0
-        },
-        "driverRating": null
+        }
       }
     },
     {
@@ -1967,15 +1963,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2015,7 +2011,6 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": null,
         "pairBlocked": false
       }
     },
@@ -2041,15 +2036,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2089,7 +2084,6 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": null,
         "pairBlocked": false
       }
     },
@@ -2120,9 +2114,9 @@
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2190,9 +2184,9 @@
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2253,15 +2247,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2301,7 +2295,6 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": 4,
         "pairBlocked": false
       }
     },
@@ -2325,15 +2318,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2373,7 +2366,6 @@
           "rating": null,
           "trips": 1
         },
-        "driverRating": 4,
         "pairBlocked": false
       }
     },
@@ -2400,9 +2392,9 @@
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": 3,
         "status": "completed",
@@ -2613,8 +2605,7 @@
         "customerStats": {
           "rating": null,
           "trips": 1
-        },
-        "driverRating": 4
+        }
       }
     },
     {
@@ -2884,8 +2875,7 @@
         "customerStats": {
           "rating": null,
           "trips": 1
-        },
-        "driverRating": 4
+        }
       }
     },
     {
@@ -2975,15 +2965,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 0,
         "status": "returned",
@@ -3022,8 +3012,7 @@
         "customerStats": {
           "rating": null,
           "trips": 2
-        },
-        "driverRating": 4
+        }
       }
     },
     {
@@ -3048,15 +3037,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": 0,
         "status": "returned",
@@ -3095,8 +3084,7 @@
         "customerStats": {
           "rating": null,
           "trips": 2
-        },
-        "driverRating": 4
+        }
       }
     },
     {
@@ -3152,9 +3140,9 @@
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": 0,
         "status": "returned",
@@ -3262,10 +3250,10 @@
         "detail": "Synthetic box",
         "option": "small",
         "loadingHelp": false,
-        "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "contact": null,
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": null,
         "status": "cancelled",
@@ -3326,10 +3314,10 @@
         "detail": "Synthetic box",
         "option": "small",
         "loadingHelp": false,
-        "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "contact": null,
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": null,
         "status": "cancelled",
@@ -3354,7 +3342,6 @@
         "dispute": null,
         "customerName": "Synthetic customer",
         "driverName": "Synthetic driver",
-        "driverPhone": "<driver-phone>",
         "driverVehicle": "car",
         "driverPlate": null,
         "driverLocation": null,
@@ -3393,10 +3380,10 @@
         "detail": "Synthetic box",
         "option": "small",
         "loadingHelp": false,
-        "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "contact": null,
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": null,
         "status": "cancelled",
@@ -3421,7 +3408,6 @@
         "dispute": null,
         "customerName": "Synthetic customer",
         "driverName": "Synthetic driver",
-        "driverPhone": "<driver-phone>",
         "driverVehicle": "car",
         "driverPlate": null,
         "driverLocation": null,
@@ -3503,15 +3489,15 @@
         "dropoffCity": "nablus",
         "pickupPoint": null,
         "dropoffPoint": null,
-        "pickupNote": "Synthetic pickup landmark",
-        "dropoffNote": "Synthetic destination landmark",
-        "detail": "Synthetic box",
+        "pickupNote": "",
+        "dropoffNote": "",
+        "detail": "",
         "option": "small",
         "loadingHelp": false,
-        "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
-        "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "contact": null,
+        "pickupContact": null,
+        "recipientName": "",
+        "recipientPhone": null,
         "price": 20,
         "commission": null,
         "status": "cancelled",
@@ -3535,7 +3521,6 @@
         "dispute": null,
         "customerName": "Synthetic customer",
         "driverName": "Synthetic driver",
-        "driverPhone": "<driver-phone>",
         "driverVehicle": "car",
         "driverPlate": null,
         "driverLocation": null,
@@ -3550,8 +3535,7 @@
         "customerStats": {
           "rating": null,
           "trips": 2
-        },
-        "driverRating": 4
+        }
       }
     },
     {
@@ -4120,9 +4104,9 @@
         "option": "small",
         "loadingHelp": false,
         "contact": "<customer-phone>",
-        "pickupContact": "<customer-phone>",
+        "pickupContact": null,
         "recipientName": "Synthetic recipient",
-        "recipientPhone": "<foreign-customer-phone>",
+        "recipientPhone": null,
         "price": 20,
         "commission": 0,
         "status": "returned",
