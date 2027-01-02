@@ -1,0 +1,88 @@
+import { newerFix, publicFixAgeMs, publicFixClock, retainedPublicFix } from './location-state';
+import type { CityId, OrderStatus, Service, Vehicle } from './model';
+import { isLiveWatchableStatus } from './order-live-state';
+import type { TrackShopState } from './track-shop';
+
+export type Tracking = {
+  orderCode: string;
+  status: OrderStatus;
+  service: Service;
+  pickupCity: CityId;
+  dropoffCity: CityId;
+  updatedAt: number;
+  scheduledFor?: number | null;
+  driverTrackingEnded?: true;
+  shopState?: TrackShopState;
+  driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
+  driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null;
+};
+
+export type TrackFix = NonNullable<Tracking['driverLocation']>;
+export type KeptFix = { assignment: string | null; fix?: TrackFix; clock?: ReturnType<typeof publicFixClock> };
+export type TrackLive = { value?: TrackFix | null; driverChanged: boolean; revoked?: boolean; orderChangeSeq: number };
+
+export const normalizeTrackToken = (token?: string) => {
+  const normalized = (token ?? '').trim().toLowerCase();
+  return { normalized, valid: /^[a-f0-9]{64}$/.test(normalized) };
+};
+
+export const trackLivePath = (input: { normalized: string; polled: Tracking | undefined; active: boolean }) => {
+  if (!input.active || !input.polled || !isLiveWatchableStatus(input.polled.status)) return null;
+  const base = `/track/${input.normalized}/live`;
+  return input.polled.driver ? `${base}?driver=${input.polled.driver.ref}` : base;
+};
+
+export const trackEtaPath = (input: {
+  normalized: string; polled: Tracking | undefined;
+  shown: TrackFix | null; assignment: string | null; driverChanged: boolean;
+}) => {
+  if (!input.shown || !input.assignment || !input.polled || input.driverChanged) return null;
+  return `/track/${input.normalized}/eta?journeyProtocol=1&driver=${encodeURIComponent(input.assignment)}&status=${encodeURIComponent(input.polled.status)}`;
+};
+
+export function resolveTrackDriver(input: { revoked: boolean; polled: Tracking | undefined; live: TrackLive }) {
+  if (input.revoked || !input.polled) return { fresh: null, assignment: null };
+  const fresh = input.live.value !== undefined ? newerFix(input.live.value, input.polled.driverLocation) : input.polled.driverLocation;
+  return { fresh, assignment: input.polled.driver?.ref ?? null };
+}
+
+export function resolveTrackData(input: { revoked: boolean; polled: Tracking | undefined; driverChanged: boolean; shown: TrackFix | null }) {
+  if (input.revoked || !input.polled) return undefined;
+  const override = input.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: input.shown };
+  return { ...input.polled, ...override };
+}
+
+export function resolveTrackSample(opts: {
+  revoked: boolean;
+  polled: Tracking | undefined;
+  live: TrackLive;
+  kept: KeptFix | undefined;
+  now: number;
+  monotonic: number;
+}) {
+  const { fresh, assignment } = resolveTrackDriver(opts);
+  const keptMatches = !opts.revoked && opts.kept?.assignment === assignment;
+  const candidate = fresh ?? (keptMatches ? opts.kept?.fix ?? null : null);
+  const fixClock = keptMatches ? opts.kept?.clock : undefined;
+  const fixAge = candidate ? publicFixAgeMs(candidate, opts.now, fixClock, opts.monotonic) : Infinity;
+  const shown = retainedPublicFix(candidate, opts.now, fixClock, opts.monotonic);
+  const data = resolveTrackData({ revoked: opts.revoked, polled: opts.polled, driverChanged: opts.live.driverChanged, shown });
+  return { fresh, assignment, candidate, fixClock, fixAge, shown, data };
+}
+
+const sameKeptFix = (kept: KeptFix | undefined, fresh: TrackFix | null | undefined) =>
+  !fresh || fresh.updatedAt === kept?.fix?.updatedAt;
+
+export function nextKeptFix(input: {
+  kept: KeptFix | undefined; valid: boolean; revoked: boolean;
+  assignment: string | null; fresh: TrackFix | null | undefined;
+}) {
+  if (input.revoked || !input.valid) {
+    return input.kept === undefined ? { changed: false, value: input.kept } : { changed: true, value: undefined };
+  }
+  if (input.assignment !== input.kept?.assignment) {
+    return { changed: true, value: { assignment: input.assignment, fix: input.fresh ?? undefined } };
+  }
+  if (sameKeptFix(input.kept, input.fresh)) return { changed: false, value: input.kept };
+  return { changed: true, value: { assignment: input.assignment, fix: input.fresh! } };
+}

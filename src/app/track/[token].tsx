@@ -4,88 +4,20 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SUPPORT_URL, useApi, useLiveFix } from '../../api';
-import { locationState, newerFix, publicEtaRemainingMs, publicFixAgeMs, publicFixClock, retainedPublicFix } from '../../location-state';
+import { locationState, publicEtaRemainingMs, publicFixClock } from '../../location-state';
 import type { JourneyEta } from '../../journey-contracts';
 import { etaRange, fromDriver } from '../../map-math';
-import { city, ltr, type CityId, type OrderStatus, type Service, type Vehicle } from '../../model';
-import { isLiveWatchableStatus, trackLiveStateTag } from '../../order-live-state';
+import { city, ltr } from '../../model';
+import { trackLiveStateTag } from '../../order-live-state';
 import { EtaLine, RouteLine, statusText } from '../../parts';
-import { shopStepOpen, trackShopKey, type TrackShopState } from '../../track-shop';
+import { shopStepOpen, trackShopKey } from '../../track-shop';
+import { nextKeptFix, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, type KeptFix, type TrackFix, type Tracking } from '../../track-state';
 import RouteMap from '../../route-map';
 import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { Plate, PlateRow } from '../../order-plates';
 import { Banner, PersonRow, SignPanel, SkeletonCard, SkeletonList } from '../../wind-kit';
-
-type Tracking = { orderCode: string; status: OrderStatus; service: Service; pickupCity: CityId; dropoffCity: CityId; updatedAt: number; scheduledFor?: number | null;
-  driverTrackingEnded?: true; shopState?: TrackShopState;
-  driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
-  driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
-
-type TrackFix = NonNullable<Tracking['driverLocation']>;
-type KeptFix = { assignment: string | null; fix?: TrackFix; clock?: ReturnType<typeof publicFixClock> };
-type TrackLive = { value?: TrackFix | null; driverChanged: boolean; revoked?: boolean; orderChangeSeq: number };
-
-const normalizeTrackToken = (token?: string) => {
-  const normalized = (token ?? '').trim().toLowerCase();
-  return { normalized, valid: /^[a-f0-9]{64}$/.test(normalized) };
-};
-
-const trackLivePath = (normalized: string, polled: Tracking | undefined, active: boolean) =>
-  active && polled && isLiveWatchableStatus(polled.status)
-    ? polled.driver ? `/track/${normalized}/live?driver=${polled.driver.ref}` : `/track/${normalized}/live`
-    : null;
-
-const trackEtaPath = (input: { normalized: string; polled: Tracking | undefined; shown: TrackFix | null; assignment: string | null; driverChanged: boolean }) =>
-  input.shown && input.assignment && input.polled && !input.driverChanged
-    ? `/track/${input.normalized}/eta?journeyProtocol=1&driver=${encodeURIComponent(input.assignment)}&status=${encodeURIComponent(input.polled.status)}`
-    : null;
-
-function resolveTrackDriver(input: { revoked: boolean; polled: Tracking | undefined; live: TrackLive }) {
-  if (input.revoked || !input.polled) return { fresh: null, assignment: null };
-  const fresh = input.live.value !== undefined ? newerFix(input.live.value, input.polled.driverLocation) : input.polled.driverLocation;
-  return { fresh, assignment: input.polled.driver?.ref ?? null };
-}
-
-function resolveTrackData(input: { revoked: boolean; polled: Tracking | undefined; driverChanged: boolean; shown: TrackFix | null }) {
-  if (input.revoked || !input.polled) return undefined;
-  return { ...input.polled, ...(input.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: input.shown }) };
-}
-
-function resolveTrackSample(opts: {
-  revoked: boolean;
-  polled: Tracking | undefined;
-  live: TrackLive;
-  kept: KeptFix | undefined;
-  now: number;
-  monotonic: number;
-}) {
-  const { fresh, assignment } = resolveTrackDriver(opts);
-  const keptMatches = !opts.revoked && opts.kept?.assignment === assignment;
-  const candidate = fresh ?? (keptMatches ? opts.kept?.fix ?? null : null);
-  const fixClock = keptMatches ? opts.kept?.clock : undefined;
-  const fixAge = candidate ? publicFixAgeMs(candidate, opts.now, fixClock, opts.monotonic) : Infinity;
-  const shown = retainedPublicFix(candidate, opts.now, fixClock, opts.monotonic);
-  const data = resolveTrackData({ revoked: opts.revoked, polled: opts.polled, driverChanged: opts.live.driverChanged, shown });
-  return { fresh, assignment, candidate, fixClock, fixAge, shown, data };
-}
-
-function nextKeptFix(input: {
-  kept: KeptFix | undefined; valid: boolean; revoked: boolean;
-  assignment: string | null; fresh: TrackFix | null | undefined;
-}) {
-  if (input.revoked || !input.valid) {
-    return input.kept === undefined ? { changed: false, value: input.kept } : { changed: true, value: undefined };
-  }
-  if (input.assignment !== input.kept?.assignment) {
-    return { changed: true, value: { assignment: input.assignment, fix: input.fresh ?? undefined } };
-  }
-  if (input.fresh && input.fresh.updatedAt !== input.kept?.fix?.updatedAt) {
-    return { changed: true, value: { assignment: input.assignment, fix: input.fresh } };
-  }
-  return { changed: false, value: input.kept };
-}
 
 export default function TrackScreen() {
   const { colors, palette } = useTheme();
@@ -99,7 +31,7 @@ export default function TrackScreen() {
   const { data: polled, error, reload } = useApi<Tracking>(valid && revokedToken !== normalizedToken ? `/track/${normalizedToken}` : null, 10_000);
   const revoked = error === 'not_found' || revokedToken === normalizedToken;
   // Driver position over the live push; the 10 s poll carries status and revocation.
-  const live = useLiveFix<TrackFix>(trackLivePath(normalizedToken, polled, valid && !revoked), polled && !revoked ? trackLiveStateTag(polled) : undefined);
+  const live = useLiveFix<TrackFix>(trackLivePath({ normalized: normalizedToken, polled, active: valid && !revoked }), polled && !revoked ? trackLiveStateTag(polled) : undefined);
   // The server stops sending a fix after 120 s: keep the last one seen for this driver, faded as "last known",
   // instead of dropping the car (a reload or a new link starts without it).
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
