@@ -52,6 +52,10 @@ shop AS (
 nf AS (
   SELECT DISTINCT order_id FROM security_events WHERE action = 'RETURN_NO_FARE'
 ),
+-- Reinstated commission belongs to the shift that recorded payment, even when the delivery was days earlier.
+restored AS (
+  SELECT order_id, MIN(created_at) AS paid_at FROM security_events WHERE action = 'FARE_PAID_LATER' GROUP BY order_id
+),
 drv AS (
   SELECT id AS driver_id, name, status FROM users
   WHERE role = 'driver' AND phone NOT LIKE 'deleted-%'
@@ -59,13 +63,13 @@ drv AS (
 ord AS (
   SELECT
     o.driver_id,
-    COALESCE(SUM(CASE WHEN o.completed_at < :T0 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS open_comm,
+    COALESCE(SUM(CASE WHEN COALESCE(restored.paid_at, o.completed_at) < :T0 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS open_comm,
     COALESCE(SUM(CASE WHEN o.completed_at < :T0 AND (o.status='completed' OR (o.status='returned' AND nf.order_id IS NULL))
       THEN CAST(ROUND(COALESCE(o.discount,0)*100) AS INTEGER) ELSE 0 END), 0) AS open_disc,
-    COALESCE(SUM(CASE WHEN o.completed_at >= :T0 AND o.completed_at < :T1 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS shift_comm,
+    COALESCE(SUM(CASE WHEN COALESCE(restored.paid_at, o.completed_at) >= :T0 AND COALESCE(restored.paid_at, o.completed_at) < :T1 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS shift_comm,
     COALESCE(SUM(CASE WHEN o.completed_at >= :T0 AND o.completed_at < :T1 AND (o.status='completed' OR (o.status='returned' AND nf.order_id IS NULL))
       THEN CAST(ROUND(COALESCE(o.discount,0)*100) AS INTEGER) ELSE 0 END), 0) AS shift_disc,
-    COALESCE(SUM(CASE WHEN o.completed_at < :T1 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS close_comm,
+    COALESCE(SUM(CASE WHEN COALESCE(restored.paid_at, o.completed_at) < :T1 THEN CAST(ROUND(COALESCE(o.commission,0)*100) AS INTEGER) ELSE 0 END), 0) AS close_comm,
     COALESCE(SUM(CASE WHEN o.completed_at < :T1 AND (o.status='completed' OR (o.status='returned' AND nf.order_id IS NULL))
       THEN CAST(ROUND(COALESCE(o.discount,0)*100) AS INTEGER) ELSE 0 END), 0) AS close_disc,
     COALESCE(SUM(CASE WHEN o.completed_at >= :T0 AND o.completed_at < :T1 AND o.collected_cents IS NOT NULL
@@ -77,6 +81,7 @@ ord AS (
     SUM(CASE WHEN o.completed_at IS NULL THEN 1 ELSE 0 END) AS undated_finished_orders
   FROM orders o
   LEFT JOIN nf ON nf.order_id = o.id
+  LEFT JOIN restored ON restored.order_id = o.id
   WHERE o.driver_id IS NOT NULL AND o.status IN ('completed','returned')
   GROUP BY o.driver_id
 ),
@@ -175,10 +180,20 @@ function shopExceptions(db, hasShop) {
 
 // The captain's totals above add up whatever each order says. These rules compare the amounts saved on one finished order with each other,
 // so a wrong commission, door amount, held fare or shop entry is named instead of being carried into the balance.
+function checkCommission(o, check) {
+  if (o.fare_unpaid) return check('unpaid_commission', 0, cents(o.commission));
+  if (o.commission_rate == null) return;
+  // Older orders may have rounded a midpoint one agora lower.
+  const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
+  if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
+}
+
 function orderExceptions(db, hasShop, toMs) {
   const orders = db.prepare(`SELECT o.id, o.driver_id, o.service, o.status, o.price, o.discount, o.commission, o.commission_rate, o.cash_payer,
       o.collected_cents, o.door_expected_cents, o.variance_reason,
       EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_NO_FARE') AS no_fare,
+      (EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_UNPAID')
+        AND NOT EXISTS (SELECT 1 FROM security_events e WHERE e.order_id = o.id AND e.action = 'FARE_PAID_LATER')) AS fare_unpaid,
       (SELECT e.detail FROM security_events e WHERE e.order_id = o.id AND e.action = 'RETURN_CASH' ORDER BY e.id DESC LIMIT 1) AS return_cash,
       (SELECT COALESCE(SUM(c.amount_cents), 0) FROM cash_entries c WHERE c.order_id = o.id AND c.driver_id = o.driver_id
         AND c.kind = 'adjustment' AND c.source IS NULL AND c.note = 'Sender fare held order ' || o.id) AS held_cents
@@ -199,11 +214,7 @@ function orderExceptions(db, hasShop, toMs) {
     };
     const completed = o.status === 'completed';
     const shop = o.service === 'shop' && shopOf ? shopOf.get(o.id) : undefined;
-    if (completed && o.commission_rate != null) {
-      // Orders finished before commissions rounded midpoints up may be one agora lower. Both are the rule of their day.
-      const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);
-      if (cents(o.commission) !== before) check('commission', cents(commissionOn(o.price, o.commission_rate)), cents(o.commission));
-    }
+    if (completed) checkCommission(o, check);
     if (o.status === 'returned' && o.no_fare) check('return_commission', 0, cents(o.commission));
     if (o.collected_cents != null) {
       const due = o.service !== 'shop' ? cents(o.price - (o.discount ?? 0))

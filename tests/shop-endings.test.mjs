@@ -152,6 +152,10 @@ try {
     return order;
   }
 
+  function deliveryCommission(order, fee) {
+    if (order.collected_cents === 0 && order.variance_reason === 'CUSTOMER_DID_NOT_PAY') return 0;
+    return commissionOn(fee / 100, defaultSettings.commission);
+  }
   const sum = (rows, filter = () => true) => rows.filter(filter).reduce((n, r) => n + Number(r.amount_agorot), 0);
   /** One finished order: the customer's bill, the captain's cash, the shop's statement and Wind's book tell one story. */
   async function check(id) {
@@ -181,7 +185,7 @@ try {
       const refunded = 0 - at('merchant', 'refund'), rate = Number((await one('SELECT commission_bps b FROM merchants WHERE id = ?', s.merchant_id)).b);
       const charged = Math.round(goods * rate / 10_000);
       assert.equal(at('merchant', 'commission') + charged - Math.round(refunded * charged / goods), 0, `${why}: commission is on goods kept`);
-      assert.equal(o.commission, commissionOn(fee / 100, defaultSettings.commission), `${why}: the captain's commission is on the delivery fee`);
+      assert.equal(o.commission, deliveryCommission(o, fee), `${why}: the captain's commission is on a delivery fee someone paid`);
       assert.equal(sum(book, r => r.kind === 'trip_pay' && !/reattempt/.test(r.business_ref)), 0, `${why}: a delivered trip is paid at the door`);
     } else {
       assert.equal(o.collected_cents, null, `${why}: nobody paid`);

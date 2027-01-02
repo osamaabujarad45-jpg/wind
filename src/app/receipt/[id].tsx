@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { api, apiSessionRevision, useApi } from '../../api';
-import { aloud, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order, type User } from '../../model';
+import { aloud, captainShareOf, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order, type User } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -198,13 +198,14 @@ function renderReceiptUnavailable({ me, error, reload, c, err }: {
   return <Screen><Header title={c.receipt} back /><ErrorText>{message}</ErrorText>{body}</Screen>;
 }
 
-function buildRoleSummaryLines({ order, role, commission, c, money }: {
-  order: Order; role: string; commission: number; c: ReceiptCopyCtx['c']; money: ReceiptCopyCtx['money'];
+function buildRoleSummaryLines({ order, role, rate, c, money }: {
+  order: Order; role: string; rate: number; c: ReceiptCopyCtx['c']; money: ReceiptCopyCtx['money'];
 }): { label: string; value: string; highlight?: boolean }[] {
   if (role === 'driver') {
-    const rows: { label: string; value: string; highlight?: boolean }[] = [{ label: c.commission, value: money(-commission) }];
+    const commission = order.commission ?? commissionOn(order.price, rate);
+    const rows: { label: string; value: string; highlight?: boolean }[] = [{ label: c.commission, value: money(-commission || 0) }];
     if (order.discount > 0) rows.push({ label: c.promoCredit, value: `+${money(order.discount)}` });
-    rows.push({ label: c.youEarn, value: money(order.price - commission), highlight: true });
+    rows.push({ label: c.youEarn, value: money(captainShareOf(order, rate)), highlight: true });
     return rows;
   }
   if (role === 'admin' && order.commission != null) return [{ label: c.commission, value: money(order.commission) }];
@@ -238,12 +239,11 @@ export default function Receipt() {
   if (order.status !== 'completed') return <Redirect href={`/order/${order.id}`} />;
 
   const role = me.user.role;
-  const commission = order.commission ?? commissionOn(order.price, me.settings.commission);
   const cash = receiptTotal(order); // promo discounts are paid by Wind; a shop order carries goods plus fees
   // Money truth: cash keeps its words; a digital rail states the provider's settlement, never cash to the driver.
   const payment = receiptPaymentSummary(c, role, order, money, fill, language);
   const lines = buildReceiptLines(order, { c, language, money, rtl, time, paymentLine: payment.line });
-  const roleSummary = buildRoleSummaryLines({ order, role, commission, c, money });
+  const roleSummary = buildRoleSummaryLines({ order, role, rate: me.settings.commission, c, money });
 
   const next = receiptActions(order, role);
   async function orderShopAgain() {

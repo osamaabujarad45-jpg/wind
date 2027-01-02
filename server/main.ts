@@ -20,6 +20,7 @@ import { etaProjection, journeyOrder, offerFailure } from './domain/journey.ts';
 import { RideLifecycle, registerRideLifecycleRoutes } from './domain/ride-lifecycle.ts';
 import { custodyBlockFrom, registerBlockReviewRoutes } from './domain/block-review.ts';
 import { registerPickupPayRoutes } from './domain/pickup-pay-review.ts';
+import { FARE_PAID_LATER, FARE_UNPAID, fareUnpaid, registerUnpaidFareRoutes, unpaidEvent, unpaidFareSql } from './domain/unpaid-fare.ts';
 import { ResourceScope, registerResourceScopeRoutes, validateDeclaredScope, saveDeclaredScope, scopeAvailable, scopePayloadHash } from './domain/resource-scope.ts';
 import { createPrivateObjects, registerPrivateObjectRoutes } from './domain/private-objects.ts';
 import { Ledger, ledgerAvailable, registerLedgerRoutes, RETURN_NO_FARE } from './domain/ledger.ts';
@@ -630,6 +631,15 @@ async function preloadOrders(rows: Row[], viewer: User): Promise<OrderBatch> {
     ...(persistence.backend === 'postgres' && { dispatch: new Dispatch(reader, eligibility, fail), scope: new ResourceScope(reader, fail) }) };
 }
 
+async function unpaidFareField(reader: typeof persistence, order: Row, viewer: User, assigned: boolean) {
+  if (!assigned && viewer.role !== 'admin') return {};
+  if (order.status !== 'completed' || !fareUnpaid(order, null)) return {};
+  const event = await unpaidEvent(reader, order.id);
+  if (!event) return {};
+  const canRestore = viewer.role === 'admin' && ['finance', 'platform_admin'].includes(staffRoleOf(await staffActor(reader, viewer)) ?? '');
+  return { fareUnpaid: { commissionCents: Number(auditDetail(event).commissionCents ?? 0), ...(canRestore && { canRestore }) } };
+}
+
 async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => Promise<OrderBatch>): Promise<Order> {
   const batch = await load?.();
   const reader = batch?.reader ?? persistence;
@@ -697,6 +707,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
       && (!delivery || r.resend_requested_at >= delivery.since) ? r.resend_requested_at ?? null : null,
     exceptionReason: owner || assigned ? r.exception_reason ?? null : null,
     // Door cash is dispute evidence for the driver who took it and for support; the customer's screen never carries it.
+    ...(await unpaidFareField(reader, r, viewer, assigned)),
     ...(r.collected_cents != null && (assigned || viewer.role === 'admin') && { collected: { cents: r.collected_cents as number, reason: r.variance_reason ?? null } }),
     // Both parties learn the order is paused; only the reporter sees their own report.
     safetyHold: (owner || assigned) && r.safety_open > 0,
@@ -4876,6 +4887,19 @@ const proofMatches = (supplied: unknown, expected: unknown) => {
   const wanted = Buffer.from(String(expected ?? ''), 'utf8');
   return actual.length === wanted.length && timingSafeEqual(actual, wanted);
 };
+// Called inside the completion savepoint. A refused update rolls back both the marker and the outbox entry.
+async function completionCommission(order: Row, next: string, door: Parameters<typeof fareUnpaid>[1],
+  { rate, now, actor }: { rate: number; now: number; actor: number }) {
+  if (next === 'returned') return 0;
+  const booked = order.commission ?? commissionOn(order.price, rate);
+  if (!fareUnpaid(order, door)) return booked;
+  const commissionCents = Math.round(Number(booked) * 100);
+  await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_UNPAID}', ?, ?)`,
+    actor, order.id, JSON.stringify({ commissionCents }), now);
+  await queuePush(await adminIds(), 'attention', order.id, `/order/${order.id}`);
+  return 0;
+}
+
 async function advanceOrder(user: User, id: number, body: Row, requestId: string, oldCaptainApp = false) {
   // PostgreSQL: lock the row first, so a support takeover or custody recovery committing meanwhile is seen by the custody check
   // below instead of racing it (SQLite's BEGIN IMMEDIATE already serialises both; Sonnet L6 on PR #101, G-PG).
@@ -4934,7 +4958,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     await persistence.savepoint(async () => {
       // A11: the five door columns are one immutable fact (write-once triggers in both schemas).
       // When door cash was already recorded at pickup (sender-paid parcel) or is absent (ride/return), leave the five columns untouched.
-      const commission = next === 'returned' ? 0 : r.commission ?? commissionOn(r.price, rate); // DRV-17: a return earns no commission
+      const commission = await completionCommission(r, next, door, { rate, now, actor: user.id });
       const updated = door
         ? await run(`UPDATE orders SET status = ?, commission = ?, completed_at = ?, updated_at = ?, collected_cents = ?, variance_reason = ?,
             door_expected_cents = ?, door_collected_by = ?, door_request_id = ? WHERE id = ? AND status = ?`,
@@ -5669,8 +5693,8 @@ route('GET', '/api/track/([a-f0-9]{64})/eta', async ({ params, query, req }) => 
 route('GET', '/api/driver/earnings', async ({ user }) => {
   need(user, 'driver');
   const since = async (from: number) => {
-    // A returned order collected no fare (DRV-17); a shop return's failed-trip pay comes from the shop ledger.
-    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
+    // A returned order collected no fare (DRV-17), and an unpaid one only Wind's promo; a shop return's failed-trip pay comes from the shop ledger.
+    const r = (await one(`SELECT COUNT(*) jobs, COALESCE(SUM(CASE WHEN status = 'returned' THEN 0 WHEN ${unpaidFareSql('orders')} THEN COALESCE(discount, 0) ELSE price END), 0) gross, COALESCE(SUM(commission), 0) commission
       FROM orders WHERE driver_id = ? AND status IN (${finishedSql}) AND completed_at >= ?`, user.id, from))!;
     const trip = await shopTables(persistence) ? Number((await one(`SELECT COALESCE(SUM(amount_agorot), 0) n FROM shop_ledger WHERE ${captainTripPaySql} AND driver_id = ? AND created_at >= ?`, user.id, from))!.n) / 100 : 0;
     const gross = Math.round((Number(r.gross) + trip) * 100) / 100;
@@ -6020,6 +6044,31 @@ async function recordCash(user: User, body: Row, kind: 'remittance' | 'adjustmen
 }
 route('POST', '/api/admin/cash/remittance', async ({ user, body, req }) => (await recordCash(user, body, 'remittance', req.headers['x-wind-client'])));
 route('POST', '/api/admin/cash/adjustment', async ({ user, body, req }) => (await recordCash(user, body, 'adjustment', req.headers['x-wind-client'])));
+
+// The customer paid after all, or the captain's "did not pay" was wrong: the commission the order was booked with comes back, once.
+// It raises what the captain owes, like a cash adjustment, so finance staff decide and name the reason.
+registerUnpaidFareRoutes(route, async ({ user, params, body }) => {
+  need(user, 'admin');
+  await needCashFinance(user);
+  const reason = text(body.reason, 500);
+  if (reason.length < 5) fail(400, 'invalid_input');
+  await cashSettlement(async () => {
+    await needCashFinance(user, true);
+    const o = (await one(`SELECT * FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, Number(params[0]))) ?? fail(404, 'not_found');
+    if (!o.driver_id || !fareUnpaid(o, null)) fail(409, 'order_changed');
+    const unpaid = await unpaidEvent(persistence, o.id) ?? fail(409, 'order_changed');
+    await lockCashDriver(Number(o.driver_id));
+    if (!(await settleableDriver(Number(o.driver_id)))) fail(404, 'not_found'); // a closed captain account keeps no balance to charge
+    const { commissionCents } = auditDetail(unpaid);
+    if (!Number.isSafeInteger(commissionCents) || commissionCents < 0) fail(409, 'order_changed');
+    await run('UPDATE orders SET commission = ?, updated_at = ? WHERE id = ?', commissionCents / 100, Date.now(), o.id);
+    await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, '${FARE_PAID_LATER}', ?, ?)`,
+      user.id, o.id, JSON.stringify({ commissionCents, reason }), Date.now());
+    await postOrderJournals(o.id as number);
+    await queuePush([o.driver_id], 'cash', 0, '/driver/earnings');
+  });
+  return getOrder(Number(params[0]), user);
+});
 
 // Subscriptions: requested in-app, paid in cash, activated after the administrator confirms receipt.
 route('POST', '/api/subscriptions', async ({ user, body, req }) => {

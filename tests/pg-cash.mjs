@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { defaultSettings as standard, quote } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 import { checkCompletedReattempt, checkPickupPay } from './support/shipping-pay.mjs';
+import { checkUnpaidFare } from './support/unpaid-fare.mjs';
 import { cashLines } from '../src/cash-lines.ts';
 import { copy } from '../src/copy.ts';
 // The ledger maths below were written for a ₪49 parcel; the admin tariff is set to match (SPEC-parcel-standard.md).
@@ -551,6 +552,10 @@ try {
   assert.equal((await call(`/orders/${blocked.id}`, { token: other.token })).status, 'in_transit');
   const unpaid = await finish({ collectedCents: 0, varianceReason: 'CUSTOMER_DID_NOT_PAY' });
   assert.deepEqual((await adminView(unpaid.o.id)).collected, { cents: 0, reason: 'CUSTOMER_DID_NOT_PAY' }, 'nothing taken is recorded, not refused');
+  await persistence.run("UPDATE users SET staff_role='support' WHERE id=?", approver.user.id);
+  await call(`/admin/orders/${unpaid.o.id}/fare-paid`, { token: approver.token, body: { reason: 'Customer paid later' }, expect: 403 });
+  await persistence.run("UPDATE users SET staff_role='finance' WHERE id=?", approver.user.id);
+  await checkUnpaidFare({ call, admin, captain: other, customer, persistence, finish, paid: exact.o.id, short: short.o.id, fareCents: dueCents, commissionCents: owedExact });
   // The fields mean nothing before delivery.
   const early = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });
   assert.equal((await call(`/orders/${early.id}/advance`, { token: other.token, body: { expectedStatus: 'assigned', requestId: randomUUID(), collectedCents: dueCents }, expect: 400 })).error, 'invalid_input');

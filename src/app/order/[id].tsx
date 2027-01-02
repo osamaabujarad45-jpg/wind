@@ -14,7 +14,8 @@ import { storage } from '../../storage';
 import { loadMessagesOnly, saveMessagesOnly } from '../../messages-only';
 import { AdminAssign } from '../../admin-assign';
 import { acceptPosition, useDriverWork } from '../../driver-work';
-import { activeStatuses, isOpen, bookedAhead, pickupPayCents, canTake, city, commissionOn, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
+import { UnpaidFareCard } from '../../unpaid-fare-card';
+import { activeStatuses, isOpen, bookedAhead, pickupPayCents, canTake, city, captainShareOf, crowKm, isServiceCity, serviceCities, withinCityRange, withinPickupCorrection, doorCashMaxCents, exceptionNextAction, exceptionReasons, isolate, parcelPieceCountText, pickupRefusal, pickupRefusalDetails, shopExceptionReasons, suggestedNextAction, finishedStatuses, minorFromText, ltr, orderCode, roadAlerts, safetyKinds, statusFlow, typedNumber, varianceAllowed, varianceReasons, type ExceptionReason, type Order, type PickupRefusalDetail, type Point, type Road, type SafetyKind, type VarianceReason, type CityId, aloud } from '../../model';
 import { isLiveWatchableStatus, orderLiveStateTag, orderWindows } from '../../order-live-state';
 import { serverOffset } from '../../api-clock';
 import { shareableCode, shareMessage, sendToRecipient } from '../../share-message';
@@ -58,6 +59,7 @@ import {
 import { DoneArt } from '../../art-scene';
 import { face, layers, motion, radius, sheet, sizes, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
+import { UnpaidFareCard } from '../../unpaid-fare-card';
 import { useOnce } from '../../use-once';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
@@ -420,7 +422,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const live = order.status === 'searching' || activeStatuses.includes(order.status);
   const railLive = live && order.status !== 'on_hold' && order.status !== 'returning';
   const rate = me.plan === 'pro' ? me.settings.proCommission : me.settings.commission; // as the job board and the server's accept
-  const captainShare = order.price - (order.commission ?? commissionOn(order.price, rate));
+  const captainShare = captainShareOf(order, rate);
   const canReopenProof = isAdmin && (order.status === 'returning' || order.status === 'in_transit' || (order.service === 'parcel' && order.status === 'at_pickup')); // as the server's proof-reset allows
   const resetFor = `${id}:${order.recovery?.assignmentEpoch ?? ''}`; // a typed reason belongs to the captain it was written about
   const resetReason = proofReset.id === resetFor ? proofReset.reason : '';
@@ -1210,6 +1212,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     </Card>}
 
     {order.shop && isAdmin && <ShopAdminPanel order={order} onChange={setData} />}
+    {isAdmin && order.fareUnpaid && <UnpaidFareCard key={`fare-${order.id}`} order={order} commissionCents={order.fareUnpaid.commissionCents} onDone={reload} />}
     {isAdmin && order.pickupPayReview && <PickupPayReviewCard key={`pickup-pay-${order.id}`} orderId={order.id} fareCents={Math.round(order.price * 100)} review={order.pickupPayReview} onDone={reload} />}
     {isAdmin && order.blockReview && <BlockReviewCard order={order} review={order.blockReview} me={me!.user.id} now={now} onDone={reload} />}
     {isAdmin && order.status === 'returned' && order.service !== 'ride' && <OfficePanel orderId={order.id} shop={order.service === 'shop'} />}

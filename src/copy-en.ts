@@ -1695,6 +1695,7 @@ export const en: Copy = {
   doorReasonShort: 'Reason for difference',
   variance_PARTIAL_PAYMENT: 'Partial payment',
   variance_CUSTOMER_DID_NOT_PAY: 'Customer did not pay',
+  farePaidLater: 'Customer paid later',
   variance_APPROVED_DISCOUNT: 'Approved discount',
   variance_RETURNED_ITEMS: 'Items returned',
   variance_INCORRECT_CASH: 'Incorrect cash',
