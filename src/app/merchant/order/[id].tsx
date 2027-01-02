@@ -273,15 +273,18 @@ function OrderSubstituteModal({ preparing, editor, busy, actionLabel }: {
     initialQtyMilli={editor.substituteQty} onAdd={onAdd} onClose={() => editor.setSubstituteSheet(null)} />;
 }
 
-function OrderTrailingActions({ order, shop, over, busy, onDone }: {
+function OrderCancelSection({ order, shop, over, busy, onDone }: {
   order: Order; shop: MerchantShop; over: boolean; busy: boolean; onDone: (order: Order) => void;
 }) {
-  const showCancel = !over && ACTIVE_CANCEL_STATES.includes(String(shop.state));
-  const showRate = ['completed', 'returned'].includes(order.status) && shop.customerRatingByMerchant == null;
-  return <>
-    {showCancel && <CancelRequest order={order} busy={busy} onDone={onDone} />}
-    {showRate && <RateCustomer order={order} onDone={onDone} />}
-  </>;
+  if (over || !ACTIVE_CANCEL_STATES.includes(String(shop.state))) return null;
+  return <CancelRequest order={order} busy={busy} onDone={onDone} />;
+}
+
+function OrderRateSection({ order, shop, onDone }: {
+  order: Order; shop: MerchantShop; onDone: (order: Order) => void;
+}) {
+  if (!['completed', 'returned'].includes(order.status) || shop.customerRatingByMerchant != null) return null;
+  return <RateCustomer order={order} onDone={onDone} />;
 }
 
 function OrderActionError({ show, message }: { show: boolean; message: string | undefined }) {
@@ -401,8 +404,9 @@ function MerchantOrderDetail({ id }: { id: string }) {
     {!itemsLead && items}
     <OrderSubstituteModal preparing={preparing} editor={editor} busy={!!busy} actionLabel={c.merchantChoose} />
     {preparing && <OrderPackingSection model={{ live, cleanPacking, setPacking, packChecks, setPackChecks, busy, language, c, palette }} />}
+    <OrderCancelSection order={order} shop={s} over={over} busy={!!busy} onDone={setData} />
     {!(requested || requestFailure) && <Plate><PlateRow style={plateBody}><CaptainDisclosure icon="basket-outline" label={c.shopGoods} value={money(s.goodsAgorot / 100)} expanded={goodsOpen} onPress={toggleGoods}/><View style={goodsOpen ? undefined : { display: 'none' }}><ShopLines order={order} totalsOnly /><MerchantShare order={order} /></View></PlateRow></Plate>}
-    <OrderTrailingActions order={order} shop={s} over={over} busy={!!busy} onDone={setData} />
+    <OrderRateSection order={order} shop={s} onDone={setData} />
   </Screen>;
 }
 

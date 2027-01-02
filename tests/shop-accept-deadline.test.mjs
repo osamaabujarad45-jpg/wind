@@ -171,10 +171,17 @@ test('Shop detail accepts up to the deadline and removes the action at the deadl
   assert.deepEqual(h.notices, [c.shopAcceptExpired], 'expiry reaches the web live region once');
 });
 
+const OPAQUE_COMPONENTS = new Set(['CancelRequest', 'RateCustomer', 'ShopLines']);
+
+function expandNode(node) {
+  if (typeof node.type !== 'function' || OPAQUE_COMPONENTS.has(node.type.name)) return [];
+  return elements(node.type(node.props ?? {}));
+}
+
 function elements(node) {
   if (!node || typeof node !== 'object') return [];
   if (Array.isArray(node)) return Array.from(node).flatMap(elements);
-  return [node, ...elements(node.props?.children), ...elements(node.props?.footer)];
+  return [node, ...expandNode(node), ...elements(node.props?.children), ...elements(node.props?.footer)];
 }
 
 for (const late of [true, false]) {

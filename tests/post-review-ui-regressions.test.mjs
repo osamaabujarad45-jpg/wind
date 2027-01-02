@@ -138,9 +138,15 @@ assert.match(tripRow, /\{onForget && <IconButton icon="trash-outline"/, 'the del
 assert.match(order, /<Txt variant="title" header>\{order\.status === 'on_hold' \? c\.exceptionTitle : c\.takeoverTitle\}<\/Txt>/);
 
 // 6. Line edit failures show inside the open line editor, next to the action that failed.
-const editor = between(merchant, '{editing === l.id && <View', '{preparing && <View style={{ marginBottom: space[5] }}>');
-for (const action of ['w', 's', 'r']) assert.match(editor, new RegExp(`<ErrorText>\\{lineFailure\\(\`${action}\\$\\{l\\.id\\}\`\\)\\}</ErrorText>`), `${action} failure in the editor`);
-assert.match(merchant, /requestFailure \|\| \/\^\[wsr\]\\d\+\$\/\.test\(failure\?\.action \?\? ''\) \? undefined : failure\?\.message/, 'line failures stay out of the Ready area');
+const editor = between(merchant, 'function OrderLineEditor(', 'type PackingSectionModel =');
+assert.match(between(editor, 'function OrderLineEditor(', 'function formatActualWeightText('), /<LineWeightEditor\b[\s\S]*?<LineSubstituteEditor\b[\s\S]*?<ErrorText>\{lineFailure\(`r\$\{l\.id\}`\)\}<\/ErrorText>/, 'r failure in OrderLineEditor');
+assert.match(between(editor, 'function LineWeightEditor(', 'function substituteOptions('), /<ErrorText>\{lineFailure\(`w\$\{l\.id\}`\)\}<\/ErrorText>/, 'w failure in LineWeightEditor');
+assert.match(between(merchant, 'function LineSubstituteEditor(', 'type PackingSectionModel ='), /<ErrorText>\{lineFailure\(`s\$\{l\.id\}`\)\}<\/ErrorText>/, 's failure in LineSubstituteEditor');
+assert.match(merchant, /const REQUEST_ACTIONS = \['accept', 'extend', 'reject'\];/);
+assert.match(merchant, /const LINE_ACTION_RE = \/\^\[wsr\]\\d\+\$\/;/);
+assert.match(merchant, /const isRequestFailure = \(failure: ReportedFailure\) =>\s*failure !== null && REQUEST_ACTIONS\.includes\(failure\.action\);/);
+assert.match(merchant, /const isLineFailure = \(failure: ReportedFailure\) =>\s*failure !== null && LINE_ACTION_RE\.test\(failure\.action\);/);
+assert.match(merchant, /const requestFailure = isRequestFailure\(failure\) \? failure : null;\s*const lineFailure = \(action: string\) => failure\?\.action === action \? failure\.message : undefined;\s*const hiddenActionError = Boolean\(requestFailure\) \|\| isLineFailure\(failure\);\s*const actionError = hiddenActionError \? undefined : failure\?\.message;/, 'line failures stay out of the Ready area');
 assert.ok(['w12', 's3', 'r40'].every(a => /^[wsr]\d+$/.test(a)) && !['ready', 'prep', 'reject'].some(a => /^[wsr]\d+$/.test(a)), 'only line actions match');
 
 // 7. Rating the customer: one request per tap, with a busy state.
