@@ -320,10 +320,10 @@ async function verifyDisputeDeadlineAndIdGuards({
 }) {
   // Order dispute race & actor retention + deadline, overflow ID & cross-order negative controls.
   const DAY = 24 * hour;
-  await call('/orders/99999999999999999999/dispute', { token: claimant.token, body: { reason: 'Overflow order id check' }, expect: 404 });
-  await call('/orders/abc/dispute', { token: claimant.token, body: { reason: 'Non-numeric order id check' }, expect: 404 });
-  await call('/admin/disputes/99999999999999999999/resolve', { token: admin.token, body: { resolution: 'Overflow dispute id' }, expect: 404 });
-  await call('/admin/disputes/abc/resolve', { token: admin.token, body: { resolution: 'Non-numeric dispute id' }, expect: 404 });
+  for (const badId of ['99999999999999999999', 'abc', '1e3', '0x10', '0']) {
+    await call(`/orders/${badId}/dispute`, { token: claimant.token, body: { reason: 'Malformed order id check' }, expect: 404 });
+    await call(`/admin/disputes/${badId}/resolve`, { token: admin.token, body: { resolution: 'Malformed dispute id' }, expect: 404 });
+  }
   const expiredOrder = await call('/orders', { token: claimant.token, body: { ...priced, detail: 'Expired dispute box' } });
   db.prepare("UPDATE orders SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?").run(now - 8 * DAY, now - 8 * DAY, expiredOrder.id);
   const expiredRes = await call(`/orders/${expiredOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Too late after eight days' }, expect: 409 });
@@ -361,5 +361,6 @@ async function verifyDisputeDeadlineAndIdGuards({
   await call(`/admin/support/${caseThreadId}/close`, { token: admin.token, body: { seen: Number.MAX_SAFE_INTEGER } });
   const freshThread = await say(claimant.token, 'New conversation after close');
   assert.notEqual(freshThread.thread.id, caseThreadId);
-  await call(`/admin/support/${caseThreadId}/reopen`, { token: admin2.token, body: {}, expect: 409 });
+  const reopenConflict = await call(`/admin/support/${caseThreadId}/reopen`, { token: admin2.token, body: {}, expect: 409 });
+  assert.equal(reopenConflict.error, 'already_open');
 }

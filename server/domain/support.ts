@@ -63,8 +63,14 @@ export const maskPhone = (phone: unknown) => {
 const tagsOf = (value: unknown) => String(value ?? '').split(',').filter(Boolean);
 const canonicalTags = (tags: string[]) => SUPPORT_TAGS.filter(tag => tags.includes(tag));
 export const positiveId = (value: unknown) => {
+  if (typeof value === 'string') {
+    if (!/^[1-9]\d*$/.test(value)) return null;
+  } else if (typeof value !== 'number') {
+    return null;
+  }
   const id = Number(value);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+  if (!Number.isSafeInteger(id)) return null;
+  return id > 0 ? id : null;
 };
 const beforeOf = (value: string | null, fail: Fail) => value == null ? undefined : positiveId(value) ?? fail(400, 'invalid_input');
 const requestIdOf = (value: unknown, fail: Fail) => {

@@ -196,10 +196,10 @@ async function verifyTicket51Postgres({ f, grant, say, closeOn }) {
 
   // Racing dispute resolve across two processes retains exact actor & resolution, with deadline, overflow ID & negative controls.
   const DAY = 24 * HOUR;
-  await f.call('/orders/99999999999999999999/dispute', { token: claimant.token, body: { reason: 'Overflow order id check' }, expect: 404 });
-  await f.call('/orders/abc/dispute', { token: claimant.token, body: { reason: 'Non-numeric order id check' }, expect: 404 });
-  await f.call('/admin/disputes/99999999999999999999/resolve', { token: supportOp.token, body: { resolution: 'Overflow dispute id' }, expect: 404 });
-  await f.call('/admin/disputes/abc/resolve', { token: supportOp.token, body: { resolution: 'Non-numeric dispute id' }, expect: 404 });
+  for (const badId of ['99999999999999999999', 'abc', '1e3', '0x10', '0']) {
+    await f.call(`/orders/${badId}/dispute`, { token: claimant.token, body: { reason: 'Malformed order id check' }, expect: 404 });
+    await f.call(`/admin/disputes/${badId}/resolve`, { token: supportOp.token, body: { resolution: 'Malformed dispute id' }, expect: 404 });
+  }
   const expiredOrder = await f.book({}, claimant);
   await f.db.run("UPDATE orders SET driver_id = ?, status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?", f.d1.user.id, now - 8 * DAY, now - 8 * DAY, expiredOrder.id);
   const expiredRes = await f.call(`/orders/${expiredOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Too late after eight days' }, expect: 409 });
@@ -229,5 +229,6 @@ async function verifyTicket51Postgres({ f, grant, say, closeOn }) {
   await f.call(`/admin/support/${caseThreadId}/close`, { token: supportOp.token, body: { seen: Number.MAX_SAFE_INTEGER } });
   const freshThread = await say(f.call, claimant, 'Thanks for checking');
   assert.notEqual(freshThread.thread.id, caseThreadId);
-  await f.other(`/admin/support/${caseThreadId}/reopen`, { token: f.admin.token, body: {}, expect: 409 });
+  const reopenConflict = await f.other(`/admin/support/${caseThreadId}/reopen`, { token: f.admin.token, body: {}, expect: 409 });
+  assert.equal(reopenConflict.error, 'already_open');
 }
