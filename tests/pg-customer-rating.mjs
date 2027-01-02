@@ -1,4 +1,4 @@
-// WP03: original legacy assertions; async PG setup/fixture hooks only.
+// WP03 and Ticket #47: PostgreSQL runs the same cross-service, privacy and shop-race checks as SQLite.
 import {freshPostgres,selectRuntime} from './pg-support.mjs';
 const pg=await freshPostgres('customer_rating');await pg.database.close();selectRuntime(pg.schema);
 // SPEC-customer-rating.md: the assigned driver rates the customer once; drivers see the customer's record, customers never do.

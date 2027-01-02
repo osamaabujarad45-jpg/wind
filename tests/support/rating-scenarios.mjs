@@ -119,6 +119,14 @@ async function finishShopOrder({ call, advance, customer, owner, driver, readyOr
 }
 
 async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami, rami, rideId, parcelId, shopId }) {
+  // An invalid mixed-target request cannot claim the still-unrated destination.
+  for (const body of [{ rating: 5, merchantRating: 2 }, { rating: [5] }, { rating: { value: 5 } }]) {
+    await call(`/orders/${shopId}/rate`, { token: customer.token, body, expect: 409 });
+  }
+  for (const body of [{ rating: 3, customerRating: 1 }, { rating: 3, priceRating: 1 }, { rating: [3] }]) {
+    await call(`/orders/${shopId}/shop/rate`, { token: customer.token, body, expect: 400 });
+  }
+
   // Separate captain and shop ratings on the same shop order (TRK-06, DLV-17).
   const captainRated = await call(`/orders/${shopId}/rate`, { token: customer.token, body: { rating: 5 } });
   assert.equal(captainRated.rating, 5);
@@ -142,6 +150,7 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
   await call(`/orders/${shopId}/rate`, { token: admin.token, body: { rating: 5 }, expect: 409 });
   await call(`/orders/${shopId}/rate`, { token: rami.token, body: { customerRating: 5 }, expect: 404 });
   await call(`/orders/${shopId}/shop/rate`, { token: sami.token, body: { rating: 5 }, expect: 404 });
+  await call(`/orders/${shopId}/shop/rate`, { token: admin.token, body: {}, expect: 404 });
   await call(`/orders/${rideId}/shop/rate`, { token: customer.token, body: { rating: 5 }, expect: 404 });
   await call(`/orders/${parcelId}/shop/rate`, { token: customer.token, body: { rating: 5 }, expect: 404 });
 
@@ -153,6 +162,7 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
   const driverReplay = await call(`/orders/${shopId}/rate`, { token: sami.token, body: { customerRating: 5 } });
   const merchantReplay = await call(`/orders/${shopId}/shop/rate`, { token: owner.token, body: { rating: 4 } });
   await call(`/orders/${shopId}/shop/rate`, { token: owner.token, body: { rating: 1 }, expect: 409 });
+  const { orders: merchantOrders } = await call('/merchant/orders', { token: owner.token });
 
   // Privacy: shopper ratings stay hidden from captain and merchant; counterparty ratings stay hidden from shopper.
   for (const driverView of [driverReplay, await call(`/orders/${shopId}`, { token: sami.token })]) {
@@ -162,12 +172,13 @@ async function verifyCrossTargetAndPrivacy(call, { admin, customer, owner, sami,
     assert.equal(driverView.shop.customerRatingByMerchant, null, 'captain never sees merchant customer rating');
     assert.equal(driverView.customerRating, 5);
   }
-  for (const merchantView of [merchantReplay, await call(`/orders/${shopId}`, { token: owner.token })]) {
+  for (const merchantView of [merchantReplay, merchantOrders.find(o => o.id === shopId), await call(`/orders/${shopId}`, { token: owner.token })]) {
     assert.equal(merchantView.rating, null, 'merchant never sees shopper captain rating');
     assert.equal(merchantView.priceRating, null, 'merchant never sees shopper price rating');
     assert.equal(merchantView.customerRating, null, 'merchant never sees captain customer rating');
     assert.equal(merchantView.shop.merchantRating, null, 'merchant never sees per-order shopper rating');
     assert.equal(merchantView.shop.customerRatingByMerchant, 4);
+    assert.equal(merchantView.driverRating, undefined);
   }
   const shopperView = await call(`/orders/${shopId}`, { token: customer.token });
   assert.equal(shopperView.rating, 5);
@@ -237,18 +248,35 @@ export async function verifyPerServiceRatings({ call, advance, admin, customer, 
   const shopCtx = { call, advance, customer, owner, driver: sami, merchantId, bread };
   const readyOne = await placeReadyShopOrder(shopCtx);
   assert.deepEqual(await jobStats(readyOne.id), { rating: null, trips: 0 }, 'shop job card does not pool ride/parcel stats');
+  await call(`/orders/${readyOne.id}/rate`, { token: customer.token, body: { rating: 5 }, expect: 409 });
+  await call(`/orders/${readyOne.id}/shop/rate`, { token: customer.token, body: { rating: 3 }, expect: 409 });
   const shopOne = await finishShopOrder({ ...shopCtx, readyOrder: readyOne });
   assert.equal((await call(`/orders/${shopOne.id}`, { token: customer.token })).driverRating, null, 'unrated shop order does not inherit ride/parcel driverRating');
 
   await verifyCrossTargetAndPrivacy(call, {
     admin, customer, owner, sami, rami, rideId, parcelId: completedParcel.id, shopId: shopOne.id,
   });
+  const ownProfile = (await call('/me', { token: sami.token })).user;
+  assert.deepEqual([ownProfile.rating, ownProfile.priceRating, ownProfile.trips],
+    [null, null, expectedRideTrips + 2], 'the legacy profile has no pooled score and keeps its finished trip count');
+
+  const hiddenShop = (await call(`/shop/merchants/${merchantId}`, { token: customer.token })).merchant;
+  assert.deepEqual([hiddenShop.rating, hiddenShop.ratingCount], [null, null], 'one private rating stays below the publication threshold');
 
   // Two more rated shop orders + one completely unrated completed shop order: check denominator and zero implicit penalty.
-  for (const stars of [4, 5]) {
-    const completed = await finishShopOrder({ ...shopCtx, readyOrder: await placeReadyShopOrder(shopCtx) });
-    await call(`/orders/${completed.id}/shop/rate`, { token: customer.token, body: { rating: stars } });
-  }
+  const shopTwo = await finishShopOrder({ ...shopCtx, readyOrder: await placeReadyShopOrder(shopCtx) });
+  const race = await Promise.all([4, 5].map(rating => call(`/orders/${shopTwo.id}/shop/rate`, {
+    token: customer.token, body: { rating },
+  }).then(order => order.shop.merchantRating, error => {
+    assert.match(error.message, /cannot_rate/);
+    return null;
+  })));
+  const winners = race.filter(rating => rating !== null);
+  assert.equal(winners.length, 1);
+  assert.equal((await call(`/orders/${shopTwo.id}/shop/rate`, { token: customer.token, body: { rating: winners[0] } })).shop.merchantRating, winners[0]);
+
+  const shopThree = await finishShopOrder({ ...shopCtx, readyOrder: await placeReadyShopOrder(shopCtx) });
+  await call(`/orders/${shopThree.id}/shop/rate`, { token: customer.token, body: { rating: 9 - winners[0] } });
   await finishShopOrder({ ...shopCtx, readyOrder: await placeReadyShopOrder(shopCtx) });
   // Replaying an earlier merchant rating must not inflate ratingCount past 3.
   await call(`/orders/${shopOne.id}/shop/rate`, { token: customer.token, body: { rating: 3 } });

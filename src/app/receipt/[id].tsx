@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Share, StyleSheet, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { api, useApi } from '../../api';
-import { aloud, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order } from '../../model';
+import { api, apiSessionRevision, useApi } from '../../api';
+import { aloud, city, commissionOn, isolate, ltr, orderCode, parcelPieceCountText, type Order, type User } from '../../model';
 import { statusText, useFormat } from '../../parts';
 import { fareLines, receiptPaymentSummary, receiptTotal } from '../../receipt-payment';
 import { receiptActions } from '../../receipt-actions';
@@ -17,28 +17,51 @@ import { radius, space } from '../../theme';
 import { themedStyles, useTheme } from '../../theme-context';
 import { SkeletonCard, SkeletonList } from '../../wind-kit';
 
-type RatingConfig = { path: string | null; alreadyRated: boolean; reload: () => Promise<unknown>; err: (e: unknown) => string };
+type RatingConfig = { path: string | null; saved?: number | null; reload: () => Promise<unknown>; err: (e: unknown) => string };
+type RatingOutcome = { stars: number; error?: never } | { stars?: never; error: string };
+type ReceiptRatingAttempt = RatingOutcome & { scope: string };
 
-function useRatingSubmit({ path, alreadyRated, reload, err }: RatingConfig) {
+async function saveReceiptRating({ path, stars, err }: {
+  path: string; stars: number; err: RatingConfig['err'];
+}): Promise<RatingOutcome> {
+  try {
+    await api(path, { rating: stars });
+    return { stars };
+  } catch (e) {
+    return { error: err(e) };
+  }
+}
+
+async function confirmReceiptRating({ outcome, reload }: { outcome: RatingOutcome; reload: RatingConfig['reload'] }) {
+  if (outcome.error !== undefined) { haptic.error(); return; }
+  haptic.success();
+  await reload();
+}
+
+function useRatingSubmit({ path, saved, reload, err }: RatingConfig) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState<ReceiptRatingAttempt>();
+  const revision = apiSessionRevision();
+  const scope = `${revision}:${path}`;
+  const current = attempt?.scope === scope ? attempt : undefined;
+  const rating = saved ?? current?.stars ?? null;
+  const target = rating == null ? path : null;
   const once = useOnce();
   async function submit(stars: number) {
-    const blocked = !path || busy || alreadyRated;
-    if (blocked) return;
+    if (target === null) return;
+    if (revision !== apiSessionRevision()) return;
     await once(async () => {
-      setBusy(true); setError('');
+      setBusy(true);
+      setAttempt(undefined);
       try {
-        await api(path, { rating: stars });
-        haptic.success();
-        await reload();
-      } catch (e) {
-        haptic.error();
-        setError(err(e));
+        const outcome = await saveReceiptRating({ path: target, stars, err });
+        if (revision !== apiSessionRevision()) return;
+        setAttempt({ scope, ...outcome });
+        await confirmReceiptRating({ outcome, reload });
       } finally { setBusy(false); }
     });
   }
-  return { busy, error, submit };
+  return { busy, error: current?.error ?? '', rating, submit };
 }
 
 type ReceiptCopyCtx = {
@@ -130,8 +153,36 @@ async function shareReceiptText(title: string, text: string, onCopied: () => voi
   try { await Share.share({ message: text }); } catch { /* dismissed or unsupported */ }
 }
 
-const canRateReceipt = (order: Order, role: string, userId: number) =>
-  role === 'customer' && (!order.shop || order.shop.role === 'customer') && (order.customerId === undefined || order.customerId === userId);
+const ownsReceipt = (order: Order, viewer: User) => viewer.role === 'customer' && order.customerId === viewer.id;
+
+function receiptRatingPaths(order?: Order, viewer?: User) {
+  const none = { captain: null, shop: null };
+  if (!order || !viewer) return none;
+  if (!ownsReceipt(order, viewer)) return none;
+  if (order.status !== 'completed') return none;
+  return {
+    captain: order.driverId == null ? null : `/orders/${order.id}/rate`,
+    shop: order.shop?.role === 'customer' ? `/orders/${order.id}/shop/rate` : null,
+  };
+}
+
+type ReceiptRating = ReturnType<typeof useRatingSubmit>;
+
+function renderReceiptRatings({ order, paths, captain, shop, c }: {
+  order: Order; paths: ReturnType<typeof receiptRatingPaths>; captain: ReceiptRating; shop: ReceiptRating; c: ReceiptCopyCtx['c'];
+}) {
+  const captainPending = paths.captain !== null && captain.rating == null;
+  return <>
+    {paths.captain && <ReceiptRatingCard key={paths.captain} driverName={order.driverName} service={order.service}
+      rating={captain.rating} busy={captain.busy} error={captain.error} onSubmit={stars => void captain.submit(stars)} />}
+    {paths.shop && order.shop && <ReceiptRatingCard key={paths.shop}
+      prompt={fill(c.shopRateMerchant, { shop: isolate(order.shop.merchantName) })}
+      thanksLabel={`${c.thanks} · ${isolate(order.shop.merchantName)}`}
+      rating={shop.rating} busy={shop.busy} error={shop.error}
+      buttonVariant={captainPending ? 'outline' : 'primary'}
+      onSubmit={stars => void shop.submit(stars)} />}
+  </>;
+}
 
 function renderReceiptUnavailable({ me, error, reload, c, err }: {
   me: unknown; error: string | null | undefined; reload: () => Promise<unknown>;
@@ -160,12 +211,6 @@ function buildRoleSummaryLines({ order, role, commission, c, money }: {
   return [];
 }
 
-function orderAgainVariant(state: { canRate: boolean; order: Order }): 'outline' | 'primary' {
-  if (!state.canRate) return 'primary';
-  if (!state.order.rating) return 'outline';
-  return state.order.shop && !state.order.shop.merchantRating ? 'outline' : 'primary';
-}
-
 export default function Receipt() {
   const { palette } = useTheme();
   const styles = useStyles();
@@ -178,8 +223,9 @@ export default function Receipt() {
   const { data: order, error, reload } = useApi<Order>(`/orders/${id}`);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
-  const driverRating = useRatingSubmit({ path: order ? `/orders/${order.id}/rate` : null, alreadyRated: Boolean(order?.rating), reload, err });
-  const shopRating = useRatingSubmit({ path: order?.shop ? `/orders/${order.id}/shop/rate` : null, alreadyRated: Boolean(order?.shop?.merchantRating), reload, err });
+  const paths = receiptRatingPaths(order, me?.user);
+  const driverRating = useRatingSubmit({ path: paths.captain, saved: order?.rating, reload, err });
+  const shopRating = useRatingSubmit({ path: paths.shop, saved: order?.shop?.merchantRating, reload, err });
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
@@ -200,7 +246,6 @@ export default function Receipt() {
   const roleSummary = buildRoleSummaryLines({ order, role, commission, c, money });
 
   const next = receiptActions(order, role);
-  const canRate = canRateReceipt(order, role, me.user.id);
   async function orderShopAgain() {
     if (busy) return;
     setBusy(true); setActionError('');
@@ -227,7 +272,7 @@ export default function Receipt() {
     if (next.again) router.push(next.again.href);
   };
 
-  const againVariant = orderAgainVariant({ canRate, order });
+  const ratingPending = (paths.captain !== null && driverRating.rating == null) || (paths.shop !== null && shopRating.rating == null);
 
   return <Screen>
     <Header title={c.receipt} back />
@@ -255,19 +300,10 @@ export default function Receipt() {
         </Row>)}
       </View>
       <ReceiptTipNote />
-      {canRate && <>
-        <ReceiptRatingCard key={`driver-${order.id}`} driverName={order.driverName} service={order.service}
-          rating={order.rating} busy={driverRating.busy} error={driverRating.error} onSubmit={stars => void driverRating.submit(stars)} />
-        {order.shop && <ReceiptRatingCard key={`shop-${order.id}`}
-          prompt={fill(c.shopRateMerchant, { shop: isolate(order.shop.merchantName) })}
-          thanksLabel={`${c.thanks} · ${isolate(order.shop.merchantName)}`}
-          rating={order.shop.merchantRating} busy={shopRating.busy} error={shopRating.error}
-          buttonVariant={order.rating ? 'primary' : 'outline'}
-          onSubmit={stars => void shopRating.submit(stars)} />}
-      </>}
+      {renderReceiptRatings({ order, paths, captain: driverRating, shop: shopRating, c })}
     </Appear>
     {/* Web falls back from navigator.share to clipboard copy or window.print inside share(). */}
-    {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" variant={againVariant} loading={busy} disabled={busy} onPress={handleAgain} />}
+    {next.again && <Button title={next.again.kind === 'shop' ? c.shopOrderAgain : c.orderAgain} icon="refresh-outline" variant={ratingPending ? 'outline' : 'primary'} loading={busy} disabled={busy} onPress={handleAgain} />}
     <ErrorText>{actionError}</ErrorText>
     <View accessibilityLiveRegion="polite"><Button title={copied ? c.postcodeCopied : c.shareReceipt} icon={copied ? 'checkmark' : 'share-outline'} variant="soft" onPress={share} /></View>
     {next.lostItem && <Button title={c.lostItem} icon="search-outline" variant="ghost" onPress={() => router.push(next.lostItem!)} />}

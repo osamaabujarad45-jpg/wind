@@ -1774,7 +1774,7 @@ function Detail({ label, value, strong }: { label: string; value: string; strong
 function RateDriver({ order, busy, onRate }: { order: Order; busy: boolean; onRate: (body: { rating: number } | { priceRating: number }) => void }) {
   const { c } = useCopy();
   return <Plate>
-    <Rating title={order.rating ? c.thanksDriver : c.rateDriver} label={c.rateDriver} value={order.rating} busy={busy} onRate={n => onRate({ rating: n })} />
+    {order.driverId != null && <Rating title={order.rating ? c.thanksDriver : c.rateDriver} label={c.rateDriver} value={order.rating} busy={busy} onRate={n => onRate({ rating: n })} />}
     <Rating title={order.priceRating ? c.thanksPrice : c.ratePrice} label={c.ratePrice} value={order.priceRating} busy={busy} onRate={n => onRate({ priceRating: n })} />
   </Plate>;
 }

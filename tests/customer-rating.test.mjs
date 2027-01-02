@@ -96,8 +96,9 @@ try {
     call(`/orders/${order.id}/rate`, { token: sami.token, body: { customerRating: 2 } }).then(() => 'rated', e => e.message.includes('cannot_rate') ? 'cannot_rate' : e.message),
   ]);
   assert.deepEqual([...raced].sort(), ['cannot_rate', 'rated'], `exactly one different-value rating lands: ${raced.join(' | ')}`);
-  assert.equal((await call(`/orders/${order.id}`, { token: admin.token })).customerRating, 4, 'the first claim stands');
-  await call(`/orders/${order.id}/rate`, { token: sami.token, body: { customerRating: 4 } }); // replay of a lost response
+  const customerRating = raced[0] === 'rated' ? 4 : 2;
+  assert.equal((await call(`/orders/${order.id}`, { token: admin.token })).customerRating, customerRating, 'the winning claim stands');
+  await call(`/orders/${order.id}/rate`, { token: sami.token, body: { customerRating } }); // replay of a lost response
 
   await verifyPerServiceRatings({ call, advance, admin, customer, sami, rami, rideId: firstRideId, expectedRideTrips: 4 });
 

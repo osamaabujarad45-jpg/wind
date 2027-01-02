@@ -61,7 +61,7 @@ function receipt(language, platform, { share, clipboard, print = true, native = 
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' }, react: { useState: v => [v, next => { shown.push(next); }], useRef: current => ({ current }), useEffect() {} },
     'react-native': { View: 'View', Platform: { OS: platform }, StyleSheet: { create: x => x }, AccessibilityInfo: { announceForAccessibility: text => { spoken.push(text); } }, Share: { async share(d) { calls.push(['native', d.message]); if (native === 'rejected') throw new Error('fictional dismissal'); return { action: native }; } } },
     'expo-router': { Redirect: 'Redirect', router: {}, useLocalSearchParams: () => ({ id: '17' }) },
-    '../../api': { useApi: () => ({ data: order, reload() {} }), api() { assert.fail('receipt sharing must not make an API call'); } },
+    '../../api': { apiSessionRevision: () => 1, useApi: () => ({ data: order, reload() {} }), api() { assert.fail('receipt sharing must not make an API call'); } },
     '../../model': model, '../../parts': { statusText: () => 'complete', useFormat: () => ({ time: v => String(v) }) },
     '../../receipt-payment': { fareLines: () => [['fare', '21']], receiptPaymentSummary: () => ({ line: 'cash', subtitle: 'cash', totalLabel: 'total' }), receiptTotal: o => o.price },
     '../../receipt-actions': { receiptActions: () => ({ again: null }) }, '../../ride-pricing-views': controls('ReceiptCashHeader ReceiptRatingCard ReceiptTipNote'),
@@ -106,25 +106,45 @@ for (const language of ['en', 'ar']) {
   });
 }
 
-function renderReceiptRatings(language, order) {
+function renderReceiptRatings(language, order, { loseFirstReply = false } = {}) {
   const c = copy[language], apiCalls = [], reloaded = [];
+  const slots = [];
+  let cursor = 0, revision = 1;
+  const react = {
+    useState(initial) {
+      const slot = cursor++;
+      if (!(slot in slots)) slots[slot] = initial;
+      return [slots[slot], value => { slots[slot] = typeof value === 'function' ? value(slots[slot]) : value; }];
+    },
+    useRef: initial => slots[cursor++] ??= { current: initial },
+    useEffect() {},
+  };
+  const once = renderModule('../src/use-once.ts', { react });
   const { default: Screen } = renderModule('../src/app/receipt/[id].tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    react: { useState: v => [v, () => {}], useRef: current => ({ current }), useEffect() {} },
+    react,
     'react-native': { View: 'View', Platform: { OS: 'web' }, StyleSheet: { create: x => x }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => ({}) } },
     'expo-router': { Redirect: 'Redirect', router: {}, useLocalSearchParams: () => ({ id: String(order.id) }) },
-    '../../api': { useApi: () => ({ data: order, reload: async () => { reloaded.push(order.id); } }), api: async (path, body) => { apiCalls.push([path, body]); } },
+    '../../api': {
+      apiSessionRevision: () => revision,
+      useApi: () => ({ data: order, reload: async () => { reloaded.push(order.id); } }),
+      async api(path, body) {
+        apiCalls.push([path, body]);
+        if (loseFirstReply && apiCalls.length === 1) throw new Error('lost reply');
+      },
+    },
     '../../model': model, '../../parts': { statusText: () => 'complete', useFormat: () => ({ time: v => String(v) }) },
     '../../receipt-payment': { fareLines: () => [['fare', '21']], receiptPaymentSummary: () => ({ line: 'cash', subtitle: 'cash', totalLabel: 'total' }), receiptTotal: o => o.price },
     '../../receipt-actions': { receiptActions: () => ({ again: null }) },
     '../../ride-pricing-views': controls('ReceiptCashHeader ReceiptRatingCard ReceiptTipNote'),
     '../../shop-ui': { qtyLabel: String, reorderShop() {} },
     '../../session': { useSession: () => ({ me: { user: { id: 1, role: 'customer' }, settings: { commission: 0 } } }) },
-    '../../use-once': { useOnce: () => fn => fn() }, '../../use-text-scale': { useTextScale: () => 1 },
+    '../../use-once': once, '../../use-text-scale': { useTextScale: () => 1 },
     '../../theme': theme, '../../theme-context': themeContext, '../../wind-kit': controls('SkeletonCard SkeletonList'),
     '../../ui': { ...controls('Appear Badge Button ErrorText Header Loading Logo Row Screen Txt'), fill, haptic: { success() {}, error() {} }, useCopy: () => ({ c, language, money: n => `₪${n}`, err: String, rtl: language === 'ar' }) },
   });
-  return { cards: all(Screen(), 'ReceiptRatingCard'), apiCalls, reloaded };
+  const render = () => { cursor = 0; return all(Screen(), 'ReceiptRatingCard'); };
+  return { cards: render(), render, apiCalls, reloaded, changeSession: () => { revision++; } };
 }
 
 function renderRatingCard(language, props) {
@@ -140,7 +160,7 @@ function renderRatingCard(language, props) {
 }
 
 const shopReceiptOrder = (extra = {}) => ({
-  id: 19, customerId: 1, status: 'completed', service: 'shop', option: 'shop',
+  id: 19, customerId: 1, driverId: 2, status: 'completed', service: 'shop', option: 'shop',
   pickupCity: 'tulkarm', dropoffCity: 'tulkarm', price: 15, discount: 0, completedAt: 10, updatedAt: 11,
   driverName: 'Sami', rating: null,
   shop: { merchantName: 'Fresh Bakery', merchantRating: null, lines: [], goodsAgorot: 500, deliveryFeeAgorot: 1000, serviceFeeAgorot: 0, role: 'customer' },
@@ -191,5 +211,32 @@ for (const language of ['en', 'ar']) {
 
     const merchantView = renderReceiptRatings(language, shopReceiptOrder({ customerId: null, shop: { ...shopReceiptOrder().shop, role: 'merchant' } }));
     assert.equal(merchantView.cards.length, 0, 'merchant never receives shopper rating controls on the receipt');
+    const otherCustomer = renderReceiptRatings(language, shopReceiptOrder({ customerId: 9 }));
+    assert.equal(otherCustomer.cards.length, 0);
+
+    const noCaptain = renderReceiptRatings(language, shopReceiptOrder({ driverId: null }));
+    assert.equal(noCaptain.cards.length, 1);
+    assert.equal(noCaptain.cards[0].buttonVariant, 'primary');
+    noCaptain.cards[0].onSubmit(3);
+    assert.deepEqual(noCaptain.apiCalls, [['/orders/19/shop/rate', { rating: 3 }]]);
+  });
+
+  test(`${language}: a lost receipt reply can be retried and each acknowledgement stays with its target and session`, async () => {
+    const receipt = renderReceiptRatings(language, shopReceiptOrder(), { loseFirstReply: true });
+    receipt.cards[0].onSubmit(5);
+    receipt.cards[0].onSubmit(1);
+    await new Promise(resolve => setImmediate(resolve));
+    const [captain, shop] = receipt.render();
+    assert.match(captain.error, /lost reply/);
+    assert.equal(shop.error, '');
+    captain.onSubmit(5);
+    await new Promise(resolve => setImmediate(resolve));
+    const [savedCaptain, pendingShop] = receipt.render();
+    assert.deepEqual(receipt.apiCalls, [['/orders/19/rate', { rating: 5 }], ['/orders/19/rate', { rating: 5 }]]);
+    assert.equal(savedCaptain.rating, 5, 'acknowledgement survives a reload that still returns the previous order');
+    assert.equal(pendingShop.rating, null);
+    assert.equal(pendingShop.buttonVariant, 'primary');
+    receipt.changeSession();
+    assert.equal(receipt.render()[0].rating, null);
   });
 }

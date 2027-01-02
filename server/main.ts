@@ -9,7 +9,7 @@ import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
-import { emptyDriverStats, maskShopRatings, serviceStatKey, submitOrderRating, toCustomerStats, toDriverStats, visibleShopperRating, type CustomerStats } from './domain/ratings.ts';
+import { emptyDriverStats, serviceStatKey, submitOrderRating, toCustomerStats, toDriverStats, visibleShopperRating, type CustomerStats } from './domain/ratings.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { isShopRefund, versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
@@ -773,7 +773,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: shopStops(maskShopRatings(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop), owner), exposure.precise) }),
+    ...(r.service === 'shop' && { shop: shopStops(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop) ?? undefined, exposure.precise) }),
   };
 }
 
@@ -4857,11 +4857,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
   if (!ids.length) return [];
   const rows = await all(`${orderSelect} WHERE o.id IN (${ids.map(() => '?').join(',')}) ORDER BY o.id DESC`, ...ids);
   const orders = await toOrders(rows, viewer);
-  const visibleRatings = orders.filter(order => {
-    const personal = (!viewer.accountMode || viewer.accountMode === 'personal') && order.customerId === viewer.id;
-    const captain = (!viewer.accountMode || viewer.accountMode === 'captain') && order.driverId === viewer.id;
-    return order.driverId && (viewer.role === 'admin' || personal || captain);
-  });
+  const visibleRatings = orders.filter(order => order.driverId && canSeeJourneyDriverRating(viewer, order.customerId));
   const stats = await driverStatsBatch([...new Set(visibleRatings.map(order => order.driverId!))]);
   for (const order of visibleRatings) order.driverRating = stats.get(serviceStatKey(order.driverId!, order.service))?.rating ?? null;
   return orders;

@@ -25,6 +25,7 @@ import {
 import { needStaff, staffActor } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
 import { shopCollection } from './money.ts';
+import { shopRatingFields, submitShopRating, toMerchantRating } from './ratings.ts';
 import { moneyDecision, readShopMoneyReceipt, recordPayout } from './shop-money.ts';
 import { cashSnapshotOf } from './shop-refund-books.ts';
 import { recordShopRefund, refundCredits, type FundedRefund } from './shop-refund-custody.ts';
@@ -630,8 +631,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const ph = merchantIds.map(() => '?').join(',');
       for (const row of await db.all(`SELECT merchant_id, COUNT(merchant_rating) AS rating_count, AVG(merchant_rating) AS rating
         FROM shop_orders WHERE merchant_id IN (${ph}) GROUP BY merchant_id`, ...merchantIds)) {
-        const count = Number(row.rating_count);
-        ratings.set(Number(row.merchant_id), { rating: count >= 3 ? Math.round(Number(row.rating) * 10) / 10 : null, ratingCount: count >= 3 ? count : null });
+        ratings.set(Number(row.merchant_id), toMerchantRating(row));
       }
     }
     const days = await shopDays(db, merchantIds);
@@ -656,9 +656,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
       GROUP BY l.item_id HAVING COUNT(DISTINCT l.order_id) >= 3 ORDER BY orders DESC, l.item_id LIMIT 4`, m.id, Date.now() - 30 * DAY);
     const popularItemIds = popular.length >= 2 ? popular.map(row => Number(row.item_id)) : [];
     const ratingRow = await db.one('SELECT COUNT(merchant_rating) AS rating_count, AVG(merchant_rating) AS rating FROM shop_orders WHERE merchant_id = ?', m.id);
-    const ratingCount = Number(ratingRow?.rating_count ?? 0);
     const merchant = await merchantView(m);
-    return { merchant: { ...merchant, rating: ratingCount >= 3 ? Math.round(Number(ratingRow?.rating) * 10) / 10 : null, ratingCount: ratingCount >= 3 ? ratingCount : null }, items: items.map(itemView), popularItemIds };
+    return { merchant: { ...merchant, ...toMerchantRating(ratingRow) }, items: items.map(itemView), popularItemIds };
   });
   route('GET', '/api/shop/search', async ({ user, query }) => {
     need(user, 'customer', 'admin'); await available();
@@ -818,8 +817,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(role === 'driver' && s.merchant_state === 'ready' && { readySnapshotId: Number(s.ready_snapshot_id ?? 0) }),
       pickupCode: role === 'merchant' || role === 'admin' ? s.pickup_code : null,
       returnCode: canSeeReturnCode && r.status === 'returning' ? r.return_code ?? null : null,
-      merchantRating: s.merchant_rating ?? null,
-      customerRatingByMerchant: role === 'merchant' || role === 'admin' ? s.customer_rating_by_merchant ?? null : null, fault: (fault?.result as ShopFault) ?? null,
+      ...shopRatingFields(s, role), fault: (fault?.result as ShopFault) ?? null,
       review, refundAgorot,
       ...(role === 'merchant' && !['completed', 'cancelled', 'returned'].includes(String(r.status)) && { shopNote: String(r.detail ?? '') }),
       ...(role === 'merchant' && accepted && !handoverStarted && { landmark: r.dropoff_note ?? null, customerPhone: r.contact ?? r.recipient_phone ?? null }),
@@ -1352,13 +1350,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
   // CON-08: the customer rates the shop and the shop rates the customer, separately from the captain, once each.
   route('POST', '/api/orders/:id/shop/rate', async ({ user, params, body }) => inTx(async () => {
     await tablesReady();
-    const r = await db.one("SELECT * FROM orders WHERE id = ? AND service = 'shop'", Number(params[0])) ?? fail(404, 'not_found');
+    const r = await db.one(`SELECT * FROM orders WHERE id = ? AND service = 'shop'${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     const role = await roleOn(r, user);
-    const stars = Number.isInteger(body.rating) && body.rating >= 1 && body.rating <= 5 ? body.rating as number : fail(400, 'invalid_input');
-    if (role !== 'customer' && role !== 'merchant') fail(404, 'not_found');
-    if (r.status !== 'completed' && !(role === 'merchant' && r.status === 'returned')) fail(409, 'cannot_rate');
-    const column = role === 'customer' ? 'merchant_rating' : 'customer_rating_by_merchant';
-    if (!(await db.run(`UPDATE shop_orders SET ${column} = ? WHERE order_id = ? AND (${column} IS NULL OR ${column} = ?)`, stars, r.id, stars)).changes) fail(409, 'cannot_rate');
+    await submitShopRating({ db, order: r, role, body, fail });
     return getOrder(r.id, user);
   }));
 
