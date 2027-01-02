@@ -17,13 +17,28 @@ export async function alertTarget(db: Pick<Persistence, 'one'>): Promise<{ sourc
   return process.env.WIND_ALERT_USER_ID?.trim() ? { source: 'server', id: alertAccountId() } : { source: null, id: null };
 }
 
+type AlertProblemContext = {
+  source: AlertState['source'];
+  id: number | null;
+  account: Row | undefined;
+  reachable: (userId: number) => Promise<boolean>;
+};
+
+const resolveAlertProblem = async ({ source, id, account, reachable }: AlertProblemContext): Promise<AlertProblem | null> => {
+  if (source === null) return 'not_set';
+  if (id === null) return 'not_an_account';
+  if (!account) return 'missing';
+  if (account.role === 'admin') return 'administrator';
+  if (account.status !== 'active') return 'inactive';
+  if (await reachable(Number(account.id))) return null;
+  return 'no_notifications';
+};
+
 /** `reachable` says whether this account has a phone or browser that a safety alert can ring. */
 export async function alertState(db: Pick<Persistence, 'one'>, reachable: (userId: number) => Promise<boolean>): Promise<AlertState> {
   const { source, id } = await alertTarget(db);
   const account = id === null ? undefined : await db.one("SELECT id, name, phone, role, status FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'", id);
-  const problem: AlertProblem | null = source === null ? 'not_set' : id === null ? 'not_an_account' : !account ? 'missing'
-    : account.role === 'admin' ? 'administrator' : account.status !== 'active' ? 'inactive'
-    : await reachable(Number(account.id)) ? null : 'no_notifications';
+  const problem = await resolveAlertProblem({ source, id, account, reachable });
   return { source, accountId: id, name: account?.name ?? null, phone: account?.phone ?? null, problem };
 }
 
