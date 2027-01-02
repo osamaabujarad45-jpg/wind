@@ -5001,7 +5001,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
     }
     const rate = await driverRate(user.id, r.service as Service);
     const door = doorAtDelivery ? (r.service === 'shop' ? await shop.doorCash(r, body) : doorCash(r.price, r.discount, body, fail)) : null;
-    const end = finishCommission(r, next, door, r.commission ?? commissionOn(r.price, rate));
+    const end = finishCommission({ order: r, next, door, booked: r.commission ?? commissionOn(r.price, rate) });
     await persistence.savepoint(async () => {
       // A11: the five door columns are one immutable fact (write-once triggers in both schemas).
       // When door cash was already recorded at pickup (sender-paid parcel) or is absent (ride/return), leave the five columns untouched.
@@ -5017,7 +5017,7 @@ async function advanceOrder(user: User, id: number, body: Row, requestId: string
       else if (!noCode) (await rewardReferral(r.id, now)); // a ride ended on the driver's word proves no trip: no referral credit
       // Written once the ride has really ended, so a refused completion leaves no record and pages nobody (Haiku PR #117).
       if (noCode) (await run(`INSERT INTO security_events (actor_id, order_id, action, created_at) VALUES (?, ?, 'RIDE_ENDED_WITHOUT_CODE', ?)`, user.id, r.id, now));
-      await recordUnpaidFare(persistence, end, user.id, r.id, now);
+      await recordUnpaidFare(persistence, end, { actorId: user.id, orderId: r.id, at: now });
       await shop.afterFinish(r, next, user.id, body);
       await shippingTripPay(r, next, user.id);
       if (next === 'returned') await settleReturnCash(r, user.id, false);

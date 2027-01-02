@@ -3,7 +3,10 @@ import type { Persistence, Row } from '../db/persistence.ts';
 
 type Handler = (ctx: { user: User; params: string[]; body: Row }) => Promise<unknown>;
 type Door = { collectedCents: number; varianceReason: string | null } | null;
+type Finish = { order: Row; next: string; door: Door; booked: number };
 type Completion = { unpaid: boolean; commission: number; droppedCents: number };
+type Occasion = { actorId: number; orderId: number; at: number };
+type LaterPayment = { user: User; orderId: number; reason: string };
 type Deps = {
   db: Persistence;
   need: (user: User, role: 'admin') => void;
@@ -44,25 +47,27 @@ export const unpaidFareSql = (orders: string) => `(${orders}.commission = 0 AND 
   AND NOT EXISTS (SELECT 1 FROM security_events pl WHERE pl.order_id = ${orders}.id AND pl.action = '${FARE_PAID_LATER}'))`;
 
 /** What a finished order owes Wind: nothing on a return (DRV-17) and nothing on a fare nobody paid. */
-export function finishCommission(order: Row, next: string, door: Door, booked: number): Completion {
+export function finishCommission({ order, next, door, booked }: Finish): Completion {
   const unpaid = next === 'completed' && fareUnpaid(order, door);
   return { unpaid, commission: unpaid || next === 'returned' ? 0 : booked, droppedCents: Math.round(Number(booked) * 100) };
 }
 
-const addEvent = (db: Persistence, actorId: number, orderId: number, action: string, detail: Row, at: number) =>
+const addEvent = (db: Persistence, { actorId, orderId, at, action, detail }: Occasion & { action: string; detail: Row }) =>
   db.run('INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
     actorId, orderId, action, JSON.stringify(detail), at);
 
 /** Written in the completion's own transaction, so a refused completion leaves no record. */
-export async function recordUnpaidFare(db: Persistence, end: Completion, actorId: number, orderId: number, at: number) {
-  if (end.unpaid) await addEvent(db, actorId, orderId, FARE_UNPAID, { commissionCents: end.droppedCents }, at);
+export async function recordUnpaidFare(db: Persistence, end: Completion, occasion: Occasion) {
+  if (end.unpaid) await addEvent(db, { ...occasion, action: FARE_UNPAID, detail: { commissionCents: end.droppedCents } });
 }
 
 const droppedCents = (event: Row) => Number(JSON.parse(String(event.detail)).commissionCents);
 
+const finishedUnpaid = (order: Row) => order.status === 'completed' && fareUnpaid(order, null);
+
 /** For the captain on the order and support: the commission Wind dropped, until a later payment is recorded. */
 export async function unpaidFareView(db: Persistence, order: Row, visible: boolean) {
-  if (!visible || order.status !== 'completed' || !fareUnpaid(order, null)) return {};
+  if (!visible || !finishedUnpaid(order)) return {};
   const event = await db.one(`SELECT e.detail FROM security_events e JOIN orders o ON o.id = e.order_id
     WHERE o.id = ? AND e.action = '${FARE_UNPAID}' AND ${unpaidFareSql('o')} ORDER BY e.id LIMIT 1`, order.id);
   return event ? { fareUnpaid: { commissionCents: droppedCents(event) } } : {};
@@ -77,14 +82,14 @@ async function lockUnpaidOrder({ db, fail }: Deps, orderId: number) {
   return { driverId: Number(order.driver_id), commissionCents: droppedCents(event) };
 }
 
-async function restoreCommission(deps: Deps, user: User, orderId: number, reason: string) {
+async function restoreCommission(deps: Deps, { user, orderId, reason }: LaterPayment) {
   await deps.needCashFinance(user, true);
   const { driverId, commissionCents } = await lockUnpaidOrder(deps, orderId);
   await deps.lockCashDriver(driverId);
   if (!await deps.settleableDriver(driverId)) deps.fail(404, 'not_found'); // a closed captain account keeps no balance to charge
-  const now = Date.now();
-  await deps.db.run('UPDATE orders SET commission = ?, updated_at = ? WHERE id = ?', commissionCents / 100, now, orderId);
-  await addEvent(deps.db, user.id, orderId, FARE_PAID_LATER, { commissionCents, reason }, now);
+  const at = Date.now();
+  await deps.db.run('UPDATE orders SET commission = ?, updated_at = ? WHERE id = ?', commissionCents / 100, at, orderId);
+  await addEvent(deps.db, { actorId: user.id, orderId, at, action: FARE_PAID_LATER, detail: { commissionCents, reason } });
   await deps.postOrderJournals(orderId);
   await deps.tellDriver(driverId);
 }
@@ -100,7 +105,7 @@ export function registerUnpaidFareRoutes(route: (method: string, path: string, h
     const reason = deps.text(body.reason, 500);
     if (reason.length < 5) deps.fail(400, 'invalid_input');
     const orderId = Number(params[0]);
-    await deps.settle(() => restoreCommission(deps, user, orderId, reason));
+    await deps.settle(() => restoreCommission(deps, { user, orderId, reason }));
     return deps.getOrder(orderId, user);
   });
 }

@@ -181,8 +181,8 @@ try {
       const refunded = 0 - at('merchant', 'refund'), rate = Number((await one('SELECT commission_bps b FROM merchants WHERE id = ?', s.merchant_id)).b);
       const charged = Math.round(goods * rate / 10_000);
       assert.equal(at('merchant', 'commission') + charged - Math.round(refunded * charged / goods), 0, `${why}: commission is on goods kept`);
-      const unpaid = o.variance_reason === 'CUSTOMER_DID_NOT_PAY'; // Wind drops its cut of the delivery, and only that
-      assert.equal(o.commission, unpaid ? 0 : commissionOn(fee / 100, defaultSettings.commission), `${why}: the captain's commission is on a delivery fee someone paid`);
+      const captainRate = defaultSettings.commission * Number(o.variance_reason !== 'CUSTOMER_DID_NOT_PAY'); // Wind drops its cut of the delivery, and only that
+      assert.equal(o.commission, commissionOn(fee / 100, captainRate), `${why}: the captain's commission is on a delivery fee someone paid`);
       assert.equal(sum(book, r => r.kind === 'trip_pay' && !/reattempt/.test(r.business_ref)), 0, `${why}: a delivered trip is paid at the door`);
     } else {
       assert.equal(o.collected_cents, null, `${why}: nobody paid`);
