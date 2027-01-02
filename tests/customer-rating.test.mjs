@@ -5,10 +5,13 @@ import { rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apiCaller } from './support/api.mjs';
+import { verifyPerServiceRatings } from './support/rating-scenarios.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'wind-customer-rating-'));
 process.env.DB_PATH = join(dir, 'test.db');
-process.env.WIND_ENABLED_SERVICES = 'parcel,ride';
+process.env.WIND_ENABLED_SERVICES = 'parcel,ride,shop';
+process.env.WIND_PROFILE_SWITCHING = '0';
+delete process.env.WIND_SHOP_TOWN;
 delete process.env.OSRM_URL;
 const { shutdown, server, promote } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
@@ -48,6 +51,7 @@ try {
 
   // ---- a new customer: drivers see "new", the customer sees nothing ----
   let order = await book();
+  const firstRideId = order.id;
   assert.deepEqual(await jobStats(order.id), { rating: null, trips: 0 });
   assert.equal(order.customerStats, undefined);
   assert.equal(order.customerRating, null);
@@ -95,7 +99,9 @@ try {
   assert.equal((await call(`/orders/${order.id}`, { token: admin.token })).customerRating, 4, 'the first claim stands');
   await call(`/orders/${order.id}/rate`, { token: sami.token, body: { customerRating: 4 } }); // replay of a lost response
 
-  console.log('Customer rating checks passed: drivers rate once, see the record from 3 ratings, customers never see it.');
+  await verifyPerServiceRatings({ call, advance, admin, customer, sami, rami, rideId: firstRideId, expectedRideTrips: 4 });
+
+  console.log('Customer rating checks passed: drivers rate once, per-service ratings stay isolated, and shopper ratings stay private.');
 } finally {
   await shutdown();
   rmSync(dir, { recursive: true, force: true });

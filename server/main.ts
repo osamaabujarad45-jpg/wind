@@ -9,6 +9,7 @@ import { resolveDbMode, runtimePersistence } from './db/runtime.ts';
 import { databaseUnavailable } from './http/database-errors.ts';
 import { preloadLink, webChunksIn, type WebChunks } from './domain/web-preload.ts';
 import { customerStatistics, driverStatistics } from './domain/statistics.ts';
+import { emptyDriverStats, maskShopRatings, serviceStatKey, submitOrderRating, toCustomerStats, toDriverStats, visibleShopperRating, type CustomerStats } from './domain/ratings.ts';
 import { durableProtocolAvailable, enqueuePush, publicEvent } from './domain/events.ts';
 import { versionedCommand } from './domain/commands.ts';
 import { holdsPhoneNumber, PhoneIdentity, registerPhoneRoutes } from './domain/phone-identity.ts';
@@ -472,7 +473,7 @@ const orderSelect = `SELECT o.*, c.name customer_name, d.name driver_name, d.pho
   FROM orders o JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
   LEFT JOIN driver_locations l ON l.driver_id = o.driver_id AND l.updated_at >= COALESCE(o.assigned_at, 0) LEFT JOIN order_disputes od ON od.order_id = o.id`;
 
-type JobCardData = { customers: Map<number, { rating: number | null; trips: number }>;
+type JobCardData = { customers: Map<string, CustomerStats>;
   offers: Map<number, { price: number; createdAt: number }>; codGoods?: Map<number, number>; shop?: ShopBatch };
 
 const privateSqliteCustody = () => persistence.backend === 'sqlite' && privateAdminEnabled();
@@ -668,7 +669,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     ...(personal && r.service === 'parcel' && r.pickup_code ? { pickupCode: r.pickup_code as string } : {}),
     ...(assigned && r.service === 'parcel' && r.pickup_code ? { pickupCodeRequired: true as const } : {}),
     ...(Number(r.proof_failures ?? 0) >= 5 && (owner || assigned || viewer.role === 'admin') && activeStatuses.includes(r.status) ? { proofLocked: true as const } : {}),
-    rating: r.rating ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+    rating: visibleShopperRating(owner, r.rating), createdAt: r.created_at, updatedAt: r.updated_at,
     // Stage times for the status timeline: known only where the state was reached.
     assignedAt: r.assigned_at ?? null, pickedUpAt: r.picked_up_at ?? null, completedAt: r.completed_at ?? null,
     sharing: personal && !!r.share_token_hash, scheduledFor: r.scheduled_for ?? null, discount: r.discount ?? 0,
@@ -712,7 +713,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     driverPlate: owner || assigned || viewer.role === 'admin' ? r.driver_plate ?? null : null,
     driverLocation: live && (owner || assigned) ? { latitude: r.loc_lat, longitude: r.loc_lng, updatedAt: r.loc_at, ageSeconds: Math.max(0, Math.round((Date.now() - r.loc_at) / 1000)),
       heading: r.loc_heading ?? null, accuracy: r.loc_accuracy ?? null } : null,
-    recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: r.price_rating ?? null, routeKm: r.route_km ?? null,
+    recommendedPrice: r.service === 'shop' ? null : r.recommended_price ?? null, priceRating: visibleShopperRating(owner, r.price_rating), routeKm: r.route_km ?? null,
     ...(r.cash_payer ? { cashPayer: r.cash_payer as CashPayer } : {}),
     paymentMethod: (r.payment_method ?? 'cash') as PaymentRailId, // Horizon 2 Pillar 4: rows before the column read as cash
     // Pillar 5: a digital rail's provider evidence, read-only, to the parties and admins; cash orders never carry the field.
@@ -730,7 +731,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     // Drivers rate the customer; customers never see per-order or summary ratings (SPEC-customer-rating.md).
     customerRating: assigned || viewer.role === 'admin' ? r.customer_rating ?? null : null,
     ...(viewer.role === 'driver' && (assigned || r.status === 'searching') && { customerStats: cards
-      ? cards.customers.get(Number(r.customer_id)) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id) }),
+      ? cards.customers.get(serviceStatKey(Number(r.customer_id), String(r.service))) ?? { rating: null, trips: 0 } : await customerStats(r.customer_id, r.service) }),
     ...(personal && r.status === 'searching' && r.service !== 'shop' && r.recommended_price != null && {
       offers: batch ? batch.offers.get(r.id) ?? [] : (await offersFor([r])).get(r.id) ?? [],
     }),
@@ -757,7 +758,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     ...(dispatchInfo ? { dispatch: dispatchInfo as Order['dispatch'] } : {}),
     ...(rideInfo ? { ride: rideInfo as Order['ride'] } : {}),
     ...(scopeInfo ? { declaredScope: scopeInfo as Order['declaredScope'] } : {}),
-    ...(r.service === 'shop' && { shop: (await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop)) ?? undefined }),
+    ...(r.service === 'shop' && { shop: maskShopRatings(await (batch?.shopView ?? shop.view)(r, viewer, driverTrackingEnded, batch?.shopBatch ?? cards?.shop), owner) }),
   };
 }
 
@@ -777,7 +778,7 @@ async function toOrders(rows: Row[], viewer: User, journey = false): Promise<Ord
         if (!journey) return order;
         const { reader, ride } = await load();
         if (order.driverId && (viewer.role === 'admin' || row.customer_id === viewer.id || row.driver_id === viewer.id))
-          order.driverRating = ratings?.get(order.driverId)?.rating ?? null;
+          order.driverRating = ratings?.get(serviceStatKey(order.driverId, order.service))?.rating ?? null;
         return journeyOrder(reader, ride ?? rideLifecycle, order, viewer);
       })));
     }
@@ -796,9 +797,9 @@ const offerOpen = `AND f.created_at > ? AND u.status = 'active'
     OR (EXISTS(SELECT 1 FROM orders t WHERE t.id = f.order_id AND ${poolableSql('t')})
       AND NOT EXISTS(SELECT 1 FROM orders b WHERE b.driver_id = u.id AND b.status IN (${activeSql}) AND NOT ${poolableSql('b')})))
   AND NOT EXISTS(SELECT 1 FROM order_releases x WHERE x.order_id = f.order_id AND x.driver_id = u.id)`;
-const driverStats = (id: number): Promise<DriverStats> => driverStatistics(persistence, id, finishedSql);
+const driverStats = (id: number, service?: Service): Promise<DriverStats> => driverStatistics(persistence, id, finishedSql, service);
 /** The customer's record as drivers see it; fewer than three ratings never exposes an average. */
-const customerStats = (id: number) => customerStatistics(persistence, id, finishedSql);
+const customerStats = (id: number, service?: Service) => customerStatistics(persistence, id, finishedSql, service);
 const myOffer = async (orderId: number, driverId: number) => {
   const f = (await one('SELECT price, created_at FROM order_offers WHERE order_id = ? AND driver_id = ? AND created_at > ?', orderId, driverId, Date.now() - OFFER_TTL));
   return f ? { price: f.price as number, createdAt: f.created_at as number } : null;
@@ -807,17 +808,15 @@ const myOffer = async (orderId: number, driverId: number) => {
 // A job page can contain 50 customers and 50 offers. Fetch each relation once per request;
 // neither result is cached across requests, so ratings and the driver's offers stay current.
 async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> {
-  const customers = new Map<number, { rating: number | null; trips: number }>();
+  const customers = new Map<string, CustomerStats>();
   const offers = new Map<number, { price: number; createdAt: number }>();
   if (!rows.length) return { customers, offers };
   const customerIds = [...new Set(rows.map(row => Number(row.customer_id)))];
   const orderIds = rows.filter(row => row.status === 'searching').map(row => Number(row.id));
-  const stats = await all(`SELECT customer_id, AVG(customer_rating) rating, COUNT(customer_rating) rated,
+  const stats = await all(`SELECT customer_id, service, AVG(customer_rating) rating, COUNT(customer_rating) rated,
     COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
-    WHERE customer_id IN (${customerIds.map(() => '?').join(',')}) GROUP BY customer_id`, ...customerIds);
-  for (const row of stats) customers.set(Number(row.customer_id), {
-    rating: Number(row.rated) >= 3 ? Math.round(Number(row.rating) * 10) / 10 : null, trips: Number(row.trips),
-  });
+    WHERE customer_id IN (${customerIds.map(() => '?').join(',')}) GROUP BY customer_id, service`, ...customerIds);
+  for (const row of stats) customers.set(serviceStatKey(Number(row.customer_id), String(row.service)), toCustomerStats(row));
   const rowsWithOffers = orderIds.length ? await all(`SELECT order_id, price, created_at FROM order_offers
     WHERE driver_id = ? AND created_at > ? AND order_id IN (${placeholders(orderIds)})`, driverId, Date.now() - OFFER_TTL, ...orderIds) : [];
   for (const row of rowsWithOffers) offers.set(Number(row.order_id), { price: Number(row.price), createdAt: Number(row.created_at) });
@@ -827,15 +826,12 @@ async function jobCardData(rows: Row[], driverId: number): Promise<JobCardData> 
   return { customers, offers, codGoods, shop: shopBatch };
 }
 async function driverStatsBatch(ids: number[]) {
-  const stats = new Map<number, DriverStats>();
+  const stats = new Map<string, DriverStats>();
   if (!ids.length) return stats;
-  const rows = await all(`SELECT driver_id, AVG(rating) rating, AVG(price_rating) price_rating,
+  const rows = await all(`SELECT driver_id, service, AVG(rating) rating, AVG(price_rating) price_rating,
     COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
-    WHERE driver_id IN (${placeholders(ids)}) GROUP BY driver_id`, ...ids);
-  const tenth = (value: unknown) => value == null ? null : Math.round(Number(value) * 10) / 10;
-  for (const row of rows) stats.set(Number(row.driver_id), {
-    rating: tenth(row.rating), priceRating: tenth(row.price_rating), trips: Number(row.trips),
-  });
+    WHERE driver_id IN (${placeholders(ids)}) GROUP BY driver_id, service`, ...ids);
+  for (const row of rows) stats.set(serviceStatKey(Number(row.driver_id), String(row.service)), toDriverStats(row));
   return stats;
 }
 
@@ -892,18 +888,18 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
   const shopReady = Boolean(candidates[0]!.shop_ready), rateAt = Date.now();
   const orderIds = [...new Set(affordable.map(row => Number(row.order_id)))];
   const holds = new Map<number, number>();
-  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; stats: DriverStats; exposure: number; rate: number }>();
+  const eligible = new Map<number, { load: Awaited<ReturnType<typeof activeLoad>>; statsByService: Map<string, DriverStats>; exposure: number; rate: number }>();
   for (let start = 0; start < drivers.length; start += 250) {
     const ids = drivers.slice(start, start + 250);
     const reader = pageReader(ids, 'driver');
-    // Fold cash, effective plan, rating and order holds into the former driver-stats read, not a new query per offer.
+    // Fold cash, effective plan, per-service rating and order holds into the former driver-stats read, not a new query per offer.
     const [cash, lapsed] = await Promise.all([offerCashData(ids, start === 0 ? orderIds : [], shopReady, rateAt), eligibility.expiredDriverIds(ids, now)]);
     for (const [id, hold] of cash.holds) holds.set(id, hold);
     for (const id of ids) {
       const snapshot = cash.drivers.get(id);
       if (!snapshot || (accountModes && !await captainOnline(reader, id, now))) continue;
       if (lapsed.has(id)) continue;
-      eligible.set(id, { load: await activeLoad(id, reader), stats: snapshot.stats, exposure: snapshot.exposure, rate: snapshot.pro ? proRate : standardRate });
+      eligible.set(id, { load: await activeLoad(id, reader), statsByService: snapshot.statsByService, exposure: snapshot.exposure, rate: snapshot.pro ? proRate : standardRate });
     }
   }
   for (const f of affordable) {
@@ -913,7 +909,7 @@ async function offersFor(orders: Row[], now = Date.now()): Promise<Map<number, O
       || driverCashCapExceeded(cashCap, driver.exposure, Number(f.price), driver.rate, holds.get(Number(order.id)) ?? 0)) continue;
     const list = offers.get(order.id) ?? [];
     list.push({ driverId: f.driver_id, name: f.name, vehicle: f.vehicle ?? null, price: f.price, createdAt: f.created_at,
-      revision: f.revision as string, ...driver.stats });
+      revision: f.revision as string, ...(driver.statsByService.get(String(order.service)) ?? emptyDriverStats()) });
     offers.set(order.id, list);
   }
   return offers;
@@ -950,7 +946,7 @@ async function getOrder(id: number, viewer: User, liveProtocol = false, recovery
   if (recoveryProtocol) order.recovery = recoveryMetadata(r);
   // The rating Uber shows beside the car, computed for one order only: on a list this would be a stats query per row.
   if (order.driverId && (viewer.role === 'admin' || personal || captain))
-    order.driverRating = (await driverStats(order.driverId)).rating;
+    order.driverRating = (await driverStats(order.driverId, order.service)).rating;
   // The make and colour the captain gave (sign-up tells them riders see it), beside the plate and to the same people.
   if (order.driverPlate && (viewer.role === 'admin' || personal)) order.driverCar = await carWords(persistence, Number(order.driverId), order.driverPlate);
   if ((personal || captain) && r.driver_id != null && r.status === 'completed')
@@ -4093,35 +4089,7 @@ route('POST', '/api/orders/:id/schedule', async ({ user, params, body }) => {
 
 route('POST', '/api/orders/:id/rate', async ({ user, params, body }) => {
   const order = (await getOrder(Number(params[0]), user));
-  // The driver and the price (SPEC-driver-offers.md) are rated separately, each once.
-  const stars = (v: unknown) => v == null ? null : Number(v) >= 1 && Number(v) <= 5 ? Math.round(Number(v)) : fail(409, 'cannot_rate');
-  if (user.id === order.driverId && user.role === 'driver') { // the driver rates the customer, once (SPEC-customer-rating.md)
-    const customerRating = stars(body.customerRating);
-    if (order.status !== 'completed' || customerRating == null || (order.customerRating && order.customerRating !== customerRating)) fail(409, 'cannot_rate');
-    if (order.customerRating === customerRating) return order; // a lost response must not make a saved rating look rejected
-    // T26: the claim is conditional on the column still being empty or already equal, so a concurrent
-    // second rating can neither overwrite the first with a different value nor double-write, while a
-    // replay of a lost response (same value) still succeeds.
-    if (!(await run('UPDATE orders SET customer_rating = ? WHERE id = ? AND (customer_rating IS NULL OR customer_rating = ?)',
-      customerRating, order.id, customerRating)).changes) {
-      const saved = Number((await one('SELECT customer_rating FROM orders WHERE id = ?', order.id))!.customer_rating);
-      if (saved !== customerRating) fail(409, 'cannot_rate');
-    }
-    return (await getOrder(order.id, user));
-  }
-  const rating = stars(body.rating), priceRating = stars(body.priceRating);
-  if (order.customerId !== user.id || order.status !== 'completed' || (rating == null && priceRating == null)
-    || (rating != null && order.rating && order.rating !== rating)
-    || (priceRating != null && order.priceRating && order.priceRating !== priceRating)) fail(409, 'cannot_rate');
-  // T26: each provided column must still be empty or already equal (a raced different value is refused; a
-  // replay of a lost response, alone or beside a new field, still succeeds against the saved row).
-  const claims = [rating != null ? '(rating IS NULL OR rating = ?)' : '', priceRating != null ? '(price_rating IS NULL OR price_rating = ?)' : ''].filter(Boolean);
-  const claimValues = [rating, priceRating].filter(v => v != null);
-  if (!(await run(`UPDATE orders SET rating = COALESCE(?, rating), price_rating = COALESCE(?, price_rating) WHERE id = ?${claims.length ? ` AND ${claims.join(' AND ')}` : ''}`,
-    rating, priceRating, order.id, ...claimValues)).changes) {
-    const saved = (await one('SELECT rating, price_rating FROM orders WHERE id = ?', order.id))!;
-    if ((rating != null && Number(saved.rating) !== rating) || (priceRating != null && Number(saved.price_rating) !== priceRating)) fail(409, 'cannot_rate');
-  }
+  await submitOrderRating({ db: persistence, order, user, body, fail });
   return (await getOrder(order.id, user));
 });
 
@@ -4835,7 +4803,7 @@ const getShopOrdersBatch = async (ids: number[], viewer: User): Promise<Order[]>
     return order.driverId && (viewer.role === 'admin' || personal || captain);
   });
   const stats = await driverStatsBatch([...new Set(visibleRatings.map(order => order.driverId!))]);
-  for (const order of visibleRatings) order.driverRating = stats.get(order.driverId!)?.rating ?? null;
+  for (const order of visibleRatings) order.driverRating = stats.get(serviceStatKey(order.driverId!, order.service))?.rating ?? null;
   return orders;
 };
 const shopDeps: ShopDeps = { db: persistence, need, needActive, fail, text, bookedPoint, normalizePhone, settings,
@@ -5765,24 +5733,36 @@ async function cashExposureCents(driverId: number) {
   const r = (await one(`SELECT ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)} FROM users u WHERE u.id = ?`, driverId));
   return r ? cashExposureFrom(r) : 0;
 }
-/** One read per driver batch: the same settled/active columns used by the accept guard, plus ratings and plan. */
+/** One read per driver batch: the same settled/active columns used by the accept guard, plus per-service ratings and plan. */
 async function offerCashData(ids: number[], orderIds: number[], shopReady: boolean, rateAt: number) {
   const includeHolds = shopReady && orderIds.length > 0;
-  const rows = await all(`WITH chosen AS (SELECT id FROM users WHERE id IN (${placeholders(ids)})),
-    ratings AS (SELECT driver_id, AVG(rating) rating, AVG(price_rating) price_rating,
-      COUNT(*) FILTER (WHERE status IN (${finishedSql})) trips FROM orders
-      WHERE driver_id IN (SELECT id FROM chosen) GROUP BY driver_id)
-    SELECT u.id driver_id, NULL AS order_id, r.rating, r.price_rating, COALESCE(r.trips, 0) trips,
+  const rows = await all(`WITH chosen AS (SELECT id FROM users WHERE id IN (${placeholders(ids)}))
+    SELECT u.id driver_id, NULL AS service, NULL AS order_id, NULL AS rating, NULL AS price_rating, NULL AS trips,
       ${owedColumns(shopReady)}, ${inHandCashColumns(shopReady)},
       EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id = u.id AND s.status = 'active' AND s.ends_at > ? AND s.plan = 'pro' ${accountModes ? '' : "AND u.role = 'driver'"}) AS pro,
-      0 AS next_hold FROM users u JOIN chosen c ON c.id = u.id LEFT JOIN ratings r ON r.driver_id = u.id
-      ${includeHolds ? `UNION ALL SELECT NULL, order_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, goods_cap_agorot + service_fee_agorot
-        FROM shop_orders WHERE order_id IN (${placeholders(orderIds)})` : ''}` , ...ids, rateAt, ...(includeHolds ? orderIds : []));
-  const drivers = new Map<number, { stats: DriverStats; exposure: number; pro: boolean }>(), holds = new Map<number, number>();
-  const tenth = (value: unknown) => value == null ? null : Math.round(Number(value) * 10) / 10;
-  for (const row of rows) if (row.order_id != null) holds.set(Number(row.order_id), Number(row.next_hold));
-    else drivers.set(Number(row.driver_id), { exposure: cashExposureFrom(row), pro: Boolean(row.pro),
-      stats: { rating: tenth(row.rating), priceRating: tenth(row.price_rating), trips: Number(row.trips) } });
+      0 AS next_hold FROM users u JOIN chosen c ON c.id = u.id
+    UNION ALL SELECT driver_id, service, NULL, AVG(rating), AVG(price_rating),
+      COUNT(*) FILTER (WHERE status IN (${finishedSql})),
+      NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+      FROM orders WHERE driver_id IN (SELECT id FROM chosen) GROUP BY driver_id, service
+    ${includeHolds ? `UNION ALL SELECT NULL, NULL, order_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, goods_cap_agorot + service_fee_agorot
+      FROM shop_orders WHERE order_id IN (${placeholders(orderIds)})` : ''}`, ...ids, rateAt, ...(includeHolds ? orderIds : []));
+  const drivers = new Map<number, { statsByService: Map<string, DriverStats>; exposure: number; pro: boolean }>(), holds = new Map<number, number>();
+  const statsByDriver = new Map<number, Map<string, DriverStats>>();
+  for (const row of rows) {
+    if (row.order_id != null) holds.set(Number(row.order_id), Number(row.next_hold));
+    else if (row.service != null) {
+      const id = Number(row.driver_id);
+      const map = statsByDriver.get(id) ?? new Map<string, DriverStats>();
+      map.set(String(row.service), toDriverStats(row));
+      statsByDriver.set(id, map);
+    } else {
+      const id = Number(row.driver_id);
+      const map = statsByDriver.get(id) ?? new Map<string, DriverStats>();
+      statsByDriver.set(id, map);
+      drivers.set(id, { exposure: cashExposureFrom(row), pro: Boolean(row.pro), statsByService: map });
+    }
+  }
   return { drivers, holds };
 }
 const driverCashCapExceeded = (cap: number, exposure: number, price: number, rate: number, hold: number) =>

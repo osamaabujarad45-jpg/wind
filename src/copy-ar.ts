@@ -1091,6 +1091,7 @@ export const ar = {
   receiptCashPaid: 'المدفوع كاش',
   receiptTipNote: 'البقشيش اختياري، كاش مباشر للكابتن، وما بيدخل في هذا الإيصال.',
   receiptRatePrompt: 'كيف كان المشوار مع {name}؟',
+  receiptRateDelivery: 'كيف كان التوصيل مع {name}؟',
   receiptSendRating: 'أرسل التقييم',
   seats: 'عدد المقاعد',
   sharedPriceLabel: 'السعر المقترح لمقاعدك ({n})',

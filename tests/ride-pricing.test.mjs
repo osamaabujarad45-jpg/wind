@@ -109,7 +109,7 @@ assert.equal(copy.en.offerPrice, 'Offer a price');
 assert.equal(copy.ar.offerPrice, 'عرض سعر');
 for (const key of ['rideReviewTo', 'ridePrivateTitle', 'rideSharedTitle', 'rideReviewRule', 'rideRequestCash',
   'jobsNearCount', 'sharedJobFilling', 'sharedJobSeatsCount', 'sharedJobCommissionLine', 'sharedJobYouEarn',
-  'sharedJobFootnote', 'receiptPaidCashTo', 'receiptPromo', 'receiptCashPaid', 'receiptTipNote', 'receiptRatePrompt', 'receiptSendRating']) {
+  'sharedJobFootnote', 'receiptPaidCashTo', 'receiptPromo', 'receiptCashPaid', 'receiptTipNote', 'receiptRatePrompt', 'receiptRateDelivery', 'receiptSendRating']) {
   assert.ok(copy.en[key] && copy.ar[key], `both EN and AR define ${key}`);
 }
 

@@ -1092,6 +1092,7 @@ export const en: Copy = {
   receiptCashPaid: 'Cash paid',
   receiptTipNote: 'A tip is up to you, in cash, straight to the captain. It isn\'t part of this receipt.',
   receiptRatePrompt: 'How was the ride with {name}?',
+  receiptRateDelivery: 'How was delivery with {name}?',
   receiptSendRating: 'Send rating',
   seats: 'Seats',
   sharedPriceLabel: 'Suggested price for your seats ({n})',
