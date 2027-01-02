@@ -64,7 +64,9 @@ const isOrderMember = (order: Row, actor: Actor) =>
 
 const ORDER_PROOF_STAFF_ROLES = new Set(['platform_admin', 'support', 'safety', 'driver_reviewer']);
 
-function canReadPurpose(role: string, purpose: string): boolean {
+type PurposeAccess = { role: string; purpose: string };
+
+function canReadPurpose({ role, purpose }: PurposeAccess): boolean {
   if (role === 'platform_admin') return true;
   if (purpose === 'document') return role === 'driver_reviewer';
   return role === 'support' || role === 'safety';
@@ -97,7 +99,7 @@ export class PrivateObjects {
     if (isOrderMember(order, actor)) return;
     const role = await liveStaffRole(this.db, actor);
     if (!role) this.fail(403, 'forbidden');
-    if (purpose ? !canReadPurpose(role, purpose) : !ORDER_PROOF_STAFF_ROLES.has(role)) this.fail(403, 'forbidden');
+    if (purpose ? !canReadPurpose({ role, purpose }) : !ORDER_PROOF_STAFF_ROLES.has(role)) this.fail(403, 'forbidden');
   }
 
   async upload(actor: Actor, orderId: number, body: Row) {
@@ -144,7 +146,7 @@ export class PrivateObjects {
     const rows = await this.db.all('SELECT * FROM private_objects WHERE order_id=? AND retention_until>? ORDER BY created_at,id', orderId, now);
     if (isOrderMember(order, actor)) return rows.map(serializeObject);
     const role = await liveStaffRole(this.db, actor);
-    return rows.filter(row => !!role && canReadPurpose(role, String(row.purpose))).map(serializeObject);
+    return rows.filter(row => !!role && canReadPurpose({ role, purpose: String(row.purpose) })).map(serializeObject);
   }
 
   async mintRead(actor: Actor, orderId: number, objectId: string) {
