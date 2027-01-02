@@ -3089,14 +3089,13 @@ async function profileAssignmentRefusal(order: Pick<RefusalOrder, 'id' | 'servic
   return await captainOnline(persistence, driverId) ? null : 'captain_offline';
 }
 
-async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
+async function newJobPush(service: Service, orderId: number, customerId: number, exceptDriver = 0, emptyOk = false) {
   if (service === 'shop' && await shop.jobPaused(orderId)) return false;
   // Booking is never refused for this, but one account cannot keep 100 drivers' phones ringing: 5 job alerts per 10 minutes.
-  try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
   const job = await one('SELECT shared, option FROM orders WHERE id = ?', orderId);
   const next = { shared: !!Number(job?.shared ?? 0), option: job?.option == null ? null : String(job.option) };
   const fits = vehicles.filter(v => vehicleServices[v].includes(service) && canTake([], service, next, v));
-  if (!fits.length) return false;
+  if (!fits.length) return emptyOk;
   const reachable = (await nativePushAvailable(persistence))
     ? '(EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id) OR EXISTS(SELECT 1 FROM native_push_tokens n WHERE n.user_id = u.id AND n.disabled_at IS NULL))'
     : 'EXISTS(SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id)';
@@ -3126,19 +3125,22 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
       drivers = drivers.filter((_, index) => !refusals[index]);
     }
   }
+  if (!drivers.length) return emptyOk;
+  try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
   await queuePush(drivers.map(d => d.id as number), 'job', orderId);
   return true;
 }
 /** WP10: a ride starts a deterministic dispatch round when enabled; otherwise the legacy broadcast is unchanged. */
 async function dispatchOrBroadcast(service: Service, orderId: number, customerId: number, exceptDriver = 0) {
-  if (service === 'ride' && await dispatch.startRound(orderId)) return true;
+  if (service === 'ride' && dispatch.enabled() && await dispatch.available()) return Boolean(await dispatch.startRound(orderId));
   return newJobPush(service, orderId, customerId, exceptDriver);
 }
 /** An order back in the pool after a driver left it, by release or block. That driver is excluded; a ride needs a new round, since the old one closed as matched. */
 async function reofferReleased(service: Service, orderId: number, customerId: number, driverId: number) {
-  if (service === 'ride' && dispatch.enabled()) {
+  if (service === 'ride' && dispatch.enabled() && await dispatch.available()) {
     await dispatch.recordRelease(orderId, driverId);
-    if (await dispatch.startRound(orderId)) return;
+    await dispatch.startRound(orderId);
+    return;
   }
   await newJobPush(service, orderId, customerId, driverId);
 }
@@ -3196,7 +3198,7 @@ async function releaseJobAlerts(now: number) {
   await flushPush();
 }
 const openSearch = { db: persistence, fail, need, tx: writeTransaction, getOrder, dispatching: () => dispatch.enabled(), openOffers: offersFor,
-  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id)),
+  ring: (order: Row) => newJobPush(order.service as Service, Number(order.id), Number(order.customer_id), 0, true),
   notify: (customerId: number, orderId: number) => queuePush([customerId], 'unaccepted', orderId) };
 registerOpenSearchRoutes(route, openSearch);
 export async function sweepOpenSearches(now = Date.now()) {

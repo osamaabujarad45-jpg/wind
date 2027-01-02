@@ -152,7 +152,8 @@ export class Dispatch {
     const order = await this.db.one('SELECT * FROM orders WHERE id=? FOR UPDATE', orderId);
     await this.db.one('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', `dispatch:${orderId}`);
     if (!order || order.service !== 'ride' || order.status !== 'searching') return null;
-    return this.startRoundLocked(order, now);
+    const started = await this.startRoundLocked(order, now);
+    return started?.offer ? started : null;
   }
 
   private async verifyVehiclePooling(vehicle: Row, driverId: number, order: Row, req: Row | undefined) {

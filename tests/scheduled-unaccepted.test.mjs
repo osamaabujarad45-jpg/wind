@@ -165,6 +165,98 @@ try {
     assert.equal(await deliverable(kind, 'cancelled'), false, `${kind} is stale once the ride was cancelled`);
   }
   assert.equal(await deliverable('message', 'assigned', captain.user.id), true, 'other order kinds keep their own rules');
+
+  // Ticket #15 (BOOK-05, RIDE-12): zero eligible captains/offers never count as scheduled alert delivery.
+  const jobAlertedAt = async id => {
+    const value = (await persistence.one('SELECT job_alerted_at FROM orders WHERE id = ?', id)).job_alerted_at;
+    return value == null ? null : Number(value);
+  };
+  const jobAlerts = async id => postgres
+    ? Number((await persistence.one("SELECT count(*) AS n FROM domain_events WHERE type = 'notification.requested' AND payload->>'kind' = 'job' AND order_id = ?", id)).n)
+    : Number((await persistence.one("SELECT count(*) AS n FROM push_outbox WHERE kind = 'job' AND order_id = ?", id)).n);
+  const t30Base = Date.now() + 30 * 60_000;
+  const scheduled15 = await addOrder('ride', t30Base + 30 * 60_000);
+  const pastPickup = await addOrder('ride', t30Base - 60_000);
+  // Six empty sweeps exceed the 5-per-10-min job-push limit; empty draws must neither stamp nor burn quota.
+  for (let i = 0; i < 6; i++) {
+    await alertReleasedJobs(t30Base);
+    await settle();
+  }
+  assert.equal(await jobAlertedAt(scheduled15), null, 'T-30 with 0 eligible captains leaves job_alerted_at NULL');
+  assert.equal(await jobAlerts(scheduled15), 0, 'T-30 with 0 eligible captains queues 0 alerts');
+  assert.equal(await jobAlertedAt(pastPickup), null, 'past-pickup order is never stamped');
+  assert.equal(await jobAlerts(pastPickup), 0, 'past-pickup order queues 0 alerts');
+
+  const driver15 = await call('/auth/register', { body: { phone: '0599700103', name: 'Noor', password: 'secret1' } });
+  await persistence.run("UPDATE users SET role = 'driver', status = 'active', vehicle = 'car', approved_at = ? WHERE id = ?", Date.now(), driver15.user.id);
+  const ecdh15 = createECDH('prime256v1');
+  ecdh15.generateKeys();
+  await call('/push/subscribe', { token: driver15.token, body: {
+    endpoint: 'https://fcm.googleapis.com/send/scheduled-15-driver',
+    p256dh: ecdh15.getPublicKey().toString('base64url'),
+    auth: Buffer.alloc(16, 11).toString('base64url'),
+    bindSession: true,
+  } });
+  await alertReleasedJobs(t30Base + 1_000);
+  await settle();
+  assert.equal(await jobAlertedAt(scheduled15), t30Base + 1_000, 'first eligible captain online stamps job_alerted_at');
+  assert.equal(await jobAlerts(scheduled15), 1, 'exactly 1 job alert is queued when a captain comes online');
+  assert.equal(await jobAlertedAt(pastPickup), null, 'past-pickup negative control stays unstamped with a captain online');
+  assert.equal(await jobAlerts(pastPickup), 0, 'past-pickup negative control queues 0 alerts with a captain online');
+  await alertReleasedJobs(t30Base + 2_000);
+  await settle();
+  assert.equal(await jobAlertedAt(scheduled15), t30Base + 1_000, 're-sweep does not restamp job_alerted_at');
+  assert.equal(await jobAlerts(scheduled15), 1, 're-sweep does not duplicate the job alert');
+  await setStatus(scheduled15, 'cancelled');
+  await setStatus(pastPickup, 'cancelled');
+
+  // Dispatch.startRound() returns null when no eligible offer is issued (0 eligible offers must not read as alerted).
+  const { Dispatch } = await import('../server/domain/dispatch.ts');
+  const { Eligibility } = await import('../server/domain/eligibility.ts');
+  const prevEnv = process.env.NODE_ENV;
+  const prevFlag = process.env.WIND_DISPATCH_TEST_ONLY;
+  process.env.NODE_ENV = 'test';
+  process.env.WIND_DISPATCH_TEST_ONLY = '1';
+  try {
+    let roundState = null;
+    const orderRow = { id: 99, service: 'ride', status: 'searching', version: 1, assignment_epoch: 0, pickup_lat: null, pickup_lng: null };
+    const fakeDb = {
+      backend: 'postgres',
+      async memo(_key, fn) { return fn(); },
+      async savepoint(fn) { return fn(); },
+      async all() { return []; },
+      async one(sql) {
+        if (sql.includes('to_regclass')) return { rounds: 'dispatch_rounds', offers: 'dispatch_offers', migrations: 'schema_migrations' };
+        if (sql.includes('schema_migrations')) return { version: 13 };
+        if (sql.includes('pg_advisory_xact_lock')) return {};
+        if (sql.includes('FROM orders WHERE id=?')) return orderRow;
+        if (sql.includes('SELECT order_id FROM dispatch_rounds')) return roundState ? { order_id: orderRow.id } : undefined;
+        if (sql.includes('COALESCE(MAX(round_number),0)')) return { n: roundState ? 1 : 0 };
+        if (sql.includes("FROM dispatch_rounds WHERE order_id=? AND state='open'")) return roundState?.state === 'open' ? roundState : undefined;
+        if (sql.includes('FROM dispatch_rounds WHERE id=?::uuid')) return roundState ?? undefined;
+        if (sql.includes('FROM order_requirements WHERE order_id=?')) return undefined;
+        throw new Error(`unexpected dispatch fake one(): ${sql}`);
+      },
+      async run(sql, ...args) {
+        if (sql.startsWith('INSERT INTO dispatch_rounds')) {
+          roundState = { id: args[0], order_id: args[1], round_number: args[2], state: 'open', deadline_at: args[4], offers_issued: 0 };
+          return { changes: 1 };
+        }
+        if (sql.startsWith("UPDATE dispatch_rounds SET state='exhausted'")) {
+          if (roundState) roundState = { ...roundState, state: 'exhausted', close_reason: args[0] };
+          return { changes: 1 };
+        }
+        throw new Error(`unexpected dispatch fake run(): ${sql}`);
+      },
+    };
+    const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+    const fakeDispatch = new Dispatch(fakeDb, new Eligibility(fakeDb, fail), fail);
+    assert.equal(await fakeDispatch.startRound(orderRow.id, t30Base), null, 'startRound returns null when 0 eligible offers exist');
+    assert.equal(roundState?.state, 'exhausted', 'round without requirements or supply is exhausted, not left open');
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
+    if (prevFlag === undefined) delete process.env.WIND_DISPATCH_TEST_ONLY; else process.env.WIND_DISPATCH_TEST_ONLY = prevFlag;
+  }
   console.log(`${postgres ? 'PostgreSQL' : 'SQLite'} scheduled unaccepted: ok`);
 } finally {
   globalThis.fetch = realFetch;
