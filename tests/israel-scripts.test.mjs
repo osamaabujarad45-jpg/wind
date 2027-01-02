@@ -958,15 +958,18 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.match(mergedLedger, /"reason":"account_deleted"/);
   assert.doesNotMatch(mergedLedger, /not_deleted/);
 
-  // A stale not_deleted(A) with a later deletedAt must never overwrite deleted(B) or pending(B).
+  // A stale not_deleted(A) or later pending(B, recorded_later) -> not_deleted(B) must never overwrite deleted(A) or pending(B).
   setUnits(); freshDb(db);
   writeFileSync(externalLedger, [
     JSON.stringify({ schemaVersion: 2, type: 'deleted', attemptId: 'att-b', userId: 11, createdAt: 110, deletedAt: 200, reason: 'self' }),
     JSON.stringify({ schemaVersion: 2, type: 'pending', attemptId: 'att-p', userId: 12, createdAt: 120, deletedAt: 200, reason: 'self' }),
+    JSON.stringify({ schemaVersion: 2, type: 'deleted', attemptId: 'att-a', userId: 13, createdAt: 130, deletedAt: 100, reason: 'self' }),
   ].join('\n') + '\n');
   writeFileSync(join(data, 'deletions.jsonl'), [
     JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-a', userId: 11, createdAt: 110, deletedAt: 300, reason: 'not_deleted' }),
     JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-old', userId: 12, createdAt: 120, deletedAt: 300, reason: 'not_deleted' }),
+    JSON.stringify({ schemaVersion: 2, type: 'pending', attemptId: 'att-b', userId: 13, createdAt: 130, deletedAt: 200, reason: 'recorded_later' }),
+    JSON.stringify({ schemaVersion: 2, type: 'not_deleted', attemptId: 'att-b', userId: 13, createdAt: 130, deletedAt: 300, reason: 'not_deleted' }),
   ].join('\n') + '\n');
   r = run(restore, [cleanCopy, '--open']);
   assert.equal(r.status, 0, r.err);
@@ -975,6 +978,8 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
   assert.equal(monoMerged.find(e => e.userId === 11)?.attemptId, 'att-b');
   assert.equal(monoMerged.find(e => e.userId === 12)?.type, 'pending');
   assert.equal(monoMerged.find(e => e.userId === 12)?.attemptId, 'att-p');
+  assert.equal(monoMerged.find(e => e.userId === 13)?.type, 'deleted');
+  assert.equal(monoMerged.find(e => e.userId === 13)?.attemptId, 'att-a');
 
   // A corrupt line in either ledger fails closed and stops the restore before installing.
   writeFileSync(externalLedger, '{"userId":7,"createdAt":70,"deletedAt":200,"reason":"account_deleted"}\n{"\n');

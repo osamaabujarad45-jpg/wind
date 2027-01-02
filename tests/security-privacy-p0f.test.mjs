@@ -298,6 +298,9 @@ try {
   const stillMarked = new DatabaseSync(copy, { readOnly: true });
   assert.equal(stillMarked.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'deletion_replay'").get().n, 1);
   stillMarked.close();
+  const clearMarked = new DatabaseSync(copy);
+  clearMarked.exec('DROP TABLE deletion_replay');
+  clearMarked.close();
   writeFileSync(liveLedger, validLedger);
   // An unreadable ledger never stops an ordinary start, and always stops a restored one.
   rmSync(liveLedger); mkdirSync(liveLedger);

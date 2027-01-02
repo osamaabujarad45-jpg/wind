@@ -158,6 +158,7 @@ export function confirmPendingDeletion(input: { ledgerPath: string | null; pendi
 
 /** Phase 2 (rollback): cancel a previously fsynced pending deletion intent after a definite DB rollback. */
 export function cancelPendingDeletion(input: { ledgerPath: string | null; pending: DeletionEntry }): void {
+  if (input.pending.reason === 'recorded_later') return;
   recordDeletionEntry({
     ledgerPath: input.ledgerPath,
     entry: { ...input.pending, type: 'not_deleted', reason: 'not_deleted' },
@@ -286,10 +287,16 @@ function classifyLedgerEntry(parsed: Record<string, unknown>): LedgerEntryStatus
   return { status: 'deleted', attemptId };
 }
 
-function shouldIgnoreStaleRollback(prev: LedgerEntryStatus | undefined, next: LedgerEntryStatus): boolean {
-  if (next.status !== 'not_deleted' || !prev) return false;
-  if (prev.status === 'deleted' && next.attemptId) return true;
-  return Boolean(prev.status === 'pending' && next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
+function isStaleAttemptRollback(prev: LedgerEntryStatus, next: LedgerEntryStatus): boolean {
+  if (next.status !== 'not_deleted') return false;
+  if (!next.attemptId || !prev.attemptId) return false;
+  return prev.status === 'pending' && next.attemptId !== prev.attemptId;
+}
+
+function shouldIgnoreLedgerTransition(prev: LedgerEntryStatus | undefined, next: LedgerEntryStatus): boolean {
+  if (!prev) return false;
+  if (prev.status === 'deleted') return next.status === 'pending' || (next.status === 'not_deleted' && Boolean(next.attemptId));
+  return isStaleAttemptRollback(prev, next);
 }
 
 function applyLedgerLine(
@@ -302,7 +309,7 @@ function applyLedgerLine(
     if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
     const key = `${userId}:${createdAt}`;
     const next = classifyLedgerEntry(parsed);
-    if (shouldIgnoreStaleRollback(states.get(key), next)) return;
+    if (shouldIgnoreLedgerTransition(states.get(key), next)) return;
     states.set(key, next);
   } catch (error) {
     if (input.failOnCorrupt) {
@@ -488,7 +495,7 @@ async function hasUnsettledRefund(scope: UserScope): Promise<boolean> {
 async function hasPendingFinancialApproval(scope: UserScope): Promise<boolean> {
   if (!(await tableExists(scope.db, { name: 'financial_approvals' }))) return false;
   const userApproval = await scope.db.one(
-    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type <> 'merchant' AND subject_id = ? LIMIT 1",
+    "SELECT 1 FROM financial_approvals WHERE status = 'pending' AND subject_type IN ('user','driver','captain','cash_adjustment') AND subject_id = ? LIMIT 1",
     String(scope.userId),
   );
   if (userApproval) return true;

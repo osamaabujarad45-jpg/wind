@@ -153,13 +153,14 @@ try {
   assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
   await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'cash_adjustment' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
 
-  // Any pending non-merchant financial approval targeting the user blocks deletion regardless of subject_type.
+  // Unrelated entity approvals (e.g. subject_type='order' with an ID equal to userId) must not falsely hold erasure.
+  const orderApprovalUser = await register('0599470014', 'Unrelated Order Approval');
   await persistence.run(
-    "INSERT INTO financial_approvals (subject_type, subject_id, amount_minor, requested_by, status, reason, created_at) VALUES ('wallet_payout', ?, 900, ?, 'pending', 'Custom approval type', ?)",
-    String(approvalUser.user.id), admin.user.id, now,
+    "INSERT INTO financial_approvals (subject_type, subject_id, amount_minor, requested_by, status, reason, created_at) VALUES ('order', ?, 900, ?, 'pending', 'Unrelated order approval', ?)",
+    String(orderApprovalUser.user.id), admin.user.id, now,
   );
-  assert.equal((await call('/me/delete', { token: approvalUser.token, body: { password: 'Synthetic-password' }, expect: 409 })).error, 'review_pending');
-  await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'wallet_payout' AND subject_id = ?", admin.user.id, now, String(approvalUser.user.id));
+  await call('/me/delete', { token: orderApprovalUser.token, body: { password: 'Synthetic-password' } });
+  await persistence.run("UPDATE financial_approvals SET status = 'rejected', decided_by = ?, decided_at = ? WHERE subject_type = 'order' AND subject_id = ?", admin.user.id, now, String(orderApprovalUser.user.id));
 
   // Open support_cases row blocks deletion until resolved/closed.
   const supportCase = await persistence.one(

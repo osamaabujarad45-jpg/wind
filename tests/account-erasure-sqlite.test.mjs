@@ -62,14 +62,18 @@ const ledgerPath = join(dir, 'deletions.jsonl');
   assert.equal(monoState.isDeleted({ id: 12, created_at: 4000 }), true, 'late not_deleted(A) must never downgrade confirmed deleted(B)');
   assert.equal(monoState.hasPending(), false);
 
-  // cancelPendingDeletion records not_deleted(attemptId) even when pending reason was recorded_later.
-  const retryLedger = join(dir, 'retry-cancel.jsonl');
-  const retryPending = { type: 'pending', attemptId: 'att-retry', userId: 13, createdAt: 5000, reason: 'recorded_later' };
+  // Terminal deleted state: deleted(A) -> pending(B, recorded_later) -> not_deleted(B) must remain deleted.
+  const retryLedger = join(dir, 'retry-terminal.jsonl');
+  recordDeletionEntry({ ledgerPath: retryLedger, entry: { type: 'deleted', attemptId: 'att-a', userId: 13, createdAt: 5000, reason: 'self' } });
+  const retryPending = { type: 'pending', attemptId: 'att-b', userId: 13, createdAt: 5000, reason: 'recorded_later' };
   recordDeletionEntry({ ledgerPath: retryLedger, entry: retryPending });
   cancelPendingDeletion({ ledgerPath: retryLedger, pending: retryPending });
+  recordDeletionEntry({ ledgerPath: retryLedger, entry: { type: 'not_deleted', attemptId: 'att-b', userId: 13, createdAt: 5000, reason: 'not_deleted' } });
   const retryState = readDeletionLedgerState({ ledgerPath: retryLedger, logServerError: () => {} });
+  assert.equal(retryState.isDeleted({ id: 13, created_at: 5000 }), true, 'confirmed deleted(A) must never be revived by later recorded_later pending/rollback');
   assert.equal(retryState.isPending({ id: 13, created_at: 5000 }), false);
-  assert.equal(retryState.isDeleted({ id: 13, created_at: 5000 }), false);
+  assert.equal(retryState.hasPending(), false);
+  assert.equal(readFileSync(retryLedger, 'utf8').includes('not_deleted","attemptId":"att-b"'), false, 'cancelPendingDeletion must skip recorded_later');
 }
 
 process.env.DB_PATH = dbPath;

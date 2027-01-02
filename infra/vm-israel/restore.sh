@@ -296,9 +296,13 @@ const classify = v => {
   if (v.type === "not_deleted" || v.reason === "not_deleted") return { status: "not_deleted", attemptId };
   return { status: "deleted", attemptId };
 };
-const ignoreRollback = (prev, next) => {
-  if (next.status !== "not_deleted" || !prev) return false;
-  if (prev.status === "deleted" && next.attemptId) return true;
+const ignoreTransition = (prev, next) => {
+  if (!prev) return false;
+  if (prev.status === "deleted") {
+    if (next.status === "pending") return true;
+    return next.status === "not_deleted" && Boolean(next.attemptId);
+  }
+  if (next.status !== "not_deleted") return false;
   return Boolean(prev.status === "pending" && next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
 };
 const rank = s => s === "pending" ? 0 : s === "not_deleted" ? 1 : 2;
@@ -321,7 +325,7 @@ records.sort((a, b) => (a.deletedAt - b.deletedAt) || (rank(a.state.status) - ra
 const winners = new Map();
 for (const rec of records) {
   const prev = winners.get(rec.key);
-  if (prev && ignoreRollback(prev.state, rec.state)) continue;
+  if (prev && ignoreTransition(prev.state, rec.state)) continue;
   winners.set(rec.key, rec);
 }
 const out = [...winners.values()].map(rec => JSON.stringify(rec.value));
