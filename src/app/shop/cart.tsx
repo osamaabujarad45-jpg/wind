@@ -31,6 +31,15 @@ import { Banner, Note } from '../../wind-kit';
 import { shopEta } from '../../shop-eta';
 
 const deliveryRecoveryMs = 60 * 60_000;
+const cartReviewCodes = new Set(['price_changed', 'unavailable_item', 'shop_closed', 'shop_paused', 'below_minimum']);
+function resolveCartRefusal(input: { code: string; recovering: boolean; error: unknown; copy: Record<string, string> }) {
+  const { code, recovering, error, copy } = input;
+  const definitive = !recovering && error instanceof ApiError && !!error.status && error.status < 500
+    && ![401, 408, 426, 429].includes(error.status)
+    && code !== 'idempotency_conflict' && code !== 'booking_command_expired';
+  const needsReview = definitive && cartReviewCodes.has(code);
+  return { definitive, needsReview, message: needsReview ? '' : (copy[`err_${code}`] ?? copy.err_generic) };
+}
 type CheckoutRecoveryAction = 'retry' | { reenterFor: string };
 type DeliveryAddress = { point: Point | null; note: string };
 type AccountDelivery = { accountId: number | null; address: DeliveryAddress };
@@ -128,19 +137,16 @@ export default function ShopCart() {
       const code = errorCode(e);
       // A new attempt's definitive refusal can release the form. Once the outcome is uncertain,
       // a retry can fail while the first POST is still in flight. Only the receipt check releases it.
-      let needsReview = false;
-      if (!recovering && e instanceof ApiError && e.status && e.status < 500 && ![401, 408, 426, 429].includes(e.status)
-        && code !== 'idempotency_conflict' && code !== 'booking_command_expired') {
+      const refusal = resolveCartRefusal({ code, recovering, error: e, copy: c });
+      if (refusal.definitive) {
         await clearCheckout(current);
         if (current()) {
           setPending(null);
-          needsReview = code === 'price_changed' || code === 'unavailable_item' || code === 'shop_closed' || code === 'shop_paused' || code === 'below_minimum';
-          setCartNeedsRefresh(needsReview);
-          if (needsReview) { setRefreshNotice(c.shopCartReview); setError(''); }
-          if (needsReview) scroll.current?.scrollTo({ y: 0, animated: false });
+          setCartNeedsRefresh(refusal.needsReview);
+          if (refusal.needsReview) { setRefreshNotice(c.shopCartReview); setError(''); scroll.current?.scrollTo({ y: 0, animated: false }); }
         }
       }
-      if (current() && !needsReview) setError(c[`err_${code}` as keyof typeof c] ?? c.err_generic);
+      if (current() && !refusal.needsReview) setError(refusal.message);
       return;
     }
     await finish(command, order.id, current);
