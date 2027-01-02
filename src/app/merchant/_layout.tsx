@@ -10,7 +10,7 @@ export default function MerchantLayout() {
   const updates = useProfileUpdates();
   if (me?.accountProfile?.mode !== 'shop') return <Stack screenOptions={{ headerShown: false }} />;
 
-  return <Tabs backBehavior="history" tabBar={props => <TabBar {...props} />} screenOptions={{ headerShown: false }}>
+  return <Tabs backBehavior="history" tabBar={props => <TabBar {...props} wrapLabels />} screenOptions={{ headerShown: false }}>
     <Tabs.Screen name="index" options={{ title: c.orders, tabBarIcon: tabIcon('receipt-outline') }} />
     <Tabs.Screen name="catalogue" options={{ title: c.shopItems, tabBarIcon: tabIcon('pricetags-outline') }} />
     <Tabs.Screen name="shop" options={{ title: c.merchantMode, tabBarIcon: tabIcon('storefront-outline') }} />

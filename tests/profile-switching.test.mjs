@@ -81,6 +81,42 @@ async function call(path, token, input, revision, expected = 200, code) {
   return response.body;
 }
 
+async function correctShopApplication({ admin, phone, merchant, item, captain }) {
+  const rejected = await call('/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the shop entrance' });
+  const current = (await call('/merchant', phone)).merchant;
+  assert.equal(current.rejectReason, 'Correct the shop entrance');
+  assert.equal(current.rejectedAt, rejected.merchant.rejectedAt);
+  const patch = { name: current.name, kind: current.kind, city: current.city, point: { latitude: 32.3124, longitude: 35.0293 },
+    phone: '0599691077', licenceNo: 'QA-44', licenceExpiresAt: current.licenceExpiresAt, expectedRejectedAt: current.rejectedAt };
+  await call('/merchant/apply', captain.token, patch, captain.accountProfile.revision, 403, 'forbidden');
+  await call('/merchant/apply', phone, patch, 0, 409, 'mode_changed');
+  const revised = await call('/merchant/apply', phone, patch, 1);
+  assert.equal(revised.merchant.id, merchant.id);
+  assert.equal(revised.merchant.phone, patch.phone);
+  assert.deepEqual(revised.merchant.point, patch.point);
+  assert.equal(revised.merchant.status, 'pending');
+  assert.equal(revised.merchant.rejectedAt, null);
+  assert.equal((await call('/merchant/catalogue', phone)).items[0].id, item.id);
+  assert.equal((await call('/me', phone)).accountProfile.revision, 1);
+  await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
+  const second = await call('/admin/merchants/' + merchant.id + '/reject', admin, { reason: 'Correct the trade licence' });
+  await call('/merchant/apply', phone, patch, 1, 409, 'merchant_exists');
+  const personal = await login(2);
+  const next = { ...patch, licenceNo: 'QA-45', expectedRejectedAt: second.merchant.rejectedAt };
+  await call('/merchant/apply', personal.token, next, personal.accountProfile.revision, 403, 'forbidden');
+  // The sixth submission is blocked even when the owner has corrected every field.
+  await call('/merchant/apply', phone, next, 1, 429, 'too_many_attempts');
+  assert.equal((await call('/merchant', phone)).merchant.rejectedAt, next.expectedRejectedAt);
+  const key = 'merchant-apply:' + hash(String(personal.user.id));
+  const window = await persistence.one('SELECT count, until FROM request_limits WHERE key = ?', key);
+  assert.equal(window.count, 6);
+  assert.ok(window.until > Date.now());
+  await persistence.run('UPDATE request_limits SET until = ? WHERE key = ?', Date.now() - 1, key);
+  const restored = await call('/merchant/apply', phone, next, 1);
+  assert.equal(restored.merchant.licenceNo, next.licenceNo);
+  assert.equal(restored.merchant.rejectReason, null);
+}
+
 async function reviewPersonalShopping({ admin, application, basket, captain, other }) {
   const { token, user } = application;
   const path = '/admin/users/' + user.id + '/shop-review';
@@ -192,6 +228,7 @@ try {
   const itemDraft = { section: 'Pantry', nameAr: 'خبز', nameEn: 'Bread', priceAgorot: 3500, requestId: randomUUID() };
   const item = await call('/merchant/items', phone, itemDraft, 1);
   assert.equal((await call('/merchant/items', phone, itemDraft, 1)).id, item.id);
+  await correctShopApplication({ admin, phone, merchant, item, captain });
   await call('/merchant/settings', phone, { paused: false }, 1, 409, 'shop_approval_required');
   await call(`/admin/merchants/${merchant.id}`, admin, { status: 'active' });
   assert.deepEqual((await call('/shop/merchants', buyer)).merchants, []);

@@ -20,7 +20,7 @@ export default function ShopSettings() {
   const { c, err } = useCopy();
   const { palette } = useTheme();
   const shop = me?.accountProfile?.mode === 'shop';
-  const { data, error, reload } = useApi<{ merchant: Merchant | null }>(shop ? '/merchant' : null);
+  const { data, error, reload, setData } = useApi<{ merchant: Merchant | null }>(shop ? '/merchant' : null);
   const merchant = data?.merchant;
   const catalogue = useApi<{ items: { id: number; available: boolean }[] }>(merchant ? '/merchant/catalogue' : null);
   const statement = useMerchantStatement(!!merchant && merchant.status !== 'pending');
@@ -49,7 +49,7 @@ export default function ShopSettings() {
       </SignPanel>
     {merchant.status !== 'pending' && <MerchantInsights />}
     <Plate>
-      <MerchantHours merchant={merchant} reload={reload} open={open.hours} onToggle={() => toggle('hours')} />
+      <MerchantHours merchant={merchant} reload={reload} onSaved={setData} open={open.hours} onToggle={() => toggle('hours')} />
       <MerchantDaysOff merchant={merchant} reload={reload} open={open.days} onToggle={() => toggle('days')} />
       <MerchantPrep merchant={merchant} reload={reload} open={open.prep} onToggle={() => toggle('prep')} />
       <PlateRow style={{ paddingHorizontal: space[4] }}>

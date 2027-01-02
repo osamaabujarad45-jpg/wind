@@ -4,13 +4,16 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { copy, fill } from '../../src/copy.ts';
 import * as model from '../../src/model.ts';
+import * as merchantInput from '../../src/merchant-input.ts';
+import * as schedule from '../../src/merchant-hours-draft.ts';
+import * as kinds from '../../src/shop-kinds.ts';
 import * as commands from '../../src/shop-money-command.ts';
 import * as moneyRules from '../../src/shop-money-rules.ts';
 import { deviceStore } from './shop-money.mjs';
 
 // Mount the screen functions and their actual nested forms, hooks and recovery
 // actions. Only native primitives, navigation, session, storage and HTTP are fakes.
-function declarations(file, names) {
+export function declarations(file, names) {
   const source = readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8');
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const functions = ast.statements.filter(ts.isFunctionDeclaration);
@@ -21,21 +24,22 @@ function declarations(file, names) {
 
 const source = [
   declarations('use-once.ts'),
+  declarations('merchant-application.tsx'),
   declarations('use-shop-money.ts'),
   declarations('shop-money-recovery.tsx'),
   declarations('shop-ui.tsx', ['ShopAdminPanel', 'shopCancelChoices', 'selectedShopCancel', 'ShopCancellationRequest', 'ShopRefundForm', 'useRefundFields', 'useRefundTotal']),
-  declarations('app/admin/merchants.tsx', ['AdminMerchants', 'shopWarnings', 'legacyShopWarning', 'MerchantRow', 'useStatementRefresh', 'payoutRecorded', 'usePayoutDraft', 'PayoutForm', 'payoutRequirement']),
+  declarations('app/admin/merchants.tsx', ['AdminMerchants', 'shopWarnings', 'legacyShopWarning', 'shopTermsAction', 'MerchantRow', 'useStatementRefresh', 'payoutRecorded', 'usePayoutDraft', 'PayoutForm', 'payoutRequirement']),
   declarations('app/admin/orders.tsx', ['AdminOrders']),
   'module.exports = { ShopAdminPanel, AdminMerchants, AdminOrders };',
 ].join('\n');
 const script = new vm.Script(ts.transpileModule(source, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText);
-const kinds = ['Button', 'Field', 'Choices', 'Card', 'Txt', 'Section', 'ErrorText', 'View', 'Row', 'Press',
+const primitives = ['Button', 'Field', 'Choices', 'Card', 'Txt', 'Section', 'ErrorText', 'View', 'Row', 'Press',
   'Header', 'Screen', 'Empty', 'AdminActions', 'AdminLine', 'AdminDisclosure', 'AdminFields', 'AdminStatus', 'AdminTabs'];
 export const turn = () => new Promise(resolve => setImmediate(resolve));
 
-function hooks(redraw) {
+export function hooks(redraw) {
   const slots = [];
   let cursor = 0;
   const subscriptions = new Map();
@@ -61,10 +65,10 @@ function hooks(redraw) {
   };
 }
 
-function merchantApi(empty, attention) {
+function merchantApi(empty, attention, overrides) {
   const merchant = { id: 24, status: 'active', name: 'Bakery', kind: 'bakery', city: 'ramallah',
-    point: { latitude: 1, longitude: 2 }, balanceAgorot: 3000, payableAgorot: 3000, minOrderAgorot: 100,
-    deliveryFeeAgorot: 200, serviceFeeAgorot: 100, commissionBps: 1000 };
+    point: { latitude: 31.9038, longitude: 35.2034 }, phone: '0599800007', updatedAt: 23, balanceAgorot: 3000, payableAgorot: 3000, minOrderAgorot: 100,
+    deliveryFeeAgorot: 200, serviceFeeAgorot: 100, commissionBps: 1000, ...overrides };
   return path => ({
     data: path === '/admin/merchants' ? { merchants: empty ? [] : [merchant] }
       : path === '/admin/shop/attention' ? { orders: attention } : undefined,
@@ -72,7 +76,7 @@ function merchantApi(empty, attention) {
   });
 }
 
-function collect(element, values) {
+export function collect(element, values) {
   if (Array.isArray(element)) return element.forEach(item => collect(item, values));
   if (!element || typeof element !== 'object') return;
   if (typeof element.type === 'function') return collect(element.type(element.props), values);
@@ -80,7 +84,7 @@ function collect(element, values) {
   collect(element.children, values);
 }
 
-export async function fixture(language, status, fault, { bytes, actor = 7, screen = 'ShopAdminPanel', empty, refunded = 0, platform = 'android', webLocks = true, sharedStore, shop = {}, attention = [] } = {}) {
+export async function fixture(language, status, fault, { bytes, actor = 7, screen = 'ShopAdminPanel', empty, refunded = 0, platform = 'android', webLocks = true, sharedStore, shop = {}, merchant, attention = [] } = {}) {
   const c = copy[language], requests = [], values = [], asked = [], state = hooks(render);
   const listeners = new Set();
   const storage = sharedStore ?? deviceStore(bytes);
@@ -91,19 +95,19 @@ export async function fixture(language, status, fault, { bytes, actor = 7, scree
   const notify = () => { for (const fn of listeners) fn(); };
   let focused = true;
   script.runInNewContext({
-    module: mod, ...model, ...commands, ...moneyRules, ...state, fill,
+    module: mod, ...model, ...commands, ...moneyRules, ...state, ...merchantInput, ...schedule, WeekFields: 'WeekFields', CaptainDisclosure: 'CaptainDisclosure', ...kinds, fill, space: {}, PinSheet: 'PinSheet',
     navigator: webLocks ? { locks: { request: (_key, run) => run() } } : {},
-    ...Object.fromEntries(kinds.map(k => [k, k])),
+    ...Object.fromEntries(primitives.map(k => [k, k])),
     React: { Fragment: 'Fragment', createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }) },
     Platform: { OS: platform }, storage, useSession: () => ({ me: { user: { id: actor } } }),
     apiSessionRevision: () => revision, apiSessionSigningOut: () => signingOut,
     subscribeApiSessionRevision: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     useFocusEffect(run) { if (focused && !focusCleanup) focusCleanup = run(); },
     useCopy: () => ({ c, language, rtl: language === 'ar', money: n => `₪${n}`, err: e => e?.message ?? e }),
-    useTheme: () => ({ palette: {} }), useAdminColumns: () => false, useFormat: () => ({}), useApi: merchantApi(empty, attention),
+    useTheme: () => ({ palette: {} }), useAdminColumns: () => false, useFormat: () => ({}), useApi: merchantApi(empty, attention, merchant),
     filters: ['searching'], useLocalSearchParams: () => ({ filter: 'searching' }), useOrders: () => ({ data: [] }),
     usePullRefresh() {}, screenContentStyle: {}, screenScrollStyle: {}, FlatList: props => props.ListHeaderComponent,
-    shopKinds: [], kindOf: () => ({ nameEn: 'Bakery', nameAr: 'مخبز' }), errorCode: e => e?.message,
+    kindOf: m => kinds.shopKindByKey(m.kind) ?? kinds.shopKindForCategory(m.category), errorCode: e => e?.message,
     confirm: (message, yes, label, no) => { asked.push({ message, label, no }); return yes(); },
     lineName: (line, lang) => lang === 'ar' ? line.nameAr : line.nameEn,
     api: (url, body) => { requests.push({ url, body }); return new Promise((a, b) => { complete = a; reject = b; }); },

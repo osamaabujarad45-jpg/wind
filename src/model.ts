@@ -828,7 +828,7 @@ export function isolate(text: string): string {
 export function aloud(text: string): string;
 export function aloud(text: string | undefined): string | undefined;
 export function aloud(text: string | undefined) {
-  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\s+/g, ' ').trim();
+  return text === undefined ? undefined : text.replace(BIDI_MARKS, '').replace(/\u2060/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** The list comma of the reading language: Arabic "\u060c ", English ", ". */
@@ -895,7 +895,8 @@ export type Merchant = {
   hours: { weekday: number; openMinute: number; closeMinute: number }[];
   dayOff?: true; // closed all of today, whatever the hours say
   busyExtraMinutes?: number; busyUntil?: number | null; daysOff?: string[]; // operator and owner only: a running rush, and whole days closed
-  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; ownerPhone?: string; // operator and owner only
+  commissionBps?: number; licenceNo?: string; licenceExpiresAt?: number; updatedAt?: number; // operator and owner only
+  ownerPhone?: string; // operator only
   rating?: number | null; ratingCount?: number | null; rejectedAt?: number | null; rejectReason?: string | null; autoPublish?: boolean; publishedAt?: number | null;
 };
 export type ShopLine = { id: number; itemId: number | null; nameAr: string; nameEn: string; policy: ShopPolicy; byWeight: boolean;

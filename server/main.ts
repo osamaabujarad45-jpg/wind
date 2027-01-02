@@ -655,7 +655,7 @@ async function toOrder(r: Row, viewer: User, cards?: JobCardData, load?: () => P
     pickupNote: owner || assigned ? r.pickup_note : '', dropoffNote: owner || assigned || shopCustomerWindow ? r.dropoff_note : '',
     detail: owner || assigned || (shopMerchant && !['completed', 'cancelled', 'returned'].includes(String(r.status))) ? r.detail : '', option: r.option, loadingHelp: !!r.loading_help,
     contact: partyPhones || shopCustomerWindow ? r.contact : null, // shop contact starts after acceptance and ends at handover
-    pickupContact: partyPhones ? r.pickup_contact ?? r.contact : null,
+    pickupContact: partyPhones ? r.pickup_contact ?? (r.service === 'shop' ? null : r.contact) : null,
     recipientName: owner || assigned ? r.recipient_name ?? '' : '', recipientPhone: partyPhones || shopCustomerWindow ? r.recipient_phone ?? null : null,
     price: r.price, commission: r.service === 'shop' && !owner && !assigned ? null : r.commission ?? null, status: r.status, // a shop never sees the captain's commission
     ...(canChangeDest && personal && { canChangeDestination: destinationEligible(r) }),

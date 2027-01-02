@@ -77,6 +77,20 @@ assert.throws(() => readOrder({ ...order, destinationChange: { city: 'nowhere' }
 const oldFetch = globalThis.fetch;
 try {
   configureApi('synthetic', () => {});
+  const shops = 'https://fixture.invalid/api/admin/merchants';
+  const created = { merchant: { id: 13, city: 'tulkarm', status: 'pending', hours: [], futureField: true } };
+  const listed = { merchants: [created.merchant] };
+  const invalidShop = error => error instanceof ApiError && error.message === 'invalid_response';
+  globalThis.fetch = async () => Response.json(created);
+  assert.deepEqual(await request(shops, { name: 'Weekly bakery' }), created);
+  await assert.rejects(request(shops + '?status=pending'), invalidShop);
+  globalThis.fetch = async () => Response.json(listed);
+  assert.deepEqual(await request(shops + '?status=pending'), listed);
+  await assert.rejects(request(shops, {}), invalidShop);
+  for (const change of [{ city: 'nowhere' }, { id: 0 }, { status: 'active' }]) {
+    globalThis.fetch = async () => Response.json({ merchant: { ...created.merchant, ...change } });
+    await assert.rejects(request(shops, {}), invalidShop);
+  }
   globalThis.fetch = async () => new Response(JSON.stringify({ ...order, status: 'unknown' }));
   await assert.rejects(request('https://fixture.invalid/api/orders/1'), e => e instanceof ApiError && e.status === 502 && e.message === 'invalid_response');
   globalThis.fetch = async () => new Response(JSON.stringify(order));

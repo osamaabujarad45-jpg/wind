@@ -35,6 +35,35 @@ globalThis.fetch = (url, init) => String(url).startsWith('https://fcm.googleapis
 const call = apiCaller(() => `http://127.0.0.1:${server.address().port}/api`, realFetch);
 const err = async (path, options, status, code) => assert.equal((await call(path, { ...options, expect: status })).error, code, `${path} → ${code}`);
 
+async function checkApplicationHours(admin, point) {
+  const phone = '0599510096';
+  const { token } = await call('/auth/register', { body: { phone, name: 'Shift owner', password: 'secret1' } });
+  const hours = [{ weekday: 6, openMinute: 1200, closeMinute: 90 }];
+  const shop = { name: 'Weekly bakery', kind: 'bakery', city: 'tulkarm', point, phone, licenceNo: 'WH-1',
+    licenceExpiresAt: Date.now() + 365 * 86_400_000, hours };
+  const apply = '/merchant/apply';
+  await err(apply, { token, body: { ...shop, hours: [] } }, 400, 'invalid_input');
+  const { merchant } = await call(apply, { token, body: shop });
+  assert.deepEqual(merchant.hours, hours);
+  await call('/admin/merchants/' + merchant.id + '/reject', { token: admin.token, body: { reason: 'Check opening hours' } });
+  const read = async () => (await call('/merchant', { token })).merchant;
+  const rejected = await read();
+  const revised = { ...shop, name: 'Revised bakery', expectedRejectedAt: rejected.rejectedAt, expectedUpdatedAt: rejected.updatedAt,
+    expectedHours: hours, hours: [{ ...hours[0], closeMinute: 120 }] };
+  await err(apply, { token, body: { ...revised, hours: [null] } }, 400, 'invalid_input');
+  await err(apply, { token, body: { ...revised, expectedHours: [] } }, 409, 'shop_hours_changed');
+  const after = await read();
+  assert.equal(after.name, shop.name);
+  assert.equal(after.rejectedAt, rejected.rejectedAt);
+  assert.equal(after.updatedAt, rejected.updatedAt);
+  assert.deepEqual(after.hours, hours);
+  const corrected = await call(apply, { token, body: revised });
+  assert.equal(corrected.merchant.id, merchant.id);
+  assert.equal(corrected.merchant.status, 'pending');
+  assert.equal(corrected.merchant.rejectedAt, null);
+  assert.deepEqual((await read()).hours, revised.hours);
+}
+
 try {
   const admin = await call('/auth/register', { body: { phone: '0599510001', name: 'Admin', password: 'secret1' } });
   await promote('0599510001');
@@ -53,6 +82,7 @@ try {
 
   // ---- merchant application (ACC-06) and approval (MER-08) ----
   const shopPoint = { latitude: 32.3120, longitude: 35.0290 }, home = { latitude: 32.3150, longitude: 35.0250 };
+  await checkApplicationHours(admin, shopPoint);
   await err('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'rafah', point: city('rafah'),
     phone: '0599510002', licenceNo: 'TL-2', licenceExpiresAt: Date.now() + 365 * 86_400_000 } }, 400, 'invalid_city');
   await err('/merchant/apply', { token: owner.token, body: { name: 'Bakery', category: 'bakery', city: 'tulkarm', point: city('qalqilya'),

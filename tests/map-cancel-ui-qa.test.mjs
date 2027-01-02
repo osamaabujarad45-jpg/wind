@@ -320,7 +320,11 @@ const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').
   const replay = reference => recordPayout(context, { requestId }, { ...payout, reference }, assert.fail);
   await assert.rejects(replay(payout.reference), { status: 409, message: 'idempotency_conflict' });
   assert.equal(await replay('PAY\u200b-42'), false);
-  assert.match(shopSrc, /SELECT id FROM users WHERE id = \? FOR UPDATE[\s\S]{0,120}merchantOf\(user\.id\)/, 'Merchant apply rechecks under user lock inside tx to return 409 instead of 500');
+  const apply = shopSrc.split("route('POST', '/api/merchant/apply'")[1].split("route('GET', '/api/merchant'")[0];
+  assert.match(apply, /return inTx\(async \(\) => \{\s+if \(db\.backend === 'postgres'\) await db\.one\('SELECT id FROM users WHERE id = \? FOR UPDATE', user\.id\);\s+const prior = await applicationTarget\(user, body, true\);/, 'recheck the application after acquiring the user lock');
+  const target = shopSrc.split('const applicationTarget =')[1].split("route('POST', '/api/merchant/apply'")[0];
+  assert.match(target, /WHERE owner_user_id = \?\$\{lock \? forUpdate : ''\}/, 'lock the existing shop when rechecking');
+  assert.match(target, /if \(current\.status !== 'pending' \|\| current\.rejected_at == null\) fail\(409, 'merchant_exists'\)/, 'concurrent registration returns 409 instead of a duplicate insert');
 
   const paySrc = read('server/domain/payments.ts');
   assert.match(paySrc, /SELECT collected_cents FROM orders WHERE id=\?/, 'Card settlementGate checks door cash recorded in orders.collected_cents');

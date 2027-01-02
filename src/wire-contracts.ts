@@ -119,6 +119,44 @@ export function readPriceQuote(value: unknown): PriceQuote {
   return q as PriceQuote;
 }
 
+function checkMerchantCreation(value: unknown) {
+  const merchant = object(value) && value.merchant;
+  requireContract(hasCity(merchant) && integer(merchant.id, 1) && merchant.status === 'pending');
+}
+
+function checkMerchantList(value: unknown) {
+  requireContract(object(value) && cityList(value.merchants) && (value.town == null || isCity(value.town)));
+}
+
+function checkMerchantOrders(value: unknown) {
+  requireContract(object(value) && Array.isArray(value.orders));
+  (value as RecordValue).orders.forEach(readOrder);
+}
+
+function checkShopResponse(path: string, method: string, value: unknown) {
+  if (method === 'POST' && path.endsWith('/api/admin/merchants')) {
+    checkMerchantCreation(value);
+    return true;
+  }
+  if (/\/api\/(?:shop|admin)\/merchants$/.test(path)) {
+    checkMerchantList(value);
+    return true;
+  }
+  if (/\/api\/(?:shop\/merchants\/\d+|orders\/\d+\/shop\/again)$/.test(path)) {
+    requireContract(object(value) && hasCity(value.merchant));
+    return true;
+  }
+  if (method === 'POST' && /\/api\/merchant\/orders\/\d+\/(?:accept|extend|reject|preparing|ready|lines\/\d+)$/.test(path)) {
+    readOrder(value);
+    return true;
+  }
+  if (path.endsWith('/api/admin/shop/attention') || path.endsWith('/api/merchant/orders')) {
+    checkMerchantOrders(value);
+    return true;
+  }
+  return false;
+}
+
 /** Validate the high-value interfaces we use; unknown additive fields remain compatible. */
 export function validateApiResponse(url: string, value: unknown, method: string, now: number) {
   const path = new URL(url).pathname;
@@ -183,23 +221,7 @@ export function validateApiResponse(url: string, value: unknown, method: string,
     return;
   }
   if (/\/api\/orders\/\d+\/destination\/quote$/.test(path)) { requireContract(hasCity(value)); return; }
-  if (/\/api\/(?:shop|admin)\/merchants$/.test(path)) {
-    requireContract(object(value) && cityList(value.merchants) && (value.town == null || isCity(value.town)));
-    return;
-  }
-  if (/\/api\/(?:shop\/merchants\/\d+|orders\/\d+\/shop\/again)$/.test(path)) {
-    requireContract(object(value) && hasCity(value.merchant));
-    return;
-  }
-  if (method === 'POST' && /\/api\/merchant\/orders\/\d+\/(?:accept|extend|reject|preparing|ready|lines\/\d+)$/.test(path)) {
-    readOrder(value);
-    return;
-  }
-  if (path.endsWith('/api/admin/shop/attention') || path.endsWith('/api/merchant/orders')) {
-    requireContract(object(value) && Array.isArray(value.orders));
-    (value as RecordValue).orders.forEach(readOrder);
-    return;
-  }
+  if (checkShopResponse(path, method, value)) return;
   if (path.endsWith('/api/me')) {
     requireContract(object(value) && object(value.user) && integer(value.user.id,1) && ['customer','driver','admin'].includes(value.user.role)
       && ['active','pending','blocked'].includes(value.user.status) && object(value.settings));

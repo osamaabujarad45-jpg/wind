@@ -1,6 +1,6 @@
 {
   "catalogue": {
-    "copyWords": 15779,
+    "copyWords": 15770,
     "pushWords": 584,
     "workerWords": 364
   },
@@ -176,13 +176,13 @@
       "reasons": 0
     },
     "src/app/merchant/index.tsx": {
-      "explanations": 8,
-      "words": 122,
-      "reasons": 1
+      "explanations": 5,
+      "words": 85,
+      "reasons": 0
     },
     "src/app/merchant/order/[id].tsx": {
-      "explanations": 7,
-      "words": 118,
+      "explanations": 6,
+      "words": 100,
       "reasons": 2
     },
     "src/app/merchant/shop.tsx": {
@@ -430,6 +430,21 @@
       "words": 0,
       "reasons": 0
     },
+    "src/merchant-application.tsx": {
+      "explanations": 1,
+      "words": 14,
+      "reasons": 1
+    },
+    "src/merchant-hours.tsx": {
+      "explanations": 1,
+      "words": 14,
+      "reasons": 0
+    },
+    "src/merchant-insights.tsx": {
+      "explanations": 0,
+      "words": 0,
+      "reasons": 0
+    },
     "src/merchant-item-form.tsx": {
       "explanations": 2,
       "words": 14,
@@ -441,9 +456,9 @@
       "reasons": 0
     },
     "src/merchant-settings.tsx": {
-      "explanations": 2,
-      "words": 28,
-      "reasons": 1
+      "explanations": 1,
+      "words": 14,
+      "reasons": 0
     },
     "src/merchant-starters.tsx": {
       "explanations": 1,
@@ -603,6 +618,11 @@
     "src/shop-item-sheet.tsx": {
       "explanations": 0,
       "words": 0,
+      "reasons": 0
+    },
+    "src/shop-money-recovery.tsx": {
+      "explanations": 1,
+      "words": 32,
       "reasons": 0
     },
     "src/shop-pictures.tsx": {

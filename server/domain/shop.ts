@@ -29,7 +29,7 @@ import { checkNewRefund, moneyDecision, prepareRefund, readShopMoneyReceipt, rec
 import { moneyDetail } from '../../src/shop-money-rules.ts';
 import { officeState, returnCustody } from './office.ts';
 import { saveShopDay, shopDay, shopDays, type ShopDay } from './merchant-day.ts';
-import { hebronClock, openNow, prepNow } from '../../src/merchant-schedule.ts';
+import { hebronClock, openNow, prepNow, shiftsOverlap, weekKey, type WeeklyShift } from '../../src/merchant-schedule.ts';
 import { MediaError } from './shop-image.ts';
 import { normalizeSearch } from '../../src/merchant-catalogue.ts';
 import { shopKindByKey, shopKindForCategory, type ShopKindKey } from '../../src/shop-kinds.ts';
@@ -213,7 +213,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const policy = await townPolicy();
     return policy.has(city);
   };
-  const licenceValid = (m: Row, now = Date.now()) => Number(m.licence_expires_at) > now;
+  // All licence forms accept four-digit years. Extended dates cannot round-trip.
+  const validExpiry = (value: number, now: number) => Number.isSafeInteger(value) && value > now && value < Date.UTC(10000, 0);
+  const licenceValid = (m: Row, now = Date.now()) => validExpiry(Number(m.licence_expires_at), now);
+  const licenceExpiry = (value: number, now: number) => validExpiry(value, now) ? value : fail(400, 'invalid_input');
+  const checkShopVersion = (m: Row, body: Row) => {
+    if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
+  };
   const merchantPoint = (m: Row): Point => ({ latitude: Number(m.lat), longitude: Number(m.lng) });
   async function merchantView(m: Row, operator = false, owner = false, preloaded?: { hours: Row[]; stocked: boolean; day?: ShopDay; rating?: number | null; ratingCount?: number | null; ownerPhone?: string | null }): Promise<Merchant> {
     const now = Date.now();
@@ -233,9 +239,9 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...((operator || owner) && { busyExtraMinutes: busyExtra, busyUntil: busyExtra ? day!.busyUntil : null, daysOff: day?.daysOff ?? [] }),
       hours: hours.map(h => ({ weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min) })),
       ...(preloaded?.rating !== undefined && { rating: preloaded.rating, ratingCount: preloaded.ratingCount ?? null }),
-      ...((operator || owner) && { commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at),
+      ...((operator || owner) && { updatedAt: Number(m.updated_at), commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at),
         rejectedAt: m.rejected_at == null ? null : Number(m.rejected_at), rejectReason: m.reject_reason ?? null, autoPublish: m.auto_publish !== 0, publishedAt: m.published_at == null ? null : Number(m.published_at) }),
-      ...(operator && { ownerPhone: preloaded && 'ownerPhone' in preloaded ? preloaded.ownerPhone : (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone, updatedAt: Number(m.updated_at) }) };
+      ...(operator && { ownerPhone: preloaded && 'ownerPhone' in preloaded ? preloaded.ownerPhone : (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone }) };
   }
   const parseVariantGroupsStrict = (raw: unknown): { ok: true; groups: ItemVariantGroup[] } | { ok: false } => {
     if (raw == null || (typeof raw === 'string' && !raw.trim())) return { ok: true, groups: [] };
@@ -296,35 +302,42 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const hoursInput = (v: unknown) => {
     if (v === undefined) return undefined;
     if (!Array.isArray(v) || v.length > 14) fail(400, 'invalid_input');
-    const hours = (v as Row[]).map(h => {
-      if (!Number.isInteger(h.weekday) || h.weekday < 0 || h.weekday > 6) fail(400, 'invalid_input');
-      return { weekday: h.weekday as number, open: agorot(h.openMinute, 1439), close: agorot(h.closeMinute, 1440) };
-    });
     const counts = new Map<number, number>();
-    for (const h of hours) {
-      counts.set(h.weekday, (counts.get(h.weekday) ?? 0) + 1);
-      if ((counts.get(h.weekday) ?? 0) > 2 || h.open === h.close) fail(400, 'invalid_input');
-    }
-    const intervals: [number, number][] = [];
-    for (const h of hours) {
-      const start = h.weekday * 1440 + h.open;
-      if (h.close > h.open) intervals.push([start, h.weekday * 1440 + h.close]);
-      else intervals.push([start, (h.weekday + 1) * 1440], [((h.weekday + 1) % 7) * 1440, ((h.weekday + 1) % 7) * 1440 + h.close]);
-    }
-    const expanded = intervals.flatMap(([start, end]) => [[start, end], [start + 7 * 1440, end + 7 * 1440]] as [number, number][]);
-    for (let i = 0; i < expanded.length; i++) for (let j = i + 1; j < expanded.length; j++) {
-      const [start, end] = expanded[i]!, [otherStart, otherEnd] = expanded[j]!;
-      if (start < otherEnd && otherStart < end && Math.abs(start - otherStart) < 7 * 1440) fail(400, 'invalid_input');
-    }
+    const hours = (v as Row[]).map(h => {
+      if (!h || !Number.isInteger(h.weekday) || h.weekday < 0 || h.weekday > 6) fail(400, 'invalid_input');
+      const weekday = h.weekday as number;
+      const openMinute = agorot(h.openMinute, 1439);
+      const closeMinute = agorot(h.closeMinute, 1440);
+      const count = (counts.get(weekday) ?? 0) + 1;
+      if (count > 2 || openMinute === closeMinute) fail(400, 'invalid_input');
+      counts.set(weekday, count);
+      return { weekday, openMinute, closeMinute };
+    });
+    if (shiftsOverlap(hours)) fail(400, 'invalid_input');
     return hours;
   };
-  const saveHours = async (merchantId: number, hours: { weekday: number; open: number; close: number }[]) => {
+
+  // Older clients omit the schedule. An explicit empty week must never clear it.
+  const applicationHours = (input: unknown) => {
+    const hours = hoursInput(input);
+    if (hours?.length === 0) fail(400, 'invalid_input');
+    return hours;
+  };
+
+  // Compare under the merchant lock, before changing the shop or its hours.
+  const checkOriginalHours = async (merchantId: number, original: unknown) => {
+    const expected = hoursInput(original);
+    if (!expected) return;
+    const current = (await hoursOf(merchantId)).map(h => ({
+      weekday: Number(h.weekday), openMinute: Number(h.open_min), closeMinute: Number(h.close_min),
+    }));
+    if (weekKey(current) !== weekKey(expected)) fail(409, 'shop_hours_changed');
+  };
+
+  const saveHours = async (merchantId: number, hours: WeeklyShift[]) => {
     await db.run('DELETE FROM merchant_hours WHERE merchant_id = ?', merchantId);
-    const seen = new Set<string>();
     for (const h of hours) {
-      if (h.open === h.close || seen.has(`${h.weekday}:${h.open}`)) fail(400, 'invalid_input');
-      seen.add(`${h.weekday}:${h.open}`);
-      await db.run('INSERT INTO merchant_hours (merchant_id, weekday, open_min, close_min) VALUES (?, ?, ?, ?)', merchantId, h.weekday, h.open, h.close);
+      await db.run('INSERT INTO merchant_hours (merchant_id, weekday, open_min, close_min) VALUES (?, ?, ?, ?)', merchantId, h.weekday, h.openMinute, h.closeMinute);
     }
   };
 
@@ -349,12 +362,27 @@ export function registerShop(route: Register, deps: ShopDeps) {
     return !!(await tx.run('UPDATE merchants SET published_at = COALESCE(published_at, ?), updated_at = ? WHERE id = ? AND auto_publish = 1 AND published_at IS NULL', Date.now(), Date.now(), merchantId)).changes;
   };
 
+  // A new application belongs to Personal. Only its owner may correct a rejected
+  // shop in Shop mode. Legacy clients have neither a mode nor a rejection stamp.
+  const applicationTarget = async (user: User, body: Row, lock = false) => {
+    const current = await db.one(`SELECT * FROM merchants WHERE owner_user_id = ?${lock ? forUpdate : ''}`, user.id);
+    const expected = body.expectedRejectedAt;
+    if (!current) {
+      if (user.accountMode === 'shop' || expected !== undefined) fail(409, 'merchant_exists');
+      return;
+    }
+    if (current.status !== 'pending' || current.rejected_at == null) fail(409, 'merchant_exists');
+    if (user.accountMode === 'personal') fail(403, 'forbidden');
+    if ((user.accountMode === 'shop' || expected !== undefined) && expected !== Number(current.rejected_at)) fail(409, 'merchant_exists');
+    checkShopVersion(current, body);
+    return current;
+  };
   // ACC-06 / MER-08: a customer applies; an admin approves. Merchant mode is this same account (MER-05), never a role switch.
   route('POST', '/api/merchant/apply', async ({ user, body }) => {
-    need(user, 'customer'); needActive(user); await available();
+    if (user.accountMode !== 'shop') need(user, 'customer');
+    needActive(user); await available();
     await deps.limit(deps.identityKey('merchant-apply', user.id), 5, DAY);
-    const existing = await merchantOf(user.id);
-    if (existing && (existing.status !== 'pending' || existing.rejected_at == null)) fail(409, 'merchant_exists');
+    await applicationTarget(user, body);
     const requestedKind = body.kind === undefined ? undefined : shopKindByKey(body.kind) ?? fail(409, 'category_closed');
     const category = requestedKind?.category ?? (shopCategories.includes(body.category) ? body.category : fail(409, 'category_closed'));
     if (!isServiceCity(body.city)) fail(400, 'invalid_city');
@@ -363,17 +391,17 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (servedCity(point) !== body.city) fail(409, 'shop_town_closed');
     const phone = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
     const licenceNo = text(body.licenceNo, 60);
-    const expires = Number.isSafeInteger(body.licenceExpiresAt) && body.licenceExpiresAt > Date.now() ? body.licenceExpiresAt as number : fail(400, 'invalid_input');
     const now = Date.now();
+    const expires = licenceExpiry(body.licenceExpiresAt, now);
+    const hours = applicationHours(body.hours);
     return inTx(async () => {
       if (db.backend === 'postgres') await db.one('SELECT id FROM users WHERE id = ? FOR UPDATE', user.id);
-      const prior = await merchantOf(user.id);
-      if (prior && (prior.status !== 'pending' || prior.rejected_at == null)) fail(409, 'merchant_exists');
+      const prior = await applicationTarget(user, body, true);
       if (prior) {
+        await checkOriginalHours(Number(prior.id), body.expectedHours);
         await db.run(`UPDATE merchants SET name = ?, category = ?, kind = ?, city = ?, lat = ?, lng = ?, phone = ?, licence_no = ?, licence_expires_at = ?,
           rejected_at = NULL, reject_reason = NULL, updated_at = ? WHERE id = ?`, text(body.name, 80), category, requestedKind?.key ?? null, body.city, point.latitude, point.longitude,
-          phone, licenceNo, expires, now, prior.id);
-        const hours = hoursInput(body.hours);
+          phone, licenceNo, expires, Math.max(now, Number(prior.updated_at) + 1), prior.id);
         if (hours) await saveHours(Number(prior.id), hours);
         await push(await adminIds(), 'attention', 0, '/admin/merchants');
         return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', prior.id))!, false, true) };
@@ -382,7 +410,6 @@ export function registerShop(route: Register, deps: ShopDeps) {
         delivery_fee_agorot, service_fee_agorot, commission_bps, prep_minutes, licence_no, licence_expires_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, user.id, text(body.name, 80), category, requestedKind?.key ?? null, body.city, point.latitude, point.longitude,
         phone, deps.profileModes ? 1 : 0, 3000, IN_CITY_DELIVERY_FARE * 100, 0, 1000, 20, licenceNo, expires, now, now)).lastInsertRowid);
-      const hours = hoursInput(body.hours);
       if (hours) await saveHours(id, hours);
       await push(await adminIds(), 'attention', 0, '/admin/merchants');
       return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', id))!, false, true) };
@@ -534,7 +561,10 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const hours = hoursInput(body.hours);
       await saveShopDay(db, Number(m.id), body, fail);
       if (hours?.length === 0) fail(deps.profileModes ? 409 : 400, deps.profileModes ? 'shop_hours_required' : 'invalid_input');
-      if (hours) await saveHours(Number(m.id), hours);
+      if (hours) {
+        await checkOriginalHours(Number(m.id), body.expectedHours);
+        await saveHours(Number(m.id), hours);
+      }
       if (body.paused !== undefined) {
         if (deps.profileModes && typeof body.paused !== 'boolean') fail(400, 'invalid_input');
         if (!body.paused && !await shopTownOpen(String(m.city))) fail(409, 'shop_town_closed');
@@ -951,7 +981,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const id = Number((await db.run(`INSERT INTO orders (customer_id, service, shared, pickup_city, dropoff_city, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
       pickup_note, dropoff_note, contact, pickup_contact, detail, option, loading_help, price, status, handover_code, created_at, updated_at, recipient_name, recipient_phone, priority, payment_method)
       VALUES (?, 'shop', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'shop', 0, ?, 'requested', ?, ?, ?, '', NULL, 'standard', ?)`,
-      user.id, m.city, m.city, m.lat, m.lng, dropoff.latitude, dropoff.longitude, m.name, text(body.dropoffNote, 200), contact, m.phone ?? contact,
+      user.id, m.city, m.city, m.lat, m.lng, dropoff.latitude, dropoff.longitude, m.name, text(body.dropoffNote, 200), contact, m.phone ?? null,
       text(body.detail ?? '', 300, false), Number(m.delivery_fee_agorot) / 100, code4(), now, now, paymentMethod)).lastInsertRowid);
     const acceptMs = s.shopAcceptMinutes * MINUTE;
     await db.run(`INSERT INTO shop_orders (order_id, merchant_id, accept_deadline, accept_extended, goods_estimate_agorot, goods_cap_agorot,
@@ -2136,7 +2166,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('POST', '/api/admin/merchants', async ({ user, body }) => inTx(async () => {
     need(user, 'admin'); await available(); needStaff(await staffActor(db, user as never, true), fail);
-    const phone = normalizePhone(String(body.ownerPhone ?? body.phone ?? '')) ?? fail(400, 'invalid_phone');
+    const phone = normalizePhone(String(body.ownerPhone ?? '')) ?? fail(400, 'invalid_phone');
     const owner = await db.one(`SELECT id FROM users WHERE phone = ? AND phone NOT LIKE 'deleted-%'${forUpdate}`, phone) ?? fail(404, 'not_found');
     if (await merchantOf(Number(owner.id))) fail(409, 'merchant_exists');
     const kind = shopKindByKey(body.kind) ?? fail(400, 'invalid_input');
@@ -2145,13 +2175,14 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (!await shopTownOpen(city as CityId)) fail(409, 'shop_town_closed');
     const point = bookedPoint(body.point, city as CityId) ?? fail(400, 'invalid_input');
     if (servedCity(point) !== city) fail(409, 'shop_town_closed');
-    const now = Date.now(), licenceExpiresAt = body.licenceExpiresAt === undefined ? now + 365 * DAY : Number(body.licenceExpiresAt);
-    if (!Number.isSafeInteger(licenceExpiresAt) || licenceExpiresAt <= now) fail(400, 'invalid_input');
+    const now = Date.now(), licenceExpiresAt = licenceExpiry(body.licenceExpiresAt, now);
     const licenceNo = text(body.licenceNo, 60);
     if (!licenceNo.trim()) fail(400, 'invalid_input');
-    const contact = body.phone === undefined ? null : normalizePhone(String(body.phone)) ?? fail(400, 'invalid_phone');
+    const contact = normalizePhone(String(body.phone ?? '')) ?? fail(400, 'invalid_phone');
+    const hours = applicationHours(body.hours);
     const id = Number((await db.run(`INSERT INTO merchants (owner_user_id,name,category,kind,city,lat,lng,phone,status,paused_new,auto_publish,min_order_agorot,delivery_fee_agorot,service_fee_agorot,commission_bps,prep_minutes,licence_no,licence_expires_at,created_at,updated_at)
       VALUES (?,?,?,?,? ,?,?,?,'pending',?,1,3000,1000,0,1000,20,?,?,?,?)`, Number(owner.id), text(body.name, 80), kind.category, kind.key, city, point.latitude, point.longitude, contact, deps.profileModes ? 1 : 0, licenceNo, licenceExpiresAt, now, now)).lastInsertRowid);
+    if (hours) await saveHours(id, hours);
     await audit(user.id, null, 'MERCHANT_CREATED_BY_ADMIN', { merchantId: id });
     await push(await adminIds(), 'attention', 0, '/admin/merchants');
     return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', id))!, true) };
@@ -2162,7 +2193,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (reason.length < 5 || reason.length > 300) fail(400, 'invalid_input');
     if (m.status !== 'pending') fail(409, 'shop_state');
-    const now = Date.now();
+    checkShopVersion(m, body);
+    const now = Math.max(Date.now(), Number(m.updated_at) + 1);
     await db.run('UPDATE merchants SET rejected_at = ?, reject_reason = ?, updated_at = ? WHERE id = ?', now, reason, now, m.id);
     await audit(user.id, null, 'MERCHANT_REJECTED', { merchantId: Number(m.id), reason });
     await push([m.owner_user_id], 'attention', 0, '/merchant');
@@ -2177,11 +2209,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (city !== m.city && !await shopTownOpen(city as CityId)) fail(409, 'shop_town_closed');
     const point = bookedPoint(body.point, city as CityId) ?? fail(400, 'invalid_input');
     if (servedCity(point) !== city) fail(409, 'shop_town_closed');
+    checkShopVersion(m, body);
+    const phone = body.phone === undefined ? m.phone : normalizePhone(String(body.phone)) ?? fail(400, 'invalid_phone');
     const changedPlace = city !== m.city || Number(point.latitude) !== Number(m.lat) || Number(point.longitude) !== Number(m.lng);
     if (changedPlace && await db.one("SELECT 1 FROM orders o JOIN shop_orders s ON s.order_id = o.id WHERE s.merchant_id = ? AND o.status NOT IN ('completed','cancelled','returned') LIMIT 1", m.id)) fail(409, 'open_orders');
-    const now = Date.now();
-    await db.run('UPDATE merchants SET name = ?, category = ?, kind = ?, city = ?, lat = ?, lng = ?, updated_at = ? WHERE id = ?', text(body.name, 80), kind.category, kind.key, city, point.latitude, point.longitude, now, m.id);
-    await audit(user.id, null, 'MERCHANT_IDENTITY_UPDATED', { merchantId: Number(m.id), changedPlace });
+    const now = Math.max(Date.now(), Number(m.updated_at) + 1);
+    await db.run('UPDATE merchants SET name = ?, category = ?, kind = ?, city = ?, lat = ?, lng = ?, phone = ?, updated_at = ? WHERE id = ?', text(body.name, 80), kind.category, kind.key, city, point.latitude, point.longitude, phone, now, m.id);
+    await audit(user.id, null, 'MERCHANT_IDENTITY_UPDATED', { merchantId: Number(m.id), changedPlace, changedPhone: phone !== m.phone });
     return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, true) };
   }));
   route('GET', '/api/admin/shop/towns', async ({ user }) => {
@@ -2215,8 +2249,8 @@ export function registerShop(route: Register, deps: ShopDeps) {
     needStaff(await staffActor(db, user as never, true), fail);
     const m = await db.one(`SELECT * FROM merchants WHERE id = ?${forUpdate}`, Number(params[0])) ?? fail(404, 'not_found');
     if (await db.one("SELECT 1 FROM users WHERE id = ? AND phone LIKE 'deleted-%'", m.owner_user_id)) fail(404, 'not_found'); // nobody is left to run it
-    if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== Number(m.updated_at)) fail(409, 'settings_changed');
-    const now = Date.now();
+    checkShopVersion(m, body);
+    const now = Math.max(Date.now(), Number(m.updated_at) + 1);
     const status = body.status === undefined ? m.status : ['active', 'paused'].includes(body.status) ? body.status : fail(400, 'invalid_input');
     if (status === 'active' && m.status !== 'active' && (!isServiceCity(m.city) || !await shopTownOpen(String(m.city)))) fail(409, 'shop_town_closed');
     if (status === 'active' && !licenceValid(m, now) && body.licenceExpiresAt === undefined) fail(409, 'licence_expired');
@@ -2227,7 +2261,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       const v = fee(key, max);
       if (v !== undefined) updates.push([column, v]);
     }
-    if (body.licenceExpiresAt !== undefined) updates.push(['licence_expires_at', Number.isSafeInteger(body.licenceExpiresAt) && body.licenceExpiresAt > now ? body.licenceExpiresAt : fail(400, 'invalid_input')]);
+    if (body.licenceExpiresAt !== undefined) updates.push(['licence_expires_at', licenceExpiry(body.licenceExpiresAt, now)]);
     if (body.licenceNo !== undefined) updates.push(['licence_no', text(body.licenceNo, 60)]);
     for (const [column, value] of updates) await db.run(`UPDATE merchants SET ${column} = ? WHERE id = ?`, value as string | number, m.id);
     if (m.status === 'pending' && status === 'active') await db.run('UPDATE merchants SET rejected_at = NULL, reject_reason = NULL WHERE id = ?', m.id);

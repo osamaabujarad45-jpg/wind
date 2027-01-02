@@ -97,9 +97,12 @@ assert.match(readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url),
   assert.match(catalogue, /setEditing\(current => current === editing \? null : current\)/); // a late save closes only its own form
   assert.match(catalogue, /available=\{data\.items\.find\(.*editing\.item\?\.id\)\?\.available\}/); // use the current catalogue snapshot
   assert.match(readFileSync(new URL('../src/merchant-item-form.tsx', import.meta.url), 'utf8'), /priceAgorot, byWeight, available: item \? available : true,/); // include stock for older servers
-  const apply = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
-  assert.ok(apply.indexOf('title={c.merchantApply}') > apply.indexOf('label={c.merchantExpiry}'), 'the shop application is submitted below its licence fields, not from a pinned footer');
-  assert.doesNotMatch(apply, /<Screen footer=/);
+  const apply = readFileSync(new URL('../src/merchant-application.tsx', import.meta.url), 'utf8');
+  const expiry = apply.indexOf('label={c.merchantExpiry}');
+  assert.ok(expiry >= 0 && apply.indexOf('title={admin ? c.adminShopNew : c.merchantApply}') > expiry, 'submit follows the visible licence fields for both roles');
+  const owner = readFileSync(new URL('../src/app/merchant/index.tsx', import.meta.url), 'utf8').split('function Apply(')[1];
+  assert.match(owner, /<ShopApplication /);
+  assert.doesNotMatch(owner, /<Screen[^>]*footer=/);
   // Siblings that share a key are not an error to React: it keeps a stale copy on every update (a shop approval card piled up,
   // 28 Nov). Each part of an order screen keys its reset on the order with its own name in front.
   for (const file of ['../src/app/order/[id].tsx', '../src/app/merchant/order/[id].tsx', '../src/shop-ui.tsx', '../src/app/track/[token].tsx'])

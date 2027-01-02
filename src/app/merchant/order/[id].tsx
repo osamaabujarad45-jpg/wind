@@ -11,7 +11,7 @@ import { assessWeight } from '../../../merchant-input';
 import { useOnce } from '../../../use-once';
 import { isolate, lineAgorot, ltr, merchantRejects, type Merchant, type MerchantItem, type Order, type ShopLine } from '../../../model';
 import { useFormat } from '../../../parts';
-import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, ShopSwap, useCountdown } from '../../../shop-ui';
+import { qtyLabel, shopAcceptDeadline, shopAcceptable, shopExtensionLabel, ShopLines, ShopSwap, useCountdown, useMerchantAcceptClock } from '../../../shop-ui';
 import { acceptDeadlineTone } from '../../../merchant-orders';
 import { Badge, BoundedFooter, Button, Card, Check, Choices, confirm, ErrorText, Field, fill, Header, ListRow, Loading, Reason, Row, Screen, Section, Stepper, Txt, useCopy } from '../../../ui';
 import { useTheme } from '../../../theme-context';
@@ -84,7 +84,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
   useEffect(() => { if (packChecks && storage?.set) void storage.set(`wind.merchantPack.v1.${id}`, JSON.stringify(packChecks)).catch(() => {}); }, [id, packChecks]);
   const inFlightFor = useRef<string | null>(null);
   const acceptDeadline = shopAcceptDeadline(order);
-  const clock = useCountdown(acceptDeadline, c.merchantAcceptLeft, c.shopAcceptExpired, c.merchantAcceptTimeout, order?.shop?.shopAcceptUntil);
+  const clock = useMerchantAcceptClock(acceptDeadline, order?.shop?.shopAcceptUntil);
   const prepClock = useCountdown(order?.shop?.prepDueAt ?? null, c.merchantPrepLeft, c.merchantPrepLate);
   if (!order?.shop) return <Screen><Header title={c.merchantMode} back />{error ? <Loading failed onRetry={reload} error={error} /> : <><SkeletonCard /><SkeletonList rows={3} decorative /></>}</Screen>;
   const s = order.shop;
@@ -302,7 +302,7 @@ function MerchantOrderDetail({ id }: { id: string }) {
           {!s.acceptExtended && <Button title={shopExtensionLabel(c, s.acceptExtensionMinutes)} variant="soft" size="sm" loading={busy === 'extend'} disabled={!!busy}
             onPress={() => act('extend', `/merchant/orders/${order.id}/extend`)} />}
         </Row>
-        <Txt variant="caption" style={{ color: colors.onSignSoft }}>{c.merchantAcceptTimeout}</Txt>
+        <Txt variant="caption" style={{ color: colors.onSignSoft }}>{clock.warning}</Txt>
       </SignPanel>}
       {requestFailure?.action === 'extend' && <ErrorText>{requestFailure.message}</ErrorText>}
       {itemsLead && items}

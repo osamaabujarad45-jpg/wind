@@ -7,7 +7,7 @@ import { copy, fill } from '../src/copy.ts';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const track = read('../src/app/track/[token].tsx');
 const merchant = read('../src/app/merchant/order/[id].tsx');
-const merchantHome = read('../src/app/merchant/index.tsx');
+const merchantHome = read('../src/merchant-application.tsx');
 const driver = read('../src/app/driver/index.tsx');
 const driverMap = read('../src/driver-map.tsx');
 const driverWork = read('../src/driver-work.tsx');

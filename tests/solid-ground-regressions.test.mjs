@@ -67,7 +67,9 @@ assert.ok(authSrc.includes('const once = useOnce();') && (authSrc.match(/await o
 assert.ok(partsSrc.includes('const once = useOnce();'), 'PasswordCard.save guarded by useOnce');
 const driverIndexSrc = read('src/app/driver/index.tsx');
 assert.ok(driverIndexSrc.includes('availabilityOnce(async () => {'), 'driver toggleAvailability guarded by useOnce');
-const merchantIndexSrc = read('src/app/merchant/index.tsx');
+const merchantIndexSrc = read('src/merchant-application.tsx');
+assert.match(read('src/app/merchant/index.tsx'), /<ShopApplication /);
+assert.match(read('src/app/admin/merchants.tsx'), /<ShopApplication /);
 assert.ok(merchantIndexSrc.includes('const once = useOnce();') && merchantIndexSrc.includes('await once(async () => {'), 'merchant Apply.apply guarded by useOnce');
 
 // 7. Admin console: merchant optimistic concurrency, bicycle plate clearing, and approvals partial-load resilience.

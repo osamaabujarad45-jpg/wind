@@ -25,6 +25,51 @@ const expectError = (path, options, status, code) => call(path, { ...options, ex
 const register = (phone, name, extra = {}) => call('/auth/register', { body: { phone, name, password: 'W1B2_secret1', ...extra } });
 const login = phone => call('/auth/login', { body: { phone, password: 'W1B2_secret1' } });
 
+async function verifyFirstPickup({ owner, admin, driver, merchantId, point, phone }) {
+  const token = owner.token;
+  await call('/admin/merchants/' + merchantId, { token: admin.token, body: { status: 'active' } });
+  const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
+  await call('/merchant/settings', { token, body: { hours, paused: false } });
+  for (const bad of [[null], [{ weekday: 1, openMinute: 1440, closeMinute: 60 }],
+    [{ weekday: 6, openMinute: 1300, closeMinute: 60 }, { weekday: 0, openMinute: 30, closeMinute: 120 }]]) {
+    await expectError('/merchant/settings', { token, body: { hours: bad } }, 400, 'invalid_input');
+  }
+  assert.deepEqual((await call('/merchant', { token })).merchant.hours, hours, 'refused changes preserve the whole week');
+  const nextHours = [{ weekday: 6, openMinute: 1200, closeMinute: 60 }, { weekday: 0, openMinute: 60, closeMinute: 120 }];
+  await call('/merchant/settings', { token, body: { hours: nextHours, expectedHours: [...hours].reverse() } });
+  await expectError('/merchant/settings', { token, body: { hours, expectedHours: hours } }, 409, 'shop_hours_changed');
+  assert.deepEqual((await call('/merchant', { token })).merchant.hours, [...nextHours].reverse(), 'a stale form cannot overwrite a newer week');
+  await call('/merchant/settings', { token, body: { hours, expectedHours: nextHours } });
+  const item = await call('/merchant/items', { token, body: { section: 'Bread', nameAr: 'خبز', priceAgorot: 3500 } });
+  const buyer = await register('0599800013', 'Pickup Customer');
+  const visible = (await call('/shop/merchants/' + merchantId, { token: buyer.token })).merchant;
+  assert.equal(visible.phone, phone);
+  assert.equal(visible.ownerPhone, undefined);
+  assert.equal(visible.updatedAt, undefined);
+  assert.equal(visible.licenceNo, undefined);
+  const basket = { service: 'shop', merchantId, lines: [{ itemId: item.id, qtyMilli: 1000, policy: 'remove' }],
+    dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.315, longitude: 35.025 }, dropoffNote: 'Door', contact: buyer.user.phone };
+  const order = await call('/orders', { token: buyer.token, body: basket });
+  await call('/merchant/orders/' + order.id + '/accept', { token, body: { prepMinutes: 12 } });
+  await call('/merchant/orders/' + order.id + '/preparing', { token, body: {} });
+  await call('/merchant/orders/' + order.id + '/ready', { token, body: { packages: [{ sealed: true }] } });
+  await call('/admin/users/' + driver.user.id + '/approve', { token: admin.token, body: {} });
+  const pickup = await call('/jobs/' + order.id + '/accept', { token: driver.token, body: {} });
+  assert.equal(new Set([owner.user.phone, buyer.user.phone, phone]).size, 3);
+  assert.deepEqual(pickup.pickupPoint, point);
+  assert.equal(pickup.pickupContact, phone);
+  assert.equal(pickup.contact, buyer.user.phone);
+  assert.equal(pickup.shop.pickupCode, null);
+  assert.ok(!JSON.stringify(pickup).includes(owner.user.phone));
+  // A historical shop with no public number must not silently use the buyer's phone.
+  db.prepare('UPDATE merchants SET phone=NULL WHERE id=?').run(merchantId);
+  const later = await register('0599800014', 'Another Customer');
+  const unknown = await call('/orders', { token: later.token, body: { ...basket, contact: later.user.phone } });
+  assert.equal(unknown.pickupContact, null);
+  assert.equal(db.prepare('SELECT pickup_contact FROM orders WHERE id=?').get(unknown.id).pickup_contact, null);
+  assert.equal((await call('/orders/' + order.id, { token: driver.token })).pickupContact, phone);
+}
+
 // The two-second outbox sweep calls one() even for an empty queue, and one() uses all().
 // Measure on the HTTP handler's async chain, excluding detached jobs and other requests.
 function createGate() {
@@ -164,9 +209,21 @@ try {
   assert.equal((await call('/merchant/statement?limit=2', { token: owner.token })).heldAgorot, 0);
 
   const adminOwner = await register('0599800005', 'Admin Created Owner');
-  const adminShopBody = { ownerPhone: adminOwner.user.phone, name: 'Admin Bakery', kind: 'bakery', city: 'tulkarm', point: center, licenceNo: 'ADMIN-W1B2', licenceExpiresAt: now + 365 * day };
+  const adminShopBody = { ownerPhone: adminOwner.user.phone, phone: '0599800011', name: 'Admin Bakery', kind: 'bakery', city: 'tulkarm', point: center, licenceNo: 'ADMIN-W1B2', licenceExpiresAt: now + 365 * day };
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, licenceNo: '' } }, 400, 'invalid_input');
-  const adminCreated = await call('/admin/merchants', { token: admin.token, body: adminShopBody });
+  await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, licenceExpiresAt: undefined } }, 400, 'invalid_input');
+  await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, phone: undefined } }, 400, 'invalid_phone');
+  await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, ownerPhone: undefined } }, 400, 'invalid_phone');
+  await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, licenceExpiresAt: Date.UTC(10000, 0) } }, 400, 'invalid_input');
+  const initialHours = [{ weekday: 5, openMinute: 1200, closeMinute: 60 }];
+  await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, hours: [null] } }, 400, 'invalid_input');
+  const adminCreated = await call('/admin/merchants', { token: admin.token, body: { ...adminShopBody, hours: initialHours } });
+  assert.deepEqual(adminCreated.merchant.hours, initialHours);
+  const applicationPath = '/admin/merchants/' + adminCreated.merchant.id;
+  await expectError(applicationPath, { token: admin.token, body: { licenceExpiresAt: Number.MAX_SAFE_INTEGER } }, 400, 'invalid_input');
+  await expectError(applicationPath + '/reject', { token: admin.token, body: { reason: 'Old review', expectedUpdatedAt: 0 } }, 409, 'settings_changed');
+  assert.equal(adminCreated.merchant.phone, adminShopBody.phone);
+  assert.equal(adminCreated.merchant.licenceExpiresAt, adminShopBody.licenceExpiresAt);
   const adminStatement = await call(`/admin/merchants/${adminCreated.merchant.id}/statement?limit=1`, { token: admin.token });
   assert.ok(Array.isArray(adminStatement.entries));
   await expectError('/admin/merchants', { token: admin.token, body: { ...adminShopBody, name: 'Duplicate' } }, 409, 'merchant_exists');
@@ -178,10 +235,25 @@ try {
   assert.equal(rejected.status, 'pending');
   assert.ok(rejected.rejected_at);
   assert.equal(rejected.reject_reason, 'Licence needs review');
-  await call('/merchant/apply', { token: adminOwner.token, body: {
-    name: 'Admin Bakery Reapplied', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: center, phone: adminOwner.user.phone,
+  const correctedPin = { latitude: 32.3124, longitude: 35.0293 };
+  const shopPhone = '0599800012';
+  await expectError('/merchant/apply', { token: adminOwner.token, body: { ...adminShopBody, licenceExpiresAt: Number.MAX_SAFE_INTEGER } }, 400, 'invalid_input');
+  const beforeEdit = (await call('/merchant', { token: adminOwner.token })).merchant;
+  assert.equal(beforeEdit.rejectedAt, rejected.rejected_at);
+  assert.ok(Number.isSafeInteger(beforeEdit.updatedAt));
+  const latest = await call(applicationPath + '/identity', { token: admin.token, body: {
+    ...adminShopBody, name: 'Updated Bakery', expectedUpdatedAt: beforeEdit.updatedAt,
+  } });
+  await expectError('/merchant/apply', { token: adminOwner.token, body: {
+    ...adminShopBody, expectedRejectedAt: beforeEdit.rejectedAt, expectedUpdatedAt: beforeEdit.updatedAt,
+  } }, 409, 'settings_changed');
+  assert.equal((await call('/merchant', { token: adminOwner.token })).merchant.name, latest.merchant.name);
+  const correction = await call('/merchant/apply', { token: adminOwner.token, body: {
+    name: 'Admin Bakery Reapplied', kind: 'bakery', category: 'bakery', city: 'tulkarm', point: correctedPin, phone: shopPhone,
     licenceNo: 'REAPPLY', licenceExpiresAt: now + 365 * day,
   } });
+  assert.equal(correction.merchant.id, adminCreated.merchant.id);
+  assert.deepEqual(correction.merchant.hours, initialHours, 'an older correction without hours keeps the existing shifts');
   const reapplied = db.prepare('SELECT rejected_at, reject_reason FROM merchants WHERE id = ?').get(adminCreated.merchant.id);
   assert.equal(reapplied.rejected_at, null);
   assert.equal(reapplied.reject_reason, null);
@@ -191,6 +263,13 @@ try {
   const identity = await call(`/admin/merchants/${merchantId}/identity`, { token: admin.token, body: { name: 'W1B2 Patisserie', kind: 'sweets', city: 'tulkarm', point: center } });
   assert.equal(identity.merchant.name, 'W1B2 Patisserie');
   assert.equal(identity.merchant.kind, 'sweets');
+  const update = { name: identity.merchant.name, kind: 'sweets', city: 'tulkarm', point: center, phone: '0599800015' };
+  const endpoint = '/admin/merchants/' + merchantId + '/identity';
+  await expectError(endpoint, { token: admin.token, body: { ...update, expectedUpdatedAt: 0 } }, 409, 'settings_changed');
+  await expectError(endpoint, { token: admin.token, body: { ...update, phone: 'not mobile' } }, 400, 'invalid_phone');
+  const change = await call(endpoint, { token: admin.token, body: { ...update, expectedUpdatedAt: identity.merchant.updatedAt } });
+  assert.equal(change.merchant.phone, update.phone);
+  assert.equal((await call('/orders/' + open.id, { token: customer.token })).pickupContact, owner.user.phone);
   assert.ok(open.id);
 
   const freshTowns = await call('/admin/shop/towns', { token: admin.token });
@@ -208,6 +287,7 @@ try {
   await expectError(`/admin/merchants/${adminCreated.merchant.id}`, { token: admin.token, body: { status: 'active' } }, 409, 'shop_town_closed');
   await call('/admin/shop/towns', { token: admin.token, body: { city: 'tulkarm', enabled: true } });
 
+  await verifyFirstPickup({ owner: adminOwner, admin, driver, merchantId: adminCreated.merchant.id, point: correctedPin, phone: shopPhone });
   const attention = await call('/admin/shop/attention', { token: admin.token });
   const stats = await call('/admin/stats', { token: admin.token });
   assert.equal(stats.shopAttention, attention.orders.length);

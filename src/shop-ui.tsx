@@ -118,6 +118,14 @@ export function useCountdown(until: number | null, label: string, expired?: stri
 export const shopAcceptDeadline = (order: Order | undefined) =>
   order?.status === 'requested' && order.shop && !order.shop.state ? order.shop.acceptDeadline : null;
 
+/** Inbox and detail use the same warning for the visible deadline and live announcement. */
+export function useMerchantAcceptClock(until: number | null, refreshAt?: number) {
+  const { c } = useCopy();
+  const warning = c.merchantAcceptTimeout;
+  const clock = useCountdown(until, c.merchantAcceptLeft, c.shopAcceptExpired, warning, refreshAt);
+  return { ...clock, warning };
+}
+
 export function shopAcceptable(order: Order, now: number) {
   const deadline = shopAcceptDeadline(order);
   return deadline !== null && Math.min(deadline, order.shop?.shopAcceptUntil ?? Infinity) > now;

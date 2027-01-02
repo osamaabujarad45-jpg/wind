@@ -121,7 +121,7 @@ export function ServiceTiles({ value, onChange, items, label: groupLabel, size =
           !reduced && pressed && { transform: [{ scale: motion.press.scale }] }]}>
         <Moving.View style={[!reduced && lift, !flat && (size === 'medium' ? styles.serviceArtMedium : styles.serviceArt), !flat && { transform: [{ translateY: on ? -5 : 0 }, { scale: on ? 1.1 : 0.94 }] }]}>
           <Moving.View style={on && !reduced ? { animationName: arrival[line === 'ride' && rtl ? 'rideRtl' : line], animationDuration: '460ms', animationTimingFunction: cubicBezier(0.22, 1, 0.36, 1) } : undefined}>
-            <Art hero name={lineArt[line]} size={flat ? 36 : size === 'medium' ? 44 : 76} rtl={rtl} />
+            <Art name={lineArt[line]} size={flat ? 36 : size === 'medium' ? 44 : 76} rtl={rtl} />
           </Moving.View>
         </Moving.View>
         <Txt variant={flat ? 'label' : 'title'} center style={{ color: palette.ink }}>{label}</Txt>

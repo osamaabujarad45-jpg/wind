@@ -184,7 +184,13 @@ await call(`/orders/${completed.id}/rate`, layla.token, { rating: 5 });
 await call(`/jobs/${inTransit.id}/accept`, ahmad.token, {});
 await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
 await call(`/orders/${inTransit.id}/advance`, ahmad.token, {});
-await call('/location', ahmad.token, { latitude: 31.7420, longitude: 35.2837, heading: 235 });
+// Refresh each journey at its own location. A 200 response can still reject an impossible GPS jump.
+async function publishFix(captain, fix) {
+  const result = await call('/location', captain.token, fix);
+  assert.equal(result.accepted, true, `Location rejected for ${captain.user.name}: ${result.reason ?? 'stale'}`);
+}
+const rideFix = { latitude: 31.7420, longitude: 35.2837, heading: 235 };
+await publishFix(ahmad, rideFix);
 
 // Two captains at a pickup: one without a location there (the wait has not started), one whose free wait is running.
 const [pickupCaptain, waitingCaptain, waitingRider, secondRider] = [await register('0599000091', 'سامر نصار', { role: 'driver', vehicle: 'car', plate: '5-1720-S' }), await register('0599000092', 'رامي حداد', { role: 'driver', vehicle: 'car', plate: '4-9031-R' }),
@@ -320,8 +326,9 @@ await call(`/merchant/orders/${shopLate.id}/accept`, baker.token, { prepMinutes:
 await call(`/merchant/orders/${shopLate.id}/preparing`, baker.token, {});
 const lateAt = Date.now() - 35 * 60_000;
 db.prepare("UPDATE shop_orders SET accepted_at = ?, preparing_at = ?, prep_minutes = 15 WHERE order_id = ?").run(lateAt, lateAt, shopLate.id);
-db.prepare("UPDATE orders SET driver_id = ?, status = 'assigned', updated_at = ? WHERE id = ?").run(ahmad.user.id, Date.now(), shopLate.id);
-await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
+db.prepare("UPDATE orders SET driver_id = ?, status = 'assigned', updated_at = ? WHERE id = ?").run(shopCaptain.user.id, Date.now(), shopLate.id);
+const shopFix = { latitude: 32.3124, longitude: 35.0293, accuracy: 10 };
+await publishFix(shopCaptain, shopFix);
 // Keep the consent and new-order fixtures valid, then make the same catalogue item sell out.
 await call(`/merchant/items/${labneh.id}`, baker.token, { available: false });
 // Completed bakery history drives the real rating and popular-item queries used by
@@ -752,6 +759,135 @@ async function unavailableJobAccepts(page, c) {
   });
 }
 
+// Reading textContent misses a visually reversed range in an RTL paragraph.
+// Run in the browser to measure the painted endpoints of each estimate.
+async function minuteRangePositions(element) {
+  await document.fonts.ready;
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const rows = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const rect = (start, length) => {
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, start + length);
+      return range.getBoundingClientRect();
+    };
+    for (const match of node.data.matchAll(/(\d+)\u2060?–\u2060?(\d+)(?=\u2069?\s*(?:د|min))/g)) {
+      const low = rect(match.index, match[1].length);
+      const high = rect(match.index + match[0].length - match[2].length, match[2].length);
+      if (!low.width && !high.width) continue;
+      rows.push({
+        text: match[0], lowEnd: low.right, highStart: high.left,
+        sameLine: low.width > 0 && high.width > 0 && low.top === high.top,
+      });
+    }
+  }
+  return rows;
+}
+
+async function checkMinuteRanges(page, id) {
+  const screen = id.replace(/-night$/, '');
+  if (!['order-live', 'shop-list', 'shop-store', 'shop-cart'].includes(screen)) return;
+  const root = screen === 'order-live' ? page.getByTestId('eta-line') : page.locator('body');
+  const positions = await root.evaluate(minuteRangePositions);
+  assert.ok(positions.length, id + ' needs a visible minute range');
+  for (const row of positions) {
+    assert.ok(row.sameLine && row.lowEnd < row.highStart, id + ' reversed or split estimate ' + JSON.stringify(row));
+  }
+}
+
+async function checkShopHoursDraft(page, words, language) {
+  const opens = page.getByLabel(words.merchantOpens, { exact: true }).first();
+  const closes = page.getByLabel(words.merchantCloses, { exact: true }).first();
+  const save = page.getByRole('button', { name: words.merchantSaveHours, exact: true });
+  const invalid = language === 'ar' ? '٢٤:٠٠' : '24:00';
+  await opens.fill('08:');
+  await opens.blur();
+  assert.equal(await opens.inputValue(), '08:', 'incomplete typing stays editable after blur');
+  assert.ok(await save.isDisabled());
+  await opens.fill(invalid);
+  await opens.blur();
+  assert.equal(await opens.inputValue(), invalid, 'leave a bad time available to correct');
+  assert.ok(await save.isDisabled(), '24:00 can close a day but cannot open it');
+  await opens.fill(language === 'ar' ? '٠٨٣٠' : '0830');
+  await opens.blur();
+  await closes.fill(language === 'ar' ? '۲۴۰۰' : '2400');
+  await closes.blur();
+  assert.equal(await opens.inputValue(), '08:30');
+  assert.equal(await closes.inputValue(), '24:00');
+  await page.getByRole('button', { name: new RegExp('^' + words.hide + ' · ') }).first().click();
+  await opens.waitFor({ state: 'hidden' });
+  assert.ok(await save.isEnabled(), 'the week remains editable until Save hours');
+  await page.getByRole('button', { name: /08:30–24:00$/ }).click();
+  assert.equal(await page.getByRole('radio', { name: '08:30–24:00', exact: true }).getAttribute('aria-checked'), 'true');
+  assert.equal(await opens.inputValue(), '08:30');
+  assert.equal(await closes.inputValue(), '24:00');
+  const add = page.getByRole('button', { name: words.merchantAddShift, exact: true });
+  const remove = page.getByRole('button', { name: words.merchantRemoveShift, exact: true });
+  await add.click();
+  assert.ok(await save.isDisabled(), 'the default second shift overlaps the first');
+  await closes.fill('1200');
+  await closes.blur();
+  assert.equal(await opens.inputValue(), '08:30', 'adding a shift preserves earlier edits');
+  assert.ok(await save.isEnabled());
+  await remove.click();
+  assert.equal(await page.getByLabel(words.merchantOpens, { exact: true }).count(), 1);
+  assert.equal(await closes.inputValue(), '12:00');
+  await checkWeekSubmission(page, words, save);
+}
+
+async function checkWeekSubmission(page, words, save) {
+  const copyButton = page.getByRole('button', { name: words.merchantCopyDays, exact: true });
+  page.once('dialog', dialog => dialog.dismiss());
+  await copyButton.click();
+  const writes = [];
+  await page.route('**/api/merchant/settings', async route => {
+    writes.push(route.request().postDataJSON());
+    await route.fulfill({ status: 503, json: { error: 'server_error' } });
+  });
+  const attempt = async () => {
+    const reply = page.waitForResponse(res => res.url().endsWith('/api/merchant/settings'));
+    await save.click();
+    assert.equal((await reply).status(), 503);
+    await page.getByText(words.err_generic, { exact: true }).first().waitFor();
+    assert.equal(await page.getByLabel(words.merchantOpens, { exact: true }).first().inputValue(), '08:30');
+  };
+  await attempt();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].expectedHours.length, 7);
+  assert.deepEqual(writes[0].hours[0], { weekday: 0, openMinute: 510, closeMinute: 720 });
+  assert.deepEqual(writes[0].hours.slice(1), writes[0].expectedHours.slice(1), 'cancelled copy leaves the other days intact');
+  page.once('dialog', dialog => dialog.accept());
+  await copyButton.click();
+  await attempt();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1].hours, Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 510, closeMinute: 720 })));
+  assert.deepEqual(writes[1].expectedHours, writes[0].expectedHours);
+  await checkSavedWeek(page, words, save, writes[1]);
+}
+
+// A successful save must survive a failed follow-up GET without offering to replace it with the old week.
+async function checkSavedWeek(page, words, save, submitted) {
+  await page.unroute('**/api/merchant/settings');
+  await page.route('**/api/merchant', route => route.fulfill({ status: 503, json: { error: 'server_error' } }));
+  const posted = page.waitForResponse(res => res.url().endsWith('/api/merchant/settings'));
+  const refresh = page.waitForResponse(res => res.url().endsWith('/api/merchant'));
+  await save.click();
+  const reply = await posted;
+  assert.equal(reply.status(), 200);
+  try {
+    assert.deepEqual((await reply.json()).merchant.hours, submitted.hours);
+    assert.equal((await refresh).status(), 503);
+    await page.getByText(words.err_generic, { exact: true }).first().waitFor();
+    assert.equal(await page.getByRole('button', { name: words.merchantLoadChanges, exact: true }).count(), 0,
+      'the saved week is current even if refresh fails');
+    assert.ok(await save.isEnabled());
+    await page.getByRole('button', { name: new RegExp('^' + words.merchantHours + '.*08:30–12:00') }).waitFor();
+  } finally {
+    await call('/merchant/settings', baker.token, { hours: submitted.expectedHours, expectedHours: submitted.hours });
+  }
+}
+
 for (const { language, theme } of variants) {
   mkdirSync(join(outDir, language), { recursive: true });
   for (const screen of screens) {
@@ -862,8 +998,7 @@ for (const { language, theme } of variants) {
     }
 
     // The server drops a driver fix after 120 s; send a fresh one so the live screen never depends on run time.
-    if (screen.fix)
-      await call('/location', ahmad.token, { latitude: 32.318, longitude: 35.035, heading: 235 });
+    if (screen.fix) await publishFix(ahmad, rideFix);
     const seededRoadIds = [];
     if (screen.id === 'roads' && !(await call('/roads', ahmad.token)).length) {
       const qalandiya = (await call('/admin/roads', boss.token, { name: 'حاجز قلنديا', cities: ['ramallah', 'jerusalem'] })).find(r => r.name === 'حاجز قلنديا');
@@ -879,7 +1014,7 @@ for (const { language, theme } of variants) {
       if (screen.id === 'roads-empty' || screen.id === 'roads-empty-night')
         await page.route('**/api/roads*', route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '[]' }));
       if (screen.id === 'merchant-preparing-late' || screen.id === 'merchant-preparing-late-night')
-        await call('/location', ahmad.token, { latitude: 32.3124, longitude: 35.0293, accuracy: 10 });
+        await publishFix(shopCaptain, shopFix);
       await page.goto(base + screen.route, { waitUntil: 'load' });
     }
     if (audit) await audit.ready(page);
@@ -962,8 +1097,10 @@ for (const { language, theme } of variants) {
       await hoursBtn.click();
       const saveHours = page.getByRole('button', { name: words.merchantSaveHours, exact: true });
       await saveHours.waitFor();
-      if (screen.id === 'merchant-hours' || screen.id === 'merchant-hours-night')
-        await page.getByRole('radio', { name: '08:00–22:00' }).first().click();
+      if (screen.id === 'merchant-hours' || screen.id === 'merchant-hours-night') {
+        await page.getByRole('button', { name: new RegExp('^' + words.edit + ' · ') }).first().click();
+        await page.getByRole('radio', { name: '08:00–22:00' }).click();
+      }
       if (screen.id === 'merchant-settings' || screen.id === 'merchant-settings-night') {
         await hoursBtn.click();
         await saveHours.waitFor({ state: 'hidden' });
@@ -1065,9 +1202,20 @@ for (const { language, theme } of variants) {
     await mapsReady(page, `${screen.id} ${language}`);
     if (screen.id === 'order-live' || screen.id === 'order-live-night')
       await page.getByText(/7-3158-T/).first().waitFor();
+    await checkMinuteRanges(page, screen.id);
     const file = join(outDir, language, `${screen.id}.png`);
     await page.screenshot({ path: file });
     shots.push({ ...screen, language, file });
+    if (screen.id === 'merchant-hours' || screen.id === 'merchant-hours-night') await checkShopHoursDraft(page, words, language);
+    if (screen.id === 'shop-cart-night') {
+      const { applyFontScale200, checkWholeWords } = await import('./lib/ui-geometry-audit.mjs');
+      await page.setViewportSize({ width: 320, height: 568 });
+      await applyFontScale200(page);
+      const item = page.getByText(language === 'ar' ? cheese.nameAr : cheese.nameEn);
+      await item.scrollIntoViewIfNeeded();
+      await checkWholeWords(item, 'The basket must keep each word of the item name intact at double type');
+      await checkMinuteRanges(page, screen.id);
+    }
     for (const id of seededRoadIds) await call(`/admin/roads/${id}/remove`, boss.token, {});
     if (screen.id === 'place-suggest') {
       // With consent ticked, Send still waits for the customer's own pin (the map has not been moved), as the form says.
@@ -1262,7 +1410,9 @@ if (!audit && (!only || only.some(id => id.startsWith('driver-')))) {
   // sharing the location. The API reads this per request; presence returns for the screenshots and checks after this block.
   process.env.WIND_DRIVER_PRESENCE = 'off';
   try {
-  const testOrder = await order(layla, true, { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'bireh',
+  // The catalogue already exercises the active-order limit on Layla's account.
+  const sender = await register('0599000043', 'هند ناصر');
+  const testOrder = await order(sender, false, { service: 'parcel', pickupCity: 'ramallah', dropoffCity: 'bireh',
     pickupNote: 'دوار المنارة', dropoffNote: 'البلدية', detail: 'فحص دورة السائق' });
   const context = await browser.newContext({ viewport: phone, reducedMotion: 'reduce', permissions: ['geolocation'],
     geolocation: { latitude: 31.9, longitude: 35.2 } });

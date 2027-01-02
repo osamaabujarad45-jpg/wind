@@ -1,118 +1,156 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { api } from './api';
-import { hhmm, ltr, minuteFromText, type Merchant } from './model';
-import { Button, Choices, ErrorText, Field, Row, Txt, useCopy } from './ui';
-import { space } from './theme';
+import { api, errorCode } from './api';
+import { dayMode, invalid, readDay, readWeek, shiftMinute, toDays, type Day, type Draft } from './merchant-hours-draft';
+import { hhmm, ltr, type Merchant } from './model';
+import { Button, Choices, confirm, ErrorText, Field, Press, Row, Txt, useCopy } from './ui';
+import { sizes, space } from './theme';
+import { weekKey } from './merchant-schedule';
+import { wrapAbove } from './text-scale';
+import { useTextScale } from './use-text-scale';
+import { useOnce } from './use-once';
 
-type Shift = { weekday: number; openMinute: number; closeMinute: number };
-type Day = { closed: boolean; shifts: Shift[] };
 const daysInOrder = (language: string) => Array.from({ length: 7 }, (_, weekday) =>
   new Intl.DateTimeFormat(language === 'ar' ? 'ar' : 'en', { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 7 + weekday))));
 
-const toDays = (hours: Merchant['hours']): Day[] => Array.from({ length: 7 }, (_, weekday) => ({
-  closed: !hours.some(h => h.weekday === weekday),
-  shifts: hours.filter(h => h.weekday === weekday).map(h => ({ weekday, openMinute: h.openMinute, closeMinute: h.closeMinute })),
-}));
+function ShiftField({ edge, value, busy, change }: {
+  edge: keyof Draft; value: string; busy: boolean; change: (text: string) => void;
+}) {
+  const { c } = useCopy();
+  const [touched, setTouched] = useState(false);
+  const minute = shiftMinute(value, edge);
+  const blur = () => {
+    setTouched(true);
+    if (Number.isFinite(minute)) change(hhmm(minute));
+  };
+  return <Field label={edge === 'open' ? c.merchantOpens : c.merchantCloses} value={value} disabled={busy}
+    keyboardType="number-pad" onChangeText={change} onBlur={blur}
+    error={touched && !Number.isFinite(minute) ? c.merchantTimeInvalid : undefined} />;
+}
 
-const overlaps = (days: Day[]) => {
-  const intervals: [number, number][] = [];
-  for (const day of days) for (const shift of day.shifts) {
-    const start = shift.weekday * 1440 + shift.openMinute;
-    if (shift.closeMinute > shift.openMinute) intervals.push([start, shift.weekday * 1440 + shift.closeMinute]);
-    else intervals.push([start, (shift.weekday + 1) * 1440], [((shift.weekday + 1) % 7) * 1440, ((shift.weekday + 1) % 7) * 1440 + shift.closeMinute]);
-  }
-  return intervals.some(([start, end], i) => intervals.some(([otherStart, otherEnd], j) => i < j && start < otherEnd && otherStart < end));
+function ShiftFields({ value, busy, change }: {
+  value: Draft; busy: boolean; change: (edge: keyof Draft, text: string) => void;
+}) {
+  const large = useTextScale() > wrapAbove;
+  return <Row gap={space[2]} style={{ alignItems: 'stretch', ...(large && { flexDirection: 'column' }) }}>
+    {(['open', 'close'] as const).map(edge => <View key={edge} style={large ? undefined : { flex: 1 }}>
+      <ShiftField edge={edge} value={value[edge]} busy={busy} change={text => change(edge, text)} />
+    </View>)}
+  </Row>;
+}
+
+function preset(value: 'closed' | 'open' | 'all'): Day {
+  if (value === 'closed') return [];
+  return value === 'all' ? [{ open: '00:00', close: '24:00' }] : [{ open: '08:00', close: '22:00' }];
+}
+
+type DayControlsProps = {
+  day: Day; name: string; choice: ReturnType<typeof dayMode>; busy: boolean; bad: boolean; label: string;
+  update: (day: Day) => void; copy: () => void;
 };
 
-export function MerchantHoursEditor({ merchant, onSaved }: { merchant: Merchant; onSaved: (saved: boolean) => void }) {
-  const { c, err, language } = useCopy();
+function DayControls({ day, name, choice, busy, bad, label, update, copy }: DayControlsProps) {
+  const { c } = useCopy();
+  return <>
+    <Choices label={name} value={choice} columns={2} disabled={busy} onChange={value => { if (value !== choice) update(preset(value)); }}
+      items={[{ key: 'closed', label: c.shopClosed }, { key: 'all', label: c.merchantHours24 },
+        { key: 'open', label: choice === 'open' ? label : ltr('08:00–22:00') }]} />
+    {day.map((shift, index) => <ShiftFields key={index} value={shift} busy={busy}
+      change={(edge, text) => update(day.map((s, i) => i === index ? { ...s, [edge]: text } : s))} />)}
+    {day.length === 1 && <Button title={c.merchantAddShift} variant="ghost" size="sm" disabled={busy}
+      onPress={() => update([...day, { open: '15:00', close: '18:00' }])} />}
+    {day.length === 2 && <Button title={c.merchantRemoveShift} variant="ghost" size="sm" disabled={busy}
+      onPress={() => update(day.slice(0, 1))} />}
+    {!!day.length && <Button title={c.merchantCopyDays} variant="ghost" size="sm" disabled={busy || bad}
+      hint={c.merchantHoursBad} onPress={copy} />}
+  </>;
+}
+
+function DayHours({ day, weekday, name, editing, busy, toggle, update, copy }: {
+  day: Day; weekday: number; name: string; editing: boolean; busy: boolean;
+  toggle: () => void; update: (day: Day) => void; copy: () => void;
+}) {
+  const { c } = useCopy();
+  const shifts = readDay(day, weekday);
+  const choice = dayMode(shifts);
+  const bad = shifts.some(invalid);
+  const label = bad ? c.merchantTimeInvalid : shifts.map(s => ltr(hhmm(s.openMinute) + '–' + hhmm(s.closeMinute))).join(' · ');
+  const summary = choice === 'closed' ? c.shopClosed : choice === 'all' ? c.merchantHours24 : label;
+  const action = editing ? c.hide : c.edit;
+  return <View style={{ gap: space[1] }}>
+    <Press accessibilityLabel={[action, name, summary].join(' · ')} accessibilityState={{ expanded: editing }}
+      style={{ minHeight: sizes.row, justifyContent: 'center' }} disabled={busy} onPress={toggle}>
+      <Row>
+        <View style={{ flex: 1 }}>
+          <Txt variant="title">{name}</Txt>
+          {!editing && <Txt variant="caption" style={{ fontVariant: ['tabular-nums'] }}>{summary}</Txt>}
+        </View>
+        <Txt variant="label">{action}</Txt>
+      </Row>
+    </Press>
+    {editing && <DayControls day={day} name={name} choice={choice} busy={busy} bad={bad} label={label} update={update} copy={copy} />}
+    {!bad && shifts.some(s => s.closeMinute < s.openMinute) && <Txt variant="caption">{c.merchantNextDay}</Txt>}
+  </View>;
+}
+
+export function WeekFields({ days, busy, update }: { days: Day[]; busy: boolean; update: (next: Day[]) => void }) {
+  const { c, language } = useCopy();
   const labels = useMemo(() => daysInOrder(language), [language]);
-  const [days, setDays] = useState(() => toDays(merchant.hours));
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, edit] = useState<number | null>(null);
+  return <>
+    {days.map((day, weekday) => <DayHours key={weekday} day={day} weekday={weekday} name={labels[weekday]!}
+      editing={editing === weekday} busy={busy} toggle={() => edit(editing === weekday ? null : weekday)}
+      update={next => update(days.map((d, i) => i === weekday ? next : d))}
+      copy={() => confirm(c.merchantCopyConfirm, () => update(days.map(() => day)), c.merchantCopyDays, c.cancel)} />)}
+  </>;
+}
+
+type WeekDraft = { original: Merchant['hours']; days: Day[] };
+
+function useWeekDraft(merchant: Merchant) {
+  const { c } = useCopy();
+  const [draft, setDraft] = useState<WeekDraft>();
+  const days = draft?.days ?? toDays(merchant.hours);
+  const original = draft?.original ?? merchant.hours;
+  const changed = weekKey(original) !== weekKey(merchant.hours);
+  const { hours, issue } = readWeek(days);
+  const reason = issue === 'merchantOverlap' ? c.merchantOverlap : issue && c.merchantHoursBad;
+  return { days, original, changed, hours, reason, setDraft };
+}
+
+export function MerchantHoursEditor({ merchant, onSaved }: { merchant: Merchant; onSaved: (saved?: Merchant) => void }) {
+  const { c, err } = useCopy();
+  const { days, original, changed, hours, reason, setDraft } = useWeekDraft(merchant);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const next = toDays(merchant.hours);
-    void Promise.resolve().then(() => {
-      setDays(next);
-      setDrafts(Object.fromEntries(next.flatMap(day => day.shifts.flatMap((shift, index) => [
-        [`${shift.weekday}-${index}-open`, hhmm(shift.openMinute)], [`${shift.weekday}-${index}-close`, hhmm(shift.closeMinute)],
-      ]))));
-    });
-  }, [merchant.hours]);
-  const clearDrafts = (weekdays: number[]) => setDrafts(current => {
-    const next = { ...current };
-    for (const weekday of weekdays) for (const key of Object.keys(next)) if (key.startsWith(`${weekday}-`)) delete next[key];
-    return next;
-  });
-  const setDay = (weekday: number, next: Day) => setDays(current => current.map((day, index) => index === weekday ? next : day));
-  const save = async () => {
+  const once = useOnce();
+  const update = (next: Day[]) => {
     setError('');
-    if (Object.values(drafts).some(value => {
-      const minute = minuteFromText(value);
-      return !/^\d{2}:\d{2}$/.test(value) || !Number.isFinite(minute) || minute < 0 || minute > 1440;
-    })) { setError(c.merchantHoursBad); return; }
-    if (days.every(day => day.closed)) { setError(c.merchantHoursBad); return; }
-    if (days.some(day => day.shifts.some(shift => shift.openMinute === shift.closeMinute))) { setError(c.merchantHoursBad); return; }
-    if (overlaps(days)) { setError(c.merchantOverlap); return; }
+    setDraft({ original, days: next });
+  };
+  const replace = () => confirm(c.merchantReplaceHours, () => {
+    setError('');
+    setDraft(undefined);
+  }, c.merchantLoadChanges, c.cancel);
+  const save = () => once(async () => {
+    if (reason || changed) return;
+    setError('');
     setBusy(true);
     try {
-      const hours = days.flatMap((day, weekday) => day.closed ? [] : day.shifts.map(shift => ({ weekday, openMinute: shift.openMinute, closeMinute: shift.closeMinute })));
-      await api('/merchant/settings', { hours });
-      onSaved(true);
-    } catch (e) { setError(err(e)); }
-    finally { setBusy(false); }
-  };
-  const copyToAll = (weekday: number) => {
-    const source = days[weekday]!;
-    setDays(days.map((_, index) => index === weekday ? source : { closed: source.closed, shifts: source.shifts.map(shift => ({ ...shift, weekday: index })) }));
-    clearDrafts(Array.from({ length: 7 }, (_, index) => index));
-  };
+      const result = await api<{ merchant: Merchant }>('/merchant/settings', { hours, expectedHours: original });
+      onSaved(result.merchant);
+      setDraft(undefined);
+    } catch (e) {
+      if (errorCode(e) === 'shop_hours_changed') {
+        onSaved();
+      }
+      setError(err(e));
+    } finally { setBusy(false); }
+  });
   return <View style={{ gap: space[2], paddingBottom: space[4] }}>
-    {days.map((day, weekday) => <View key={weekday} style={{ gap: space[1] }}>
-      <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <Txt variant="title">{labels[weekday]!}</Txt>
-        <Button title={editing === weekday ? c.save : c.edit} variant="ghost" size="sm" onPress={() => setEditing(editing === weekday ? null : weekday)} />
-      </Row>
-      {(() => {
-        const fullDay = day.shifts.length === 1 && day.shifts[0]!.openMinute === 0 && day.shifts[0]!.closeMinute === 1440;
-        const openLabel = day.closed || fullDay ? ltr('08:00–22:00') : day.shifts.map(shift => `${hhmm(shift.openMinute)}–${hhmm(shift.closeMinute)}`).join(' · ');
-        return <Choices label={labels[weekday]!} value={day.closed ? 'closed' : fullDay ? 'all' : 'open'}
-         onChange={value => {
-           if (value === 'closed') { setDay(weekday, { closed: true, shifts: [] }); clearDrafts([weekday]); setEditing(null); }
-           else if (value === 'all') { setDay(weekday, { closed: false, shifts: [{ weekday, openMinute: 0, closeMinute: 1440 }] }); clearDrafts([weekday]); setEditing(weekday); }
-           else {
-             setEditing(weekday);
-             if (!day.shifts.length || fullDay) { setDay(weekday, { closed: false, shifts: [{ weekday, openMinute: 8 * 60, closeMinute: 22 * 60 }] }); clearDrafts([weekday]); }
-           }
-         }}
-         items={[{ key: 'closed', label: c.shopClosed }, { key: 'all', label: c.merchantHours24 }, { key: 'open', label: openLabel }]} />;
-      })()}
-      {!day.closed && editing === weekday && day.shifts.map((shift, index) => {
-        const updateTime = (kind: 'open' | 'close', value: string) => {
-          const key = `${weekday}-${index}-${kind}`;
-          setDrafts(current => ({ ...current, [key]: value }));
-          if (!/^\d{2}:\d{2}$/.test(value)) return;
-          const minute = minuteFromText(value);
-          if (Number.isFinite(minute) && minute <= 1440) setDay(weekday, { ...day, shifts: day.shifts.map((item, itemIndex) => itemIndex === index ? { ...item, [kind === 'open' ? 'openMinute' : 'closeMinute']: minute } : item) });
-        };
-        const commitTime = (kind: 'open' | 'close') => {
-          const key = `${weekday}-${index}-${kind}`, minute = minuteFromText(drafts[key] ?? '');
-          if (/^\d{2}:\d{2}$/.test(drafts[key] ?? '') && Number.isFinite(minute) && minute <= 1440) setDrafts(current => ({ ...current, [key]: hhmm(minute) }));
-          else setDrafts(current => ({ ...current, [key]: hhmm(kind === 'open' ? shift.openMinute : shift.closeMinute) }));
-        };
-        return <Row key={`${weekday}-${index}`} gap={space[2]}>
-          <View style={{ flex: 1 }}><Field label={c.merchantOpens} value={drafts[`${weekday}-${index}-open`] ?? hhmm(shift.openMinute)} keyboardType="number-pad" onChangeText={value => updateTime('open', value)} onBlur={() => commitTime('open')} /></View>
-          <View style={{ flex: 1 }}><Field label={c.merchantCloses} value={drafts[`${weekday}-${index}-close`] ?? hhmm(shift.closeMinute)} keyboardType="number-pad" onChangeText={value => updateTime('close', value)} onBlur={() => commitTime('close')} /></View>
-        </Row>; })}
-      {!day.closed && editing === weekday && day.shifts.length < 2 && <Button title={c.merchantAddShift} variant="ghost" size="sm" onPress={() => { setDay(weekday, { ...day, shifts: [...day.shifts, { weekday, openMinute: 15 * 60, closeMinute: 18 * 60 }] }); clearDrafts([weekday]); }} />}
-      {editing === weekday && <Button title={c.merchantCopyDays} variant="ghost" size="sm" onPress={() => copyToAll(weekday)} />}
-      {!day.closed && day.shifts.some(shift => shift.closeMinute < shift.openMinute) && <Txt variant="caption">{c.merchantNextDay}</Txt>}
-    </View>)}
-    {overlaps(days) && <Txt variant="label">{c.merchantOverlap}</Txt>}
-    <ErrorText>{error}</ErrorText>
-    <Button title={c.merchantSaveHours} loading={busy} onPress={save} />
+    <WeekFields days={days} busy={busy} update={update} />
+    <ErrorText>{error || reason}</ErrorText>
+    {changed ? <Button title={c.merchantLoadChanges} onPress={replace} loading={busy} />
+      : <Button title={c.merchantSaveHours} disabled={!!reason} hint={reason} loading={busy} onPress={save} />}
   </View>;
 }
