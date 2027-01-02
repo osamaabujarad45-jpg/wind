@@ -11,8 +11,6 @@ import { useSession } from '../session';
 import { space } from '../theme';
 import { BoundedFooter, Button, ErrorText, Field, fill, Header, ListGroup, ListRow, Screen, Txt, useCopy } from '../ui';
 
-const home = { personal: '/', captain: '/driver', shop: '/merchant' } as const;
-
 function useResetOnIdentityChange(userId: number | undefined, mode: AccountMode | undefined, reset: () => void) {
   const prevIdentity = useRef<{ userId?: number; mode?: AccountMode }>({ userId, mode });
   useEffect(() => {

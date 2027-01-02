@@ -48,31 +48,27 @@ function isUnauthenticatedThreadError(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
-function useReadOnlySupportThread(enabled: boolean) {
+function useReadOnlySupportThread(sessionRev: number) {
   const { err } = useCopy();
-  const [thread, setThread] = useState<UpdateSupportThread | null>(null);
-  const [threadError, setThreadError] = useState('');
-  const sessionRev = apiSessionRevision();
+  const [result, setResult] = useState<{ thread: UpdateSupportThread | null; threadError: string }>({
+    thread: null, threadError: '',
+  });
   useEffect(() => {
-    setThread(null);
-    setThreadError('');
-    if (!enabled) return;
     let active = true;
     const isCurrent = () => active && sessionRev === apiSessionRevision();
     void api<UpdateSupportThread>('/support/thread')
-      .then(data => { if (isCurrent()) { setThread(data); setThreadError(''); } })
+      .then(thread => { if (isCurrent()) setResult({ thread, threadError: '' }); })
       .catch(e => {
         if (!isCurrent()) return;
         if (isUnauthenticatedThreadError(e)) {
-          setThread({ thread: null, messages: [], more: false });
-          setThreadError('');
+          setResult({ thread: { thread: null, messages: [], more: false }, threadError: '' });
         } else {
-          setThreadError(err(e));
+          setResult({ thread: null, threadError: err(e) });
         }
       });
     return () => { active = false; };
-  }, [enabled, sessionRev, err]);
-  return { thread, threadError };
+  }, [sessionRev, err]);
+  return result;
 }
 
 function bubbleAlign(mine: boolean, rtl: boolean) {
@@ -110,8 +106,9 @@ function SupportMessageList({ messages, threadOrderId }: { messages: UpdateSuppo
   </Card>;
 }
 
-function ReadOnlySupportInbox({ thread, threadError }: { thread: UpdateSupportThread | null; threadError: string }) {
+function ReadOnlySupportInbox({ sessionRev }: { sessionRev: number }) {
   const { c } = useCopy();
+  const { thread, threadError } = useReadOnlySupportThread(sessionRev);
   if (!thread && !threadError) return <Loading />;
   const messages = thread?.messages ?? [];
   if (!messages.length && !threadError) return null;
@@ -152,13 +149,13 @@ export function UpdateHelpPanel({ activeOrderId, orders, canReadThread, onBack }
 }) {
   const { c, language, openLink } = useCopy();
   const supportUrl = useSupportFallbackUrl();
-  const { thread, threadError } = useReadOnlySupportThread(canReadThread);
+  const sessionRev = apiSessionRevision();
   const contactUrl = supportContactUrl(supportUrl, c.brand, activeOrderId);
   return <View style={{ flexGrow: 1, gap: space[4], width: '100%', maxWidth: sizes.contentMax, alignSelf: 'center' }}>
     <UpdateHelpHeader onBack={onBack} />
     <UpdateActiveOrders orders={orders} />
     <SupportContactButton url={contactUrl} />
-    {canReadThread && <ReadOnlySupportInbox thread={thread} threadError={threadError} />}
+    {canReadThread && <ReadOnlySupportInbox key={`${sessionRev}:${language}`} sessionRev={sessionRev} />}
     <ListGroup>
       <ListRow label={c.privacy} icon="shield-checkmark-outline" onPress={() => openLink(privacyUrl(language))} />
     </ListGroup>

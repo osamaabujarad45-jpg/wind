@@ -142,6 +142,23 @@ function useMatchedOrder(id: string, captain: boolean) {
   return { order, pushed, error, reload, setData };
 }
 
+function useOrderContactDrafts(order: Order | null | undefined) {
+  const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const closedOrder = order && isOpen(order) ? null : order ?? undefined;
+  const [previousClosedOrder, setPreviousClosedOrder] = useState(closedOrder);
+  if (previousClosedOrder !== closedOrder) {
+    setPreviousClosedOrder(closedOrder);
+    setCallTarget(null);
+    setRecipientOpen(false);
+    setRecipientName('');
+    setRecipientPhone('');
+  }
+  return { callTarget, setCallTarget, recipientOpen, setRecipientOpen, recipientName, setRecipientName, recipientPhone, setRecipientPhone };
+}
+
 function OrderDetail({ me }: { me: Me | null }) {
   const { palette, colors, stateLook } = useTheme();
   const textScale = useTextScale(), largeText = textScale > wrapAbove;
@@ -218,7 +235,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [safety, setSafety] = useState<{ id: string; open: boolean }>();
   const [problemSheet, setProblemSheet] = useState<{ id: string; mode: 'problem' | 'no_show' } | null>(null);
   const [cancelSheet, setCancelSheet] = useState<{ id: string; open: boolean }>({ id, open: false });
-  const [callTarget, setCallTarget] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const { callTarget, setCallTarget, recipientOpen, setRecipientOpen, recipientName, setRecipientName, recipientPhone, setRecipientPhone } = useOrderContactDrafts(order);
   const [callAttempts, setCallAttempts] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [captainMessages, setCaptainMessages] = useState<{ id: string; count: number }>({ id, count: 0 });
   const [unread, setUnread] = useState<{ chat: string; count: number } | null>(null); // the other side's messages this person has not opened
@@ -232,9 +249,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   const chatOutbox = useChatOutbox(me?.user.id);
   const [moving, setMoving] = useState<number | null>(null); // a scheduled parcel's new time while the customer picks it
   const [pickupEditor, setPickupEditor] = useState<number | null>(null);
-  const [recipientOpen, setRecipientOpen] = useState(false); // sender fixing recipient name/phone mid-delivery (Shiply pattern)
-  const [recipientName, setRecipientName] = useState('');
-  const [recipientPhone, setRecipientPhone] = useState('');
   const [doorSeen, setDoorSeen] = useState(''); // the drop-off this captain has reached: GPS jitter must not close the door steps again
   const [slowNow, setSlowNow] = useState(Date.now);
   const customerView = me?.user.role === 'customer' && order && order.customerId === me.user.id;
@@ -259,13 +273,6 @@ function OrderDetail({ me }: { me: Me | null }) {
   const [topBar, setTopBar] = useState(0);
   const navigating = !!order && me?.user.role === 'driver' && order.driverId === me.user.id;
   const { road, approach, onRoute, eta, km, avoids, through, closed, steps: navSteps, navLine } = useRoad(order, navigating ? language : null);
-  useEffect(() => {
-    if (order && isOpen(order)) return;
-    setCallTarget(null);
-    setRecipientOpen(false);
-    setRecipientName('');
-    setRecipientPhone('');
-  }, [order]);
   // Live ETA ignores checkpoints; a recent slow/closed report on the route drops its upper bound (SPEC-road-aware-eta.md).
   const roads = useApi<Road[]>(eta ? '/roads' : null, 60_000).data ?? [];
   const alerts = order ? roadAlerts(roads, order.pickupCity, order.dropoffCity) : [];
