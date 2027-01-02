@@ -53,7 +53,7 @@ test('public/install.html and install.css provide bilingual AR+EN iPhone Safari 
   assert.match(css, /--paper:#0C0E12/);
 });
 
-test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
+function createSwTestEnv() {
   const swSource = read('../public/sw.js');
   const listeners = new Map();
   const store = new Map([
@@ -63,20 +63,15 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     ['wind-shell-v3', new Map()],
     ['wind-push-click-v1', new Map([['https://wind.example/__wind_pending_click__', 'kept']])],
   ]);
-  let claimed = false;
-  const fetchCalls = [];
+  const state = { claimed: false, fetchCalls: [], nextResponse: null, fetchHandler: null };
   const makeResponse = (body, contentType = 'application/javascript', ok = true, type = 'basic', status = ok ? 200 : 500, extraHeaders = {}) => ({
     body, ok, type, status, redirected: false,
-    headers: {
-      get: name => {
-        const key = name.toLowerCase();
-        if (key === 'content-type') return contentType;
-        return extraHeaders[key] ?? null;
-      },
-    },
+    headers: { get: name => (name.toLowerCase() === 'content-type' ? contentType : extraHeaders[name.toLowerCase()] ?? null) },
     clone() { return makeResponse(body, contentType, ok, type, status, extraHeaders); },
     async text() { return body; },
   });
+  state.nextResponse = makeResponse('console.log(1)');
+  state.fetchHandler = async req => { state.fetchCalls.push(req.url); return state.nextResponse; };
   const cachesApi = {
     async keys() { return [...store.keys()]; },
     async delete(key) { return store.delete(key); },
@@ -93,38 +88,34 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
   };
   const self = {
     location: { origin: 'https://wind.example', href: 'https://wind.example/sw.js' },
-    clients: { async claim() { claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
+    clients: { async claim() { state.claimed = true; }, async matchAll() { return []; }, async openWindow() {} },
     registration: { async showNotification() {} },
     addEventListener(name, fn) { listeners.set(name, fn); },
   };
-  let nextResponse = makeResponse('console.log(1)');
-  let fetchHandler = async req => { fetchCalls.push(req.url); return nextResponse; };
   runInNewContext(swSource, {
-    self,
-    URL,
-    Request: class Request { constructor(url) { this.url = String(url); } },
-    caches: cachesApi,
-    fetch: async req => fetchHandler(req),
+    self, URL, Request: class Request { constructor(url) { this.url = String(url); } },
+    caches: cachesApi, fetch: async req => state.fetchHandler(req),
   });
-
-  // 1. Activate cleans up old caches without taking over a loading document.
-  let activatePromise;
-  listeners.get('activate')({ waitUntil: p => { activatePromise = p; } });
-  await activatePromise;
-  assert.equal(claimed, false);
-  assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
-  assert.equal(store.has('wind-shell-v0'), false, 'old shell cache is deleted on activate');
-  assert.equal(store.has('wind-static-v3'), true, 'active static cache is retained');
-  assert.equal(store.has('wind-shell-v3'), true, 'active shell cache is retained');
-  assert.equal(store.has('wind-push-click-v1'), true, 'push-click cache is preserved on activate');
-
+  const dispatchWait = async (name, event = {}) => {
+    const waits = [];
+    listeners.get(name)({ ...event, waitUntil: p => waits.push(p) });
+    await Promise.all(waits);
+  };
   const dispatchFetch = req => {
     let responded = null;
     listeners.get('fetch')({ request: req, waitUntil() {}, respondWith: p => { responded = p; } });
     return responded;
   };
+  return { store, state, makeResponse, dispatchWait, dispatchFetch };
+}
 
-  // 2. Strictly bypassed paths (network-only; respondWith is never invoked).
+test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.js, and cleans old caches on activate', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  await dispatchWait('activate');
+  assert.equal(state.claimed, false);
+  assert.equal(store.has('wind-static-v0'), false, 'old cache is deleted on activate');
+  assert.equal(store.has('wind-static-v3'), true, 'active static cache is retained');
+
   for (const req of [
     { method: 'GET', url: 'https://wind.example/track/private', mode: 'navigate', destination: 'document' },
     { method: 'GET', url: 'https://wind.example/index.html', mode: 'cors', destination: 'document' },
@@ -133,37 +124,28 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     { method: 'GET', url: 'https://wind.example/manifest.webmanifest', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://wind.example/sw.js', mode: 'cors', destination: 'script' },
     { method: 'GET', url: 'https://wind.example/api/orders', mode: 'cors', destination: '' },
-    { method: 'GET', url: 'https://wind.example/api/orders/', mode: 'cors', destination: '' },
-    { method: 'GET', url: 'https://wind.example/api/orders?x=1', mode: 'cors', destination: '' },
-    { method: 'GET', url: 'https://wind.example/api/orders?', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://wind.example/api/me', mode: 'cors', destination: '' },
-    { method: 'GET', url: 'https://wind.example/?', mode: 'navigate', destination: 'document' },
-    { method: 'GET', url: 'https://wind.example/?token=secret', mode: 'navigate', destination: 'document' },
-    { method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document', headers: { has: k => k.toLowerCase() === 'authorization' } },
-    { method: 'GET', url: 'https://wind.example/order/42', mode: 'navigate', destination: 'document' },
     { method: 'POST', url: 'https://wind.example/_expo/static/js/web/app.js', mode: 'cors', destination: '' },
     { method: 'GET', url: 'https://other.example/vendor/maplibre-6.12.0/maplibre-gl.js', mode: 'cors', destination: 'script' },
   ]) {
     assert.equal(dispatchFetch(req), null, `must bypass ${req.method} ${req.url}`);
   }
 
-  // 3. Narrow allowlisted immutable static paths are cached and served cache-first.
   for (const url of [
     'https://wind.example/vendor/maplibre-6.12.0/maplibre-gl.js',
     'https://wind.example/_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js',
   ]) {
-    const before = fetchCalls.length;
-    nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
+    const before = state.fetchCalls.length;
+    state.nextResponse = makeResponse(`asset:${url}`, 'application/javascript');
     const first = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
     assert.equal(first.body, `asset:${url}`);
-    assert.equal(fetchCalls.length, before + 1, `cold fetch for ${url}`);
+    assert.equal(state.fetchCalls.length, before + 1, `cold fetch for ${url}`);
     const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
     assert.equal(second.body, `asset:${url}`);
-    assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
+    assert.equal(state.fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
   }
 
-  // 4. HTML content-type, non-OK, opaque, and 206 partial responses are never cached.
-  nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
+  state.nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
   const htmlFallbackUrl = 'https://wind.example/_expo/static/js/web/missing-1234567890abcdef1234567890abcdef.js';
   await dispatchFetch({ method: 'GET', url: htmlFallbackUrl, mode: 'cors', destination: 'script' });
   assert.equal(store.get('wind-static-v3').has(htmlFallbackUrl), false, 'HTML response must never be stored in cache');
@@ -172,19 +154,17 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     ['non-ok', makeResponse('err', 'application/javascript', false, 'basic', 500)],
     ['partial-206', makeResponse('part', 'application/javascript', true, 'basic', 206)],
   ]) {
-    nextResponse = res;
+    state.nextResponse = res;
     const url = `https://wind.example/_expo/static/reject-${label}-1234567890abcdef1234567890abcdef.js`;
     await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
     assert.equal(store.get('wind-static-v3').has(url), false, `${label} response must never be stored in cache`);
   }
 
-  // 5. Install pre-caches immutable scripts even when <script> has extra attributes or single quotes.
   const deferredEntry = 'https://wind.example/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js';
   const singleQuotedChunk = 'https://wind.example/_expo/static/js/web/chunk-abcdef0123456789abcdef0123456789.js';
-  const nonImmutable = 'https://wind.example/_expo/static/js/web/not-hashed.js';
   const crossOrigin = 'https://evil.example/_expo/static/js/web/index-fedcba9876543210fedcba9876543210.js';
-  fetchHandler = async req => {
-    fetchCalls.push(req.url);
+  state.fetchHandler = async req => {
+    state.fetchCalls.push(req.url);
     if (req.url === 'https://wind.example/' || req.url === 'https://wind.example/welcome') {
       return makeResponse([
         '<script defer src="/_expo/static/js/web/index-0123456789abcdef0123456789abcdef.js"></script>',
@@ -195,45 +175,54 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
     }
     return makeResponse(`script:${req.url}`, 'application/javascript');
   };
-  let installPromise;
-  listeners.get('install')({ waitUntil: p => { installPromise = p; } });
-  await installPromise;
+  await dispatchWait('install');
   assert.equal(store.get('wind-static-v3').has(deferredEntry), true, 'deferred index script is pre-cached');
   assert.equal(store.get('wind-static-v3').has(singleQuotedChunk), true, 'single-quoted async immutable script is pre-cached');
-  assert.equal(store.get('wind-static-v3').has(nonImmutable), false, 'non-immutable script is skipped');
+  assert.equal(store.get('wind-static-v3').has('https://wind.example/_expo/static/js/web/not-hashed.js'), false, 'non-immutable script is skipped');
   assert.equal(store.get('wind-static-v3').has(crossOrigin), false, 'cross-origin script is skipped');
+});
 
-  // 6. Private, no-store, and Set-Cookie responses are never stored; offline uses cached public shell, HTTP errors do not.
-  store.get('wind-shell-v3').delete('https://wind.example/');
-  nextResponse = makeResponse('<html>private</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': 'sid=1' });
-  fetchHandler = async req => { fetchCalls.push(req.url); return nextResponse; };
+test('public/sw.js preserves push-click cache, rejects Set-Cookie/query/auth responses, and isolates shell cache on sign-out', async () => {
+  const { store, state, makeResponse, dispatchWait, dispatchFetch } = createSwTestEnv();
+  await dispatchWait('activate');
+  assert.equal(store.has('wind-shell-v0'), false, 'old shell cache is deleted on activate');
+  assert.equal(store.has('wind-shell-v3'), true, 'active shell cache is retained');
+  assert.equal(store.has('wind-push-click-v1'), true, 'push-click cache is preserved on activate');
+
+  for (const req of [
+    { method: 'GET', url: 'https://wind.example/api/orders/', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/api/orders?x=1', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/api/orders?', mode: 'cors', destination: '' },
+    { method: 'GET', url: 'https://wind.example/?', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/?token=secret', mode: 'navigate', destination: 'document' },
+    { method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document', headers: { has: k => k.toLowerCase() === 'authorization' } },
+    { method: 'GET', url: 'https://wind.example/order/42', mode: 'navigate', destination: 'document' },
+  ]) {
+    assert.equal(dispatchFetch(req), null, `must bypass ${req.url}`);
+  }
+
+  state.nextResponse = makeResponse('<html>private</html>', 'text/html; charset=utf-8', true, 'basic', 200, { 'set-cookie': 'sid=1' });
   await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
   assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), false, 'Set-Cookie HTML response must never be cached');
-  nextResponse = makeResponse('<html>public</html>', 'TEXT/HTML; charset=utf-8', true, 'basic', 200);
+  state.nextResponse = makeResponse('<html>public</html>', 'TEXT/HTML; charset=utf-8', true, 'basic', 200);
   const publicDoc = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
   assert.equal(publicDoc.body, '<html>public</html>');
   assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), true, 'public HTML shell is cached case-insensitively');
-  fetchHandler = async () => makeResponse('<html>503</html>', 'text/html', false, 'basic', 503);
+  state.fetchHandler = async () => makeResponse('<html>503</html>', 'text/html', false, 'basic', 503);
   const serverErr = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
   assert.equal(serverErr.status, 503, 'HTTP 503 must never be masked by cached shell');
-  fetchHandler = async () => { throw new Error('offline'); };
+  state.fetchHandler = async () => { throw new Error('offline'); };
   const offlineDoc = await dispatchFetch({ method: 'GET', url: 'https://wind.example/', mode: 'navigate', destination: 'document' });
   assert.equal(offlineDoc.body, '<html>public</html>', 'offline navigation falls back to cached public shell');
 
-  // 7. Sign-out wind:session clears shell cache while preserving push-click and static caches; cold-start null sweeps only non-public shell keys.
-  const dispatchMessage = async (source, data) => {
-    const waits = [];
-    listeners.get('message')({ source, data, waitUntil: p => waits.push(p) });
-    await Promise.all(waits);
-  };
   store.get('wind-shell-v3').set('https://wind.example/order/42', makeResponse('private', 'text/html'));
-  await dispatchMessage({ id: 'cold-tab' }, { type: 'wind:session', userId: null });
+  await dispatchWait('message', { source: { id: 'cold-tab' }, data: { type: 'wind:session', userId: null } });
   assert.equal(store.get('wind-shell-v3').has('https://wind.example/order/42'), false, 'cold-start null sweeps unexpected non-public shell key');
   assert.equal(store.get('wind-shell-v3').has('https://wind.example/'), true, 'cold-start null keeps public root shell');
   assert.equal(store.has('wind-push-click-v1'), true, 'cold-start null preserves push-click cache');
 
-  await dispatchMessage({ id: 'tab-1' }, { type: 'wind:session', userId: 101 });
-  await dispatchMessage({ id: 'tab-1' }, { type: 'wind:session', userId: null });
+  await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: 101 } });
+  await dispatchWait('message', { source: { id: 'tab-1' }, data: { type: 'wind:session', userId: null } });
   assert.equal(store.has('wind-shell-v3'), false, 'sign-out transition clears shell cache');
   assert.equal(store.has('wind-static-v3'), true, 'sign-out retains immutable public assets cache');
   assert.equal(store.has('wind-push-click-v1'), true, 'sign-out preserves push-click cache');

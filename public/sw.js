@@ -173,11 +173,21 @@ self.addEventListener('activate', event => {
   ).map(key => caches.delete(key)))).catch(() => {}));
 });
 
+const isCacheableMethod = request => {
+  if (!CACHE_ENABLED) return false;
+  if (request.method !== 'GET') return false;
+  return !request.headers?.has('authorization');
+};
+const isCacheableOrigin = url => {
+  if (url.origin !== self.location.origin) return false;
+  if (url.search) return false;
+  return !url.href.includes('?');
+};
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (!CACHE_ENABLED || request.method !== 'GET' || request.headers?.has('authorization')) return;
+  if (!isCacheableMethod(request)) return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search || url.href.includes('?')) return;
+  if (!isCacheableOrigin(url)) return;
   if (request.mode === 'navigate') {
     if (url.pathname === '/' || url.pathname === '/welcome') event.respondWith(documentResponse(event, request));
     return;
@@ -276,17 +286,23 @@ async function clearPrivateNavigationCache(signedOutFromUser) {
     await Promise.all(requests.filter(req => !isPublicShellKey(req.url)).map(req => cache.delete(req)));
   } catch { /* cache cleanup is best-effort */ }
 }
+const updateActiveRecipient = (sourceId, userId) => {
+  if (!sourceId) return false;
+  const previousUser = activeRecipients.get(sourceId);
+  activeRecipients.set(sourceId, userId ?? 0);
+  return userId === null && typeof previousUser === 'number' && previousUser > 0;
+};
+const waitForSessionWork = (event, work) => {
+  if (typeof event.waitUntil === 'function') event.waitUntil(work);
+};
 function recordSessionMessage(event) {
   const data = asObject(event.data);
   if (!data || data.type !== 'wind:session') return;
   const userId = positiveOrderId(data.userId) || null;
   const sourceId = event.source ? event.source.id : '';
-  const previousUser = sourceId ? activeRecipients.get(sourceId) : 0;
-  const signedOutFromUser = userId === null && typeof previousUser === 'number' && previousUser > 0;
-  if (sourceId) activeRecipients.set(sourceId, userId ?? 0);
+  const signedOutFromUser = updateActiveRecipient(sourceId, userId);
   const cleanup = userId === null ? clearPrivateNavigationCache(signedOutFromUser) : Promise.resolve();
-  const work = Promise.all([runClickOp(() => deliverPendingClick(event.source, userId)), cleanup]);
-  if (typeof event.waitUntil === 'function') event.waitUntil(work);
+  waitForSessionWork(event, Promise.all([runClickOp(() => deliverPendingClick(event.source, userId)), cleanup]));
 }
 function focusAndDeliver(open, payload) {
   if (typeof open.postMessage === 'function') {
