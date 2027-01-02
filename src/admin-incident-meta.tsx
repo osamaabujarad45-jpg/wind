@@ -32,6 +32,10 @@ export type IncidentRow = {
   reopenCount?: number;
 };
 
+export function sortIncidents(data: IncidentRow[] | null | undefined) {
+  return (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
+}
+
 function isOwnedByOther(incident: IncidentRow, currentUserId?: number | null): boolean {
   if (incident.status !== 'open') return false;
   if (incident.ownerId == null) return false;

@@ -50,6 +50,18 @@ import { themedStyles, useTheme } from '../theme-context';
 const pointKey = (p: Point | null) => p ? `${p.latitude},${p.longitude}` : '';
 const isUnsupportedAgainOrder = (order: Pick<Order, 'service'> | null, keep?: string): boolean =>
   !!order && keep !== 'dropoff' && (order.service === 'shop' || (keep === 'pickup' && order.service !== 'parcel'));
+const hasUnsupportedAgainStop = (order: Order | null, keep?: string): boolean => {
+  if (!order) return false;
+  if (keep !== 'dropoff' && !isServiceStop(order.pickupCity, order.pickupPoint)) return true;
+  if (keep !== 'pickup' && !isServiceStop(order.dropoffCity, order.dropoffPoint)) return true;
+  return false;
+};
+const initialBookService = (params: { service?: string }, enabled?: Service[]): Service => {
+  const allowed = enabled ?? ['parcel'];
+  if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
+  if (params.service === 'freight' && allowed.includes('freight')) return 'freight';
+  return allowed.includes('parcel') ? 'parcel' : allowed.find(s => s !== 'shop') ?? 'parcel';
+};
 
 type FormSection = 'pickup' | 'dropoff' | 'detail' | 'goods' | 'recipient' | 'rider' | 'contact' | 'scope' | 'schedule';
 
@@ -69,12 +81,7 @@ function BookForm() {
   const { c, language, money, err, row, rtl, openLink } = useCopy();
   const { time } = useFormat();
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
-  const [service, setService] = useState<Service>(() => {
-    const allowed = me?.capabilities?.enabledServices ?? ['parcel'];
-    if (params.service === 'ride' && allowed.includes('ride')) return 'ride';
-    if (params.service === 'freight' && allowed.includes('freight')) return 'freight';
-    return allowed.includes('parcel') ? 'parcel' : allowed.find(s => s !== 'shop') ?? 'parcel';
-  });
+  const [service, setService] = useState<Service>(() => initialBookService(params, me?.capabilities?.enabledServices));
   const [freight, setFreight] = useState(emptyFreightDraft);
   const [loadingHours, setLoadingHours] = useState(2);
   // a ride meets its passenger and drops them off: its place words differ from a parcel's
@@ -712,15 +719,14 @@ function BookForm() {
         if (!mounted) return;
         const alreadyChosen = copied.current === 'manual';
         const unsupportedAgainService = isUnsupportedAgainOrder(old, params.keep);
-        const unsupportedPickup = old && params.keep !== 'dropoff' && !isServiceStop(old.pickupCity, old.pickupPoint);
-        const unsupportedDropoff = old && params.keep !== 'pickup' && !isServiceStop(old.dropoffCity, old.dropoffPoint);
+        const unsupportedStop = hasUnsupportedAgainStop(old, params.keep);
         if (old && !alreadyChosen && !unsupportedAgainService) setPieceCount(1); // Order again starts a fresh booking; a retry restores the stored payload above.
         if (alreadyChosen) {
           // User already picked a stop while the order-again lookup was in flight; do not overwrite their route.
         } else if (unsupportedAgainService) {
           setCopyFailed(true);
           setError(c.orderAgainFailed);
-        } else if (unsupportedPickup || unsupportedDropoff) {
+        } else if (unsupportedStop) {
           setError(homeDestination ? c.placeUnavailable : c.err_invalid_city);
         } else if (old && params.keep === 'dropoff') {
           applyHomeDestination({ city: old.dropoffCity, note: old.dropoffNote ?? '', point: old.dropoffPoint ?? null });

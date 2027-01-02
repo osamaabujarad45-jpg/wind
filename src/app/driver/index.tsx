@@ -47,6 +47,57 @@ const offerWindowSeconds = (offer: { expiresAt: number; issuedAt: number }) => {
 };
 type JobSelection = { page: string; id: number; chosen: boolean };
 
+type AcceptReasonCtx = {
+  busy: number | null;
+  clockCurrent: boolean;
+  now: number;
+  workKnown: boolean;
+  offline: boolean;
+  cashFull: boolean;
+  blocked: boolean;
+  allParcels: boolean;
+  pooledLoad: boolean;
+  c: {
+    accept_busy: string;
+    accept_wait_status: string;
+    dispatchExpired: string;
+    accept_go_online: string;
+    err_cash_cap_exceeded: string;
+    accept_blocked_parcels: string;
+    accept_blocked_exclusive: string;
+  };
+  seatsReason: string;
+};
+
+function resolveAcceptReason(order: Order, ctx: AcceptReasonCtx): string | null {
+  if (ctx.busy !== null) return ctx.c.accept_busy;
+  if (order.dispatch?.myOffer && !ctx.clockCurrent) return ctx.c.accept_wait_status;
+  if (dispatchAcceptance(order, ctx.now) === null) return ctx.c.dispatchExpired;
+  if (!ctx.workKnown) return ctx.c.accept_wait_status;
+  if (ctx.offline) return ctx.c.accept_go_online;
+  if (ctx.cashFull) return ctx.c.err_cash_cap_exceeded;
+  if (!ctx.blocked) return null;
+  if (order.service === 'parcel' && ctx.allParcels) return ctx.c.accept_blocked_parcels;
+  return order.service === 'ride' && order.shared && ctx.pooledLoad ? ctx.seatsReason : ctx.c.accept_blocked_exclusive;
+}
+
+function canOfferJob(ctx: { busy: number | null; isBlocked: boolean; workKnown: boolean; order: Order; offline: boolean; isCashFull: boolean }) {
+  return ctx.busy === null && !ctx.isBlocked && ctx.workKnown && !ctx.order.dispatch && !ctx.offline && !ctx.isCashFull;
+}
+
+function orderCashFull(ctx: { cashRemainingCents: number | undefined; order: Order; shopFeeChoice: { id: number; fee: number } | null; rate: number; fare?: number }) {
+  const effectiveFare = ctx.fare ?? (ctx.shopFeeChoice?.id === ctx.order.id ? ctx.shopFeeChoice.fee : ctx.order.price);
+  return overCashCap(ctx.cashRemainingCents, ctx.order, effectiveFare, ctx.rate);
+}
+
+function selectedAcceptTitle(order: Order | null | undefined, shopFee: number | null | undefined, c: { sharedJobAcceptSeat: string; sharedJobAcceptSeats: string; shopFeeAcceptAt: string; accept: string }, money: (n: number) => string) {
+  if (order?.service === 'ride' && order.shared) {
+    return seatsOf(order) === 1 ? c.sharedJobAcceptSeat : fill(c.sharedJobAcceptSeats, { n: seatsOf(order) });
+  }
+  if (order?.service === 'shop' && shopFee != null) return fill(c.shopFeeAcceptAt, { p: money(shopFee) });
+  return c.accept;
+}
+
 export default function Jobs() {
   const { colors, palette, stateLook } = useTheme();
   const textScale = useTextScale();
@@ -144,7 +195,7 @@ export default function Jobs() {
   // Parcels and shared riders share the vehicle while it has room; a private ride, a load or a shop order is exclusive (RIDE-13).
   const vehicle = me?.user.vehicle ?? null;
   const blocked = (order: Order) => !canTake(carrying, order.service, order, vehicle);
-  const cashFull = (order: Order, fare = shopFeeChoice?.id === order.id ? shopFeeChoice.fee : order.price) => overCashCap(cashRemainingCents, order, fare, rate);
+  const cashFull = (order: Order, fare?: number) => orderCashFull({ cashRemainingCents, order, shopFeeChoice, rate, fare });
   const seatsReason = fill(c.accept_blocked_seats, { n: freeSeats(carrying, vehicle) });
   const pooledLoad = carrying.every(poolable); // a shared run: a refusal is about seats, not about finishing first
   // With presence on, an offline idle captain takes no work from any surface: accept, offer or detail (H-02, Sol R2-M5).
@@ -167,12 +218,11 @@ export default function Jobs() {
     });
   }
   // Null exactly when Accept can be pressed. The reason belongs to the selected job or the whole board.
-  const acceptReason = (order: Order, fare?: number) => busy !== null ? c.accept_busy : order.dispatch?.myOffer && !clock.current ? c.accept_wait_status
-    : dispatchAcceptance(order, now) === null ? c.dispatchExpired : !work.known ? c.accept_wait_status
-    : offline ? c.accept_go_online
-    : cashFull(order, fare) ? c.err_cash_cap_exceeded
-    : blocked(order) ? (order.service === 'parcel' && carrying.every(o => o.service === 'parcel') ? c.accept_blocked_parcels
-      : order.service === 'ride' && order.shared && pooledLoad ? seatsReason : c.accept_blocked_exclusive) : null;
+  const acceptReason = (order: Order, fare?: number) => resolveAcceptReason(order, {
+    busy, clockCurrent: clock.current, now, workKnown: work.known, offline,
+    cashFull: cashFull(order, fare), blocked: blocked(order),
+    allParcels: carrying.every(o => o.service === 'parcel'), pooledLoad, c, seatsReason,
+  });
   // After an answer that never came, or a refusal because things moved on: the order itself says whose job it is.
   const settledOrder = (order: Order) => api<Order>(`/orders/${order.id}?capacityProtocol=1&recoveryProtocol=1`).catch(() => null);
   const uncertain = (e: unknown) => e instanceof ApiError && (!e.status || e.status >= 500);
@@ -217,7 +267,7 @@ export default function Jobs() {
 
   // Driver offers (SPEC-driver-offers.md): any whole price in the band around the recommendation; the customer chooses.
   async function offerJob(order: Order, price: number) {
-    if (busy !== null || blocked(order) || !work.known || order.dispatch || offline || cashFull(order, price)) return;
+    if (!canOfferJob({ busy, isBlocked: blocked(order), workKnown: work.known, order, offline, isCashFull: cashFull(order, price) })) return;
     setBusy(order.id);
     setActionError('');
     const session = apiSessionRevision(), focus = focusRevision.current;
@@ -397,11 +447,7 @@ export default function Jobs() {
   const connect = profile ? !profile.captainOnline && !profile.papersRefusal && changeAvailability : showPresence && presence.connect;
   const disconnect = profile ? profile.captainOnline && changeAvailability : showPresence && presence.disconnect;
   const resumeFirst = assigned && !selectedOnPage?.chosen;
-  const acceptTitle = selected?.service === 'ride' && selected.shared
-    ? (seatsOf(selected) === 1 ? c.sharedJobAcceptSeat : fill(c.sharedJobAcceptSeats, { n: seatsOf(selected) }))
-    : selected?.service === 'shop' && selectedShopFee != null
-      ? fill(c.shopFeeAcceptAt, { p: money(selectedShopFee) })
-      : c.accept;
+  const acceptTitle = selectedAcceptTitle(selected, selectedShopFee, c, money);
   const acceptButton = selected && <Button title={acceptTitle} trailing={earn(selected)} icon="checkmark-circle-outline" disabled={!!waiting}
     hint={waiting ?? undefined}
     onPress={() => accept(selected)} loading={busy === selected.id && !priceForm} variant={priceForm || needsTracking || resumeFirst ? 'outline' : 'primary'} />;

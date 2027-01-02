@@ -23,6 +23,12 @@ import { useTheme } from '../theme-context';
 import { space } from '../theme';
 import { Banner, SignPanel } from '../wind-kit';
 
+const shouldCheckDeclined = (profile: { captain?: unknown } | null | undefined, step: string) =>
+  !!profile && !profile.captain && step === 'car';
+
+const captainDocTitle = (openPaper: CaptainPaperKey | null, c: { captainPaperLicence: string; captainPaperRegistration: string }) =>
+  openPaper === 'licence' ? c.captainPaperLicence : openPaper === 'registration' ? c.captainPaperRegistration : '';
+
 export default function CaptainApply() {
   const { colors, palette } = useTheme();
   const { me, refresh } = useSession();
@@ -44,7 +50,7 @@ export default function CaptainApply() {
   const [openPaper, setOpenPaper] = useState<CaptainPaperKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const declined = useDeclinedCaptainApplication(!!profile && !profile.captain && step === 'car');
+  const declined = useDeclinedCaptainApplication(shouldCheckDeclined(profile, step));
 
   // Android hardware Back closes the open paper or returns from papers to the car step instead of discarding what was typed.
   useEffect(() => {
@@ -59,8 +65,7 @@ export default function CaptainApply() {
   if (!profile) return <Redirect href="/" />;
   if (profile.mode !== 'personal' && !profile.captain) return <Redirect href="/profiles" />;
 
-  const docTitle = openPaper === 'licence' ? c.captainPaperLicence
-    : openPaper === 'registration' ? c.captainPaperRegistration : '';
+  const docTitle = captainDocTitle(openPaper, c);
 
   async function submitApplication() {
     if (busy || !carStepReady(car) || (CAPTAIN_PAPERS_AT_SIGNUP && missingCaptainPapers(papers).length > 0)) return;

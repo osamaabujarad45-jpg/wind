@@ -99,114 +99,128 @@ function assertBookDeepLinks() {
     'deep link service=shop never selects shop as the /book service');
 }
 
+async function placeShopOrder({ phase1, customer, shop, merchant, dropoff }) {
+  const res = await call(phase1, 'POST', '/orders', {
+    who: customer,
+    body: {
+      requestId: randomUUID(), service: 'shop', merchantId: shop.id,
+      lines: [{ itemId: shop.item.id, qtyMilli: 2000, policy: 'remove' }],
+      expectedGoodsAgorot: shop.item.priceAgorot * 2,
+      expectedDeliveryFeeAgorot: merchant.deliveryFeeAgorot,
+      expectedServiceFeeAgorot: merchant.serviceFeeAgorot,
+      agreeLimit: 0.1,
+      dropoffCity: merchant.city, dropoffPoint: dropoff, dropoffNote: 'Synthetic door', contact: customer.phone,
+    },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.value));
+  return res.value;
+}
+
+async function runPhase1Setup(dir, dbPath, dropoff) {
+  const phase1 = await startChild({ HOME: dir, TMPDIR: dir, DB_PATH: dbPath, WIND_ENABLED_SERVICES: 'parcel,shop' });
+  try {
+    const { owner, customer, captain, shop } = phase1.people;
+    const viewRes = await call(phase1, 'GET', `/shop/merchants/${shop.id}`, { who: customer });
+    assert.equal(viewRes.status, 200);
+    const merchant = viewRes.value.merchant;
+    const pendingOrder = await placeShopOrder({ phase1, customer, shop, merchant, dropoff });
+    const adminCancelOrder = await placeShopOrder({ phase1, customer, shop, merchant, dropoff });
+    const overdueOrder = await placeShopOrder({ phase1, customer, shop, merchant, dropoff });
+    const activeOrder = await placeShopOrder({ phase1, customer, shop, merchant, dropoff });
+    assert.equal((await call(phase1, 'POST', `/merchant/orders/${activeOrder.id}/accept`, { who: shop.owner, body: { prepMinutes: 5 } })).status, 200);
+    await phase1.sweep();
+    assert.equal((await call(phase1, 'POST', `/jobs/${activeOrder.id}/accept`, { who: captain, body: {} })).status, 200);
+    assert.equal((await call(phase1, 'POST', `/merchant/orders/${activeOrder.id}/preparing`, { who: shop.owner, body: {} })).status, 200);
+    return { owner, customer, captain, shop, city: merchant.city, pendingOrder, adminCancelOrder, overdueOrder, activeOrder };
+  } finally {
+    await phase1.stop().catch(() => {});
+  }
+}
+
+function backdateOverdueOrder(dbPath, overdueOrderId) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 60_000, overdueOrderId);
+  } finally { db.close(); }
+}
+
+async function assertRestrictedEntriesClosed(phase2, ctx, dropoff) {
+  const { customer, shop, pendingOrder, city } = ctx;
+  const markets = await call(phase2, 'GET', '/markets');
+  assert.equal(markets.status, 200);
+  assert.deepEqual(markets.value.enabledServices, ['parcel']);
+
+  const baseRoute = { pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null, pickupNote: 'Gate', dropoffNote: 'Door', contact: customer.phone, detail: 'Box', loadingHelp: false, shared: false };
+  await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'ride', option: '1' }, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'freight', option: 'van' }, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'shop', option: 'shop' }, status: 400, error: 'invalid_service' });
+  await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'ride', option: '1', quotedPrice: 20 }, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'freight', option: 'van', quotedPrice: 40 }, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', '/orders', { who: customer, body: { requestId: randomUUID(), service: 'shop', merchantId: shop.id, lines: [{ itemId: shop.item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: city, dropoffPoint: dropoff, dropoffNote: 'Door', contact: customer.phone }, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'GET', '/shop/merchants', { who: customer, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'GET', '/shop/search?q=milk', { who: customer, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', `/orders/${pendingOrder.id}/shop/again`, { who: customer, body: {}, status: 409, error: 'service_unavailable' });
+  await expectError(phase2, 'POST', `/orders/${pendingOrder.id}/shop/edit`, { who: customer, body: { dropoffNote: 'New note' }, status: 409, error: 'service_unavailable' });
+
+  for (const rail of ['card', 'apple_pay', 'google_pay', 'mada']) {
+    await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'parcel', option: 'small', quotedPrice: 20, paymentMethod: rail }, status: 409, error: 'payment_method_unavailable' });
+  }
+  await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'parcel', option: 'small', quotedPrice: 20, paymentMethod: 'crypto' }, status: 400, error: 'invalid_payment_method' });
+}
+
+async function assertActiveOrderFlows(phase2, ctx) {
+  const { owner, customer, captain, shop, pendingOrder, adminCancelOrder, overdueOrder, activeOrder } = ctx;
+  assert.equal((await call(phase2, 'GET', `/orders/${pendingOrder.id}`, { who: customer })).status, 200);
+  const cancelled = await call(phase2, 'POST', `/orders/${pendingOrder.id}/cancel`, { who: customer, body: {} });
+  assert.deepEqual([cancelled.status, cancelled.value?.status], [200, 'cancelled']);
+
+  const adminCancelled = await call(phase2, 'POST', `/admin/orders/${adminCancelOrder.id}/shop/cancel`, { who: owner, body: { reason: 'customer_request', note: 'Synthetic close' } });
+  assert.deepEqual([adminCancelled.status, adminCancelled.value?.status], [200, 'cancelled']);
+
+  assert.equal((await call(phase2, 'GET', '/merchant/orders', { who: shop.owner })).status, 200);
+  assert.equal((await call(phase2, 'POST', `/merchant/orders/${activeOrder.id}/ready`, { who: shop.owner, body: { packages: [{ sealed: true }] } })).status, 200);
+  const atPickup = await call(phase2, 'POST', `/orders/${activeOrder.id}/advance`, { who: captain, body: { requestId: randomUUID(), expectedStatus: 'assigned' } });
+  assert.equal(atPickup.status, 200);
+  const shelfRes = await call(phase2, 'GET', '/merchant/orders', { who: shop.owner });
+  const pickupCode = shelfRes.value.orders.find(o => o.id === activeOrder.id).shop.pickupCode;
+  const handedOver = await call(phase2, 'POST', `/orders/${activeOrder.id}/shop/handover`, {
+    who: captain,
+    body: {
+      requestId: randomUUID(), expectedStatus: 'at_pickup', code: pickupCode,
+      expectedReadySnapshotId: atPickup.value.shop.readySnapshotId, expectedAssignedAt: atPickup.value.assignedAt,
+      check: { result: 'ok', note: '' },
+    },
+  });
+  assert.deepEqual([handedOver.status, handedOver.value?.status], [200, 'in_transit']);
+
+  assert.equal((await call(phase2, 'POST', `/orders/${activeOrder.id}/sos`, { who: captain, body: { kind: 'other', note: 'Synthetic check' } })).status, 200);
+  const swept = await phase2.sweep();
+  assert.ok(swept.swept >= 1, `expected sweep to expire overdue order, got ${JSON.stringify(swept)}`);
+  const expired = await call(phase2, 'GET', `/orders/${overdueOrder.id}`, { who: customer });
+  assert.deepEqual([expired.status, expired.value?.status], [200, 'cancelled']);
+}
+
+async function runPhase2DisabledChecks(dir, dbPath, ctx, dropoff) {
+  const phase2 = await startChild({ HOME: dir, TMPDIR: dir, DB_PATH: dbPath, WIND_ENABLED_SERVICES: 'parcel', OWNER: String(ctx.owner.id) });
+  try {
+    await assertRestrictedEntriesClosed(phase2, ctx, dropoff);
+    await assertActiveOrderFlows(phase2, ctx);
+  } finally {
+    await phase2.stop().catch(() => {});
+  }
+}
+
 async function main() {
   assertBookDeepLinks();
   const dir = mkdtempSync(join(tmpdir(), 'wind-avail-'));
   const dbPath = join(dir, 'wind.db');
   const dropoff = { latitude: 32.315, longitude: 35.025 };
-  let phase1;
-  let phase2;
-
   try {
-    // Phase 1: isolated process with shop enabled to create legitimate synthetic orders.
-    phase1 = await startChild({ HOME: dir, TMPDIR: dir, DB_PATH: dbPath, WIND_ENABLED_SERVICES: 'parcel,shop' });
-    const { owner, customer, captain, shop } = phase1.people;
-    const viewRes = await call(phase1, 'GET', `/shop/merchants/${shop.id}`, { who: customer });
-    assert.equal(viewRes.status, 200);
-    const { city, deliveryFeeAgorot, serviceFeeAgorot } = viewRes.value.merchant;
-
-    const placeShop = async () => {
-      const res = await call(phase1, 'POST', '/orders', {
-        who: customer,
-        body: {
-          requestId: randomUUID(), service: 'shop', merchantId: shop.id,
-          lines: [{ itemId: shop.item.id, qtyMilli: 2000, policy: 'remove' }],
-          expectedGoodsAgorot: shop.item.priceAgorot * 2, expectedDeliveryFeeAgorot: deliveryFeeAgorot,
-          expectedServiceFeeAgorot: serviceFeeAgorot, agreeLimit: 0.1,
-          dropoffCity: city, dropoffPoint: dropoff, dropoffNote: 'Synthetic door', contact: customer.phone,
-        },
-      });
-      assert.equal(res.status, 200, JSON.stringify(res.value));
-      return res.value;
-    };
-
-    const pendingOrder = await placeShop();
-    const adminCancelOrder = await placeShop();
-    const overdueOrder = await placeShop();
-    const activeOrder = await placeShop();
-    assert.equal((await call(phase1, 'POST', `/merchant/orders/${activeOrder.id}/accept`, { who: shop.owner, body: { prepMinutes: 5 } })).status, 200);
-    await phase1.sweep();
-    assert.equal((await call(phase1, 'POST', `/jobs/${activeOrder.id}/accept`, { who: captain, body: {} })).status, 200);
-    assert.equal((await call(phase1, 'POST', `/merchant/orders/${activeOrder.id}/preparing`, { who: shop.owner, body: {} })).status, 200);
-    await phase1.stop();
-    phase1 = null;
-
-    // Backdate one unaccepted shop order so phase 2 sweep() must expire it even with shop disabled.
-    const db = new DatabaseSync(dbPath);
-    try {
-      db.prepare('UPDATE shop_orders SET accept_deadline = ? WHERE order_id = ?').run(Date.now() - 60_000, overdueOrder.id);
-    } finally { db.close(); }
-
-    // Phase 2: fresh isolated process on the same SQLite DB with only parcel enabled.
-    phase2 = await startChild({ HOME: dir, TMPDIR: dir, DB_PATH: dbPath, WIND_ENABLED_SERVICES: 'parcel', OWNER: String(owner.id) });
-
-    const markets = await call(phase2, 'GET', '/markets');
-    assert.equal(markets.status, 200);
-    assert.deepEqual(markets.value.enabledServices, ['parcel']);
-
-    // New restricted quoting/ordering/browsing/edit/reorder endpoints fail closed.
-    const baseRoute = { pickupCity: 'ramallah', dropoffCity: 'nablus', pickupPoint: null, pickupNote: 'Gate', dropoffNote: 'Door', contact: customer.phone, detail: 'Box', loadingHelp: false, shared: false };
-    await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'ride', option: '1' }, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'freight', option: 'van' }, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', '/price', { who: customer, body: { ...baseRoute, service: 'shop', option: 'shop' }, status: 400, error: 'invalid_service' });
-    await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'ride', option: '1', quotedPrice: 20 }, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'freight', option: 'van', quotedPrice: 40 }, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', '/orders', { who: customer, body: { requestId: randomUUID(), service: 'shop', merchantId: shop.id, lines: [{ itemId: shop.item.id, qtyMilli: 1000, policy: 'remove' }], dropoffCity: city, dropoffPoint: dropoff, dropoffNote: 'Door', contact: customer.phone }, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'GET', '/shop/merchants', { who: customer, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'GET', '/shop/search?q=milk', { who: customer, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', `/orders/${pendingOrder.id}/shop/again`, { who: customer, body: {}, status: 409, error: 'service_unavailable' });
-    await expectError(phase2, 'POST', `/orders/${pendingOrder.id}/shop/edit`, { who: customer, body: { dropoffNote: 'New note' }, status: 409, error: 'service_unavailable' });
-
-    // Unsupported and invalid payment rails fail closed.
-    for (const rail of ['card', 'apple_pay', 'google_pay', 'mada']) {
-      await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'parcel', option: 'small', quotedPrice: 20, paymentMethod: rail }, status: 409, error: 'payment_method_unavailable' });
-    }
-    await expectError(phase2, 'POST', '/orders', { who: customer, body: { ...baseRoute, requestId: randomUUID(), service: 'parcel', option: 'small', quotedPrice: 20, paymentMethod: 'crypto' }, status: 400, error: 'invalid_payment_method' });
-
-    // Existing active orders retain receipt, customer cancel, admin cancel, merchant inbox/ready, handover, SOS, and sweep timers.
-    assert.equal((await call(phase2, 'GET', `/orders/${pendingOrder.id}`, { who: customer })).status, 200);
-    const cancelled = await call(phase2, 'POST', `/orders/${pendingOrder.id}/cancel`, { who: customer, body: {} });
-    assert.deepEqual([cancelled.status, cancelled.value?.status], [200, 'cancelled']);
-
-    const adminCancelled = await call(phase2, 'POST', `/admin/orders/${adminCancelOrder.id}/shop/cancel`, { who: owner, body: { reason: 'customer_request', note: 'Synthetic close' } });
-    assert.deepEqual([adminCancelled.status, adminCancelled.value?.status], [200, 'cancelled']);
-
-    assert.equal((await call(phase2, 'GET', '/merchant/orders', { who: shop.owner })).status, 200);
-    assert.equal((await call(phase2, 'POST', `/merchant/orders/${activeOrder.id}/ready`, { who: shop.owner, body: { packages: [{ sealed: true }] } })).status, 200);
-    const atPickup = await call(phase2, 'POST', `/orders/${activeOrder.id}/advance`, { who: captain, body: { requestId: randomUUID(), expectedStatus: 'assigned' } });
-    assert.equal(atPickup.status, 200);
-    const shelfRes = await call(phase2, 'GET', '/merchant/orders', { who: shop.owner });
-    const pickupCode = shelfRes.value.orders.find(o => o.id === activeOrder.id).shop.pickupCode;
-    const handedOver = await call(phase2, 'POST', `/orders/${activeOrder.id}/shop/handover`, {
-      who: captain,
-      body: {
-        requestId: randomUUID(), expectedStatus: 'at_pickup', code: pickupCode,
-        expectedReadySnapshotId: atPickup.value.shop.readySnapshotId, expectedAssignedAt: atPickup.value.assignedAt,
-        check: { result: 'ok', note: '' },
-      },
-    });
-    assert.deepEqual([handedOver.status, handedOver.value?.status], [200, 'in_transit']);
-
-    assert.equal((await call(phase2, 'POST', `/orders/${activeOrder.id}/sos`, { who: captain, body: { kind: 'other', note: 'Synthetic check' } })).status, 200);
-    const swept = await phase2.sweep();
-    assert.ok(swept.swept >= 1, `expected sweep to expire overdue order, got ${JSON.stringify(swept)}`);
-    const expired = await call(phase2, 'GET', `/orders/${overdueOrder.id}`, { who: customer });
-    assert.deepEqual([expired.status, expired.value?.status], [200, 'cancelled']);
-
+    const ctx = await runPhase1Setup(dir, dbPath, dropoff);
+    backdateOverdueOrder(dbPath, ctx.overdueOrder.id);
+    await runPhase2DisabledChecks(dir, dbPath, ctx, dropoff);
     console.log('service availability: restricted entries stay closed and active orders keep cancel/safety/handover/merchant/admin/sweep/receipt');
   } finally {
-    if (phase1) await phase1.stop().catch(() => {});
-    if (phase2) await phase2.stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
 }

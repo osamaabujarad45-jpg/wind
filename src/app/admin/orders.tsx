@@ -3,7 +3,7 @@ import { useOnce } from '../../use-once';
 import { FlatList, Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
-import { IncidentResponsibilityMeta, IncidentTakeoverPanel, type IncidentRow } from '../../admin-incident-meta';
+import { IncidentResponsibilityMeta, IncidentTakeoverPanel, sortIncidents, type IncidentRow } from '../../admin-incident-meta';
 import { useSession } from '../../session';
 import { api, useApi } from '../../api';
 import { fill, statusText } from '../../copy';
@@ -128,7 +128,7 @@ function Incidents({ header }: { header: ReactElement }) {
   const [failure, setFailure] = useState('');
   const fail = (message: string) => { setFailure(message); list.current?.scrollToOffset({ offset: 0, animated: false }); };
   // Open first, then what was already closed: a resolved report stays readable, it does not vanish.
-  const rows = (data ?? []).slice().sort((a, b) => (a.status === b.status ? b.id - a.id : a.status === 'open' ? -1 : 1));
+  const rows = sortIncidents(data);
   const once = useOnce();
   const resolve = (id: number) => once(async () => {
     setBusy(id); setFailure('');
