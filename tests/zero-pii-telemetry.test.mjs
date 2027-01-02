@@ -61,6 +61,8 @@ import { randomUUID } from 'node:crypto';
     ['/api/shop/merchants/12', '/api/shop'],
     ['/api/merchant/orders/7', '/api/merchant'],
     ['/api/partner/orders/ext-99', '/api/partner'],
+    ['/api/partner/orders/by-reference?externalRef=ext-0599123456', '/api/partner'],
+    ['/api/partner/orders/42/cancel', '/api/partner'],
     ['/api/roads/checkpoints', '/api/roads'],
     ['/api/earnings/summary', '/api/earnings'],
     ['/api/cash/handovers', '/api/cash'],

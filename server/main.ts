@@ -90,6 +90,7 @@ import { registerPilotMetricsRoutes } from './domain/pilot-metrics.ts';
 import { registerDriverReceiptRoutes } from './domain/driver-receipts.ts';
 import { registerCommandReceiptRoutes } from './domain/command-receipts.ts';
 import { registerCustodyRoutes } from './domain/custody.ts';
+import { evaluatePartnerMapping, isValidPartnerOrderId, partnerPayloadHashes, resolvePartnerMapping } from './domain/partner.ts';
 import { registerOfficeRoutes, remindOffice, returnCustody } from './domain/office.ts';
 import { bestRoute, checkpointDelaySeconds, expectedMinutes, expectedSeconds } from './domain/route-quality.ts';
 import { quotesAvailable, createQuoteRecord, evaluateQuoteFeasibility, fetchQuote, fetchQuoteForUpdate, consumeQuote, tariffBasisPoints, tariffSnapshotFor, tariffVersionFor, minorUnits } from './domain/quotes.ts';
@@ -3923,16 +3924,9 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
   partner(req);
   const ref = text(body.externalRef, 150);
   if (!Number.isSafeInteger(body.quotedPrice) || body.quotedPrice < 1) fail(400, 'invalid_input');
-  const identity = priorityIdentity(body); // a stored omitted-priority hash still matches an explicit standard
-  const hash = payloadHash(identity);
-  const existing = (await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref));
-  if (existing) {
-    if (existing.payload_hash !== hash) {
-      if (existing.payload_hash !== sha(JSON.stringify(identity))) fail(409, 'idempotency_conflict');
-      (await run('UPDATE partner_orders SET payload_hash = ? WHERE external_ref = ?', hash, ref));
-    }
-    return (await getOrder(existing.order_id, (await partnerUser())));
-  }
+  const hashes = partnerPayloadHashes(priorityIdentity(body)); // omitted defaults match explicit defaults; canonical + legacy hashes supported
+  const matchedId = await resolvePartnerMapping(persistence, ref, hashes, fail);
+  if (matchedId != null) return (await getOrder(matchedId, (await partnerUser())));
   if (await intake.isPaused()) fail(503, 'intake_paused');
   const user = await partnerUser(); // its one-time placeholder KDF must precede the transaction
   // Same short atomic boundary the HTTP envelope used, including the partner_api audit purpose.
@@ -3944,15 +3938,15 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
       await persistence.exec('BEGIN IMMEDIATE'); // SQLite also needs the order and its reference to commit together.
       let order: Order;
       try {
-        const raced = await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref);
-        if (raced) {
-          if (raced.payload_hash !== hash) fail(409, 'idempotency_conflict');
+        const raced = evaluatePartnerMapping(await one('SELECT order_id, payload_hash FROM partner_orders WHERE external_ref = ?', ref), hashes);
+        if (raced.kind !== 'missing') {
           await persistence.exec('ROLLBACK');
-          return (await getOrder(raced.order_id, user));
+          if (raced.kind === 'conflict') fail(409, 'idempotency_conflict');
+          return (await getOrder(raced.orderId, user));
         }
         if (await intake.isPaused()) fail(503, 'intake_paused');
         order = (await createOrder(user, { ...input, service: 'parcel' }, undefined, undefined, true));
-        (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hash, order.id));
+        (await run('INSERT INTO partner_orders (external_ref, payload_hash, order_id) VALUES (?, ?, ?)', ref, hashes.canonicalHash, order.id));
       } catch (error) { bookingFailed = true; await persistence.exec('ROLLBACK'); throw error; }
       // A real SQLite COMMIT failure is not a booking race; leave bookingFailed false.
       await persistence.exec('COMMIT');
@@ -3962,15 +3956,15 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
     // Replay only callback failures: an outer commit failure has an unknown outcome and keeps its 500 reference.
     if (!bookingFailed) throw error;
     // A concurrent retry can fill the searching cap before we reach the unique insert.
-    const winner = (await one('SELECT * FROM partner_orders WHERE external_ref = ?', ref));
-    if (!winner) throw error;
-    if (winner.payload_hash !== hash) fail(409, 'idempotency_conflict');
-    return (await getOrder(winner.order_id, (await partnerUser())));
+    const winnerId = await resolvePartnerMapping(persistence, ref, hashes, fail);
+    if (winnerId == null) throw error;
+    return (await getOrder(winnerId, (await partnerUser())));
   }
 }, true);
 
 async function partnerOrder(req: IncomingMessage, id: number) {
   partner(req);
+  if (!isValidPartnerOrderId(id)) fail(404, 'not_found');
   if (!(await one('SELECT 1 FROM partner_orders WHERE order_id = ?', id))) fail(404, 'not_found');
   return (await getOrder(id, (await partnerUser())));
 }
@@ -3998,12 +3992,16 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
   const order = (await partnerOrder(req, Number(params[0])));
   if (order.status === 'cancelled') return order;
   if (!cancellable.includes(order.status)) fail(409, 'cannot_cancel');
+  const user = await partnerUser(); // keep KDF outside the transaction
   // The KDF carve-out runs partner routes outside the HTTP envelope, so the cancelled push needs its
   // own mutation transaction (enqueuePush refuses without one); same short boundary as partner create.
   return (await persistence.atomic({ purpose: 'partner_api', correlationId: randomUUID() }, async () => {
     await persistence.exec('BEGIN IMMEDIATE');
     try {
-      const changed = await cancelBeforePickup(order.id, 'partner_cancelled', (await partnerUser()).id);
+      const changed = await cancelBeforePickup(order.id, 'partner_cancelled', user.id);
+      if (changed) {
+        await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'ORDER_CANCELLED_BY_PARTNER', '{}', ?)`, user.id, order.id, Date.now());
+      }
       const cancelled = await partnerOrder(req, order.id);
       if (changed) {
         if (cancelled.driverId) await queuePush([cancelled.driverId], 'cancelled', order.id);

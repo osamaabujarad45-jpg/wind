@@ -103,6 +103,7 @@ const suites = [
   "exceptions.test.mjs",
   "pickup.test.mjs",
   "custody.test.mjs",
+  "partner-reconciliation.test.mjs",
   "parcel-pickup-far.test.mjs",
   "parcel-lifecycle-gate.test.mjs",
   "courier-block.test.mjs",
