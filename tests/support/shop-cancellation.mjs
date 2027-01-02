@@ -18,17 +18,21 @@ async function queue(call, token) {
 async function checkDuty({ db, admin, call, err }, id) {
   if (db.backend !== 'postgres') return;
   try {
-    await changeDuty(db, admin.user.id, 'finance');
     const { token } = admin;
-    await err('/admin/shop/attention', { token }, 403, 'forbidden');
-    assert.equal((await call('/admin/stats', { token })).shopAttention, 0, 'finance sees no shortcut to the forbidden attention queue');
-    const { shop } = await call('/orders/' + id, { token });
-    assert.equal('cancelRequestReason' in shop, false);
-    assert.equal('cancelRequestedAt' in shop, false);
-    await err('/admin/orders/' + id + '/shop/cancel', { token, body: decision }, 403, 'forbidden');
+    for (const duty of ['finance', 'safety', 'driver_reviewer']) {
+      await changeDuty(db, admin.user.id, duty);
+      await err('/admin/shop/attention', { token }, 403, 'forbidden');
+      assert.equal((await call('/admin/stats', { token })).shopAttention, 0, `${duty} sees no shortcut to the forbidden attention queue`);
+      const { shop } = await call('/orders/' + id, { token });
+      assert.equal('cancelRequestReason' in shop, false);
+      assert.equal('cancelRequestedAt' in shop, false);
+      await err('/admin/orders/' + id + '/shop/cancel', { token, body: decision }, 403, 'forbidden');
+    }
     for (const duty of ['support', 'dispatcher']) {
       await changeDuty(db, admin.user.id, duty);
-      assert.equal((await queue(call, token)).find(o => o.id === id)?.shop.cancelRequestReason, reason);
+      const match = (await queue(call, token)).find(o => o.id === id);
+      assert.equal(match?.shop.cancelRequestReason, reason);
+      assert.ok(match?.shop.attention.includes('late'));
     }
   } finally {
     await changeDuty(db, admin.user.id, null);
@@ -85,7 +89,7 @@ export async function checkCancellationRequests(context) {
     await checkNotice(context, id);
     if (stage === 'preparing') await checkOtherWarning(context, id);
     assert.equal(Number((await one("SELECT COUNT(*) n FROM security_events WHERE order_id = ? AND action = 'SHOP_CANCEL_REQUEST'", id)).n), 1);
-    if (stage === 'accepted') await checkDuty(context, id);
+    if (stage === 'preparing') await checkDuty(context, id);
     const resolved = await call(path, { token, body: decision });
     assert.equal(resolved.status, 'cancelled');
     assert.equal(resolved.shop.cancelReason, decision.reason);

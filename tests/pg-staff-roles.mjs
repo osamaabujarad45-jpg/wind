@@ -238,6 +238,14 @@ try {
   assert.deepEqual(await pendingBlockedCase, { error: 'forbidden' }, 'blocked account loses own support cases read');
   await f.db.run("UPDATE users SET status='pending' WHERE id=?", driverId);
   assert.notEqual((await f.call('/admin/stats', { token })).openSupport, null);
+  const shopAttentionOrder = await f.db.one(`INSERT INTO orders(customer_id,service,shared,pickup_city,dropoff_city,pickup_note,dropoff_note,contact,detail,option,loading_help,price,status,created_at,updated_at)
+    VALUES(?,'shop',0,'tulkarm','tulkarm','Synthetic shop pickup','Synthetic shop dropoff','0599700191','Synthetic shop alert','shop',0,15,'searching',?,?) RETURNING id`,
+    customer.user.id, now, now);
+  await f.db.run(`INSERT INTO shop_orders(order_id,merchant_id,merchant_state,accept_deadline,accepted_at,prep_minutes,no_captain_alerted_at,goods_estimate_agorot,goods_cap_agorot,delivery_fee_agorot,service_fee_agorot,agree_limit,pickup_code)
+    VALUES(?,?,'preparing',?,?,30,?,1000,1200,1500,0,0.2,'1234')`,
+    shopAttentionOrder.id, merchant.id, now + 600_000, now - 60_000, now - 60_000);
+  assert.equal((await f.call('/admin/stats', { token })).shopAttention, 1, 'platform_admin sees seeded non-cancellation shop warning');
+  assert.deepEqual((await f.call(attention, { token })).orders.map(item => [item.id, item.shop.attention]), [[shopAttentionOrder.id, ['no_captain']]]);
   const protectedReads = [queue, '/admin/subscriptions', '/admin/merchants?status=pending', '/admin/shop/towns',
     '/admin/place-suggestions?status=pending', driverDocs, '/admin/eligibility', '/me?payroll=1', statement, attention,
     '/admin/staff-actions', shopReview];
@@ -252,7 +260,7 @@ try {
     await f.db.run('UPDATE users SET staff_role=? WHERE id=?', staffRole, owner.user.id);
     const stats = await f.other('/admin/stats', { token });
     assert.equal(stats.openSupport !== null, staffRole === 'support', staffRole);
-    if (!allowed.includes(attention)) assert.equal(stats.shopAttention, 0, `${staffRole} shopAttention`);
+    assert.equal(stats.shopAttention, allowed.includes(attention) ? 1 : 0, `${staffRole} shopAttention`);
     if (staffRole === 'finance') {
       const visible = (await f.other('/admin/merchants', { token })).merchants;
       assert.equal(visible.some(item => item.id === merchant.id || item.id === rejectedMerchant.id), false, 'finance unscoped /admin/merchants excludes pending and rejected onboarding applications');
@@ -276,7 +284,10 @@ try {
       }
     }
     for (const path of protectedReads) {
-      if (allowed.includes(path)) await f.other(path, { token });
+      if (allowed.includes(path)) {
+        const body = await f.other(path, { token });
+        if (path === attention) assert.deepEqual(body.orders.map(item => [item.id, item.shop.attention]), [[shopAttentionOrder.id, ['no_captain']]], `${staffRole} ${path}`);
+      }
       else if (path === driverDocs && staffRole === 'driver_reviewer')
         assert.equal((await f.other(path, { token, expect: 409 })).error, 'sqlite_driver_docs_only');
       else assert.equal((await f.other(path, { token, expect: 403 })).error, 'forbidden', `${staffRole} ${path}`);
