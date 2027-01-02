@@ -39,8 +39,7 @@ export async function cancellationView(db: Persistence, { viewer, role, order, s
 }
 
 // A server reading a pre-73 PostgreSQL snapshot cannot reference the new column.
-async function requestCondition(db: Persistence, viewer: User) {
-  if (!await handlesRequests(db, viewer)) return '1 = 0';
+async function requestCondition(db: Persistence) {
   if (db.backend === 'postgres' && !await db.one('SELECT version FROM schema_migrations WHERE version = 73')) return '1 = 0';
   return `s.cancel_requested_at IS NOT NULL AND s.merchant_state <> 'handed_over'
     AND o.status IN ('requested','searching','assigned','at_pickup')`;
@@ -51,8 +50,9 @@ type Conditions = { lateToReady: string; exceptionSince: string; lockedTries: nu
 // One bounded query drives both the dashboard count and the queue. Preserve
 // concurrent warnings instead of guessing them from the order's current state.
 export async function attentionRows(db: Persistence, viewer: User, wait: Settings, rules: Conditions) {
+  if (!await handlesRequests(db, viewer)) return [];
   const now = Date.now();
-  const requested = await requestCondition(db, viewer);
+  const requested = await requestCondition(db);
   return db.all(`SELECT * FROM (
     SELECT o.id,
       CASE WHEN ${requested} THEN 1 ELSE 0 END AS requested,

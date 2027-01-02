@@ -252,6 +252,7 @@ try {
     await f.db.run('UPDATE users SET staff_role=? WHERE id=?', staffRole, owner.user.id);
     const stats = await f.other('/admin/stats', { token });
     assert.equal(stats.openSupport !== null, staffRole === 'support', staffRole);
+    if (!allowed.includes(attention)) assert.equal(stats.shopAttention, 0, `${staffRole} shopAttention`);
     if (staffRole === 'finance') {
       const visible = (await f.other('/admin/merchants', { token })).merchants;
       assert.equal(visible.some(item => item.id === merchant.id || item.id === rejectedMerchant.id), false, 'finance unscoped /admin/merchants excludes pending and rejected onboarding applications');

@@ -20,7 +20,8 @@ async function checkDuty({ db, admin, call, err }, id) {
   try {
     await changeDuty(db, admin.user.id, 'finance');
     const { token } = admin;
-    assert.ok(!(await queue(call, token)).some(o => o.id === id));
+    await err('/admin/shop/attention', { token }, 403, 'forbidden');
+    assert.equal((await call('/admin/stats', { token })).shopAttention, 0, 'finance sees no shortcut to the forbidden attention queue');
     const { shop } = await call('/orders/' + id, { token });
     assert.equal('cancelRequestReason' in shop, false);
     assert.equal('cancelRequestedAt' in shop, false);
