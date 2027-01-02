@@ -35,6 +35,17 @@ type Deps = RefusalDeps & {
 };
 
 const ASSIGNABLE = ['searching', 'assigned', 'at_pickup'];
+
+/** Strictly after the previous assignment and every existing order message, even if the wall clock rolls back. */
+export async function nextAssignedAt(
+  one: (sql: string, ...args: any[]) => Promise<Row | undefined>,
+  orderId: number,
+  previousAssignedAt: unknown,
+  now = Date.now(),
+): Promise<number> {
+  const last = await one('SELECT MAX(created_at) AS at FROM order_messages WHERE order_id = ?', orderId);
+  return Math.max(now, Number(previousAssignedAt ?? 0) + 1, last?.at == null ? 0 : Number(last.at) + 1);
+}
 const refusalOrder = (order: Row): RefusalOrder => ({ id: Number(order.id), service: String(order.service), price: Number(order.price), scheduled_for: order.scheduled_for ?? null,
   shared: !!Number(order.shared ?? 0), option: order.option == null ? null : String(order.option) });
 
@@ -116,7 +127,7 @@ export function registerAdminAssignRoutes(route: Register, deps: Deps): void {
         if (order.status !== 'searching') await deps.safetyFree(orderId); // as a release: an open safety report holds the order
         // Their other parcels (if any) keep the live position; an empty load clears the stale one below.
         const carrying = await deps.activeLoad(driverId);
-        const now = Math.max(Date.now(), Number(order.assigned_at ?? 0) + 1);
+        const now = await nextAssignedAt(one, orderId, order.assigned_at);
         if (order.service === 'parcel' || order.service === 'freight') await deps.assignedFrom(orderId, driverId, user.id);
         const changed = (await run(`UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ?
           WHERE id = ? AND status = ? AND COALESCE(driver_id, 0) = ? AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?)

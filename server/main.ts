@@ -67,7 +67,7 @@ import { registerMarketRoutes } from './domain/markets.ts';
 import { registerWalletRoutes } from './domain/wallet.ts';
 import { registerSupportRoutes } from './domain/support.ts';
 import { doorCash } from './domain/door-cash.ts';
-import { registerAdminAssignRoutes } from './domain/admin-assign.ts';
+import { nextAssignedAt, registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
 import { IntakeController, registerIntakeRoutes } from './domain/intake.ts';
 import { createLocationJudge } from './domain/location-judge.ts';
@@ -4341,15 +4341,20 @@ async function chatAccess(user: User, id: number) {
     : user.role === 'admin' ? 'admin' : fail(404, 'not_found');
   return { r, role, active: activeStatuses.includes(r.status) };
 }
-// A released job's conversation stays with that assignment: the next driver starts a fresh thread.
-const chat = async (user: User, id: number, driverId: number | null) => (user.role === 'admin' && user.id !== driverId
-  ? (await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? ORDER BY id DESC LIMIT 50', id))
-  : (await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? ORDER BY id DESC LIMIT 50', id, driverId)))
-  .reverse().map(m => ({ id: m.id, mine: m.sender_id === user.id, role: m.sender_role, body: m.body, createdAt: m.created_at }));
+// A released or reassigned job's conversation stays with that assignment: the next driver (or same driver returning
+// in a later assignment epoch) starts a fresh thread. Admin-as-customer sees only the active assignment's thread.
+const readOrderMessages = async (user: User, r: Row, role: 'customer' | 'driver' | 'admin') => {
+  const rows = role === 'admin'
+    ? await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? ORDER BY id DESC LIMIT 50', r.id)
+    : r.assigned_at == null
+      ? await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? ORDER BY id DESC LIMIT 50', r.id, r.driver_id)
+      : await all('SELECT id, sender_id, sender_role, body, created_at FROM order_messages WHERE order_id = ? AND driver_id IS ? AND created_at >= ? ORDER BY id DESC LIMIT 50', r.id, r.driver_id, r.assigned_at);
+  return rows.reverse().map(m => ({ id: m.id, mine: m.sender_id === user.id, role: m.sender_role, body: m.body, createdAt: m.created_at }));
+};
 route('GET', '/api/orders/:id/messages', async ({ user, params }) => {
   const { r, role, active } = (await chatAccess(user, Number(params[0])));
   if (role !== 'admin' && !active && Date.now() - contactWindowStart(r) > DAY) fail(409, 'chat_closed');
-  return (await chat(user, r.id, r.driver_id));
+  return (await readOrderMessages(user, r, role));
 });
 route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   const { r, role, active } = (await chatAccess(user, Number(params[0])));
@@ -4362,7 +4367,7 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
   const saved = requestId && (await one('SELECT order_id, body FROM order_messages WHERE sender_id = ? AND request_id = ?', user.id, requestId));
   if (saved) {
     if (saved.order_id !== r.id || saved.body !== message) fail(409, 'idempotency_conflict');
-    return (await chat(user, r.id, r.driver_id));
+    return (await readOrderMessages(user, r, role));
   }
   // Older apps cannot identify the recipient of a new send after reassignment. A retry with a saved request ID
   // was handled above, so only a genuinely new legacy send is limited to the first assignment.
@@ -4371,13 +4376,14 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     : body.expectedAssignment !== `${r.driver_id}:${r.assigned_at ?? ''}`) fail(409, 'chat_closed');
   if (!active) fail(409, 'chat_closed');
   (await limit(identityKey('chat', user.id), 30, 10 * 60_000));
-  const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    r.id, user.id, r.driver_id, role, message, Date.now(), requestId);
   await writeTransaction(async () => {
     // The job may have changed while checking the retry id or the rate limit.
     const current = await one(`SELECT driver_id, assigned_at, assignment_epoch, status FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
     if (!current || !activeStatuses.includes(current.status) || current.driver_id !== r.driver_id
       || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) fail(409, 'chat_closed');
+    const createdAt = Math.max(Date.now(), Number(current.assigned_at ?? 0));
+    const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      r.id, user.id, r.driver_id, role, message, createdAt, requestId);
     try {
       await persistence.savepoint(insertMessage);
     } catch (error) {
@@ -4394,7 +4400,7 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     }
     await queuePush([role === 'customer' ? r.driver_id : r.customer_id], 'message', r.id);
   });
-  return (await chat(user, r.id, r.driver_id));
+  return (await readOrderMessages(user, r, role));
 });
 
 // Road status (SPEC-road-status.md): admin-managed checkpoints, crowd reports from active users, fresh for two hours.
@@ -4634,12 +4640,13 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
       await guardCashCap(user.id, offeredPrice, offeredRate, undefined, offered.id);
       if (shippingOrder(offered)) await recordAssignedFrom(offered.id, user.id, user.id, body.position);
       const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
+      const offerAssignedAt = await nextAssignedAt(one, offered.id, offered.assignedAt);
       const changedOffer = (await run(
         offeredLowered !== null
           ? `UPDATE orders SET recommended_price = COALESCE(recommended_price, price), price = ?, driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`
           : `UPDATE orders SET driver_id = ?, commission = ?, accepted_offer_revision = NULL, status = 'assigned', updated_at = ?, assigned_at = ? WHERE id = ? AND status = 'searching' AND NOT EXISTS(SELECT 1 FROM order_releases WHERE order_id = ? AND driver_id = ?) ${pairOpen}`,
         ...(offeredLowered !== null ? [offeredPrice] : []),
-        user.id, commissionOn(offeredPrice, offeredRate), Date.now(), Date.now(), offered.id, offered.id, user.id,
+        user.id, commissionOn(offeredPrice, offeredRate), offerAssignedAt, offerAssignedAt, offered.id, offered.id, user.id,
       )).changes;
       if (!changedOffer) fail(409, 'already_taken');
       if (offeredLowered !== null) await run('UPDATE shop_orders SET delivery_fee_agorot = ? WHERE order_id = ?', offeredLowered, offered.id);
@@ -4672,7 +4679,7 @@ route('POST', '/api/jobs/:id/accept', async ({ user, params, body }) => {
     { id: order.id, service: order.service, price: effectivePrice, scheduled_for: order.scheduledFor, shared: order.shared, option: order.option }, freshDriver!, rate);
   if (refused) fail(409, refused);
   await guardRideAssignment(order.id);
-  const now = Date.now();
+  const now = await nextAssignedAt(one, order.id, order.assignedAt);
   if (shippingOrder(order)) await recordAssignedFrom(order.id, user.id, user.id, body.position);
   const pairOpen = `${await pairOpenSql(persistence, String(Number(user.id)), 'orders.customer_id')} ${await openTownSql(persistence, 'orders')}`;
   const changed = (await run(
@@ -4758,7 +4765,7 @@ route('POST', '/api/orders/:id/offers/:driver/accept', async ({ user, params, bo
     await guardCashCeiling(Number(f.price), order.id); // lowered since the driver offered, or a goods COD added since
     const rate = await driverRate(f.id);
     await guardCashCap(Number(f.id), Number(f.price), rate, 'offer_expired', order.id); // the driver went over the cash cap since offering
-    const now = Date.now();
+    const now = await nextAssignedAt(one, order.id, order.assigned_at);
     if (shippingOrder(order)) await recordAssignedFrom(order.id, Number(f.id), user.id);
     // A promo or credit never discounts more than the fare minus ₪1; restoring on a higher offer brings back full promo room.
     const nextDiscount = order.discount == null ? null : await restoredDiscount(order.id, Number(f.price), Number(order.discount));

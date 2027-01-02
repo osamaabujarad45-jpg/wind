@@ -109,6 +109,9 @@ assert.equal(outboxKey(4), 'chatOutbox.4');
     assert.deepEqual(delivered(replacement.list, order, [{ id: 41, mine: true, body: 'Gate' }], next), [replacement.entry]);
   }
   assert.notEqual(queue([a], order, a.body, 2200, 40, '11:100').entry.requestId, a.requestId, 'never infer a legacy recipient');
+  const malformed = { ...a, assignment: 123 };
+  assert.notEqual(queue([malformed], order, a.body, 2200, 40, '11:100').entry.requestId, a.requestId, 'malformed assignment never matches a live assignment');
+  assert.deepEqual(delivered([malformed], order, [{ id: 41, mine: true, body: a.body }], '11:100'), [], 'malformed assignment cannot be cleared by a live thread');
 }
 
 // Delivery is inferred only from a message newer than everything on screen when the text was queued.
@@ -530,6 +533,10 @@ assert.ok(screen.includes('expectedAssignment: entry.assignment') && screen.incl
 assert.match(screen, /openChatKey !== null && openChatKey !== chatKey\) setOpenChatKey\(null\)/, 'a released assignment cannot reopen a stale chat');
 assert.match(screen, /confirm\(c\.chatDiscardConfirm/);
 assert.doesNotMatch(screen, /styles\.unsent[^>]*accessible/, 'Resend and Discard stay reachable by screen readers');
+assert.match(screen, /<OrderDetail key=\{\`\$\{me\?\.user\.id\}:\$\{me\?\.user\.role\}:\$\{me\?\.accountProfile\?\.revision \?\? ''\}:\$\{id \?\? ''\}\`\}/, 'profile switches remount OrderDetail');
+assert.match(screen, /announce\(fresh\.map\(m => \`\$\{c\[m\.role\]\}: \$\{m\.body\}\`\)\.join\('\. '\), \{ revision \}\)/, 'live message announcements stay scoped to session revision');
+assert.match(screen, /alignSelf: m\.mine === rtl \? 'flex-start' : 'flex-end'/, 'message bubble alignment follows RTL/LTR direction');
+assert.match(screen, /<Txt style=\{\{ color: m\.mine \? palette\.onFill : palette\.ink \}\}>\{isolate\(m\.body\)\}<\/Txt>/, 'message text isolates bidi runs');
 const sessionSource = readFileSync(new URL('../src/session.tsx', import.meta.url), 'utf8');
 assert.match(sessionSource, /if \(revoke && endedUser\) await storage\.exclusive\(async \(\) => \{[\s\S]*?if \(await storage\.get\('token', true\) === null\) await storage\.set\(outboxKey\(endedUser\), null, true\)/, 'chosen sign-out purges the durable outbox only while no replacement token exists');
 assert.match(sessionSource, /if \(revoke\) await clearAccountOutboxStore\(endedUser, false\)/, 'chosen sign-out retires the mounted outbox before the guarded key purge');
