@@ -4,6 +4,7 @@ import { lstat, opendir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Persistence } from '../db/persistence.ts';
+import { logServerError } from './diagnostics.ts';
 import { MEDIA_MAX_BYTES, MediaError, type ParsedMedia } from './shop-image.ts';
 
 export { MEDIA_MAX_BYTES, MEDIA_MIN_SIDE, MEDIA_MAX_SIDE, parseMedia, type ParsedMedia } from './shop-image.ts';
@@ -138,7 +139,10 @@ function unusedByOrders(db: Persistence) {
 
 async function expireUnusedClaims(db: Persistence, cutoff: number) {
   const unreferenced = `${unusedByCatalogue} AND ${unusedByOrders(db)}`;
-  const rows = await db.all(`SELECT merchant_id, sha256, extension FROM merchant_media mm WHERE ${unreferenced} LIMIT 100`, cutoff, cutoff);
+  const rows = await db.all(
+    `SELECT merchant_id, sha256, extension FROM merchant_media mm WHERE ${unreferenced} ORDER BY mm.created_at, mm.merchant_id, mm.sha256 LIMIT 100`,
+    cutoff, cutoff,
+  );
   let removed = 0;
   for (const row of rows) {
     await db.transaction(async () => {
@@ -153,6 +157,20 @@ async function expireUnusedClaims(db: Persistence, cutoff: number) {
   return removed;
 }
 
+type DiskOrphanInput = { db: Persistence; root: string; name: string; cutoff: number };
+async function collectDiskOrphan({ db, root, name, cutoff }: DiskOrphanInput) {
+  const match = filename.exec(name);
+  if (!match && !/^\.[0-9a-f-]{36}\.tmp$/.test(name)) return;
+  const path = resolve(root, name);
+  const stat = await lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!stat || stat.mtimeMs >= cutoff) return;
+  if (!match) unlinkIfPresent(path);
+  else if (!await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ? LIMIT 1', match[1]))
+    await unlinkUnowned(db, match[1], match[2]);
+}
+
 const nextDiskScan = new WeakMap<Persistence, number>();
 export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
   const cutoff = now - 86_400_000;
@@ -164,16 +182,8 @@ export async function collectOrphanMedia(db: Persistence, now = Date.now()) {
   try {
     for await (const file of await opendir(root)) {
       if (!file.isFile()) continue;
-      const match = filename.exec(file.name);
-      if (!match && !/^\.[0-9a-f-]{36}\.tmp$/.test(file.name)) continue;
-      const path = resolve(root, file.name);
-      const stat = await lstat(path).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-      });
-      if (!stat || stat.mtimeMs >= cutoff) continue;
-      if (!match) unlinkIfPresent(path);
-      else if (!await db.one('SELECT 1 FROM merchant_media WHERE sha256 = ? LIMIT 1', match[1]))
-        await unlinkUnowned(db, match[1], match[2]);
+      try { await collectDiskOrphan({ db, root, name: file.name, cutoff }); }
+      catch (error) { logServerError('maintenance_failed', error); }
     }
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   return removed;

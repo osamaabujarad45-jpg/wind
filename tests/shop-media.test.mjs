@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MEDIA_MAX_BYTES, mediaPath, parseMedia, writeMediaFile } from '../server/domain/shop-media.ts';
+import { MEDIA_MAX_BYTES, collectOrphanMedia, mediaPath, parseMedia, writeMediaFile } from '../server/domain/shop-media.ts';
 import { MediaError } from '../server/domain/shop-image.ts';
 import { shopKinds, shopKindForCategory } from '../src/shop-kinds.ts';
 import { apiCaller } from './support/api.mjs';
@@ -349,6 +349,80 @@ try {
   await seedPhotoClaims(a.id, 699, 100, now);
   assert.equal(await photoStatus(await upload(a.token, jpeg({ quant: 7 }))), 200);
   assert.equal((await upload(a.token, jpeg({ quant: 8 }), 409)).error, 'photo_quota');
+
+  // Repeated replacement/deletion + shared cross-merchant quota recovery.
+  const quotaCount = async merchantId => Number((await db.one('SELECT COUNT(*) AS n FROM merchant_media WHERE merchant_id = ?', merchantId)).n);
+  const d = await openShop('0599518006', 'Shared recovery');
+  const sharedSource = jpeg({ quant: 9 });
+  const sharedOnC = await upload(c.token, sharedSource);
+  const sharedOnD = await upload(d.token, sharedSource);
+  const altOnD = await upload(d.token, jpeg({ quant: 10 }));
+  assert.deepEqual(sharedOnD, sharedOnC);
+  assert.equal(await quotaCount(d.id), 2);
+  const sharedHash = sharedOnC.photo.split('.')[0];
+  const cItem = await call('/merchant/items', { token: c.token, body: { ...item, photo: sharedOnC.photo } });
+  const dItem = await call('/merchant/items', { token: d.token, body: { ...item, photo: sharedOnD.photo } });
+  for (const next of [altOnD, sharedOnD, altOnD]) {
+    const swapped = await call(`/merchant/items/${dItem.id}`, { token: d.token, body: { ...item, photo: next.photo } });
+    assert.equal(swapped.photo, next.url);
+  }
+  assert.equal(await quotaCount(d.id), 2, 'repeated replacement does not duplicate quota claims');
+  await removeItem(d.token, dItem.id);
+  // Age only merchant d's claim for the shared photo past retention; c still references it.
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?', now - 2 * day, d.id, sharedHash);
+  await shopSweep(now + 2 * day);
+  assert.equal(await db.one('SELECT 1 FROM merchant_media WHERE merchant_id = ? AND sha256 = ?', d.id, sharedHash), undefined,
+    'unreferenced merchant releases its own claim oldest-first');
+  assert.equal(await photoStatus(sharedOnC), 200, 'shared blob stays live for the other merchant');
+  assert.ok(existsSync(join(dir, 'media', sharedOnC.photo)), 'shared file remains on disk');
+  // Once the other merchant removes its item and retention passes, the blob is purged and returns 404.
+  await removeItem(c.token, cItem.id);
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?', now - 2 * day, c.id, sharedHash);
+  await shopSweep(now + 4 * day);
+  assert.equal(await photoStatus(sharedOnC), 404, 'last unreferenced owner purges the shared blob');
+  assert.ok(!existsSync(join(dir, 'media', sharedOnC.photo)), 'shared file deleted after final owner expires');
+  for (const photo of retained) assert.equal(await photoStatus({ url: '/media/' + photo }), 200, 'order history photos survive purge');
+
+  // Partial storage/DB failure isolation and retry idempotency on orphan disk scan.
+  {
+    const before = process.env.WIND_MEDIA_DIR, spare = mkdtempSync(join(tmpdir(), 'wind-media-scan-'));
+    process.env.WIND_MEDIA_DIR = spare;
+    try {
+      const failHash = '1'.repeat(64), okHash = '2'.repeat(64), goneHash = '3'.repeat(64);
+      const staleTmp = `.${randomUUID()}.tmp`;
+      for (const name of [`${failHash}.jpg`, `${okHash}.jpg`, staleTmp]) {
+        const target = join(spare, name);
+        writeFileSync(target, 'orphan');
+        utimesSync(target, 1, 1);
+      }
+      let shouldFail = true;
+      const fakeDb = {
+        backend: 'sqlite',
+        all: async () => [],
+        one: async (_sql, hash) => {
+          if (shouldFail && hash === failHash) throw new Error('simulated_storage_check_failure');
+          return undefined;
+        },
+        transaction: async work => work('media-cleanup'),
+      };
+      await collectOrphanMedia(fakeDb, now);
+      assert.ok(existsSync(join(spare, `${failHash}.jpg`)), 'failing entry is preserved for retry');
+      assert.ok(!existsSync(join(spare, `${okHash}.jpg`)), 'healthy orphan is cleaned despite sibling failure');
+      assert.ok(!existsSync(join(spare, staleTmp)), 'stale temp file is cleaned despite sibling failure');
+      // Already-deleted blob + retry after failure clears must succeed idempotently.
+      shouldFail = false;
+      const goneTarget = join(spare, `${goneHash}.jpg`);
+      writeFileSync(goneTarget, 'gone');
+      utimesSync(goneTarget, 1, 1);
+      unlinkSync(goneTarget);
+      await collectOrphanMedia(fakeDb, now + 2 * 3_600_000);
+      assert.ok(!existsSync(join(spare, `${failHash}.jpg`)), 'retry cleans previously failed orphan');
+      assert.deepEqual(readdirSync(spare), []);
+    } finally {
+      if (before === undefined) delete process.env.WIND_MEDIA_DIR; else process.env.WIND_MEDIA_DIR = before;
+      rmSync(spare, { recursive: true, force: true });
+    }
+  }
 
   const plain = { ...item, photo: null };
   for (let added = 2; added < 499; added += 40)
