@@ -563,6 +563,10 @@ try {
     ['commented @fixture guard', realCaddyfile.replace('@fixture path /*-ci.*', '# @fixture path /*-ci.*').replace('respond @fixture 404', '# respond @fixture 404')],
     ['wrong @fixture status', realCaddyfile.replace('respond @fixture 404', 'respond @fixture 4040')],
     ['@fixture guard outside tiles block', realCaddyfile.replace('@fixture path /*-ci.*', '').replace('respond @fixture 404', '') + '\n@fixture path /*-ci.*\nrespond @fixture 404\n'],
+    ['missing file_server in tiles block', realCaddyfile.replace(/^\t\tfile_server$/m, '')],
+    ['commented file_server in tiles block', realCaddyfile.replace(/^\t\tfile_server$/m, '\t\t# file_server')],
+    ['quoted brace escaping tiles block', realCaddyfile.replace('@fixture path /*-ci.*', '').replace('respond @fixture 404', '').replace(`root * ${tileStore}`, `root * ${tileStore}\n\t\theader X-Note "{"`) + '\n@fixture path /*-ci.*\nrespond @fixture 404\n'],
+    ['unterminated quote', realCaddyfile.replace('header Accept-Ranges "bytes"', 'header Accept-Ranges "bytes')],
   ]) {
     writeFileSync(mapConfig, broken);
     const badCaddy = run(install, release());
@@ -570,6 +574,17 @@ try {
     assert.match(badCaddy.err, /install the map Caddy configuration first/, label);
     assert.ok(!existsSync(tileStore) && !badCaddy.calls.some(c => c.startsWith('systemctl stop')), `${label} leaves host untouched`);
   }
+  const caddyChecker = /check_map_caddy\(\) \{\n\s*\/opt\/node\/bin\/node - \/etc\/caddy\/Caddyfile \/srv\/wind-tiles <<'NODE'\n([\s\S]+?)\nNODE/.exec(
+    readFileSync(new URL('../infra/vm-israel/install-release.sh', import.meta.url), 'utf8'),
+  )?.[1];
+  assert.ok(caddyChecker, 'check_map_caddy inline script is present');
+  writeFileSync(mapConfig, realCaddyfile.replace(
+    `root * ${tileStore}`,
+    `root * ${tileStore}\n\t\theader X-Note "# keep"\n\t\theader X-Raw \`{ # keep\n\t\tline2 }\`\n\t\theader X-Single '{ # keep }'`,
+  ));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 0, 'quoted #, {, } do not corrupt comment stripping or block depth');
+  writeFileSync(mapConfig, realCaddyfile.replace(`root * ${tileStore}`, `root * /tmp/wrong # root * ${tileStore}`));
+  assert.equal(spawnSync(node, ['-', mapConfig, tileStore], { input: caddyChecker, encoding: 'utf8' }).status, 1, 'unquoted # still strips comments');
   writeFileSync(mapConfig, realCaddyfile);
   const invalidMap = run(install, release(), { FAKE_MAP_INVALID: '1' });
   assert.match(invalidMap.err, /invalid production map/);

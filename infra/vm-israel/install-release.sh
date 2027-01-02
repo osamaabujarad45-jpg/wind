@@ -223,37 +223,64 @@ check_map_caddy() {
   /opt/node/bin/node - /etc/caddy/Caddyfile /srv/wind-tiles <<'NODE'
 const fs = require('node:fs');
 const [caddyPath, tilesRoot] = process.argv.slice(2);
-const stripComments = text => text.split(/\r?\n/).map(line => {
-  let quoted = false, escaped = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (escaped) { escaped = false; continue; }
-    if (quoted && ch === '\\') { escaped = true; continue; }
-    if (ch === '"') { quoted = !quoted; continue; }
-    if (!quoted && ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+const scanCaddy = raw => {
+  let text = '', bare = '', quote = null, depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      text += ch;
+      bare += ch === '\n' ? '\n' : ' ';
+      if (quote === '"' && ch === '\\') {
+        if (i + 1 >= raw.length) return null;
+        const next = raw[++i];
+        text += next;
+        bare += next === '\n' ? '\n' : ' ';
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
+      while (i < raw.length && raw[i] !== '\n') i++;
+      if (i < raw.length) { text += '\n'; bare += '\n'; }
+      continue;
+    }
+    if (ch === '"' || ch === '`' || ch === "'") {
+      quote = ch;
+      text += ch;
+      bare += ' ';
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth < 0) return null;
+    text += ch;
+    bare += ch;
   }
-  return line;
-}).join('\n');
-const blocks = (text, headerRe) => {
+  return quote || depth !== 0 ? null : { text, bare };
+};
+const blocks = (parsed, headerRe) => {
   const found = [];
-  for (const m of text.matchAll(headerRe)) {
-    let depth = 1, i = m.index + m[0].length;
-    while (i < text.length && depth > 0) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}') depth--;
+  for (const m of parsed.bare.matchAll(headerRe)) {
+    const start = m.index + m[0].length;
+    let depth = 1, i = start;
+    while (i < parsed.bare.length && depth > 0) {
+      if (parsed.bare[i] === '{') depth++;
+      else if (parsed.bare[i] === '}') depth--;
       i++;
     }
-    if (depth === 0) found.push(text.slice(m.index + m[0].length, i - 1));
+    if (depth === 0) found.push([parsed.text.slice(start, i - 1), parsed.bare.slice(start, i - 1)]);
   }
   return found;
 };
-const directLines = body => {
+const directLines = (text, bare) => {
   const out = [];
+  const tLines = text.split('\n');
+  const bLines = bare.split('\n');
   let depth = 0;
-  for (const raw of body.split('\n')) {
-    const line = raw.trim();
+  for (let n = 0; n < tLines.length; n++) {
+    const line = tLines[n].trim();
     if (depth === 0 && line) out.push(line);
-    for (const ch of raw) {
+    for (const ch of bLines[n]) {
       if (ch === '{') depth++;
       else if (ch === '}') depth--;
     }
@@ -261,16 +288,18 @@ const directLines = body => {
   return out;
 };
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const src = stripComments(fs.readFileSync(caddyPath, 'utf8'));
-const manifestOk = blocks(src, /^[ \t]*handle[ \t]+\/tiles\/manifest\.json[ \t]*\{/gm)
-  .some(body => directLines(body).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
+const parsed = scanCaddy(fs.readFileSync(caddyPath, 'utf8'));
+if (!parsed) process.exit(1);
+const manifestOk = blocks(parsed, /^[ \t]*handle[ \t]+\/tiles\/manifest\.json[ \t]*\{/gm)
+  .some(([body, bare]) => directLines(body, bare).some(line => /^reverse_proxy[ \t]+127\.0\.0\.1:4000(?:[ \t]|$|\{)/.test(line)));
 const rootRe = new RegExp(`^root[ \\t]+\\*[ \\t]+${esc(tilesRoot)}(?:[ \\t]|$)`);
-const tilesOk = blocks(src, /^[ \t]*handle_path[ \t]+\/tiles\/\*[ \t]*\{/gm)
-  .some(body => {
-    const lines = directLines(body);
+const tilesOk = blocks(parsed, /^[ \t]*handle_path[ \t]+\/tiles\/\*[ \t]*\{/gm)
+  .some(([body, bare]) => {
+    const lines = directLines(body, bare);
     return lines.some(line => rootRe.test(line))
       && lines.some(line => /^@fixture[ \t]+path[ \t]+\/\*-ci\.\*(?:[ \t]|$)/.test(line))
-      && lines.some(line => /^respond[ \t]+@fixture[ \t]+404(?:[ \t]|$)/.test(line));
+      && lines.some(line => /^respond[ \t]+@fixture[ \t]+404(?:[ \t]|$)/.test(line))
+      && lines.some(line => /^file_server(?:[ \t]|$)/.test(line));
   });
 process.exit(manifestOk && tilesOk ? 0 : 1);
 NODE
