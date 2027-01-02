@@ -101,7 +101,10 @@ assert.match(windKit, /\n  moneyLine: \{[^}\n]*flexWrap: 'wrap'/, 'the amounts d
 assert.match(moneyLine, /<View style=\{\{ flexDirection: row, flexWrap: 'wrap',[^}]*maxWidth: '100%' \}\}>/, 'the old and new amounts wrap inside the card');
 assert.match(moneyLine, /strikeValue \? fill\(c\.moneyWas, \{ to: value, from: strikeValue \}\) : value/, 'a screen reader hears the old price');
 const rootLayout = read('../src/app/_layout.tsx');
-assert.match(rootLayout, /if \(mustUpdate\) return <ScrollView [^\n]*flexGrow: 1/, 'the update screen scrolls at 200% text');
+const updateScreen = read('../src/update-help-panel.tsx');
+assert.match(rootLayout, /if \(mustUpdate\) return renderUpdateGate\(/, 'the update gate routes to the dedicated update screen');
+assert.match(rootLayout, /<UpdateRequiredScreen\b/, 'the update gate mounts UpdateRequiredScreen');
+assert.match(updateScreen.split('export function UpdateRequiredScreen(')[1], /return <ScrollView [^\n]*flexGrow: 1/, 'the update screen scrolls at 200% text');
 
 // Wrap whole admin tabs and shop facts, even when browser text zoom leaves the reported scale unchanged.
 const bar = ui.slice(ui.indexOf('export function TabBar('), ui.indexOf('export function SideRail('));

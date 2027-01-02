@@ -172,7 +172,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   const tablesReady = async () => { if (!(await shopTables(db))) fail(409, 'service_unavailable'); };
   const available = async () => { if (!deps.enabled()) fail(409, 'service_unavailable'); await tablesReady(); };
   const inTx = async <T>(work: () => Promise<T>): Promise<T> => {
-    if (db.inTransaction) return db.backend === 'sqlite' ? db.savepoint(work) : work();
+    if (db.inTransaction) return db.savepoint(work);
     await db.exec('BEGIN IMMEDIATE');
     try { const value = await work(); await db.exec('COMMIT'); return value; }
     catch (error) { try { if (db.inTransaction) await db.exec('ROLLBACK'); } catch { /* the owner rolls back */ } throw error; }
