@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   readDeletionLedger,
+  readDeletionLedgerState,
   recordDeletionEntry,
   resolveDeletionLedgerPath,
 } from '../server/domain/account-erasure.ts';
@@ -36,6 +37,19 @@ const ledgerPath = join(dir, 'deletions.jsonl');
   assert.equal(isDeleted({ id: 9, created_at: 2001 }), false, 'created_at prevents reused-ID collisions');
   assert.deepEqual(logged, ['deletion_ledger_corrupt_line']);
   assert.equal(readDeletionLedger({ ledgerPath: join(dir, 'missing.jsonl'), logServerError: () => {} })({ id: 1, created_at: 1 }), false);
+
+  // 2-phase ledger state: matching rollback clears pending; stale rollback for another attempt is ignored.
+  const twoPhaseLedger = join(dir, 'two-phase.jsonl');
+  recordDeletionEntry({ ledgerPath: twoPhaseLedger, entry: { type: 'pending', attemptId: 'att-2', userId: 11, createdAt: 3000, reason: 'self' } });
+  recordDeletionEntry({ ledgerPath: twoPhaseLedger, entry: { type: 'not_deleted', attemptId: 'att-1', userId: 11, createdAt: 3000, reason: 'not_deleted' } });
+  let phaseState = readDeletionLedgerState({ ledgerPath: twoPhaseLedger, logServerError: () => {} });
+  assert.equal(phaseState.isPending({ id: 11, created_at: 3000 }), true, 'stale attemptId rollback must not cancel newer pending intent');
+  assert.equal(phaseState.hasPending(), true);
+  recordDeletionEntry({ ledgerPath: twoPhaseLedger, entry: { type: 'not_deleted', attemptId: 'att-2', userId: 11, createdAt: 3000, reason: 'not_deleted' } });
+  phaseState = readDeletionLedgerState({ ledgerPath: twoPhaseLedger, logServerError: () => {} });
+  assert.equal(phaseState.isPending({ id: 11, created_at: 3000 }), false);
+  assert.equal(phaseState.isDeleted({ id: 11, created_at: 3000 }), false);
+  assert.equal(phaseState.hasPending(), false);
 }
 
 process.env.DB_PATH = dbPath;

@@ -2,10 +2,10 @@
 import { closeAndDropSchema, freshPostgres, selectRuntime } from './pg-support.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { recordDeletionEntry, validateDeletionLedgerPath } from '../server/domain/account-erasure.ts';
+import { recordDeletionEntry } from '../server/domain/account-erasure.ts';
 import { apiCaller } from './support/api.mjs';
 
 const pg = await freshPostgres('account_erasure');
@@ -19,7 +19,7 @@ process.env.WIND_DELETION_LEDGER_PATH = ledgerPath;
 process.env.WIND_ENABLED_SERVICES = 'parcel,ride,freight';
 process.env.SOUQ_PARTNER_KEY = 'ticket46-erasure-pg-partner-key-32-chars';
 
-const { server, persistence, promote, replayDeletions, shutdown } = await import('../server/main.ts');
+const { deleteAccount, server, persistence, promote, replayDeletions, shutdown } = await import('../server/main.ts');
 await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
 const base = () => `http://127.0.0.1:${server.address().port}/api`;
 const call = apiCaller(base);
@@ -250,21 +250,60 @@ try {
   assert.equal((await persistence.one('SELECT share_token_hash FROM orders WHERE id = ?', leaveOrder.id)).share_token_hash, null);
   assert.equal((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t, null);
 
-  // 6. Deferred ledger write inside PG atomic(): outer rollback must never leave a false deletion tombstone.
+  // 6a. Real deleteAccount inside outer PG atomic() rollback: writes pending then not_deleted, restore preserves user.
   const rollbackUser = await register('0599470012', 'PG Rollback');
-  const beforeLedger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : '';
   await assert.rejects(() => persistence.atomic({ id: rollbackUser.user.id }, async () => {
     assert.equal(persistence.inEnvelope, true);
-    await persistence.exec('BEGIN IMMEDIATE');
-    validateDeletionLedgerPath(ledgerPath);
-    persistence.defer(() => {
-      recordDeletionEntry({ ledgerPath, entry: { userId: rollbackUser.user.id, createdAt: 1, reason: 'self' } });
-    });
-    await persistence.exec('COMMIT');
+    await deleteAccount(rollbackUser.user, rollbackUser.user.id);
     throw new Error('outer_atomic_rollback');
   }), /outer_atomic_rollback/);
-  const afterLedger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : '';
-  assert.equal(afterLedger, beforeLedger, 'outer PG rollback must not persist a deletion tombstone');
+  const rollbackLines = readFileSync(ledgerPath, 'utf8').split('\n')
+    .filter(line => line.trim() && line.includes(`"userId":${rollbackUser.user.id}`))
+    .map(line => JSON.parse(line));
+  assert.equal(rollbackLines.length, 2, 'outer rollback records pending intent and matching not_deleted');
+  assert.equal(rollbackLines[0].type, 'pending');
+  assert.ok(rollbackLines[0].attemptId, 'pending entry includes attemptId');
+  assert.equal(rollbackLines[1].type, 'not_deleted');
+  assert.equal(rollbackLines[1].reason, 'not_deleted');
+  assert.equal(rollbackLines[1].attemptId, rollbackLines[0].attemptId);
+  assert.equal((await persistence.one('SELECT phone FROM users WHERE id = ?', rollbackUser.user.id)).phone, '0599470012');
+  await persistence.run('CREATE TABLE deletion_replay (id INTEGER)');
+  assert.equal(await persistence.scope(replayDeletions), 0, 'cancelled pending intent must not erase user on restore');
+  assert.equal((await persistence.one('SELECT phone FROM users WHERE id = ?', rollbackUser.user.id)).phone, '0599470012');
+  assert.equal((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t, null);
+
+  // 6b. Real deleteAccount with post-commit confirm failure: unresolved pending intent makes restore fail closed.
+  const pendingUser = await register('0599470013', 'PG Pending Unresolved');
+  const pendingRow = await persistence.one('SELECT created_at FROM users WHERE id = ?', pendingUser.user.id);
+  const movedPending = join(dir, 'deletions.pending-backup.jsonl');
+  await persistence.scope(async () => {
+    await persistence.atomic({ id: pendingUser.user.id }, () => deleteAccount(pendingUser.user, pendingUser.user.id));
+    // Replace ledger path with a directory so post-commit confirmPendingDeletion fails before flush.
+    renameSync(ledgerPath, movedPending);
+    mkdirSync(ledgerPath);
+    try {
+      await persistence.flushEffects();
+    } finally {
+      rmdirSync(ledgerPath);
+      renameSync(movedPending, ledgerPath);
+    }
+  });
+  const pendingLines = readFileSync(ledgerPath, 'utf8').split('\n')
+    .filter(line => line.trim() && line.includes(`"userId":${pendingUser.user.id}`))
+    .map(line => JSON.parse(line));
+  assert.equal(pendingLines.length, 1);
+  assert.equal(pendingLines[0].type, 'pending');
+  assert.ok(pendingLines[0].attemptId);
+  await persistence.run('CREATE TABLE deletion_replay (id INTEGER)');
+  await assert.rejects(() => persistence.scope(replayDeletions), /deletion_ledger_pending_unresolved/);
+  assert.ok((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t, 'restore marker must remain after unresolved pending error');
+  // Resolve the pending intent explicitly and confirm restore completes cleanly.
+  recordDeletionEntry({
+    ledgerPath,
+    entry: { type: 'deleted', userId: pendingUser.user.id, createdAt: Number(pendingRow.created_at), reason: 'self', attemptId: pendingLines[0].attemptId },
+  });
+  assert.equal(await persistence.scope(replayDeletions), 0);
+  assert.equal((await persistence.one("SELECT to_regclass('deletion_replay') AS t")).t, null);
 
   // 7. Restore must fail closed when the deletion ledger file is missing, leaving deletion_replay intact.
   const movedLedger = join(dir, 'deletions.moved.jsonl');

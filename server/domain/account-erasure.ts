@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
@@ -12,7 +13,20 @@ import { deleteShopMedia } from './shop-media.ts';
 import { shopTables } from './shop.ts';
 
 export type DeletionReason = 'admin' | 'self' | 'recorded_later' | 'not_deleted';
-export type DeletionEntry = { userId: number; createdAt: number; reason: DeletionReason };
+export type DeletionEntryType = 'pending' | 'deleted' | 'not_deleted';
+export type DeletionEntry = {
+  userId: number;
+  createdAt: number;
+  reason: DeletionReason;
+  type?: DeletionEntryType;
+  attemptId?: string;
+};
+export type LedgerEntryStatus = { status: DeletionEntryType; attemptId?: string };
+export type LedgerState = {
+  isDeleted: (user: Row) => boolean;
+  isPending: (user: Row) => boolean;
+  hasPending: () => boolean;
+};
 export type ErasureHoldReason = 'active_orders' | 'cash_outstanding' | 'review_pending';
 
 export type ErasureTarget = {
@@ -99,7 +113,43 @@ function alreadyRecordedAsDeleted(input: { ledgerPath: string | null; current: R
   return readDeletionLedger({ ledgerPath: input.ledgerPath, logServerError: input.logServerError })(input.current);
 }
 
-/** Record a deletion tombstone when missing (normal deletion or crash-retry backfill). */
+/** Phase 1 (pre-commit): durably append and fsync a pending deletion intent before a PG savepoint releases. */
+export function recordPendingDeletion(input: {
+  ledgerPath: string | null;
+  current: Row | undefined;
+  userId: number;
+  actorId: number | null;
+  alreadyDeleted: boolean;
+  logServerError: (kind: string, error: unknown) => void;
+}): DeletionEntry | undefined {
+  if (!input.ledgerPath || !input.current) return undefined;
+  if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return undefined;
+  const entry: DeletionEntry = {
+    type: 'pending',
+    attemptId: randomUUID(),
+    userId: input.userId,
+    createdAt: Number(input.current.created_at),
+    reason: deletionReasonFor(input),
+  };
+  recordDeletionEntry({ ledgerPath: input.ledgerPath, entry });
+  return entry;
+}
+
+/** Phase 2 (post-commit): confirm a previously fsynced pending deletion intent after the real PG commit. */
+export function confirmPendingDeletion(input: { ledgerPath: string | null; pending: DeletionEntry }): void {
+  recordDeletionEntry({ ledgerPath: input.ledgerPath, entry: { ...input.pending, type: 'deleted' } });
+}
+
+/** Phase 2 (rollback): cancel a previously fsynced pending deletion intent after a definite DB rollback. */
+export function cancelPendingDeletion(input: { ledgerPath: string | null; pending: DeletionEntry }): void {
+  if (input.pending.reason === 'recorded_later') return;
+  recordDeletionEntry({
+    ledgerPath: input.ledgerPath,
+    entry: { ...input.pending, type: 'not_deleted', reason: 'not_deleted' },
+  });
+}
+
+/** Record a deletion tombstone when missing (normal SQLite/direct deletion or crash-retry backfill). */
 export function recordDeletionIfMissing(input: {
   ledgerPath: string | null;
   current: Row | undefined;
@@ -111,6 +161,7 @@ export function recordDeletionIfMissing(input: {
   if (!input.current) return undefined;
   if (input.alreadyDeleted && alreadyRecordedAsDeleted({ ...input, current: input.current })) return undefined;
   const entry: DeletionEntry = {
+    type: 'deleted',
     userId: input.userId,
     createdAt: Number(input.current.created_at),
     reason: deletionReasonFor(input),
@@ -181,26 +232,53 @@ function loadLedgerLines(config: LedgerRead): string[] | null {
   return null;
 }
 
+/** Parse full deletion ledger state, including unresolved 2-phase pending intents. */
+export function readDeletionLedgerState(config: LedgerRead): LedgerState {
+  const lines = loadLedgerLines(config);
+  const states = new Map<string, LedgerEntryStatus>();
+  if (lines) {
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      applyLedgerLine(states, { line, logServerError: config.logServerError });
+    }
+  }
+  return {
+    isDeleted: (user: Row) => states.get(`${user.id}:${user.created_at}`)?.status === 'deleted',
+    isPending: (user: Row) => states.get(`${user.id}:${user.created_at}`)?.status === 'pending',
+    hasPending: () => [...states.values()].some(entry => entry.status === 'pending'),
+  };
+}
+
 /** Parse who left, keyed by userId and createdAt so reused IDs after restore cannot collide. */
 export function readDeletionLedger(config: LedgerRead): (user: Row) => boolean {
-  const lines = loadLedgerLines(config);
-  if (!lines) return () => false;
-  const left = new Map<string, boolean>();
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    applyLedgerLine(left, { line, logServerError: config.logServerError });
-  }
-  return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
+  return readDeletionLedgerState(config).isDeleted;
+}
+
+function classifyLedgerEntry(parsed: Record<string, unknown>): LedgerEntryStatus {
+  const attemptId = typeof parsed.attemptId === 'string' && parsed.attemptId ? parsed.attemptId : undefined;
+  if (parsed.type === 'pending') return { status: 'pending', attemptId };
+  if (parsed.type === 'deleted') return { status: 'deleted', attemptId };
+  if (parsed.type === 'not_deleted' || parsed.reason === 'not_deleted') return { status: 'not_deleted', attemptId };
+  return { status: 'deleted', attemptId };
+}
+
+function shouldIgnoreStaleRollback(prev: LedgerEntryStatus | undefined, next: LedgerEntryStatus): boolean {
+  if (next.status !== 'not_deleted' || prev?.status !== 'pending') return false;
+  return Boolean(next.attemptId && prev.attemptId && next.attemptId !== prev.attemptId);
 }
 
 function applyLedgerLine(
-  left: Map<string, boolean>,
+  states: Map<string, LedgerEntryStatus>,
   input: { line: string; logServerError: (kind: string, error: unknown) => void },
 ): void {
   try {
-    const { userId, createdAt, reason } = JSON.parse(input.line);
+    const parsed = JSON.parse(input.line) as Record<string, unknown>;
+    const { userId, createdAt } = parsed;
     if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
-    left.set(`${userId}:${createdAt}`, reason !== 'not_deleted');
+    const key = `${userId}:${createdAt}`;
+    const next = classifyLedgerEntry(parsed);
+    if (shouldIgnoreStaleRollback(states.get(key), next)) return;
+    states.set(key, next);
   } catch (error) {
     input.logServerError('deletion_ledger_corrupt_line', error);
   }
@@ -544,6 +622,17 @@ async function scrubPostgresCommandResults(scope: UserScope): Promise<void> {
   );
 }
 
+async function runRestoreReplay(
+  deps: AccountErasureDeps,
+  callbacks: ReplayCallbacks,
+  state: LedgerState,
+): Promise<number> {
+  if (state.hasPending()) {
+    throw Object.assign(new Error('deletion_ledger_pending_unresolved'), { code: 'DELETION_LEDGER_PENDING_UNRESOLVED' });
+  }
+  return replayRestoredBackup(deps, callbacks, state.isDeleted);
+}
+
 /** Replay the deletion ledger on startup after a SQLite or PostgreSQL backup restore, then reconcile tombstones. */
 export async function replayDeletedAccounts(deps: AccountErasureDeps, callbacks: ReplayCallbacks): Promise<number> {
   const restored = await tableExists(deps.db, { name: 'deletion_replay' });
@@ -553,11 +642,9 @@ export async function replayDeletedAccounts(deps: AccountErasureDeps, callbacks:
   }
   let erased = 0;
   try {
-    const left = readDeletionLedger({ ledgerPath: deps.ledgerPath, logServerError: deps.logServerError, requireExisting: restored });
-    if (restored) {
-      erased = await replayRestoredBackup(deps, callbacks, left);
-    }
-    await reconcileLedgerEntries(deps, left);
+    const state = readDeletionLedgerState({ ledgerPath: deps.ledgerPath, logServerError: deps.logServerError, requireExisting: restored });
+    if (restored) erased = await runRestoreReplay(deps, callbacks, state);
+    await reconcileLedgerEntries(deps, state);
   } catch (error) {
     if (restored) throw error;
     deps.logServerError('deletion_ledger_failed', error);
@@ -591,16 +678,20 @@ async function replayRestoredBackup(
   return erased;
 }
 
-async function reconcileLedgerEntries(deps: AccountErasureDeps, left: (user: Row) => boolean): Promise<void> {
+async function reconcileLedgerEntries(deps: AccountErasureDeps, state: LedgerState): Promise<void> {
   for (const user of await deps.db.all('SELECT id, phone, created_at FROM users ORDER BY id')) {
     const gone = String(user.phone).startsWith('deleted-');
-    if (gone && !left(user)) {
+    if (state.isPending(user)) {
+      console.error(`Wind API: account ${user.id} has an unresolved pending deletion intent in the ledger; reconcile before restoring`);
+      continue;
+    }
+    if (gone && !state.isDeleted(user)) {
       recordDeletionEntry({
         ledgerPath: deps.ledgerPath,
-        entry: { userId: Number(user.id), createdAt: Number(user.created_at), reason: 'recorded_later' },
+        entry: { type: 'deleted', userId: Number(user.id), createdAt: Number(user.created_at), reason: 'recorded_later' },
       });
     }
-    if (!gone && left(user)) {
+    if (!gone && state.isDeleted(user)) {
       console.error(`Wind API: account ${user.id} is in the deletion ledger but still open; check whether its deletion finished`);
     }
   }

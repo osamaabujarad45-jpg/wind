@@ -41,9 +41,10 @@ import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type Sho
 import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
 import {
-  findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote, recordDeletionEntry, recordDeletionIfMissing,
-  replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
-  validateDeletionLedgerPath, type AccountErasureDeps, type DeletionEntry,
+  cancelPendingDeletion, confirmPendingDeletion, findErasureHold, isDeletedUserRow, lockActiveCustomerForQuote,
+  recordDeletionEntry, recordDeletionIfMissing, recordPendingDeletion, replayDeletedAccounts,
+  resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
+  type AccountErasureDeps, type DeletionEntry,
 } from './domain/account-erasure.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
@@ -2240,13 +2241,14 @@ async function auditAdminDeletion(userId: number, actorId: number | null, alread
 }
 
 function persistDeletionLedger(current: Row | undefined, userId: number, actorId: number | null, alreadyDeleted: boolean): DeletionEntry | undefined {
-  // Inside a PostgreSQL atomic() envelope, exec('COMMIT') only releases a savepoint: validate the ledger
-  // now (rolling back on symlink/permission errors) and append the tombstone only after the real PG commit.
+  // Inside a PostgreSQL atomic() envelope, exec('COMMIT') only releases a savepoint:
+  // phase 1 durably fsyncs a 'pending' intent BEFORE savepoint release (failing the DB tx on disk/symlink error);
+  // phase 2 confirms 'deleted' on real commit or appends 'not_deleted' on definite rollback.
   if (persistence.inEnvelope) {
-    validateDeletionLedgerPath(deletionLedger);
-    persistence.defer(() => {
-      recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
-    });
+    const pending = recordPendingDeletion({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
+    if (!pending) return undefined;
+    persistence.defer(() => confirmPendingDeletion({ ledgerPath: deletionLedger, pending }));
+    persistence.onRollback(() => cancelPendingDeletion({ ledgerPath: deletionLedger, pending }));
     return undefined;
   }
   return recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId, actorId, alreadyDeleted, logServerError });
@@ -2254,11 +2256,11 @@ function persistDeletionLedger(current: Row | undefined, userId: number, actorId
 
 function recordDeletionRollback(recorded: DeletionEntry | undefined) {
   if (!recorded || recorded.reason === 'recorded_later') return;
-  try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, reason: 'not_deleted' } }); }
+  try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, type: 'not_deleted', reason: 'not_deleted' } }); }
   catch (e) { logServerError('deletion_ledger_failed', e); }
 }
 
-async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
+export async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
   let recorded: DeletionEntry | undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
