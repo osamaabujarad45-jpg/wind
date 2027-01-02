@@ -59,7 +59,6 @@ import {
 import { DoneArt } from '../../art-scene';
 import { face, layers, motion, radius, sheet, sizes, space } from '../../theme';
 import { wrapAbove } from '../../text-scale';
-import { UnpaidFareCard } from '../../unpaid-fare-card';
 import { useOnce } from '../../use-once';
 import { useTextScale } from '../../use-text-scale';
 import { themedStyles, useTheme } from '../../theme-context';
