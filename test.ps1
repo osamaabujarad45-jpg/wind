@@ -4,7 +4,7 @@
 param(
     [ValidatePattern('^sbx_[a-z0-9]+$')]
     [string]$SandboxId = 'sbx_001m7sknp49sr4g8bytx182r0z2',
-    [ValidateSet('typecheck','lint','unit','persistence','parity','contracts','export','browser','platform','native')]
+    [ValidateSet('typecheck','lint','unit','persistence','parity','contracts','export','browser','platform','native','tiles')]
     [string[]]$Suite = @('typecheck','lint','unit','persistence','export'),
     [switch]$WorkingTree,
     [string[]]$Include = @(),
@@ -19,6 +19,7 @@ if ($VerifyOnly) {
 }
 if ($RefreshDeps) { throw 'Use prepared Linux dependencies matching package-lock.json. Windows modules cannot be uploaded.' }
 if (!$WorkingTree -and $Include) { throw '-Include needs -WorkingTree.' }
+if ($Suite -contains 'tiles' -and $Suite.Count -ne 1) { throw 'Run -Suite tiles separately.' }
 if ($Suite -contains 'native' -and $Suite.Count -ne 1) { throw 'Run -Suite native separately because prebuild changes package.json.' }
 if ($Suite -contains 'browser') {
     if ($Suite.Count -ne 1) { throw 'Run -Suite browser separately on the browser worker.' }

@@ -10,6 +10,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { checkMissingGlyphRange } from './map-assets/browser.mjs';
+import { MAP_WIRE_BUDGET_BYTES, assertMapWireBudget } from './lib/scenario-wire-budget.mjs';
 import { acceptJobLabel, cancelFree, pinLabel, priceLabel, visibleText } from './browser-labels.mjs';
 import { parcelLifecycleTrace } from './lib/parcel-lifecycle-evidence.mjs';
 import { orderRequest, pendingKey } from '../src/booking.ts';
@@ -434,6 +436,141 @@ async function advance(page, id, current, next, code) {
   // The exact-cash screen names the amount collected instead of the transition.
   await (current === 'at_pickup' || current === 'in_transit' ? advance.or(button(page, priceLabel(c.collectGotCash))) : advance).click();
   await atStatus(id, next);
+}
+async function checkMapTransfer(pickup, dropoff) {
+  // Maps Item 2: enforce cold wire ceiling (<= 330 KB first-party) and zero warm immutable payload bytes.
+  // Ticket #18: Brotli is required on compressible assets; 206 PMTiles byte ranges and no-store /tiles/manifest.json
+  // may use identity encoding, and their bytes are explicitly counted in the 330,000 B cold/route budgets.
+  const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const budgetPage = await budgetCtx.newPage();
+  await budgetPage.addInitScript(() => {
+    window.mapMessages = [];
+    window.ReactNativeWebView = { postMessage: json => window.mapMessages.push(JSON.parse(json)) };
+  });
+  const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
+  await budgetCdp.send('Network.enable');
+  const browse = { mode: 'browse', language: 'ar', center: pickup };
+  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
+    const seen = new Map(), networkStatus = new Map(), requested = new Map(), failed = new Map();
+    const onRequest = p => {
+      if (p.request.url.startsWith(`${base}/`)) requested.set(p.requestId, p.request.url.slice(base.length));
+    };
+    // Chromium exposes a revalidated document as 200 to JavaScript, but the actual
+    // HTTP status is carried in ExtraInfo (which can precede responseReceived).
+    const onExtra = p => networkStatus.set(p.requestId, p.statusCode);
+    const onResp = p => {
+      if (p.response.url.startsWith(`${base}/`)) {
+        seen.set(p.requestId, {
+          path: new URL(p.response.url).pathname,
+          url: p.response.url,
+          status: p.response.status,
+          encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
+          cacheControl: p.response.headers['cache-control'] || p.response.headers['Cache-Control'] || '',
+          fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
+          bytes: 0,
+        });
+      }
+    };
+    const done = new Set();
+    const onFin = p => { const r = seen.get(p.requestId); if (r) r.bytes = p.encodedDataLength || 0; done.add(p.requestId); };
+    const onFail = p => {
+      const path = requested.get(p.requestId) || seen.get(p.requestId)?.path;
+      if (path) failed.set(path, p.errorText);
+      done.add(p.requestId);
+    };
+    budgetCdp.on('Network.requestWillBeSent', onRequest);
+    budgetCdp.on('Network.responseReceivedExtraInfo', onExtra);
+    budgetCdp.on('Network.responseReceived', onResp);
+    budgetCdp.on('Network.loadingFinished', onFin);
+    budgetCdp.on('Network.loadingFailed', onFail);
+    try {
+      await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
+      await budgetPage.goto('about:blank');
+      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
+      await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
+      if (update) {
+        await budgetPage.evaluate(value => window.wind(value), update);
+        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
+        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
+          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
+          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
+            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Wind Sans' && font.status === 'loaded');
+        }, update.labels, { timeout: 20_000 });
+        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
+        // arrive). A first Arabic route pays for it, so it is counted here, once.
+        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
+          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
+      }
+      // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
+      // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
+      await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
+        .catch(() => { throw new Error('map page never went network-idle: a request still pending would be missing from the wire budget'); });
+      // Bytes land on loadingFinished: an asset still downloading at the cutoff would count as 0 B.
+      // Chromium reports the module preload and a separate start for a dedicated
+      // worker. The latter finishes on its own target, never on this page session.
+      // Require both the finished HTTP preload in the budget and the live worker.
+      const transferredWorker = id => {
+        const path = requested.get(id);
+        if (seen.has(id) || !path?.endsWith('/maplibre-gl-worker.mjs')) return;
+        if ([...requested].filter(([key, url]) => url === path && !seen.has(key)).length !== 1) return;
+        const preloads = [...seen].filter(([, asset]) => asset.url === base + path);
+        if (preloads.length !== 1) return;
+        const [[key, preload]] = preloads;
+        if (preload.status !== 200 || !done.has(key) || (cacheDisabled && !preload.bytes)) return;
+        return budgetPage.workers().find(worker => worker.url() === base + path);
+      };
+      const pending = () => [...new Set([...requested.keys(), ...seen.keys()])].filter(id => !done.has(id) && !transferredWorker(id));
+      for (const until = Date.now() + 10_000; pending().length && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
+      assert.deepEqual(pending().map(id => requested.get(id) || seen.get(id).path), [], 'first-party map requests still downloading after 10 s');
+      assert.deepEqual([...failed], [], 'failed first-party map requests must not count as zero-byte cache hits');
+      for (const [id, path] of requested) if (!seen.has(id)) {
+        const worker = transferredWorker(id);
+        assert.ok(worker, `missing first-party response for ${path}`);
+        assert.equal(await worker.evaluate(() => self.location.href), base + path, 'worker must answer on its own target');
+      }
+      return [...seen].map(([id, record]) => ({ ...record, wireStatus: networkStatus.get(id) }));
+    } finally {
+      budgetCdp.off('Network.requestWillBeSent', onRequest);
+      budgetCdp.off('Network.responseReceivedExtraInfo', onExtra);
+      budgetCdp.off('Network.responseReceived', onResp);
+      budgetCdp.off('Network.loadingFinished', onFin);
+      budgetCdp.off('Network.loadingFailed', onFail);
+    }
+  };
+  const coldAssets = await measureFirstPartyMap(true);
+  await measureFirstPartyMap(false); // prime the cache after a disabled-cache measurement
+  const warmAssetsSecond = await measureFirstPartyMap(false);
+  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
+  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
+    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
+  await budgetCtx.close();
+
+  assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
+  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
+  const cold = assertMapWireBudget(coldAssets, { label: 'First-party cold map', budget: MAP_WIRE_BUDGET_BYTES });
+  const coldWire = cold.totalBytes;
+  console.log('Cold Wind map wire bytes', coldWire, cold, coldAssets.map(({ path, bytes, encoding, wireStatus }) => [path, bytes, encoding, wireStatus]));
+  console.log('Warm Wind map wire bytes', warmAssetsSecond.map(({ path, bytes, wireStatus }) => [path, bytes, wireStatus]));
+  // server/main.ts and map-cache.test.mjs require no-cache + ETag, not stale immutable HTML.
+  const pagesOnWire = warmAssetsSecond.filter(asset => asset.path === '/map/v1/map.html');
+  assert.equal(pagesOnWire.length, 1, 'the map must revalidate exactly once');
+  const [pageOnWire] = pagesOnWire;
+  assert.equal(pageOnWire.wireStatus, 304, 'a 200 would redownload the map instead of revalidating');
+  assert.ok(pageOnWire.bytes > 0 && pageOnWire.bytes <= 2048, 'only bounded revalidation headers belong on the wire');
+  const warmManifests = warmAssetsSecond.filter(asset => asset.path === '/tiles/manifest.json');
+  assert.ok(warmManifests.every(asset => asset.bytes <= 2048), `unbounded warm manifest transfer: ${JSON.stringify(warmManifests)}`);
+  const warmStatic = warmAssetsSecond.filter(asset => asset !== pageOnWire && asset.path !== '/tiles/manifest.json');
+  assert.ok(warmStatic.length >= 4, 'the warm run must still exercise the module graph');
+  assert.equal(warmStatic.reduce((sum, asset) => sum + asset.bytes, 0), 0, 'immutable map assets must transfer zero bytes');
+  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
+  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['WindSans-SemiBold.woff2'], 'a labelled route loads one label face');
+  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
+  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
+  const route = assertMapWireBudget(routeAssets, { label: 'Labelled cold route', budget: MAP_WIRE_BUDGET_BYTES, minBytes: coldWire + 1 });
+  const routeWire = route.totalBytes;
+  console.log('Cold Wind route wire bytes', routeWire, route, routeAssets.map(({ path, bytes, encoding, wireStatus }) => [path, bytes, encoding, wireStatus]));
+  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget, manifest=${route.manifestBytes} B, pmtiles206=${route.pmtilesRangeBytes} B) with one label face`);
+  pass(`page session incl. worker preload: cold map wire weight (${coldWire} B <= 330,000 B budget, manifest=${cold.manifestBytes} B, pmtiles206=${cold.pmtilesRangeBytes} B) and 0 B warm payload plus ${pageOnWire.bytes} B of 304 headers verified`);
 }
 async function fullScenario() {
   stage = 'recovery messaging when phone codes are unavailable';
@@ -1241,7 +1378,7 @@ async function fullScenario() {
   let releaseTiles;
   const tilesReady = new Promise(resolve => { releaseTiles = resolve; });
   // The style can reference a separate TileJSON document. Only hold actual tiles so style.load can fire.
-  const basemapTile = /^https:\/\/tiles\.openfreemap\.org\/.*\/\d+\/\d+\/\d+\.(?:pbf|png)(?:\?.*)?$/;
+  const basemapTile = new RegExp(`^${escapeRegExp(base)}/tiles/.*(?:pmtiles|pbf|png)(?:\\?.*)?$`);
   await androidMap.route(basemapTile, async route => {
     await tilesReady;
     await route.continue();
@@ -1381,132 +1518,12 @@ async function fullScenario() {
   }
   pass('Nearby and intercity cars, next stop and ETA stay visible after landscape rotation and Recenter on either side of the sheet');
 
+  stage = 'missing Arabic glyph range';
+  await checkMissingGlyphRange(await newPage(), base, pickup);
+  pass('Arabic presentation forms draw locally when their range is unavailable');
+
   stage = 'cold map weight budget and warm HTTP cache';
-  // Maps Item 2: enforce cold Brotli wire ceiling (<= 330 KB first-party, measured 276,316 B on SM-A5360) and zero warm payload bytes. The HTML shell must still validate its ETag.
-  const budgetCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-  const budgetPage = await budgetCtx.newPage();
-  await budgetPage.addInitScript(() => {
-    window.mapMessages = [];
-    window.ReactNativeWebView = { postMessage: json => window.mapMessages.push(JSON.parse(json)) };
-  });
-  const budgetCdp = await budgetCtx.newCDPSession(budgetPage);
-  await budgetCdp.send('Network.enable');
-  const browse = { mode: 'browse', language: 'ar', center: pickup };
-  const measureFirstPartyMap = async (cacheDisabled, config = browse, update = null) => {
-    const seen = new Map(), networkStatus = new Map(), requested = new Map(), failed = new Map();
-    const onRequest = p => {
-      if (p.request.url.startsWith(`${base}/`)) requested.set(p.requestId, p.request.url.slice(base.length));
-    };
-    // Chromium exposes a revalidated document as 200 to JavaScript, but the actual
-    // HTTP status is carried in ExtraInfo (which can precede responseReceived).
-    const onExtra = p => networkStatus.set(p.requestId, p.statusCode);
-    const onResp = p => {
-      if (p.response.url.startsWith(`${base}/`)) {
-        seen.set(p.requestId, {
-          path: new URL(p.response.url).pathname,
-          url: p.response.url,
-          status: p.response.status,
-          encoding: p.response.headers['content-encoding'] || p.response.headers['Content-Encoding'] || 'none',
-          fromCache: !!(p.response.fromDiskCache || p.response.fromMemoryCache || p.response.status === 304),
-          bytes: 0,
-        });
-      }
-    };
-    const done = new Set();
-    const onFin = p => { const r = seen.get(p.requestId); if (r) r.bytes = p.encodedDataLength || 0; done.add(p.requestId); };
-    const onFail = p => {
-      const path = requested.get(p.requestId) || seen.get(p.requestId)?.path;
-      if (path) failed.set(path, p.errorText);
-      done.add(p.requestId);
-    };
-    budgetCdp.on('Network.requestWillBeSent', onRequest);
-    budgetCdp.on('Network.responseReceivedExtraInfo', onExtra);
-    budgetCdp.on('Network.responseReceived', onResp);
-    budgetCdp.on('Network.loadingFinished', onFin);
-    budgetCdp.on('Network.loadingFailed', onFail);
-    try {
-      await budgetCdp.send('Network.setCacheDisabled', { cacheDisabled });
-      await budgetPage.goto('about:blank');
-      await budgetPage.goto(`${base}/map/v1/map.html#${encodeURIComponent(JSON.stringify(config))}`);
-      await budgetPage.waitForFunction(() => window.mapMessages.some(m => m.type === 'drawing'));
-      if (update) {
-        await budgetPage.evaluate(value => window.wind(value), update);
-        // A plain predicate: an async one returns a promise, which Playwright takes as true at once.
-        await budgetPage.waitForFunction(({ pickup, dropoff }) => {
-          const shown = [...document.querySelectorAll('.stop-label:not([hidden])')].map(chip => chip.textContent);
-          return shown.some(text => text.includes(pickup)) && shown.some(text => text.includes(dropoff))
-            && [...document.fonts].some(font => font.family.replaceAll('"', '') === 'Wind Sans' && font.status === 'loaded');
-        }, update.labels, { timeout: 20_000 });
-        // MapLibre's worker fetches its right-to-left plugin out of this session's sight (and only once real Arabic tiles
-        // arrive). A first Arabic route pays for it, so it is counted here, once.
-        if (![...seen.values()].some(r => r.path.endsWith('/mapbox-gl-rtl-text.js')))
-          await budgetPage.evaluate(() => fetch('/vendor/mapbox-gl-rtl-text.js', { cache: 'reload' }).then(r => r.arrayBuffer()));
-      }
-      // A request still waiting for headers at the cutoff would be missed: let the page go quiet first.
-      // (The worker script reports on the worker's own target, not this page session; it is ~5 KB of the budget.)
-      await budgetPage.waitForLoadState('networkidle', { timeout: 20_000 })
-        .catch(() => { throw new Error('map page never went network-idle: a request still pending would be missing from the wire budget'); });
-      // Bytes land on loadingFinished: an asset still downloading at the cutoff would count as 0 B.
-      // Chromium reports the module preload and a separate start for a dedicated
-      // worker. The latter finishes on its own target, never on this page session.
-      // Require both the finished HTTP preload in the budget and the live worker.
-      const transferredWorker = id => {
-        const path = requested.get(id);
-        if (seen.has(id) || !path?.endsWith('/maplibre-gl-worker.mjs')) return;
-        if ([...requested].filter(([key, url]) => url === path && !seen.has(key)).length !== 1) return;
-        const preloads = [...seen].filter(([, asset]) => asset.url === base + path);
-        if (preloads.length !== 1) return;
-        const [[key, preload]] = preloads;
-        if (preload.status !== 200 || !done.has(key) || (cacheDisabled && !preload.bytes)) return;
-        return budgetPage.workers().find(worker => worker.url() === base + path);
-      };
-      const pending = () => [...new Set([...requested.keys(), ...seen.keys()])].filter(id => !done.has(id) && !transferredWorker(id));
-      for (const until = Date.now() + 10_000; pending().length && Date.now() < until;) await new Promise(r => setTimeout(r, 50));
-      assert.deepEqual(pending().map(id => requested.get(id) || seen.get(id).path), [], 'first-party map requests still downloading after 10 s');
-      assert.deepEqual([...failed], [], 'failed first-party map requests must not count as zero-byte cache hits');
-      for (const [id, path] of requested) if (!seen.has(id)) {
-        const worker = transferredWorker(id);
-        assert.ok(worker, `missing first-party response for ${path}`);
-        assert.equal(await worker.evaluate(() => self.location.href), base + path, 'worker must answer on its own target');
-      }
-      return [...seen].map(([id, record]) => ({ ...record, wireStatus: networkStatus.get(id) }));
-    } finally {
-      budgetCdp.off('Network.requestWillBeSent', onRequest);
-      budgetCdp.off('Network.responseReceivedExtraInfo', onExtra);
-      budgetCdp.off('Network.responseReceived', onResp);
-      budgetCdp.off('Network.loadingFinished', onFin);
-      budgetCdp.off('Network.loadingFailed', onFail);
-    }
-  };
-  const coldAssets = await measureFirstPartyMap(true);
-  const coldWire = coldAssets.reduce((sum, a) => sum + a.bytes, 0);
-  assert.ok(coldAssets.length >= 5, `Expected map.html + MapLibre modules on cold open, saw ${coldAssets.length}`);
-  assert.ok(!coldAssets.some(a => a.path.endsWith('.woff2')), 'The browse map must not download route label fonts');
-  assert.ok(coldAssets.every(a => a.encoding === 'br'), `Every first-party map asset must be Brotli-compressed: ${JSON.stringify(coldAssets)}`);
-  assert.ok(coldWire > 0 && coldWire <= 330_000, `First-party cold map wire weight ${coldWire} B exceeded 330,000 B budget`);
-  await measureFirstPartyMap(false); // prime the cache after a disabled-cache measurement
-  const warmAssetsSecond = await measureFirstPartyMap(false);
-  // server/main.ts and map-cache.test.mjs require no-cache + ETag, not stale immutable HTML.
-  const pagesOnWire = warmAssetsSecond.filter(asset => asset.path === '/map/v1/map.html');
-  assert.equal(pagesOnWire.length, 1, 'the map must revalidate exactly once');
-  const [pageOnWire] = pagesOnWire;
-  assert.equal(pageOnWire.wireStatus, 304, 'a 200 would redownload the map instead of revalidating');
-  assert.ok(pageOnWire.bytes > 0 && pageOnWire.bytes <= 2048, 'only bounded revalidation headers belong on the wire');
-  const warmStatic = warmAssetsSecond.filter(asset => asset !== pageOnWire);
-  assert.ok(warmStatic.length >= 4, 'the warm run must still exercise the module graph');
-  assert.equal(warmStatic.reduce((sum, asset) => sum + asset.bytes, 0), 0, 'immutable map assets must transfer zero bytes');
-  // A route with stop names and an ETA is the page's heaviest cold open: it adds the label face.
-  const routeAssets = await measureFirstPartyMap(true, { mode: 'route', language: 'ar', pickup, dropoff, padding: 40 },
-    { labels: { pickup: 'دوار الشهداء', dropoff: 'جامعة بيرزيت' }, eta: '7 دقائق' });
-  const routeWire = routeAssets.reduce((sum, a) => sum + a.bytes, 0);
-  const faces = routeAssets.filter(a => a.path.endsWith('.woff2'));
-  assert.deepEqual(faces.map(a => a.path.split('/').pop()), ['WindSans-SemiBold.woff2'], 'a labelled route loads one label face');
-  assert.ok(faces[0].status === 200 && !faces[0].fromCache && faces[0].bytes > 10_000, `the label face really downloads: ${JSON.stringify(faces)}`);
-  assert.equal(routeAssets.filter(a => a.path.endsWith('/mapbox-gl-rtl-text.js') && a.bytes > 10_000).length, 1, 'the right-to-left plugin is counted once');
-  assert.ok(routeWire > coldWire && routeWire <= 330_000, `Labelled cold route wire weight ${routeWire} B exceeded the 330,000 B budget (browse ${coldWire} B)`);
-  await budgetCtx.close();
-  pass(`labelled cold route wire weight (${routeWire} B <= 330,000 B budget) with one label face`);
-  pass(`page session incl. worker preload: cold map Brotli wire weight (${coldWire} B <= 330,000 B budget) and 0 B warm payload plus ${pageOnWire.bytes} B of 304 headers verified`);
+  await checkMapTransfer(pickup, dropoff);
 
   stage = 'map tile failure';
   const badTiles = await newPage();

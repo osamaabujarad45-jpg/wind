@@ -88,6 +88,7 @@ async function visit(context, customer) {
     const frame = document.querySelector('iframe')?.contentWindow;
     return frame?.performance.getEntriesByType('resource').some(e => e.name.endsWith('/maplibre-gl.mjs'));
   }, null, { timeout: 20_000 });
+  assert(!assets.some(([path]) => path.includes('short-code-localities')), 'cold web lane must exclude short-code-localities');
   await page.waitForTimeout(500);
   const { fcp, lcp, tasks } = await page.evaluate(() => window.__speed);
   assert(fcp && lcp, 'missing paint metrics');

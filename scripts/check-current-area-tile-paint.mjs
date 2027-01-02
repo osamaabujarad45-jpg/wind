@@ -25,6 +25,8 @@ const style=origin=>({version:8,sources:{openmaptiles:{type:'vector',minzoom:Z,m
 const tpms=()=>Math.round(performance.timeOrigin+performance.now());
 const cases=[['cached',[711,1138],[375,669]],['horizontal',[320,568],[568,320]],['vertical',[568,320],[320,568]]];
 const MIME={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',woff2:'font/woff2',ttf:'font/ttf'};
+const mapAsset = path => ['/map.html', '/map-style-v1.mjs', '/tiles/manifest.json'].includes(path)
+  || path.startsWith('/vendor/') || path.startsWith('/fonts/');
 let active=null;
 const http=createServer(async(req,res)=>{
   try {
@@ -45,17 +47,24 @@ const http=createServer(async(req,res)=>{
       return;
     }
     if(path==='/favicon.ico'){res.writeHead(204);res.end();return;}
-    if(path!=='/map.html'&&!path.startsWith('/vendor/')&&!path.startsWith('/fonts/')){res.writeHead(404);res.end();return;}
+    if(!mapAsset(path)){res.writeHead(404);res.end();return;}
     const file=resolve(root,'.'+path); if(!file.startsWith(root+sep))throw Error('path escapes public');
     const body=await readFile(file);res.writeHead(200,{'content-type':MIME[path.split('.').pop()]??'application/octet-stream'});res.end(body);
   } catch {if(!res.headersSent)res.writeHead(404);res.end();}
 });
 await new Promise(ok=>http.listen(0,'127.0.0.1',ok));
 const origin='http://127.0.0.1:'+http.address().port;
+function fixtureRequest(route, external) {
+  const { origin: host, pathname, protocol } = new URL(route.request().url());
+  if (host === origin && pathname.startsWith('/tiles/style-')) return route.fulfill({ json: style(origin) });
+  if (host === origin || ['blob:', 'data:'].includes(protocol)) return route.continue();
+  external.push(host + pathname);
+  return route.abort('blockedbyclient');
+}
 // The deliberately synthetic style is intercepted before network; all tile URLs are loopback.
 // DNS backstop prevents a preconnect, worker, or unexpected provider path reaching the internet.
 const browser=await chromium.launch({headless:true,...(process.env.WIND_QA_CHROMIUM?{executablePath:process.env.WIND_QA_CHROMIUM}:{}),
-  args:['--disable-background-networking','--host-resolver-rules=MAP tiles.openfreemap.org 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
 // Installed only by the test after the actual map has loaded. We do not enable
 // preserveDrawingBuffer, change the style after load, or force a repaint during a resize.
 function observe({old,goal,kind,z}) {
@@ -164,10 +173,7 @@ async function run(kind,old,target,lang,scale,mode){
   const ctx=await browser.newContext({viewport:{width:old[0],height:old[1]},deviceScaleFactor:2,locale:lang==='ar'?'ar-PS':'en-GB',reducedMotion:'reduce',serviceWorkers:'block'});
   const ext=[],errors=[],caps=[];let cd;
   try{
-    await ctx.route('**/*',r=>{
-      const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='blob:'||u.protocol==='data:')return r.continue();
-      if(u.origin==='https://tiles.openfreemap.org'&&u.pathname==='/styles/liberty')return r.fulfill({contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(style(origin))});
-      ext.push(u.origin+u.pathname);return r.abort('blockedbyclient');});
+    await ctx.route('**/*', route => fixtureRequest(route, ext));
     const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(14000);
     const config={mode:'free',center:look,zoom:Z,language:lang,theme:'day',still:true,creditsHidden:true};
     await page.goto(origin+'/map.html#'+encodeURIComponent(JSON.stringify(config)));

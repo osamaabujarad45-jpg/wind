@@ -248,6 +248,14 @@ run() { timeout -k 15s 40m taskset -c 0-2 "$@"; }
 for suite in "$@"; do
   echo "Starting $suite $(date -u +%FT%TZ)"
   case $suite in
+    tiles)
+      # Generated maps are release/QA artifacts. Only the checkout and build intermediates are transient.
+      output=$(mktemp -d "$HOME/gate-logs/maps.XXXXXXXX")
+      echo "Map artifacts: $output"
+      timeout -k 30s 60m node scripts/build-wb-tiles.mjs --output="$output/release" --fixtures="$output/qa"
+      run node tests/map-camera-archive.mjs "$output/release" "$output/qa/cameras"
+      echo "Use $output/qa/overview as public/tiles for unit checks"
+      ;;
     typecheck) run npm run typecheck ;;
     lint) run npm run lint ;;
     unit) start_pg 18; run npm test ;;

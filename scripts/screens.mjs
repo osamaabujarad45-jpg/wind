@@ -16,6 +16,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mapTiles } from '../server/http/map-tiles.ts';
+import { assertVisibleMapNotOccluded, renderedBasemap } from './map-assets/browser.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { colors } = JSON.parse(readFileSync(join(root, 'design', 'tokens.json'), 'utf8'));
@@ -399,9 +401,17 @@ if (!args.includes('--no-build') || !existsSync(join(webDir, 'index.html'))) {
   });
   if (built.status !== 0) throw new Error('expo export failed');
 }
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json' };
+// The tiny checked-in archive only exercises the transport. Never accept it
+// as evidence of real streets at a pickup, on a route or underneath a sheet.
+const captureTiles = process.env.WIND_TILES_DIR || join(webDir, 'tiles');
+const mapManifest = JSON.parse(readFileSync(join(captureTiles, 'manifest.json'), 'utf8'));
+assert.ok(['cameras', 'west-bank'].includes(mapManifest.kind), 'Set WIND_TILES_DIR to a camera cut or full West Bank release for screenshots');
+const serveCaptureTiles = await mapTiles({ webRoot: webDir, production: false, external: captureTiles });
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const web = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (path.startsWith('/tiles/')) return serveCaptureTiles(path.slice(7), req, res);
   let file = join(webDir, path);
   if (!file.startsWith(webDir) || !existsSync(file) || statSync(file).isDirectory()) file = join(webDir, 'index.html'); // SPA fallback
   res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
@@ -723,8 +733,9 @@ async function mapsReady(page, where) {
   // A tile reload drops the route, and a tile can fail during the settle: the road and every frame's tiles are checked last, just before capture.
   await waitForMaps(page, where);
   for (const frame of page.frames().filter(f => new URL(f.url(), 'http://x').pathname.endsWith('/map.html')))
-    await frame.waitForFunction(() => window.windBaseTile === true && window.windTileFailed === false && window.windMap?.areTilesLoaded(), null, { timeout: 10_000 })
+    await frame.waitForFunction(renderedBasemap, null, { timeout: 10_000 })
       .catch(() => { throw new Error(`${where}: map tiles failed or changed after they were checked`); });
+  await assertVisibleMapNotOccluded(page, where);
 }
 
 // Only the selected offer has decision controls. Check each offer on the board, then restore the capture's first offer.

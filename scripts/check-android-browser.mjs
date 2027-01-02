@@ -65,10 +65,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('requestfailed', request => {
     const message = request.failure()?.errorText ?? '';
-    if (request.url().startsWith('https://tiles.openfreemap.org/') && !message.includes('ABORTED')) mapFailures.push(message);
+    if (new URL(request.url()).pathname.startsWith('/tiles/') && !message.includes('ABORTED')) mapFailures.push(message);
   });
   page.on('response', response => {
-    if (response.url().startsWith('https://tiles.openfreemap.org/') && response.status() >= 400) mapFailures.push(`HTTP ${response.status()}`);
+    if (new URL(response.url()).pathname.startsWith('/tiles/') && response.status() >= 400) mapFailures.push(`HTTP ${response.status()}`);
   });
   await page.waitForLoadState('domcontentloaded');
   // A pre-opened tab may have reached Chrome's error page before this server started.
