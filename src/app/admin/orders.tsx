@@ -15,7 +15,8 @@ import { PendingShopRefunds } from '../../shop-money-recovery';
 
 type Filter = 'all' | 'disputes' | 'safety' | OrderStatus;
 const filters: Filter[] = ['all', 'safety', 'on_hold', 'disputes', 'searching', 'assigned', 'at_pickup', 'in_transit', 'returning', 'completed', 'returned', 'cancelled'];
-type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' | 'resolved'; resolution: string | null; customerName: string };
+type DisputeRow = { id: number; orderId: number; reason: string; status: 'open' | 'resolved'; resolution: string | null;
+  resolvedBy?: number | null; resolvedByName?: string | null; resolvedAt?: number | null; customerName: string };
 
 export default function AdminOrders() {
   const { c, err, language } = useCopy();
@@ -196,6 +197,7 @@ function creditOf(text = '') {
 
 function Disputes({ header }: { header: ReactElement }) {
   const { c, err, language, money, rtl } = useCopy();
+  const { time } = useFormat();
   const { data, error, reload } = useApi<DisputeRow[]>('/admin/disputes', 15_000);
   const refreshControl = usePullRefresh(reload);
   const list = useRef<FlatList<DisputeRow>>(null);
@@ -231,7 +233,7 @@ function Disputes({ header }: { header: ReactElement }) {
         ? <>
           <AdminDisclosure label={c.details} accessibilityLabel={`${c.details} · ${orderCode(d.orderId)}`} open={historyId === d.id}
             onPress={() => setHistoryId(historyId === d.id ? null : d.id)} />
-          {historyId === d.id && <><Txt>{isolate(d.reason)}</Txt><Txt>{d.resolution && isolate(d.resolution)}</Txt></>}
+          {historyId === d.id && <DisputeResolvedMeta dispute={d} time={time} />}
         </>
         : <>
           <Txt variant="body">{isolate(d.reason)}</Txt>
@@ -258,4 +260,13 @@ function Disputes({ header }: { header: ReactElement }) {
     keyboardShouldPersistTaps="handled"
     showsVerticalScrollIndicator={false}
   />;
+}
+
+function DisputeResolvedMeta({ dispute: d, time }: { dispute: DisputeRow; time: (at: number) => string }) {
+  const actorLine = [d.resolvedByName && isolate(d.resolvedByName), d.resolvedAt != null && time(d.resolvedAt)].filter(Boolean).join(' · ');
+  return <>
+    <Txt>{isolate(d.reason)}</Txt>
+    <Txt>{d.resolution && isolate(d.resolution)}</Txt>
+    {!!actorLine && <Txt variant="caption">{actorLine}</Txt>}
+  </>;
 }

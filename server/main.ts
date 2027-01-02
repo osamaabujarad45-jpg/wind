@@ -4194,8 +4194,11 @@ route('POST', '/api/orders/:id/dispute', async ({ user, params, body }) => {
 
 route('GET', '/api/admin/disputes', async ({ user }) => {
   need(user, 'admin');
-  return (await all(`SELECT od.id, od.order_id orderId, od.reason, od.status, od.resolution, od.created_at createdAt, od.resolved_at resolvedAt,
-    o.status orderStatus, c.name customerName, (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) creditAmount FROM order_disputes od JOIN orders o ON o.id = od.order_id JOIN users c ON c.id = od.customer_id
+  needStaff(await staffActor(persistence, user), fail, 'support', 'finance');
+  return (await all(`SELECT od.id, od.order_id orderId, od.reason, od.status, od.resolution, od.resolved_by resolvedBy, rb.name resolvedByName,
+    od.created_at createdAt, od.resolved_at resolvedAt, o.status orderStatus, c.name customerName,
+    (SELECT p.amount FROM promo_codes p WHERE p.id = od.credit_promo_id) creditAmount
+    FROM order_disputes od JOIN orders o ON o.id = od.order_id JOIN users c ON c.id = od.customer_id LEFT JOIN users rb ON rb.id = od.resolved_by
     ORDER BY od.status = 'open' DESC, od.id DESC LIMIT 200`));
 });
 
@@ -4208,8 +4211,6 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
     ? body.creditShekels as number : fail(400, 'invalid_input');
   needStaff(await staffActor(persistence, user), fail, ...(credit ? ['finance'] : ['support', 'finance']));
   const dispute = (await one('SELECT * FROM order_disputes WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
-  // A blocked or deleted customer could never redeem it; resolve without a credit instead.
-  if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
   (await persistence.exec('BEGIN IMMEDIATE'));
   try {
     needStaff(await staffActor(persistence, user, true), fail, ...(credit ? ['finance'] : ['support', 'finance']));
@@ -4221,6 +4222,8 @@ route('POST', '/api/admin/disputes/:id/resolve', async ({ user, params, body }) 
       await persistence.exec('COMMIT');
       return { ok: true };
     }
+    // A blocked or deleted customer could never redeem it; check inside the lock so a concurrent block rolls back cleanly.
+    if (credit && (await one('SELECT status FROM users WHERE id = ?', dispute.customer_id))?.status !== 'active') fail(409, 'customer_inactive');
     if (credit) (await run('UPDATE order_disputes SET credit_promo_id = ? WHERE id = ?', (await ownedCode('C', dispute.customer_id, credit, user.id, Date.now())), dispute.id));
     (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, ?, 'DISPUTE_RESOLVED', ?, ?)`,
       user.id, dispute.order_id, JSON.stringify({ resolution, credit }), Date.now()));

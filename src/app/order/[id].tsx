@@ -1213,6 +1213,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
       {isCustomer && order.dispute && !(order.shop?.review === 'open' && order.dispute.status === 'open' && !order.dispute.credit) && <Card tone={order.dispute.status === 'open' ? 'warn' : 'olive'}>
         <Txt variant="title">{order.dispute.status === 'open' ? c.disputeOpen : c.disputeResolved}</Txt>
+        {!!order.dispute.resolution && <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.reason}</Txt>}
         <Txt variant="caption" style={{ marginTop: 4 }}>{order.dispute.resolution ?? order.dispute.reason}</Txt>
         {order.dispute.credit && <Txt variant="label" selectable style={{ marginTop: 6 }}>{fill(c.disputeCredit, { r: money(order.dispute.credit.amount), code: order.dispute.credit.code })}</Txt>}
       </Card>}

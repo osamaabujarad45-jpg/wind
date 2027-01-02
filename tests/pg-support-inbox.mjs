@@ -100,7 +100,112 @@ try {
   assert.equal((await f.db.one('SELECT COUNT(*) n FROM support_messages WHERE sender_id = ?', leaving.user.id)).n, 0);
   assert.equal((await f.db.one('SELECT COUNT(*) n FROM support_threads WHERE user_id = ?', leaving.user.id)).n, 0);
 
-  console.log(`pg-support-inbox: scopes, racing first messages and replies, close vs message (${refused} refused, ${reopened} new), reply vs message ok`);
+  // Ticket #51 PG parity: staff dispute scopes, overflow ID, actor retention, operator races, SLA/overdue, disconnected reopen & cross-order isolation.
+  await verifyTicket51Postgres({ f, grant, say, closeOn });
+
+  console.log(`pg-support-inbox: scopes, racing first messages and replies, close vs message (${refused} refused, ${reopened} new), reply vs message, Ticket #51 parity ok`);
 } finally {
   await f.close();
+}
+
+async function verifyTicket51Postgres({ f, grant, say, closeOn }) {
+  const HOUR = 3_600_000;
+  const supportOp = await f.account('admin'), dispatcher = await f.account('admin'), financeOp = await f.account('admin');
+  await grant(supportOp, 'support');
+  await grant(dispatcher, 'dispatcher');
+  await grant(financeOp, 'finance');
+  await f.db.run('UPDATE users SET name = ? WHERE id = ?', 'Platform Op', f.admin.user.id);
+  await f.db.run('UPDATE users SET name = ? WHERE id = ?', 'Support Op', supportOp.user.id);
+
+  const claimant = await f.account(), outsider = await f.account();
+  const caseOrder = await f.book({}, claimant);
+  const outsiderOrder = await f.book({}, outsider);
+  const now = Date.now();
+  await f.db.run("UPDATE orders SET driver_id = ?, status = 'completed', completed_at = ?, updated_at = ? WHERE id IN (?, ?)", f.d1.user.id, now, now, caseOrder.id, outsiderOrder.id);
+
+  // Negative controls: dispatcher cannot read /admin/disputes; overflow thread ID returns 404 (not PG 22003); cross-order links & replays fail.
+  await f.call('/admin/disputes', { token: dispatcher.token, expect: 403 });
+  assert.ok(Array.isArray(await f.call('/admin/disputes', { token: financeOp.token })));
+  await f.call('/admin/support/99999999999999999999', { token: supportOp.token, expect: 404 });
+  const reqId = randomUUID();
+  const opened = await f.call('/support/messages', { token: claimant.token, body: { body: 'Damaged parcel', orderId: caseOrder.id, requestId: reqId } });
+  const caseThreadId = opened.thread.id;
+  await f.call('/support/messages', { token: claimant.token, body: { body: 'Damaged parcel', orderId: outsiderOrder.id, requestId: reqId }, expect: 409 });
+  await f.call('/support/messages', { token: outsider.token, body: { body: 'Cross order peek', orderId: caseOrder.id, requestId: randomUUID() }, expect: 404 });
+  const outsiderThread = await f.call('/support/messages', { token: outsider.token, body: { body: 'Damaged parcel', orderId: outsiderOrder.id, requestId: reqId } });
+  assert.notEqual(outsiderThread.thread.id, caseThreadId);
+  assert.equal(outsiderThread.messages.length, 1);
+
+  // SLA / overdue handling on PostgreSQL (both explicit waiting_since and legacy NULL).
+  await f.db.run('UPDATE support_threads SET waiting_since = ? WHERE id = ?', now - 2 * HOUR, caseThreadId);
+  await f.db.run('UPDATE support_threads SET waiting_since = NULL, updated_at = ? WHERE id = ?', now - 3 * HOUR, outsiderThread.thread.id);
+  const inbox = await f.call('/admin/support', { token: supportOp.token });
+  assert.equal(inbox.find(r => r.id === caseThreadId).overdue, true);
+  assert.equal(inbox.find(r => r.id === caseThreadId).dueAt, now - HOUR);
+  const legacyRow = inbox.find(r => r.id === outsiderThread.thread.id);
+  assert.equal(legacyRow.overdue, true);
+  assert.equal(legacyRow.dueAt, legacyRow.waitingSince + HOUR);
+
+  // Racing operator reply vs stale close across two processes: reply is never silently closed over.
+  const initialSeen = opened.messages.at(-1).id;
+  const [raceReply, raceClose] = await Promise.all([
+    f.call(`/admin/support/${caseThreadId}/reply`, { token: supportOp.token, body: { body: 'Reviewing case evidence', requestId: randomUUID() } }),
+    closeOn(f.b.base, f.admin.token, caseThreadId, initialSeen),
+  ]);
+  assert.ok(raceClose === 200 || raceClose === 409);
+  const afterReplyRace = await f.other(`/admin/support/${caseThreadId}`, { token: f.admin.token });
+  assert.equal(afterReplyRace.status, 'open');
+  assert.equal(afterReplyRace.closedBy, null);
+  assert.equal(afterReplyRace.overdue, false);
+  assert.equal(afterReplyRace.dueAt, null);
+  const opReply = afterReplyRace.messages.find(m => m.fromStaff && m.body === 'Reviewing case evidence');
+  assert.equal(opReply.senderId, supportOp.user.id);
+  assert.equal(opReply.senderName, 'Support Op');
+  assert.ok(raceReply.id === caseThreadId);
+
+  // Racing tags across two processes with expectedTags: exactly one succeeds, one gets 409 tags_changed.
+  const tagRace = await Promise.all([
+    f.call(`/admin/support/${caseThreadId}/tags`, { token: supportOp.token, body: { tags: ['payment'], expectedTags: [] } }).then(() => 200, e => e.message),
+    f.other(`/admin/support/${caseThreadId}/tags`, { token: f.admin.token, body: { tags: ['captain'], expectedTags: [] } }).then(() => 200, e => e.message),
+  ]);
+  assert.equal(tagRace.filter(x => x === 200).length, 1);
+  assert.ok(tagRace.some(x => typeof x === 'string' && x.includes('tags_changed')));
+
+  // Racing close across two processes preserves one winner's closedBy/closedByName/closedAt.
+  const latestSeen = afterReplyRace.messages.at(-1).id;
+  const [cA, cB] = await Promise.all([
+    f.call(`/admin/support/${caseThreadId}/close`, { token: supportOp.token, body: { seen: latestSeen } }),
+    f.other(`/admin/support/${caseThreadId}/close`, { token: f.admin.token, body: { seen: latestSeen } }),
+  ]);
+  assert.equal(cA.status, 'closed');
+  assert.equal(cA.closedBy, cB.closedBy);
+  assert.equal(cA.closedByName, cB.closedByName);
+  assert.equal(cA.closedAt, cB.closedAt);
+
+  // Disconnected claimant outcome visibility (no push) & staff reopen across processes.
+  const closedClaimant = await f.call('/support/thread', { token: claimant.token });
+  assert.equal(closedClaimant.thread.status, 'closed');
+  assert.equal(closedClaimant.thread.orderId, caseOrder.id);
+  assert.equal('closedBy' in closedClaimant.thread, false);
+  assert.equal('senderName' in closedClaimant.messages.find(m => m.fromStaff), false);
+  await f.other(`/admin/support/${caseThreadId}/reopen`, { token: f.admin.token, body: {} });
+  const reopenedClaimant = await f.call('/support/thread', { token: claimant.token });
+  assert.equal(reopenedClaimant.thread.status, 'open');
+  assert.equal(reopenedClaimant.thread.closedAt, null);
+  assert.equal(reopenedClaimant.messages.length, 2);
+
+  // Racing dispute resolve across two processes retains exact actor & resolution.
+  await f.call(`/orders/${caseOrder.id}/dispute`, { token: outsider.token, body: { reason: 'Cross order dispute denied' }, expect: 404 });
+  await f.call(`/orders/${caseOrder.id}/dispute`, { token: claimant.token, body: { reason: 'Seal broken on arrival' } });
+  const d = (await f.call('/admin/disputes', { token: supportOp.token })).find(x => x.orderId === caseOrder.id);
+  const winners = (await Promise.all([
+    f.call(`/admin/disputes/${d.id}/resolve`, { token: supportOp.token, body: { resolution: 'Support Op confirmed damage' } }).then(() => supportOp.user.id, () => null),
+    f.other(`/admin/disputes/${d.id}/resolve`, { token: f.admin.token, body: { resolution: 'Platform Op confirmed damage' } }).then(() => f.admin.user.id, () => null),
+  ])).filter(id => id !== null);
+  assert.equal(winners.length, 1);
+  const resolved = (await f.call('/admin/disputes', { token: supportOp.token })).find(x => x.id === d.id);
+  assert.equal(resolved.resolvedBy, winners[0]);
+  assert.equal(resolved.resolvedByName, winners[0] === supportOp.user.id ? 'Support Op' : 'Platform Op');
+  assert.equal((await f.call(`/orders/${caseOrder.id}`, { token: claimant.token })).dispute.resolution, resolved.resolution);
+  assert.ok(await say(f.call, claimant, 'Thanks for checking'));
 }

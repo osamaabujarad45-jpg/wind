@@ -19,6 +19,11 @@ type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; or
 type Thread = { thread: { id: number; status: 'open' | 'closed'; orderId: number | null } | null; messages: Message[]; more: boolean };
 type MessageWindow = Pick<Thread, 'messages' | 'more'>;
 const code = (id: number) => ltr(orderCode(id));
+const parseOrderParam = (raw?: string) => {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+};
 
 // The endpoint orders by id; the most recent copy of a message wins when pages overlap.
 function mergeMessages(...pages: Message[][]): Message[] {
@@ -58,7 +63,7 @@ function SupportThread() {
   const { c, err, rtl } = useCopy();
   const { stamp } = useFormat();
   const params = useLocalSearchParams<{ order?: string; draft?: string; topic?: string }>();
-  const orderId = params.order && /^\d+$/.test(params.order) ? Number(params.order) : undefined;
+  const orderId = parseOrderParam(params.order);
   // TRK-11: a lost-item report always names its order (the server needs it to open the case and tell the captain).
   const lostItem = params.topic === 'lost_item' && orderId != null;
   const { data, error, reload, setData } = useApi<Thread>('/support/thread', 15_000);
@@ -203,7 +208,7 @@ function SupportThread() {
         {shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
           alignSelf: m.mine === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.mine ? colors.actionSoft : palette.muted }]}>
           {m.fromStaff && <Txt variant="micro" style={{ color: palette.forest }}>{c.supportFromWind}</Txt>}
-          {m.orderId != null && m.orderId !== thread?.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
+          {m.orderId != null && m.orderId !== captionOrder && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
           <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
           <Txt variant="micro">{stamp(m.createdAt)}</Txt>
         </View>)}

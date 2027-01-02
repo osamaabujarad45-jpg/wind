@@ -3,11 +3,12 @@
 // list and the open conversation sit side by side; on a phone the conversation replaces the list until Back.
 import { useContext, useEffect, useRef, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
 import { api, useApi } from '../../api';
 import { newRequestId } from '../../command-id';
 import { useOnce } from '../../use-once';
-import { city, isCity, isolate, ltr, orderCode } from '../../model';
+import { aloud, city, isCity, isolate, ltr, orderCode } from '../../model';
 import { useFormat } from '../../parts';
 import {
   Badge, Button, Empty, ErrorText, Field, FilterChips, fill, haptic, Header, Loading, Press, Row, Screen, Txt, useCopy, WideContext,
@@ -19,11 +20,14 @@ import { PersonRow, SkeletonList } from '../../wind-kit';
 const TAGS = ['checkpoints', 'eta', 'pricing', 'captain', 'app_bug', 'payment', 'safety', 'other', 'lost_item'] as const;
 type Tag = typeof TAGS[number];
 type Person = { id: number; name: string; role: string; phone: string; orders?: number };
-type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number };
+type Message = { id: number; fromStaff: boolean; mine: boolean; body: string; orderId: number | null; createdAt: number;
+  senderId?: number | null; senderName?: string | null };
 type Row_ = { id: number; status: 'open' | 'closed'; orderId: number | null; tags: Tag[]; updatedAt: number; person: Person; waiting: boolean;
+  closedAt?: number | null; closedBy?: number | null; closedByName?: string | null; waitingSince?: number | null; dueAt?: number | null; overdue?: boolean;
   order: { id: number; service: string; status: string; from: string; to: string } | null;
   last: { body: string; fromStaff: boolean; createdAt: number } | null };
 type Detail = { id: number; status: 'open' | 'closed'; orderId: number | null; tags: Tag[]; person: Person; messages: Message[]; more: boolean;
+  closedAt?: number | null; closedBy?: number | null; closedByName?: string | null; waitingSince?: number | null; dueAt?: number | null; overdue?: boolean;
   order: { id: number; service: string; status: string; from: string; to: string; captain: string | null } | null };
 const code = (id: number) => ltr(orderCode(id));
 
@@ -70,17 +74,7 @@ export default function AdminSupport() {
     {rows && list.error && <ErrorText>{err(list.error)}</ErrorText>}
     {!rows ? (list.error ? <Loading failed={!!list.error} onRetry={list.reload} error={list.error} /> : <SkeletonList rows={4} />)
       : rows.length === 0 ? <Empty icon="chatbubbles-outline" title={c.supportNone} />
-      : <View>{rows.map(t => <Press key={t.id} onPress={() => setSelected(t.id)} accessibilityRole="button"
-        accessibilityLabel={[t.person.name, t.waiting ? c.supportWaiting : null, t.id === selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
-        style={[styles.row, t.id === selected && styles.rowOn]}>
-        <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
-          <Txt variant="label" numberOfLines={1} style={{ flex: 1 }}>{isolate(t.person.name)}</Txt>
-          {t.waiting && <AdminStatus tone="wait">{c.supportWaiting}</AdminStatus>}
-        </Row>
-        <Txt variant="micro">{[c[t.person.role as 'customer'] ?? t.person.role,
-          t.order ? `${code(t.order.id)} · ${fill(c.routeFromTo, { from: town(t.order.from), to: town(t.order.to) })}` : null].filter(Boolean).join(' · ')}</Txt>
-        {t.last && <Txt variant="caption" numberOfLines={2}>{isolate(t.last.body)}</Txt>}
-      </Press>)}
+      : <View>{rows.map(t => <InboxRow key={t.id} item={t} selected={t.id === selected} town={town} onPress={() => setSelected(t.id)} />)}
       {full && (shownLimit < 1000 ? <Button title={c.supportMoreConversations} variant="ghost" size="sm" onPress={loadMore} />
         : <Txt variant="caption">{c.supportListCap}</Txt>)}</View>}
   </View>;
@@ -112,9 +106,9 @@ export default function AdminSupport() {
 }
 
 function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: () => void; onChanged: () => unknown; drafts: { current: Record<number, string> } }) {
-  const { colors, palette } = useTheme();
+  const { palette } = useTheme();
   const styles = useStyles();
-  const { c, err, openLink, rtl, language } = useCopy();
+  const { c, err, openLink, language } = useCopy();
   const columns = useContext(WideContext) && !onBack;
   const { stamp } = useFormat();
   const { data, error, setData, reload } = useApi<Detail>(`/admin/support/${id}`, 15_000);
@@ -165,7 +159,7 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
     setDraft(next); requestId.current = null;
   };
   const toggleTag = (tag: Tag) => data && act('tags', `/admin/support/${id}/tags`,
-    { tags: data.tags.includes(tag) ? data.tags.filter(t => t !== tag) : [...data.tags, tag] });
+    { tags: data.tags.includes(tag) ? data.tags.filter(t => t !== tag) : [...data.tags, tag], expectedTags: data.tags });
 
   if (!data) return <View>
     {onBack && <Button title={c.back} variant="ghost" size="sm" onPress={onBack} />}
@@ -193,22 +187,11 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
       onCall={data.person.phone ? () => openLink(`tel:${data.person.phone}`) : undefined}
       callLabel={`${c.call} ${data.person.name}`}
     />
-    {data.order && <AdminLine>
-      <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
-        <Txt variant="label" style={{ flex: 1 }}>{`${code(data.order.id)} · ${fill(c.routeFromTo, { from: town(data.order.from), to: town(data.order.to) })}`}</Txt>
-        <Badge label={c[data.order.status as 'completed'] ?? data.order.status} status={data.order.status as never} />
-      </Row>
-      {data.order.captain && <Txt variant="caption">{isolate(data.order.captain)}</Txt>}
-    </AdminLine>}
+    <ThreadMeta data={data} stamp={stamp} />
+    {data.order && <OrderEvidence order={data.order} town={town} />}
     <View>
       {more && <Button title={c.supportEarlier} variant="ghost" size="sm" loading={loadingEarlier} disabled={loadingEarlier} onPress={loadEarlier} />}
-      <View style={{ gap: space[2] }}>{shown.map(m => <View key={m.id} accessible style={[styles.bubble, {
-        alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? colors.actionSoft : palette.muted }]}>
-        {m.fromStaff && <Txt variant="micro" style={{ color: palette.forest }}>{c.supportFromWind}</Txt>}
-        {m.orderId != null && m.orderId !== data.orderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
-        <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
-        <Txt variant="micro">{stamp(m.createdAt)}</Txt>
-      </View>)}</View>
+      <View style={{ gap: space[2] }}>{shown.map(m => <MessageBubble key={m.id} message={m} threadOrderId={data.orderId} stamp={stamp} />)}</View>
     </View>
     <AdminActions>
       <Button title={c.supportQuickDelay} variant="ghost" size="sm" disabled={!!busy} onPress={() => quick(c.supportQuickDelayText)} />
@@ -229,6 +212,64 @@ function Conversation({ id, onBack, onChanged, drafts }: { id: number; onBack?: 
       <Txt variant="label" style={{ color: data.tags.includes(tag) ? palette.onFill : palette.ink }}>{c[`tag_${tag}`]}</Txt>
     </Press>)}</Row>}
   </View>;
+}
+
+function InboxRow({ item: t, selected, town, onPress }: { item: Row_; selected: boolean; town: (place: string) => string; onPress: () => void }) {
+  const styles = useStyles();
+  const { c } = useCopy();
+  const waitLabel = t.waiting ? (t.overdue ? c.supportOverdue : c.supportWaiting) : null;
+  const routeText = t.order ? `${code(t.order.id)} · ${fill(c.routeFromTo, { from: town(t.order.from), to: town(t.order.to) })}` : null;
+  return <Press onPress={onPress} accessibilityRole="button"
+    accessibilityLabel={[t.person.name, waitLabel, selected ? c.supportSelected : null, t.last?.body].filter(Boolean).join('. ')}
+    style={[styles.row, selected && styles.rowOn]}>
+    <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
+      <Txt variant="label" numberOfLines={1} style={{ flex: 1 }}>{isolate(t.person.name)}</Txt>
+      {waitLabel && <AdminStatus tone={t.overdue ? 'error' : 'wait'}>{waitLabel}</AdminStatus>}
+    </Row>
+    <Txt variant="micro">{[c[t.person.role as 'customer'] ?? t.person.role, routeText].filter(Boolean).join(' · ')}</Txt>
+    {t.last && <Txt variant="caption" numberOfLines={2}>{isolate(t.last.body)}</Txt>}
+  </Press>;
+}
+
+function OrderEvidence({ order, town }: { order: NonNullable<Detail['order']>; town: (place: string) => string }) {
+  const { c } = useCopy();
+  const routeLabel = fill(c.routeFromTo, { from: town(order.from), to: town(order.to) });
+  return <AdminLine>
+    <Press accessibilityRole="link" accessibilityLabel={aloud(`${orderCode(order.id)} · ${routeLabel}`)}
+      onPress={() => router.push(`/order/${order.id}`)}>
+      <Row gap={space[2]} style={{ justifyContent: 'space-between' }}>
+        <Txt variant="label" style={{ flex: 1 }}>{`${code(order.id)} · ${routeLabel}`}</Txt>
+        <Badge label={c[order.status as 'completed'] ?? order.status} status={order.status as never} />
+      </Row>
+      {order.captain && <Txt variant="caption">{isolate(order.captain)}</Txt>}
+    </Press>
+  </AdminLine>;
+}
+
+function MessageBubble({ message: m, threadOrderId, stamp }: { message: Message; threadOrderId: number | null; stamp: (at: number) => string }) {
+  const { colors, palette } = useTheme();
+  const styles = useStyles();
+  const { c, rtl } = useCopy();
+  const author = m.senderName ? `${c.supportFromWind} · ${isolate(m.senderName)}` : c.supportFromWind;
+  return <View accessible style={[styles.bubble, {
+    alignSelf: m.fromStaff === rtl ? 'flex-start' : 'flex-end', backgroundColor: m.fromStaff ? colors.actionSoft : palette.muted }]}>
+    {m.fromStaff && <Txt variant="micro" style={{ color: palette.forest }}>{author}</Txt>}
+    {m.orderId != null && m.orderId !== threadOrderId && <Txt variant="micro">{fill(c.supportAboutOrder, { order: code(m.orderId) })}</Txt>}
+    <Txt selectable style={{ color: palette.ink }}>{isolate(m.body)}</Txt>
+    <Txt variant="micro">{stamp(m.createdAt)}</Txt>
+  </View>;
+}
+
+function ThreadMeta({ data, stamp }: { data: Detail; stamp: (at: number) => string }) {
+  const { c } = useCopy();
+  if (data.status === 'closed') {
+    const label = [c.supportClosed, data.closedByName && isolate(data.closedByName), data.closedAt != null && stamp(data.closedAt)].filter(Boolean).join(' · ');
+    return <AdminStatus>{label}</AdminStatus>;
+  }
+  if (data.dueAt != null) {
+    return <AdminStatus tone={data.overdue ? 'error' : 'wait'}>{`${data.overdue ? c.supportOverdue : c.supportWaiting} · ${stamp(data.dueAt)}`}</AdminStatus>;
+  }
+  return null;
 }
 
 const useStyles = themedStyles((palette, { colors }) => StyleSheet.create({
