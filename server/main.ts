@@ -40,12 +40,17 @@ import { registerRecentRecipientRoutes } from './domain/recent-recipients.ts';
 import { pendingShopRequests, registerShop, shopTables, type ShopBatch, type ShopDeps } from './domain/shop.ts';
 import { captainBookSql, captainTripPaySql } from './domain/shop-refund-books.ts';
 import { serveMedia, deleteShopMedia } from './domain/shop-media.ts';
+import {
+  findErasureHold, lockActiveCustomerForQuote, recordDeletionEntry, recordDeletionIfMissing,
+  replayDeletedAccounts, resolveDeletionLedgerPath, scrubAccountData, scrubDeletedQuotesForDb,
+  type AccountErasureDeps, type DeletionEntry,
+} from './domain/account-erasure.ts';
 import { cashOwed, sumMinor } from './domain/money.ts';
 import { logServerError } from './domain/diagnostics.ts';
 import { hashPassword as createPasswordHash, verifyPassword, PasswordBusyError, closePasswordHasher } from './domain/passwords.ts';
 import { SESSION_DAYS, SESSION_IDLE_DAYS } from './domain/session-policy.ts';
 import { previewProfiles } from './domain/account-profiles.ts';
-import { applicationDetails, applicationsOf, carWords, correctApplication, forgetApplications, registerCaptainReviewRoutes, saveApplication, type ApplicationDetails } from './domain/captain-review.ts';
+import { applicationDetails, applicationsOf, carWords, correctApplication, registerCaptainReviewRoutes, saveApplication, type ApplicationDetails } from './domain/captain-review.ts';
 import { captainActivity, captainGrant, captainHasWork, captainOfflineReason, captainOnline, defaultMode, expireCaptainAvailability, hasCaptainProfile, registerModeRoutes, setCaptainAvailability, setCaptainOffline, supportedMode, switchSessionMode } from './domain/session-mode.ts';
 import { initializeSqliteModeSwitching, modeActivationKey } from './db/account-profiles.ts';
 import { addressBlock, clientAddress } from './domain/client-address.ts';
@@ -83,7 +88,7 @@ import { alertAccountId, alertState, alertTarget, registerAlertAccountRoutes } f
 import { registerOutboxAdminRoutes, SqlitePushOutbox, type DeliveryOutcome, type SqliteOutboxRow } from './domain/sqlite-outbox.ts';
 import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
-import { orderPairBlocks, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
+import { orderPairBlocks, orderPairBlocked, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { addressExposure, contactWindowStart, orderViewer, shopStops } from './domain/order-privacy.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
 import { ordersListQuery } from './domain/orders-query.ts';
@@ -106,7 +111,7 @@ import {
   resolveSubscriptionPlan, subscriptionAdminEligibility, subscriptionIdempotentAction, subscriptionRowStatus,
 } from './domain/subscriptions.ts';
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { accessSync, closeSync, constants, createReadStream, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, createReadStream, existsSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompress, gzip } from 'node:zlib';
@@ -2166,18 +2171,8 @@ route('POST', '/api/me/password', async ({ user, body, req }) => {
 
 // Store rules require in-app account deletion. Orders stay for accounting, stripped of personal data.
 // Migration 36 lets the quote guard accept only this scrub: personal fields to ''/NULL, the fare untouched.
-const scrubQuotesSql = `UPDATE quotes SET pickup_note = '', dropoff_note = '', contact = '', pickup_contact = NULL, recipient_name = NULL,
-  recipient_phone = NULL, detail = '', pickup_lat = NULL, pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, itinerary_hash = ''`; // the hash covers the phones
 export async function scrubDeletedQuotes(customerId?: number) { // exported for the quotes test
-  const target = customerId === undefined ? "customer_id IN (SELECT id FROM users WHERE phone LIKE 'deleted-%')" : 'customer_id = ?';
-  const due = `SELECT id FROM quotes WHERE ${target} AND (contact <> '' OR pickup_note <> '' OR dropoff_note <> '' OR detail <> ''
-    OR pickup_lat IS NOT NULL OR dropoff_lat IS NOT NULL OR pickup_contact IS NOT NULL OR recipient_phone IS NOT NULL OR recipient_name IS NOT NULL OR itinerary_hash <> '')
-    LIMIT 200`;
-  const params = customerId === undefined ? [] : [customerId];
-  // SQLite has no SKIP LOCKED; the statement waits on the in-process write lock instead.
-  if (persistence.backend === 'sqlite') return (await run(`${scrubQuotesSql} WHERE id IN (${due})`, ...params)).changes;
-  return (await run(`WITH due AS (${due} FOR UPDATE SKIP LOCKED) ${scrubQuotesSql.replace('UPDATE quotes SET', 'UPDATE quotes q SET')} FROM due WHERE q.id = due.id`,
-    ...params)).changes;
+  return scrubDeletedQuotesForDb(persistence, customerId === undefined ? undefined : { customerId });
 }
 // A quote nobody booked holds a customer's notes, phones and pins for no purpose once it has expired: keep a day, then delete.
 // Only unconsumed quotes (an order or payment references consumed ones); the guard blocks UPDATE, not DELETE.
@@ -2187,169 +2182,49 @@ export async function purgeExpiredQuotes(now = Date.now()) {
   return (await run('WITH due AS (SELECT id FROM quotes WHERE consumed_at IS NULL AND expires_at < ? LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE FROM quotes q USING due WHERE q.id = due.id', now - DAY)).changes;
 }
 
-const placeCodeSharesExist = async () => persistence.backend === 'postgres'
-  ? !!(await one("SELECT to_regclass('place_code_shares') AS t"))?.t
-  : !!(await one("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'place_code_shares'"));
-// Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
-async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
-  if (await shopTables(persistence)) {
-    await deleteShopMedia(persistence, userId);
-    // Customers keep the shop's name on their past orders. Its phone and licence go, and shopOwnerActive() hides it everywhere else.
-    await run("UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ? WHERE owner_user_id = ?", Date.now(), userId);
-    // Each order copied the shop's phone as its pickup contact. Empty, not NULL: NULL falls back to the customer's own number.
-    await run("UPDATE orders SET pickup_contact = '' WHERE id IN (SELECT s.order_id FROM shop_orders s JOIN merchants m ON m.id = s.merchant_id WHERE m.owner_user_id = ?)", userId);
-  }
-  await loginThrottle.forget(String(phone ?? ''), (await one('SELECT email FROM users WHERE id = ?', userId))?.email?.toLowerCase());
-  (await run(`UPDATE users SET name = '—', phone = ?, email = NULL, phone_verified_at = NULL, email_verified_at = NULL, entra_oid = NULL,
-    approved_at = NULL, consent_at = NULL, consent_version = NULL, password = '', status = 'blocked', vehicle = NULL, plate = NULL,
-    heading_city = NULL, heading_until = NULL WHERE id = ?`, `deleted-${userId}`, userId));
-  await run('DELETE FROM captain_profiles WHERE user_id = ?', userId);
-  await forgetApplications(persistence, userId);
-  await run('UPDATE users SET captain_state = NULL WHERE id = ?', userId);
-  await phoneIdentity.forget(userId, phone, actorId);
-  (await run(`UPDATE orders SET contact = '', pickup_contact = '', recipient_name = '', recipient_phone = NULL, handover_code = NULL, pickup_code = NULL, return_code = NULL, exception_detail = NULL, pickup_note = '', dropoff_note = '', detail = '', pickup_lat = NULL, pickup_lng = NULL, booked_pickup_lat = NULL, booked_pickup_lng = NULL, dropoff_lat = NULL, dropoff_lng = NULL, share_token_hash = NULL
-    WHERE customer_id = ?`, userId));
-  await run('DELETE FROM pickup_changes WHERE customer_id = ?', userId);
-  // T33: the privacy scrub follows the capability on both backends (destination_changes hosts proposals).
-  if ((await destinationAvailable(persistence))) await run("UPDATE destination_changes SET original = '[]', dropoff_note = '', dropoff_lat = NULL, dropoff_lng = NULL WHERE customer_id = ?", userId);
-  (await run('DELETE FROM driver_locations WHERE driver_id = ?', userId));
-  (await run('DELETE FROM saved_places WHERE user_id = ?', userId));
-  // No route writes place_code_shares any more; rows from earlier releases are still personal data.
-  if (await placeCodeSharesExist()) (await run('DELETE FROM place_code_shares WHERE owner_user_id = ?', userId));
-  if (await pairBlocksTableReady(persistence)) (await run('DELETE FROM user_pair_blocks WHERE blocker_id = ? OR blocked_id = ?', userId, userId));
-  (await run('DELETE FROM hidden_recipients WHERE user_id = ?', userId)); // the phones they hid are personal data too
-  // Public place submissions are separate from private saved places. Approved rows keep their
-  // content for other customers, while the deleted account and every audit actor are detached.
-  // A deleted customer's unreviewed proposals leave the queue with submitted PII scrubbed; published places stay without their author.
-  (await run("INSERT INTO place_suggestion_audit (suggestion_id, actor_id, action, reason, created_at) SELECT id, NULL, 'hide', 'account_deleted', ? FROM place_suggestions WHERE author_id = ? AND status = 'pending'", Date.now(), userId));
-  (await run("UPDATE place_suggestions SET status = 'hidden', review_reason = 'account_deleted', name_ar = '—', name_en = '', phone = '', website = '', hours = '', note = '', lat = 0, lng = 0, reviewed_at = ?, updated_at = ? WHERE author_id = ? AND status = 'pending'", Date.now(), Date.now(), userId));
-  (await run("UPDATE place_suggestions SET author_id = NULL WHERE author_id = ?", userId));
-  (await run("UPDATE place_suggestion_audit SET actor_id = NULL WHERE actor_id = ?", userId));
-  (await run("UPDATE place_withdrawals SET created_by = NULL WHERE created_by = ?", userId));
-  (await run("UPDATE place_withdrawals SET restored_by = NULL WHERE restored_by = ?", userId));
-  (await run("UPDATE place_withdrawal_audit SET actor_id = NULL WHERE actor_id = ?", userId));
-  (await run('DELETE FROM email_codes WHERE user_id = ?', userId));
-  await clearFirebaseReset(userId);
-  await run('DELETE FROM recovery_email_proofs WHERE user_id = ?', userId);
-  (await run('DELETE FROM push_subscriptions WHERE user_id = ?', userId));
-  (await deleteNativePushTokens('user_id = ?', userId));
-  if (persistence.backend === 'sqlite') {
-    await run('DELETE FROM push_outbox WHERE user_id = ?', userId); // each row holds a device's push address
-    // The papers log is append-only and names the vehicle by id, so the record stays and the plate goes. A plate belongs to one captain,
-    // so keeping it would also refuse the car's next driver.
-    await run(`UPDATE driver_doc_vehicles SET plate = 'deleted-' || id, state = 'suspended', updated_at = ?
-      WHERE id IN (SELECT vehicle_id FROM driver_doc_eligibility WHERE driver_id = ?)`, Date.now(), userId);
-  } else if (await measuredCapability(persistence)) {
-    // PostgreSQL lets captains share a vehicle: it keeps its plate while another of them still has an account.
-    await run(`UPDATE vehicles v SET plate = 'deleted-' || v.id, state = 'suspended', revision = v.revision + 1, updated_at = ?
-      WHERE v.id IN (SELECT vehicle_id FROM driver_vehicles WHERE driver_id = ? UNION SELECT vehicle_id FROM driver_eligibility WHERE driver_id = ?)
-        AND NOT EXISTS (SELECT 1 FROM (SELECT driver_id, vehicle_id FROM driver_vehicles UNION SELECT driver_id, vehicle_id FROM driver_eligibility) d
-          JOIN users u ON u.id = d.driver_id WHERE d.vehicle_id = v.id AND d.driver_id <> ? AND u.phone NOT LIKE 'deleted-%')`,
-    Date.now(), userId, userId, userId);
-  }
-  (await run('UPDATE referral_codes SET active = 0 WHERE user_id = ?', userId)); // the code stops working and is never reissued
-  (await run("UPDATE checkpoint_reports SET note = '' WHERE reporter_id = ?", userId));
-  (await run('DELETE FROM checkpoint_confirmations WHERE user_id = ?', userId));
-  (await run("UPDATE order_messages SET body = '—' WHERE sender_id = ?", userId));
-  (await run("UPDATE support_messages SET body = '—' WHERE sender_id = ?", userId)); // their words to support go too
-  (await run("UPDATE support_threads SET status = 'closed', closed_at = ? WHERE user_id = ? AND status = 'open'", Date.now(), userId));
-  // Release review, 18 Nov: four more places held a deleted customer's words, phones or positions.
-  (await run("UPDATE order_disputes SET reason = '—' WHERE customer_id = ?", userId));
-  (await run("UPDATE safety_incidents SET note = '', lat = NULL, lng = NULL WHERE reporter_id = ?", userId));
-  if (persistence.backend === 'postgres') {
-    if ((await one("SELECT to_regclass('command_results') AS t"))?.t) {
-      (await run('DELETE FROM command_results WHERE actor_id = ?', userId)); // replies hold full order JSON
-      // A replay keeps its decision and rereads the redacted order through current authorization.
-      // ponytail: scans every stored order reply (captains, admins and merchants all hold some); deletion is rare. Add an order_id
-      // column to command_results if this ever shows in deletion latency.
-      (await run(`WITH order_replies AS MATERIALIZED (
-        SELECT actor_id, command_id, CASE WHEN pg_input_is_valid(response, 'jsonb') THEN response::jsonb END AS body
-        FROM command_results WHERE http_status = 200 AND response LIKE '%"pickupCity"%'
-      )
-      UPDATE command_results c SET response = json_build_object('redactedOrderId', o.id)::text
-      FROM orders o JOIN order_replies r ON r.body ->> 'id' = o.id::text
-      WHERE o.customer_id = ? AND r.body ->> 'pickupCity' IS NOT NULL AND c.actor_id = r.actor_id AND c.command_id = r.command_id`, userId));
-    }
-    // A quote held by an in-flight booking is skipped, not waited on (the deletion must not stall behind it);
-    // scrubDeletedQuotes() below catches it once that booking ends.
-    if ((await quotesAvailable(persistence))) while ((await scrubDeletedQuotes(userId)) === 200) { /* every unlocked quote of this customer, 200 at a time */ }
-  }
-  // SQLite always has the quotes table. Scrub inside this transaction whether or not WIND_SQLITE_QUOTES is on now:
-  // quotes issued while it was on must not keep a deleted customer's phones and pins.
-  if (persistence.backend === 'sqlite') while ((await scrubDeletedQuotes(userId)) === 200) { /* 200 at a time */ }
-  (await run("DELETE FROM subscriptions WHERE user_id = ? AND status = 'pending'", userId));
-  (await run('DELETE FROM sessions WHERE user_id = ?', userId));
-}
-
 // The deletion ledger sits beside the database, outside every backup, and names no one: an old backup brings deleted accounts back,
 // and only this file says who had left.
-const deletionLedger = process.env.WIND_DELETION_LEDGER_PATH?.trim()
-  || (production && persistence.backend === 'sqlite' ? resolve(dirname(process.env.DB_PATH!), 'deletions.jsonl') : null);
-type DeletionEntry = { userId: number; createdAt: number; reason: 'admin' | 'self' | 'recorded_later' | 'not_deleted' };
-function recordDeletion(entry: DeletionEntry) {
-  if (!deletionLedger) return;
-  // The service user owns the folder: a link planted there must never lead a root-run command to another file.
-  const fd = openSync(deletionLedger, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
-  try {
-    const file = fstatSync(fd);
-    if (!file.isFile() || file.nlink !== 1) throw new Error('The deletion ledger must be a plain file');
-    if (process.platform !== 'win32') {
-      fchmodSync(fd, 0o600);
-      if (process.getuid?.() === 0) { // an operator's command run as root must not lock the service out of the file
-        const folder = statSync(dirname(deletionLedger));
-        fchownSync(fd, folder.uid, folder.gid);
-      }
-    }
-    writeSync(fd, `\n${JSON.stringify({ schemaVersion: 2, ...entry, deletedAt: Date.now() })}`, undefined, 'utf8'); // a line cut short by a crash cannot swallow this one
-    fsyncSync(fd);
-  } finally { closeSync(fd); }
+const deletionLedger = resolveDeletionLedgerPath({ env: process.env, backend: persistence.backend, production });
+const erasureDeps = (): AccountErasureDeps => ({
+  db: persistence,
+  activeSql,
+  ledgerPath: deletionLedger,
+  logServerError,
+  cashSettlementPending,
+  forgetLoginThrottle: (phone, email) => loginThrottle.forget(phone, email),
+  serializePhoneIdentity: () => phoneIdentity.serialize(),
+  forgetPhoneIdentity: (userId, phone, actorId) => phoneIdentity.forget(userId, phone, actorId),
+  deleteNativePushTokens,
+  wakeOrderLive,
+});
+
+// Everything a deleted account's owner left in Wind. deleteAccount() checks that they may go; a restored backup replays it as it is.
+async function eraseAccount(userId: number, phone: unknown, actorId: number | null) {
+  await scrubAccountData(erasureDeps(), { userId, phone, actorId });
 }
-/** Who left, by id and sign-up time: after an older backup is restored the same id can belong to someone else. The last line for an account wins. */
-function readDeletions() {
-  const left = new Map<string, boolean>();
-  if (existsSync(deletionLedger!)) for (const line of readFileSync(deletionLedger!, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const { userId, createdAt, reason } = JSON.parse(line);
-      if (!Number.isSafeInteger(userId) || !Number.isSafeInteger(createdAt)) throw new Error('incomplete');
-      left.set(`${userId}:${createdAt}`, reason !== 'not_deleted');
-    } catch (error) {
-      logServerError('deletion_ledger_corrupt_line', error);
-    }
-  }
-  return (user: Row) => left.get(`${user.id}:${user.created_at}`) === true;
-}
-/** Runs before the server listens. restore.sh leaves a deletion_replay table in the copy it installs; every account the ledger names is
- *  then erased again and the table goes, in one transaction. Accounts deleted before the ledger existed are added to it. */
+
+/** Runs before the server listens. A restore leaves a deletion_replay table in the copy it installs; every account the ledger names is
+ *  then erased again and the table goes, in one transaction. Works on both SQLite and PostgreSQL. */
 export async function replayDeletions() {
-  if (persistence.backend !== 'sqlite' || !deletionLedger) return 0;
-  const restored = !!await one("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deletion_replay'");
-  let erased = 0;
-  try {
-    const left = readDeletions();
-    if (restored) await writeTransaction(async () => {
-      for (const user of await all('SELECT id, phone, created_at FROM users')) if (left(user)) {
-        const id = Number(user.id);
-        // The backup can predate the end of a job. Its other party is still a customer or captain, so support has to finish it.
-        const open = await all(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, id, id);
-        if (open.length) console.error(`Wind API: orders ${open.map(o => o.id).join(', ')} are open for an account that was deleted later; support must close them`);
-        await eraseAccount(id, user.phone, null);
-        if (!String(user.phone).startsWith('deleted-')) erased++;
-      }
-      await run('DROP TABLE deletion_replay');
-    });
-    for (const user of await all('SELECT id, phone, created_at FROM users')) {
-      const gone = String(user.phone).startsWith('deleted-');
-      if (gone && !left(user)) recordDeletion({ userId: Number(user.id), createdAt: Number(user.created_at), reason: 'recorded_later' });
-      // Never erased here: this is a crash between the ledger and the commit, or a database put back without restore.sh. Someone has to look.
-      if (!gone && left(user)) console.error(`Wind API: account ${user.id} is in the deletion ledger but still open; check whether its deletion finished`);
-    }
-  } catch (error) {
-    if (restored) throw error; // never open a restored backup with deleted accounts in it
-    logServerError('deletion_ledger_failed', error); // ordinary starts remain available while the ledger is repaired
-  }
-  return erased;
+  return replayDeletedAccounts(erasureDeps(), {
+    writeTransaction,
+    erase: target => eraseAccount(target.userId, target.phone, target.actorId ?? null),
+  });
 }
+async function createLockedQuoteRecord(req: IncomingMessage, userId: number, input: Record<string, unknown>, feasibility: Awaited<ReturnType<typeof evaluateQuoteFeasibility>>) {
+  const token = bearer(req);
+  return writeTransaction(async () => {
+    await lockActiveCustomerForQuote({
+      db: persistence,
+      userId,
+      sessionHash: token ? sha(token) : null,
+      recheck: () => authenticate(req, false),
+      fail,
+    });
+    return createQuoteRecord(persistence, input as any, feasibility);
+  });
+}
+
 async function deleteAccount(user: User, actorId: number | null, proof?: { sessionHash: string; passwordHash?: string } & Partial<EntraProof>) {
   let recorded: DeletionEntry | undefined;
   (await persistence.exec('BEGIN IMMEDIATE'));
@@ -2367,29 +2242,25 @@ async function deleteAccount(user: User, actorId: number | null, proof?: { sessi
       if (proof.passwordHash !== undefined && current?.password !== proof.passwordHash) fail(401, 'wrong_password');
       if (proof.oid !== undefined && (current?.entra_oid !== proof.oid || !proof.challengeHash || !proof.tokenHash || !proof.expiresAt || proof.expiresAt <= now || !proof.authenticatedAt || proof.authenticatedAt < now - 5 * 60_000 - 999)) fail(401, 'invalid_token');
     }
-    (await cashSettled(user.id));
-    if ((await one(`SELECT id FROM orders WHERE (customer_id = ? OR driver_id = ?) AND status IN ('requested','searching',${activeSql})`, user.id, user.id)))
-      fail(409, 'active_orders');
-    // A shop cannot answer orders or settle money once its owner is gone, so open orders and unpaid goods are finished first.
-    const ownedShop = await shopTables(persistence)
-      ? await one(`SELECT id FROM merchants WHERE owner_user_id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, user.id) : null;
-    if (ownedShop) {
-      if (await one(`SELECT 1 FROM shop_orders s JOIN orders o ON o.id = s.order_id WHERE s.merchant_id = ? AND o.status IN ('requested','searching',${activeSql}) LIMIT 1`, ownedShop.id))
-        fail(409, 'active_orders');
-      if (Number((await one("SELECT COALESCE(SUM(amount_agorot), 0) AS n FROM shop_ledger WHERE book = 'merchant' AND merchant_id = ?", ownedShop.id))!.n) > 0) fail(409, 'cash_outstanding'); // what Wind owes the shop; a debt to Wind stays in the ledger
+    const alreadyDeleted = Boolean(current && String(current.phone).startsWith('deleted-'));
+    if (!alreadyDeleted) {
+      const hold = await findErasureHold(erasureDeps(), { userId: user.id });
+      if (hold) fail(409, hold);
+      if (proof?.oid) await spendEntraProof(proof as EntraProof);
     }
-    if (proof?.oid) await spendEntraProof(proof as EntraProof);
     await eraseAccount(user.id, current?.phone, actorId);
-    if (actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
+    if (!alreadyDeleted && actorId !== null && actorId !== user.id) (await run(`INSERT INTO security_events (actor_id, order_id, action, detail, created_at) VALUES (?, NULL, 'ACCOUNT_DELETED_BY_ADMIN', ?, ?)`,
       actorId, JSON.stringify({ targetId: user.id }), Date.now()));
     // S-03: durably append and fsync zero-PII deletion tombstone BEFORE commit (rolling back if the ledger write fails)
     // and enforce 0600 permissions even when the ledger file already exists.
-    recorded = { userId: user.id, createdAt: Number(current!.created_at), reason: actorId !== null && actorId !== user.id ? 'admin' : 'self' };
-    recordDeletion(recorded);
+    recorded = recordDeletionIfMissing({ ledgerPath: deletionLedger, current, userId: user.id, actorId, alreadyDeleted, logServerError });
     (await persistence.exec('COMMIT'));
   } catch (error) {
     (await persistence.exec('ROLLBACK'));
-    if (recorded) try { recordDeletion({ ...recorded, reason: 'not_deleted' }); } catch (e) { logServerError('deletion_ledger_failed', e); } // the account stays open
+    if (recorded && recorded.reason !== 'recorded_later') {
+      try { recordDeletionEntry({ ledgerPath: deletionLedger, entry: { ...recorded, reason: 'not_deleted' } }); }
+      catch (e) { logServerError('deletion_ledger_failed', e); }
+    }
     throw error;
   }
   corridorBoard.invalidate();
@@ -3325,7 +3196,7 @@ function riderConsent(user: User, service: unknown, contact: string | null, pick
   if (service === 'ride' && ((effective != null && effective !== own) || (contact != null && contact !== own)) && consent !== true)
     fail(400, 'rider_consent_needed');
 }
-route('POST', '/api/price', async ({ user, body }) => {
+route('POST', '/api/price', async ({ user, body, req }) => {
   need(user, 'customer');
   needActive(user);
   if (await intake.isPaused()) fail(503, 'intake_paused');
@@ -3412,7 +3283,7 @@ route('POST', '/api/price', async ({ user, body }) => {
     tariffVersion,
     declaredScope,
   };
-  const record = (await createQuoteRecord(persistence, input as any, feasibility));
+  const record = await createLockedQuoteRecord(req, user.id, input, feasibility);
   const etaBand = { minSeconds: record.eta_min_seconds, maxSeconds: record.eta_max_seconds };
   const reasons = record.reasons;
   const disclosures = record.disclosures;
@@ -3513,6 +3384,7 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     const quoteId = String(body.quoteId);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(quoteId)) fail(400, 'invalid_quote');
     if (!(await quotesAvailable(persistence))) fail(409, 'quotes_unavailable');
+    if (authorize) user = await authorize();
     // Lock quote for consumption; re-evaluate prohibition with current evidence before committing.
     const quoted = (await fetchQuoteForUpdate(persistence, quoteId)) ?? fail(404, 'quote_not_found');
     if (Number(quoted.customer_id) !== user.id) fail(404, 'quote_not_found');
@@ -6637,7 +6509,7 @@ route('POST', '/api/admin/users/:id/approve', async ({ user, params, body }) => 
 route('DELETE', '/api/admin/users/:id', async ({ user, params }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail);
-  const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%' AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
+  const target = (await one("SELECT * FROM users WHERE id = ? AND phone NOT LIKE 'partner:%'", Number(params[0]))) ?? fail(404, 'not_found');
   if (target.role === 'admin') fail(409, 'cannot_change_admin');
   return (await deleteAccount((await toUser(target)), user.id));
 });

@@ -96,6 +96,7 @@ const suites = [
   "entra.test.mjs",
   "entra-result.test.mjs",
   "account-delete-ui.test.mjs",
+  "account-erasure-sqlite.test.mjs",
   "session-idle.test.mjs",
   "session-recovery.test.mjs",
   "phone-acs.test.mjs",
