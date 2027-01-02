@@ -174,6 +174,12 @@ try {
     ownerPhone: f.customer.user.phone, phone: f.customer.user.phone, name: 'Synthetic Role Matrix Shop', kind: 'bakery', city: 'tulkarm',
     point: { latitude: 32.312, longitude: 35.029 }, licenceNo: 'Synthetic Licence', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86_400_000,
   } });
+  const rejectedOwner = await f.account();
+  const { merchant: rejectedMerchant } = await f.call('/admin/merchants', { token, body: {
+    ownerPhone: rejectedOwner.user.phone, phone: rejectedOwner.user.phone, name: 'Synthetic Rejected Onboarding', kind: 'bakery', city: 'tulkarm',
+    point: { latitude: 32.312, longitude: 35.029 }, licenceNo: 'Synthetic Rejected Licence', payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100, licenceExpiresAt: Date.now() + 86_400_000,
+  } });
+  await f.call(`/admin/merchants/${rejectedMerchant.id}/reject`, { token, body: { reason: 'Incomplete documents', expectedUpdatedAt: rejectedMerchant.updatedAt } });
   const statement = `/admin/merchants/${merchant.id}/statement`;
   await f.other(statement, { token });
   const attention = '/admin/shop/attention', driverDocs = `/admin/driver-docs/${driverId}`;
@@ -248,8 +254,19 @@ try {
     assert.equal(stats.openSupport !== null, staffRole === 'support', staffRole);
     if (staffRole === 'finance') {
       const visible = (await f.other('/admin/merchants', { token })).merchants;
-      assert.equal(visible.some(item => item.id === merchant.id), false, 'finance unscoped /admin/merchants excludes pending onboarding applications');
+      assert.equal(visible.some(item => item.id === merchant.id || item.id === rejectedMerchant.id), false, 'finance unscoped /admin/merchants excludes pending and rejected onboarding applications');
       assert.equal((await f.other('/admin/merchants?status=rejected', { token, expect: 403 })).error, 'forbidden', 'finance /admin/merchants?status=rejected');
+      for (const [label, targetId] of [['pending', merchant.id], ['rejected', rejectedMerchant.id]]) {
+        const before = await f.db.one('SELECT payout_terms_verified_at, payout_channel, payout_terms_version, updated_at FROM merchants WHERE id=?', targetId);
+        for (const guard of [{ expectedTermsVersion: Number(before.payout_terms_version) }, { expectedUpdatedAt: Number(before.updated_at) }]) {
+          const refused = await post(f.b.base, `/admin/merchants/${targetId}`, owner, {
+            verifyPayout: true, ...guard, payoutChannel: 'office_cash', payoutFrequency: 'weekly', payoutMinAgorot: 100,
+          });
+          assert.deepEqual([refused.status, refused.data], [403, { error: 'forbidden' }], `finance verifyPayout blocked on ${label} merchant`);
+        }
+        const after = await f.db.one('SELECT payout_terms_verified_at, payout_channel, payout_terms_version, updated_at FROM merchants WHERE id=?', targetId);
+        assert.deepEqual(after, before, `finance verifyPayout leaves ${label} onboarding merchant unchanged`);
+      }
     }
     for (const path of protectedReads) {
       if (allowed.includes(path)) await f.other(path, { token });
