@@ -143,7 +143,7 @@ test('booking error classification keeps uncertain replies and retry policy dura
     assert.equal(classifyBookingApiError(code, 409, false).requoteAfterExpiry, true, code);
     assert.equal(classifyBookingApiError(code, 409, true).requoteAfterExpiry, false, `${code} on a retry keeps the sent quote`);
   }
-  for (const code of ['invalid_promo', 'promo_used', 'invite_first_order_only']) {
+  for (const code of ['invalid_promo', 'promo_used', 'invite_first_order_only', 'promo_wrong_service']) {
     assert.equal(classifyBookingApiError(code, 400, false).refreshPromo, true, code);
     assert.equal(classifyBookingApiError(code, 400, true).refreshPromo, false, code);
   }

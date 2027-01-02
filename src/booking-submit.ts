@@ -216,7 +216,7 @@ export type BookingApiErrorActions = {
 const protectedBookingStatuses = new Set([401, 408, 426, 429]);
 const preservedBookingCodes = new Set(['idempotency_conflict', 'booking_command_expired']);
 const requoteBookingCodes = new Set(['quote_expired', 'quote_consumed', 'itinerary_changed', 'quote_not_found']);
-const refreshPromoCodes = new Set(['invalid_promo', 'promo_used', 'invite_first_order_only']);
+const refreshPromoCodes = new Set(['invalid_promo', 'promo_used', 'invite_first_order_only', 'promo_wrong_service']);
 
 function isClearableBookingStatus(input: { status: number | undefined }) {
   return typeof input.status === 'number' && input.status > 0 && input.status < 500 && !protectedBookingStatuses.has(input.status);

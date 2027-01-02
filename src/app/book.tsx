@@ -866,7 +866,7 @@ function BookForm() {
   // A checked code holds for the fare it was checked against; the server re-checks it on booking.
   const applied = pending ? (pending.payload.promoCode ? { code: pending.payload.promoCode, discount: pending.payload.expectedDiscount ?? 0 } : null)
     : promo && promo.price === price && promo.service === service ? promo : null;
-  const pay = price - (applied?.discount ?? 0);
+  const pay = Math.round((price - (applied?.discount ?? 0)) * 100) / 100;
   const routeClosedNow = service === 'parcel' && !pending && routeChosen && !parcelNeedsPin && !quoting && !quoteFailed && !!smart && smart.closed.length > 0 && scheduledFor === null;
   const submitBlocked = !ready || locating || (!!pending && resolving) || (!pending && (quoting || quoteFailed || parcelNeedsPin || routeClosedNow || checking || !available));
   const promoBlocked = locked || !routeChosen || scopeIncomplete || quoting || quoteFailed;

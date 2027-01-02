@@ -257,11 +257,11 @@ for (const [label, overrides] of [
     assert.equal(h.calls.setChecking.includes(true), false, 'checking must not be set');
   });
 }
-await check('applyPromo checks the typed code against the current price', async () => {
+await check('applyPromo checks the typed code against the current price and service', async () => {
   const h = harness();
   await h.applyPromo('SAVE5');
-  assert.deepEqual(h.calls.posts, [{ path: '/promos/check', body: { code: 'SAVE5', price: 48 } }]);
-  assert.deepEqual(h.calls.setPromo, [{ code: 'SAVE5', discount: 5, price: 48 }]);
+  assert.deepEqual(h.calls.posts, [{ path: '/promos/check', body: { code: 'SAVE5', price: 48, service: 'parcel' } }]);
+  assert.deepEqual(h.calls.setPromo, [{ code: 'SAVE5', discount: 5, price: 48, service: 'parcel' }]);
   assert.deepEqual(h.calls.setChecking, [true, false]);
 });
 

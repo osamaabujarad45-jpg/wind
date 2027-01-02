@@ -11,7 +11,7 @@ export const BOOKING_COMMAND_TTL_MS = 10 * 60_000;
 const SETTLED_AFTER_MS = 30_000;
 
 function validDiscount(amount: unknown): boolean {
-  return typeof amount === 'number' && Number.isFinite(amount) && amount > 0 && amount <= 100
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 && amount <= 100
     && Number(amount.toFixed(2)) === amount;
 }
 
