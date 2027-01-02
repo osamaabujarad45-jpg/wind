@@ -23,7 +23,7 @@ import {
   type VariantSelection,
 } from '../../src/shop-variants.ts';
 import { listAdminMerchants } from './merchant-admin-list.ts';
-import { hasPayoutInput, privatePayout, savePayoutTerms, verifyMerchantTerms } from './merchant-payout-terms.ts';
+import { hasPayoutInput, readPrivatePayout, requirePayoutTermsReady, savePayoutTerms, verifyMerchantTerms } from './merchant-payout-terms.ts';
 import { needStaff, staffActor } from './ops.ts';
 import { attentionRows, cancellationRecipients, cancellationView, withAttention } from './shop-attention.ts';
 import { eventsMatchConsent, hasUniqueLineIds, matchesAppliedChanges, planConsentReplay } from './shop-basket-replay.ts';
@@ -251,13 +251,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
       ...(preloaded?.rating !== undefined && { rating: preloaded.rating, ratingCount: preloaded.ratingCount ?? null }),
       ...((operator || owner) && { updatedAt: Number(m.updated_at), commissionBps: Number(m.commission_bps), licenceNo: m.licence_no, licenceExpiresAt: Number(m.licence_expires_at),
         rejectedAt: m.rejected_at == null ? null : Number(m.rejected_at), rejectReason: m.reject_reason ?? null, autoPublish: m.auto_publish !== 0, publishedAt: m.published_at == null ? null : Number(m.published_at) }),
-      ...(owner && privatePayout(m)),
+      ...(owner && await readPrivatePayout(db, m)),
       ...(operator && { ownerPhone: preloaded && 'ownerPhone' in preloaded ? preloaded.ownerPhone : (await db.one('SELECT phone FROM users WHERE id = ?', m.owner_user_id))?.phone }) };
   }
   // Only write endpoints that have pinned platform/finance authority may use this projection.
   const managedMerchant = async (id: number) => {
     const row = (await db.one('SELECT * FROM merchants WHERE id = ?', id))!;
-    return { ...await merchantView(row, true), ...privatePayout(row) };
+    return { ...await merchantView(row, true), ...await readPrivatePayout(db, row) };
   };
   const parseVariantGroupsStrict = (raw: unknown): { ok: true; groups: ItemVariantGroup[] } | { ok: false } => {
     if (raw == null || (typeof raw === 'string' && !raw.trim())) return { ok: true, groups: [] };
@@ -398,6 +398,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     if (user.accountMode !== 'shop') need(user, 'customer');
     needActive(user);
     await available();
+    await requirePayoutTermsReady(deps);
     await deps.limit(deps.identityKey('merchant-apply', user.id), 5, DAY);
     await applicationTarget(user, body);
     const requestedKind = body.kind === undefined ? undefined : shopKindByKey(body.kind) ?? fail(409, 'category_closed');
@@ -2122,6 +2123,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
   });
   route('POST', '/api/admin/merchants', async ({ user, body }) => inTx(async () => {
     need(user, 'admin'); await available(); needStaff(await staffActor(db, user as never, true), fail);
+    await requirePayoutTermsReady(deps);
     const phone = normalizePhone(String(body.ownerPhone ?? '')) ?? fail(400, 'invalid_phone');
     const owner = await db.one(`SELECT id FROM users WHERE phone = ? AND phone NOT LIKE 'deleted-%'${forUpdate}`, phone) ?? fail(404, 'not_found');
     if (await merchantOf(Number(owner.id))) fail(409, 'merchant_exists');
@@ -2210,6 +2212,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
     checkShopVersion(m, body);
     const now = Math.max(Date.now(), Number(m.updated_at) + 1);
     if (body.verifyPayout === true) {
+      await requirePayoutTermsReady(deps);
       if (!licenceValid(m, now)) fail(409, 'licence_expired');
       if (!hasPayoutInput(body)) fail(400, 'invalid_input');
       await verifyMerchantTerms(deps, { merchant: m, body, status: m.status, now });

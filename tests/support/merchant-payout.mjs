@@ -6,13 +6,43 @@ export const bankTerms = {
   payoutChannel: 'bank_transfer', payoutFrequency: 'weekly', payoutMinAgorot: 100, payoutAccountRef: 'QA-PRIVATE-IBAN',
 };
 const officeTerms = { payoutChannel: 'office_cash', payoutFrequency: 'biweekly', payoutMinAgorot: 150 };
-const week = 7 * 86_400_000;
+export const payoutWeekMs = 7 * 86_400_000;
+const sqliteUpdateTrigger = "CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_u BEFORE UPDATE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END";
 
-// The HTTP server runs in this process. Move the clock, never mutate a posted ledger entry.
-export async function payoutWeek(offset, work) {
+// Test-only clock helper: recordPayout uses the locked database clock, so advance
+// eligibility by shifting prior payout timestamps instead of skewing JS Date.now().
+export async function backdatePayouts(db, merchantId, ms = payoutWeekMs) {
+  await db.atomic({ purpose: 'test' }, async () => {
+    if (db.backend === 'postgres') {
+      await db.run('ALTER TABLE shop_ledger DISABLE TRIGGER shop_ledger_append_only');
+      try {
+        await db.run("UPDATE shop_ledger SET created_at = created_at - ? WHERE book = 'merchant' AND merchant_id = ? AND kind = 'payout'", ms, merchantId);
+      } finally {
+        await db.run('ALTER TABLE shop_ledger ENABLE TRIGGER shop_ledger_append_only');
+      }
+      return;
+    }
+    await db.exec('BEGIN IMMEDIATE');
+    try {
+      await db.run('DROP TRIGGER shop_ledger_append_only_u');
+      try {
+        await db.run("UPDATE shop_ledger SET created_at = created_at - ? WHERE book = 'merchant' AND merchant_id = ? AND kind = 'payout'", ms, merchantId);
+      } finally {
+        await db.run(sqliteUpdateTrigger);
+      }
+      await db.exec('COMMIT');
+    } catch (error) {
+      if (db.inTransaction) await db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
+// Skew JS Date.now() to prove payout eligibility ignores worker wall-clock drift.
+export async function withSkewedClock(offsetMs, work) {
   const now = Date.now;
   try {
-    Date.now = () => now() + offset * week;
+    Date.now = () => now() + offsetMs;
     return await work();
   } finally { Date.now = now; }
 }

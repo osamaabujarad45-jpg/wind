@@ -15,7 +15,7 @@ import { merchantCommission } from '../src/merchant-order-state.ts';
 import { city, commissionOn, defaultSettings, goodsCapFor } from '../src/model.ts';
 import { apiCaller, assertDamageCaught, assertShiftMatchesApp } from './support/api.mjs';
 import { privateControlProxy } from './support/control-proxy.mjs';
-import { bankTerms, checkIntervals, checkLegacyTerms, checkPayoutApplication, noPayoutData, payoutWeek } from './support/merchant-payout.mjs';
+import { backdatePayouts, bankTerms, checkIntervals, checkLegacyTerms, checkPayoutApplication, noPayoutData } from './support/merchant-payout.mjs';
 import { checkMoneyLogout, checkShopMoney } from './support/shop-money.mjs';
 import { checkRefundCustody } from './support/shop-refund.mjs';
 import { checkCancellationRequests } from './support/shop-cancellation.mjs';
@@ -620,8 +620,8 @@ try {
   checkIntervals();
   await checkLegacyTerms({ call, err, admin, db: persistence, merchantId });
   const payoutId = randomUUID();
-  statement = await payoutWeek(-1, () => call(`/admin/merchants/${merchantId}/payout`, { token: admin.token,
-    body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId, expectedTermsVersion: 2 } }));
+  statement = await call(`/admin/merchants/${merchantId}/payout`, { token: admin.token,
+    body: { amountAgorot: goods - 300, reference: 'BANK-2', requestId: payoutId, expectedTermsVersion: 2 } });
   assert.equal(statement.entries[0].payoutChannel, 'bank_transfer');
   assert.equal(typeof (await call('/admin/merchants', { token: admin.token })).merchants.find(m => m.id === merchantId).lastPayoutAt, 'number');
   assert.equal(statement.balanceAgorot, 0);
@@ -1024,7 +1024,7 @@ try {
   assert.equal(Number((await one("SELECT COUNT(*) n FROM shop_ledger WHERE order_id = ? AND kind IN ('trip_pay','opex_trip')", carriedId)).n), 2);
 
   // A paid, cleared sale with room for several partial refunds and payouts on both backends.
-  await checkShopMoney({ admin, reviewer, customer, call, err, one, fetch: realFetch,
+  await checkShopMoney({ db: persistence, admin, reviewer, customer, call, err, one, fetch: realFetch,
     base: `http://127.0.0.1:${server.address().port}/api` }, merchantId, fifo.id);
 
   // A second writer can hold a different merchant lock. Exercise the database
@@ -1070,7 +1070,8 @@ try {
       // A lost 403 can be automatically replayed by an installed client.
       await err(path, { token: reviewer.token, body }, 403, 'forbidden');
       assert.equal((await call(path + '/' + body.requestId, { token: reviewer.token })).entry, null);
-      await payoutWeek(path.endsWith('/payout') ? 4 : 0, () => call(path, { token: reviewer.token, body: { ...body, requestId: randomUUID() } }));
+      if (path.endsWith('/payout')) await backdatePayouts(persistence, merchantId);
+      await call(path, { token: reviewer.token, body: { ...body, requestId: randomUUID() } });
     }
     await checkMoneyLogout({ db: persistence, call, phone: reviewerPhone, fetch: realFetch, one,
       base: `http://127.0.0.1:${server.address().port}/api` }, merchantId, fifo.id);

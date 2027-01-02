@@ -1,8 +1,31 @@
-import type { Row } from '../db/persistence.ts';
+import type { Persistence, Row } from '../db/persistence.ts';
 import { parsePayoutTerms, payoutBlocker, type PrivatePayout, type PayoutTerms } from '../../src/merchant-payout-rules.ts';
 import type { ShopDeps } from './shop.ts';
 
 type Context = Pick<ShopDeps, 'db' | 'fail'>;
+
+export const emptyPrivatePayout: PrivatePayout = {
+  payoutChannel: null,
+  payoutFrequency: null,
+  payoutMinAgorot: null,
+  payoutAccountRef: null,
+  payoutTermsVerifiedAt: null,
+  payoutTermsVersion: 0,
+};
+
+// On SQLite the additive columns exist from startup; on PostgreSQL migration 77 adds them.
+export async function payoutTermsReady(db: Persistence): Promise<boolean> {
+  if (db.backend !== 'postgres') return true;
+  return db.memo('payoutTermsReady', async () => !!(await db.one('SELECT version FROM schema_migrations WHERE version = 77')));
+}
+
+export async function requirePayoutTermsReady({ db, fail }: Context) {
+  if (!await payoutTermsReady(db)) fail(503, 'service_unavailable');
+}
+
+export async function readPrivatePayout(db: Persistence, m: Row): Promise<PrivatePayout> {
+  return await payoutTermsReady(db) ? privatePayout(m) : emptyPrivatePayout;
+}
 
 export function privatePayout(m: Row): PrivatePayout {
   return {
@@ -11,7 +34,7 @@ export function privatePayout(m: Row): PrivatePayout {
     payoutMinAgorot: m.payout_min_agorot == null ? null : Number(m.payout_min_agorot),
     payoutAccountRef: m.payout_account_ref ?? null,
     payoutTermsVerifiedAt: m.payout_terms_verified_at == null ? null : Number(m.payout_terms_verified_at),
-    payoutTermsVersion: Number(m.payout_terms_version),
+    payoutTermsVersion: Number(m.payout_terms_version ?? 0),
   };
 }
 
@@ -24,10 +47,12 @@ function sameTerms(m: Row, terms: PayoutTerms) {
 type Change = { merchant: Row; input: Row; verifiedAt?: number };
 
 // This write shares the application/approval transaction. Never include the account in the settings audit.
-export async function savePayoutTerms({ db, fail }: Context, { merchant, input, verifiedAt }: Change) {
+export async function savePayoutTerms(ctx: Context, { merchant, input, verifiedAt }: Change) {
+  await requirePayoutTermsReady(ctx);
+  const { db, fail } = ctx;
   const terms = parsePayoutTerms(input) ?? fail(400, 'invalid_input');
   const changed = !sameTerms(merchant, terms);
-  const bump = changed || (verifiedAt != null && !Number(merchant.payout_terms_version)) ? 1 : 0;
+  const bump = changed || (verifiedAt != null && !Number(merchant.payout_terms_version ?? 0)) ? 1 : 0;
   const existing = merchant.payout_terms_verified_at == null ? null : Number(merchant.payout_terms_verified_at);
   const stamp = verifiedAt == null ? null : (!changed && existing) || verifiedAt;
   await db.run(`UPDATE merchants SET payout_channel = ?, payout_frequency = ?, payout_min_agorot = ?,
@@ -45,7 +70,8 @@ export async function verifyMerchantTerms(ctx: Context, change: { merchant: Row;
   const submitted = hasPayoutInput(body);
   const approving = merchant.status === 'pending' && status === 'active';
   if (!submitted && !approving) return;
-  if (body.expectedTermsVersion !== undefined && body.expectedTermsVersion !== Number(merchant.payout_terms_version)) {
+  await requirePayoutTermsReady(ctx);
+  if (body.expectedTermsVersion !== undefined && body.expectedTermsVersion !== Number(merchant.payout_terms_version ?? 0)) {
     ctx.fail(409, 'terms_stale');
   }
   const input = submitted ? body : privatePayout(merchant);

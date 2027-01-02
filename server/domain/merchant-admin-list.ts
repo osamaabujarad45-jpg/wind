@@ -1,7 +1,7 @@
 import type { Merchant, User } from '../../src/model.ts';
 import type { Persistence, Row } from '../db/persistence.ts';
 import { shopDays, type ShopDay } from './merchant-day.ts';
-import { privatePayout } from './merchant-payout-terms.ts';
+import { emptyPrivatePayout, payoutTermsReady, privatePayout } from './merchant-payout-terms.ts';
 import { staffActor, staffRoleOf } from './ops.ts';
 import type { ShopDeps } from './shop.ts';
 
@@ -61,6 +61,11 @@ async function mayReadPayout(db: Persistence, user: User) {
   return staff.role === 'admin' && ['finance', 'platform_admin'].includes(staffRoleOf(staff) ?? '');
 }
 
+async function loadPayoutProjection(db: Persistence, user: User) {
+  if (!await mayReadPayout(db, user)) return null;
+  return await payoutTermsReady(db) ? privatePayout : () => emptyPrivatePayout;
+}
+
 export async function listAdminMerchants(deps: ShopDeps, listing: Listing) {
   const { db, fail } = deps;
   const where = statusFilter(listing.status, fail);
@@ -70,13 +75,13 @@ export async function listAdminMerchants(deps: ShopDeps, listing: Listing) {
   const details = await preload(deps, rows, ids);
   const balances = await loadBalances(db, ids, ids.map(() => '?').join(','));
   const held = await listing.unsettledGoodsBatch(ids);
-  const finance = await mayReadPayout(db, listing.user);
+  const payout = await loadPayoutProjection(db, listing.user);
   const merchants = [];
   for (const m of rows) {
     const id = Number(m.id), summary = balances.get(id);
     const balance = Number(summary?.balance ?? 0), heldAgorot = held.get(id) ?? 0;
     merchants.push({ ...(await listing.merchantView(m, true, false, details(m))),
-      ...(finance && { ...privatePayout(m), lastPayoutAt: summary?.paid == null ? null : Number(summary.paid) }),
+      ...(payout && { ...payout(m), lastPayoutAt: summary?.paid == null ? null : Number(summary.paid) }),
       balanceAgorot: balance, payableAgorot: Math.max(0, balance - heldAgorot), heldAgorot });
   }
   return { merchants };

@@ -8,6 +8,7 @@ import { forgetApplications } from './captain-review.ts';
 import { destinationAvailable } from './destination-change.ts';
 import { measuredCapability } from './eligibility.ts';
 import { retireFirebaseEmail } from './firebase-email.ts';
+import { payoutTermsReady } from './merchant-payout-terms.ts';
 import { pairBlocksTableReady } from './pair-blocks.ts';
 import { quotesAvailable } from './quotes.ts';
 import { deleteShopMedia } from './shop-media.ts';
@@ -537,10 +538,12 @@ export async function scrubAccountData(deps: AccountErasureDeps, target: Erasure
 async function scrubMerchantOwnership(scope: UserScope): Promise<void> {
   if (!(await shopTables(scope.db))) return;
   await deleteShopMedia(scope.db, scope.userId);
+  const clearPayout = await payoutTermsReady(scope.db)
+    ? `, payout_channel = NULL, payout_frequency = NULL, payout_min_agorot = NULL, payout_account_ref = NULL,
+      payout_terms_verified_at = NULL, payout_terms_version = payout_terms_version + CASE WHEN payout_channel IS NULL THEN 0 ELSE 1 END`
+    : '';
   await scope.db.run(
-    `UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ?,
-      payout_channel = NULL, payout_frequency = NULL, payout_min_agorot = NULL, payout_account_ref = NULL,
-      payout_terms_verified_at = NULL, payout_terms_version = payout_terms_version + CASE WHEN payout_channel IS NULL THEN 0 ELSE 1 END
+    `UPDATE merchants SET status = 'paused', phone = NULL, licence_no = '—', updated_at = ?${clearPayout}
       WHERE owner_user_id = ?`,
     Date.now(), scope.userId,
   );

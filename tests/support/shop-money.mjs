@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { payoutWeek } from './merchant-payout.mjs';
+import { backdatePayouts, payoutWeekMs, withSkewedClock } from './merchant-payout.mjs';
 import { inProcess } from '../../src/serial-lock.ts';
 import { acknowledgeShopMoney, pendingShopMoney, refundDraft, sendShopMoney } from '../../src/shop-money-command.ts';
 
@@ -103,7 +103,7 @@ async function lostReply({ admin, reviewer, customer, call, err }, draft) {
   return { path, body, restarted };
 }
 
-async function installedPayout({ admin, call, err, one }, merchantId) {
+async function installedPayout({ admin, call, err, one }, merchantId, realBefore = Date.now()) {
   const path = `/admin/merchants/${merchantId}/payout`;
   const requestId = 'A87b2354-9c24-4b33-9AAC-bfd445a1376c';
   const body = { requestId, amountAgorot: 100, reference: 'BANK-LEGACY' };
@@ -112,6 +112,7 @@ async function installedPayout({ admin, call, err, one }, merchantId) {
   // The installed server looks up this exact key on retry, without LOWER().
   const old = await one('SELECT * FROM shop_ledger WHERE business_ref = ?', `shop-payout-${requestId}`);
   assert.equal(old?.reference, body.reference, 'an installed server must recognize the committed payout');
+  assert.ok(Number(old.created_at) >= realBefore - 60_000, 'payout created_at uses the database clock, not skewed JS Date.now()');
   const variant = { ...body, requestId: requestId.toLowerCase() };
   const replay = await call(path, { token: admin.token, body: variant });
   assert.equal(replay.payableAgorot, statement.payableAgorot);
@@ -123,7 +124,8 @@ async function installedPayout({ admin, call, err, one }, merchantId) {
 }
 
 async function payouts(ctx, merchantId) {
-  const { admin, call, err, one } = ctx;
+  const { admin, call, err, one, db } = ctx;
+  await backdatePayouts(db, merchantId);
   const draft = { kind: 'payout', targetId: merchantId, shopName: 'Bakery', expectedTermsVersion: 2, amountAgorot: 100, detail: 'RECEIPT-A' };
   const { path, body, restarted } = await lostReply(ctx, draft);
   const count = async () => Number((await one(`SELECT COUNT(*) AS n FROM shop_ledger
@@ -146,10 +148,13 @@ async function payouts(ctx, merchantId) {
   assert.equal(await count(), 1);
   const early = { ...body, reference: 'TOO-EARLY', moneyRequestId: randomUUID() };
   await err(path, { token: admin.token, body: early }, 409, 'not_due');
-  const spaced = await payoutWeek(1, async () => {
-    await err(path, { token: admin.token, body: early }, 409, 'not_due');
-    return sendShopMoney(restarted, admin.user.id, { ...draft, detail: 'RECEIPT B' });
-  });
+  await withSkewedClock(payoutWeekMs * 2, () => err(path, {
+    token: admin.token,
+    body: { ...body, reference: 'SKEW-FORWARD', moneyRequestId: randomUUID() },
+  }, 409, 'not_due'));
+  await backdatePayouts(db, merchantId);
+  await err(path, { token: admin.token, body: early }, 409, 'not_due');
+  const spaced = await sendShopMoney(restarted, admin.user.id, { ...draft, detail: 'RECEIPT B' });
   assert.equal(spaced.state, 'recorded');
   assert.notEqual(spaced.command.requestId, body.moneyRequestId);
   await err(path, { token: admin.token, body: { amountAgorot: 100, reference: 'RECEIPT   B', requestId: randomUUID() } }, 409, 'payout_already_recorded');
@@ -294,10 +299,13 @@ export async function checkMoneyLogout(ctx, merchantId, orderId) {
 
 export async function checkShopMoney(ctx, merchantId, orderId) {
   await payouts(ctx, merchantId);
-  await payoutWeek(2, () => installedPayout(ctx, merchantId));
+  await backdatePayouts(ctx.db, merchantId);
+  const realBefore = Date.now();
+  await withSkewedClock(-payoutWeekMs * 2, () => installedPayout(ctx, merchantId, realBefore));
   const { path, body } = await refunds(ctx, orderId);
   await race(ctx, path, { ...body, expectedRefundAgorot: 2000, reason: 'Another damaged item' }, 'order_changed');
-  await payoutWeek(3, () => race(ctx, `/admin/merchants/${merchantId}/payout`, { reference: 'RECEIPT-RACE', amountAgorot: 100 }, 'payout_already_recorded'));
+  await backdatePayouts(ctx.db, merchantId);
+  await race(ctx, `/admin/merchants/${merchantId}/payout`, { reference: 'RECEIPT-RACE', amountAgorot: 100 }, 'payout_already_recorded');
   const payoutsPosted = await ctx.one("SELECT COUNT(*) n FROM shop_ledger WHERE merchant_id = ? AND kind = 'payout' AND reference = 'RECEIPT-RACE'", merchantId);
   assert.equal(Number(payoutsPosted.n), 1);
   const total = await ctx.one("SELECT SUM(amount_agorot) n FROM shop_ledger WHERE order_id = ? AND kind = 'refund'", orderId);

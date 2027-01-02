@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { initializeSqliteAccountProfiles } from './account-profiles.ts';
-import { merchantsTable, migrateMerchantOps, migrateShopItemDescriptions, sqliteShopSchema } from './sqlite-shop.ts';
+import { migrateMerchantOps, migrateShopItemDescriptions, rebuildMerchantsTable, sqliteShopSchema } from './sqlite-shop.ts';
 type Row = Record<string, any>;
 
 const bookingRejectionsTable = `CREATE TABLE IF NOT EXISTS order_command_rejections (
@@ -605,11 +605,7 @@ if (!String((db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND 
   try {
     db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec('DROP TABLE IF EXISTS merchants_next');
-      db.exec(merchantsTable('merchants_next'));
-      db.exec('INSERT INTO merchants_next SELECT * FROM merchants');
-      db.exec('DROP TABLE merchants');
-      db.exec('ALTER TABLE merchants_next RENAME TO merchants');
+      rebuildMerchantsTable(db);
       if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Database foreign-key check failed');
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }

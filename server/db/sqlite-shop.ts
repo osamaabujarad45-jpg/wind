@@ -95,15 +95,65 @@ CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_u BEFORE UPDATE ON shop_led
 CREATE TRIGGER IF NOT EXISTS shop_ledger_append_only_d BEFORE DELETE ON shop_ledger BEGIN SELECT RAISE(ABORT, 'shop ledger is append-only'); END;
 `;
 
+type SqliteLike = { prepare: (sql: string) => { all: () => Record<string, unknown>[] }; exec: (sql: string) => void };
+
+const merchantAdditiveDefs: ReadonlyArray<readonly [string, string]> = [
+  ['kind', 'TEXT'],
+  ['cover', 'TEXT'],
+  ['published_at', 'INTEGER'],
+  ['rejected_at', 'INTEGER'],
+  ['reject_reason', 'TEXT'],
+  ['auto_publish', 'INTEGER NOT NULL DEFAULT 1'],
+  ['payout_channel', "TEXT CHECK (payout_channel IS NULL OR payout_channel IN ('bank_transfer','office_cash'))"],
+  ['payout_frequency', "TEXT CHECK (payout_frequency IS NULL OR payout_frequency IN ('weekly','biweekly','monthly'))"],
+  ['payout_min_agorot', 'INTEGER CHECK (payout_min_agorot IS NULL OR payout_min_agorot >= 100)'],
+  ['payout_account_ref', 'TEXT'],
+  ['payout_terms_verified_at', 'INTEGER'],
+  ['payout_terms_version', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+function rebuildColumnDef(col: Record<string, unknown>) {
+  const known = merchantAdditiveDefs.find(([name]) => name === String(col.name));
+  if (known) return known[1];
+  const type = String(col.type ?? '');
+  const notNull = Number(col.notnull) ? ' NOT NULL' : '';
+  const dflt = col.dflt_value != null ? ` DEFAULT ${String(col.dflt_value)}` : '';
+  return `${type}${notNull}${dflt}`.trim() || 'TEXT';
+}
+
+/** Rebuild merchants with the current CHECK constraint while keeping additive columns and all row values. */
+export function rebuildMerchantsTable(db: SqliteLike) {
+  const existingCols = db.prepare('PRAGMA table_info(merchants)').all();
+  const existingNames = existingCols.map(row => String(row.name));
+  db.exec('DROP TABLE IF EXISTS merchants_next');
+  db.exec(merchantsTable('merchants_next'));
+  const nextNames = new Set(db.prepare('PRAGMA table_info(merchants_next)').all().map(row => String(row.name)));
+  for (const col of existingCols) {
+    const name = String(col.name);
+    if (!nextNames.has(name)) {
+      db.exec(`ALTER TABLE merchants_next ADD COLUMN ${quoteIdent(name)} ${rebuildColumnDef(col)}`);
+      nextNames.add(name);
+    }
+  }
+  const cols = existingNames.filter(name => nextNames.has(name)).map(quoteIdent).join(', ');
+  db.exec(`INSERT INTO merchants_next (${cols}) SELECT ${cols} FROM merchants`);
+  db.exec('DROP TABLE merchants');
+  db.exec('ALTER TABLE merchants_next RENAME TO merchants');
+}
+
 /** W1A migration 72. SQLite keeps user_version at 3 so older binaries can still open the file. */
-export function migrateShopItemDescriptions(db: { prepare: (sql: string) => { all: () => Record<string, unknown>[] }; exec: (sql: string) => void }) {
+export function migrateShopItemDescriptions(db: SqliteLike) {
   const columns = new Set(db.prepare('PRAGMA table_info(merchant_items)').all().map(column => String(column.name)));
   if (!columns.has('description_ar')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_ar TEXT');
   if (!columns.has('description_en')) db.exec('ALTER TABLE merchant_items ADD COLUMN description_en TEXT');
 }
 
+const opsSkippedCols = new Set(['kind', 'cover', 'published_at']);
+
 /** W1B-1 migration 73. Additive only, preserving SQLite user_version 3 for older clients. */
-export function migrateMerchantOps(db: { prepare: (sql: string) => { all: () => Record<string, unknown>[] }; exec: (sql: string) => void }) {
+export function migrateMerchantOps(db: SqliteLike) {
   const merchantCols = new Set(db.prepare('PRAGMA table_info(merchants)').all().map(row => String(row.name)));
   const hadAutoPublish = merchantCols.has('auto_publish');
   const add = (table: string, column: string, definition: string) => {
@@ -112,15 +162,9 @@ export function migrateMerchantOps(db: { prepare: (sql: string) => { all: () => 
   };
   add('merchant_items', 'deleted_at', 'INTEGER');
   add('merchant_items', 'unavailable_until', 'INTEGER');
-  add('merchants', 'rejected_at', 'INTEGER');
-  add('merchants', 'reject_reason', 'TEXT');
-  add('merchants', 'auto_publish', 'INTEGER NOT NULL DEFAULT 1');
-  add('merchants', 'payout_channel', "TEXT CHECK (payout_channel IS NULL OR payout_channel IN ('bank_transfer','office_cash'))");
-  add('merchants', 'payout_frequency', "TEXT CHECK (payout_frequency IS NULL OR payout_frequency IN ('weekly','biweekly','monthly'))");
-  add('merchants', 'payout_min_agorot', 'INTEGER CHECK (payout_min_agorot IS NULL OR payout_min_agorot >= 100)');
-  add('merchants', 'payout_account_ref', 'TEXT');
-  add('merchants', 'payout_terms_verified_at', 'INTEGER');
-  add('merchants', 'payout_terms_version', 'INTEGER NOT NULL DEFAULT 0');
+  for (const [column, definition] of merchantAdditiveDefs) {
+    if (!opsSkippedCols.has(column)) add('merchants', column, definition);
+  }
   add('shop_ledger', 'payout_channel', 'TEXT');
   if (!hadAutoPublish) db.exec("UPDATE merchants SET auto_publish = 0 WHERE status <> 'pending'");
   add('shop_orders', 'cancel_requested_at', 'INTEGER');

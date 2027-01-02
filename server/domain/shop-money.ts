@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Row } from '../db/persistence.ts';
 import { moneyDetailKey, validMoneyDetail } from '../../src/shop-money-rules.ts';
-import { confirmedChannel } from './merchant-payout-terms.ts';
+import { confirmedChannel, payoutTermsReady, requirePayoutTermsReady } from './merchant-payout-terms.ts';
 import type { ShopDeps } from './shop.ts';
 
 type Context = Pick<ShopDeps, 'db' | 'fail'>;
@@ -160,7 +160,8 @@ async function refundTotal(db: Context['db'], orderId: number) {
 }
 
 async function payoutEntry(db: Context['db'], key: ReceiptKey) {
-  const done = await db.one("SELECT merchant_id AS target, actor_id, amount_agorot, payout_channel, reference AS detail FROM shop_ledger WHERE kind = 'payout' AND LOWER(business_ref) = ? AND merchant_id = ?",
+  const channel = await payoutTermsReady(db) ? 'payout_channel' : 'NULL AS payout_channel';
+  const done = await db.one(`SELECT merchant_id AS target, actor_id, amount_agorot, ${channel}, reference AS detail FROM shop_ledger WHERE kind = 'payout' AND LOWER(business_ref) = ? AND merchant_id = ?`,
     payoutRef(key.requestId), key.targetId);
   const base = receiptEntry(done);
   return base ? { ...base, payoutChannel: done!.payout_channel ?? null, reference: base.detail } : null;
@@ -203,11 +204,12 @@ export async function recordPayout(ctx: Context, body: Row, payout: PayoutExpect
     samePayoutReplay(fail, done, payout);
     return false;
   }
+  await requirePayoutTermsReady(ctx);
   await checkDeadline(ctx, body);
   if (!validMoneyDetail(reference, 'payout')) fail(400, 'invalid_input');
   await checkPayoutReference(ctx, payout);
   const payableAgorot = await payable();
-  const now = Date.now();
+  const now = await lockedTime(db);
   const channel = await confirmedChannel(ctx, { merchant: payout.merchant, amountAgorot: amount,
     expectedTermsVersion: body.expectedTermsVersion, payableAgorot, now });
   const inserted = await db.run(`INSERT INTO shop_ledger
