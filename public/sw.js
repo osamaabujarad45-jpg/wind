@@ -110,12 +110,28 @@ const isPublic = response => {
 };
 const isHtmlContentType = response => /^text\/html(?:\s*;|$)/i.test(response.headers?.get?.('content-type') || '');
 const isPublicShellResponse = response => isPublic(response) && isHtmlContentType(response);
-const isTileContentType = type => /^(?:image\/png|application\/(?:json|x-protobuf|octet-stream))/i.test(type);
+const TILE_CONTENT_TYPES = {
+  '.json': ['application/json'],
+  '.png': ['image/png'],
+  '.webp': ['image/webp'],
+  '.pbf': ['application/x-protobuf', 'application/octet-stream'],
+  '.txt': ['text/plain'],
+};
+const mediaType = type => typeof type === 'string' ? type.split(';', 1)[0].trim().toLowerCase() : '';
+const tileExtension = path => {
+  const match = /(\.[a-z0-9]+)$/i.exec(path);
+  return match ? match[1].toLowerCase() : '';
+};
+const isTileContentType = (type, path = '') => {
+  const ext = tileExtension(path);
+  return Object.prototype.hasOwnProperty.call(TILE_CONTENT_TYPES, ext)
+    && TILE_CONTENT_TYPES[ext].includes(mediaType(type));
+};
 const isStaticContentType = type => /^(?:application\/javascript|text\/(?:javascript|css)|image\/|font\/)/i.test(type);
 const isPublicAssetResponse = (response, path = '') => {
   if (!isPublic(response)) return false;
   const type = response.headers?.get?.('content-type') || '';
-  return path.startsWith('/tiles/') ? isTileContentType(type) : isStaticContentType(type);
+  return path.startsWith('/tiles/') ? isTileContentType(type, path) : isStaticContentType(type);
 };
 const isSafeAssetPath = path => {
   if (path.includes('..')) return false;

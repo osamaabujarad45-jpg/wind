@@ -219,7 +219,11 @@ sudo -u wind test -x "$REL/backup.sh" 8<&- || { say "backup.sh is not executable
 # A failed dry run can leave verified objects, never a new live manifest.
 as_wind /opt/node/bin/node "$REL/server/map-release.ts" "$REL/web/tiles" > "$WORK/map-files"
 [ -s "$WORK/map-files" ] || { say "empty production map inventory"; exit 1; }
-grep -Fq 'handle /tiles/manifest.json' /etc/caddy/Caddyfile || { say "install the map Caddy configuration first"; exit 1; }
+active_caddy=$(sed 's/#.*//' /etc/caddy/Caddyfile)
+grep -Eq '^[[:space:]]*handle[[:space:]]+/tiles/manifest\.json([[:space:]]|\{|$)' <<< "$active_caddy" &&
+  grep -Eq '^[[:space:]]*@fixture([[:space:]]|$)' <<< "$active_caddy" &&
+  grep -Eq '^[[:space:]]*respond[[:space:]]+@fixture[[:space:]]+404([[:space:]]|$)' <<< "$active_caddy" ||
+  { say "install the map Caddy configuration first"; exit 1; }
 install -d -m 755 /srv/wind-tiles
 while IFS= read -r -d '' name; do
   case "$name" in /*|*..*|*\\*) say "unsafe map asset path"; exit 1;; esac

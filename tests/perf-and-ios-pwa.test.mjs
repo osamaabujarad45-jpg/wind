@@ -59,8 +59,9 @@ async function expectCachedAssets(dispatchFetch, fetchCalls, assetResponse) {
     ['vendor/pmtiles-4.5.0/pmtiles.mjs', 'text/javascript'],
     ['_expo/static/js/web/entry-1234567890abcdef1234567890abcdef.js', 'application/javascript'],
     ['tiles/fonts/Noto%20Sans%20Regular/65024-65279.pbf', 'application/x-protobuf'],
+    ['tiles/fonts/Noto%20Sans%20Bold/65024-65279.pbf', 'application/octet-stream'],
     ['tiles/sprites/ofm_f384@2x.png', 'image/png'],
-    ['tiles/style-night-123456789abc.json', 'application/json'],
+    ['tiles/style-night-123456789abc.json', 'application/json; charset=utf-8'],
   ]) {
     const url = 'https://wind.example/' + path;
     const before = fetchCalls.length;
@@ -71,6 +72,45 @@ async function expectCachedAssets(dispatchFetch, fetchCalls, assetResponse) {
     const second = await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: 'script' });
     assert.equal(second.body, `asset:${url}`);
     assert.equal(fetchCalls.length, before + 1, `warm hit serves ${url} from cache without network`);
+  }
+}
+
+function loadTileMimeCheck() {
+  const swSource = read('../public/sw.js');
+  const start = swSource.indexOf('const TILE_CONTENT_TYPES =');
+  const end = swSource.indexOf('const isStaticContentType =', start);
+  assert.ok(start >= 0 && end > start, 'tile MIME allowlist exists in public/sw.js');
+  return runInNewContext(`${swSource.slice(start, end)}; isTileContentType`, {});
+}
+
+async function expectRejectedTileMimes(dispatchFetch, store, state, makeResponse) {
+  for (const [label, path, type] of [
+    ['jsonp-on-json', 'tiles/style-day-111111111111.json', 'application/jsonp'],
+    ['octet-on-json', 'tiles/style-day-222222222222.json', 'application/octet-stream'],
+    ['html-on-json', 'tiles/style-day-333333333333.json', 'text/html; charset=utf-8'],
+    ['pngfoo-on-png', 'tiles/sprites/ofm_f384.png', 'image/pngfoo'],
+    ['octet-on-png', 'tiles/sprites/ofm_f384@2x.png', 'application/octet-stream'],
+    ['pbf-evil', 'tiles/fonts/Noto%20Sans%20Regular/0-255.pbf', 'application/x-protobuf-evil'],
+    ['html-on-pbf', 'tiles/fonts/Noto%20Sans%20Regular/256-511.pbf', 'text/html'],
+  ]) {
+    const url = 'https://wind.example/' + path;
+    state.nextResponse = makeResponse(`bad:${label}`, type);
+    await dispatchFetch({ method: 'GET', url, mode: 'cors', destination: '' });
+    assert.equal(store.get('wind-static-v4').has(url), false, `${label} must never be cached`);
+  }
+  const isTileContentType = loadTileMimeCheck();
+  for (const [type, path, expected] of [
+    ['image/webp', '/tiles/sprites/sample.webp', true],
+    ['image/png', '/tiles/sprites/sample.webp', false],
+    ['application/octet-stream', '/tiles/sprites/sample.webp', false],
+    ['text/plain; charset=utf-8', '/tiles/NOTICE.txt', true],
+    ['text/html', '/tiles/NOTICE.txt', false],
+    ['application/octet-stream', '/tiles/NOTICE.txt', false],
+    ['application/octet-stream', '/tiles/unknown.bin', false],
+    ['application/octet-stream', '/tiles/noext', false],
+    ['application/json', '/tiles/foo.constructor', false],
+  ]) {
+    assert.equal(isTileContentType(type, path), expected, `MIME check ${type} for ${path}`);
   }
 }
 
@@ -161,6 +201,7 @@ test('public/sw.js caches immutable assets, bypasses private paths/manifest/sw.j
   await expectCachedAssets(dispatchFetch, state.fetchCalls, (url, type) => {
     state.nextResponse = makeResponse(`asset:${url}`, type);
   });
+  await expectRejectedTileMimes(dispatchFetch, store, state, makeResponse);
 
   state.nextResponse = makeResponse('<!doctype html>404', 'text/html; charset=utf-8');
   const htmlFallbackUrl = 'https://wind.example/_expo/static/js/web/missing-1234567890abcdef1234567890abcdef.js';

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { createExpression, validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { PbfReader } from 'pbf';
 import { mergeMapStyle } from '../public/map-style-v1.mjs';
 import { compileStyle, liberty } from '../scripts/build-map-styles.mjs';
+import { mapTiles } from '../server/http/map-tiles.ts';
 import { labelField } from '../src/map-math.ts';
 import assets from '../server/map-assets.json' with { type: 'json' };
 
@@ -14,7 +17,7 @@ const samplePmtiles = `/tiles/west-bank-${'0'.repeat(64)}.pmtiles`;
 const legacy = read('tests/fixtures/liberty-restyle.txt').toString();
 
 // Run the literal THEMES, labelField and restyle from 8e574eb7:public/map.html.
-// Slice 3B adds firstSemicolonPart to src/map-math.ts and tightens semicolon trimming.
+// Slice 3C-1 adds firstSemicolonPart to src/map-math.ts; public/map.html loads compiled styles from /tiles/manifest.json.
 function oldLayers(theme, language) {
   const layers = structuredClone(liberty.layers);
   const byId = new Map(layers.map(layer => [layer.id, layer]));
@@ -155,5 +158,44 @@ for (const suffix of ['', '@2x']) {
     assert.equal(pixelRatio, expectedRatio, key);
   }
 }
+function invokeTile(handler, name) {
+  return new Promise(resolve => {
+    let status = 200;
+    const chunks = [];
+    const res = {
+      setHeader() {},
+      writeHead(code) { status = code; return res; },
+      end(chunk) { if (chunk) chunks.push(chunk); resolve({ status, body: Buffer.concat(chunks) }); },
+    };
+    handler(name, { method: 'GET', headers: {} }, res);
+  });
+}
+
+async function testCleanDevCheckout() {
+  const temp = mkdtempSync(join(tmpdir(), 'wind-clean-checkout-'));
+  try {
+    const noTilesDir = await mapTiles({ webRoot: temp, production: false, external: '' });
+    const missingDirRes = await invokeTile(noTilesDir, 'manifest.json');
+    assert.equal(missingDirRes.status, 404, 'clean checkout without tiles/ returns 404 for manifest.json');
+    assert.equal(missingDirRes.body.length, 0);
+
+    mkdirSync(join(temp, 'tiles'));
+    const emptyTilesDir = await mapTiles({ webRoot: temp, production: false, external: '' });
+    const emptyDirRes = await invokeTile(emptyTilesDir, 'manifest.json');
+    assert.equal(emptyDirRes.status, 404, 'clean checkout without tiles/manifest.json returns 404');
+    assert.equal(emptyDirRes.body.length, 0);
+
+    writeFileSync(join(temp, 'map.html'), '<!doctype html>');
+    await assert.rejects(
+      mapTiles({ webRoot: temp, production: true, external: '' }),
+      /manifest\.json/,
+      'production fails closed when tiles/manifest.json is absent',
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 testMergeMapStyle();
-console.log('Liberty parity, MapLibre validation, localized labels, real glyphs, all sprite entries and mergeMapStyle passed');
+await testCleanDevCheckout();
+console.log('Liberty parity, MapLibre validation, localized labels, real glyphs, all sprite entries, mergeMapStyle and clean dev checkout passed');

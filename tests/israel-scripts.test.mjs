@@ -550,6 +550,21 @@ try {
   // 1. A host from before the symlink: its /opt/windapi directory becomes legacy-<time>, the checkpoint follows the freeze.
   freshDb(db); setUnits();
   mkdirSync(join(live, 'server'), { recursive: true }); writeFileSync(join(live, 'server', 'main.ts'), '');
+  const realCaddyfile = readFileSync(mapConfig, 'utf8');
+  for (const [label, broken] of [
+    ['commented manifest handler', realCaddyfile.replace('handle /tiles/manifest.json', '# handle /tiles/manifest.json')],
+    ['missing @fixture', realCaddyfile.replace('@fixture path /*-ci.*', '')],
+    ['missing respond @fixture 404', realCaddyfile.replace('respond @fixture 404', '')],
+    ['commented @fixture guard', realCaddyfile.replace('@fixture path /*-ci.*', '# @fixture path /*-ci.*').replace('respond @fixture 404', '# respond @fixture 404')],
+    ['wrong @fixture status', realCaddyfile.replace('respond @fixture 404', 'respond @fixture 4040')],
+  ]) {
+    writeFileSync(mapConfig, broken);
+    const badCaddy = run(install, release());
+    assert.notEqual(badCaddy.status, 0, `${label} must fail installer preflight`);
+    assert.match(badCaddy.err, /install the map Caddy configuration first/, label);
+    assert.ok(!existsSync(tileStore) && !badCaddy.calls.some(c => c.startsWith('systemctl stop')), `${label} leaves host untouched`);
+  }
+  writeFileSync(mapConfig, realCaddyfile);
   const invalidMap = run(install, release(), { FAKE_MAP_INVALID: '1' });
   assert.match(invalidMap.err, /invalid production map/);
   assert.notEqual(invalidMap.status, 0);
@@ -1464,6 +1479,7 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
     writeFileSync(join(bWs, 'infra', 'vm-israel', 'restore.sh'), '#!/bin/sh\n');
     writeFileSync(join(bWs, 'scripts', 'shift-reconcile.mjs'), '');
     const spawnedPidFile = join(bDir, 'spawned.pid');
+    const mapReleaseCalls = join(bDir, 'map-release.calls');
     const buildCopy = join(bDir, 'build-release.sh');
     let patchedBuild = buildReleaseText
       .replace('export PATH=/home/agent/node24/bin:$PATH', 'export PATH="$PATH"')
@@ -1476,9 +1492,14 @@ fs.appendFileSync(${JSON.stringify(verifyLog)}, process.argv[2] + '\\n');\n`;
       writeFileSync(join(bWs, name), readFileSync(new URL('../public/' + name, import.meta.url)));
     }
     writeFileSync(join(bWs, 'infra', 'vm-israel', 'publish-apk.sh'), publishText);
-    writeStub('npx', 'if [ -n "${FAKE_EXPORT_FAIL:-}" ]; then echo "export failed"; exit 1; fi; mkdir -p dist; cp install.html install.js dist/; echo ok > dist/index.html; echo "export ok"');
+    writeStub('npx', 'if [ -n "${FAKE_EXPORT_FAIL:-}" ]; then echo "export failed"; exit 1; fi; mkdir -p dist/tiles; cp install.html install.js dist/; echo ok > dist/index.html; echo ci > dist/tiles/west-bank-ci.pmtiles; echo "export ok"');
     writeStub('node', `case "$*" in
   --input-type=module*) exec "${node}" "$@" ;;
+  *server/map-release.ts*)
+    printf '%s\\n' "$*" >> "${mapReleaseCalls}"
+    if [ -n "\${FAKE_MAP_RELEASE_FAIL:-}" ]; then echo "invalid map release" >&2; exit 1; fi
+    if [ -n "\${3:-}" ]; then mkdir -p "$3"; cp -a "$2"/. "$3"/; fi
+    exit 0 ;;
   *runtime-dependencies.mjs*) mkdir -p api-runtime/src api-runtime/node_modules; exit 0 ;;
   *server/main.ts*) trap '' TERM; echo $$ > "${spawnedPidFile}"; exec "${realSleep}" 30 ;;
   *) exit 0 ;;
@@ -1501,6 +1522,16 @@ esac`);
     const noMap = runBuild({ WIND_TILES_DIR: '' });
     assert.notEqual(noMap.status, 0);
     assert.match(noMap.stderr, /set WIND_TILES_DIR/);
+
+    const missingMap = runBuild({ WIND_TILES_DIR: join(bDir, 'missing-tiles') });
+    assert.notEqual(missingMap.status, 0, 'non-existent WIND_TILES_DIR fails build');
+
+    rmSync(mapReleaseCalls, { force: true });
+    const badMap = runBuild({ FAKE_MAP_RELEASE_FAIL: '1' });
+    assert.equal(badMap.status, 1, badMap.stderr + badMap.stdout);
+    assert.match(badMap.stderr, /invalid map release/);
+    assert.deepEqual(readFileSync(mapReleaseCalls, 'utf8').trim().split('\n'), [`server/map-release.ts ${tileStore}`]);
+    assert.deepEqual(readdirSync(bTmp), [], 'failed map-release preflight cleans stage');
 
     const publisherPath = join(bWs, 'infra', 'vm-israel', 'publish-apk.sh');
     writeFileSync(publisherPath, publishText.replace(apkSigner, '0'.repeat(64)));
@@ -1532,9 +1563,23 @@ esac`);
       if (spawnedPid > 0) try { process.kill(spawnedPid, 'SIGKILL'); } catch { /* already gone */ }
     }
 
+    rmSync(mapReleaseCalls, { force: true });
     const built = runBuild({ FAKE_READY: '1' });
     assert.equal(built.status, 0, built.stderr + built.stdout);
-    await checkPackagedDownloads(join(bOut, 'wind-test.tar.gz'));
+    const mapCalls = readFileSync(mapReleaseCalls, 'utf8').trim().split('\n');
+    assert.equal(mapCalls.length, 2, 'build-release.sh verifies then stages tiles via server/map-release.ts');
+    assert.equal(mapCalls[0], `server/map-release.ts ${tileStore}`);
+    assert.match(mapCalls[1], new RegExp(`^server/map-release\\.ts ${tileStore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} .+/windapi/web/tiles$`));
+    const tarball = join(bOut, 'wind-test.tar.gz');
+    const members = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' });
+    assert.equal(members.status, 0, members.stderr);
+    const entries = members.stdout.split('\n');
+    assert.ok(entries.includes('windapi/web/tiles/map object.pbf'), 'staged tile file is packaged in release tarball');
+    assert.ok(!entries.some(entry => entry.includes('west-bank-ci.pmtiles')), 'dist/tiles CI fixture is stripped before packaging');
+    const packagedTile = spawnSync('tar', ['-xOzf', tarball, 'windapi/web/tiles/map object.pbf'], { encoding: 'utf8' });
+    assert.equal(packagedTile.status, 0, packagedTile.stderr);
+    assert.equal(packagedTile.stdout, 'shared object');
+    await checkPackagedDownloads(tarball);
 
     const provCleanupStart = provisionText.indexOf('KEY="" CADDY_NEW="" STATE_NEW="" OSRM_NEW=""');
     const provCleanupEnd = provisionText.indexOf('\napt-get update -q', provCleanupStart);

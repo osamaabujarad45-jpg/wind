@@ -172,8 +172,9 @@ const recoveryPageScript = /<script>([\s\S]*?)<\/script>/.exec(recoveryPage)?.[1
 const recoveryPageScriptHash = createHash('sha256').update(recoveryPageScript).digest('base64');
 const publicPages = new Map(['/privacy', '/terms', '/account-deletion'].map(path => [path,
   datedPolicyPage(path, readFileSync(new URL(`${path.slice(1)}.html`, import.meta.url), 'utf8')).replaceAll('{{contact}}', supportContact)]));
-// Dev (`npm run server`): serve public/ so the Android app's map page (/map.html + /vendor) loads; without it the WebView 404s
-// and every Android map falls back to the diagram.
+// Dev (`npm run server`): serve public/ (/map.html + /vendor) and serve /tiles/* from WIND_TILES_DIR or public/tiles
+// once generated (scripts/build-wb-tiles.mjs, scripts/build-ci-tiles.mjs, or scripts/build-map-styles.mjs); in a clean
+// checkout without public/tiles/manifest.json, /tiles/manifest.json returns 404 and the map falls back to the diagram.
 const webRoot = process.env.WEB_ROOT ? resolve(process.env.WEB_ROOT) : production ? null : fileURLToPath(new URL('../public', import.meta.url));
 if (production && webRoot && !existsSync(webRoot)) throw new Error('Production WEB_ROOT does not exist');
 const webContentTypes: Record<string, string> = {
