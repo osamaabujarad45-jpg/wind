@@ -61,11 +61,11 @@ export const UPDATE_URL = updateLink && updateLink.startsWith('https://') ? upda
 export const api = async <T>(path: string, body?: object, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', signal?: AbortSignal): Promise<T> => {
   if (ownerDeviceReady) await ownerDeviceReady;
   const revision = apiSessionRevision();
-  const cacheEpoch = orderCacheEpoch;
+  const startedSeq = orderCacheSeq;
   const optIn = /^\/(?:orders|jobs|offers|route|price|admin\/orders)(?:[/?]|$)/.test(path);
   const requestPath = optIn && !/[?&]journeyProtocol=/.test(path) ? `${path}${path.includes('?') ? '&' : '?'}journeyProtocol=1` : path;
   const data = await request<T>(`${API_URL}/api${requestPath}`, body, method, signal);
-  if (revision === apiSessionRevision() && cacheEpoch === orderCacheEpoch) rememberOrders(path, data, revision);
+  if (revision === apiSessionRevision()) rememberOrders(path, data, revision, startedSeq);
   return data;
 };
 
@@ -78,12 +78,37 @@ const MAX_OFFLINE_BACKOFF_MS = 20_000;
 // updating, instead of a blank page: the captain's address and phone and the customer's code are what the two people at the door need.
 const lastDetails = new Map<string, unknown>();
 const orderWithdrawals = new Set<(id: string) => void>();
-let orderCacheEpoch = 0;
+const orderInvalidatedAt = new Map<string, number>();
+const MAX_INVALIDATED_ENTRIES = 256;
+let orderCacheSeq = 0;
+let invalidatedFloorSeq = 0;
 let lastList: unknown[] = [], lastRevision = 0, lastReadAt = 0;
 function clearOrderCache() {
   lastDetails.clear();
+  orderInvalidatedAt.clear();
+  invalidatedFloorSeq = 0;
   lastList = [];
   lastReadAt = 0;
+}
+function bumpOrderSeq(id: string) {
+  orderCacheSeq++;
+  orderInvalidatedAt.delete(id);
+  orderInvalidatedAt.set(id, orderCacheSeq);
+  if (orderInvalidatedAt.size > MAX_INVALIDATED_ENTRIES) {
+    const oldest = orderInvalidatedAt.entries().next().value;
+    if (oldest) {
+      invalidatedFloorSeq = Math.max(invalidatedFloorSeq, oldest[1]);
+      orderInvalidatedAt.delete(oldest[0]);
+    }
+  }
+}
+function isStaleForOrder(id: string, startedSeq: number) {
+  return startedSeq < invalidatedFloorSeq || (orderInvalidatedAt.get(id) ?? 0) > startedSeq;
+}
+function syncSessionRevision(revision: number) {
+  if (revision === lastRevision) return;
+  clearOrderCache();
+  lastRevision = revision;
 }
 function bindSessionReset(onReset: () => void): () => void {
   let seen = apiSessionRevision();
@@ -111,11 +136,20 @@ function watchOrderWithdrawal(path: string | null, refresh: () => void) {
   orderWithdrawals.add(withdraw);
   return () => { orderWithdrawals.delete(withdraw); };
 }
-function rememberOrders(path: string, data: unknown, revision: number) {
+const isOrderSummary = (data: unknown) => Boolean(data && typeof data === 'object' && 'service' in data && 'id' in data);
+function rememberOrderDetail(path: string, data: unknown, revision: number, startedSeq: number) {
+  if (keepOrders(path, data, revision, startedSeq) && isOrderSummary(data)) void cacheOrderSummaries([readOrder(data)]);
+}
+function rememberOrders(path: string, data: unknown, revision: number, startedSeq: number) {
   if (!/^\/orders(?:\/\d+)?(?:\?|$)/.test(path)) return;
-  keepOrders(path, data, revision);
-  if (Array.isArray(data)) void cacheOrderSummaries(data.map(readOrder), !filteredPath.test(path));
-  else if (data && typeof data === 'object' && 'service' in data && 'id' in data) void cacheOrderSummaries([readOrder(data)]);
+  if (orderPath.test(path)) { rememberOrderDetail(path, data, revision, startedSeq); return; }
+  if (!Array.isArray(data)) return;
+  syncSessionRevision(revision);
+  const fresh = data.filter(row => !isStaleForOrder(orderIdOf(row), startedSeq));
+  keepOrderList(path, fresh, data);
+  const unfiltered = !filteredPath.test(path);
+  const persisted = unfiltered ? lastList : fresh;
+  void cacheOrderSummaries(persisted.map(readOrder), unfiltered);
 }
 const updated = (order: unknown) => Number((order as { updatedAt?: unknown } | undefined)?.updatedAt) || 0;
 const orderIdOf = (order: unknown) => String((order as { id?: unknown } | undefined)?.id);
@@ -129,8 +163,8 @@ function pruneCachedDetails(listed: Set<string>, activeOnly: boolean) {
   const detailIds = [...lastDetails].filter(([, detail]) => !activeOnly || isOpenOrder(detail)).map(([id]) => id);
   const withdrawn = new Set([...activeListIds, ...detailIds].filter(id => !listed.has(id)));
   if (!withdrawn.size) return;
-  orderCacheEpoch++;
   for (const id of withdrawn) {
+    bumpOrderSeq(id);
     lastDetails.delete(id);
     orderWithdrawals.forEach(listener => listener(id));
   }
@@ -163,46 +197,52 @@ function reconcileOrderDetails(rows: unknown[], filtered: boolean) {
     changed.set(id, row);
   }
   if (!changed.size) return;
-  orderCacheEpoch++;
   if (filtered) lastList = lastList.map(row => changed.get(orderIdOf(row)) ?? row);
-  for (const id of changed.keys()) orderWithdrawals.forEach(listener => listener(id));
+  for (const id of changed.keys()) {
+    bumpOrderSeq(id);
+    orderWithdrawals.forEach(listener => listener(id));
+  }
 }
-function keepOrderList(path: string, rows: unknown[]) {
-  const data = rows.map(offlineOrder);
+function keepOrderList(path: string, freshRows: unknown[], rawRows: unknown[]) {
+  const fresh = freshRows.map(offlineOrder);
   const filtered = filteredPath.test(path);
-  reconcileOrderDetails(data, filtered);
+  reconcileOrderDetails(fresh, filtered);
   if (filtered) return;
   const activeOnly = activeOnlyPath.test(path);
-  const listed = new Set(data.map(orderIdOf));
-  const retained = activeOnly ? lastList.filter(order => !listed.has(orderIdOf(order)) && !isOpenOrder(order)) : [];
+  const listed = new Set(rawRows.map(orderIdOf));
+  const freshIds = new Set(fresh.map(orderIdOf));
+  const retained = lastList.filter(order => {
+    const id = orderIdOf(order);
+    if (freshIds.has(id)) return false;
+    return listed.has(id) || (activeOnly && !isOpenOrder(order));
+  });
   pruneCachedDetails(listed, activeOnly);
-  lastList = retained.length ? [...data, ...retained] : data;
+  lastList = retained.length ? [...fresh, ...retained] : fresh;
   lastReadAt = Date.now();
 }
-function keepOrders(path: string, data: unknown, revision: number) {
-  if (revision !== lastRevision) { lastDetails.clear(); lastList = []; lastRevision = revision; }
+function keepOrders(path: string, data: unknown, revision: number, startedSeq = orderCacheSeq) {
+  syncSessionRevision(revision);
   const id = orderPath.exec(path)?.[1];
-  if (!id) {
-    if (Array.isArray(data)) keepOrderList(path, data);
-    return;
-  }
-  keepOrderDetail(id, data);
+  if (!id) return false;
+  return keepOrderDetail(id, data, startedSeq);
 }
-function keepOrderDetail(id: string, data: unknown) {
+function keepOrderDetail(id: string, data: unknown, startedSeq: number) {
+  if (isStaleForOrder(id, startedSeq)) return false;
   lastReadAt = Date.now();
   const snapshot = offlineOrder(data);
   const previous = lastDetails.get(id) ?? lastList.find(entry => orderIdOf(entry) === id);
   if (snapshot !== data || lostMatchFields(previous, snapshot)) {
-    orderCacheEpoch++;
+    bumpOrderSeq(id);
     lastList = lastList.map(row => orderIdOf(row) === id ? snapshot : row);
   }
   lastDetails.delete(id); lastDetails.set(id, snapshot);
   if (lastDetails.size > 12) lastDetails.delete(lastDetails.keys().next().value!);
+  return true;
 }
 function forgetOrder(path: string) {
   const id = orderPath.exec(path)?.[1];
   if (!id) return;
-  orderCacheEpoch++;
+  bumpOrderSeq(id);
   lastDetails.delete(id);
   lastList = lastList.filter(order => String((order as { id?: unknown })?.id) !== id);
 }

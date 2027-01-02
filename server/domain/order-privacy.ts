@@ -36,11 +36,27 @@ function access(r: Row, viewer: Viewer, context: Context) {
   return { open, working, lostItem, party: connected && participant };
 }
 
-function pickupPhone(r: Row, viewer: Viewer, duringJob: boolean, lostItem: boolean) {
-  // A third-party rider's number expires even for staff. A parcel pickup number is not a lost-item contact.
-  if (r.service === 'ride') return duringJob || lostItem ? r.pickup_contact ?? r.contact : null;
-  if (r.service === 'shop') return viewer.admin || duringJob || (viewer.personal && lostItem) ? (r.pickup_contact || null) : null;
+const nonEmptyPhone = (value: string | null | undefined) => value || null;
+
+function ridePickupPhone(r: Row, duringJob: boolean, lostItem: boolean) {
+  // A third-party rider's number expires even for staff.
+  return duringJob || lostItem ? r.pickup_contact ?? r.contact : null;
+}
+
+function shopPickupPhone(r: Row, viewer: Viewer, duringJob: boolean, lostItem: boolean) {
+  if (viewer.admin || duringJob) return nonEmptyPhone(r.pickup_contact);
+  return viewer.personal && lostItem ? nonEmptyPhone(r.pickup_contact) : null;
+}
+
+function parcelPickupPhone(r: Row, viewer: Viewer, duringJob: boolean) {
+  // A parcel pickup number is not a lost-item contact.
   return viewer.admin || duringJob ? r.pickup_contact ?? r.contact : null;
+}
+
+function pickupPhone(r: Row, viewer: Viewer, duringJob: boolean, lostItem: boolean) {
+  if (r.service === 'ride') return ridePickupPhone(r, duringJob, lostItem);
+  if (r.service === 'shop') return shopPickupPhone(r, viewer, duringJob, lostItem);
+  return parcelPickupPhone(r, viewer, duringJob);
 }
 
 function phoneWindow(viewer: Viewer, scope: ReturnType<typeof access>) {

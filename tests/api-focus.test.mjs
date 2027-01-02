@@ -138,6 +138,88 @@ try {
   assert.equal((await api(path)).contact, null, 'refetch after expiry stays redacted');
   state.hook.invalidateOrder();
   assert.equal(await cached(path), undefined, 'a revoked assignment has no fallback');
+  // Concurrent unrelated completed order detail must not suppress active-list eviction for released order B.
+  const orderA = { id: 501, status: 'completed', updatedAt: 40, contact: 'lost-item' };
+  const orderB = { id: 502, status: 'assigned', updatedAt: 40, pickupNote: 'Door', pickupPoint: { latitude: 3, longitude: 4 }, contact: 'secret' };
+  state.liveRequest = async () => orderB;
+  await api('/orders/502');
+  state.refs = [];
+  const leaveB = render('/orders/502');
+  await flush();
+  const activeListReply = Promise.withResolvers();
+  const detailAReply = Promise.withResolvers();
+  state.liveRequest = url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/501') return detailAReply.promise;
+    if (pathname === '/api/orders') return activeListReply.promise;
+    throw new Error('network');
+  };
+  const pendingActiveList = api('/orders?active=1');
+  const pendingDetailA = api('/orders/501');
+  detailAReply.resolve(orderA);
+  await pendingDetailA;
+  const setsBeforeEvictB = state.sets.length;
+  activeListReply.resolve([]);
+  await pendingActiveList;
+  await flush();
+  assert.equal(state.sets.slice(setsBeforeEvictB).includes(undefined), true, 'withdrawal listener fires for released order B despite concurrent unrelated order A completion');
+  leaveB();
+  assert.equal(await cached('/orders/502'), undefined, 'released order B is evicted from cache even after unrelated order A completed in flight');
+  // A stale detail fetch for an already-evicted order A still must not resurrect A.
+  state.refs = [];
+  state.liveRequest = async () => orderA;
+  const leaveA = render('/orders/501');
+  await flush();
+  const staleAReply = Promise.withResolvers();
+  state.liveRequest = () => staleAReply.promise;
+  const staleFetchA = api('/orders/501');
+  state.hook.invalidateOrder();
+  leaveA();
+  staleAReply.resolve(orderA);
+  await staleFetchA;
+  assert.equal(await cached('/orders/501'), undefined, 'stale detail response for evicted order A does not resurrect A');
+  // Invalidation-map overflow (>256 other orders invalidated) still blocks stale resurrection of order A.
+  const staleTarget = { id: 601, service: 'parcel', status: 'assigned', updatedAt: 50, pickupNote: 'Lobby', contact: 'private-601' };
+  const overflowDetailReply = Promise.withResolvers();
+  state.liveRequest = url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/601') return overflowDetailReply.promise;
+    return { id: Number(pathname.split('/').pop()), status: 'completed', updatedAt: 50 };
+  };
+  const overflowFetchA = api('/orders/601');
+  state.refs = [];
+  const leave601 = render('/orders/601');
+  await flush();
+  state.hook.invalidateOrder();
+  leave601();
+  state.liveRequest = async url => ({ id: Number(new URL(url).pathname.split('/').pop()), status: 'completed', updatedAt: 50 });
+  for (let id = 1000; id < 1260; id++) await api(`/orders/${id}`);
+  overflowDetailReply.resolve(staleTarget);
+  await overflowFetchA;
+  assert.equal(await cached('/orders/601'), undefined, 'invalidation-map overflow still blocks stale resurrection of order A');
+  // Mixed unfiltered active list containing stale A and omitting released B replaces offline summaries without either.
+  const mixedA = { id: 701, service: 'parcel', status: 'assigned', updatedAt: 60, pickupNote: 'Lobby', contact: 'private-701' };
+  const mixedB = { id: 702, service: 'parcel', status: 'assigned', updatedAt: 60, pickupNote: 'Gate', contact: 'private-702' };
+  state.liveRequest = async () => [mixedA, mixedB];
+  await api('/orders?active=1');
+  const seededSummary = state.summaries.at(-1);
+  assert.equal(seededSummary.replace, true, 'initial unfiltered active list replaces offline summaries');
+  assert.equal(seededSummary.orders.some(row => row.id === 702), true, 'released order B is initially persisted in offline summaries');
+  const mixedListReply = Promise.withResolvers();
+  state.liveRequest = url => new URL(url).pathname === '/api/orders' ? mixedListReply.promise : mixedA;
+  const pendingMixedList = api('/orders?active=1');
+  state.refs = [];
+  const leave701 = render('/orders/701');
+  await flush();
+  state.hook.invalidateOrder();
+  leave701();
+  const summariesBeforeMixed = state.summaries.length;
+  mixedListReply.resolve([mixedA]);
+  await pendingMixedList;
+  const mixedSummary = state.summaries.slice(summariesBeforeMixed).at(-1);
+  assert.equal(mixedSummary.replace, true, 'mixed unfiltered active list replaces persisted offline summaries');
+  assert.equal(mixedSummary.orders.some(row => row.id === 701), false, 'stale evicted order A is excluded from replaced offline summaries');
+  assert.equal(mixedSummary.orders.some(row => row.id === 702), false, 'omitted released order B is evicted from replaced offline summaries');
   state.refs = [];
   state.liveRequest = null;
   // An admin saves, then searches before the save's reload runs: that reload comes from the old search's render.
