@@ -224,7 +224,7 @@ function OrderDetail({ me }: { me: Me | null }) {
   const now = tick.current ? Math.max(slowNow, tick.now) : slowNow;
   const reduced = useReducedMotion();
   const [sheetOpen, setSheetOpen] = useState<boolean | null>(null); // null until the viewer moves the sheet
-  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | null>(null); // the last decision that could open the sheet by itself
+  const [decisionSeen, setDecisionSeen] = useState<'offers' | 'pickup' | 'on_hold' | 'returning' | null>(null); // the last decision that could open the sheet by itself
   const [sheetBeforePanel, setSheetBeforePanel] = useState<{ open: boolean | null } | null>(null);
   const focused = useIsFocused();
   const sheetScroll = useRef<ScrollView>(null);
@@ -571,8 +571,9 @@ function OrderDetail({ me }: { me: Me | null }) {
     : null;
   // Something the customer must act on opens the sheet by itself when the closed one would cut it: an offer whose Accept would sit
   // under Cancel (or a reassigned higher-offer card), or the code and the captain at the parcel's door. A sheet closed before it
-  // arrived opens once; closed after, it stays.
-  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup' : null;
+  // arrived opens once; closed after, it stays. Support opens a held or returning order to decide it, so theirs opens too.
+  const customerDecision = offersAtPeek && (!!reassignedHigherOffer || !offerFitsPeek(viewportHeight, textScale)) ? 'offers' : showParcelPickupCard ? 'pickup'
+    : isAdmin && (order.status === 'on_hold' || order.status === 'returning') ? order.status : null;
   const decided = openForDecision(decisionSeen, customerDecision, sheetOpen, focusedPanel || restoringSheet);
   if (decided) {
     setDecisionSeen(customerDecision);
@@ -677,6 +678,28 @@ function OrderDetail({ me }: { me: Me | null }) {
     : '';
   const hasMessageTool = live && canChat && activeStatuses.includes(order.status) && (mine || (isCustomer && !!order.driverName));
   const parcelManageable = isCustomer && order.service === 'parcel' && !finishedStatuses.includes(order.status) && order.status !== 'cancelled' && order.status !== 'returning';
+  // Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
+  // admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open.
+  const goodsDecision = isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
+    <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
+    {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
+    {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
+    <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+      onChangeText={reason => setDecision({ id, reason })} />
+    {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
+      {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
+    <View style={{ gap: 8 }}>
+      {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
+        const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
+        return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
+          icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
+          loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
+          reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
+            { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
+      })}
+    </View>
+  </Card>;
   const showCancelRow = ((isCustomer || isAdmin) && ['searching', 'assigned', 'at_pickup'].includes(order.status)) && order.service !== 'shop' && !(isCustomer && finding);
   // The vehicle as the customer looks for it at the kerb: its kind, then the car itself when the captain gave it.
   const vehicleLine = [order.driverVehicle && c[order.driverVehicle], order.driverCar && isolate(order.driverCar)].filter(Boolean).join(' · ') || undefined;
@@ -859,7 +882,7 @@ function OrderDetail({ me }: { me: Me | null }) {
     {!safetyOpen && problemOpen && problemSheet?.mode === 'problem' &&
       <ProblemSheetCard order={order} dueCents={dueCents} waitingLeft={extraWaitLeft > 0 ? extraWaitLeft : waitingLeft}
         hasWaitingClock={isWaiting || extraWaitLeft > 0}
-        canNoShow={!!rideNoShow} canRelease={order.service !== 'shop'} busy={!!busy}
+        canNoShow={!!rideNoShow} busy={!!busy}
         onCantFind={() => {
           // Through closePanel, like every panel exit: a bare setProblemSheet(null) leaves the panel key set.
           // The chat opens first, so the sheet state saved before Problem is still the one it returns to.
@@ -1003,6 +1026,34 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {!focusedPanel && <>
     {destinationCard}
+    {/* What only support can settle comes right after the people to call, before the order's record. */}
+    {order.status === 'on_hold' && goodsDecision}
+    {isAdmin && order.status === 'returning' && <Card tone="warn">
+      <Txt variant="title">{c.confirmReturnTitle}</Txt>
+      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
+        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
+      </Txt>}
+      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
+        onChangeText={reason => setDecision({ id, reason })} />
+      <View style={{ gap: 8 }}>
+        {([
+          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
+          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
+          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
+          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
+          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
+          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
+          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
+        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
+          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
+          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
+          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
+            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
+            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
+            () => setDecision({ id, reason: '' })), title, c.no)} />)}
+      </View>
+    </Card>}
+
     <OrderSection key={`details-${order.id}`} label={c.details} icon="list-outline">
       <RouteLine from={from[language]} to={to[language]} fromNote={order.pickupNote} toNote={order.dropoffNote} ride={order.service === 'ride'} />
       {!!order.pickupPoint && <PostcodeLine point={order.pickupPoint} address={[from[language], order.pickupNote].filter(Boolean).join(' · ')} tone="subtle" />}
@@ -1103,54 +1154,7 @@ function OrderDetail({ me }: { me: Me | null }) {
 
     {isAdmin && ['searching', 'assigned', 'at_pickup'].includes(order.status) && <AdminAssign order={order} busy={!!busy} act={act} />}
 
-    {/* Support physically took the goods before any return started: the server's flag decides who may record it and when (owner private
-        admin; in transit, held, or a shop order after the merchant handover). The order moves to returning; a safety hold stays open. */}
-    {isAdmin && (order.status === 'on_hold' || order.status !== 'returning' && order.canSupportTakeover) && <Card tone="warn">
-      <Txt variant="title" header>{order.status === 'on_hold' ? c.exceptionTitle : c.takeoverTitle}</Txt>
-      {!!order.returnRequestedAt && <Txt variant="label">{c.returnRequested}</Txt>}
-      {order.status === 'on_hold' && !!order.resendRequestedAt && order.reattemptAllowed !== false && <Txt variant="label">{c.resendRequested}</Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      {order.status === 'on_hold' && suggested && <Txt variant="caption" style={{ marginBottom: 8 }}>
-        {fill(c.suggestedNext, { a: suggested === 'return' ? (order.service === 'shop' ? c.returnToShop : c.returnToSender) : c.reattempt })}</Txt>}
-      <View style={{ gap: 8 }}>
-        {([...(order.status === 'on_hold' ? ['reattempt', 'return'] as const : []), ...(order.canSupportTakeover ? ['support_takeover'] as const : [])]).map(action => {
-          const title = action === 'support_takeover' ? c.supportTakeover : action === 'reattempt' ? c.reattempt : order.service === 'shop' ? c.returnToShop : c.returnToSender;
-          return <Button key={action} title={title} variant={action === (suggested ?? 'reattempt') ? 'primary' : 'outline'}
-            icon={action === 'support_takeover' ? 'hand-left-outline' : action === 'reattempt' ? 'refresh-outline' : 'return-up-back-outline'}
-            loading={busy === action} disabled={!!busy || decisionReason.trim().length < 5 || (action === 'reattempt' && order.reattemptAllowed === false)}
-            reason={action === 'reattempt' && order.reattemptAllowed === false ? c.err_reattempt_limit : busy ? c.wait_busy : c.reason_min5}
-            onPress={() => confirm(action === 'support_takeover' ? c.supportTakeoverHint : c.resolveConfirm, () => act(action, `/admin/orders/${order.id}/resolve`,
-              { action, reason: decisionReason.trim() }, () => setDecision({ id, reason: '' })), title, c.no)} />;
-        })}
-      </View>
-    </Card>}
-
-    {isAdmin && order.status === 'returning' && <Card tone="warn">
-      <Txt variant="title">{c.confirmReturnTitle}</Txt>
-      {(order.supportReturnRequired || order.supportHasGoods) && <Txt variant="caption" style={{ marginTop: 4, color: palette.warn }}>
-        {order.supportHasGoods ? c.supportHasGoodsAdmin : c.supportReturnPendingAdmin}
-      </Txt>}
-      <Field label={c.proofResetReason} value={decisionReason} maxLength={500} disabled={!!busy}
-        onChangeText={reason => setDecision({ id, reason })} />
-      <View style={{ gap: 8 }}>
-        {([
-          ['confirm_sender_return', undefined, order.service === 'shop' ? c.confirmReturnShop : c.confirmReturn, order.service === 'shop' ? c.confirmReturnShopHint : c.confirmReturnHint],
-          // Who brought the goods decides the captain's office leg: recorded by the button, never assumed.
-          ['confirm_office_return', 'captain', c.confirmOfficeReturnCaptain, c.confirmOfficeReturnHint],
-          ['confirm_office_return', 'staff', c.confirmOfficeReturnStaff, c.confirmOfficeReturnStaffHint],
-          ['confirm_office_return', 'support', c.confirmOfficeReturnSupport, c.confirmOfficeReturnSupportHint],
-          // Support collected the goods mid-return: recorded when they change hands, before any closure (Sol recheck of PR 101).
-          ['support_takeover', undefined, c.supportTakeover, c.supportTakeoverHint],
-        ] as const).filter(([action, carrier]) => action === 'support_takeover' ? !order.supportHasGoods
-          : !(order.supportReturnRequired || order.supportHasGoods) || carrier === 'support').map(([action, carrier, title, hint]) => <Button key={`${action}-${carrier ?? ''}`} title={title} variant="outline" icon={action === 'support_takeover' ? 'hand-left-outline' : 'checkmark-done-outline'}
-          loading={busy === `${action}-${carrier ?? ''}`} disabled={!!busy || decisionReason.trim().length < 5} reason={busy ? c.wait_busy : c.reason_min5}
-          onPress={() => confirm(order.returnCash && action !== 'support_takeover'
-            ? `${hint}\n${fill(action === 'confirm_sender_return' ? c.returnCashByCaptain : c.returnCashByOffice, { p: money(order.returnCash.cents / 100) })}` : hint, () => act(`${action}-${carrier ?? ''}`, `/admin/orders/${order.id}/resolve`,
-            { action, ...(carrier && { carrier }), reason: decisionReason.trim() },
-            () => setDecision({ id, reason: '' })), title, c.no)} />)}
-      </View>
-    </Card>}
+    {order.status !== 'on_hold' && goodsDecision}
 
     {/* Rides and parcel pickup/delivery codes lock after five wrong tries; "the rider has no code" respects the lock (SHIP-04/05, D-7). */}
     {canReopenProof && <Card>
@@ -1308,7 +1312,7 @@ function OrderDetail({ me }: { me: Me | null }) {
           </Row>
           {holdLines}
           {stopAhead && <NextStop label={stopLabel} place={(order.status === 'in_transit' ? to : from)[language]} note={order.status === 'in_transit' ? order.dropoffNote : order.pickupNote}
-            person={order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
+            person={order.service === 'shop' && order.status !== 'in_transit' ? undefined : order.customerName} dropoff={order.status === 'in_transit'} eta={showEta && eta ? etaShort(c, eta, alerts.length > 0) : undefined} km={showEta && km != null ? `${kmLabel(km)} ${c.km}` : undefined} />}
           {!stopAhead && !!order.customerName && <Txt variant="title">{isolate(order.customerName)}</Txt>}
           {waitingClock}
           <DrivingTools lead={stopAhead && (doorLater || !advanceShown || arrivalFar || parcelFarKm !== null)} onNavigate={goodsWithSupport ? undefined : navigate}

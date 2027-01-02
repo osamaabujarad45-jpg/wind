@@ -169,7 +169,7 @@ const initializer = (source, name, fileName) => {
 };
 const orderSource = read('../src/app/order/[id].tsx'), sheetSource = read('../src/map-sheet.tsx');
 const run = (code, scope) => new Function(...Object.keys(scope), `return ${code};`)(...Object.values(scope));
-const decide = scope => run(initializer(orderSource, 'customerDecision', 'order.tsx'), { offersAtPeek: false, reassignedHigherOffer: null, showParcelPickupCard: false, viewportHeight: 740, textScale: 1, offerFitsPeek, ...scope });
+const decide = scope => run(initializer(orderSource, 'customerDecision', 'order.tsx'), { offersAtPeek: false, reassignedHigherOffer: null, showParcelPickupCard: false, viewportHeight: 740, textScale: 1, offerFitsPeek, isAdmin: false, order: { status: 'searching' }, ...scope });
 const higherOffer = order => run(initializer(orderSource, 'reassignedHigherOffer', 'order.tsx'), {
   isCustomer: true, order, sortOffersByCash: offers => [...offers].sort((a, b) => a.price - b.price),
 });
@@ -181,6 +181,20 @@ assert.equal(shown(null, decide({ offersAtPeek: true, viewportHeight: 1138, reas
 assert.equal(shown(null, decide({ offersAtPeek: true, viewportHeight: 1138, reassignedHigherOffer: higherOffer({ status: 'searching', reassignedFrom: { driverName: 'Ahmad', agreedPrice: 20 }, offers: [{ driverId: 1, price: 20 }, { driverId: 2, price: 18 }] }) })), false, 'a reassigned order whose offers are at or below the agreed price stays at peek on tall windows');
 assert.equal(shown(null, decide({ showParcelPickupCard: true })), true, 'the sender sees the code and the captain at the door');
 assert.equal(shown(null, decide({})), false, 'nothing to decide: the map keeps its room');
+// Support opened a held order on a map with the sheet closed, and the decision it waits for was at the foot of the page.
+for (const status of ['on_hold', 'returning']) {
+  const decision = decide({ isAdmin: true, order: { status } });
+  assert.equal(shown(null, decision), true, `support sees the decision a ${status} order waits for`);
+  assert.equal(openForDecision(null, decision, false, true), null, 'wait for the active panel to close');
+  assert.deepEqual(openForDecision(null, decision, false, false), { open: true });
+  assert.equal(openForDecision(decision, decision, false, false), null, 'respect a manual close');
+  assert.equal(shown(null, decide({ order: { status } })), false, 'only support decides');
+}
+const supportDecision = status => decide({ isAdmin: true, order: { status } });
+assert.deepEqual(openForDecision(supportDecision('on_hold'), supportDecision('returning'), false, false), { open: true }, 'return confirmation is a new decision');
+assert.equal(shown(null, decide({ isAdmin: true, order: { status: 'in_transit' } })), false, 'an order on its way shows support the map');
+for (const title of ["{order.status === 'on_hold' && goodsDecision}", '{c.confirmReturnTitle}'])
+  assert.ok(orderSource.indexOf(title) > 0 && orderSource.indexOf(title) < orderSource.indexOf('key={`details-${order.id}`}'), `${title} comes before the order's record`);
 assert.equal(shown(false, decide({ offersAtPeek: true })), false, 'a sheet the customer closed over the offers stays closed');
 // The captain reaches the door while the sender is in the chat: the panel gives back a closed sheet, and the code still opens it.
 assert.equal(openForDecision(null, 'pickup', false, true), null, 'not counted as shown behind a panel');

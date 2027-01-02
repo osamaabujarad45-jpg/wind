@@ -24,13 +24,12 @@ export function formatMmSs(seconds: number): string {
 }
 
 /** D-Problem: captain's structured problem menu on the way to pickup or while waiting. */
-export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock, canNoShow, canRelease, busy, onCantFind, onNoShow, onRoadClosed, onRelease, onBack }: {
+export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock, canNoShow, busy, onCantFind, onNoShow, onRoadClosed, onRelease, onBack }: {
   order: Order;
   dueCents: number;
   waitingLeft: number;
   hasWaitingClock: boolean;
   canNoShow: boolean;
-  canRelease: boolean;
   busy: boolean;
   onCantFind: () => void;
   onNoShow: () => void;
@@ -41,8 +40,6 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
   const { palette } = useTheme();
   const styles = useStyles();
   const { c, money, row, rtl } = useCopy();
-  const [pickingCancel, setPickingCancel] = useState(false);
-  const [cancelReason, setCancelReason] = useState<(typeof CAPTAIN_RELEASE_REASONS)[number] | null>(null);
   const party = order.customerName ? isolate(order.customerName) : c.customer;
   const chevron = rtl ? 'chevron-back' : 'chevron-forward';
   const priceText = money(dueCents / 100);
@@ -53,16 +50,17 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
       {`${ltr(orderCode(order.id))} · ${party} · ${priceText} ${c.cash}`}
     </Txt>
     <View style={styles.list}>
-      <Press accessibilityRole="button" accessibilityLabel={aloud(fill(c.problemCantFind, { name: party }))}
+      {/* This sheet is for the way to the pickup and the pickup itself: for a shop order that is the shop, not the customer. */}
+      {order.service !== 'shop' && <Press accessibilityRole="button" accessibilityLabel={aloud(fill(c.problemCantFind, { name: party }))}
         disabled={busy} onPress={onCantFind} style={[styles.menuRow, { flexDirection: row }]}>
         <View style={styles.menuGrow}>
           <Txt variant="title">{fill(c.problemCantFind, { name: party })}</Txt>
           <Txt variant="caption">{c.problemCantFindSub}</Txt>
         </View>
         <Ionicons name={chevron} size={20} color={palette.secondary} />
-      </Press>
+      </Press>}
 
-      {hasWaitingClock && <Press accessibilityRole="button"
+      {order.service !== 'shop' && hasWaitingClock && <Press accessibilityRole="button"
         accessibilityLabel={aloud(fill(c.problemNotHere, { name: party }))}
         disabled={busy || !canNoShow} onPress={onNoShow}
         style={[styles.menuRow, { flexDirection: row }, styles.menuDivider, !canNoShow && styles.rowLocked]}>
@@ -76,7 +74,7 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
       </Press>}
 
       <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemRoadClosed)}
-        disabled={busy} onPress={onRoadClosed} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+        disabled={busy} onPress={onRoadClosed} style={[styles.menuRow, { flexDirection: row }, order.service !== 'shop' && styles.menuDivider]}>
         <View style={styles.menuGrow}>
           <Txt variant="title">{c.problemRoadClosed}</Txt>
           <Txt variant="caption">{fill(c.problemRoadClosedSub, { name: party })}</Txt>
@@ -84,51 +82,67 @@ export function ProblemSheetCard({ order, dueCents, waitingLeft, hasWaitingClock
         <Ionicons name={chevron} size={20} color={palette.secondary} />
       </Press>
 
-      {canRelease && <>
-        <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCarBroke)}
-          disabled={busy} onPress={() => onRelease('car_breakdown')} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
-          <View style={styles.menuGrow}>
-            <Txt variant="title">{c.problemCarBroke}</Txt>
-            <Txt variant="caption">{fill(c.problemCarBrokeSub, { name: party, p: priceText })}</Txt>
-          </View>
-          <Ionicons name={chevron} size={20} color={palette.secondary} />
-        </Press>
-
-        <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCancelJob)}
-          accessibilityState={{ expanded: pickingCancel }}
-          disabled={busy} onPress={() => setPickingCancel(open => !open)} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
-          <View style={styles.menuGrow}>
-            <Txt variant="title" style={{ color: palette.error }}>{c.problemCancelJob}</Txt>
-            <Txt variant="caption">{c.problemCancelJobSub}</Txt>
-          </View>
-          <Ionicons name={pickingCancel ? 'chevron-up' : chevron} size={20} color={palette.secondary} />
-        </Press>
-
-        {pickingCancel && <View style={styles.reasonPanel}>
-          <Txt variant="label">{c.releaseWhyTitle}</Txt>
-          <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.releaseWhyTitle)} style={[styles.chipsWrap, { flexDirection: row }]}>
-            {CAPTAIN_RELEASE_REASONS.map(key => {
-              const label = c[`releaseReason_${key}`];
-              const on = cancelReason === key;
-              return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
-                accessibilityState={{ checked: on }} disabled={busy}
-                onPress={() => setCancelReason(key)}
-                style={[styles.chip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}>
-                <Txt variant="label" style={on ? { color: palette.onFill } : undefined}>{label}</Txt>
-              </Press>;
-            })}
-          </View>
-          <Button title={c.problemCancelJob} variant="danger" size="sm" loading={busy}
-            disabled={busy || !cancelReason} reason={busy ? c.wait_busy : c.releaseWhyTitle}
-            onPress={() => { if (cancelReason) onRelease(cancelReason); }} />
-        </View>}
-      </>}
+      {order.shop?.state !== 'handed_over' && <ReleaseActions party={party} priceText={priceText} busy={busy} onRelease={onRelease} />}
     </View>
     <SafetyRow icon="shield-outline">
       {fill(c.problemPriceSafe, { name: party })}
     </SafetyRow>
     <Button title={c.problemBack} variant="ghost" disabled={busy} hint={busy ? c.wait_busy : undefined} onPress={onBack} />
   </Card>;
+}
+
+function ReleaseActions({ party, priceText, busy, onRelease }: {
+  party: string;
+  priceText: string;
+  busy: boolean;
+  onRelease: (reason: CaptainReleaseReasonKey) => void;
+}) {
+  const { palette } = useTheme();
+  const styles = useStyles();
+  const { c, row, rtl } = useCopy();
+  const chevron = rtl ? 'chevron-back' : 'chevron-forward';
+  const [pickingCancel, setPickingCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState<(typeof CAPTAIN_RELEASE_REASONS)[number] | null>(null);
+
+  return <>
+    <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCarBroke)}
+      disabled={busy} onPress={() => onRelease('car_breakdown')} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+      <View style={styles.menuGrow}>
+        <Txt variant="title">{c.problemCarBroke}</Txt>
+        <Txt variant="caption">{fill(c.problemCarBrokeSub, { name: party, p: priceText })}</Txt>
+      </View>
+      <Ionicons name={chevron} size={20} color={palette.secondary} />
+    </Press>
+
+    <Press accessibilityRole="button" accessibilityLabel={aloud(c.problemCancelJob)}
+      accessibilityState={{ expanded: pickingCancel }}
+      disabled={busy} onPress={() => setPickingCancel(open => !open)} style={[styles.menuRow, { flexDirection: row }, styles.menuDivider]}>
+      <View style={styles.menuGrow}>
+        <Txt variant="title" style={{ color: palette.error }}>{c.problemCancelJob}</Txt>
+        <Txt variant="caption">{c.problemCancelJobSub}</Txt>
+      </View>
+      <Ionicons name={pickingCancel ? 'chevron-up' : chevron} size={20} color={palette.secondary} />
+    </Press>
+
+    {pickingCancel && <View style={styles.reasonPanel}>
+      <Txt variant="label">{c.releaseWhyTitle}</Txt>
+      <View accessibilityRole="radiogroup" accessibilityLabel={aloud(c.releaseWhyTitle)} style={[styles.chipsWrap, { flexDirection: row }]}>
+        {CAPTAIN_RELEASE_REASONS.map(key => {
+          const label = c[`releaseReason_${key}`];
+          const on = cancelReason === key;
+          return <Press key={key} accessibilityRole="radio" accessibilityLabel={aloud(label)}
+            accessibilityState={{ checked: on }} disabled={busy}
+            onPress={() => setCancelReason(key)}
+            style={[styles.chip, on && { backgroundColor: palette.forest, borderColor: palette.forest }]}>
+            <Txt variant="label" style={on ? { color: palette.onFill } : undefined}>{label}</Txt>
+          </Press>;
+        })}
+      </View>
+      <Button title={c.problemCancelJob} variant="danger" size="sm" loading={busy}
+        disabled={busy || !cancelReason} reason={busy ? c.wait_busy : c.releaseWhyTitle}
+        onPress={() => { if (cancelReason) onRelease(cancelReason); }} />
+    </View>}
+  </>;
 }
 
 /** D-NoShow: captain leaves without penalty once the free wait (5 minutes, or 7 when the rider extended it) finishes. */
