@@ -215,14 +215,18 @@ trap 'exit 130' HUP INT TERM
 
 start_pg() {
   local major=$1 image=18-3.6 data=/var/lib/postgresql password port version
+  local storage=2g memory=3g
+  # Persistence runs both the current schema and the legacy HTTP corpus.
+  # The tmpfs counts against the container's memory limit.
+  if [[ $suite == persistence ]]; then storage=4g; memory=5g; fi
   if [[ $major == 16 ]]; then image=16-3.4; data=/var/lib/postgresql/data; fi
   export WIND_TEST_PG_BIN="/usr/lib/postgresql/$major/bin"
   for tool in pg_dump pg_restore psql; do
     [[ $("$WIND_TEST_PG_BIN/$tool" --version) == *" $major."* ]] || die "$tool major must be $major"
   done
   password=$(openssl rand -hex 20)
-  pg=$(docker run -d --pull=never --label "wind.run=${PWD##*/}" --cpus=2 --memory=3g --shm-size=1g \
-    --tmpfs "$data:rw,size=2g" -p 127.0.0.1::5432 \
+  pg=$(docker run -d --pull=never --label "wind.run=${PWD##*/}" --cpus=2 --memory="$memory" --shm-size=1g \
+    --tmpfs "$data:rw,size=$storage" -p 127.0.0.1::5432 \
     -e POSTGRES_USER=fastship_test -e POSTGRES_DB=fastship_test -e POSTGRES_PASSWORD="$password" \
     "postgis/postgis:$image" -c max_connections=300 -c fsync=off)
   port=$(docker port "$pg" 5432/tcp)

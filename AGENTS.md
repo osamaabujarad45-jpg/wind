@@ -213,4 +213,6 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## CodeScene
 
+Owner's rule, 1 January 2027: every new code file scores at least 9.5, aiming for 9.9 or more, and no existing file scores lower than before. When two options are open, take the one with the better result for users, not the quicker one. CodeScene's pull request gate for new code has no score setting, so it stays on at its strictest and the 9.5 minimum is checked here before each commit.
+
 After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.
