@@ -115,6 +115,69 @@ const day = 86_400_000;
 const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, openMinute: 0, closeMinute: 1440 }));
 const register = async (phone, name) => call('/auth/register', { body: { phone, name, password: 'secret1' } });
 const catalogue = async token => (await call('/merchant/catalogue', { token })).items;
+const removeItem = (token, id) => call(`/merchant/items/${id}/delete`, { token, method: 'POST' });
+const photoStatus = async photo => (await fetch(origin + photo.url, { method: 'HEAD' })).status;
+
+async function seedPhotoClaims(merchantId, start, count, createdAt) {
+  for (let offset = 0; offset < count; offset += 100) {
+    const ids = Array.from({ length: Math.min(100, count - offset) }, (_, i) => (start + offset + i).toString(16).padStart(64, '0'));
+    await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES
+      ${ids.map(() => "(?, ?, 'jpg', 1, ?)").join(',')}`, ...ids.flatMap(hash => [merchantId, hash, createdAt]));
+  }
+}
+
+async function deletedPhotoRetention(shop, item) {
+  const { token } = shop;
+  const photo = await upload(token, jpeg({ quant: 3 }));
+  const add = () => call('/merchant/items', { token, body: { ...item, photo: photo.photo } });
+  const first = await add(), second = await add();
+  await removeItem(token, first.id);
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(photo), 200, 'another catalogue item still uses the file');
+
+  // The final item outlived the original upload grace period.
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ?', Date.now() - 2 * day, shop.id);
+  await removeItem(token, second.id);
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(photo), 200, 'grace runs from the last deletion');
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(photo), 404, 'deleted items without orders release the photo');
+  await call('/merchant/items', { token, body: { ...item, photo: photo.photo }, expect: 403 });
+}
+
+async function orderPhotoRetention(shop, other, customer, item) {
+  const { token } = shop;
+  const original = await upload(token, jpeg({ quant: 4 }));
+  assert.deepEqual(await upload(other.token, jpeg({ quant: 4 })), original);
+  const added = await call('/merchant/items', { token, body: { ...item, priceAgorot: 3500, photo: original.photo } });
+  const placed = await call('/orders', { token: customer, body: {
+    service: 'shop', requestId: randomUUID(), merchantId: shop.id,
+    lines: [{ itemId: added.id, qtyMilli: 1000, policy: 'remove' }],
+    dropoffCity: 'tulkarm', dropoffPoint: { latitude: 32.313, longitude: 35.03 }, dropoffNote: 'Blue gate', contact: '0599518002',
+  } });
+  assert.equal(placed.shop.lines[0].photo, original.url);
+  await call(`/orders/${placed.id}/cancel`, { token: customer, body: {} });
+
+  const replace = photo => call(`/merchant/items/${added.id}`, { token, body: { ...item, photo: photo.photo } });
+  const middle = await upload(token, jpeg({ quant: 5 }));
+  const last = await upload(token, jpeg({ quant: 6 }));
+  await replace(middle);
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ? AND sha256 = ?',
+    Date.now() - 2 * day, shop.id, middle.photo.split('.')[0]);
+  await replace(last);
+  await removeItem(token, added.id);
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(middle), 200, 'replacement starts a new grace period');
+  await shopSweep(Date.now() + 2 * day);
+  assert.equal(await photoStatus(middle), 404, 'unused replacement expires');
+  assert.equal(await photoStatus(original), 200, 'the placement snapshot URL survives replacement');
+  await call('/merchant/settings', { token: other.token, body: { cover: original.photo }, expect: 403 });
+  const history = await call(`/orders/${placed.id}`, { token: customer });
+  assert.equal(history.shop.lines[0].photo, last.url, 'history still reads the deleted item');
+  assert.equal(await photoStatus(last), 200, 'history URL still resolves');
+  return [original.photo, last.photo];
+}
+
 try {
   await register('0599518001', 'Admin');
   await promote('0599518001');
@@ -242,7 +305,10 @@ try {
   await settings(a.token, { cover: spare.photo });
   await shopSweep(Date.now() + 2 * day);
   assert.equal((await fetch(origin + spare.url)).status, 200, 'an old cover stays');
+  await db.run('UPDATE merchant_media SET created_at = ? WHERE merchant_id = ?', Date.now() - 2 * day, a.id);
   await settings(a.token, { cover: null });
+  await shopSweep(Date.now() + day / 2);
+  assert.equal(await photoStatus(spare), 200, 'removing an old cover starts a new grace period');
   const temp = join(dir, 'media', '.' + randomUUID() + '.tmp');
   writeFileSync(temp, 'interrupted');
   utimesSync(temp, 1, 1);
@@ -259,18 +325,30 @@ try {
   assert.equal((await db.one('SELECT COUNT(*) n FROM merchant_media WHERE merchant_id = ?', a.id)).n, 0);
   assert.deepEqual(readdirSync(join(dir, 'media')), []);
 
-  for (let start = 0; start < 699; start += 100) {
-    const ids = Array.from({ length: Math.min(100, 699 - start) }, (_, i) => (start + i).toString(16).padStart(64, '0'));
-    await db.run(`INSERT INTO merchant_media (merchant_id, sha256, extension, byte_length, created_at) VALUES
-      ${ids.map(() => "(?, ?, 'jpg', 1, ?)").join(',')}`, ...ids.flatMap(hash => [a.id, hash, Date.now()]));
-  }
+  await deletedPhotoRetention(a, item);
+  const c = await openShop('0599518005', 'Order history');
+  const retained = await orderPhotoRetention(c, a, customer, item);
+  const now = Date.now();
+  await seedPhotoClaims(a.id, 0, 101, now - day / 2);
+  await seedPhotoClaims(a.id, 101, 598, now);
   const racing = await Promise.all([image, jpeg({ quant: 2 })].map(body => fetch(origin + '/api/merchant/photos',
     { method: 'POST', body, headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + a.token } })));
   assert.deepEqual(racing.map(r => r.status).sort(), [200, 409]);
   const winner = await racing.find(r => r.ok).json();
   assert.equal((await racing.find(r => !r.ok).json()).error, 'photo_quota');
   assert.deepEqual(await upload(a.token, readFileSync(join(dir, 'media', winner.photo))), winner);
-  assert.equal(readdirSync(join(dir, 'media')).length, 1);
+  assert.deepEqual(readdirSync(join(dir, 'media')).sort(), [...retained, winner.photo].sort());
+
+  // Only the first 101 claims have expired. Drain two bounded passes and
+  // refill exactly those slots, with real uploads on either side of the cap.
+  const drainAt = now + 18 * 3_600_000;
+  assert.equal(await shopSweep(drainAt), 100);
+  assert.equal(await shopSweep(drainAt), 1);
+  assert.equal(await shopSweep(drainAt), 0);
+  assert.equal(await photoStatus(winner), 200);
+  await seedPhotoClaims(a.id, 699, 100, now);
+  assert.equal(await photoStatus(await upload(a.token, jpeg({ quant: 7 }))), 200);
+  assert.equal((await upload(a.token, jpeg({ quant: 8 }), 409)).error, 'photo_quota');
 
   const plain = { ...item, photo: null };
   for (let added = 2; added < 499; added += 40)

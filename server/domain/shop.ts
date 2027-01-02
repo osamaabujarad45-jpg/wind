@@ -33,7 +33,7 @@ import { hebronClock, openNow, prepNow, shiftsOverlap, weekKey, type WeeklyShift
 import { MediaError } from './shop-image.ts';
 import { normalizeSearch } from '../../src/merchant-catalogue.ts';
 import { shopKindByKey, shopKindForCategory, type ShopKindKey } from '../../src/shop-kinds.ts';
-import { collectOrphanMedia, removeShopPhoto, parseMedia, readMediaBody, recordMedia } from './shop-media.ts';
+import { collectOrphanMedia, removeShopPhoto, parseMedia, readMediaBody, recordMedia, retainReplacedPhoto } from './shop-media.ts';
 import {
   adminShopCancels, merchantRequestAllowed, cashCeilingMinor, goodsCapFor, handoverExceptions, isServiceCity, lineAgorot, merchantRejects, serviceCities, shopCategories, shopExceptionReasons, shopPolicies,
   varianceAllowed, doorCashMaxCents, latinDigits, crowKm, IN_CITY_DELIVERY_FARE, servedCity,
@@ -483,6 +483,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
         // The same item again after a lost reply. The shop may have corrected the form meanwhile, so what it saves now is what stands.
         await photoOwned(m.id, i.photo);
         if (item.deleted_at != null) fail(409, 'item_deleted');
+        await retainReplacedPhoto(db, m.id, item.photo, i.photo);
         await db.run('UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, updated_at = ? WHERE id = ?',
           i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, i.variantGroupsJson ?? null, i.photo ?? null,
           i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
@@ -517,11 +518,13 @@ export function registerShop(route: Register, deps: ShopDeps) {
       await db.run('UPDATE merchant_items SET available = ?, unavailable_until = ?, updated_at = ? WHERE id = ?', body.available ? 1 : 0, until, Date.now(), item.id);
     } else {
       const i = itemInput(body);
-      await photoOwned(Number(m.id), i.photo === undefined ? item.photo : i.photo);
+      const photo = i.photo === undefined ? item.photo : i.photo;
+      await photoOwned(Number(m.id), photo);
+      await retainReplacedPhoto(db, m.id, item.photo, photo);
       // Older clients echo their stock snapshot in full edits. Only the dedicated toggle writes stock; omitted variantGroups preserves existing variants.
       const nextVariantGroups = i.variantGroupsJson === undefined ? (item.variant_groups ?? null) : i.variantGroupsJson;
       await db.run(`UPDATE merchant_items SET section = ?, name_ar = ?, name_en = ?, price_agorot = ?, by_weight = ?, variant_groups = ?, photo = ?, description_ar = ?, description_en = ?, unavailable_until = NULL, updated_at = ? WHERE id = ?`,
-        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, i.photo === undefined ? item.photo : i.photo,
+        i.section, i.nameAr, i.nameEn, i.price, i.byWeight ? 1 : 0, nextVariantGroups, photo,
         i.descriptionAr === undefined ? item.description_ar : i.descriptionAr, i.descriptionEn === undefined ? item.description_en : i.descriptionEn, Date.now(), item.id);
     }
     await publishIfReady(db, Number(m.id));
@@ -583,6 +586,7 @@ export function registerShop(route: Register, deps: ShopDeps) {
       if (body.cover !== undefined) {
         const cover = photoInput(body.cover) ?? null;
         await photoOwned(Number(m.id), cover);
+        await retainReplacedPhoto(db, m.id, m.cover, cover);
         await db.run('UPDATE merchants SET cover = ?, updated_at = ? WHERE id = ?', cover, Date.now(), m.id);
       }
       return { merchant: await merchantView((await db.one('SELECT * FROM merchants WHERE id = ?', m.id))!, false, true) };
