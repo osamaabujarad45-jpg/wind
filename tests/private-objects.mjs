@@ -69,7 +69,8 @@ try {
   const reviewerGrant = await f.call(`/orders/${order.id}/objects/${doc.id}/read`, { token: reviewerStaff.token, body: {} });
   assert.equal((await f.call(`/orders/${order.id}/objects/${doc.id}/content?readToken=${reviewerGrant.token}`, { token: reviewerStaff.token })).sha256, sha256(docBytes), 'assigned driver_reviewer reads document proof');
   const reviewerList = await f.call(`/orders/${order.id}/objects`, { token: reviewerStaff.token });
-  assert.ok(reviewerList.every(item => item.purpose === 'document'), 'driver_reviewer only lists document proofs, not condition-photo/signature');
+  assert.ok(reviewerList.some(item => item.id === doc.id) && reviewerList.some(item => item.id === reviewerUpload.id), 'driver_reviewer sees both uploaded document proofs');
+  assert.ok(!reviewerList.some(item => item.id === uploaded.id) && reviewerList.every(item => item.purpose === 'document'), 'driver_reviewer excludes non-document proofs');
   assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: reviewerStaff.token, body: {}, expect: 403 })).error, 'forbidden', 'driver_reviewer cannot read condition-photo');
   const supportPhotoGrant = await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: supportStaff.token, body: {} });
   assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${supportPhotoGrant.token}`, { token: supportStaff.token })).sha256, sha256(goodBytes), 'support reads condition-photo proof');
@@ -81,7 +82,13 @@ try {
   await f.db.run("UPDATE users SET staff_role='support' WHERE id=?", blockedAdmin.user.id);
   const preBlockGrant = await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: blockedAdmin.token, body: {} });
   await f.db.run("UPDATE users SET status='blocked' WHERE id=?", blockedAdmin.user.id);
-  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${preBlockGrant.token}`, { token: blockedAdmin.token, expect: 403 })).error, 'forbidden', 'blocked admin loses access even to existing read grant');
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${preBlockGrant.token}`, { token: blockedAdmin.token, expect: 401 })).error, 'unauthorized', 'blocked admin session is rejected before object authorization');
+  const demotedAdmin = await f.account('admin');
+  await f.db.run("UPDATE users SET staff_role='support' WHERE id=?", demotedAdmin.user.id);
+  const preDemoteGrant = await f.call(`/orders/${order.id}/objects/${uploaded.id}/read`, { token: demotedAdmin.token, body: {} });
+  await f.db.run("UPDATE users SET staff_role='finance' WHERE id=?", demotedAdmin.user.id);
+  assert.equal((await f.call(`/orders/${order.id}/objects/${uploaded.id}/content?readToken=${preDemoteGrant.token}`, { token: demotedAdmin.token, expect: 403 })).error, 'forbidden', 'active admin downgraded to unrelated role loses existing read grant');
+  assert.equal((await f.call(`/orders/${order.id}/objects`, { token: demotedAdmin.token, expect: 403 })).error, 'forbidden', 'active admin downgraded to unrelated role cannot list proofs');
   // Released captain loses proof access immediately, including pre-release read tokens.
   const relOrder = await f.book();
   await f.call(`/jobs/${relOrder.id}/accept`, { token: f.d2.token, body: {} });
