@@ -65,7 +65,8 @@ test('live reconnect restores latest order, deduplicates chat, and closes revoke
   assert.match(track, /useApi<Tracking>\(valid && revokedToken !== normalizedToken \? `\/track\/\$\{normalizedToken\}` : null, 10_000\)/);
   assert.match(track, /const streamRevoked = !!live\.revoked \|\| etaApi\.error === 'not_found';/);
   assert.match(track, /if \(streamRevoked && revokedToken !== normalizedToken\) setRevokedToken\(normalizedToken\);/);
-  assert.match(trackState, /if \(input\.revoked \|\| !input\.valid\)/);
+  assert.match(trackState, /if \(input\.revoked\) return clearKeptFix\(input\.kept\);/);
+  assert.match(trackState, /if \(!input\.valid\) return clearKeptFix\(input\.kept\);/);
   assert.match(track, /if \(ended \|\| !valid\) return;/);
   assert.match(track, /if \(!ended && \(live\.driverChanged \|\| live\.orderChangeSeq > 0\)\) void reload\(\);/);
   assert.match(track, /if \(ended\) return <Screen><Header title=\{c\.trackTitle\} \/><Empty icon="link-outline" title=\{c\.trackEnded\} action=\{homeAction\} \/><\/Screen>;/);
