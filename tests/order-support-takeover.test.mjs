@@ -30,3 +30,21 @@ test('the takeover confirm fits both a return already running and one it starts'
   assert.match(copy.ar.supportTakeoverHint, /يصير الطلب قيد الإرجاع/);
   assert.match(copy.ar.supportTakeoverHint, /الرحلة حتى الآن/);
 });
+
+test('safety incident escalation and operator takeover remain race-guarded and keep responsibility visible', () => {
+  const safety = readFileSync(new URL('../server/domain/safety.ts', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../server/main.ts', import.meta.url), 'utf8');
+  const incidentMeta = readFileSync(new URL('../src/admin-incident-meta.tsx', import.meta.url), 'utf8');
+  const adminOrders = readFileSync(new URL('../src/app/admin/orders.tsx', import.meta.url), 'utf8');
+  assert.match(safety, /POST', '\/api\/admin\/incidents\/:id\/acknowledge/);
+  assert.match(safety, /POST', '\/api\/admin\/incidents\/:id\/takeover/);
+  assert.match(safety, /POST', '\/api\/admin\/incidents\/:id\/escalate/);
+  assert.match(safety, /POST', '\/api\/admin\/incidents\/:id\/reopen/);
+  assert.match(safety, /if \(state\.ownerId !== expectedOwnerId\) deps\.fail\(409, 'incident_owned'\)/);
+  assert.match(main, /if \(owner\.ownerId !== null && owner\.ownerId !== user\.id\) fail\(409, 'incident_owned'\)/);
+  assert.match(incidentMeta, /d\.ownerName &&/);
+  assert.match(incidentMeta, /d\.escalatedAt != null &&/);
+  assert.match(incidentMeta, /\/admin\/incidents\/\$\{d\.id\}\/takeover/);
+  assert.match(adminOrders, /IncidentResponsibilityMeta/);
+  assert.match(adminOrders, /IncidentTakeoverPanel/);
+});

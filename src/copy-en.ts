@@ -2358,6 +2358,7 @@ export const en: Copy = {
   err_intake_changed: 'Intake state changed, refresh',
   err_reason_required: 'Enter at least 5 characters',
   noIncidents: 'No open safety reports',
+  adminIncidentTakeover: 'Take ownership',
   alertPhoneTitle: 'Phone that rings for safety reports',
   alertPhoneField: 'Phone of an ordinary account',
   alertPhoneTest: 'Send a test alert',

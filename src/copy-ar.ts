@@ -2384,6 +2384,7 @@ export const ar = {
   err_intake_changed: 'تغيّرت حالة الإيقاف، حدّث الصفحة',
   err_reason_required: 'أدخل سبباً من 5 أحرف على الأقل',
   noIncidents: 'لا توجد بلاغات أمان مفتوحة',
+  adminIncidentTakeover: 'تولّي المسؤولية',
   alertPhoneTitle: 'الهاتف الذي يرن لبلاغات السلامة',
   alertPhoneField: 'رقم حساب عادي',
   alertPhoneTest: 'إرسال تنبيه تجريبي',

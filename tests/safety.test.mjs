@@ -10,7 +10,7 @@ import { apiCaller } from './support/api.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'wind-safety-'));
 process.env.DB_PATH = join(dir, 'test.db');
 process.env.WIND_ENABLED_SERVICES = 'parcel';
-const { shutdown, server, db, promote } = await import('../server/main.ts');
+const { shutdown, server, db, promote, remindOpenIncidents } = await import('../server/main.ts');
 await new Promise(resolve => server.listen(0, resolve));
 const base = `http://127.0.0.1:${server.address().port}/api`;
 
@@ -149,6 +149,92 @@ try {
   const completed = await advance(driver.token, order, cash);
   assert.equal(completed.collected.cents, cash.collectedCents);
   await call(`/orders/${order.id}/sos`, { token: customer.token, body: { kind: 'other' }, expect: 409 });
+
+  // Ticket #49 (TRK-05, DRV-16, SUP-02): fallback escalation, race-guarded operator ownership/takeover,
+  // and reopening the same incident while retaining timeline and protecting private location.
+  const admin2 = await call('/auth/register', { body: { phone: '0599500009', name: 'Support Two', password: 'secret1' } });
+  await promote('0599500009');
+  admin2.token = (await call('/auth/login', { body: { phone: '0599500009', password: 'secret1' } })).token;
+  let trip2 = await call('/orders', { token: customer.token, body: { ...input, quotedPrice: quote(defaultSettings, input) } });
+  trip2 = await call(`/jobs/${trip2.id}/accept`, { token: driver.token, body: {} });
+  await call('/location', { token: driver.token, body: { latitude: 31.95, longitude: 35.25 } });
+  const shared2 = await call(`/orders/${trip2.id}/share`, { token: customer.token, body: {} });
+  await call(`/orders/${trip2.id}/sos`, { token: customer.token, body: { kind: 'threat', note: 'Need urgent help' } });
+  const inc2 = (await call('/admin/incidents', { token: admin.token })).find(i => i.orderId === trip2.id);
+  assert.ok(inc2, 'second incident created');
+  assert.equal(inc2.latitude, 31.95);
+  assert.equal(inc2.ownerId, null);
+
+  // Non-staff and public tracking links never see timelines or private incident location.
+  await call(`/admin/incidents/${inc2.id}/timeline`, { token: customer.token, expect: 403 });
+  await call(`/admin/incidents/${inc2.id}/timeline`, { token: driver.token, expect: 403 });
+  await call(`/admin/incidents/${inc2.id}/timeline`, { token: stranger.token, expect: 403 });
+  const public2 = await call(shared2.path);
+  assert.equal(Object.hasOwn(public2, 'safetyReport'), false);
+  assert.equal(Object.hasOwn(public2, 'safetyHold'), false);
+  assert.ok(!JSON.stringify(public2).includes('Need urgent help'));
+
+  // Escalation works when push is denied / primary operator is offline and records timestamp + audit entry.
+  const esc = await call(`/admin/incidents/${inc2.id}/escalate`, { token: admin.token, body: { reason: 'push_denied', channel: 'fallback_operators' } });
+  assert.equal(esc.ok, true);
+  assert.ok(Number.isSafeInteger(esc.escalatedAt) && esc.escalatedAt > 0);
+  assert.ok(esc.escalationCount === 1);
+  assert.ok(esc.fallbackIds.includes(admin2.user.id));
+
+  // Unanswered timeout reminder also records SAFETY_ESCALATED.
+  db.prepare('DELETE FROM request_limits').run();
+  const filed2 = db.prepare('SELECT created_at FROM safety_incidents WHERE id = ?').get(inc2.id).created_at;
+  assert.equal(await remindOpenIncidents(filed2 + 15 * 60_000), true);
+
+  // Operator ownership & race-guarded competing takeover (no silent overwrite).
+  const ack1 = await call(`/admin/incidents/${inc2.id}/acknowledge`, { token: admin.token, body: {} });
+  assert.equal(ack1.ownerId, admin.user.id);
+  assert.equal((await call(`/admin/incidents/${inc2.id}/acknowledge`, { token: admin.token, body: {} })).ownerId, admin.user.id); // idempotent replay
+  assert.equal((await call(`/admin/incidents/${inc2.id}/acknowledge`, { token: admin2.token, body: {}, expect: 409 })).error, 'incident_owned');
+  assert.equal((await call(`/admin/incidents/${inc2.id}/resolve`, { token: admin2.token, body: { resolution: 'Silent overwrite attempt' }, expect: 409 })).error, 'incident_owned');
+  await call(`/admin/incidents/${inc2.id}/takeover`, { token: admin2.token, body: { expectedOwnerId: admin.user.id, reason: 'no' }, expect: 400 });
+  assert.equal((await call(`/admin/incidents/${inc2.id}/takeover`, { token: admin2.token, body: { expectedOwnerId: null, reason: 'Stale expected owner' }, expect: 409 })).error, 'incident_owned');
+  const taken = await call(`/admin/incidents/${inc2.id}/takeover`, { token: admin2.token, body: { expectedOwnerId: admin.user.id, reason: 'Primary operator offline' } });
+  assert.equal(taken.ownerId, admin2.user.id);
+  assert.equal((await call(`/admin/incidents/${inc2.id}/resolve`, { token: admin.token, body: { resolution: 'Old owner resolve' }, expect: 409 })).error, 'incident_owned');
+  await call(`/admin/incidents/${inc2.id}/resolve`, { token: admin2.token, body: { resolution: 'Verified rider is safe' } });
+
+  // Reopening the same incident retains full timeline, assigns visible owner, freezes trip, and protects private location.
+  const reopened = await call(`/admin/incidents/${inc2.id}/reopen`, { token: admin.token, body: { reason: 'Follow-up threat reported' } });
+  assert.equal(reopened.incidentId, inc2.id);
+  assert.equal(reopened.status, 'open');
+  assert.equal(reopened.ownerId, admin.user.id);
+  assert.equal(reopened.reopenCount, 1);
+  assert.equal((await call(`/orders/${trip2.id}`, { token: driver.token })).safetyHold, true);
+  assert.equal((await advance(driver.token, trip2, {}, 409)).error, 'safety_hold');
+  const timeline = await call(`/admin/incidents/${inc2.id}/timeline`, { token: admin2.token });
+  assert.deepEqual(timeline.timeline.map(e => e.action), [
+    'SAFETY_REPORTED',
+    'SAFETY_ESCALATED',
+    'SAFETY_ESCALATED',
+    'SAFETY_ACKNOWLEDGED',
+    'SAFETY_TAKEOVER',
+    'SAFETY_RESOLVED',
+    'SAFETY_REOPENED',
+  ]);
+  assert.equal(timeline.timeline.at(-1).previousResolution, 'Verified rider is safe');
+  const autoEscalation = timeline.timeline[2];
+  assert.equal(autoEscalation.action, 'SAFETY_ESCALATED');
+  assert.equal(autoEscalation.system, true, 'timer escalation is marked as system, never a human actor');
+  assert.equal(autoEscalation.actorId, null);
+  assert.equal(autoEscalation.actorName, null);
+
+  // An incident originally created > 24h ago still escalates after being reopened.
+  db.prepare('DELETE FROM request_limits').run();
+  db.prepare('UPDATE safety_incidents SET created_at = ? WHERE id = ?').run(Date.now() - 26 * 3_600_000, inc2.id);
+  const reopenedAt = timeline.timeline.at(-1).at;
+  assert.equal(await remindOpenIncidents(reopenedAt + 15 * 60_000), true, 'reopened incident reminds from its reopen time');
+
+  const inc2Reopened = (await call('/admin/incidents', { token: admin2.token })).find(i => i.id === inc2.id);
+  assert.equal(inc2Reopened.latitude, 31.95);
+  assert.equal(inc2Reopened.ownerId, admin.user.id);
+  assert.equal(Object.hasOwn(await call(shared2.path), 'safetyReport'), false);
+  await call(`/admin/incidents/${inc2.id}/resolve`, { token: admin.token, body: { resolution: 'Second review closed' } });
 
   console.log('safety: ok');
 } finally {

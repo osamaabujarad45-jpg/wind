@@ -3,11 +3,13 @@ import { useOnce } from '../../use-once';
 import { FlatList, Linking, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AdminActions, AdminDisclosure, AdminLine, AdminStatus, AdminTabs, useAdminColumns } from '../../admin-layout';
+import { IncidentResponsibilityMeta, IncidentTakeoverPanel, type IncidentRow } from '../../admin-incident-meta';
+import { useSession } from '../../session';
 import { api, useApi } from '../../api';
 import { fill, statusText } from '../../copy';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../theme-context';
-import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus, type SafetyKind } from '../../model';
+import { isolate, latinDigits, ltr, orderCode, type Order, type OrderStatus } from '../../model';
 import { MoreOrders, serviceMeta, tripTitle, useFormat, useOrders } from '../../parts';
 import { Badge, Button, Empty, ErrorText, Field, Header, Loading, Press, Row, Screen, screenContentStyle, screenScrollStyle, Txt, useCopy, confirm, usePullRefresh, iconSize } from '../../ui';
 import { SkeletonList } from '../../wind-kit';
@@ -113,13 +115,9 @@ function DispatchRow({ order, columns }: { order: Order; columns: boolean }) {
   </AdminLine>;
 }
 
-type IncidentRow = { id: number; orderId: number; kind: SafetyKind; note: string; status: 'open' | 'resolved'; resolution: string | null;
-  reporterRole: 'customer' | 'driver';
-  reporterName: string; reporterPhone: string; customerName: string; customerPhone: string; orderContact: string; driverName: string | null; driverPhone: string | null;
-  latitude: number | null; longitude: number | null; createdAt: number };
-
 function Incidents({ header }: { header: ReactElement }) {
   const { c, err, language, rtl } = useCopy();
+  const { me } = useSession();
   const { time } = useFormat();
   const { data, error, reload } = useApi<IncidentRow[]>('/admin/incidents', 10_000);
   const refreshControl = usePullRefresh(reload);
@@ -150,6 +148,7 @@ function Incidents({ header }: { header: ReactElement }) {
       </Row>
       {(d.status === 'open' || historyId === d.id) && <>
         <Txt variant="caption">{`${c.reporter}: ${c[d.reporterRole]} · ${isolate(d.reporterName)}`}</Txt>
+        <IncidentResponsibilityMeta incident={d} time={time} />
         {!!d.note && <Txt variant="body">{isolate(d.note)}</Txt>}
       </>}
       {d.status === 'resolved'
@@ -169,6 +168,7 @@ function Incidents({ header }: { header: ReactElement }) {
           </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
+          <IncidentTakeoverPanel incident={d} currentUserId={me?.user.id} busyId={busy} onBusy={setBusy} onDone={reload} onError={fail} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />

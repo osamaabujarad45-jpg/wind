@@ -976,6 +976,18 @@
       "endpoints": [
         { "method": "POST", "path": "/api/roads/:id/confirm", "anonymousStatus": 401 }
       ]
+    },
+    {
+      "packet": "ticket-49-safety-escalation",
+      "source": "server/domain/safety.ts",
+      "registrar": "registerSafetyRoutes",
+      "endpoints": [
+        { "method": "GET", "path": "/api/admin/incidents/:id/timeline", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/acknowledge", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/takeover", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/escalate", "anonymousStatus": 401 },
+        { "method": "POST", "path": "/api/admin/incidents/:id/reopen", "anonymousStatus": 401 }
+      ]
     }
   ]
 }

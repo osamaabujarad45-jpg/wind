@@ -67,6 +67,7 @@ import { registerCashOpsRoutes } from './domain/cash-ops.ts';
 import { registerMarketRoutes } from './domain/markets.ts';
 import { registerWalletRoutes } from './domain/wallet.ts';
 import { registerSupportRoutes } from './domain/support.ts';
+import { escalateOpenIncidents, incidentOwner, loadIncidentStates, registerSafetyRoutes } from './domain/safety.ts';
 import { doorCash } from './domain/door-cash.ts';
 import { nextAssignedAt, registerAdminAssignRoutes } from './domain/admin-assign.ts';
 import { papersEndingBy, registerDriverDocsRoutes } from './domain/driver-docs.ts';
@@ -2984,16 +2985,15 @@ registerAlertAccountRoutes(route, { db: persistence, fail, state: alertAccountSt
   needOwner: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail); },
   limit: user => limit(identityKey('alert-test', user.id), 10, 60 * 60_000),
   ring: accountId => queuePush([accountId], 'attention', 0, '/') });
-/** A safety report freezes a trip until someone answers it, so the alert repeats every 15 minutes for a day while one is open. */
+/** A safety report freezes a trip until someone answers it, so the alert escalates every 15 minutes for a day while one is open. */
 export async function remindOpenIncidents(now = Date.now()) {
-  const due = 'SELECT 1 FROM safety_incidents WHERE status = \'open\' AND created_at BETWEEN ? AND ? LIMIT 1';
-  if (!await one(due, now - DAY, now - 15 * 60_000)) return false; // no write lock on a quiet minute
-  const sent = await persistence.atomic({ purpose: 'safety_reminder' }, () => writeTransaction(async () => {
-    if (!await one(due, now - DAY, now - 15 * 60_000)) return false;
-    try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); } catch { return false; }
-    await queuePush(await adminIds(), 'safety', 0, '/admin/orders');
-    return true;
-  }));
+  const sent = await escalateOpenIncidents({
+    one, all, run, adminIds, staffIds: supportStaffIds,
+    alertUserId: async () => (await alertTarget(persistence)).id,
+    limitReminder: async () => { try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); return true; } catch { return false; } },
+    queuePush: (ids, kind, order, path) => queuePush(ids, kind, order, path),
+    tx: work => persistence.atomic({ purpose: 'safety_reminder' }, () => writeTransaction(work)),
+  }, now);
   if (sent) await flushPush();
   return sent;
 }
@@ -4303,12 +4303,14 @@ route('POST', '/api/orders/:id/sos', async ({ user, params, body }) => {
 route('GET', '/api/admin/incidents', async ({ user }) => {
   need(user, 'admin');
   needStaff(await staffActor(persistence, user), fail, 'support');
-  return (await all(`SELECT si.id, si.order_id orderId, si.kind, si.note, si.status, si.resolution, si.reporter_role reporterRole,
+  const rows = (await all(`SELECT si.id, si.order_id orderId, si.kind, si.note, si.status, si.resolution, si.reporter_role reporterRole,
     si.lat latitude, si.lng longitude, si.created_at createdAt, si.resolved_at resolvedAt, o.status orderStatus,
     rp.name reporterName, rp.phone reporterPhone, c.name customerName, c.phone customerPhone, o.contact orderContact, d.name driverName, d.phone driverPhone
     FROM safety_incidents si JOIN orders o ON o.id = si.order_id JOIN users rp ON rp.id = si.reporter_id
     JOIN users c ON c.id = o.customer_id LEFT JOIN users d ON d.id = o.driver_id
     ORDER BY si.status = 'open' DESC, si.id DESC LIMIT 200`));
+  const states = await loadIncidentStates(all, rows.map(r => ({ id: Number(r.id), orderId: Number(r.orderId) })));
+  return rows.map(r => ({ ...r, ...states.get(Number(r.id)) }));
 });
 
 route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body }) => {
@@ -4322,6 +4324,8 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
     needStaff(await staffActor(persistence, user, true), fail, 'support');
     const order = (await one(`SELECT id, service, status, customer_id, driver_id FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`,
       incident.order_id))!;
+    const owner = await incidentOwner(all, { id: Number(incident.id), order_id: Number(incident.order_id) });
+    if (owner.ownerId !== null && owner.ownerId !== user.id) fail(409, 'incident_owned');
     if (!(await run("UPDATE safety_incidents SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
       resolution, user.id, Date.now(), incident.id)).changes) {
       const saved = await one('SELECT resolution, resolved_by FROM safety_incidents WHERE id = ?', incident.id); // a resend after a lost reply
@@ -5880,21 +5884,32 @@ registerMarketRoutes(route, { fail, configuredMarket: process.env.WIND_MARKET, d
 registerWalletRoutes(route, { need, needActive, limit: readRateLimit, identityKey, all, configuredMarket: process.env.WIND_MARKET });
 // In-app support inbox (SPEC-support-inbox.md): people write to support; admins with the support scope answer, close and tag.
 const supportScoped = async (user: User) => ['support', 'platform_admin'].includes(staffRoleOf(await staffActor(persistence, user)) ?? '');
+// Only staff who can open the inbox/incidents hear about a new conversation or safety escalation.
+const supportStaffIds = async () => (await Promise.all((await all("SELECT id, role, status FROM users WHERE role = 'admin' AND status = 'active'"))
+  .map(async a => ({ id: a.id as number, ok: await supportScoped(a as never) })))).filter(a => a.ok).map(a => a.id);
+const supportTx = <T>(work: () => Promise<T>) => persistence.scope(async () => {
+  if (persistence.backend === 'sqlite' && persistence.inTransaction) return work();
+  await persistence.exec(persistence.backend === 'postgres' ? 'BEGIN' : 'BEGIN IMMEDIATE');
+  try { const value = await work(); await persistence.exec('COMMIT'); return value; }
+  catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
+});
+const needSupportActor = async (user: User, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); };
 const supportInbox = registerSupportRoutes(route, { one, all, run, fail, text, limit: (key, maximum, windowMs) => limit(key, maximum, windowMs),
   limitKey: id => identityKey('support', id), queuePush,
   holdPerson: async id => !!(await one(`SELECT id FROM users WHERE id = ? AND phone NOT LIKE 'deleted-%'${persistence.backend === 'postgres' ? ' FOR KEY SHARE' : ''}`, id)),
-  // Only staff who can open the inbox hear about a new conversation (finance or dispatch admins would get a 403).
-  staffIds: async () => (await Promise.all((await all("SELECT id, role, status FROM users WHERE role = 'admin' AND status = 'active'"))
-    .map(async a => ({ id: a.id as number, ok: await supportScoped(a as never) })))).filter(a => a.ok).map(a => a.id),
-  // PostgreSQL requests already run in the envelope transaction, where BEGIN opens a savepoint: a unique violation then rolls
-  // back only this unit and the replay that follows still works (no 'current transaction is aborted').
-  tx: work => persistence.scope(async () => {
-    if (persistence.backend === 'sqlite' && persistence.inTransaction) return work();
-    await persistence.exec(persistence.backend === 'postgres' ? 'BEGIN' : 'BEGIN IMMEDIATE');
-    try { const value = await work(); await persistence.exec('COMMIT'); return value; }
-    catch (error) { if (persistence.inTransaction) await persistence.exec('ROLLBACK'); throw error; }
-  }),
-  needSupport: async (user, lock = false) => { need(user, 'admin'); needStaff(await staffActor(persistence, user, lock), fail, 'support'); } });
+  staffIds: supportStaffIds,
+  tx: supportTx,
+  needSupport: needSupportActor });
+registerSafetyRoutes(route, {
+  db: persistence, one, all, run, fail, text, needSupport: needSupportActor,
+  adminIds, staffIds: supportStaffIds,
+  alertUserId: async () => (await alertTarget(persistence)).id,
+  limitReminder: async () => { try { await limit(identityKey('safety-reminder', 'system'), 1, 15 * 60_000 - 5_000); return true; } catch { return false; } },
+  invalidateProof: invalidateSafetyProof,
+  queuePush: (ids, kind, order, path) => queuePush(ids, kind, order, path),
+  wakeOrderLive,
+  tx: supportTx,
+});
 /** Messages waiting for an answer ring again by day (the first one rang when it arrived). */
 export const remindSupport = async (now = Date.now()) => {
   if (isNight(now)) return false;
