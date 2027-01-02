@@ -53,11 +53,17 @@ const routeModule={exports:{}};vm.runInNewContext(routeExpr,{module:routeModule}
 async function fixture({lang='en',version=8}={}){
  const cp=copy[lang],ownerHooks=hooks(),editorHooks=hooks(),requests=[],timers=new Map();let t=0,epoch=1,success=0,path=detail;
  const api=(path,body)=>{const d=deferred();requests.push({path,body,...d});return d.p};
- const fetcher=compiled('src/api.ts','useApi')({...ownerHooks.api,api,ApiError,errorCode:e=>e.message,terminal:()=>false,nextPollDelayMs:x=>x,
-   subscribeReached:()=>()=>{},lastKnownOrder(){},forgetOrder(){},keepOrders(){},orderPath:/^$/,MAX_OFFLINE_BACKOFF_MS:20_000,
+ const apiSessionRevision=()=>epoch;
+ const isSessionStale=compiled('src/api.ts','isSessionStale')({apiSessionRevision});
+ const shouldKeepApiResult=compiled('src/api.ts','shouldKeepApiResult')({});
+ const retainedOrder=compiled('src/api.ts','retainedOrder')({lastKnownOrder(){}});
+ const fetcher=compiled('src/api.ts','useApi')({...ownerHooks.api,api,ApiError,apiSessionRevision,bindSessionReset:()=>()=>{},
+   isSessionStale,shouldKeepApiResult,retainedOrder,offlineOrder:x=>x,watchOrderWithdrawal:()=>()=>{},
+   errorCode:e=>e.message,terminal:()=>false,nextPollDelayMs:x=>x,
+   subscribeReached:()=>()=>{},forgetOrder(){},keepOrders(){},orderPath:/^$/,MAX_OFFLINE_BACKOFF_MS:20_000,
    AppState:{addEventListener:()=>({remove(){}})},serializedPayload:JSON.stringify,setTimeout:f=>{timers.set(++t,f);return t},clearTimeout:n=>timers.delete(n)});
  const owner=()=>ownerHooks.render(()=>fetcher(path,4000));
- const draw=compiled('src/shop-ui.tsx','ShopEditor')({...editorHooks.api,React,...edit,api,ApiError,apiSessionRevision:()=>epoch,
+ const draw=compiled('src/shop-ui.tsx','ShopEditor')({...editorHooks.api,React,...edit,api,ApiError,apiSessionRevision,
    View:'View',Field:'Field',QtyControl:'QtyControl',Row:'Row',Button:'Button',Txt:'Txt',ErrorText:'ErrorText',
    useCopy:()=>({c:cp,language:lang,err:e=>e.message}),haptic:{success(){success++}},isolate:s=>s,lineName:l=>l.nameEn});
  const ui=()=>{const current=owner();return editorHooks.render(()=>draw({order:current.data,onReload:current.reload}))};
