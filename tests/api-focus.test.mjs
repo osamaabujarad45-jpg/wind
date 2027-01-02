@@ -68,6 +68,27 @@ try {
   assert.equal(state.summaries.at(-1).replace, false, 'history pages do not replace current work');
   await api('/orders?status=completed');
   assert.equal(state.summaries.at(-1).replace, false, 'a filtered list is not a complete active-work snapshot');
+  await api('/orders?active=1');
+  assert.ok(state.calls.at(-1).endsWith('/api/orders?active=1&journeyProtocol=1'), 'active poll opts into journeyProtocol cleanly');
+  assert.equal(state.summaries.at(-1).replace, true, 'active-work snapshot clears obsolete assignments from offline summary');
+  // Active-only polls evict obsolete open details while preserving ended order details for offline fallback.
+  state.liveRequest = async url => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/api/orders/42') return { id: 42, status: 'completed', updatedAt: 20 };
+    if (pathname === '/api/orders/11') return { id: 11, status: 'assigned', updatedAt: 20 };
+    return [];
+  };
+  await api('/orders/42');
+  await api('/orders/11');
+  await api('/orders?active=1');
+  state.liveRequest = async () => { throw new Error('network'); };
+  const setsBeforeOffline = state.sets.length;
+  cleanup = render('/orders/42'); await flush(); cleanup();
+  assert.equal(state.sets.slice(setsBeforeOffline).some(entry => entry?.path === '/orders/42' && entry.value?.id === 42), true, 'ended detail survives active=1 poll');
+  const setsBeforeObsolete = state.sets.length;
+  cleanup = render('/orders/11'); await flush(); cleanup();
+  assert.equal(state.sets.slice(setsBeforeObsolete).some(entry => entry?.path === '/orders/11' && entry.value?.id === 11), false, 'obsolete active detail is evicted by active=1 poll');
+  state.liveRequest = null;
   // An admin saves, then searches before the save's reload runs: that reload comes from the old search's render.
   cleanup = render('/admin/users?q=spare');
   await flush();

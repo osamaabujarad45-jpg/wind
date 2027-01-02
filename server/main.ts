@@ -78,6 +78,7 @@ import { registerTreasuryRoutes } from './domain/treasury.ts';
 import { readOwnerMoneyRows, readOwnerMoneyTotals, readSnapshot } from './domain/owner-money.ts';
 import { askedToBlock, orderPairBlocked, pairBlocksTableReady, pairOpenSql, registerPairBlockRoutes } from './domain/pair-blocks.ts';
 import { registerCorridorBoardRoutes } from './domain/corridor-board.ts';
+import { ordersListQuery } from './domain/orders-query.ts';
 import { driverRefusal, type RefusalOrder } from './domain/driver-refusal.ts';
 import { readBookingReceipt, registerBookingReceiptRoutes } from './domain/booking-receipts.ts';
 import { registerCashReceiptRoutes } from './domain/cash-receipts.ts';
@@ -4002,22 +4003,13 @@ route('POST', '/api/partner/orders/:id/cancel', async ({ req, params }) => {
 
 route('GET', '/api/orders', async ({ user, query, req }) => {
   need(user, 'customer', 'driver', 'admin');
-  const status = query.get('status'), before = query.get('before');
   const journey = query.get('journeyProtocol') === '1';
   if (!journey && user.accountMode === 'captain') await captainActivity(persistence, user.id, sha(bearer(req)!));
-  const where = user.role === 'admin' ? '1 = 1' : user.role === 'driver' ? 'o.driver_id = ?' : 'o.customer_id = ?';
-  const args: SQLInputValue[] = user.role === 'admin' ? [] : [user.id];
-  const filter = (status ? (args.push(status), ' AND o.status = ?') : '') + (journey && user.role === 'driver'
-    ? " AND NOT (o.status = 'searching' AND EXISTS (SELECT 1 FROM order_releases x WHERE x.order_id = o.id AND x.driver_id = o.driver_id))" : '');
-  const open = `o.status IN ('requested','searching',${activeSql})`;
-  // Load more: the next page of ended orders below the oldest one the client holds. Open work is never paged.
-  if (before !== null) {
-    const id = /^[1-9]\d{0,14}$/.test(before) ? Number(before) : fail(400, 'invalid_input');
-    return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND NOT (${open}) AND o.id < ? ORDER BY o.id DESC LIMIT ${HISTORY_PAGE}`, ...args, id), user, journey);
-  }
-  // First page: every open order, however much newer history there is, plus the newest page of ended ones.
-  const newest = `SELECT o.id FROM orders o WHERE ${where}${filter} AND NOT (${open}) ORDER BY o.id DESC LIMIT 1 OFFSET ${HISTORY_PAGE - 1}`;
-  return toOrders(await all(`${orderSelect} WHERE ${where}${filter} AND (${open} OR o.id >= COALESCE((${newest}), 0)) ORDER BY o.id DESC`, ...args, ...args), user, journey);
+  const { sql, args } = ordersListQuery({
+    orderSelect, activeSql, historyPage: HISTORY_PAGE, role: user.role, userId: user.id,
+    status: query.get('status'), before: query.get('before'), activeOnly: query.get('active') === '1', journey,
+  }, fail);
+  return toOrders(await all(sql, ...args), user, journey);
 });
 
 async function withMeasuredScopes<T extends {id:number}>(orders:T[]) {

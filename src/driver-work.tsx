@@ -32,11 +32,23 @@ type Work = { order: Order | null; orders: Order[]; known: boolean; error?: stri
   presenceState: PresenceState | 'permission_denied'; presencePending:boolean; presenceError?:string|ApiError; presenceConsentAccepted:boolean;
   enablePresence:()=>Promise<void>; disablePresence:()=>Promise<void>; backgroundGranted: boolean | null; requestBackgroundTracking:()=>Promise<BackgroundResult> };
 const Context = createContext<Work | null>(null);
+type WorkResult = { actor: number; revision: number; orders: Order[]; error?: string };
 const EMPTY_ORDERS: Order[] = [];
 const sameOrders = (a: Order[], b: Order[]) =>
   a === b || (a.length === b.length && (a.length === 0 || JSON.stringify(a) === JSON.stringify(b)));
 const samePermission = (a: NonNullable<Work['permission']> | undefined, b: NonNullable<Work['permission']>) =>
   a !== undefined && a.granted === b.granted && a.status === b.status && a.canAskAgain === b.canAskAgain && a.expires === b.expires;
+
+function applyOrderUpdate(previous: WorkResult | undefined, actor: number, revision: number, order: Order): WorkResult | undefined {
+  const mine = order.driverId === actor && activeStatuses.includes(order.status);
+  const prior = previous?.actor === actor ? previous.orders : EMPTY_ORDERS;
+  if (!mine && !prior.some(o => o.id === order.id)) return previous;
+  const base = mine && previous?.revision !== revision ? EMPTY_ORDERS : prior;
+  const nextOrders = mine ? [order, ...base.filter(o => o.id !== order.id)] : base.filter(o => o.id !== order.id);
+  const nextRevision = mine ? revision : previous!.revision;
+  const unchanged = previous?.actor === actor && previous.revision === nextRevision && previous.error === undefined;
+  return unchanged && sameOrders(previous.orders, nextOrders) ? previous : { actor, revision: nextRevision, orders: nextOrders };
+}
 
 // One assignment source for offer availability and foreground tracking, including the order screen.
 export function DriverWorkProvider({ children }: { children: ReactNode }) {
@@ -52,7 +64,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const lifecycleRef=useRef(lifecycle);
   const foreground = lifecycle.active;
   // Every active order: one ride or freight load, or many parcels (SPEC-parcel-standard.md).
-  const [result, setResult] = useState<{ actor: number; revision: number; orders: Order[]; error?: string }>();
+  const [result, setResult] = useState<WorkResult>();
   const generation = useRef(0);
   const invalidate = useCallback(() => { generation.current++; }, []);
   const pending = useRef<{ generation: number; promise: Promise<void> } | null>(null);
@@ -191,7 +203,7 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
     if (actor === null || !foreground) return Promise.resolve();
     const current = generation.current;
     if (pending.current?.generation === current) return pending.current.promise;
-    const promise = api<Order[]>('/orders').then(orders => {
+    const promise = api<Order[]>('/orders?active=1').then(orders => {
       if (generation.current === current) {
         const active=orders.filter(order => order.driverId === actor && activeStatuses.includes(order.status));
         if(active.length)presenceStartGuard.invalidate();
@@ -227,15 +239,13 @@ export function DriverWorkProvider({ children }: { children: ReactNode }) {
   const update = useCallback((order: Order) => {
     const currentActor = actorRef.current;
     const currentRevision = lifecycleRef.current.revision;
-    if (currentActor === null || order.driverId !== currentActor) return;
-    if(activeStatuses.includes(order.status))presenceStartGuard.invalidate();
-    generation.current++; // acknowledged mutations win over an earlier poll
+    if (currentActor === null) return;
+    const mine = order.driverId === currentActor && activeStatuses.includes(order.status);
+    if (mine) presenceStartGuard.invalidate();
     setResult(previous => {
-      const others = (previous?.actor === currentActor && previous.revision === currentRevision ? previous.orders : EMPTY_ORDERS).filter(o => o.id !== order.id);
-      const nextOrders = activeStatuses.includes(order.status) ? [order, ...others] : others;
-      if (previous && previous.actor === currentActor && previous.revision === currentRevision
-        && previous.error === undefined && sameOrders(previous.orders, nextOrders)) return previous;
-      return { actor: currentActor, revision: currentRevision, orders: nextOrders };
+      const next = applyOrderUpdate(previous, currentActor, currentRevision, order);
+      if (next !== previous) generation.current++; // acknowledged mutations win over an earlier poll
+      return next;
     });
   }, [presenceStartGuard]);
   const own = result?.actor === actor && result.revision === lifecycle.revision ? result : undefined;

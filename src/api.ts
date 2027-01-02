@@ -11,6 +11,7 @@ import {
   provisionOwnerDeviceTokenFromUrl,
 } from './owner-device';
 import { storage } from './storage';
+import { isOpen, type OrderStatus } from './model.ts';
 import { readOrder } from './wire-contracts';
 export { storage } from './storage';
 export { ApiError, apiSessionCredential, apiSessionRevision, configureApi, errorCode, invalidateApiSessionActions } from './api-client';
@@ -82,16 +83,34 @@ const lastDetails = new Map<string, unknown>();
 let lastList: unknown[] = [], lastRevision = 0, lastReadAt = 0;
 const LAST_KNOWN_MS = 6 * 60 * 60_000;
 const orderPath = /^\/orders\/(\d+)(?:\?|$)/;
+const activeOnlyPath = /[?&]active=1(?:&|$)/;
 const updated = (order: unknown) => Number((order as { updatedAt?: unknown } | undefined)?.updatedAt) || 0;
+const orderIdOf = (order: unknown) => String((order as { id?: unknown } | undefined)?.id);
+const isOpenOrder = (order: unknown) => {
+  const status = (order as { status?: unknown } | undefined)?.status;
+  return typeof status === 'string' && isOpen({ status: status as OrderStatus });
+};
+function pruneCachedDetails(listed: Set<string>, activeOnly: boolean) {
+  // The first page holds every open order: one it no longer lists has left this person, as a released job has.
+  for (const [kept, detail] of lastDetails) {
+    if (listed.has(kept)) continue;
+    if (!activeOnly || isOpenOrder(detail)) lastDetails.delete(kept);
+  }
+}
+function keepOrderList(path: string, data: unknown[]) {
+  if (/[?&](?:before|status)=/.test(path)) return;
+  const activeOnly = activeOnlyPath.test(path);
+  const listed = new Set(data.map(orderIdOf));
+  const retained = activeOnly ? lastList.filter(order => !listed.has(orderIdOf(order)) && !isOpenOrder(order)) : [];
+  lastList = retained.length ? [...data, ...retained] : data;
+  lastReadAt = Date.now();
+  pruneCachedDetails(listed, activeOnly);
+}
 function keepOrders(path: string, data: unknown, revision: number) {
   if (revision !== lastRevision) { lastDetails.clear(); lastList = []; lastRevision = revision; }
   const id = orderPath.exec(path)?.[1];
   if (!id) {
-    if (!Array.isArray(data) || /[?&](?:before|status)=/.test(path)) return;
-    lastList = data; lastReadAt = Date.now();
-    // The first page holds every open order: one it no longer lists has left this person, as a released job has.
-    const listed = new Set(data.map(order => String(order?.id)));
-    for (const kept of lastDetails.keys()) if (!listed.has(kept)) lastDetails.delete(kept);
+    if (Array.isArray(data)) keepOrderList(path, data);
     return;
   }
   lastReadAt = Date.now();
