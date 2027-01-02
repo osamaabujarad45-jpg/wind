@@ -234,7 +234,10 @@ test('SQLite read windows enforce the wire contract without persisting polls, wh
   for (let i = 0; i < 12; ++i) await call(path, customer);
   const response = await fetch(origin + '/api' + path, { headers: { Authorization: 'Bearer ' + customer.token } });
   assert.equal(response.status, 429);
-  assert.equal(response.headers.get('retry-after'), '60');
+  const retryAfter = response.headers.get('retry-after');
+  assert.match(retryAfter ?? '', /^\d+$/);
+  const retrySeconds = Number(retryAfter);
+  assert.ok(retrySeconds >= 55 && retrySeconds <= 60, `unexpected Retry-After for 60s read window: ${retryAfter}`);
   assert.deepEqual(await response.json(), { error: 'too_many_attempts' });
   await call(path, merchant); // separate user window
   await call('/me/recipients', customer);

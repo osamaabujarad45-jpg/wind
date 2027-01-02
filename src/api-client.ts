@@ -15,6 +15,7 @@ export function parseRetryAfterMs(header: string | null | undefined, now = Date.
     const seconds = Number(trimmed);
     return Number.isFinite(seconds) ? seconds * 1000 : undefined;
   }
+  if (/^[-+]?\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
   const at = Date.parse(trimmed);
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
@@ -215,6 +216,12 @@ function validOfferFailure(data: { error?: unknown; offerFailure?: import('./jou
   return OFFER_RECOVERIES.has(failure.recovery) ? failure : undefined;
 }
 
+function retryAfterReferenceMs(res: Response, receivedAt: number): number {
+  const dateHeader = res.headers?.get?.('date');
+  const parsed = dateHeader ? Date.parse(dateHeader) : NaN;
+  return Number.isFinite(parsed) ? parsed : receivedAt;
+}
+
 function responseApiError(res: Response, data: { error?: unknown; offerFailure?: import('./journey-contracts.ts').OfferFailure; reference?: unknown }, retryAfterMs: number | undefined) {
   if (typeof data?.error !== 'string') return new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs);
   return new ApiError(data.error, res.status, validOfferFailure(data), data?.reference, retryAfterMs);
@@ -275,7 +282,7 @@ export async function request<T>(url: string, body?: object, method?: 'GET' | 'P
     }
     const { res, receivedAt, rawText } = reply;
     responseStatus = res.status;
-    const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), receivedAt) : undefined;
+    const retryAfterMs = !res.ok ? parseRetryAfterMs(res.headers?.get?.('retry-after'), retryAfterReferenceMs(res, receivedAt)) : undefined;
     let data;
     try { data = rawText === undefined ? await res.json() : JSON.parse(rawText); }
     catch { throw new ApiError('server_error', foreignStatus(res), undefined, undefined, retryAfterMs); }

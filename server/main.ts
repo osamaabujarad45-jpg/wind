@@ -48,6 +48,7 @@ import { captainActivity, captainGrant, captainHasWork, captainOfflineReason, ca
 import { initializeSqliteModeSwitching, modeActivationKey } from './db/account-profiles.ts';
 import { addressBlock, clientAddress } from './domain/client-address.ts';
 import { loginLimits } from './domain/login-limits.ts';
+import { retryAfterHeader, retryAfterSeconds } from './domain/rate-limit-policy.ts';
 import { contactLink, CONSENT_VERSION, datedPolicyPage } from './domain/policy-version.ts';
 import { firebaseReset } from './domain/firebase-reset.ts';
 import { firebaseContinuationUrl, firebaseEmailService, recordRecoveryEmailProof, recoveryEmailVerified, validMailboxProof, registerRecoveryEmailRoutes, retireFirebaseEmail } from './domain/firebase-email.ts';
@@ -327,9 +328,14 @@ const run = (sql: string, ...p: SQLInputValue[]) => persistence.run(sql, ...p);
 
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly retryAfterSeconds?: number;
+  constructor(status: number, message: string, retryAfter?: number) {
+    super(message);
+    this.status = status;
+    this.retryAfterSeconds = retryAfter;
+  }
 }
-const fail = (status: number, message: string): never => { throw new HttpError(status, message); };
+const fail = (status: number, message: string, retryAfter?: number): never => { throw new HttpError(status, message, retryAfter); };
 /** SHIP-01: pieces describe a parcel for the captain and never affect its fare. */
 function parcelPieceCount(service: unknown, value: unknown): number | null {
   if (service !== 'parcel') {
@@ -982,7 +988,7 @@ async function limit(key: string, maximum: number, windowMs: number, consume = t
     ON CONFLICT(key) DO UPDATE SET count = CASE WHEN request_limits.until > ? THEN request_limits.count + 1 ELSE 1 END,
     until = CASE WHEN request_limits.until > ? THEN request_limits.until ELSE excluded.until END RETURNING count, until`, key, now + windowMs, now, now))
     : (await one('SELECT count, until FROM request_limits WHERE key = ? AND until > ?', key, now));
-  if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts');
+  if (row && row.count >= maximum + (consume ? 1 : 0)) fail(429, 'too_many_attempts', retryAfterSeconds(Number(row.until), now));
 }
 const identityKey = (kind: string, value: string | number) => `${kind}:${sha(String(value))}`;
 const loginThrottle = loginLimits({ one, run, limit });
@@ -1018,7 +1024,7 @@ export class ReadRateLimits {
       this.expiry.get(windowMs)!.add(key);
     }
     this.windows.set(key, entry);
-    if (++entry.count > maximum) fail(429, 'too_many_attempts');
+    if (++entry.count > maximum) fail(429, 'too_many_attempts', retryAfterSeconds(entry.until, now));
   }
 }
 const readWindows = new ReadRateLimits();
@@ -1032,11 +1038,12 @@ async function limitTrackAddress(kind: string, req: IncomingMessage, maximum: nu
   if (persistence.backend === 'sqlite' && kind !== 'track-view') {
     // Preserve the public live/ETA/realtime address guard: one marker per window
     // permits an operator to block or reset an address before any token lookup.
-    const marker = await one('SELECT count FROM request_limits WHERE key = ? AND until > ?', key, Date.now());
+    const now = Date.now();
+    const marker = await one('SELECT count, until FROM request_limits WHERE key = ? AND until > ?', key, now);
     if (!marker) {
       readWindows.reset(key);
       await limit(key, maximum, windowMs);
-    } else if (marker.count >= maximum) fail(429, 'too_many_attempts');
+    } else if (marker.count >= maximum) fail(429, 'too_many_attempts', retryAfterSeconds(Number(marker.until), now));
   }
   await readRateLimit(key, maximum, windowMs);
 }
@@ -1704,7 +1711,8 @@ async function reserveEmailCode(r: Row, purpose: CodePurpose, sessionHash?: stri
   if (purpose === 'verify' && !sessionHash) throw new Error('Email verification needs an initiating session');
   if (!r.email) fail(409, 'no_email');
   const last = (await one('SELECT sent_at FROM email_codes WHERE user_id = ? AND purpose = ?', r.id, purpose));
-  if (last && Date.now() - last.sent_at < CODE_GAP) fail(429, 'code_recently_sent');
+  const checkedAt = Date.now();
+  if (last && checkedAt - last.sent_at < CODE_GAP) fail(429, 'code_recently_sent', retryAfterSeconds(Number(last.sent_at) + CODE_GAP, checkedAt));
   (await limit(identityKey(`email-${purpose}`, r.id), 5, 60 * 60_000));
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0'), now = Date.now();
   const hash = codeHash(r, purpose, code, sessionHash);
@@ -6889,7 +6897,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
   let url: URL;
   try { url = new URL(req.url ?? '/', 'http://localhost'); }
   catch { res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'invalid_request_target' })); return; }
-  let status = 200, payload: unknown;
+  let status = 200, payload: unknown, retryAfter: number | undefined;
   const correlationId = randomUUID();
   try {
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
@@ -7129,6 +7137,7 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
 
     if (!req.complete && url.pathname === '/api/merchant/photos') res.setHeader('Connection', 'close');
     status = error instanceof HttpError ? error.status : databaseUnavailable(error) ? 503 : 500;
+    retryAfter = error instanceof HttpError ? error.retryAfterSeconds : undefined;
     const code = error instanceof HttpError ? error.message : 'server_error';
     payload = { error: code };
     const verb = /^\/api\/jobs\/\d+\/accept$/.test(url.pathname) ? 'accept'
@@ -7142,7 +7151,8 @@ export const server = createServer({ maxHeaderSize: 16_384 }, async (req, res) =
     }
   }
   // A restart takes seconds: phones told to wait a minute would leave a live trip frozen for that minute.
-  if (status === 429 || status === 503) res.setHeader('Retry-After', draining ? '5' : (payload as Row)?.error === 'intake_paused' ? '300' : '60');
+  const retryHeader = retryAfterHeader(status, (payload as Row)?.error, retryAfter, draining);
+  if (retryHeader !== undefined) res.setHeader('Retry-After', retryHeader);
   if (draining) res.setHeader('Connection', 'close');
   const text = JSON.stringify(payload);
   // Fifty trips are about 55 KB of JSON and a captain's phone reads them every ten seconds: ten times less over mobile data.

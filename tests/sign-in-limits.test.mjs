@@ -2,7 +2,17 @@
 // spread over many addresses must still stop. Runs the server as production does, behind the proxy.
 import assert from 'node:assert/strict';
 import { addressBlock } from '../server/domain/client-address.ts';
+import { retryAfterHeader, retryAfterSeconds } from '../server/domain/rate-limit-policy.ts';
 import { productionServer } from './support/production.mjs';
+
+assert.equal(retryAfterSeconds(10_000, 7_100), 3);
+assert.equal(retryAfterSeconds(609_500, 10_000), 600);
+assert.equal(retryAfterSeconds(5_000, 10_000), 1);
+assert.equal(retryAfterSeconds(NaN, 10_000), 60);
+assert.equal(retryAfterHeader(429, 'too_many_attempts', 487, false), '487');
+assert.equal(retryAfterHeader(429, 'too_many_attempts', 487, true), '5');
+assert.equal(retryAfterHeader(503, 'intake_paused', 12, false), '300');
+assert.equal(retryAfterHeader(200, undefined, 12, false), undefined);
 
 assert.equal(addressBlock('203.0.113.7'), '203.0.113.7');
 assert.equal(addressBlock('::ffff:203.0.113.7'), '203.0.113.7');
@@ -16,7 +26,7 @@ const wind = await productionServer('sign-in-limits', { WIND_TRUST_PROXY: '1' })
 const { persistence, password } = wind;
 const send = (path, body, address, token) => fetch(`${wind.origin}/api${path}`, { method: body ? 'POST' : 'GET',
   headers: { 'Content-Type': 'application/json', 'X-Wind-Client': '10120', 'X-Forwarded-For': address, ...(token && { Authorization: `Bearer ${token}` }) },
-  ...(body && { body: JSON.stringify(body) }) }).then(async response => ({ status: response.status, body: await response.json() }));
+  ...(body && { body: JSON.stringify(body) }) }).then(async response => ({ status: response.status, retryAfter: response.headers.get('retry-after'), body: await response.json() }));
 const signIn = (phone, secret, address) => send('/auth/login', { identifier: phone, password: secret }, address);
 const guesses = async (phone, address, count) => { const seen = []; for (let i = 0; i < count; i++) seen.push((await signIn(phone, `Wrong_guess_${i}_x`, address)).status); return seen; };
 
@@ -25,9 +35,15 @@ try {
   const { token } = await wind.register(victim, 'Synthetic Victim');
   assert.equal((await signIn(victim, password, home)).status, 200, 'the owner signs in at home');
 
-  // 1. One stranger hammering the account locks only themselves.
+  // 1. One stranger hammering the account locks only themselves, advertises the real window Retry-After, and leaks no PII.
   assert.deepEqual(await guesses(victim, stranger, 7), [401, 401, 401, 401, 401, 429, 429], 'an address gets five tries');
-  assert.equal((await signIn(victim, password, stranger)).status, 429, 'even the right password waits there');
+  const blocked = await signIn(victim, password, stranger);
+  assert.equal(blocked.status, 429, 'even the right password waits there');
+  assert.deepEqual(blocked.body, { error: 'too_many_attempts' }, '429 body leaks no phone, password, email, token, or IP');
+  const retrySec = Number(blocked.retryAfter);
+  assert.ok(Number.isInteger(retrySec) && retrySec > 60 && retrySec <= 600, `Retry-After reflects actual 10m window: ${blocked.retryAfter}`);
+  const limitRows = await persistence.all('SELECT key FROM request_limits');
+  assert.ok(!limitRows.some(row => String(row.key).includes(victim) || String(row.key).includes(stranger)), 'request_limits keys never store raw phone or IP');
   assert.equal((await signIn(victim, password, home)).status, 200, 'the owner still signs in');
   assert.equal((await signIn(victim, password, '198.51.100.77')).status, 200, 'also from an address never seen before');
 
@@ -52,9 +68,13 @@ try {
   // 5. Accounts that do not exist answer the same way.
   assert.deepEqual(await guesses('0599330099', '203.0.113.10', 6), [401, 401, 401, 401, 401, 429]);
 
-  // 6. A whole town behind one carrier address can sign in: only failures use up the address.
+  // 6. A whole town behind one carrier address can sign in: only failures use up the address, and one user's lockout spares neighbors.
   const crowd = '198.51.100.200';
   for (let i = 0; i < 60; i++) assert.equal((await signIn(racer, password, crowd)).status, 200, `sign-in ${i + 1} from one shared address`);
+  const neighbor = '0599330003';
+  await wind.register(neighbor, 'Synthetic Neighbor');
+  assert.equal((await guesses(victim, crowd, 6)).at(-1), 429, 'bad guesses on one account stop on the shared address');
+  assert.equal((await signIn(neighbor, password, crowd)).status, 200, 'another account on the same town IP still signs in');
 
   // 7. Support's new password works at once, although the person had locked themselves out trying.
   const admin = await wind.owner();

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteClientUpdateRequired, noteServerDate, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
+import { ApiError, apiSessionRevision, CLIENT_BUILD, clientUpdateRequired, configureApi, invalidateApiSessionActions, noteClientUpdateRequired, noteServerDate, parseRetryAfterMs, request, serverOffset, subscribeClientUpdate } from '../src/api-client.ts';
 
 const originalFetch = globalThis.fetch, originalTimer = globalThis.setTimeout;
 let finish, oldExpired = 0, currentExpired = 0;
@@ -225,8 +225,43 @@ try {
     assert.equal(await client.recheckClientUpdate(), true);
     assert.deepEqual([seen, client.clientUpdateRequired()], [[['GET', healthProbe]], false], 'bare refusal reuses last API origin');
   }
+  // Rate limits: parse delta-seconds and HTTP-date (relative to server Date when present), never blindly retry 429.
+  assert.equal(parseRetryAfterMs('45'), 45_000);
+  assert.equal(parseRetryAfterMs('0'), 0);
+  assert.equal(parseRetryAfterMs('  120  '), 120_000);
+  assert.equal(parseRetryAfterMs('-5'), undefined);
+  assert.equal(parseRetryAfterMs('invalid'), undefined);
+  assert.equal(parseRetryAfterMs(null), undefined);
+  const serverNow = Date.parse('Wed, 02 Jan 2027 12:00:00 GMT');
+  assert.equal(parseRetryAfterMs('Wed, 02 Jan 2027 12:02:30 GMT', serverNow), 150_000);
+  {
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      return new Response(JSON.stringify({ error: 'too_many_attempts' }), { status: 429, headers: { 'Retry-After': '540' } });
+    };
+    await assert.rejects(
+      request('https://test.invalid/api/orders', { requestId: 'no-dup-on-429' }),
+      e => e instanceof ApiError && e.status === 429 && e.message === 'too_many_attempts' && e.retryAfterMs === 540_000,
+    );
+    assert.equal(attempts, 1, '429 write mutation is never blindly retried');
+
+    attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      return new Response('<html>rate limited</html>', {
+        status: 429,
+        headers: { Date: new Date(serverNow).toUTCString(), 'Retry-After': new Date(serverNow + 90_000).toUTCString() },
+      });
+    };
+    await assert.rejects(
+      request('https://test.invalid/api/me'),
+      e => e instanceof ApiError && e.status === 429 && e.message === 'server_error' && e.retryAfterMs === 90_000,
+    );
+    assert.equal(attempts, 1, '429 read is never blindly retried and HTTP-date uses server Date header');
+  }
   unsubscribe();
-  console.log('API session race, timeout and forced-upgrade checks passed');
+  console.log('API session race, timeout, rate-limit and forced-upgrade checks passed');
 } finally {
   globalThis.fetch = originalFetch;
   globalThis.setTimeout = originalTimer;
