@@ -81,18 +81,41 @@ function normalizeWithdrawalTargetKey(key: string): string {
   return `coord:${kind}:${label}:${coords}`;
 }
 
+const WITHDRAWAL_ARTICLES = new Set(['al', 'el', 'ال']);
+const SUN_ARTICLE_PREFIX: Record<string, string> = {
+  ar: 'r', as: 's', ash: 'sh', at: 't', ath: 'th', ad: 'd', adh: 'dh', an: 'n', az: 'z',
+};
+
+/** Article-insensitive folded label for cross-source same-site matching within 30 m. */
+function withdrawalNameKey(value: string): string {
+  const parts = foldPlace(value).split(' ').filter(Boolean).map(tok => tok.length > 3 && tok.startsWith('ال') ? tok.slice(2) : tok);
+  const kept = parts.filter((tok, idx) => {
+    if (WITHDRAWAL_ARTICLES.has(tok)) return false;
+    const sun = SUN_ARTICLE_PREFIX[tok];
+    const next = parts[idx + 1];
+    return !(sun && next && next.length >= 2 && next.startsWith(sun));
+  });
+  return (kept.length ? kept : parts).join(' ');
+}
+
+function sameSiteNameMatch(targetName: string, hitNames: readonly string[]): boolean {
+  const targetFolded = foldPlace(targetName);
+  if (!targetFolded) return false;
+  const foldedHitNames = hitNames.map(foldPlace).filter(Boolean);
+  if (foldedHitNames.includes(targetFolded)) return true;
+  const targetKey = withdrawalNameKey(targetName);
+  return targetKey.length >= 2 && hitNames.some(name => withdrawalNameKey(name) === targetKey);
+}
+
 export function withdrawalMatches(w: Pick<PlaceWithdrawal, 'targetKey' | 'foldedName' | 'latitude' | 'longitude'>,
   hit: { placeKey?: string; name: string; altNames?: string[]; latitude: number; longitude: number }): boolean {
   if (hit.placeKey && (w.targetKey === hit.placeKey || normalizeWithdrawalTargetKey(w.targetKey) === normalizeWithdrawalTargetKey(hit.placeKey))) return true;
   // Two distinct OSM element IDs are provably different entities/branches and must never suppress each other by proximity.
   if (w.targetKey.startsWith('osm:') && hit.placeKey?.startsWith('osm:') && w.targetKey !== hit.placeKey) return false;
-  // Cross-source / coordinate fallback (e.g. an osm:* withdrawal blocking a same-site approved suggestion) requires exact folded name within 30 m.
-  const targetFolded = w.foldedName ? foldPlace(w.foldedName) : '';
-  if (targetFolded && w.latitude != null && w.longitude != null) {
-    const names = [hit.name, ...(hit.altNames ?? [])].map(foldPlace).filter(Boolean);
-    if (names.includes(targetFolded) && crowKm(hit, { latitude: w.latitude, longitude: w.longitude }) <= 0.03) return true;
-  }
-  return false;
+  // Cross-source / coordinate fallback (e.g. an osm:* withdrawal blocking a same-site approved suggestion) requires same folded/article-normalized name within 30 m.
+  if (!w.foldedName || w.latitude == null || w.longitude == null) return false;
+  if (crowKm(hit, { latitude: w.latitude, longitude: w.longitude }) > 0.03) return false;
+  return sameSiteNameMatch(w.foldedName, [hit.name, ...(hit.altNames ?? [])]);
 }
 
 /** Applies active withdrawals to a place hit. Returns null when the entire record is withdrawn. */

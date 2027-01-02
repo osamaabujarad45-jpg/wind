@@ -13,12 +13,26 @@ import { pickupLocation, rememberedHere } from '../pickup-location';
 type Draft = { label: SavedPlace['label']; note: string; point?: Point };
 
 const placeIcon = (label: SavedPlace['label']) => label === 'home' ? 'home-outline' : label === 'work' ? 'briefcase-outline' : 'star-outline';
+const isAddLabel = (value?: string): value is SavedPlace['label'] => value === 'home' || value === 'work' || value === 'other';
+
+function defaultAddStart(userId: number | undefined, saved: readonly SavedPlace[]): Point {
+  const remembered = userId ? rememberedHere(userId) : null;
+  if (remembered?.point && servedCity(remembered.point)) return remembered.point;
+  const known = saved.find(place => place.point && isServiceStop(place.city, place.point));
+  return known?.point ?? city('ramallah');
+}
+
+function canSubmitDraft(editing: SavedPlace | undefined, addLabel: SavedPlace['label'] | null, draft: Draft | null, busy: string | null): boolean {
+  if ((!editing && !addLabel) || !draft || busy) return false;
+  if (!draft.note.trim()) return false;
+  return Boolean(editing || draft.point);
+}
 
 export default function SavedPlaces() {
   const { me } = useSession();
   const { c, err, language } = useCopy();
   const { add } = useLocalSearchParams<{ add?: string }>();
-  const addLabel = add === 'home' || add === 'work' || add === 'other' ? add : null;
+  const addLabel = isAddLabel(add) ? add : null;
   const { data, error, reload, setData } = useApi<Places>(me?.user.role === 'customer' ? '/me/places' : null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -29,16 +43,16 @@ export default function SavedPlaces() {
   const [addStarted, setAddStarted] = useState(false);
   const editing = editingId === null ? undefined : data?.saved.find(place => place.id === editingId);
   useEffect(() => {
-    if (!data || !addLabel || addStarted) return;
-    const remembered = me ? rememberedHere(me.user.id) : null;
-    const start = remembered?.point ?? city('ramallah');
+    if (!data || !addLabel || addStarted || editingId !== null) return;
+    const start = defaultAddStart(me?.user.id, data.saved);
     const timer = setTimeout(() => {
-      setDraft({ label: addLabel, note: '', point: start });
+      // Never pre-fill an unconfirmed fallback pin on add: the user must confirm a real pin on the map (ADDR-01).
+      setDraft({ label: addLabel, note: '' });
       setAddStarted(true);
       setPinFor({ start });
     }, 0);
     return () => clearTimeout(timer);
-  }, [data, addLabel, addStarted, me]);
+  }, [data, addLabel, addStarted, editingId, me]);
   useEffect(() => {
     if (addLabel) return;
     const timer = setTimeout(() => setAddStarted(false), 0);
@@ -66,16 +80,27 @@ export default function SavedPlaces() {
     router.setParams({ add: undefined });
     if (!addLabel) setAddStarted(false);
   };
+  const pinIssue = (point: Point) => editing
+    ? (isServiceStop(editing.city, point) ? undefined : fill(c.savedPlacePinInsideCity, { city: city(editing.city)[language] }))
+    : (servedCity(point) ? undefined : c.placeOutsideArea);
+
+  const saveIssue = (current: Draft) => {
+    if (!editing) return current.point ? pinIssue(current.point) : c.placeSuggestLocation;
+    return pointChanged && current.point ? pinIssue(current.point) : undefined;
+  };
+
   async function save() {
-    if ((!editing && !addLabel) || !draft || busy || !draft.note.trim()) return;
-    const issue = addLabel ? pinIssue(draft.point ?? city('ramallah')) : undefined;
+    if (!canSubmitDraft(editing, addLabel, draft, busy) || !draft) return;
+    const issue = saveIssue(draft);
     if (issue) { setFailure(issue); return; }
+    const addCity = !editing && draft.point ? servedCity(draft.point) : null;
+    if (!editing && !addCity) { setFailure(c.placeOutsideArea); return; }
     setBusy('save'); setFailure('');
     try {
       const next = editing ? await api<Places>(`/me/places/${editing.id}`, {
         label: draft.label, note: draft.note.trim(), ...(pointChanged && { point: draft.point ?? null }),
       }, 'PATCH') : await api<Places>('/me/places', {
-        label: draft.label, city: servedCity(draft.point ?? city('ramallah')) ?? 'ramallah', note: draft.note.trim(), point: draft.point,
+        label: draft.label, city: addCity, note: draft.note.trim(), point: draft.point,
       });
       setData(next);
       setEditingId(null); setDraft(null); setPointChanged(false); router.setParams({ add: undefined }); if (!addLabel) setAddStarted(false); setPinFor(null);
@@ -87,18 +112,13 @@ export default function SavedPlaces() {
     } finally { setBusy(null); }
   }
   function requestSave() {
-    if ((!editing && !addLabel) || !draft || busy || !draft.note.trim()) return;
+    if (!canSubmitDraft(editing, addLabel, draft, busy) || !draft) return;
     const { label } = draft;
     // The server keeps one Home and one Work: replacing one removes the old saved row.
-    if (label !== 'other' && data?.saved.some(place => place.id !== editing?.id && place.label === label)) {
-      confirm(fill(c.savedPlaceReplaceConfirm, { label: c[`place_${label}`] }), () => { void save(); }, c.savedPlaceReplace, c.cancel);
-    } else void save();
+    const replacing = label !== 'other' && data?.saved.some(place => place.id !== editing?.id && place.label === label);
+    if (replacing) confirm(fill(c.savedPlaceReplaceConfirm, { label: c[`place_${label}`] }), () => { void save(); }, c.savedPlaceReplace, c.cancel);
+    else void save();
   }
-  const pinIssue = (point: Point) => {
-    return editing
-      ? (isServiceStop(editing.city, point) ? undefined : fill(c.savedPlacePinInsideCity, { city: city(editing.city)[language] }))
-      : (servedCity(point) ? undefined : c.placeOutsideArea);
-  };
   async function remove(place: SavedPlace) {
     if (busy) return;
     setBusy('delete'); setFailure('');
@@ -141,8 +161,11 @@ export default function SavedPlaces() {
         placeholder={c.landmarkHint} multiline maxLength={200} disabled={!!busy} />
       <View style={{ gap: space[2] }}>
         <Button title={c.setOnMap} icon="location-outline" variant="outline" disabled={!!busy}
-          onPress={() => setPinFor({ start: draft.point ?? (editing ? city(editing.city) : city('ramallah')) })} />
-        <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'} disabled={!!busy || !draft.note.trim()} onPress={requestSave} />
+          onPress={() => setPinFor({ start: draft.point ?? (editing ? city(editing.city) : defaultAddStart(me?.user.id, data.saved)) })} />
+        <Button title={c.save} icon="checkmark-outline" loading={busy === 'save'}
+          disabled={!canSubmitDraft(editing, addLabel, draft, busy)}
+          hint={!editing && !draft.point ? c.placeSuggestLocation : undefined}
+          onPress={requestSave} />
         <Button title={c.cancel} variant="ghost" disabled={!!busy} onPress={close} />
         {editing && <Button title={c.forgetPlace} variant="danger" disabled={!!busy}
           onPress={() => confirm(c.forgetPlaceConfirm, () => { void remove(editing); }, c.forgetPlace, c.no)} />}
@@ -159,7 +182,7 @@ export default function SavedPlaces() {
       onConfirm={point => {
         const issue = pinIssue(point);
         if (issue) { setFailure(issue); return; }
-        setPinFor(null); setDraft(current => current && { ...current, point }); setPointChanged(true);
+        setFailure(''); setPinFor(null); setDraft(current => current && { ...current, point }); setPointChanged(true);
       }} />}
   </Screen>;
 }
