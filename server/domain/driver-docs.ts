@@ -92,6 +92,7 @@ export function registerDriverDocsRoutes(route: Register, deps: Deps): void {
 
   route('POST', '/api/admin/driver-docs/:driverId', async ({ user, params, body }) => {
     deps.need(user, 'admin');
+    needStaff(await staffActor(db, user), fail, 'driver_reviewer');
     ensureSqlite();
     const driverId = parseId(params[0], fail);
     const plate = parseText(body.plate, 2, 40, fail);
@@ -204,6 +205,7 @@ export function registerDriverDocsRoutes(route: Register, deps: Deps): void {
 
   route('POST', '/api/admin/driver-docs/:driverId/revoke', async ({ user, params, body }) => {
     deps.need(user, 'admin');
+    needStaff(await staffActor(db, user), fail, 'driver_reviewer');
     ensureSqlite();
     const driverId = parseId(params[0], fail);
     const kind = body.kind === undefined ? 'driver_license'

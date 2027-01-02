@@ -7392,6 +7392,7 @@ if (import.meta.main) {
     scheduleMaintenance(async () => { await remindSupport(); }, 10 * 60_000);
     scheduleMaintenance(async () => { (await shopSweep()); }, 60_000); // shop accept, consent, dispatch and licence timers
     scheduleMaintenance(async () => { (await remindOfficeJobs()); }, 60 * 60_000); // SHIP-19 daily office reminders
+    scheduleMaintenance(async () => { await privateObjects.purgeExpired(); }, 60 * 60_000); // remove expired private proof objects and grants
     scheduleMaintenance(async () => { const n = (await expireStaleDemand()); if (n) console.log(`T21: ${n} stale searching orders expired`); }, 60_000); // T21 stale searching demand leaves the board, at most 50 a minute
     // A quote an in-flight booking held when its customer was deleted is scrubbed once the lock is gone.
     if (persistence.backend === 'postgres' || persistence.backend === 'sqlite') scheduleMaintenance(async () => {
