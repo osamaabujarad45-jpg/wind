@@ -181,7 +181,7 @@ function shopExceptions(db, hasShop) {
 // The captain's totals above add up whatever each order says. These rules compare the amounts saved on one finished order with each other,
 // so a wrong commission, door amount, held fare or shop entry is named instead of being carried into the balance.
 function checkCommission(o, check) {
-  if (o.fare_unpaid) return check('unpaid_commission', 0, cents(o.commission));
+  if (o.fare_unpaid) return check('unpaid_commission', 0, o.commission == null ? null : cents(o.commission));
   if (o.commission_rate == null) return;
   // Older orders may have rounded a midpoint one agora lower.
   const before = cents(Math.round(o.price * o.commission_rate * 100) / 100);

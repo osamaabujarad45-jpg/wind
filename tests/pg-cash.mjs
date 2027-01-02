@@ -555,7 +555,7 @@ try {
   await persistence.run("UPDATE users SET staff_role='support' WHERE id=?", approver.user.id);
   await call(`/admin/orders/${unpaid.o.id}/fare-paid`, { token: approver.token, body: { reason: 'Customer paid later' }, expect: 403 });
   await persistence.run("UPDATE users SET staff_role='finance' WHERE id=?", approver.user.id);
-  await checkUnpaidFare({ call, admin, captain: other, customer, persistence, finish, paid: exact.o.id, short: short.o.id, fareCents: dueCents, commissionCents: owedExact });
+  await checkUnpaidFare({ call, admin: approver, captain: other, customer, persistence, finish, paid: exact.o.id, short: short.o.id, fareCents: dueCents, commissionCents: owedExact });
   // The fields mean nothing before delivery.
   const early = await call(`/jobs/${(await newOrder()).id}/accept`, { token: other.token, body: {} });
   assert.equal((await call(`/orders/${early.id}/advance`, { token: other.token, body: { expectedStatus: 'assigned', requestId: randomUUID(), collectedCents: dueCents }, expect: 400 })).error, 'invalid_input');

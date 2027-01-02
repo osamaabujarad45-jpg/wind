@@ -645,6 +645,7 @@ try {
     ['door_reason', senderParcel.id, 'UPDATE orders SET collected_cents = collected_cents - 1 WHERE id = ?'],
     ['door_reason', senderParcel.id, "UPDATE orders SET collected_cents = 1000, variance_reason = 'CUSTOMER_DID_NOT_PAY' WHERE id = ?"],
     ['unpaid_commission', unpaidLeft, 'UPDATE orders SET commission = 7.35 WHERE id = ?'],
+    ['unpaid_commission', unpaidLeft, 'UPDATE orders SET commission = NULL WHERE id = ?'],
     ['return_commission', heldFare, 'UPDATE orders SET commission = 1 WHERE id = ?'],
     ['return_cash', heldFare, "UPDATE security_events SET detail = 'broken' WHERE action = 'RETURN_CASH' AND order_id = ?"],
     ['return_cash_held', heldFare, "UPDATE cash_entries SET amount_cents = amount_cents - 1 WHERE note LIKE 'Sender fare held%' AND order_id = ?"],
