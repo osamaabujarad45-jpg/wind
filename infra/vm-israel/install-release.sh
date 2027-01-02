@@ -229,12 +229,12 @@ const scanCaddy = raw => {
     const ch = raw[i];
     if (quote) {
       text += ch;
-      bare += ch === '\n' ? '\n' : ' ';
+      bare += ' ';
       if (quote === '"' && ch === '\\') {
         if (i + 1 >= raw.length) return null;
         const next = raw[++i];
         text += next;
-        bare += next === '\n' ? '\n' : ' ';
+        bare += ' ';
       } else if (ch === quote) {
         quote = null;
       }
