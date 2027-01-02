@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { recordDeletionEntry } from '../server/domain/account-erasure.ts';
+import { orderCode } from '../src/model.ts';
 import { apiCaller } from './support/api.mjs';
 
 const pg = await freshPostgres('account_erasure');
@@ -178,7 +179,7 @@ try {
   const leaveOrder = await call('/orders', { token: leaver.token, body: { ...leaveInput, quoteId: leaveQuote.quoteId, commandId: randomUUID() } });
   const share = await call(`/orders/${leaveOrder.id}/share`, { token: leaver.token, body: {} });
   await call(`/orders/${leaveOrder.id}/cancel`, { token: leaver.token, body: {} });
-  assert.equal((await call(`/track/${share.token}`)).id, leaveOrder.id);
+  assert.equal((await call(`/track/${share.token}`)).orderCode, orderCode(leaveOrder.id));
 
   // Seed private_object_reads for the leaving customer's order and an admin command_results reply containing order JSON.
   const objId = randomUUID();
