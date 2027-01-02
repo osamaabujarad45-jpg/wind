@@ -11,7 +11,7 @@ import { city, ltr } from '../../model';
 import { trackLiveStateTag } from '../../order-live-state';
 import { EtaLine, RouteLine, statusText } from '../../parts';
 import { shopStepOpen, trackShopKey } from '../../track-shop';
-import { nextKeptFix, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, type KeptFix, type TrackFix, type Tracking } from '../../track-state';
+import { nextKeptFix, nextTrackRevocation, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, trackSnapshotPath, type KeptFix, type TrackFix, type Tracking } from '../../track-state';
 import RouteMap from '../../route-map';
 import { BoundedFooter, Button, Empty, ErrorText, fill, Header, Logo, Row, Screen, Txt, useCopy } from '../../ui';
 import { radius, space } from '../../theme';
@@ -28,7 +28,7 @@ export default function TrackScreen() {
   const { normalized: normalizedToken, valid } = normalizeTrackToken(token);
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
   const [revokedToken, setRevokedToken] = useState<string | null>(null);
-  const { data: polled, error, reload } = useApi<Tracking>(valid && revokedToken !== normalizedToken ? `/track/${normalizedToken}` : null, 10_000);
+  const { data: polled, error, reload } = useApi<Tracking>(trackSnapshotPath({ normalized: normalizedToken, valid, revokedToken }), 10_000);
   const revoked = error === 'not_found' || revokedToken === normalizedToken;
   // Driver position over the live push; the 10 s poll carries status and revocation.
   const live = useLiveFix<TrackFix>(trackLivePath({ normalized: normalizedToken, polled, active: valid && !revoked }), polled && !revoked ? trackLiveStateTag(polled) : undefined);
@@ -46,9 +46,10 @@ export default function TrackScreen() {
     valid && !revoked ? trackEtaPath({ normalized: normalizedToken, polled, shown, assignment, driverChanged: live.driverChanged }) : null,
     15_000,
   );
-  const anyRevoked = error === 'not_found' || !!live.revoked || etaApi.error === 'not_found';
-  if (anyRevoked && revokedToken !== normalizedToken) setRevokedToken(normalizedToken);
-  const ended = revoked || anyRevoked;
+  const { nextRevokedToken, ended } = nextTrackRevocation({
+    normalized: normalizedToken, revokedToken, error, liveRevoked: live.revoked, etaError: etaApi.error,
+  });
+  if (nextRevokedToken !== revokedToken) setRevokedToken(nextRevokedToken);
   // A fix change invalidates the ETA and its approach immediately, without adding a
   // route request for every GPS sample. The city-to-city road does not depend on that fix.
   const etaData = etaApi.data;

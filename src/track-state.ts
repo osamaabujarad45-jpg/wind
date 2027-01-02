@@ -26,6 +26,22 @@ export const normalizeTrackToken = (token?: string) => {
   return { normalized, valid: /^[a-f0-9]{64}$/.test(normalized) };
 };
 
+export const trackSnapshotPath = (input: { normalized: string; valid: boolean; revokedToken: string | null }) => {
+  if (!input.valid) return null;
+  if (input.revokedToken === input.normalized) return null;
+  return `/track/${input.normalized}`;
+};
+
+export const nextTrackRevocation = (input: {
+  normalized: string; revokedToken: string | null;
+  error?: string | null; liveRevoked?: boolean; etaError?: string | null;
+}) => {
+  const anyRevoked = input.error === 'not_found' || !!input.liveRevoked || input.etaError === 'not_found';
+  const nextRevokedToken = anyRevoked ? input.normalized : input.revokedToken;
+  const ended = anyRevoked || nextRevokedToken === input.normalized;
+  return { anyRevoked, nextRevokedToken, ended };
+};
+
 export const trackLivePath = (input: { normalized: string; polled: Tracking | undefined; active: boolean }) => {
   if (!input.active) return null;
   if (!input.polled) return null;

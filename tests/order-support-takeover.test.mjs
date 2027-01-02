@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { delivered, queue } from '../src/chat-outbox.ts';
 import { copy } from '../src/copy.ts';
-import { nextKeptFix, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath } from '../src/track-state.ts';
+import { nextKeptFix, nextTrackRevocation, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, trackSnapshotPath } from '../src/track-state.ts';
 
 const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
 const model = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
@@ -64,9 +64,9 @@ test('live reconnect restores latest order, deduplicates chat, and closes revoke
 
   // 2. Public tracking closes immediately on poll/live/ETA revocation, clears retained fix state, stops timers, and never reconnects.
   assert.match(track, /const \[revokedToken, setRevokedToken\] = useState<string \| null>\(null\);/);
-  assert.match(track, /useApi<Tracking>\(valid && revokedToken !== normalizedToken \? `\/track\/\$\{normalizedToken\}` : null, 10_000\)/);
-  assert.match(track, /const anyRevoked = error === 'not_found' \|\| !!live\.revoked \|\| etaApi\.error === 'not_found';/);
-  assert.match(track, /if \(anyRevoked && revokedToken !== normalizedToken\) setRevokedToken\(normalizedToken\);/);
+  assert.match(track, /useApi<Tracking>\(trackSnapshotPath\(\{ normalized: normalizedToken, valid, revokedToken \}\), 10_000\)/);
+  assert.match(track, /const \{ nextRevokedToken, ended \} = nextTrackRevocation\(\{/);
+  assert.match(track, /if \(nextRevokedToken !== revokedToken\) setRevokedToken\(nextRevokedToken\);/);
   assert.match(trackState, /if \(input\.revoked\) return clearKeptFix\(input\.kept\);/);
   assert.match(trackState, /if \(!input\.valid\) return clearKeptFix\(input\.kept\);/);
   assert.match(track, /if \(ended \|\| !valid\) return;/);
@@ -86,44 +86,38 @@ test('live reconnect restores latest order, deduplicates chat, and closes revoke
   assert.match(screen, /order\.status === 'completed' && isDriver && mine && <RateCustomer/);
 });
 
-function createTrackRevocationHarness(normalized, valid) {
-  let revokedToken = null;
-  const activePath = () => (valid && revokedToken !== normalized ? `/track/${normalized}` : null);
-  const latch = (error, liveRevoked = false, etaError = undefined) => {
-    const anyRevoked = error === 'not_found' || liveRevoked || etaError === 'not_found';
-    if (anyRevoked && revokedToken !== normalized) revokedToken = normalized;
-    return error === 'not_found' || revokedToken === normalized || anyRevoked;
-  };
-  return { getRevokedToken: () => revokedToken, activePath, latch };
-}
-
 test('snapshot revocation stays revoked across focus/foreground recovery and clears retained state', () => {
   const { normalized, valid } = normalizeTrackToken('A'.repeat(64));
+  const otherToken = normalizeTrackToken('B'.repeat(64)).normalized;
   assert.equal(valid, true);
   const polled = {
     orderCode: 'W-32', status: 'assigned', service: 'ride', pickupCity: 'ramallah', dropoffCity: 'nablus',
     updatedAt: 1000, driver: { firstName: 'Sami', vehicle: 'car', ref: 'ref-1' },
     driverLocation: { latitude: 31.9, longitude: 35.2, updatedAt: 1000 },
   };
-  const h = createTrackRevocationHarness(normalized, valid);
-  assert.equal(h.activePath(), `/track/${normalized}`);
-  // Snapshot returns 404 not_found: latches revocation immediately.
-  assert.equal(h.latch('not_found'), true);
-  assert.equal(h.getRevokedToken(), normalized);
+  assert.equal(trackSnapshotPath({ normalized, valid, revokedToken: null }), `/track/${normalized}`);
+  // Snapshot, live, and ETA revocation each latch revokedToken using production nextTrackRevocation.
+  const fromSnapshot = nextTrackRevocation({ normalized, revokedToken: null, error: 'not_found' });
+  assert.deepEqual(fromSnapshot, { anyRevoked: true, nextRevokedToken: normalized, ended: true });
+  assert.equal(nextTrackRevocation({ normalized, revokedToken: null, liveRevoked: true }).nextRevokedToken, normalized);
+  assert.equal(nextTrackRevocation({ normalized, revokedToken: null, etaError: 'not_found' }).nextRevokedToken, normalized);
   // Simulated focus / foreground recovery with error cleared stays revoked and never reconnects.
-  const ended = h.latch(undefined);
-  assert.equal(ended, true);
-  assert.equal(h.activePath(), null);
-  assert.equal(trackLivePath({ normalized, polled, active: valid && !ended }), null);
+  const afterRecovery = nextTrackRevocation({ normalized, revokedToken: fromSnapshot.nextRevokedToken, error: undefined });
+  assert.deepEqual(afterRecovery, { anyRevoked: false, nextRevokedToken: normalized, ended: true });
+  assert.equal(trackSnapshotPath({ normalized, valid, revokedToken: afterRecovery.nextRevokedToken }), null);
+  assert.equal(trackLivePath({ normalized, polled, active: valid && !afterRecovery.ended }), null);
   const sample = resolveTrackSample({
-    revoked: ended, polled, live: { value: undefined, driverChanged: false, orderChangeSeq: 0 },
+    revoked: afterRecovery.ended, polled, live: { value: undefined, driverChanged: false, orderChangeSeq: 0 },
     kept: { assignment: 'ref-1', fix: polled.driverLocation }, now: 1500, monotonic: 0,
   });
   assert.equal(sample.data, undefined);
   assert.equal(sample.shown, null);
   assert.equal(trackEtaPath({ normalized, polled, shown: sample.shown, assignment: sample.assignment, driverChanged: false }), null);
-  assert.deepEqual(nextKeptFix({ kept: { assignment: 'ref-1', fix: polled.driverLocation }, valid, revoked: ended, assignment: null, fresh: null }),
+  assert.deepEqual(nextKeptFix({ kept: { assignment: 'ref-1', fix: polled.driverLocation }, valid, revoked: afterRecovery.ended, assignment: null, fresh: null }),
     { changed: true, value: undefined });
+  // A different valid token is not blocked by an older revokedToken.
+  assert.equal(trackSnapshotPath({ normalized: otherToken, valid: true, revokedToken: afterRecovery.nextRevokedToken }), `/track/${otherToken}`);
+  assert.equal(nextTrackRevocation({ normalized: otherToken, revokedToken: afterRecovery.nextRevokedToken }).ended, false);
 });
 
 test('lost-reply chat send before history loads reconciles cleanly without duplicate bubbles', () => {
