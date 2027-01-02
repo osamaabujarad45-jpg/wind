@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { copy } from '../src/copy.ts';
 import { formatMoney } from '../src/format-money.ts';
-import { defaultSettings, offerRange, sharedRideAllowed, sharedRideSummary, smartPrice } from '../src/model.ts';
+import { CLOSED_MINUTES, defaultSettings, offerRange, sharedRideAllowed, sharedRideSummary, SLOW_MINUTES, smartPrice, smartPriceParts } from '../src/model.ts';
+import { expectedMinutes } from '../server/domain/route-quality.ts';
 
 // 1. B-RideReview pricing math & Tulkarm <-> Nablus shared launch corridor (7 Dec 2026 handoff).
 const base = { service: 'ride', option: '1', pickupCity: 'tulkarm', dropoffCity: 'nablus', delayMinutes: 0, at: Date.UTC(2026, 11, 7, 10, 0) };
@@ -111,6 +112,35 @@ for (const key of ['rideReviewTo', 'ridePrivateTitle', 'rideSharedTitle', 'rideR
   'jobsNearCount', 'sharedJobFilling', 'sharedJobSeatsCount', 'sharedJobCommissionLine', 'sharedJobYouEarn',
   'sharedJobFootnote', 'receiptPaidCashTo', 'receiptPromo', 'receiptCashPaid', 'receiptTipNote', 'receiptRatePrompt', 'receiptRateDelivery', 'receiptSendRating']) {
   assert.ok(copy.en[key] && copy.ar[key], `both EN and AR define ${key}`);
+}
+
+// 4. Ticket #19 reference West Bank corridors: slow checkpoint delay is single-counted when perMinute > 0.
+const corridors = [
+  { pickupCity: 'ramallah', dropoffCity: 'nablus', km: 38, durationSec: 2700 },
+  { pickupCity: 'tulkarm', dropoffCity: 'nablus', km: 21, durationSec: 1500 },
+  { pickupCity: 'bethlehem', dropoffCity: 'hebron', km: 22, durationSec: 1620 },
+  { pickupCity: 'ramallah', dropoffCity: 'jericho', km: 28, durationSec: 1800 },
+  { pickupCity: 'nablus', dropoffCity: 'jenin', km: 35, durationSec: 2400 },
+];
+const metered = { ...defaultSettings, perMinute: 1 };
+for (const corridor of corridors) {
+  const rawMinutes = expectedMinutes(corridor.durationSec, 0);
+  const delayedMinutes = expectedMinutes(corridor.durationSec, 1);
+  assert.equal(delayedMinutes, rawMinutes + SLOW_MINUTES, `${corridor.pickupCity}->${corridor.dropoffCity} ETA adds SLOW_MINUTES once`);
+  const input = { service: 'ride', option: '1', pickupCity: corridor.pickupCity, dropoffCity: corridor.dropoffCity, km: corridor.km, at: base.at, shared: false };
+  const clearZero = smartPrice(defaultSettings, { ...input, minutes: rawMinutes, delayMinutes: 0 });
+  const slowZero = smartPrice(defaultSettings, { ...input, minutes: rawMinutes, delayMinutes: SLOW_MINUTES });
+  assert.equal(slowZero, clearZero, 'pilot perMinute=0 never charges checkpoint delay');
+  const clearPaid = smartPrice(metered, { ...input, minutes: rawMinutes, delayMinutes: 0 });
+  const slowPaid = smartPrice(metered, { ...input, minutes: rawMinutes, delayMinutes: SLOW_MINUTES });
+  const doubleCounted = smartPrice(metered, { ...input, minutes: delayedMinutes, delayMinutes: SLOW_MINUTES });
+  assert.equal(slowPaid - clearPaid, SLOW_MINUTES, `${corridor.pickupCity}->${corridor.dropoffCity} charges SLOW_MINUTES once`);
+  assert.ok(doubleCounted > slowPaid, 'passing delayed minutes alongside delayMinutes would double-count');
+  const parts = smartPriceParts(metered, { ...input, minutes: rawMinutes, delayMinutes: SLOW_MINUTES, night: false });
+  assert.equal(parts.total, slowPaid, 'breakdown total matches metered fare');
+  assert.equal(parts.parts.reduce((sum, part) => sum + part.amount, 0), slowPaid);
+  const trappedPaid = smartPrice(metered, { ...input, minutes: rawMinutes, delayMinutes: CLOSED_MINUTES });
+  assert.equal(trappedPaid - clearPaid, CLOSED_MINUTES, 'unavoidable closed checkpoint adds CLOSED_MINUTES once');
 }
 
 console.log('ride pricing group 4: ok');

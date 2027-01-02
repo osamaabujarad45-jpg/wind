@@ -1201,12 +1201,8 @@ export async function dispatchPickupEtas(origins: readonly Point[], to: Point) {
   if (!origins.length) return [];
   if (!osrmUrl) return Promise.all(origins.map(from => straightLineEta(from, to)));
   let checkpoints: CheckpointState;
-  try {
-    const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
-      ? await persistence.savepoint(() => roads())
-      : await roads();
-    checkpoints = checkpointsFor(roadRows);
-  } catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
+  try { checkpoints = await readCheckpointsForRouting(); }
+  catch { return Promise.all(origins.map(from => straightLineEta(from, to))); }
   return Promise.all(origins.map(async from => {
     try {
       const route = await roadRoute(from, to, null, checkpoints);
@@ -3193,13 +3189,14 @@ async function recommend(user: User, b: Row, tariff?: Settings, historicalPickup
   const pickupPoint = bookedPoint(b.pickupPoint, b.pickupCity), dropoffPoint = bookedPoint(b.dropoffPoint, b.dropoffCity);
   const from = pickupPoint ?? city(b.pickupCity), to = dropoffPoint ?? city(b.dropoffCity);
   const at = Number.isInteger(b.scheduledFor) ? b.scheduledFor as number : Date.now();
+  const allRoads = await roads();
   let trip: RoadRoute | null = null;
-  try { trip = await roadRoute(from, to); } catch { routingCounters.fallbacks++; /* estimate */ }
+  try { trip = await roadRoute(from, to, null, checkpointsFor(allRoads)); } catch { routingCounters.fallbacks++; /* estimate */ }
   const km = trip?.km ?? distanceKm(from, to), minutes = trip?.minutes ?? Math.round(km * 1.2);
   const pricingMinutes = trip?.rawMinutes ?? minutes;
-  const reports = (await roads()).filter(r => r.confidence === 'fresh');
+  const reports = allRoads.filter(r => r.confidence === 'fresh');
   // A positioned checkpoint counts when the route passes it; one without a position counts for its cities.
-  const onTrip = (r: Awaited<ReturnType<typeof roads>>[number]) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
+  const onTrip = (r: RoadRow) => r.point && trip ? nearLine(r.point, trip.line, CHECKPOINT_RADIUS)
     : r.cities.includes(b.pickupCity) || r.cities.includes(b.dropoffCity);
   const slow = reports.filter(r => r.status === 'slow' && onTrip(r)).map(r => r.name as string);
   // A closed one the route avoids already costs its detour; one it still crosses, or cannot be placed, costs waiting time.
@@ -3500,7 +3497,13 @@ async function createOrder(user: User, body: Row, smart?: { price: number; km: n
     // The straight chord cuts corners the road bends around (and vice versa).
     const effFrom = effPoint ?? city(quoted.pickup_city as CityId), effTo = effDropoffPoint ?? city(quoted.dropoff_city as CityId);
     let bookingLine: [number, number][] | null = null, bookingEstimated = true;
-    try { const trip = await roadRoute(effFrom, effTo); bookingLine = trip.line; bookingEstimated = false; } catch { /* chord fallback below */ }
+    if (osrmUrl) {
+      try {
+        const trip = await roadRoute(effFrom, effTo, null, await readCheckpointsForRouting());
+        bookingLine = trip.line;
+        bookingEstimated = false;
+      } catch { /* chord fallback below */ }
+    }
     const currentFeasibility = (await evaluateQuoteFeasibility(persistence, { service: quoted.service, routeLine: bookingLine, estimated: bookingEstimated, pickup: effFrom, dropoff: effTo }));
     // Current uncertain evidence does not block a valid uncertain quote.
     if (currentFeasibility.verdict.feasibility === 'infeasible') fail(409, 'route_prohibited');
@@ -5426,6 +5429,12 @@ const closedCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === '
 const slowCheckpoints = (state: RoadRow[]) => state.filter(r => r.status === 'slow' && r.confidence === 'fresh' && r.point) as { id: number; name: string; point: Point }[];
 type CheckpointState = { closed: ReturnType<typeof closedCheckpoints>; slow: ReturnType<typeof slowCheckpoints> };
 const checkpointsFor = (state: RoadRow[]): CheckpointState => ({ closed: closedCheckpoints(state), slow: slowCheckpoints(state) });
+async function readCheckpointsForRouting(): Promise<CheckpointState> {
+  const roadRows = persistence.backend === 'postgres' && persistence.inTransaction
+    ? await persistence.savepoint(() => roads())
+    : await roads();
+  return checkpointsFor(roadRows);
+}
 async function roadRoute(a: Point, b: Point, heading: number | null = null, checkpoints?: CheckpointState): Promise<RoadRoute> {
   routingCounters.routeRequests++;
   if (!osrmUrl) fail(503, 'route_unavailable');
@@ -5456,7 +5465,9 @@ async function roadRoute(a: Point, b: Point, heading: number | null = null, chec
       // slightly longer clear route the better ETA, not only the cheaper fare.
       const delay = (r: OsrmRoute) => checkpointDelaySeconds(slowCrossed(r).length);
       const fastest = routes[0], blocked = crossed(fastest);
-      let chosen = bestRoute(routes, delay) ?? fastest;
+      // Never trade a slow checkpoint on an open route for a faster alternative that crosses a closed one.
+      const openRoutes = routes.filter(r => !crossed(r).length);
+      let chosen = bestRoute(openRoutes.length ? openRoutes : routes, delay) ?? fastest;
       if (blocked.length) {
         const usable = (r: OsrmRoute) => !crossed(r).length && !backtracks(r.line); // no out-and-back to a dead-end via point
         let options = routes.filter(usable);
