@@ -148,6 +148,74 @@ try {
     console.log('ride-clock SQLite: the ordinary arrived step starts the wait when GPS agrees; detail, list and journey match; a reassigned captain can use it');
   }
   await checkRideClock({db:reader,call,base:api.base,secondBase:peer.base,customer,driver,secondDriver,admin,assigned});
+  {
+    // Ticket #28 (RIDE-01..15): third-party rider privacy, trip-code lockout, reset authority, no-code fallback,
+    // single completed trip reconciliation, and nearby-car privacy.
+    seed('0599800005', 'customer');
+    const unrelated = await call('/auth/login', { body: { phone: '0599800005', password: 'Synthetic-password' } });
+    const riderPhone = '0599800099';
+    const thirdParty = await book({ pickupContact: riderPhone, riderConsent: true,
+      pickupPoint: { latitude: 31.9, longitude: 35.19 }, dropoffPoint: { latitude: 32.22, longitude: 35.26 } });
+    assert.equal(thirdParty.pickupContact, riderPhone);
+    assert.match(thirdParty.handoverCode, /^\d{4}$/);
+    await call(`/orders/${thirdParty.id}`, { token: unrelated.token, expect: 404 });
+    const card = (await call('/jobs', { token: driver.token })).find(job => job.id === thirdParty.id);
+    assert.ok(card, 'unassigned captain sees the open third-party ride card');
+    assert.equal(card.pickupContact, null, 'unassigned captain never sees third-party rider phone');
+    assert.ok(!JSON.stringify(card).includes(riderPhone));
+
+    let trip = await call(`/jobs/${thirdParty.id}/accept`, { token: driver.token, body: {} });
+    assert.equal(trip.pickupContact, riderPhone, 'assigned captain sees third-party rider phone in window');
+    assert.equal(trip.handoverCode, null, 'assigned captain never receives the trip code');
+    assert.equal(trip.ride, undefined, 'SQLite keeps no boarding secret');
+    assert.equal((await call(`/orders/${thirdParty.id}`, { token: admin.token })).pickupContact, riderPhone);
+    await call(`/orders/${thirdParty.id}`, { token: unrelated.token, expect: 404 });
+
+    trip = await advance(driver.token, trip);
+    trip = await advance(driver.token, trip);
+    assert.equal(trip.status, 'in_transit');
+
+    // Lock trip code after 5 wrong tries; fallback noCode must not bypass the lock.
+    const badCode = thirdParty.handoverCode === '0000' ? '1111' : '0000';
+    for (let i = 0; i < 5; i++)
+      assert.equal((await advance(driver.token, trip, { code: badCode }, 400)).error, 'wrong_code');
+    assert.equal((await call(`/orders/${thirdParty.id}`, { token: customer.token })).proofLocked, true);
+    assert.equal((await advance(driver.token, trip, { noCode: true }, 409)).error, 'proof_locked');
+
+    // Reset authority: driver and customer refused; short reason refused; support/admin succeeds.
+    assert.equal((await call(`/admin/orders/${thirdParty.id}/proof-reset`, { token: driver.token, body: { reason: 'Attempted captain self reset' }, expect: 403 })).error, 'forbidden');
+    assert.equal((await call(`/admin/orders/${thirdParty.id}/proof-reset`, { token: customer.token, body: { reason: 'Attempted customer self reset' }, expect: 403 })).error, 'forbidden');
+    assert.equal((await call(`/admin/orders/${thirdParty.id}/proof-reset`, { token: admin.token, body: { reason: 'no' }, expect: 400 })).error, 'invalid_input');
+    await call(`/admin/orders/${thirdParty.id}/proof-reset`, { token: admin.token, body: { reason: 'Verified rider on phone' } });
+
+    // Audited no-code fallback completes once and reconciles a single trip.
+    const noCodeReq = { expectedStatus: 'in_transit', requestId: randomUUID(), noCode: true };
+    const finished = await call(`/orders/${thirdParty.id}/advance`, { token: driver.token, body: noCodeReq });
+    assert.equal(finished.status, 'completed');
+    assert.ok(Number.isSafeInteger(finished.completedAt));
+    assert.notEqual(finished.commission, null);
+    const replayedFinish = await call(`/orders/${thirdParty.id}/advance`, { token: driver.token, body: noCodeReq });
+    assert.equal(replayedFinish.completedAt, finished.completedAt);
+    assert.equal(replayedFinish.commission, finished.commission);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM security_events WHERE order_id=? AND action='RIDE_ENDED_WITHOUT_CODE'").get(thirdParty.id).n, 1);
+    const stats = await call('/admin/stats', { token: admin.token });
+    assert.ok(stats.ridesWithoutCode.some(entry => entry.orderId === thirdParty.id), 'no-code ride is surfaced on dashboard');
+    assert.ok(stats.ridesWithoutCodeCount >= 1);
+
+    // Nearby-car privacy: malformed coordinates rejected; rounded unnamed cars only; logout removes car immediately.
+    assert.equal((await call('/drivers/nearby?service=ride&near=31.9,', { token: customer.token, expect: 400 })).error, 'invalid_location');
+    assert.equal((await call('/drivers/nearby?service=ride&near=,35.19', { token: customer.token, expect: 400 })).error, 'invalid_location');
+    const nearbySession = await call('/auth/login', { body: { phone: '0599800002', password: 'Synthetic-password' } });
+    await call('/jobs?near=31.9012,35.1912', { token: nearbySession.token });
+    const nearby = await call('/drivers/nearby?service=ride&near=31.9012,35.1912', { token: customer.token });
+    assert.equal(nearby.count, 1);
+    assert.deepEqual(Object.keys(nearby.cars[0]).sort(), ['latitude', 'longitude', 'vehicle']);
+    assert.ok(Math.abs(nearby.cars[0].latitude - 31.9012) <= 0.0011 && Math.abs(nearby.cars[0].longitude - 35.1912) <= 0.0011);
+    assert.ok(!JSON.stringify(nearby).includes('0599800002'));
+    await call('/auth/logout', { token: nearbySession.token, body: {} });
+    assert.equal((await call('/drivers/nearby?service=ride&near=31.9012,35.1912', { token: customer.token })).count, 0);
+    console.log('ride-clock SQLite: ticket #28 third-party privacy, lockout/reset, no-code fallback, reconciliation and nearby privacy passed');
+  }
   assert.equal(db.prepare('PRAGMA quick_check').get().quick_check,'ok');
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 } finally { await peer?.stop(); db.close(); await api.stop(); await rm(dir,{recursive:true,force:true}); }

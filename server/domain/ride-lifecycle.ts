@@ -6,7 +6,12 @@ import { eligibilityDefaults } from './eligibility.ts';
 import { needStaff, staffActor } from './ops.ts';
 
 type Fail = (status: number, message: string) => never;
-type Actor = { id: number; role: string; status: string };
+type Viewer = { id: number; role: string; accountMode?: string | null };
+type Actor = Viewer & { status: string };
+const isCustomerViewer = (viewer: Viewer, customerId: unknown) =>
+  viewer.role !== 'admin'
+  && viewer.id === Number(customerId)
+  && (viewer.accountMode ? viewer.accountMode === 'personal' : viewer.role === 'customer');
 type Context = { user: Actor; body: Row; params: string[]; query?: URLSearchParams };
 type Register = (method: string, path: string, handler: (ctx: Context) => Promise<unknown>, isPublic?: boolean) => unknown;
 
@@ -114,14 +119,14 @@ export class RideLifecycle {
     await this.db.run(`UPDATE ride_lifecycle SET pin_revision=pin_revision+1
       WHERE order_id=? AND boarding_required=1 AND pin_verified_at IS NULL AND boarding_code IS NOT NULL`, orderId);
   }
-  async boardingInfo(id: number, viewer: { id: number; role: string }, order: Row): Promise<Journey['boarding']> {
+  async boardingInfo(id: number, viewer: Viewer, order: Row): Promise<Journey['boarding']> {
     if (!(await this.metadataAvailable())) return undefined;
     const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?', id);
     if (!row || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) return undefined;
     const failures = Number((await this.db.one('SELECT failures FROM ride_boarding_attempts WHERE order_id=?', id))?.failures ?? 0);
     const required = !!Number(row.boarding_required), locked = failures >= eligibilityDefaults.newBoardingChallengeAttempts;
     const preBoarding = ['assigned','at_pickup'].includes(String(order.status));
-    const shouldShow = viewer.role === 'customer' && viewer.id === Number(order.customer_id) && preBoarding && required && !locked && row.pin_verified_at == null && !!row.boarding_code;
+    const shouldShow = isCustomerViewer(viewer, order.customer_id) && preBoarding && required && !locked && row.pin_verified_at == null && !!row.boarding_code;
     return { policy: required ? 'all_trips' : 'not_required', reason: 'provider_setting', required, locked, shouldShow,
       isVerified: row.pin_verified_at != null ? true : row.pin_issued_at == null ? null : false,
       pinIssuedAt: row.pin_issued_at == null ? null : Number(row.pin_issued_at), pinRevision: Number(row.pin_revision),
@@ -163,7 +168,7 @@ export class RideLifecycle {
     return (await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?', order.id))!;
   }
 
-  async summary(orderId: number, viewer: { id: number; role: string }, order: Row) {
+  async summary(orderId: number, viewer: Viewer, order: Row) {
     if (order.service !== 'ride' || order.driver_id == null || !(await this.available())) return null;
     const row = await this.db.one('SELECT * FROM ride_lifecycle WHERE order_id=?', orderId);
     if (!row || Number(row.assignment_epoch) !== Number(order.assignment_epoch) || Number(row.driver_id) !== Number(order.driver_id)) {
@@ -179,8 +184,9 @@ export class RideLifecycle {
     // The driver enters the code supplied by the passenger; returning it to the
     // driver would let the driver satisfy the boarding challenge alone.
     const canSeeCode = !!row.boarding_code
-      && viewer.role === 'customer' && viewer.id === Number(order.customer_id)
-      && ['assigned', 'at_pickup'].includes(String(order.status));
+      && isCustomerViewer(viewer, order.customer_id)
+      && ['assigned', 'at_pickup'].includes(String(order.status))
+      && row.pin_verified_at == null;
     const extensible = await this.graceExtensionAvailable();
     return { arrivedAt, graceUntil: arrivedAt == null ? null : graceEnd(row, order),
       ...(extensible ? { graceExtended: row.grace_extended_at != null } : {}),
@@ -304,7 +310,7 @@ export class RideLifecycle {
 
   /** RIDE-06/A11Y-08: the rider adds 2 minutes once, only while the grace is still running. Replays return the same summary. */
   async extendGrace(user: Actor, orderId: number, body: Row) {
-    if (user.role !== 'customer') this.fail(403, 'forbidden');
+    if (user.role === 'admin' || (user.accountMode ? user.accountMode !== 'personal' : user.role !== 'customer')) this.fail(403, 'forbidden');
     if (!(await this.graceExtensionAvailable())) this.fail(409, 'ride_lifecycle_unavailable');
     this.fields(body, ['expectedAssignmentEpoch']);
     if (!Number.isSafeInteger(body.expectedAssignmentEpoch)) this.fail(400, 'invalid_input'); // the assignment the rider saw, as the no-show

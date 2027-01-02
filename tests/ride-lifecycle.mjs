@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { fixture } from './eligibility-support.mjs';
 import { acceptOffer, addDriver, assessRide, bookRide, myOffer } from './dispatch-support.mjs';
 import { checkRideClock, checkRefusedArrival, checkReturningCaptain } from './ride-lifecycle-clock.mjs';
+import { Dispatch } from '../server/domain/dispatch.ts';
+import { Eligibility } from '../server/domain/eligibility.ts';
+import { RideLifecycle } from '../server/domain/ride-lifecycle.ts';
 import { NON_LEGACY_TABLES } from '../server/migrate.ts';
 
 const rideFixture = label => fixture(label, { WIND_DISPATCH_TEST_ONLY: '1', WIND_BOARDING_TEST_ONLY: '1' });
@@ -274,6 +277,67 @@ try {
   assert.equal((await reset()).error, 'boarding_challenge_changed', 'a ride that started has no code to unlock');
   console.log('WP11 ride-lifecycle: release/reassignment custody and stale-epoch start rejection passed');
 } finally { await k.close(); }
+
+// --- Ticket #28: offer expiry -> next offer acceptance, third-party boarding PIN & account-mode isolation ---
+const t28 = await rideFixture('ridet28');
+try {
+  await t28.setupCoverage();
+  const near = await addDriver(t28, { latitude: 31.9, longitude: 35.19 });
+  const backup = await addDriver(t28, { latitude: 31.905, longitude: 35.195 });
+  const riderPhone = '0599800098';
+  const order = await bookRide(t28, { pickupContact: riderPhone, riderConsent: true });
+  await assessRide(t28, order, [near.vehicle, backup.vehicle]);
+  await t28.call(`/orders/${order.id}/dispatch/retry`, { token: t28.customer.token, body: {} });
+  const firstOffer = await myOffer(t28, order.id, near.driver);
+  assert.ok(firstOffer?.id, 'first driver received an offer');
+
+  // Expire the first offer and verify the first driver cannot accept it; processExpiries dispatches the next driver.
+  await t28.db.run('UPDATE dispatch_offers SET expires_at=? WHERE id=?::uuid', Date.now() - 1000, firstOffer.id);
+  assert.equal((await acceptOffer(t28, order.id, near.driver, firstOffer, {}, 409)).error, 'offer_expired');
+  const httpFail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  const dispatcher = new Dispatch(t28.db, new Eligibility(t28.db, httpFail), httpFail);
+  await dispatcher.processExpiries(10, Date.now());
+  assert.equal((await t28.db.one('SELECT state FROM dispatch_offers WHERE id=?::uuid', firstOffer.id)).state, 'expired');
+  const secondOffer = await myOffer(t28, order.id, backup.driver);
+  assert.ok(secondOffer?.id && secondOffer.id !== firstOffer.id, 'next eligible driver receives a new offer');
+
+  const accepted = await acceptOffer(t28, order.id, backup.driver, secondOffer);
+  assert.equal(accepted.status, 'assigned');
+  assert.equal(accepted.driverId, backup.driver.user.id);
+  assert.equal(accepted.pickupContact, riderPhone);
+  assert.equal(accepted.ride.boardingCode, undefined, 'captain never sees third-party boarding PIN');
+
+  const bookerView = await t28.call(`/orders/${order.id}?journeyProtocol=1`, { token: t28.customer.token });
+  const pin = bookerView.ride.boardingCode;
+  assert.match(pin, /^\d{4}$/, 'booker sees boarding PIN for ride booked for someone else');
+  assert.equal(bookerView.journey.boarding.pin, pin);
+  const adminView = await t28.call(`/orders/${order.id}?journeyProtocol=1`, { token: t28.admin.token });
+  assert.equal(adminView.ride.boardingCode, undefined, 'admin never sees boarding PIN');
+  assert.equal(adminView.journey.boarding.shouldShow, false);
+  const unrelated = await t28.account('customer');
+  await t28.call(`/orders/${order.id}`, { token: unrelated.token, expect: 404 });
+
+  // Account-mode isolation on boarding PIN visibility.
+  const row = await t28.db.one('SELECT * FROM orders WHERE id=?', order.id);
+  const svc = new RideLifecycle(t28.db, httpFail);
+  assert.equal((await svc.summary(order.id, { id: t28.customer.user.id, role: 'customer', accountMode: 'captain' }, row)).boardingCode, undefined, 'captain profile hides personal boarding PIN');
+  assert.equal((await svc.boardingInfo(order.id, { id: t28.customer.user.id, role: 'customer', accountMode: 'captain' }, row)).shouldShow, false);
+  assert.equal((await svc.summary(order.id, { id: t28.customer.user.id, role: 'driver', accountMode: 'personal' }, row)).boardingCode, pin, 'dual-role personal profile sees own boarding PIN');
+  assert.equal((await svc.boardingInfo(order.id, { id: t28.customer.user.id, role: 'driver', accountMode: 'personal' }, row)).pin, pin);
+
+  // Complete the trip and reconcile a single completed ride.
+  await t28.call('/location', { token: backup.driver.token, body: { latitude: 31.9, longitude: 35.19, accuracy: 20 } });
+  await t28.call(`/orders/${order.id}/arrive`, { token: backup.driver.token, body: {} });
+  await advance(t28, backup.driver.token, order.id, 'assigned');
+  await advance(t28, backup.driver.token, order.id, 'at_pickup', { boardingCode: pin });
+  assert.equal((await t28.call(`/orders/${order.id}`, { token: t28.customer.token })).ride.boardingCode, undefined, 'PIN hidden after boarding');
+  const endCode = await tripCode(t28, order.id);
+  const done = await advance(t28, backup.driver.token, order.id, 'in_transit', endCode);
+  assert.equal(done.status, 'completed');
+  assert.notEqual(done.commission, null);
+  assert.ok(Number.isSafeInteger(done.completedAt));
+  console.log('WP11 ride-lifecycle: ticket #28 offer expiry/next-offer, third-party PIN & account-mode isolation passed');
+} finally { await t28.close(); }
 
 // --- Legacy PG rides without the boarding gate keep the legacy flow ---------
 const legacy = await fixture('ridelegacy');

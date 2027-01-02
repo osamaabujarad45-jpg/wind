@@ -46,7 +46,8 @@ export function registerNearbyRoutes(route: Register, deps: Deps): void {
     // The home map asks every fifteen seconds: 4 a minute. The minute window stops a burst; the ten-minute one bounds the rest.
     await deps.limit(`${deps.limitKey(user.id)}:minute`, 12, 60_000);
     await deps.limit(deps.limitKey(user.id), 60, 10 * 60_000);
-    const [lat, lng] = (query.get('near') ?? '').split(',').map(Number);
+    const parts = (query.get('near') ?? '').split(',');
+    const [lat, lng] = parts.length === 2 && parts.every(part => part.trim() !== '') ? parts.map(Number) : [NaN, NaN];
     if (!(Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180)) deps.fail(400, 'invalid_location');
     const service = (query.get('service') ?? 'ride') as Service;
     if (!['ride', 'parcel'].includes(service)) deps.fail(400, 'invalid_service');
