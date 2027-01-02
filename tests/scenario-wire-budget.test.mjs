@@ -65,7 +65,7 @@ assert.throws(
     ...baseColdAssets.filter(a => a.path !== '/tiles/manifest.json'),
     { path: '/tiles/manifest.json', status: 200, wireStatus: 200, encoding: 'none', cacheControl: 'no-store', bytes: 100_000 },
   ], { label: 'overflow via manifest' }),
-  /wire weight 332600 B outside .* manifest=100000 B/,
+  /wire weight 332600 B outside .*\(manifest=100000 B/,
 );
 
 // Compressible assets MUST still fail closed when uncompressed.
