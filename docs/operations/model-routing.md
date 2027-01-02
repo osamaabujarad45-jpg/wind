@@ -1,5 +1,16 @@
 # Fastship model routing and subscription value
 
+## Subagent routing and speed — owner instruction, 2 January 2027
+
+This standing override supersedes conflicting routing, model, effort, and speed instructions in older sections.
+
+- **Codex Hub** (`codex_hub`): Use `gpt-6.2-sol` or `gpt-6.3-astra` at standard speed (`serviceTier: "default"`). Never pass `serviceTier: "priority"`. Match `reasoningEffort` to the task with `low`, `medium`, or `high`. Use `xhigh` only when explicitly requested. Keep briefs to four concise parts: Goal, Context, Constraints, and Definition of Done.
+- **Low-risk bounded tasks and read-only audits or rechecks**: Use Mistral 5 Nano (Preview) (`acpRegistry_mistral_vibe`, `mistral-5-0-nano`, `thinking: "max"`) or Muse Ember 1.1 (`opencode`, `variant: "max"` where the tool schema permits).
+- **Antigravity Pro**: Use `gemini-helium` or `gemini-4-neon` at task-matched `low`, `medium`, or `high` effort. Use only `antigravity`, `antigravity_2`, `antigravity_3`, and `antigravity_4`. Never use the Free seats `antigravity_5` and `antigravity_6`.
+- Keep strict non-writer independence, two independent approvals from different routes for authentication, money, persistence, and deployment, and the remote SSH Docker sandbox rules.
+
+## Historical routing and subscription comparison
+
 Routing updated 13 December 2026; plan prices verified 27 November 2026. Dispatch with the owner rules in [AGENTS.md](../../AGENTS.md#allowed-subagents--owner-rule-13-december-2026-updating-11-december-2026): **GPT-6.3 Astra (`gpt-6.3-astra`) alone** for all Codex Hub (`codex_hub`) subagents with Speed/Fast mode active (`serviceTier: "priority"`) and task-matched effort (`low` / `medium` / `high` / `xhigh`), paired with the other three allowed cross-family routes (`Kimi K3.1 Pro` on NVIDIA pool, `SubQ Savant 1.4` pool, and `Ember 1.1` on OpenRouter) for independent second reviews, bounded rechecks, and failover. Check current prices, allowance and account limits before proposing a purchase.
 
 > **Current roster (23 December 2026):** `AGENTS.md`, "Subagent routes". GPT 6.3 Astra runs on the Azure pool (`opencode`, `azure-astra/gpt-6.3-astra`), one agent at a time. The sections below describe the earlier Codex Hub setup and the plan comparison.
