@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { delivered, queue } from '../src/chat-outbox.ts';
 import { copy } from '../src/copy.ts';
 import { nextKeptFix, nextTrackRevocation, normalizeTrackToken, resolveTrackSample, trackEtaPath, trackLivePath, trackSnapshotPath } from '../src/track-state.ts';
+import { makeOnce } from '../src/use-once.ts';
 
 const screen = readFileSync(new URL('../src/app/order/[id].tsx', import.meta.url), 'utf8');
 const model = readFileSync(new URL('../src/model.ts', import.meta.url), 'utf8');
@@ -46,9 +49,67 @@ test('safety incident escalation and operator takeover remain race-guarded and k
   assert.match(main, /if \(owner\.ownerId !== null && owner\.ownerId !== user\.id\) fail\(409, 'incident_owned'\)/);
   assert.match(incidentMeta, /d\.ownerName &&/);
   assert.match(incidentMeta, /d\.escalatedAt != null &&/);
-  assert.match(incidentMeta, /\/admin\/incidents\/\$\{d\.id\}\/takeover/);
+  assert.match(incidentMeta, /\/admin\/incidents\/\$\{input\.incidentId\}\/takeover/);
   assert.match(adminOrders, /IncidentResponsibilityMeta/);
-  assert.match(adminOrders, /IncidentTakeoverPanel/);
+  assert.match(adminOrders, /<IncidentTakeoverPanel[^>]*\brun=\{once\}/);
+});
+
+function loadIncidentMeta() {
+  const source = readFileSync(new URL('../src/admin-incident-meta.tsx', import.meta.url), 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const stubs = {
+    react: { useState: initial => [initial, () => {}] },
+    'react/jsx-runtime': { Fragment: 'Fragment', jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    './api': { api: async () => ({}) },
+    './model': { isolate: value => value },
+    './ui': { Button: 'Button', Field: 'Field', Txt: 'Txt', useCopy: () => ({ c: copy.en, err: String }) },
+  };
+  const ctx = { exports: {}, require: name => { assert.ok(name in stubs, name); return stubs[name]; } };
+  runInNewContext(transpiled, ctx);
+  return ctx.exports;
+}
+
+test('incident takeover shares synchronous in-flight guard across rapid same-row and cross-row taps', async () => {
+  const { runIncidentTakeover } = loadIncidentMeta();
+  const run = makeOnce({ current: false });
+  const calls = [], busyTrace = [], errors = [];
+  let releaseFirst, doneCount = 0, clearedCount = 0;
+  const send = (path, body) => {
+    calls.push({ path, body });
+    return new Promise(resolve => { releaseFirst = resolve; });
+  };
+  const base = {
+    run, reasonMin5: copy.en.reason_min5, send,
+    onBusy: id => busyTrace.push(id), onDone: () => { doneCount++; },
+    onError: msg => errors.push(msg), onCleared: () => { clearedCount++; }, formatError: String,
+  };
+  // Short reason while idle fails before busy or network.
+  await runIncidentTakeover({ ...base, incidentId: 11, ownerId: 3, reason: '  abc ' });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(busyTrace, []);
+  assert.deepEqual(errors, [copy.en.reason_min5]);
+  errors.length = 0;
+
+  // Rapid same-row, cross-row, and short-reason taps before React re-renders all yield to the first in-flight request.
+  const first = runIncidentTakeover({ ...base, incidentId: 11, ownerId: 3, reason: 'Shift handoff now' });
+  const dupSame = runIncidentTakeover({ ...base, incidentId: 11, ownerId: 3, reason: 'Shift handoff now' });
+  const dupOther = runIncidentTakeover({ ...base, incidentId: 12, ownerId: 4, reason: 'Other incident takeover' });
+  const dupShort = runIncidentTakeover({ ...base, incidentId: 12, ownerId: 4, reason: 'no' });
+  assert.equal(await dupSame, undefined);
+  assert.equal(await dupOther, undefined);
+  assert.equal(await dupShort, undefined);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { path: '/admin/incidents/11/takeover', body: { expectedOwnerId: 3, reason: 'Shift handoff now' } });
+  assert.deepEqual(busyTrace, [11]);
+  assert.deepEqual(errors, ['']);
+
+  releaseFirst();
+  await first;
+  assert.deepEqual(busyTrace, [11, null]);
+  assert.equal(doneCount, 1);
+  assert.equal(clearedCount, 1);
 });
 
 test('live reconnect restores latest order, deduplicates chat, and closes revoked public tracking immediately', () => {

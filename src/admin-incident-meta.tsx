@@ -62,38 +62,62 @@ export function IncidentResponsibilityMeta({ incident: d, time }: MetaProps) {
   </>;
 }
 
+type OnceRunner = <T>(work: () => Promise<T>) => Promise<T | undefined>;
+
+type TakeoverRunInput = {
+  run: OnceRunner;
+  incidentId: number;
+  ownerId: number | null | undefined;
+  reason: string;
+  reasonMin5: string;
+  send: (path: string, body: { expectedOwnerId: number | null | undefined; reason: string }) => Promise<unknown>;
+  onBusy: (id: number | null) => void;
+  onDone: () => void;
+  onError: (message: string) => void;
+  onCleared: () => void;
+  formatError: (error: unknown) => string;
+};
+
+export function runIncidentTakeover(input: TakeoverRunInput) {
+  const trimmed = input.reason.trim();
+  return input.run(async () => {
+    if (trimmed.length < 5) {
+      input.onError(input.reasonMin5);
+      return;
+    }
+    input.onBusy(input.incidentId);
+    input.onError('');
+    try {
+      await input.send(`/admin/incidents/${input.incidentId}/takeover`, { expectedOwnerId: input.ownerId, reason: trimmed });
+      input.onCleared();
+      input.onDone();
+    } catch (e) {
+      input.onError(input.formatError(e));
+    } finally {
+      input.onBusy(null);
+    }
+  });
+}
+
 type TakeoverProps = {
   incident: IncidentRow;
   currentUserId?: number | null;
   busyId: number | null;
+  run: OnceRunner;
   onBusy: (id: number | null) => void;
   onDone: () => void;
   onError: (message: string) => void;
 };
 
-export function IncidentTakeoverPanel({ incident: d, currentUserId, busyId, onBusy, onDone, onError }: TakeoverProps) {
+export function IncidentTakeoverPanel({ incident: d, currentUserId, busyId, run, onBusy, onDone, onError }: TakeoverProps) {
   const { c, err } = useCopy();
   const [reason, setReason] = useState('');
   if (!isOwnedByOther(d, currentUserId)) return null;
   const busy = busyId !== null;
-  const trimmed = reason.trim();
-  const submit = async () => {
-    if (trimmed.length < 5) {
-      onError(c.reason_min5);
-      return;
-    }
-    onBusy(d.id);
-    onError('');
-    try {
-      await api(`/admin/incidents/${d.id}/takeover`, { expectedOwnerId: d.ownerId, reason: trimmed });
-      setReason('');
-      onDone();
-    } catch (e) {
-      onError(err(e));
-    } finally {
-      onBusy(null);
-    }
-  };
+  const submit = () => runIncidentTakeover({
+    run, incidentId: d.id, ownerId: d.ownerId, reason, reasonMin5: c.reason_min5,
+    send: api, onBusy, onDone, onError, onCleared: () => setReason(''), formatError: err,
+  });
   return <>
     <Field label={c.intakeReason} value={reason} multiline maxLength={500} disabled={busy} onChangeText={setReason} />
     <Button
@@ -103,7 +127,7 @@ export function IncidentTakeoverPanel({ incident: d, currentUserId, busyId, onBu
       size="sm"
       loading={busyId === d.id}
       disabled={busy}
-      onPress={submit}
+      onPress={() => { void submit(); }}
     />
   </>;
 }

@@ -168,7 +168,7 @@ function Incidents({ header }: { header: ReactElement }) {
           </AdminActions>
           <Field label={c.resolution} value={drafts[d.id] ?? ''} multiline maxLength={1000} disabled={busy !== null}
             onChangeText={text => setDrafts(v => ({ ...v, [d.id]: text }))} />
-          <IncidentTakeoverPanel incident={d} currentUserId={me?.user.id} busyId={busy} onBusy={setBusy} onDone={reload} onError={fail} />
+          <IncidentTakeoverPanel incident={d} currentUserId={me?.user.id} busyId={busy} run={once} onBusy={setBusy} onDone={reload} onError={fail} />
           <Txt variant="caption" style={{ marginBottom: 8 }}>{c.resolutionVisible}</Txt>
           <Button title={c.resolveDispute} icon="checkmark-done-outline" loading={busy === d.id}
             disabled={busy !== null || (drafts[d.id] ?? '').trim().length < 5} reason={busy !== null ? c.wait_busy : c.reason_min5} onPress={() => confirm(`${c.resolveDispute}: ${ltr(orderCode(d.orderId))}${rtl ? '\u061F' : '?'}`, () => resolve(d.id), c.resolveDispute, c.cancel, false)} />
