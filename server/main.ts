@@ -2670,11 +2670,11 @@ async function pushKeys() {
 // Administrators get no push in production: Wind Control lives on the owner's PC, and the public app never holds an admin session.
 // One ordinary account's phone rings instead (domain/alert-account.ts). It learns that something needs review, never what or whose.
 export { alertAccountId };
-const queuePush = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
+const queuePushCount = async (userIds: (number | null)[], kind: PushKind, order: number, path?: string, changeId?: number): Promise<number> => {
   if (Number.isSafeInteger(order) && order > 0) wakeOrderLive(order);
   if (path !== '/' && !path?.startsWith('/merchant') && (kind === 'attention' || kind === 'safety')) {
     const { id: alertUser } = await alertTarget(persistence);
-    if (alertUser !== null) await queuePush([alertUser], kind, 0, '/');
+    if (alertUser !== null) await queuePushCount([alertUser], kind, 0, '/');
   }
   const ids = userIds.filter((id): id is number => id != null);
   if (!ids.length) return 0;
@@ -2689,6 +2689,10 @@ const queuePush = async (userIds: (number | null)[], kind: PushKind, order: numb
   const queued = await sqliteOutbox.enqueue(ids, kind, order, path, { changeId, shopStep });
   if (queued > 0) persistence.defer(() => sqliteOutbox.nudge());
   return queued;
+};
+
+const queuePush = async (...args: Parameters<typeof queuePushCount>): Promise<void> => {
+  await queuePushCount(...args);
 };
 
 // shopStep: where the shop had got to with the order when the notice was made.
@@ -3162,7 +3166,7 @@ async function newJobPush(service: Service, orderId: number, customerId: number,
   drivers = await filterEligiblePushDrivers(drivers, orderId, service, job?.price != null ? Number(job.price) : undefined);
   if (!drivers.length) return emptyOk;
   try { (await limit(identityKey('job-push', customerId), 5, 10 * 60_000)); } catch { return false; }
-  const queued = await queuePush(drivers.map(d => d.id as number), 'job', orderId);
+  const queued = await queuePushCount(drivers.map(d => d.id as number), 'job', orderId);
   return emptyOk || queued > 0;
 }
 const canDispatchRide = async (service: Service) => service === 'ride' && dispatch.enabled() && await dispatch.available();
@@ -3960,7 +3964,7 @@ route('POST', '/api/partner/orders', async ({ req, body }) => {
         const raced = evaluatePartnerMapping(await one('SELECT order_id, payload_hash FROM partner_orders WHERE external_ref = ?', ref), hashes);
         if (raced.kind !== 'missing') {
           await persistence.exec('ROLLBACK');
-          if (raced.kind === 'conflict') fail(409, 'idempotency_conflict');
+          if (raced.kind === 'conflict') return fail(409, 'idempotency_conflict');
           return (await getOrder(raced.orderId, user));
         }
         if (await intake.isPaused()) fail(503, 'intake_paused');
@@ -4362,7 +4366,7 @@ route('POST', '/api/admin/incidents/:id/resolve', async ({ user, params, body })
 // administrators read for support. Never part of the public tracking view.
 async function chatAccess(user: User, id: number) {
   const r = (await one('SELECT id, status, customer_id, driver_id, assigned_at, assignment_epoch, updated_at, completed_at FROM orders WHERE id = ?', id)) ?? fail(404, 'not_found');
-  const role = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
+  const role: 'customer' | 'driver' | 'admin' = r.customer_id === user.id && (!user.accountMode || user.accountMode === 'personal') ? 'customer'
     : r.driver_id === user.id && (!user.accountMode || user.accountMode === 'captain') ? 'driver'
     : user.role === 'admin' ? 'admin' : fail(404, 'not_found');
   return { r, role, active: activeStatuses.includes(r.status) };
@@ -4406,7 +4410,7 @@ route('POST', '/api/orders/:id/messages', async ({ user, params, body }) => {
     // The job may have changed while checking the retry id or the rate limit.
     const current = await one(`SELECT driver_id, assigned_at, assignment_epoch, status FROM orders WHERE id = ?${persistence.backend === 'postgres' ? ' FOR UPDATE' : ''}`, r.id);
     if (!current || !activeStatuses.includes(current.status) || current.driver_id !== r.driver_id
-      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) fail(409, 'chat_closed');
+      || current.assignment_epoch !== r.assignment_epoch || current.assigned_at !== r.assigned_at) return fail(409, 'chat_closed');
     const createdAt = Math.max(Date.now(), Number(current.assigned_at ?? 0));
     const insertMessage = () => run('INSERT INTO order_messages (order_id, sender_id, driver_id, sender_role, body, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
       r.id, user.id, r.driver_id, role, message, createdAt, requestId);
@@ -6089,7 +6093,7 @@ route('POST', '/api/subscriptions', async ({ user, body, req }) => {
   if (!subscriptionsEnabled) fail(409, 'service_unavailable');
   const plan = resolveSubscriptionPlan(user.role, user.accountMode) ?? fail(403, 'forbidden');
   const parsed = normalizeSubscriptionRequestId(body?.requestId, req.headers['idempotency-key']);
-  if (!parsed.ok) fail(400, parsed.error);
+  if (!parsed.ok) return fail(400, parsed.error);
   const { requestId } = parsed;
   const sessionHash = sha(bearer(req)!);
   const findReplay = async (): Promise<Row | null> => {
