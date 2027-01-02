@@ -507,14 +507,10 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
           failures++;
           if (terminal(code)) {
             stopped = true;
-            if (code === 'not_found' || code === 'forbidden') {
-              setFix({ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq });
-            }
+            if (isRevocationCode(code)) setFix(revokedLiveFix(path, orderChangeSeq));
             return;
           } // a revoked session or link ends the stream
-          const retryAfterMs = error instanceof ApiError ? error.retryAfterMs : undefined;
-          const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS);
-          pause = retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
+          pause = liveFixRetryDelayMs(error, code, failures);
         }
       } finally { pending = undefined; if (pendingRef.current === request) pendingRef.current = null; }
       if (!stopped && foreground) {
@@ -557,8 +553,19 @@ export function useLiveFix<T extends { updatedAt: number }>(path: string | null,
       subscription.remove();
     };
   }, [path]));
-  return fix?.path === path ? fix : { value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 };
+  return fix?.path === path ? fix : idleLiveFix();
 }
+
+const idleLiveFix = () => ({ value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 });
+const isRevocationCode = (code: string) => code === 'not_found' || code === 'forbidden';
+const revokedLiveFix = (path: string, orderChangeSeq: number) =>
+  ({ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq });
+const liveFixRetryDelayMs = (error: unknown, code: string, failures: number) => {
+  const retryAfterMs = error instanceof ApiError ? error.retryAfterMs : undefined;
+  const maxDelay = code === 'network' ? MAX_OFFLINE_BACKOFF_MS : MAX_POLL_BACKOFF_MS;
+  const expDelay = Math.min(5_000 * Math.pow(2, Math.min(failures - 1, 4)), maxDelay);
+  return retryAfterMs !== undefined ? Math.min(Math.max(expDelay, retryAfterMs), MAX_POLL_BACKOFF_MS) : expDelay;
+};
 
 // A refusal that polling cannot fix: the session is gone, the link was revoked, the order was deleted.
 const terminal = (code: string) => code === 'unauthorized' || code === 'forbidden' || code === 'not_found' || code === 'session_changed' || code === 'aborted';

@@ -54,15 +54,17 @@ test('live reconnect restores latest order, deduplicates chat, and closes revoke
   const track = readFileSync(new URL('../src/app/track/[token].tsx', import.meta.url), 'utf8');
 
   // 1. useLiveFix surfaces terminal revocation immediately instead of silently stopping until the next poll.
-  assert.match(api, /if \(code === 'not_found' \|\| code === 'forbidden'\) \{\s*setFix\(\{ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq \}\);/);
-  assert.match(api, /return fix\?\.path === path \? fix : \{ value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 \};/);
+  assert.match(api, /const isRevocationCode = \(code: string\) => code === 'not_found' \|\| code === 'forbidden';/);
+  assert.match(api, /const revokedLiveFix = \(path: string, orderChangeSeq: number\) =>\s*\(\{ path, value: null, driverChanged: false, matchEnded: true, revoked: true, orderChangeSeq \}\);/);
+  assert.match(api, /if \(isRevocationCode\(code\)\) setFix\(revokedLiveFix\(path, orderChangeSeq\)\);/);
+  assert.match(api, /const idleLiveFix = \(\) => \(\{ value: undefined, driverChanged: false, matchEnded: false, revoked: false, orderChangeSeq: 0 \}\);/);
 
   // 2. Public tracking closes immediately on poll/live/ETA revocation, clears retained fix state, stops timers, and never reconnects.
   assert.match(track, /const \[revokedToken, setRevokedToken\] = useState<string \| null>\(null\);/);
   assert.match(track, /useApi<Tracking>\(valid && revokedToken !== normalizedToken \? `\/track\/\$\{normalizedToken\}` : null, 10_000\)/);
   assert.match(track, /const streamRevoked = !!live\.revoked \|\| etaApi\.error === 'not_found';/);
   assert.match(track, /if \(streamRevoked && revokedToken !== normalizedToken\) setRevokedToken\(normalizedToken\);/);
-  assert.match(track, /if \(revoked \|\| !valid\) \{\s*if \(kept !== undefined\) setKept\(undefined\);/);
+  assert.match(track, /if \(revoked \|\| !valid\) return kept !== undefined \? \{ changed: true, value: undefined \} : \{ changed: false, value: kept \};/);
   assert.match(track, /if \(ended \|\| !valid\) return;/);
   assert.match(track, /if \(!ended && \(live\.driverChanged \|\| live\.orderChangeSeq > 0\)\) void reload\(\);/);
   assert.match(track, /if \(ended\) return <Screen><Header title=\{c\.trackTitle\} \/><Empty icon="link-outline" title=\{c\.trackEnded\} action=\{homeAction\} \/><\/Screen>;/);

@@ -23,44 +23,79 @@ type Tracking = { orderCode: string; status: OrderStatus; service: Service; pick
   driver: { firstName: string; vehicle: Vehicle | null; ref: string } | null;
   driverLocation: { latitude: number; longitude: number; updatedAt: number; ageSeconds?: number; heading?: number | null } | null };
 
+type TrackFix = NonNullable<Tracking['driverLocation']>;
+type KeptFix = { assignment: string | null; fix?: TrackFix; clock?: ReturnType<typeof publicFixClock> };
+type TrackLive = { value?: TrackFix | null; driverChanged: boolean; revoked?: boolean; orderChangeSeq: number };
+
+const normalizeTrackToken = (token?: string) => {
+  const normalized = (token ?? '').trim().toLowerCase();
+  return { normalized, valid: /^[a-f0-9]{64}$/.test(normalized) };
+};
+
+const trackLivePath = (normalized: string, polled: Tracking | undefined, active: boolean) =>
+  active && polled && isLiveWatchableStatus(polled.status)
+    ? polled.driver ? `/track/${normalized}/live?driver=${polled.driver.ref}` : `/track/${normalized}/live`
+    : null;
+
+const trackEtaPath = (normalized: string, polled: Tracking | undefined, shown: TrackFix | null, assignment: string | null, driverChanged: boolean) =>
+  shown && assignment && polled && !driverChanged
+    ? `/track/${normalized}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}`
+    : null;
+
+function resolveTrackSample(opts: {
+  revoked: boolean;
+  polled: Tracking | undefined;
+  live: TrackLive;
+  kept: KeptFix | undefined;
+  now: number;
+  monotonic: number;
+}) {
+  const { revoked, polled, live, kept, now, monotonic } = opts;
+  const fresh = revoked ? null : polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : polled?.driverLocation;
+  const assignment = revoked ? null : polled?.driver?.ref ?? null;
+  const keptFix = !revoked && kept?.assignment === assignment ? kept?.fix ?? null : null;
+  const candidate = fresh ?? keptFix;
+  const fixClock = kept?.assignment === assignment ? kept.clock : undefined;
+  const fixAge = candidate ? publicFixAgeMs(candidate, now, fixClock, monotonic) : Infinity;
+  const shown = retainedPublicFix(candidate, now, fixClock, monotonic);
+  const data = !revoked && polled ? { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) } : undefined;
+  return { fresh, assignment, candidate, fixClock, fixAge, shown, data };
+}
+
+function nextKeptFix(kept: KeptFix | undefined, valid: boolean, revoked: boolean, assignment: string | null, fresh: TrackFix | null | undefined) {
+  if (revoked || !valid) return kept !== undefined ? { changed: true, value: undefined } : { changed: false, value: kept };
+  if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
+    return { changed: true, value: { assignment, fix: fresh ?? undefined } };
+  return { changed: false, value: kept };
+}
+
 export default function TrackScreen() {
   const { colors, palette } = useTheme();
   const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const { c, err, language } = useCopy();
   // Chat apps upper-case hex links: normalise before validating and before the request, so a valid link still opens.
-  const normalizedToken = (token ?? '').trim().toLowerCase();
-  const valid = /^[a-f0-9]{64}$/.test(normalizedToken);
+  const { normalized: normalizedToken, valid } = normalizeTrackToken(token);
   const [linkFailed, setLinkFailed] = useState(false); // Maps or support would not open: say so instead of a dead tap
   const [revokedToken, setRevokedToken] = useState<string | null>(null);
   const { data: polled, error, reload } = useApi<Tracking>(valid && revokedToken !== normalizedToken ? `/track/${normalizedToken}` : null, 10_000);
-  const revokedByPoll = error === 'not_found';
-  const revoked = revokedByPoll || revokedToken === normalizedToken;
+  const revoked = error === 'not_found' || revokedToken === normalizedToken;
   // Driver position over the live push; the 10 s poll carries status and revocation.
-  const livePath = valid && !revoked && polled && isLiveWatchableStatus(polled.status)
-    ? polled.driver ? `/track/${normalizedToken}/live?driver=${polled.driver.ref}` : `/track/${normalizedToken}/live`
-    : null;
-  const live = useLiveFix<NonNullable<Tracking['driverLocation']>>(livePath, polled && !revoked ? trackLiveStateTag(polled) : undefined);
-  const fresh = !revoked && polled && live.value !== undefined ? newerFix(live.value, polled.driverLocation) : !revoked ? polled?.driverLocation : null;
+  const live = useLiveFix<TrackFix>(trackLivePath(normalizedToken, polled, valid && !revoked), polled && !revoked ? trackLiveStateTag(polled) : undefined);
   // The server stops sending a fix after 120 s: keep the last one seen for this driver, faded as "last known",
   // instead of dropping the car (a reload or a new link starts without it).
-  const assignment = !revoked ? polled?.driver?.ref ?? null : null;
   const [{ wall: now, monotonic }, setNow] = useState(() => ({ wall: Date.now(), monotonic: performance.now() }));
-  const [kept, setKept] = useState<{ assignment: string | null; fix?: NonNullable<Tracking['driverLocation']>; clock?: ReturnType<typeof publicFixClock> }>();
-  if (revoked || !valid) {
-    if (kept !== undefined) setKept(undefined);
-  } else if (assignment !== kept?.assignment || (fresh && fresh.updatedAt !== kept?.fix?.updatedAt))
-    setKept({ assignment, fix: fresh ?? undefined });
-  const keptFix = !revoked && kept?.assignment === assignment ? kept?.fix ?? null : null;
+  const [kept, setKept] = useState<KeptFix>();
   // Both the poll and the live channel can retain an old answer during a network failure.
-  const candidate = fresh ?? keptFix;
-  const fixClock = kept?.assignment === assignment ? kept.clock : undefined;
-  const fixAge = candidate ? publicFixAgeMs(candidate, now, fixClock, monotonic) : Infinity;
-  const shown = retainedPublicFix(candidate, now, fixClock, monotonic);
   // A reassignment invalidates the snapshot's driver: hide the old car and name
   // even while the refresh that brings the new driver is failing.
-  const data = !revoked && polled ? { ...polled, ...(live.driverChanged ? { driver: null, driverLocation: null } : { driverLocation: shown }) } : undefined;
-  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(valid && !revoked && shown && assignment && polled && !live.driverChanged ? `/track/${normalizedToken}/eta?journeyProtocol=1&driver=${encodeURIComponent(assignment)}&status=${encodeURIComponent(polled.status)}` : null, 15_000);
+  const { fresh, assignment, candidate, fixClock, fixAge, shown, data } = resolveTrackSample({ revoked, polled, live, kept, now, monotonic });
+  const keptUpdate = nextKeptFix(kept, valid, revoked, assignment, fresh);
+  if (keptUpdate.changed) setKept(keptUpdate.value);
+  const etaApi = useApi<{ eta?: JourneyEta; minutes: number | null; sharedRun?: boolean; delayed?: boolean; approach?: [number, number][]; road?: [number, number][] | null; fixUpdatedAt?: number }>(
+    valid && !revoked ? trackEtaPath(normalizedToken, polled, shown, assignment, live.driverChanged) : null,
+    15_000,
+  );
   const streamRevoked = !!live.revoked || etaApi.error === 'not_found';
   if (streamRevoked && revokedToken !== normalizedToken) setRevokedToken(normalizedToken);
   const ended = revoked || streamRevoked;
