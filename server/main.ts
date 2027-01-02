@@ -6882,8 +6882,8 @@ route('POST', '/api/admin/subscriptions/:id', async ({ user, params, body }) => 
       const sub = (await one('SELECT * FROM subscriptions WHERE id = ?', Number(params[0]))) ?? fail(404, 'not_found');
       if (sub.status !== 'pending') fail(409, 'subscription_decided');
       if (body.action === 'activate') {
-        const target = await one(`SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ? AND role <> 'admin'${persistence.backend === 'postgres' ? ' FOR SHARE' : ''}`, sub.user_id);
-        if (!target || target.status !== 'active') fail(409, 'invalid_action');
+        const target = (await one(`SELECT id, role, status, approved_at, captain_state FROM users WHERE id = ? AND role <> 'admin'${persistence.backend === 'postgres' ? ' FOR SHARE' : ''}`, sub.user_id)) ?? fail(409, 'invalid_action');
+        if (target.status !== 'active') fail(409, 'invalid_action');
         const eligible = subscriptionAdminEligibility(
           String(sub.plan),
           { role: String(target.role), status: String(target.status) },
