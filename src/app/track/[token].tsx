@@ -46,9 +46,9 @@ export default function TrackScreen() {
     valid && !revoked ? trackEtaPath({ normalized: normalizedToken, polled, shown, assignment, driverChanged: live.driverChanged }) : null,
     15_000,
   );
-  const streamRevoked = !!live.revoked || etaApi.error === 'not_found';
-  if (streamRevoked && revokedToken !== normalizedToken) setRevokedToken(normalizedToken);
-  const ended = revoked || streamRevoked;
+  const anyRevoked = error === 'not_found' || !!live.revoked || etaApi.error === 'not_found';
+  if (anyRevoked && revokedToken !== normalizedToken) setRevokedToken(normalizedToken);
+  const ended = revoked || anyRevoked;
   // A fix change invalidates the ETA and its approach immediately, without adding a
   // route request for every GPS sample. The city-to-city road does not depend on that fix.
   const etaData = etaApi.data;

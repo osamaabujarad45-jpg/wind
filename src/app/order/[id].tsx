@@ -1616,7 +1616,7 @@ function Chat({ orderId, assignment, queueState, canWrite, live, open, hideClose
     if (!text || busy) return;
     setBusy(true); setFailure('');
     const newest = data?.at(-1)?.id ?? (data ? 0 : null); // null: the history is not loaded, so delivery cannot be inferred
-    const outcome = await sendText({ list: store?.list ?? [], orderId, assignment, body: text, afterId: newest,
+    const outcome = await sendText({ list: store?.list ?? [], orderId, assignment, body: text, now: Date.now() + serverOffset(), afterId: newest,
       latest: () => store?.list ?? [], save: keep, post: entry => api<Message[]>(`/orders/${orderId}/messages`, { body: entry.body, requestId: entry.requestId, expectedAssignment: entry.assignment }) });
     if (outcome.state === 'sent') {
       setData(outcome.reply);

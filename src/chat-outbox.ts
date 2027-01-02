@@ -4,7 +4,7 @@ import { inProcess } from './serial-lock.ts';
 // Unsent chat messages survive a lost reply and an app restart: each keeps the request id it was first sent with, so a
 // resend is replayed by the server (order_messages.request_id) instead of posting twice.
 export type Unsent = { requestId: string; orderId: number; assignment?: string; body: string; at: number; afterId: number | null };
-export type ChatMessage = { id: number; mine: boolean; body: string };
+export type ChatMessage = { id: number; mine: boolean; body: string; createdAt?: number };
 // ponytail: a handful per account keeps the record small for SecureStore (some iOS releases refused ~2 KB+ values)
 export const MAX_UNSENT = 5;
 export const UNSENT_TTL_MS = 24 * 60 * 60_000; // the server keeps a chat open about a day after the trip
@@ -50,11 +50,14 @@ export const without = (list: Unsent[], requestId: string) => list.filter(u => u
 export const undeliverable = (error: unknown) => [400, 403, 404, 409].includes((error as { status?: number } | null)?.status ?? 0);
 
 /** Entries the server already lists as mine, newer than every message that was on screen when they were queued: the
- *  reply was lost but the message landed. An earlier identical message never matches, and an entry queued with no
- *  history loaded is left for the person to resend (the server replays it). */
+ *  reply was lost but the message landed. An earlier identical message never matches. When history had not loaded yet
+ *  (`afterId === null`), reconcile only against a confirmed message stamped at or after the queued send time. */
+const matchesAfter = (entry: Unsent, message: ChatMessage) =>
+  entry.afterId !== null ? message.id > entry.afterId : typeof message.createdAt === 'number' && message.createdAt >= entry.at;
+
 export function delivered(list: Unsent[], orderId: number, messages: ChatMessage[], assignment?: string) {
-  return list.filter(u => u.orderId === orderId && u.assignment === assignment && u.afterId !== null
-    && messages.some(m => m.mine && m.body === u.body && m.id > (u.afterId as number)));
+  return list.filter(u => u.orderId === orderId && u.assignment === assignment
+    && messages.some(m => m.mine && m.body === u.body && matchesAfter(u, m)));
 }
 
 export type SendOutcome<T> = { state: 'sent'; list: Unsent[]; reply: T } | { state: 'full'; list: Unsent[] }

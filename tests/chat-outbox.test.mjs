@@ -120,6 +120,8 @@ assert.deepEqual(delivered(list, order, [sentEarlier]), [], 'the same words sent
 assert.deepEqual(delivered(list, order, [sentEarlier, { id: 42, mine: true, body: 'On my way' }]).map(u => u.body), ['On my way']);
 assert.deepEqual(delivered(list, order, [{ id: 99, mine: false, body: 'Gate 2' }]), [], 'the other side typing the same words is not mine');
 assert.deepEqual(delivered([{ ...a, afterId: null }], order, [{ id: 99, mine: true, body: 'On my way' }]), [], 'no history on screen: left for a resend');
+assert.deepEqual(delivered([{ ...a, afterId: null, at: 5_000 }], order, [{ id: 99, mine: true, body: 'On my way', createdAt: 4_999 }]), [], 'older timestamped message does not clear pre-history send');
+assert.deepEqual(delivered([{ ...a, afterId: null, at: 5_000 }], order, [{ id: 99, mine: true, body: 'On my way', createdAt: 5_000 }]).map(u => u.requestId), [a.requestId], 'confirmed message at/after pre-history send reconciles without duplicate');
 
 // Only a refusal of the message itself drops it; a lost reply, a timeout or a session problem keeps it.
 for (const status of [400, 403, 404, 409]) assert.equal(undeliverable({ status }), true, String(status));
